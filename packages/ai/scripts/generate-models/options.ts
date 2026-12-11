@@ -13,6 +13,7 @@ function readGeneratorOptions(args: string[]): {
 	jsonOutputDir: string | undefined;
 	live: boolean;
 	pretty: boolean;
+	verbose: boolean;
 	providers: string[] | undefined;
 } {
 	let dataOnly = false;
@@ -20,6 +21,7 @@ function readGeneratorOptions(args: string[]): {
 	let jsonOnly = false;
 	let jsonOutputDir: string | undefined;
 	let pretty = false;
+	let verbose = false;
 	let providers: string[] | undefined;
 
 	for (let index = 0; index < args.length; index++) {
@@ -48,6 +50,10 @@ function readGeneratorOptions(args: string[]): {
 			pretty = true;
 			continue;
 		}
+		if (arg === "--verbose") {
+			verbose = true;
+			continue;
+		}
 		if (arg === "--json-output") {
 			const value = args[++index];
 			if (!value) throw new Error("--json-output requires a directory");
@@ -60,7 +66,7 @@ function readGeneratorOptions(args: string[]): {
 	if (jsonOnly && !jsonOutputDir) throw new Error("--json-only requires --json-output");
 	if (dataOnly && (jsonOnly || jsonOutputDir))
 		throw new Error("--data-only cannot be combined with JSON catalog output");
-	return { dataOnly, jsonOnly, jsonOutputDir, live, pretty, providers };
+	return { dataOnly, jsonOnly, jsonOutputDir, live, pretty, verbose, providers };
 }
 
 export const generatorOptions = readGeneratorOptions(process.argv.slice(2));

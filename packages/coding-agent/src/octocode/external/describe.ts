@@ -1,6 +1,7 @@
 import { matchesExternalModel, type ExternalModelFilters } from "../shared/model-filters.ts";
 import { GLYPH } from "@octocodeai/octocode-tui";
-import { redactData, redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../../core/session-manager/codec.ts";
 import { clip } from "../shared/text.ts";
 import { capOutputToFile } from "../shared/spill.ts";
 import { asRecord, isRecord } from "@octocodeai/octocode-contracts/guards";
@@ -75,7 +76,7 @@ export function externalRows(data: unknown, filters?: ExternalModelFilters): str
  * is for text the model reads; this is drawn for the person who typed the command). Secrets stay redacted; long text spills to a file.
  */
 export function describeExternal(data: unknown): string {
-	const safe = redactData(data);
+	const safe = redactValue(data);
 	const found = asRecord(safe);
 	const id = cell(found.id, 64);
 	const text = (() => {

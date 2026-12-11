@@ -4,7 +4,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import type { ApplicationConnection, ApplicationCursor } from "@octocodeai/octocode-contracts";
 import type { WorkspaceServerEvent } from "@octocodeai/octocode-contracts/protocol";
 import { sharedClock } from "@octocodeai/octocode-common/clock";
-import { redactData } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../../core/session-manager/codec.ts";
 import { pumpApplicationFrames } from "../workspace/application-stream.ts";
 import { ownOrigin, readHello } from "../workspace/page-access.ts";
 import { readerStalled } from "../workspace/socket-pressure.ts";
@@ -182,7 +182,7 @@ export class TabHub {
 		const workspace = this.workspaceChanged(session.id, true);
 		// Live request frames of this session's agents: sent only while at least one tab has #profiler open.
 		tab.profilerOff = session.client.profiler.onUpdate((update) =>
-			this.post(tab, { type: "profiler", data: redactData(update) }),
+			this.post(tab, { type: "profiler", data: redactValue(update) }),
 		);
 		if (tab.socket.readyState !== WebSocket.OPEN) this.releaseProfiler(tab);
 		const port = session.client.sharedApplication ?? session.client.application;

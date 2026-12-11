@@ -29,7 +29,7 @@ async function start(feature?: (api: FeatureSetup) => void, options: { verbose?:
 	cleanups.push(env.cleanup);
 	if (options.quietStartup) env.runtime.session.settingsManager.setQuietStartup(true);
 	const outcome: Promise<RustTuiOutcome> = runRustTuiMode(env.runtime, {
-		binary: peer.binary,
+		client: peer.client,
 		...(options.verbose ? { verbose: true } : {}),
 		consoleLogFile: join(env.dir, "console.log"),
 		createFolderTrustAsker: (prompt) => async (cwd) => {
@@ -119,7 +119,6 @@ describe("the Rust terminal UI bridge", () => {
 		client.send(helloFrame());
 		const snapshot = await client.wait((frame) => frame.type === "snapshot");
 
-		expect(client.argv.slice(0, 2)).toEqual(["--ipc-fd", "3"]);
 		expect(client.frames.slice(0, 2).map((frame) => frame.type)).toEqual(["host.meta", "host.commands"]);
 		expect(client.frames.indexOf(snapshot)).toBeGreaterThan(1);
 		expect(env.recorded.lifecycle).toEqual([{ type: "session_start", runner: 1, reason: "startup" }]);

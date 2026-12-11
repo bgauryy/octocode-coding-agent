@@ -1,14 +1,9 @@
+import { agentMessageDisplay } from "../../src/octocode/subagents/display.ts";
 import { describe, expect, it } from "vitest";
-import {
-	doneSummary,
-	renderAgentCall,
-	renderAgentMessage,
-	renderAgentResult,
-} from "../../src/octocode/subagents/render.ts";
+import { doneSummary, renderAgentCall, renderAgentResult } from "../../src/octocode/subagents/render.ts";
 import { rendered, theme } from "./fake-host.ts";
 import type { RunDetails } from "../../src/octocode/subagents/run-types.ts";
 import { fenceUntrusted } from "../../src/octocode/shared/fence.ts";
-import { stripTerminalSequences } from "@octocodeai/octocode-tui";
 
 const ctx = (extra: Record<string, unknown> = {}) =>
 	({
@@ -241,156 +236,53 @@ describe("subagent renderers", () => {
 		expect(waiting).toContain("waiting for your approval (general-0001 · 2 tool calls");
 	});
 
-	it("shows a background report with its name and goal (not its role), and its full prompt when expanded", () => {
-		const message = (expanded: boolean) =>
-			rendered(
-				renderAgentMessage(
-					{
-						role: "custom",
-						customType: "x",
-						content: "Background subagent general-0001 finished (3s · 1 tool call):\nAll fixed.",
-						details: {
-							id: "general-0001",
-							status: "done",
-							summary: "Done (1 tool call)",
-							durationMs: 3_000,
-							profile: "researcher",
-							goal: "fix login flow",
-							task: "Fix login\nin src/auth.ts",
-						},
-						display: true,
-						timestamp: 0,
-					} as never,
-					{ expanded, outputPad: 1 },
-					theme,
-				) as never,
-			);
-		expect(message(false)).toContain("Agent(general-0001 · fix login flow)");
-		expect(message(false)).not.toContain("researcher");
-		expect(message(false)).not.toContain("Fix login");
-		expect(message(false)).toContain("All fixed.");
-		expect(message(true)).toMatch(/Prompt\n\s+Fix login\n\s+in src\/auth\.ts\n\s*\n\s+Report\n\s+All fixed\./);
+	it("describes a background report with its name and goal (not its role), and its full prompt as a preface", () => {
+		const card = agentMessageDisplay({
+			content: "Background subagent general-0001 finished (3s · 1 tool call):\nAll fixed.",
+			details: {
+				id: "general-0001",
+				status: "done",
+				summary: "Done (1 tool call)",
+				durationMs: 3_000,
+				profile: "researcher",
+				goal: "fix login flow",
+				task: "Fix login\nin src/auth.ts",
+			},
+		});
+		expect(card).toMatchObject({
+			title: "Agent",
+			summary: "general-0001 · fix login flow",
+			meta: ["background", "3s"],
+			outcome: { text: "Done (1 tool call)" },
+			preface: [{ type: "markdown", text: "Fix login\nin src/auth.ts" }],
+		});
+		expect(JSON.stringify(card)).not.toContain("researcher");
+		expect(card.blocks).toEqual([{ type: "markdown", text: "All fixed." }]);
 	});
 
-	it("draws a background report message without details as a plain report", () => {
-		const box = renderAgentMessage(
-			{ role: "custom", customType: "x", content: "Report head\nbody", display: true, timestamp: 0 } as never,
-			{ expanded: true, outputPad: 1 },
-			theme,
-		);
-		const text = rendered(box as never);
-		expect(text).toContain("Agent(background)");
-		expect(text).toContain("Report head");
-		expect(text).toContain("body");
-		const failed = rendered(
-			renderAgentMessage(
-				{
-					role: "custom",
-					customType: "x",
-					content: "x",
-					display: true,
-					timestamp: 0,
-					details: { id: "a-1", status: "failed", summary: "Failed: boom", durationMs: 1_200 },
-				} as never,
-				{ expanded: false, outputPad: 2 },
-				theme,
-			) as never,
-		);
-		expect(failed).toMatch(/Agent\(a-1\).*1\.2s/);
-		expect(failed).toContain("Failed: boom");
-		expect(failed).not.toContain("Error: Failed");
+	it("describes a background report message without details as a plain report", () => {
+		const card = agentMessageDisplay({ content: "Report head\nbody" });
+		expect(card.summary).toBe("background");
+		expect(card.blocks).toEqual([{ type: "markdown", text: "body" }]);
+		expect(card.outcome?.text).toBe("Report head");
+		const failed = agentMessageDisplay({
+			content: "x",
+			details: { id: "a-1", status: "failed", summary: "Failed: boom", durationMs: 1_200 },
+		});
+		expect(failed.summary).toBe("a-1");
+		expect(failed.meta).toEqual(["background", "1.2s"]);
+		expect(failed.state).toBe("failed");
+		expect(failed.outcome).toEqual({ text: "Failed: boom", tone: "error" });
 	});
 
-	it("draws any stop as a red light with the stopped-toned summary", () => {
-		const colored = { ...(theme as object), fg: (color: string, text: string) => `<${color}>${text}` };
-		const stopped = (requested: boolean) =>
-			rendered(
-				renderAgentMessage(
-					{
-						role: "custom",
-						customType: "x",
-						content: "x",
-						display: true,
-						timestamp: 0,
-						details: { id: "a-1", status: "stopped", summary: "Stopped", requested },
-					} as never,
-					{ expanded: false, outputPad: 2 },
-					colored as never,
-				) as never,
-			);
+	it("describes any stop as stopped, in the error tone, without an Error prefix", () => {
 		for (const requested of [true, false]) {
-			// A stopped agent's light is red like a failed one, with its own glyph ⊘; its words take the stopped tone
-			// (`STATE_COLOR.stopped`) without an Error prefix.
-			expect(stopped(requested)).toContain("<error>⊘");
-			expect(stopped(requested)).toContain("<error>Stopped");
-			expect(stopped(requested)).not.toContain("Error:");
+			const card = agentMessageDisplay({
+				content: "x",
+				details: { id: "a-1", status: "stopped", summary: "Stopped", requested },
+			});
+			expect(card.state).toBe("stopped");
+			expect(card.outcome).toEqual({ text: "Stopped", tone: "error", stopped: true });
 		}
-	});
-});
-
-describe("the call row names the model and level the child runs on", () => {
-	// One row: the call and its result share `state`, as the host passes them.
-	const row = (resultDetails: RunDetails, args: Record<string, unknown> = { goal: "audit auth" }) => {
-		const shared = ctx({ args, state: {}, invalidate: () => undefined });
-		renderAgentResult(
-			{ content: [], details: resultDetails },
-			{ isPartial: resultDetails.status === "running", expanded: false },
-			theme,
-			ctx({ args, state: (shared as { state: unknown }).state, isPartial: resultDetails.status === "running" }),
-		);
-		return rendered(renderAgentCall(args, theme, shared));
-	};
-
-	it("shows the resolved model without its provider, with the level the profile or default gave it", () => {
-		const running = details({ status: "running", model: "anthropic/claude-haiku-5-5:low" });
-		expect(row(running)).toContain("Agent(audit auth · claude-haiku-5-5:low)");
-		// A purpose or bare id in the call is replaced by what it resolved to.
-		expect(row(running, { goal: "audit auth", model: "small" })).toContain("Agent(audit auth · claude-haiku-5-5:low)");
-		expect(row(running, { goal: "audit auth", model: "small" })).not.toContain("small");
-	});
-
-	describe("a finished run's outcome row", () => {
-		const outcome = (width: number, extra: Partial<RunDetails> = {}, expanded = false) =>
-			stripTerminalSequences(
-				renderAgentResult(
-					{ content: [], details: details({ toolCalls: 14, ...extra }) },
-					{ isPartial: false, expanded },
-					theme,
-					ctx({ expanded }),
-				).render(width)[0] ?? "",
-			).trimEnd();
-
-		it.each([
-			[120, "  ⎿  Done · general-0001 · 14 tool calls · 2 denied"],
-			[80, "  ⎿  Done · general-0001 · 14 tool calls · 2 denied"],
-			[40, "  ⎿  Done · general-0001 · 14 tool calls"],
-			[30, "  ⎿  Done · general-0001"],
-			[20, "  ⎿  Done"],
-		])("drops trailing parts whole, never cutting one, at %i columns", (width, row) => {
-			expect(outcome(width, { denied: 2 })).toBe(row);
-		});
-
-		it("keeps the outcome itself, cut with …, only when even it does not fit", () => {
-			expect(outcome(8, { outcome: "blocked" })).toBe("  ⎿  Bl…");
-		});
-
-		it("drops the expanded stats whole from the end too", () => {
-			const wide = outcome(200, { model: "anthropic/claude-haiku-5-5" }, true);
-			const parts = wide.split(" · ");
-			expect(parts.slice(0, 3)).toEqual(["  ⎿  Done", "general-0001", "14 tool calls"]);
-			for (let kept = parts.length; kept >= 1; kept--) {
-				const row = parts.slice(0, kept).join(" · ");
-				expect(outcome(row.length, { model: "anthropic/claude-haiku-5-5" }, true)).toBe(row);
-			}
-		});
-	});
-
-	it("keeps the requested model until the run reports its route", () => {
-		expect(rendered(renderAgentCall({ goal: "g", model: "openai/gpt-5" }, theme, ctx()))).toContain(
-			"Agent(g · openai/gpt-5)",
-		);
-		expect(row(details({ status: "running" }), { goal: "g", model: "openai/gpt-5" })).toContain(
-			"Agent(g · openai/gpt-5)",
-		);
 	});
 });

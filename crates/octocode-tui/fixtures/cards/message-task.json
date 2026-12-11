@@ -1,0 +1,34 @@
+{
+  "id": "octocode-task",
+  "role": "custom",
+  "customType": "octocode-task",
+  "text": "Task task-1 finished\n\nthe page text\nsecond line",
+  "complete": true,
+  "details": {
+    "id": "task-1",
+    "tool": "mcp__web__fetch",
+    "title": "fetch the docs",
+    "how": "finished",
+    "ok": true,
+    "seconds": 3
+  },
+  "cards": [
+    {
+      "title": "web__fetch",
+      "summary": "task-1: fetch the docs",
+      "meta": [
+        "background"
+      ],
+      "outcome": {
+        "text": "finished after 3s"
+      },
+      "blocks": [
+        {
+          "type": "text",
+          "text": "the page text\nsecond line"
+        }
+      ]
+    }
+  ],
+  "label": "task"
+}

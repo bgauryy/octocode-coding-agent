@@ -4,6 +4,7 @@ import { toJsonEvent } from "../src/modes/json-event.ts";
 import { childProgressOutput, toLeanJsonEvent } from "../src/modes/json-event-lean.ts";
 import { type ChildEffect, newChildState, parseEvent, reduceEvent } from "../src/octocode/subagents/events.ts";
 import { AcpEventProjector } from "../../acp/src/server/events.ts";
+import { acpServerHost } from "../src/main/acp-host.ts";
 
 const usage = {
 	input: 10,
@@ -191,7 +192,7 @@ describe("lean RPC events", () => {
 		expect(JSON.parse(lean[9]).assistantMessageEvent).toEqual({ type: "toolcall_end", contentIndex: 2 });
 		expect(parentEffects(lean)).toEqual(parentEffects(full));
 		const project = (lines: string[]) => {
-			const projector = new AcpEventProjector((summary) => summary);
+			const projector = new AcpEventProjector({ ...acpServerHost, compactionSummaryText: (summary) => summary });
 			return lines.flatMap((line) => projector.update(JSON.parse(line)));
 		};
 		expect(project(lean)).toEqual(project(full));

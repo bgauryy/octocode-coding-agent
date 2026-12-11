@@ -39,19 +39,20 @@ pub struct Received {
 /// Event frames kept for reconnecting views: at most 200 within 256 KB of encoded text.
 #[derive(Default)]
 struct Replay {
-    frames: VecDeque<(u64, String)>,
+    frames: VecDeque<(u64, usize, String)>,
     chars: usize,
 }
 
 impl Replay {
     fn push(&mut self, sequence: u64, line: String) {
-        self.chars += utf16_len(&line);
-        self.frames.push_back((sequence, line));
+        let len = utf16_len(&line);
+        self.chars += len;
+        self.frames.push_back((sequence, len, line));
         while self.frames.len() > REPLAY_FRAMES
             || 2 + self.chars + self.frames.len().saturating_sub(1) > REPLAY_CHARS
         {
-            if let Some((_, line)) = self.frames.pop_front() {
-                self.chars -= utf16_len(&line);
+            if let Some((_, dropped_len, _)) = self.frames.pop_front() {
+                self.chars -= dropped_len;
             }
         }
     }
@@ -251,7 +252,7 @@ impl Projection {
             .replay
             .frames
             .front()
-            .map_or(self.sequence + 1, |(sequence, _)| *sequence);
+            .map_or(self.sequence + 1, |(sequence, _, _)| *sequence);
         let resumes = cursor.and_then(|cursor| {
             let sequence = cursor.get("sequence")?.as_u64()?;
             let same = str_at(cursor, "sessionId") == Some(&self.session_id)
@@ -271,8 +272,8 @@ impl Projection {
             self.replay
                 .frames
                 .iter()
-                .filter(|(sequence, _)| *sequence > after)
-                .map(|(_, line)| line.clone()),
+                .filter(|(sequence, _, _)| *sequence > after)
+                .map(|(_, _, line)| line.clone()),
         );
         lines
     }

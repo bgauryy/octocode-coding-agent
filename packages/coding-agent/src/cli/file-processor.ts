@@ -6,7 +6,7 @@ import { access, readFile, stat } from "node:fs/promises";
 import type { PromptAttachment } from "@octocodeai/octocode-ai";
 import { cliStyle } from "../utils/cli-style.ts";
 import { MAX_DOCUMENT_BYTES, openDocumentFile, openImageFile, resolveUserFilePath } from "../core/image-files.ts";
-import { processImage } from "../utils/image-process.ts";
+import { processImage } from "../core/image/image-process.ts";
 import { stripBom } from "@octocodeai/octocode-common/text";
 import { mapConcurrent } from "@octocodeai/octocode-common/map-concurrent";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";

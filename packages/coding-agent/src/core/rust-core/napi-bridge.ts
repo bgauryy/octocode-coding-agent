@@ -22,6 +22,7 @@ export type {
 	AppendMode,
 	AppendResult,
 	NapiPoolHandle,
+	NapiRoutedFrame,
 	NapiSessionCodec,
 	OwnSessionTail,
 	ProcessRow,
@@ -33,18 +34,57 @@ export type {
 	ShellParseKind,
 } from "./napi-bridge-types.ts";
 
+const ADDON_ENV = "OCTOCODE_RUST_CORE_ADDON";
+
 let cached: { addon: RustCoreNapiAddon | undefined } | undefined;
 
-function addonPath(): string {
-	return path.join(getPackageDir(), "..", "..", "target", "release", "octocode-core.node");
+/**
+ * Resolve `octocode-core.node` across:
+ * 1. `OCTOCODE_RUST_CORE_ADDON` env override
+ * 2. Platform package (`@octocodeai/octocode-agent-<platform>-<arch>/octocode-core.node`)
+ * 3. Packaged addon inside `dist/native/rust/<platform>-<arch>/octocode-core.node`
+ * 4. Monorepo cargo output (`../../target/release/octocode-core.node`)
+ */
+export function resolveRustCoreAddonPath(
+	packageDir: string = getPackageDir(),
+	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
+	arch: string = process.arch,
+): string | undefined {
+	const named = env[ADDON_ENV]?.trim();
+	if (named) return fs.existsSync(named) ? path.resolve(named) : undefined;
+	const platformKey = `${platform}-${arch}`;
+	const pkgName = `@octocodeai/octocode-agent-${platformKey}`;
+	const platformDir = `octocode-agent-${platformKey}`;
+	// 1. Platform optionalDependency package (nested or hoisted node_modules, or sibling under @octocodeai/).
+	let dir = path.resolve(packageDir);
+	for (let depth = 0; depth < 8; depth++) {
+		for (const candidate of [
+			path.join(dir, "node_modules", pkgName, "octocode-core.node"),
+			path.join(dir, "..", platformDir, "octocode-core.node"),
+		]) {
+			if (fs.existsSync(candidate)) return path.resolve(candidate);
+		}
+		const parent = path.resolve(dir, "..");
+		if (parent === dir) break;
+		dir = parent;
+	}
+	// 2. Packaged dist inside this package, then monorepo cargo output.
+	for (const candidate of [
+		path.join(packageDir, "dist", "native", "rust", platformKey, "octocode-core.node"),
+		path.join(packageDir, "..", "..", "target", "release", "octocode-core.node"),
+	]) {
+		if (fs.existsSync(candidate)) return path.resolve(candidate);
+	}
+	return undefined;
 }
 
-/** Load the in-process addon built by `yarn build:rust`; `undefined` when absent or unloadable. */
+/** Load the in-process addon (platform package, packaged dist, or `yarn build:rust`); `undefined` when absent or unloadable. */
 export function loadRustCoreNapi(): RustCoreNapiAddon | undefined {
 	if (cached) return cached.addon;
-	const file = path.resolve(addonPath());
+	const file = resolveRustCoreAddonPath();
 	let addon: RustCoreNapiAddon | undefined;
-	if (fs.existsSync(file)) {
+	if (file) {
 		try {
 			addon = createRequire(import.meta.url)(file) as RustCoreNapiAddon;
 		} catch {
@@ -63,7 +103,7 @@ export function isRustCoreNapiAvailable(): boolean {
 export class RustRuntimeMissingError extends Error {
 	constructor() {
 		super(
-			"The Rust runtime (target/release/octocode-core.node) is not built, so subagents cannot run. Build it with `yarn build:rust`.",
+			`The Rust runtime (octocode-core.node for ${process.platform}-${process.arch}) was not found. Install @octocodeai/octocode-agent-${process.platform}-${process.arch} or build from source with \`yarn build:rust\`.`,
 		);
 		this.name = "RustRuntimeMissingError";
 	}

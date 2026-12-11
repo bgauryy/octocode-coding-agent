@@ -1,6 +1,7 @@
 import { discoverProviderModels } from "@octocodeai/octocode-ai/providers/discovery";
 import { APP_NAME, getAgentDir } from "../config.ts";
 import { ModelRuntime } from "../core/model-runtime.ts";
+import { applyProviderVisibility, isModelHidden } from "../core/provider-models.ts";
 import { providerSourceGate } from "../core/provider-sources/gate.ts";
 import { SettingsManager } from "../core/settings-manager.ts";
 import { isOfflineModeEnabled } from "../utils/env-flag.ts";
@@ -23,17 +24,86 @@ export function discoveryLines(results: Discovery[]): string[] {
 	return lines;
 }
 
-/** Explicit, read-only vendor discovery; never makes an inference request. */
+const USAGE = [
+	`Usage: ${APP_NAME} models <list|discover> [options]`,
+	`  list [--provider <id>] [--json]             List configured models with default and off status (offline)`,
+	`  discover [--provider <id>] [--offline] [--json]  Compare vendor model IDs with the local catalog`,
+].join("\n");
+
+async function runModelsList(args: string[]): Promise<void> {
+	let providerId: string | undefined;
+	let json = false;
+	for (let index = 2; index < args.length; index++) {
+		const arg = args[index];
+		if (arg === "--provider") {
+			const value = args[++index];
+			if (!value || value.startsWith("--")) throw new Error("--provider requires an ID");
+			providerId = value;
+		} else if (arg === "--json") json = true;
+		else throw new Error(`Unknown models list argument: ${arg}`);
+	}
+	const settings = SettingsManager.create(process.cwd(), getAgentDir());
+	providerSourceGate.set(settings.getProviderSources());
+	const runtime = await ModelRuntime.create({ allowModelNetwork: false, refreshOnCreate: false });
+	try {
+		applyProviderVisibility(runtime, settings);
+		const disabled = new Set(settings.getDisabledProviders());
+		const hidden = settings.getHiddenModels();
+		const defaultProvider = settings.getDefaultProvider();
+		const defaultModel = settings.getDefaultModel();
+		const providers = providerId
+			? runtime.getProviders().filter((provider) => provider.id === providerId)
+			: runtime.getProviders().filter((provider) => runtime.hasConfiguredAuth(provider.id));
+		const rows = providers
+			.sort((a, b) => a.id.localeCompare(b.id))
+			.flatMap((provider) =>
+				runtime.getModels(provider.id).map((model) => ({
+					provider: provider.id,
+					id: model.id,
+					...(disabled.has(provider.id) ? { providerDisabled: true } : {}),
+					...(isModelHidden(hidden, provider.id, model.id) ? { hidden: true } : {}),
+					...(defaultProvider === provider.id && defaultModel === model.id ? { default: true } : {}),
+				})),
+			);
+		if (json) {
+			console.log(JSON.stringify({ defaultProvider, defaultModel, models: rows }, null, 2));
+			return;
+		}
+		if (rows.length === 0) {
+			console.log(
+				providerId
+					? `No models found for provider "${providerId}".`
+					: "No configured providers with models. Run /providers to sign in or add a key.",
+			);
+			return;
+		}
+		for (const row of rows) {
+			const tags = [
+				...(row.default ? ["default"] : []),
+				...(row.providerDisabled ? ["provider off"] : []),
+				...(row.hidden ? ["off"] : []),
+			];
+			const suffix = tags.length > 0 ? `  (${tags.join(", ")})` : "";
+			console.log(`${sanitizeTerminalText(row.provider)}/${sanitizeTerminalText(row.id)}${suffix}`);
+		}
+	} finally {
+		runtime.dispose();
+	}
+}
+
+/** Explicit, read-only model listing and vendor discovery; never makes an inference request. */
 export async function runModelDiscoveryCommand(args: string[]): Promise<boolean> {
 	if (args[0] !== "models") return false;
 	if (args.includes("--help") || args.includes("-h") || args[1] === "help" || args[1] === undefined) {
-		console.log(
-			`Usage: ${APP_NAME} models discover [--provider <id>] [--offline] [--json]\nLists vendor model IDs and compares them with the configured catalog. Unknown IDs need model metadata before use. --offline uses only the local catalog.`,
-		);
+		console.log(USAGE);
 		return true;
 	}
 	try {
-		if (args[1] !== "discover") throw new Error("Expected models discover");
+		if (args[1] === "list") {
+			await runModelsList(args);
+			return true;
+		}
+		if (args[1] !== "discover") throw new Error("Expected models list or models discover");
 		let providerId: string | undefined;
 		let offline = isOfflineModeEnabled();
 		let json = false;

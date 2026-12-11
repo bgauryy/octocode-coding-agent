@@ -5,7 +5,6 @@ import { agents as agentQueries, backlog as backlogQueries } from "../../../../d
 import type { DatabaseFollower } from "../shared/database-follower.ts";
 import { BACKLOG_CHANGE_CHANNEL } from "../shared/backlog-change.ts";
 import { BacklogBus } from "./bus.ts";
-import { BACKLOG_LINE_TYPE, statusLine } from "./status-line.ts";
 import { type BacklogOptions, openBacklog } from "./context.ts";
 import { type PeerWake, PeerNotifier } from "./peer-notify.ts";
 import type { RelatedView } from "./related.ts";
@@ -108,9 +107,6 @@ export function startBacklogFeed(
 	const stop = bus.on((event) => {
 		if (event.type === "change") {
 			api.channels.emit(BACKLOG_CHANGE_CHANNEL, { change: event.change, own: event.own });
-			// A line in the transcript and the web: a session entry, so nothing for the model and no turn.
-			const text = statusLine(event.change, event.own, resolveActor);
-			if (text) api.session.appendEntry(BACKLOG_LINE_TYPE, { text, ref: event.change.ref, change: event.change.kind });
 		}
 		notifier.handle(event);
 	});

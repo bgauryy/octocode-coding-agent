@@ -1,0 +1,22 @@
+{
+  "id": "octocode-stop-hook",
+  "role": "custom",
+  "customType": "octocode-stop-hook",
+  "text": "Stop hook feedback:\nrun the tests before you stop",
+  "complete": true,
+  "cards": [
+    {
+      "title": "⚑ Stop hook",
+      "meta": [
+        "continuing"
+      ],
+      "blocks": [
+        {
+          "type": "text",
+          "text": "run the tests before you stop"
+        }
+      ]
+    }
+  ],
+  "label": "stop hook"
+}

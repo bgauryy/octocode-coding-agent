@@ -108,7 +108,7 @@ async function start(extra: { debugLog?: string } = {}) {
 	const env = await createBridgeRuntime({ feature: hostFeature(seen) });
 	cleanups.push(env.cleanup);
 	const outcome: Promise<RustTuiOutcome> = runRustTuiMode(env.runtime, {
-		binary: peer.binary,
+		client: peer.client,
 		consoleLogFile: join(env.dir, "console.log"),
 		createFolderTrustAsker: () => async () => ({ ok: true }),
 		...extra,
@@ -189,21 +189,6 @@ describe("the bridge's host frames", () => {
 		await finish(client, outcome);
 	}, 60_000);
 
-	it("starts the client with a debug log only when one is named", async () => {
-		const quiet = await start();
-		quiet.client.send(helloFrame());
-		await quiet.client.wait((frame) => frame.type === "snapshot");
-		expect(quiet.client.argv).not.toContain("--debug-log");
-		await finish(quiet.client, quiet.outcome);
-
-		const logged = await start({ debugLog: "/tmp/octocode-tui-debug.log" });
-		logged.client.send(helloFrame());
-		await logged.client.wait((frame) => frame.type === "snapshot");
-		const at = logged.client.argv.indexOf("--debug-log");
-		expect(logged.client.argv[at + 1]).toBe("/tmp/octocode-tui-debug.log");
-		await finish(logged.client, logged.outcome);
-	}, 60_000);
-
 	it("applies the settings' terminal overrides again after a change: colour mode and sixel images", async () => {
 		plainTerminal();
 		vi.stubEnv("OCTOCODE_IMAGE_PROTOCOL", "sixel");
@@ -213,7 +198,6 @@ describe("the bridge's host frames", () => {
 		// Nothing detected and the extras off: no image protocol, and no image probe.
 		expect(ofType(client, "host.meta")[0]?.terminal).toMatchObject({ images: false, colorMode: "256color" });
 		expect(ofType(client, "host.meta")[0]?.terminal.imageProtocol).toBeUndefined();
-		expect(client.argv).not.toContain("--images");
 
 		let since = client.frames.length;
 		await client.request({ type: "settings.set", key: "terminal.trueColor", value: true });

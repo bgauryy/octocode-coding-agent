@@ -41,7 +41,6 @@ import { getApplicationPort } from "../src/core/application/index.ts";
 import { type ActivityData, entryActivity, nativeActivity } from "../src/core/application/service/activity-data.ts";
 import type { SessionEntry } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
-import { WAKE_TYPE } from "../src/core/wake-entry.ts";
 import { hostSettings, multiplexerFacts } from "../src/modes/rust-tui/meta.ts";
 import { createSessionUI, type PendingUiRequests } from "../src/modes/rpc/rpc-mode/ui-context.ts";
 import { notificationSequence } from "../src/octocode/ui/notify.ts";
@@ -1393,12 +1392,12 @@ describe("rust tui wire fixtures", () => {
 			[false, entry({ type: "label", targetId: "m1", label: "kept" })],
 			[false, custom("octocode-team", { members: 2 })],
 			[true, custom("octocode-turn", { ms: 4031, tools: 1 })],
-			[true, custom("octocode-backlog-line", { text: "B-12 done", ref: "B-12", change: "done" })],
+			[false, custom("octocode-backlog-line", { text: "B-12 done", ref: "B-12", change: "done" })],
 			[true, custom("octocode-notice-line", { text: "Lean prompt on", kind: "lean" })],
 			[true, custom("octocode-memory-pass", { text: "Memory saved 1 note", pass: "save", trigger: "turn" })],
 			[true, custom("octocode-compaction-note", { kind: "thrash-stop", reason: "Compaction stopped: no progress" })],
 			[false, custom("octocode-compaction-note", { kind: "downshift", reason: "Context reached the threshold" })],
-			[true, custom(WAKE_TYPE, { events: [{ kind: "timer", label: "Timer fired" }] })],
+			[false, custom("octocode-wake", { events: [{ kind: "timer", label: "Timer fired" }] })],
 			[false, native({ type: "turn_start" })],
 			[false, native({ type: "agent_end", messages: [], willRetry: false })],
 			[false, native({ type: "thinking_level_changed", level: "high" })],

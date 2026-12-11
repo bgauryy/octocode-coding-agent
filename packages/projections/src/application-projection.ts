@@ -142,9 +142,9 @@ export class ApplicationProjection {
 		const tools = new Map<string, FeedEvent>();
 		for (const tool of availableTools) {
 			const previous = this.tools.get(tool.toolCallId);
-			const nested = relatedTools(graph, new Set([tool.toolCallId])).filter(
-				(item) => item.toolCallId !== tool.toolCallId,
-			);
+			const nested = graph.children.has(tool.toolCallId)
+				? relatedTools(graph, new Set([tool.toolCallId])).filter((item) => item.toolCallId !== tool.toolCallId)
+				: [];
 			const embedded = linked.has(tool.toolCallId) || hasToolParent(tool, toolsById);
 			const sources = [snapshot?.sessionId, tool, embedded, ...nested];
 			if (previous && sameSources(this.sources.get(previous), sources)) {
@@ -225,10 +225,37 @@ export class ApplicationProjection {
 	}
 }
 
+function deepEqual(a: unknown, b: unknown): boolean {
+	if (Object.is(a, b)) return true;
+	if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
+	if (Array.isArray(a)) {
+		if (!Array.isArray(b) || a.length !== b.length) return false;
+		for (let i = 0; i < a.length; i++) {
+			if (!deepEqual(a[i], b[i])) return false;
+		}
+		return true;
+	}
+	if (Array.isArray(b)) return false;
+	const recA = a as Record<string, unknown>;
+	const recB = b as Record<string, unknown>;
+	const keysA = Object.keys(recA);
+	let countA = 0;
+	for (const key of keysA) {
+		if (recA[key] === undefined) continue;
+		countA++;
+		if (!deepEqual(recA[key], recB[key])) return false;
+	}
+	let countB = 0;
+	for (const key of Object.keys(recB)) {
+		if (recB[key] !== undefined) countB++;
+	}
+	return countA === countB;
+}
+
 /** The previous row when the rebuilt one has the same content; a streamed delta changes the text and skips the compare. */
 function unchanged(previous: FeedEvent | undefined, next: FeedEvent): FeedEvent {
 	if (!previous || previous.text !== next.text) return next;
-	return JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
+	return deepEqual(previous, next) ? previous : next;
 }
 
 /**

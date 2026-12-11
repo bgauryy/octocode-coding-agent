@@ -30,7 +30,7 @@ import {
 	applyOpenAIResponsesTranscriptMetadata,
 	applyOpenAIToolSearchMetadata,
 } from "./generate-models/openai-compat.ts";
-import { packageRoot, refreshesProvider } from "./generate-models/options.ts";
+import { generatorOptions, packageRoot, refreshesProvider } from "./generate-models/options.ts";
 import { KNOWN_PROVIDER_IDS, type KnownProvider } from "../src/types/ids.ts";
 import { applyModelsDevReasoningOptionMetadata, applyThinkingLevelMetadata } from "./generate-models/thinking.ts";
 import { applyUpstreamCorrections } from "./generate-models/upstream-corrections.ts";
@@ -86,8 +86,12 @@ async function generateModels() {
 	const beforeCorrections = structuredClone(allModels);
 	applyUpstreamCorrections(allModels);
 	const overrides = diffOverrides(beforeCorrections, allModels);
-	console.log(`Hand-curated overrides changed ${overrides.length} values from models.dev:`);
-	for (const line of overrides) console.log(`  ${line}`);
+	if (generatorOptions.verbose) {
+		console.log(`Hand-curated overrides changed ${overrides.length} values from models.dev:`);
+		for (const line of overrides) console.log(`  ${line}`);
+	} else {
+		console.log(`Hand-curated overrides: ${overrides.length} values applied (pass --verbose to list)`);
+	}
 	if (upstream) writeProviderCatalog(upstream);
 	addMissingOpenAiModels(allModels);
 	addDeepSeekAndAntLingModels(allModels);
@@ -142,14 +146,24 @@ async function generateModels() {
 	const publishedChat = Object.values(providers).flatMap((catalog) => Object.values(catalog.chat));
 	const totalModels = publishedChat.length;
 	const reasoningModels = publishedChat.filter((model) => model.reasoning).length;
+	const totalImages = Object.values(providers).reduce((sum, catalog) => sum + Object.keys(catalog.image).length, 0);
+	const totalClassifiers = Object.values(providers).reduce(
+		(sum, catalog) => sum + Object.keys(catalog.classifier).length,
+		0,
+	);
+	if (generatorOptions.verbose) {
+		console.log(`\nModel Statistics:`);
+		console.log(`  Total tool-capable models: ${totalModels}`);
+		console.log(`  Reasoning-capable models: ${reasoningModels}`);
 
-	console.log(`\nModel Statistics:`);
-	console.log(`  Total tool-capable models: ${totalModels}`);
-	console.log(`  Reasoning-capable models: ${reasoningModels}`);
-
-	for (const [provider, models] of Object.entries(providers)) {
+		for (const [provider, models] of Object.entries(providers)) {
+			console.log(
+				`  ${provider}: ${Object.keys(models.chat).length} chat models, ${Object.keys(models.image).length} image models, ${Object.keys(models.classifier).length} classifier models`,
+			);
+		}
+	} else {
 		console.log(
-			`  ${provider}: ${Object.keys(models.chat).length} chat models, ${Object.keys(models.image).length} image models, ${Object.keys(models.classifier).length} classifier models`,
+			`Model Statistics: ${totalModels} chat (${reasoningModels} reasoning), ${totalImages} image, ${totalClassifiers} classifier models across ${Object.keys(providers).length} providers`,
 		);
 	}
 }

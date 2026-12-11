@@ -1,6 +1,6 @@
-import { EventSourceParserStream } from "@ai-sdk/provider-utils";
 import { readWithIdleTimeout, streamIdleError } from "../api/ai-sdk/stream-idle.ts";
 import { raceWithAbortSignal } from "./abort.ts";
+import { createSseDecoder } from "./sse-decoder.ts";
 
 export interface ServerSentEvent {
 	event: string | null;
@@ -22,56 +22,41 @@ export function throwOnSseErrorEvent(event: ServerSentEvent): void {
 }
 
 /**
- * Vercel AI SDK owns SSE framing and field parsing; TextDecoder handles incremental UTF-8.
- * Some compatible endpoints omit the final blank line, so finish that frame at EOF.
- * Cancellation and early iterator disposal remain owned by the request adapter.
- *
- * The body is read here and written into the parser, not piped: a pipe keeps its own read of the body pending, and
- * when the consumer stops early that read rejects with `undefined` where nothing observes it (one unhandled rejection
- * per early exit on a fetch body). The pump below awaits every read itself, so a read cut short by the cancel is caught.
+ * Reads the body and decodes it with the registered SSE decoder (the Rust one in the app: framing, field parsing,
+ * incremental UTF-8 and the 16 MiB bound are its). Each network chunk makes one decoder call, so the cost per event
+ * stays small. Some compatible endpoints omit the final blank line, so the decoder finishes that frame at EOF.
+ * The body is released on every exit; `maxEventIdleMs` bounds the wait for the next event across any number of
+ * comment-only chunks.
  */
 export async function* iterateSseMessages(
 	body: ReadableStream<Uint8Array>,
 	signal?: AbortSignal,
 	options?: SseStreamOptions,
 ): AsyncGenerator<ServerSentEvent> {
-	const decoder = new TextDecoder();
-	const parser = new EventSourceParserStream({ maxBufferSize: 16 * 1024 * 1024 });
-	const writer = parser.writable.getWriter();
-	const events = parser.readable.getReader();
+	const decoder = createSseDecoder();
 	const source = body.getReader();
-	const pump = (async () => {
-		try {
-			for (;;) {
-				const { value, done } = await source.read();
-				if (done) {
-					await writer.write(`${decoder.decode()}\n\n`);
-					await writer.close();
-					return;
-				}
-				await writer.write(decoder.decode(value, { stream: true }));
-			}
-		} catch (error) {
-			await writer.abort(error).catch(() => {});
-		}
-	})();
+	const maxIdle = options?.maxEventIdleMs;
 	try {
-		while (true) {
+		let waitStart = Date.now();
+		for (;;) {
 			signal?.throwIfAborted();
+			const remaining = maxIdle === undefined ? undefined : Math.max(1, maxIdle - (Date.now() - waitStart));
 			const { value, done } = await readWithIdleTimeout(
-				raceWithAbortSignal(events.read(), signal),
-				options?.maxEventIdleMs,
-				() => streamIdleError(options!.maxEventIdleMs!, options?.url ?? ""),
+				raceWithAbortSignal(source.read(), signal),
+				remaining,
+				() => streamIdleError(maxIdle!, options?.url ?? ""),
 			);
 			signal?.throwIfAborted();
+			const events = done ? decoder.finish() : decoder.push(value);
+			for (const event of events) {
+				yield { event: event.event ?? null, data: event.data };
+				waitStart = Date.now();
+			}
 			if (done) return;
-			yield { event: value.event ?? null, data: value.data };
+			if (maxIdle !== undefined && Date.now() - waitStart >= maxIdle) throw streamIdleError(maxIdle, options?.url ?? "");
 		}
 	} finally {
 		await source.cancel().catch(() => {});
 		source.releaseLock();
-		await events.cancel().catch(() => {});
-		events.releaseLock();
-		await pump;
 	}
 }

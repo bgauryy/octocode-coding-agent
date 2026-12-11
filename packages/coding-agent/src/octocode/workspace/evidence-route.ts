@@ -2,7 +2,8 @@ import type { IncomingMessage } from "node:http";
 import { WORKSPACE_ROUTES } from "@octocodeai/octocode-contracts/protocol";
 import { EvidenceReadSchema, parseAnchor } from "@octocodeai/octocode-contracts/evidence";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import { redactData, redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../../core/session-manager/codec.ts";
 import { Value } from "typebox/value";
 import { readEvidence } from "../archive/evidence.ts";
 
@@ -49,7 +50,7 @@ export async function handleEvidenceRequest(
 	try {
 		const evidence = await read(anchor, cursor);
 		if (!Value.Check(EvidenceReadSchema, evidence)) throw new Error("The session returned an invalid evidence read.");
-		reply(200, redactData(evidence));
+		reply(200, redactValue(evidence));
 	} catch (error) {
 		reply(400, { error: redactSecrets(errorMessage(error)).slice(0, 500) });
 	}

@@ -393,6 +393,7 @@ fn the_contract_slice_fields_decode() {
         source: StartupModelSource::Project,
         provider: Some("openai".to_string()),
         id: Some("gpt-x".to_string()),
+        thinking_level: None,
     }))));
 
     let terminals: Vec<&HostTerminal> = decoded

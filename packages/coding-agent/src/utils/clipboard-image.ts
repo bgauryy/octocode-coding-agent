@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 import { runClipboardCommand } from "./clipboard-command.ts";
 import { detectSupportedImageMimeType } from "@octocodeai/octocode-ai/utils/mime";
-import { loadPhoton } from "./photon.ts";
+import { convertImageBytesToPng } from "../core/image/image-convert.ts";
 import { APPLICATION_IMAGE_MIME_TYPES } from "@octocodeai/octocode-contracts";
 import { isWSL } from "./wsl.ts";
 
@@ -49,28 +49,6 @@ function selectPreferredImageMimeType(mimeTypes: string[]): string | null {
 function isSupportedImageMimeType(mimeType: string): boolean {
 	const base = baseMimeType(mimeType);
 	return SUPPORTED_IMAGE_MIME_TYPES.some((t) => t === base);
-}
-
-/**
- * Convert unsupported image formats to PNG using Photon.
- * Returns null if conversion is unavailable or fails.
- */
-async function convertToPng(bytes: Uint8Array): Promise<Uint8Array | null> {
-	const photon = await loadPhoton();
-	if (!photon) {
-		return null;
-	}
-
-	try {
-		const image = photon.PhotonImage.new_from_byteslice(bytes);
-		try {
-			return image.get_bytes();
-		} finally {
-			image.free();
-		}
-	} catch {
-		return null;
-	}
 }
 
 // Undefined means the backend failed; null means it has no image. An empty
@@ -216,7 +194,7 @@ export async function readClipboardImage(options?: {
 
 	// Convert unsupported formats (e.g., Windows DIB data wrapped as BMP) to PNG
 	if (!isSupportedImageMimeType(image.mimeType)) {
-		const pngBytes = await convertToPng(image.bytes);
+		const pngBytes = await convertImageBytesToPng(image.bytes);
 		if (!pngBytes) {
 			return null;
 		}

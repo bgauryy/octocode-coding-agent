@@ -57,7 +57,7 @@ export async function cycleModel(host: SlashPort, direction: "forward" | "backwa
 	}
 }
 
-/** Opens the effort picker without a level; resolves when it closes. */
+/** Opens the effort picker without a level; supports `[level] [--set-default]` to save the global default. */
 export async function handleThinkingCommand(host: SlashPort, searchTerm?: string): Promise<void> {
 	const { session } = host;
 	const availableLevels = session.getAvailableThinkingLevels();
@@ -65,14 +65,26 @@ export async function handleThinkingCommand(host: SlashPort, searchTerm?: string
 		host.showStatus("This provider manages reasoning for this model. It exposes no selectable effort on this route.");
 		return;
 	}
-	if (!searchTerm) {
+	const tokens = (searchTerm ?? "").trim().split(/\s+/).filter(Boolean);
+	let persist = false;
+	const levelTokens: string[] = [];
+	for (const token of tokens) {
+		if (token === "--set-default" || token === "--default") persist = true;
+		else levelTokens.push(token);
+	}
+	const levelTerm = levelTokens.join(" ");
+	if (!levelTerm) {
+		if (persist) {
+			selectThinkingLevel(host, session.thinkingLevel, true);
+			return;
+		}
 		const saved = host.settingsManager.getDefaultThinkingLevel();
 		if (saved && saved !== session.thinkingLevel)
 			host.showStatus(`Saved default thinking level: ${saved}; this session runs at ${session.thinkingLevel}`);
 		return host.openThinkingPicker();
 	}
 
-	const normalized = searchTerm.trim().toLowerCase();
+	const normalized = levelTerm.toLowerCase();
 	const level = availableLevels.find((candidate) => candidate.toLowerCase() === normalized);
 	if (!level) {
 		// A typed level the model lacks is a usage slip, not a failure: say what this model offers.
@@ -81,12 +93,12 @@ export async function handleThinkingCommand(host: SlashPort, searchTerm?: string
 		host.showWarning(
 			availableLevels.length === 1 && availableLevels[0] === "off"
 				? `${name} has no reasoning effort to set: its only level is off. /model switches to a model that reasons.`
-				: `Unknown thinking level "${searchTerm}". ${name} takes ${availableLevels.join(", ")}.`,
+				: `Unknown thinking level "${levelTerm}". ${name} takes ${availableLevels.join(", ")}.`,
 		);
 		return;
 	}
 
-	selectThinkingLevel(host, level, false);
+	selectThinkingLevel(host, level, persist);
 }
 
 function selectThinkingLevel(host: SlashPort, level: ThinkingLevel, persist: boolean): void {
@@ -112,9 +124,21 @@ export async function handleModelCommand(host: SlashPort, searchTerm?: string): 
 		return;
 	}
 
-	// `/model <id> --set-default` (alias `--default`): switch this chat and save it as the global default.
-	const setDefault = searchTerm.endsWith("--set-default") || searchTerm.endsWith("--default");
-	const modelTerm = setDefault ? searchTerm.replace(/\s+--(?:set-)?default\s*$/, "").trim() : searchTerm.trim();
+	// `/model <id> --set-default [--local]`: switch this chat and save it as the global or project default.
+	const tokens = searchTerm.trim().split(/\s+/).filter(Boolean);
+	let setDefault = false;
+	let scope: "global" | "project" = "global";
+	const modelTokens: string[] = [];
+	for (const token of tokens) {
+		if (token === "--set-default" || token === "--default") setDefault = true;
+		else if (token === "--local" || token === "--project") scope = "project";
+		else modelTokens.push(token);
+	}
+	const modelTerm = modelTokens.join(" ");
+	if (!modelTerm) {
+		void host.openModelPicker();
+		return;
+	}
 
 	let model = await host.findExactModelMatch(modelTerm);
 	if (!model) {
@@ -137,15 +161,25 @@ export async function handleModelCommand(host: SlashPort, searchTerm?: string): 
 			);
 			await getApplicationPort(session).invoke("setModel", model, {
 				persist: setDefault,
-				scope: setDefault ? "global" : undefined,
+				scope: setDefault ? scope : undefined,
 			});
 			host.modelChanged();
-			host.showStatus(setDefault ? DEFAULT_MODEL(model.id) : `Model: ${model.id}`);
-			const project = setDefault ? host.settingsManager.getProjectSettings() : undefined;
-			if (project?.defaultModel !== undefined || project?.defaultProvider !== undefined)
+			host.showStatus(
+				setDefault
+					? scope === "project"
+						? `Project default model: ${model.id}`
+						: DEFAULT_MODEL(model.id)
+					: `Model: ${model.id}`,
+			);
+			const project = setDefault && scope === "global" ? host.settingsManager.getProjectSettings() : undefined;
+			if (project?.defaultModel !== undefined || project?.defaultProvider !== undefined) {
+				const projectLabel = project.defaultModel
+					? `${project.defaultProvider ?? model.provider}/${project.defaultModel}`
+					: `${project.defaultProvider ?? model.provider} (preferred model)`;
 				host.showWarning(
-					`This project's default model (${project.defaultProvider ?? model.provider}/${project.defaultModel ?? model.id}) takes precedence here; change it with /settings set --local.`,
+					`This project's default model (${projectLabel}) takes precedence here; run /model --set-default --local to update it.`,
 				);
+			}
 			if (rewrite) host.showWarning(rewrite);
 			void host.warnAboutAnthropicSubscriptionAuth(model);
 		} catch (error) {

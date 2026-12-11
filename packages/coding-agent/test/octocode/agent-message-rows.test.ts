@@ -9,8 +9,8 @@ import { ENTITY } from "../../src/octocode/shared/entity.ts";
 import { registerMessageRenderer, registerSendMessageTool } from "../../src/octocode/team/tools/messages.ts";
 import type { Team } from "../../src/octocode/team/session.ts";
 import type { Endpoint } from "@octocodeai/octocode-contracts/team";
+import { mailDisplays } from "../../src/octocode/team/tools/message-rows.ts";
 import { spilledMessage } from "../../src/octocode/team/session/spilled-message.ts";
-import { mailRows } from "../../src/octocode/team/tools/message-rows.ts";
 import { rendered, theme } from "./fake-host.ts";
 
 type Any = any;
@@ -77,15 +77,24 @@ describe("outgoing agent message rows", () => {
 
 describe("delivered agent mail rows", () => {
 	const { mail } = setup();
+	it("registers a renderer that returns cards", () => {
+		expect(mail({ details: { messages: [{ id: 1, from: "ink", text: "hi" }] } })).toHaveLength(1);
+	});
+
 	const at = Date.UTC(2026, 10, 15, 14, 5, 0);
-	const row = (entry: Record<string, unknown>, expanded: boolean) =>
-		rendered(
-			mail({ details: { messages: [{ at, text: BODY, replyRequired: false, ...entry }] } }, { expanded }, theme),
-		);
+	// The card as a person reads it: header, then the body.
+	const row = (entry: Record<string, unknown>, _expanded: boolean, endpoints?: (id: string) => Endpoint) => {
+		const card = mailDisplays(
+			{ details: { messages: [{ at, text: BODY, replyRequired: false, ...entry }] } },
+			endpoints,
+		)[0];
+		const body = card.blocks.map((block) => block.text).join("\n");
+		return `${[card.title, ...(card.meta ?? [])].join(" · ")}\n${body}`;
+	};
 
 	it("names the sender with its entity mark and role, the real recipient, number and kind", () => {
 		expect(row({ id: 51, from: "ink", sender: { role: "implementer" }, to: "kraken" }, false).split("\n")[0]).toMatch(
-			new RegExp(`^ ✉ ${ENTITY.subagent} ink\\(implementer\\) → kraken · #51 · FYI · \\d\\d:\\d\\d:\\d\\d$`),
+			new RegExp(`^✉ ${ENTITY.subagent} ink\\(implementer\\) → kraken · #51 · FYI · \\d\\d:\\d\\d:\\d\\d$`),
 		);
 		expect(row({ id: 52, from: "kraken", sender: { role: "main" }, to: "ink", replyRequired: true }, false)).toContain(
 			`✉ ${ENTITY.main} kraken(main) → ink · #52 · request ·`,
@@ -101,7 +110,7 @@ describe("delivered agent mail rows", () => {
 
 	it("falls back to the sender alone when the entry names no recipient, and never says `you`", () => {
 		const line = row({ id: 51, from: "ink", sender: { role: "implementer" } }, false).split("\n")[0];
-		expect(line).toMatch(/^ ✉ \S+ ink\(implementer\) · #51 · FYI · /);
+		expect(line).toMatch(/^✉ \S+ ink\(implementer\) · #51 · FYI · /);
 		expect(line).not.toContain("→");
 		expect(row({ id: 51, from: "ink", to: "kraken" }, false)).not.toContain("you");
 	});
@@ -112,9 +121,7 @@ describe("delivered agent mail rows", () => {
 			kraken: { id: "kraken", role: "main", worktree: "main", departed: true },
 		};
 		const message = { details: { messages: [{ at, id: 7, from: "ink", to: "kraken", text: "hi" }] } };
-		const header = rendered(mailRows(message, { expanded: false, endpoints: (id) => ends[id] ?? { id } }, theme)).split(
-			"\n",
-		)[0];
+		const header = row(message.details.messages[0], false, (id) => ends[id] ?? { id }).split("\n")[0];
 		expect(header).toMatch(
 			/ink\(implementer\) \[worktree fix, fix\/x, tmux [^\]]+\] → kraken\(main, left\) \[main\] · #7 · FYI · /,
 		);
@@ -123,7 +130,7 @@ describe("delivered agent mail rows", () => {
 
 	it("shows the whole body collapsed or expanded", () => {
 		for (const expanded of [false, true]) {
-			expect(row({ id: 51, from: "ink" }, expanded)).toMatch(/one\n\s+two\n\s+three\n\s+four\n\s+five$/);
+			expect(row({ id: 51, from: "ink" }, expanded)).toMatch(/one\ntwo\nthree\nfour\nfive$/);
 		}
 	});
 

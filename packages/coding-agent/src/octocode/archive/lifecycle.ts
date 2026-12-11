@@ -99,7 +99,7 @@ export function registerArchiveLifecycle(
 						// and must not be touched. The view is derived from committed events, so the next session projects again.
 						if (generation !== session) return;
 						// Another process is writing the same generated view; the events are already committed. Project again
-						// shortly (one pending retry, however many commits arrive) and warn only when the lock never frees.
+						// shortly (one pending retry, however many commits arrive) and give up quietly when the lock never frees.
 						if (isRecord(error) && error.code === "ELOCKED" && busy < PROJECTION_RETRIES) {
 							busy += 1;
 							retry ??= setTimeout(() => {
@@ -110,8 +110,10 @@ export function registerArchiveLifecycle(
 							return;
 						}
 						if (error instanceof ForeignViewError) foreign = error;
-						// A lock that never frees warns once; later commits get a fresh quiet retry budget.
 						else busy = 0;
+						// A lock another session still holds is contention, not a failure: the events are committed and the
+						// next commit projects again with a fresh retry budget, so nothing is shown.
+						if (isRecord(error) && error.code === "ELOCKED") return;
 						report(ctx, error);
 					}
 				})().finally(() => {

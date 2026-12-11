@@ -7,7 +7,6 @@ import {
 	lineCap,
 	lineProblem,
 	MEMORY_FILE_MAX_BYTES,
-	MEMORY_LINE_MAX_CHARS,
 	type MemoryLine,
 	memoryLineKey,
 	type MemorySection,
@@ -34,11 +33,14 @@ const SectionSchema = Type.Union([
 ]);
 const SourceSchema = Type.Union([Type.Literal("user"), Type.Literal("reflection"), Type.Literal("agent")]);
 
-const TextSchema = Type.String({ minLength: 1, maxLength: MEMORY_LINE_MAX_CHARS });
-const TargetSchema = Type.String({ minLength: 1, maxLength: 400 });
+/** Generous parser bounds; `lineProblem` enforces the 200-char file cap per op so one long line does not abort a pass. */
+const TextSchema = Type.String({ minLength: 1, maxLength: 1000 });
+const TargetSchema = Type.String({ minLength: 1, maxLength: 600 });
+const ReasonSchema = Type.String({ maxLength: 1000 });
+const NonEmptyReasonSchema = Type.String({ minLength: 1, maxLength: 1000 });
 
-const MemoryOpSchema = Type.Union([
-	Type.Object(
+const OP_SCHEMAS = {
+	add: Type.Object(
 		{
 			op: Type.Literal("add"),
 			section: SectionSchema,
@@ -50,7 +52,7 @@ const MemoryOpSchema = Type.Union([
 		},
 		{ additionalProperties: false },
 	),
-	Type.Object(
+	merge: Type.Object(
 		{
 			op: Type.Literal("merge"),
 			targets: Type.Array(TargetSchema, { minItems: 2, maxItems: 10 }),
@@ -60,7 +62,7 @@ const MemoryOpSchema = Type.Union([
 		},
 		{ additionalProperties: false },
 	),
-	Type.Object(
+	rewrite: Type.Object(
 		{
 			op: Type.Literal("rewrite"),
 			target: TargetSchema,
@@ -70,25 +72,53 @@ const MemoryOpSchema = Type.Union([
 		},
 		{ additionalProperties: false },
 	),
-	Type.Object(
-		{ op: Type.Literal("evict"), target: TargetSchema, reason: Type.Optional(Type.String({ maxLength: 200 })) },
+	evict: Type.Object(
+		{ op: Type.Literal("evict"), target: TargetSchema, reason: Type.Optional(ReasonSchema) },
 		{ additionalProperties: false },
 	),
-	Type.Object(
-		{ op: Type.Literal("flag"), target: TargetSchema, reason: Type.String({ minLength: 1, maxLength: 200 }) },
+	flag: Type.Object(
+		{ op: Type.Literal("flag"), target: TargetSchema, reason: NonEmptyReasonSchema },
 		{ additionalProperties: false },
 	),
+} as const;
+const OP_NAMES = Object.keys(OP_SCHEMAS).join(", ");
+const MemoryOpSchema = Type.Union([
+	OP_SCHEMAS.add,
+	OP_SCHEMAS.merge,
+	OP_SCHEMAS.rewrite,
+	OP_SCHEMAS.evict,
+	OP_SCHEMAS.flag,
 ]);
-const MemoryOpsSchema = Type.Array(MemoryOpSchema, { maxItems: 40 });
+const MAX_PARSED_OPS = 40;
 export type MemoryOp = Static<typeof MemoryOpSchema>;
 
 /** `value` as an op list (a model's JSON, say), or an error naming the first problems; nothing is applied. */
 export function parseMemoryOps(value: unknown): MemoryOp[] {
-	if (Value.Check(MemoryOpsSchema, value)) return value;
-	const errors = [...Value.Errors(MemoryOpsSchema, value)]
-		.slice(0, 3)
-		.map((error) => `${error.instancePath || "/"} ${error.message}`);
-	throw new Error(`Invalid memory ops: ${errors.join("; ")}`);
+	if (!Array.isArray(value)) throw new Error("Invalid memory ops: / must be array");
+	if (value.length > MAX_PARSED_OPS)
+		throw new Error(`Invalid memory ops: / must not have more than ${MAX_PARSED_OPS} items`);
+	const errors: string[] = [];
+	for (const [index, item] of value.entries()) {
+		if (typeof item !== "object" || item === null || Array.isArray(item)) {
+			errors.push(`/${index} must be object`);
+			continue;
+		}
+		const op = (item as Record<string, unknown>).op;
+		if (typeof op !== "string" || !Object.hasOwn(OP_SCHEMAS, op)) {
+			errors.push(`/${index}/op must be one of ${OP_NAMES} (got ${JSON.stringify(op) ?? "undefined"})`);
+			continue;
+		}
+		const schema = OP_SCHEMAS[op as keyof typeof OP_SCHEMAS];
+		if (!Value.Check(schema, item)) {
+			for (const error of Value.Errors(schema, item)) {
+				errors.push(`/${index} (${op})${error.instancePath} ${error.message}`);
+				if (errors.length >= 3) break;
+			}
+		}
+		if (errors.length >= 3) break;
+	}
+	if (errors.length > 0) throw new Error(`Invalid memory ops: ${errors.slice(0, 3).join("; ")}`);
+	return value as MemoryOp[];
 }
 
 export interface AppliedOps {

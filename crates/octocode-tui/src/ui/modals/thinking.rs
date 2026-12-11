@@ -1,11 +1,8 @@
 //! The thinking-level picker (`/effort`): the levels the current model accepts (from the snapshot's model,
-//! else `rpc get_available_thinking_levels`), the current one marked with `✓`, the level name in a 10-column label
-//! with its muted description (the level is not tinted; the selected one is accent and bold), no search line.
-//! Enter sends `app setThinking` (`rpc set_thinking_level`, on the RPC allowlist, when the host lacks the
-//! capability).
-//!
-//! Not drawn: the saved-default
-//! marker and `ctrl+s set as default` (the host sends neither the default nor a setter).
+//! else `rpc get_available_thinking_levels`), the current one marked with `✓`, the saved default marked with
+//! `· default`, the level name in a 10-column label with its muted description (the level is not tinted; the
+//! selected one is accent and bold), no search line. Enter sends `app setThinking` (`rpc set_thinking_level`,
+//! on the RPC allowlist, when the host lacks the capability); `ctrl+s` saves the highlighted level as default.
 
 use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
 use ratatui::text::{Line, Span};
@@ -51,8 +48,16 @@ impl PickSource for ThinkingSource {
 
     fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let key = ctx.store.keymap.shortcut_text(cmd::THINKING_CYCLE);
+        let default_note = ctx
+            .store
+            .session
+            .startup_model
+            .as_ref()
+            .and_then(|s| s.thinking_level.as_ref())
+            .map(|level| format!(" · default: {}", level.as_str()))
+            .unwrap_or_default();
         vec![Line::from(Span::styled(
-            format!("{key} cycles levels in this chat"),
+            format!("{key} cycles levels in this chat{default_note}"),
             ctx.theme.style(Token::Muted),
         ))]
     }
@@ -68,6 +73,12 @@ impl PickSource for ThinkingSource {
             .model
             .as_ref()
             .and_then(|model| model.thinking_level.clone());
+        let saved_default = ctx
+            .store
+            .session
+            .startup_model
+            .as_ref()
+            .and_then(|startup| startup.thinking_level.as_ref());
         let levels = levels(ctx.store)?;
         Some(
             levels
@@ -83,16 +94,16 @@ impl PickSource for ThinkingSource {
                     // one gap after it; the selected label is accent and bold.
                     let label = plain(level.as_str());
                     let pad = 10usize.saturating_sub(crate::text::str_width(&label)) + 1;
-                    Entry::new(
-                        index,
-                        Line::from(vec![
-                            Span::styled(mark, ctx.theme.style(Token::Accent)),
-                            Span::styled(label, ctx.theme.style(Token::Text)),
-                            Span::raw(" ".repeat(pad)),
-                            Span::styled(description(level), ctx.theme.style(Token::Muted)),
-                        ]),
-                    )
-                    .label(1)
+                    let mut spans = vec![
+                        Span::styled(mark, ctx.theme.style(Token::Accent)),
+                        Span::styled(label, ctx.theme.style(Token::Text)),
+                        Span::raw(" ".repeat(pad)),
+                        Span::styled(description(level), ctx.theme.style(Token::Muted)),
+                    ];
+                    if saved_default == Some(level) {
+                        spans.push(Span::styled(" · default", ctx.theme.style(Token::Accent)));
+                    }
+                    Entry::new(index, Line::from(spans)).label(1)
                 })
                 .collect(),
         )
@@ -293,6 +304,30 @@ mod tests {
         let store = store_with(Vec::new());
         let (rows, _) = draw(&layer(&store), &store, 70, 12);
         assert!(screen(&rows).contains("No thinking levels for this model"));
+    }
+
+    #[test]
+    fn saved_default_thinking_level_is_marked_on_the_row_and_header() {
+        use crate::protocol::{StartupModel, StartupModelSource};
+        let mut store = store_with(vec![
+            ThinkingLevel::Off,
+            ThinkingLevel::Medium,
+            ThinkingLevel::High,
+        ]);
+        store.session.startup_model = Some(StartupModel {
+            source: StartupModelSource::Global,
+            provider: None,
+            id: None,
+            thinking_level: Some(ThinkingLevel::High),
+        });
+        let (rows, _) = draw(&layer(&store), &store, 90, 14);
+        let text = screen(&rows);
+        assert!(text.contains("default: high"), "{text}");
+        assert!(
+            rows.iter()
+                .any(|row| row.contains("high") && row.contains("· default")),
+            "{text}"
+        );
     }
 
     #[test]

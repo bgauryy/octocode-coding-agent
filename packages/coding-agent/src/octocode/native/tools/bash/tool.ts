@@ -1,5 +1,5 @@
 import { bashGuidelines } from "./guidelines.ts";
-import { bashDisplay } from "../../../files/display.ts";
+import { bashDisplay, jobMessageDisplay } from "../../../files/display.ts";
 import { renderPrompt } from "../../../../core/prompt-template.ts";
 import type { FeatureSetup, FeatureContext } from "../../../../core/features/index.ts";
 import { bashSessionEnv } from "../../../../core/tools/bash.ts";
@@ -18,7 +18,7 @@ import { sleepHint } from "../../../files/bash/long-commands.ts";
 import { hostQuirkHint } from "../../../files/bash/host-hints.ts";
 import { shellTypeMisuse } from "../../../files/bash/shell-type.ts";
 import type { BashDetails } from "../../../files/outcome.ts";
-import { renderBashCall, renderBashResult, renderJobMessage } from "../../../files/render.ts";
+import { renderBashCall, renderBashResult } from "../../../files/render.ts";
 import { adoptFullOutput, CLAMP_NOTE, foregroundFailure, orphanNotice } from "../../../files/bash/results.ts";
 import {
 	beginVerification,
@@ -182,9 +182,7 @@ export function registerBashTool(
 		rows.stop();
 		current = undefined;
 	});
-	api.renderers.message(JOB_TYPE, (message, { expanded, outputPad }, theme) =>
-		renderJobMessage(contentText(message.content), expanded, theme, outputPad ?? 1, message.details),
-	);
+	api.renderers.message(JOB_TYPE, (message) => jobMessageDisplay(contentText(message.content), message.details));
 
 	if (commands) registerJobsCommand(commands, jobs, work, links);
 

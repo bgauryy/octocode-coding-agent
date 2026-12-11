@@ -26,7 +26,7 @@ import { wakeDetails, wakeEvent, wakeText } from "./model.ts";
 import { renderPrompt } from "../../core/prompt-template.ts";
 import type { Subcommands } from "../shared/commands.ts";
 import { wakeGateOf } from "../wake/gate.ts";
-import { renderTimerMessage } from "./render.ts";
+import { timerMessageDisplay } from "./render.ts";
 import { timerWorkRows } from "./work.ts";
 import { TimerScheduler } from "./scheduler.ts";
 import type { LiveJob } from "./job-poll.ts";
@@ -329,9 +329,7 @@ export function registerTimers(
 		scheduler = undefined;
 		current = undefined;
 	});
-	api.renderers.message(TIMER_TYPE, (message, { expanded, outputPad }, theme) =>
-		renderTimerMessage(message.details, contentText(message.content), expanded, theme, outputPad ?? 1),
-	);
+	api.renderers.message(TIMER_TYPE, (message) => timerMessageDisplay(message.details, contentText(message.content)));
 	const notify = timerTool({
 		db,
 		workspaceId: (ctx) => bound(ctx.cwd).workspace.id,

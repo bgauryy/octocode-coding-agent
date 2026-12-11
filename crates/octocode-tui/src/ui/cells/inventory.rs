@@ -192,16 +192,6 @@ fn samples() -> Vec<(&'static str, Cell)> {
                 json!({ "id": "n", "kind": "notice", "at": 0.0, "text": "Changed under you: a.ts", "source": "host" }),
             ),
         ),
-        (
-            "activity: wake row",
-            activity(
-                json!({ "id": "w", "kind": "octocode-wake", "at": 0.0, "text": "woke", "source": "host",
-                "data": { "events": [
-                    { "kind": "monitor.alert", "label": "ci-watch", "from": "system monitor" },
-                    { "kind": "job.exit", "label": "job j7 finished" },
-                    { "kind": "agent.report", "label": "warm-carp reported" }] } }),
-            ),
-        ),
     ]
 }
 

@@ -13,9 +13,63 @@ CREATE TABLE IF NOT EXISTS record_anchors (
   record_id TEXT NOT NULL,
   anchor TEXT NOT NULL,
   created_at INTEGER NOT NULL,
+  anchor_lc TEXT NOT NULL DEFAULT '',
+  session_id TEXT,
   PRIMARY KEY (workspace_id, store, record_id, anchor)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS record_anchors_lookup ON record_anchors(workspace_id, store, anchor);
 `;
+
+/** Indexes over the derived columns; created after `upgrade` has added the columns to a table that predates them. */
+const DERIVED_INDEXES = `
+CREATE INDEX IF NOT EXISTS record_anchors_lc ON record_anchors(workspace_id, store, anchor_lc);
+CREATE INDEX IF NOT EXISTS record_anchors_session ON record_anchors(store, session_id);
+`;
+
+const COMPACTION_PREFIX = "compaction:";
+
+/** The session of a compaction record ID `compaction:<sessionId>:<entryId>`; undefined for any other record. */
+export function sessionOf(store: RecordAnchorStore, recordId: string): string | undefined {
+	if (store !== "compaction" || !recordId.startsWith(COMPACTION_PREFIX)) return undefined;
+	const end = recordId.indexOf(":", COMPACTION_PREFIX.length);
+	return end > COMPACTION_PREFIX.length ? recordId.slice(COMPACTION_PREFIX.length, end) : undefined;
+}
+
+const columnsOf = (db: DatabaseSync): Set<string> =>
+	new Set(
+		db
+			.prepare("SELECT name FROM pragma_table_info('record_anchors')")
+			.all()
+			.map((row) => String(row.name)),
+	);
+
+/** Adds `anchor_lc` and `session_id` to a table that predates them, fills them for existing rows and indexes them. */
+function upgrade(db: DatabaseSync): void {
+	const columns = columnsOf(db);
+	if (columns.has("anchor_lc") && columns.has("session_id")) {
+		db.exec(DERIVED_INDEXES);
+		return;
+	}
+	if (!columns.has("anchor_lc")) db.exec("ALTER TABLE record_anchors ADD COLUMN anchor_lc TEXT NOT NULL DEFAULT ''");
+	if (!columns.has("session_id")) db.exec("ALTER TABLE record_anchors ADD COLUMN session_id TEXT");
+	const update = db.prepare(
+		"UPDATE record_anchors SET anchor_lc = ?, session_id = ? WHERE workspace_id = ? AND store = ? AND record_id = ? AND anchor = ?",
+	);
+	const rows = db.prepare("SELECT workspace_id, store, record_id, anchor FROM record_anchors").all();
+	for (const row of rows) {
+		const store = String(row.store) as RecordAnchorStore;
+		const recordId = String(row.record_id);
+		const anchor = String(row.anchor);
+		update.run(
+			anchor.toLowerCase(),
+			sessionOf(store, recordId) ?? null,
+			String(row.workspace_id),
+			store,
+			recordId,
+			anchor,
+		);
+	}
+	db.exec(DERIVED_INDEXES);
+}
 
 /**
  * Connections whose table is known to exist. Only a check made outside a transaction counts: a table created inside one
@@ -26,16 +80,23 @@ const ensured = new WeakSet<DatabaseSync>();
 const exists = (db: DatabaseSync) =>
 	db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'record_anchors'").get() !== undefined;
 
+const current = (db: DatabaseSync): boolean => {
+	const columns = columnsOf(db);
+	return columns.has("anchor_lc") && columns.has("session_id");
+};
+
 function readable(db: DatabaseSync): boolean {
 	if (ensured.has(db)) return true;
 	if (!exists(db)) return false;
+	if (!current(db)) inTransaction(db, () => upgrade(db));
 	if (!db.isTransaction) ensured.add(db);
 	return true;
 }
 
 function ensure(db: DatabaseSync): void {
 	if (ensured.has(db)) return;
-	if (!exists(db)) inTransaction(db, () => db.exec(SCHEMA));
+	if (!exists(db)) inTransaction(db, () => db.exec(`${SCHEMA}${DERIVED_INDEXES}`));
+	else if (!current(db)) inTransaction(db, () => upgrade(db));
 	if (!db.isTransaction) ensured.add(db);
 }
 
@@ -73,9 +134,10 @@ export function upsert(
 			recordId,
 		);
 		const insert = db.prepare(
-			"INSERT OR IGNORE INTO record_anchors (workspace_id, store, record_id, anchor, created_at) VALUES (?, ?, ?, ?, ?)",
+			"INSERT OR IGNORE INTO record_anchors (workspace_id, store, record_id, anchor, created_at, anchor_lc, session_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
 		);
-		for (const anchor of merged) insert.run(workspaceId, store, recordId, anchor, at);
+		const sessionId = sessionOf(store, recordId) ?? null;
+		for (const anchor of merged) insert.run(workspaceId, store, recordId, anchor, at, anchor.toLowerCase(), sessionId);
 	});
 }
 
@@ -134,7 +196,7 @@ export function matchingRecordIds(
 	for (const token of tokens) {
 		const escaped = escapeLike(token);
 		clauses.push(
-			"(LOWER(anchor) = ? OR LOWER(anchor) LIKE ? ESCAPE '\\' OR LOWER(anchor) LIKE ? ESCAPE '\\' OR LOWER(anchor) LIKE ? ESCAPE '\\')",
+			"(anchor_lc = ? OR anchor_lc LIKE ? ESCAPE '\\' OR anchor_lc LIKE ? ESCAPE '\\' OR anchor_lc LIKE ? ESCAPE '\\')",
 		);
 		params.push(token, `${escaped}:%`, `%/${escaped}`, `%/${escaped}:%`);
 	}
@@ -149,12 +211,13 @@ export function matchingRecordIds(
 /** Removes compaction anchor rows belonging to erased session IDs (`compaction:<sessionId>:<entryId>`). */
 export function eraseSessions(db: DatabaseSync, sessionIds: readonly string[]): number {
 	if (sessionIds.length === 0 || !readable(db)) return 0;
-	let removed = 0;
-	const stmt = db.prepare("DELETE FROM record_anchors WHERE store = 'compaction' AND record_id LIKE ? ESCAPE '\\'");
-	for (const id of new Set(sessionIds)) {
-		removed += Number(stmt.run(`compaction:${escapeLike(id)}:%`).changes);
-	}
-	return removed;
+	return Number(
+		db
+			.prepare(
+				"DELETE FROM record_anchors WHERE store = 'compaction' AND session_id IN (SELECT value FROM json_each(?))",
+			)
+			.run(JSON.stringify([...new Set(sessionIds)])).changes,
+	);
 }
 
 /** Removes workspace rows on `purge.workspace`, sparing compaction anchors of `keepSessions` on the mirror. */
@@ -163,14 +226,12 @@ export function purgeWorkspace(db: DatabaseSync, workspaceId: string, keepSessio
 	if (keepSessions.length === 0) {
 		return Number(db.prepare("DELETE FROM record_anchors WHERE workspace_id = ?").run(workspaceId).changes);
 	}
-	const keepClauses = [...new Set(keepSessions)].map(() => "record_id NOT LIKE ? ESCAPE '\\'");
-	const keepParams = [...new Set(keepSessions)].map((id) => `compaction:${escapeLike(id)}:%`);
 	return Number(
 		db
 			.prepare(
-				`DELETE FROM record_anchors WHERE workspace_id = ? AND (store != 'compaction' OR (${keepClauses.join(" AND ")}))`,
+				"DELETE FROM record_anchors WHERE workspace_id = ? AND (store != 'compaction' OR session_id IS NULL OR session_id NOT IN (SELECT value FROM json_each(?)))",
 			)
-			.run(workspaceId, ...keepParams).changes,
+			.run(workspaceId, JSON.stringify([...new Set(keepSessions)])).changes,
 	);
 }
 
@@ -180,11 +241,11 @@ export function keepOnly(db: DatabaseSync, keepSessions: readonly string[] = [])
 	if (keepSessions.length === 0) {
 		return Number(db.prepare("DELETE FROM record_anchors").run().changes);
 	}
-	const keepClauses = [...new Set(keepSessions)].map(() => "record_id NOT LIKE ? ESCAPE '\\'");
-	const keepParams = [...new Set(keepSessions)].map((id) => `compaction:${escapeLike(id)}:%`);
 	return Number(
 		db
-			.prepare(`DELETE FROM record_anchors WHERE store != 'compaction' OR (${keepClauses.join(" AND ")})`)
-			.run(...keepParams).changes,
+			.prepare(
+				"DELETE FROM record_anchors WHERE store != 'compaction' OR session_id IS NULL OR session_id NOT IN (SELECT value FROM json_each(?))",
+			)
+			.run(JSON.stringify([...new Set(keepSessions)])).changes,
 	);
 }

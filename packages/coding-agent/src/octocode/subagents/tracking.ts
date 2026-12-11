@@ -2,8 +2,6 @@ import { renderPrompt } from "../../core/prompt-template.ts";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Usage } from "@octocodeai/octocode-ai";
-import type { FeatureContext } from "../../core/features/index.ts";
-import { notify } from "../shared/commands.ts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { existingLibrary } from "../history/archive.ts";
 import { shortPath } from "../../utils/display-path.ts";
@@ -121,12 +119,7 @@ function contextWindowOf(reply: Record<string, unknown> | undefined, find: Model
  * Progress of a run into `details` (tool lines, usage, the latest screenshot), mirrored to `onUpdate`. A reply from a model
  * without pricing (looked up in this session's registry) marks the run's cost `n/a`.
  */
-export function tracker(
-	identity: Identity,
-	details: RunDetails,
-	find: ModelLookup,
-	ctx?: Pick<FeatureContext, "hasUI" | "ui">,
-) {
+export function tracker(identity: Identity, details: RunDetails, find: ModelLookup) {
 	const writer = new ShotWriter(shotsDir(), details.runId ? `${identity.id}-${details.runId}` : identity.id);
 	const track = (onUpdate: AgentUpdate | undefined) => {
 		const send = throttled<Parameters<AgentUpdate>[0]>(
@@ -159,20 +152,6 @@ export function tracker(
 				else delete details.waiting;
 			}
 			if (compacting !== undefined) {
-				if (ctx?.hasUI) {
-					const failed = (compactions?.failed ?? 0) > (details.compactions?.failed ?? 0);
-					const aborted = (compactions?.aborted ?? 0) > (details.compactions?.aborted ?? 0);
-					const outcome = compacting ? "started" : failed ? "failed" : aborted ? "cancelled" : "finished";
-					try {
-						notify(
-							ctx.ui,
-							`Subagent ${identity.id} (${identity.role ?? "agent"}) compaction ${outcome}.${compactions ? ` ${compactionNote({ compactions })}` : ""}`,
-							failed ? "warning" : "info",
-						);
-					} catch {
-						// The originating session may have been replaced while its child shuts down.
-					}
-				}
 				if (compacting) details.compacting = true;
 				else delete details.compacting;
 			}

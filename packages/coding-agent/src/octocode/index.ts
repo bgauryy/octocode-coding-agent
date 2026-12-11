@@ -94,7 +94,6 @@ import { connectGuard } from "./compose-guard.ts";
 import { registerCollab } from "./native/tools/coordinate/tool.ts";
 import { registerToolGates } from "./tool-gates.ts";
 import { registerTurnSetup } from "./turn.ts";
-import { registerContextRows } from "./ui/context-row.ts";
 import { registerStallRecorder } from "./profiler/stalls.ts";
 import { registerActivity } from "./ui/activity.ts";
 import { packageVersion, registerUi } from "./ui/chrome.ts";
@@ -185,7 +184,6 @@ export default function octocode(host: FeatureSetup): void {
 			later.get("hooks").suspend?.(),
 		]);
 	});
-	registerContextRows(api);
 	registerLeaveConfirmation(api, { isSubagent, jobs, agents: () => agents, external: () => external });
 	registerCheckpoints(api, checkpoints, (file) => guard.forget(file), commands);
 	registerTeamSessions(api, team, checkpoints, { commands, isSubagent, serving: () => agents?.serving() ?? [] });

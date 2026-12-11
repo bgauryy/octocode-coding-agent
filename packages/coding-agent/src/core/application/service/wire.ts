@@ -6,7 +6,7 @@ import {
 	type ApplicationMessage,
 	type ApplicationSnapshot,
 } from "@octocodeai/octocode-contracts";
-import { redactData } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../../session-manager/codec.ts";
 import { SecretStream } from "../../secret-stream.ts";
 
 /**
@@ -106,12 +106,12 @@ export class ApplicationWire {
 		switch (event.type) {
 			case "message.completed":
 				this.messages.delete(event.message.id);
-				return encode ? redactData(event) : FOLLOWED;
+				return encode ? redactValue(event) : FOLLOWED;
 			case "message.started": {
-				if (event.message.complete) return encode ? redactData(event) : FOLLOWED;
+				if (event.message.complete) return encode ? redactValue(event) : FOLLOWED;
 				const blocks = this.blocks(event.message.id);
 				this.sync(blocks, event.message.content, event.message.full !== undefined);
-				return encode ? { type: event.type, message: this.show(redactData(event.message), blocks) } : FOLLOWED;
+				return encode ? { type: event.type, message: this.show(redactValue(event.message), blocks) } : FOLLOWED;
 			}
 			case "message.delta": {
 				const blocks = this.blocks(event.messageId);
@@ -123,24 +123,24 @@ export class ApplicationWire {
 				if (ended) this.release(ended, ended.stream.flush());
 				this.sync(blocks, event.content, event.full !== undefined, hint);
 				if (!encode) return FOLLOWED;
-				const safe = redactData({ ...event, delta: "" });
+				const safe = redactValue({ ...event, delta: "" });
 				if (!blocks.size || !safe.content) return safe;
 				const shown = this.show({ id: event.messageId, text: safe.text ?? "", content: safe.content }, blocks);
 				return { ...safe, text: shown.text, content: shown.content };
 			}
 			case "session.reset": {
 				if (!encode) return FOLLOWED;
-				const safe = redactData(event);
+				const safe = redactValue(event);
 				return { ...safe, messages: safe.messages.map((message) => this.shown(message)) };
 			}
 			default:
-				return encode ? redactData(event) : FOLLOWED;
+				return encode ? redactValue(event) : FOLLOWED;
 		}
 	}
 
 	/** A redacted snapshot whose streaming messages show what their appends continue. */
 	snapshot(snapshot: ApplicationSnapshot): ApplicationSnapshot {
-		const safe = redactData(snapshot);
+		const safe = redactValue(snapshot);
 		return { ...safe, messages: safe.messages.map((message) => this.shown(message)) };
 	}
 
@@ -182,7 +182,7 @@ export class ApplicationWire {
 			type: "message.delta",
 			messageId: event.messageId,
 			delta: released,
-			block: { index, length, ...(block.previewed ? { full: redactData(display.full) } : {}) },
+			block: { index, length, ...(block.previewed ? { full: redactValue(display.full) } : {}) },
 		};
 	}
 

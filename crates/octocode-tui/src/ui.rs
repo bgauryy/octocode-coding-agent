@@ -16,6 +16,7 @@ pub mod accessibility;
 pub mod banner;
 pub mod cells;
 pub mod component;
+pub mod design;
 pub mod editor;
 pub mod footer;
 pub mod inline;
@@ -31,6 +32,7 @@ pub mod rich;
 pub mod transcript;
 pub mod working;
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ratatui::Frame;
@@ -77,7 +79,44 @@ pub struct ViewState {
     pub ctrl_c_cleared: bool,
     /// Regular mode: what is in the terminal's scrollback; `None` in fullscreen.
     pub inline: Option<inline::InlineView>,
+    /// Cached SGR-parsed & wrapped widget rows, invalidated only when widgets, width, or muted theme style change.
+    widget_cache: WidgetRowsCache,
     next_frame: Option<Duration>,
+}
+
+/// Cached wrapped widget rows for `AboveEditor` and `BelowEditor`.
+#[derive(Default)]
+struct WidgetRowsCache {
+    key: Option<(u64, u16, Style)>,
+    above: Arc<Vec<OwnedRow>>,
+    below: Arc<Vec<OwnedRow>>,
+}
+
+impl WidgetRowsCache {
+    fn rows(
+        &mut self,
+        store: &Store,
+        theme: &Theme,
+        width: u16,
+    ) -> (Arc<Vec<OwnedRow>>, Arc<Vec<OwnedRow>>) {
+        let key = (store.status.widgets.rev(), width, theme.style(Token::Muted));
+        if self.key != Some(key) {
+            self.above = Arc::new(widget_rows_owned(
+                store,
+                theme,
+                WidgetPlacement::AboveEditor,
+                width,
+            ));
+            self.below = Arc::new(widget_rows_owned(
+                store,
+                theme,
+                WidgetPlacement::BelowEditor,
+                width,
+            ));
+            self.key = Some(key);
+        }
+        (Arc::clone(&self.above), Arc::clone(&self.below))
+    }
 }
 
 impl ViewState {
@@ -277,8 +316,7 @@ pub fn render_root(
     let working = working::WorkingRow;
     let queue = queue::QueueArea;
 
-    let above_owned = widget_rows_owned(store, theme, WidgetPlacement::AboveEditor, width);
-    let below_owned = widget_rows_owned(store, theme, WidgetPlacement::BelowEditor, width);
+    let (above_owned, below_owned) = view.widget_cache.rows(store, theme, width);
     let (above_len, below_len) = (above_owned.len(), below_owned.len());
 
     let mut rest = area;
@@ -351,9 +389,14 @@ pub fn render_root(
     }
 
     pointer::paint_menu(&ctx, view, buf);
-    let rehovered = view.pointer.rehover(&view.interact, now);
+    let prev_scrollbar = matches!(view.pointer.hovered, Some(Target::Scrollbar { .. }));
+    let rehovered_any = view.pointer.rehover(&view.interact, now);
+    let next_scrollbar = matches!(view.pointer.hovered, Some(Target::Scrollbar { .. }));
     apply_hover_pass(view, buf, theme);
     tooltip_pass(&ctx, view, buf, now);
+    // `apply_hover_pass` and `tooltip_pass` already painted the new hover state for this frame;
+    // only the scrollbar paints its hover highlight earlier during `Transcript::render`.
+    let rehovered = rehovered_any && (prev_scrollbar || next_scrollbar);
 
     // A dialog draws over the whole area, so all of it is in use.
     let top = if view.inline.is_some() && view.layers.iter().next().is_none() {

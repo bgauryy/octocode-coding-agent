@@ -1,5 +1,6 @@
 import { sha256 } from "@octocodeai/octocode-common/atomic-file";
-import { redactData, redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../../../core/session-manager/codec.ts";
 import { saveContentCopy, saveFullOutput } from "../../shared/spill.ts";
 import { capChars } from "../../shared/util.ts";
 import { ERR, MAX_FRAME_BYTES, RpcError } from "../protocol.ts";
@@ -36,7 +37,7 @@ export function boundedText(text: string): string {
 let last: { key: string; bounded: string } | undefined;
 
 export function boundedExternal(value: unknown): unknown {
-	const safe = redactData(value);
+	const safe = redactValue(value);
 	const text = JSON.stringify(safe);
 	const bytes = Buffer.byteLength(text);
 	if (bytes <= MAX_FRAME_BYTES / 2) return safe;

@@ -1,9 +1,11 @@
+import { type ChildProcess, spawn } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TerminalClientFrame, TerminalHostFrame } from "@octocodeai/octocode-contracts";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { spawnClient, TransportClosedError } from "../src/modes/rust-tui/transport.ts";
+import type { Duplex } from "node:stream";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { type AdoptClientOptions, adoptClient, TransportClosedError } from "../src/modes/rust-tui/transport.ts";
 
 /**
  * A scripted fd-3 peer standing in for the Rust client: it speaks NDJSON on the fd named by `--ipc-fd`, reports what
@@ -68,12 +70,25 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
+const peers: ChildProcess[] = [];
+afterEach(() => {
+	for (const child of peers.splice(0)) child.kill("SIGKILL");
+});
+
+/** The peer on the far end of a socketpair; the host side adopts the near end as the launcher's child adopts fd 3. */
+function startPeer(mode: string, options: AdoptClientOptions = {}) {
+	const child = spawn(peer, ["--ipc-fd", "3", mode], { stdio: ["ignore", "ignore", "inherit", "pipe"] });
+	peers.push(child);
+	const left = new Promise<number | null>((resolve) => child.once("exit", (code) => resolve(code)));
+	return { client: adoptClient({ ...options, channel: child.stdio[3] as Duplex }), left };
+}
+
 const reasons = (frames: TerminalClientFrame[]) =>
 	frames.map((frame) => (frame.type === "resync" ? frame.reason : frame.type));
 
 describe("terminal client transport", () => {
-	it("greets, carries frames both ways over fd 3 and ends when the client leaves", async () => {
-		const client = spawnClient(peer, ["echo"]);
+	it("greets, carries frames both ways over the channel and ends when the client leaves", async () => {
+		const { client, left } = startPeer("echo");
 		const hello = await client.hello;
 		expect(hello).toMatchObject({ type: "hello", protocol: 2, client: "octocode-tui" });
 
@@ -83,7 +98,8 @@ describe("terminal client transport", () => {
 		})();
 		await client.send({ type: "ui.dismiss", id: "u1" });
 		await client.send({ type: "notify", sequence: "bye" });
-		expect(await client.exited).toBe(0);
+		expect(await left).toBe(0);
+		await client.exited;
 		await reading;
 
 		const seen = reasons(frames);
@@ -105,35 +121,27 @@ describe("terminal client transport", () => {
 		expect(() => client.send({ type: "ui.dismiss", id: "u2" })).toThrow(TransportClosedError);
 	});
 
-	it("refuses a client of another protocol and kills it", async () => {
-		const client = spawnClient(peer, ["mismatch"]);
+	it("refuses a client of another protocol and closes the channel", async () => {
+		const { client } = startPeer("mismatch");
 		await expect(client.hello).rejects.toThrow(/protocol 1; this host speaks 2/);
 		expect(await client.exited).toBeNull();
 		expect(client.closed).toBe(true);
 	});
 
 	it("fails the handshake when the first frame is not hello", async () => {
-		const client = spawnClient(peer, ["not-hello"]);
+		const { client } = startPeer("not-hello");
 		await expect(client.hello).rejects.toThrow(/first frame is resync/);
 		await client.exited;
 	});
 
 	it("fails the handshake when no hello arrives in time", async () => {
-		const client = spawnClient(peer, ["silent"], { helloDeadlineMs: 300 });
+		const { client } = startPeer("silent", { helloDeadlineMs: 300 });
 		await expect(client.hello).rejects.toThrow(/no hello within 300 ms/);
 		expect(await client.exited).toBeNull();
 	});
 
-	it("reports a binary that cannot start", async () => {
-		const client = spawnClient(join(dir, "missing-binary"), []);
-		await expect(client.hello).rejects.toThrow(/ENOENT/);
-		expect(await client.exited).toBeNull();
-		const frames = client.frames[Symbol.asyncIterator]();
-		await expect(frames.next()).rejects.toThrow(/ENOENT/);
-	});
-
 	it("holds a sender while the client is not reading, and releases it when it reads", async () => {
-		const client = spawnClient(peer, ["slow"]);
+		const { client, left } = startPeer("slow");
 		await client.hello;
 		const iterator = client.frames[Symbol.asyncIterator]();
 		// The peer says which process it is once it stopped reading; it reads again on SIGUSR2.
@@ -159,13 +167,13 @@ describe("terminal client transport", () => {
 		process.kill(pid, "SIGUSR2");
 		await sent;
 		await client.send({ type: "notify", sequence: "bye" });
-		expect(await client.exited).toBe(0);
+		expect(await left).toBe(0);
 		await reading;
 		expect(reasons(frames)).toContain(`got:notify:${JSON.stringify(big).length}`);
 	});
 
 	it("has one consumer and stops on kill", async () => {
-		const client = spawnClient(peer, ["echo"]);
+		const { client, left } = startPeer("echo");
 		await client.hello;
 		const iterator = client.frames[Symbol.asyncIterator]();
 		expect(() => client.frames[Symbol.asyncIterator]()).toThrow(/one consumer/);

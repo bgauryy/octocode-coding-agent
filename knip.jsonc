@@ -65,7 +65,6 @@
 				"src/bundle.ts",
 				"src/rpc-entry.ts",
 				"src/bun/cli.ts",
-				"src/utils/image-resize-worker.ts",
 				// Started by URL from `src/octocode/history/index/client.ts`.
 				"src/octocode/history/index/worker-entry.ts",
 				"src/octocode/api/cli.ts",

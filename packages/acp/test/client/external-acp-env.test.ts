@@ -106,7 +106,7 @@ describe("a prompt response's usage", () => {
 		{ inputTokens: 2 ** 53, outputTokens: 0, cachedReadTokens: 1, totalTokens: 2 ** 53 },
 		{ inputTokens: 100, outputTokens: 10, cachedReadTokens: 0.5, cachedWriteTokens: 0.5, totalTokens: 110 },
 	])("retains imprecise counts without inferring cache overlap: %j", (counts) => {
-		const output = new AcpOutput(acpClientHost.saveOutput);
+		const output = new AcpOutput(acpClientHost.saveOutput, acpClientHost.redact);
 		expect(output.reply({ stopReason: "end_turn", usage: counts } as never).usage).toEqual(counts);
 	});
 	it.each<[Record<string, unknown>, number]>([
@@ -126,7 +126,7 @@ describe("a prompt response's usage", () => {
 		[{ cachedReadTokens: 40, cachedWriteTokens: -1, totalTokens: 110 }, 100],
 		[{ cachedReadTokens: 40, cachedWriteTokens: "bad", totalTokens: 110 }, 100],
 	])("normalizes cached input only when valid totals prove overlap: %j", (counts, expectedInput) => {
-		const output = new AcpOutput(acpClientHost.saveOutput);
+		const output = new AcpOutput(acpClientHost.saveOutput, acpClientHost.redact);
 		const usage = output.reply({
 			stopReason: "end_turn",
 			usage: { inputTokens: 100, outputTokens: 10, ...counts },
@@ -149,12 +149,14 @@ describe("a prompt response's usage", () => {
 	});
 
 	it("keeps the token totals an agent reports and drops anything else", () => {
-		const output = new AcpOutput(acpClientHost.saveOutput);
+		const output = new AcpOutput(acpClientHost.saveOutput, acpClientHost.redact);
 		const reply = output.reply({
 			stopReason: "end_turn",
 			usage: { inputTokens: 10, outputTokens: 4, cachedReadTokens: 2, totalTokens: 16, secret: "x" },
 		} as never);
 		expect(reply.usage).toEqual({ inputTokens: 10, outputTokens: 4, cachedReadTokens: 2, totalTokens: 16 });
-		expect(new AcpOutput(acpClientHost.saveOutput).reply({ stopReason: "end_turn" }).usage).toBeUndefined();
+		expect(
+			new AcpOutput(acpClientHost.saveOutput, acpClientHost.redact).reply({ stopReason: "end_turn" }).usage,
+		).toBeUndefined();
 	});
 });

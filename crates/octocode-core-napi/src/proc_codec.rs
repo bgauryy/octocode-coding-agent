@@ -157,25 +157,6 @@ pub fn is_process_alive(pid: u32) -> bool {
     }
 }
 
-/// Parse JSONL session content into normalized (compact) JSON strings, skipping blank lines.
-#[napi]
-pub fn parse_session_jsonl(content: String) -> napi::Result<Vec<String>> {
-    let mut out = Vec::new();
-    for (index, line) in content.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let value: serde_json::Value = serde_json::from_str(line)
-            .map_err(|e| err(format!("invalid session JSON on line {}: {e}", index + 1)))?;
-        out.push(
-            serde_json::to_string(&value)
-                .map_err(|e| err(format!("cannot serialize line {}: {e}", index + 1)))?,
-        );
-    }
-    Ok(out)
-}
-
 /// Number of non-blank lines (entries) in JSONL content, without parsing them.
 #[napi]
 #[must_use]

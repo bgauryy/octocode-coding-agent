@@ -47,6 +47,15 @@ interface SqliteMuxHandle {
 	close(): void;
 }
 
+/** One pool event with its routing keys beside the JSON line. */
+export interface NapiRoutedFrame {
+	/** The run the event belongs to; absent for events that name no run (`pong`, `host_cancel`). */
+	runId?: string | null;
+	/** The wire `type` of the event. */
+	frameType: string;
+	line: string;
+}
+
 export interface NapiPoolHandle {
 	readonly maxConcurrency: number;
 	readonly activeRuns: number;
@@ -78,6 +87,11 @@ export interface NapiPoolHandle {
 	 * after shutdown or channel close. Shares the single callback slot with `onEvent`.
 	 */
 	onEvents?(callback: (lines: string[] | null) => void): void;
+	/**
+	 * Like `onEvents`, but each event carries its `runId` and wire `type` beside the JSON `line`, so a frame whose run has
+	 * no owner is dropped without parsing. Shares the single callback slot with `onEvent`.
+	 */
+	onEventsRouted?(callback: (frames: NapiRoutedFrame[] | null) => void): void;
 	/**
 	 * Diagnostic: the runtime calls the `echo` host port for `runId`; resolves a JSON string
 	 * `{ chunkCount, chunks, result: { ok: true, payload } | { ok: false, error } }` (`chunks` only when `collectChunks`).
@@ -114,6 +128,20 @@ export interface ProcessRow {
 }
 
 /** The codec of one session file: encodes entries as the file stores them, against what it already holds. */
+/** One event the Rust SSE decoder dispatched (`crates/octocode-core-napi/src/sse_decoder.rs`). */
+interface NapiSseEvent {
+	event?: string | null;
+	data: string;
+	id?: string | null;
+	retry?: number | null;
+}
+
+/** An incremental decoder of one event stream; `push` throws once the held text passes 16 MiB. */
+interface NapiSseDecoder {
+	push(chunk: Uint8Array): NapiSseEvent[];
+	finish(): NapiSseEvent | null;
+}
+
 export interface NapiSessionCodec {
 	/** The line (without its newline) that stores the entry, given as JSON text. Nothing is remembered until `observe`. */
 	line(entry: string): string;
@@ -188,10 +216,17 @@ export interface RustCoreNapiAddon {
 	/** `onDisk` keeps display assets in files of a private temporary folder instead of memory. */
 	ApplicationProjection: new (sessionId: string, epoch: string, onDisk: boolean) => ApplicationProjection;
 	NapiSessionCodec: new () => NapiSessionCodec;
+	NapiSseDecoder: new () => NapiSseDecoder;
 	/** Replaces the credential values session lines are redacted of. */
 	setSessionSecretValues(values: string[]): void;
 	/** An entry (JSON text) with credentials removed by the rules the session writer applies. */
 	redactSessionEntry(entry: string): string;
+	/** JSON text with credentials removed from every string it holds, nothing exempt (evidence shown to a client). */
+	redactJsonValue(json: string): string;
+	/** `redactJsonValue` for a value that crosses as an object; refuses (`InvalidArg`) what JSON text can hold but an object cannot. Absent in an addon built before it. */
+	redactValue?(value: unknown): unknown;
+	/** `redactSessionEntry` for an entry that crosses as an object; refuses like `redactValue`. */
+	redactEntryValue?(entry: unknown): unknown;
 	/**
 	 * `pending` followed by `piece`, redacted as a stream: the text that became stable (absent once the held text
 	 * passed `limit` UTF-16 units) and the text still held back.
@@ -243,6 +278,15 @@ export interface RustCoreNapiAddon {
 		original: string,
 		replacements: readonly { editIndex: number; matchIndex: number; matchLength: number; newText: string }[],
 	): string;
+	/**
+	 * Line diff of `before` to `after` as runs (a removed run before the added run replacing it), `null` past
+	 * `maxEdits` line edits. Absent in an addon built before it.
+	 */
+	fileDiffLines?(
+		before: string,
+		after: string,
+		maxEdits?: number,
+	): { value: string; count: number; added: boolean; removed: boolean }[] | null;
 	fileFindAllOccurrences(content: string, oldText: string): number[];
 	SqliteMuxHandle: new (path?: string | null) => SqliteMuxHandle;
 	NapiPoolHandle: new (
@@ -254,6 +298,19 @@ export interface RustCoreNapiAddon {
 	scanSessionFiles(dir: string, sinceMs?: number | null, limit?: number | null): Promise<FileEntry[]>;
 	searchFilesLiteral(root: string, needle: string, maxHits?: number | null): Promise<SearchHit[]>;
 	listProcessDescendants(rootPid: number): Promise<ProcessRow[]>;
+	/** Size (after EXIF orientation) and format of an image; `null` when the bytes are no supported image (`image_ops.rs`). */
+	imageProbe(bytes: Uint8Array): Promise<ImageProbe | null>;
+	/** `imageProbe` on the calling thread. */
+	imageProbeSync(bytes: Uint8Array): ImageProbe | null;
+	/**
+	 * Orients an image and, when it exceeds the limits, shrinks it (Lanczos3, the smallest PNG or JPEG that fits, then
+	 * smaller sizes); `null` when the bytes are no image or nothing fits `maxBytes` of base64.
+	 */
+	imageFit(bytes: Uint8Array, limits: ImageFitLimits): Promise<FittedImage | null>;
+	/** An image as PNG with its EXIF orientation applied; `null` when the bytes are no supported image. */
+	imageToPng(bytes: Uint8Array): Promise<Uint8Array | null>;
+	/** `imageToPng` on the calling thread, for the terminal's synchronous image transcoder. */
+	imageToPngSync(bytes: Uint8Array): Uint8Array | null;
 	isProcessAlive(pid: number): boolean;
 	/** The one cache rule: `CacheFacts` JSON and a clock (epoch ms) in, `CacheState` JSON out. */
 	cacheState(factsJson: string, nowMs: number): string;
@@ -279,7 +336,6 @@ export interface RustCoreNapiAddon {
 		setHeld(files: string[]): void;
 		stop(): void;
 	};
-	parseSessionJsonl(content: string): string[];
 	countSessionEntries(content: string): number;
 }
 
@@ -305,4 +361,29 @@ export interface RustCacheFacts {
 	readonly requests: number;
 	readonly reportedCache: boolean;
 	readonly prefixMoved?: RustPrefixMove;
+}
+
+/** Mirrors `ImageProbe` in `image_ops.rs`. */
+interface ImageProbe {
+	readonly width: number;
+	readonly height: number;
+	readonly format: "png" | "jpeg" | "gif" | "webp" | "bmp";
+}
+
+/** Mirrors `ImageFitLimits` in `image_ops.rs`; `maxBytes` bounds the base64 text. */
+interface ImageFitLimits {
+	readonly maxWidth: number;
+	readonly maxHeight: number;
+	readonly maxBytes: number;
+	readonly jpegQuality: number;
+}
+
+/** Mirrors `FittedImage` in `image_ops.rs`; `data` is absent when the input already met every limit. */
+interface FittedImage {
+	readonly data?: Uint8Array | null;
+	readonly mimeType?: string | null;
+	readonly originalWidth: number;
+	readonly originalHeight: number;
+	readonly width: number;
+	readonly height: number;
 }

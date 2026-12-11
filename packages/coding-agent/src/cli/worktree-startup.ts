@@ -1,3 +1,4 @@
+import { hostChannelFd } from "../modes/rust-tui/host-channel.ts";
 import path from "node:path";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { getAgentDir } from "../config.ts";
@@ -56,7 +57,10 @@ export async function startupCwd(args: string[]): Promise<string> {
 	try {
 		await prepareAgentDb();
 		const interactive =
-			process.stdin.isTTY && process.stdout.isTTY && !parsed.print && parsed.mode === undefined && !isInputDisabled();
+			(hostChannelFd() !== undefined || (process.stdin.isTTY && process.stdout.isTTY)) &&
+			!parsed.print &&
+			parsed.mode === undefined &&
+			!isInputDisabled();
 		const ask = interactive
 			? (request: WorktreeTrustRequest) =>
 					confirmWorktreeTrust(SettingsManager.create(process.cwd(), getAgentDir(), { projectTrusted: false }), request)

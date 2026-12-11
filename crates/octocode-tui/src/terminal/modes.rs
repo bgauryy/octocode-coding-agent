@@ -323,8 +323,9 @@ impl MouseModes {
         Some(self.sequence())
     }
 
-    /// Tracks bare movement while `needed`. A change writes one mode switch: on adds ?1003, off removes it and
-    /// re-asserts ?1002 (xterm treats the tracking modes as exclusive, so ?1003l alone also drops wheel and drag).
+    /// Tracks bare movement while `needed`. A change writes one mode switch: on adds ?1003, off writes ?1002h alone: the tracking
+    /// modes are exclusive, so it replaces ?1003, while a reset (?1003l) would make xterm.js drop the drag listener of a
+    /// press the client has not read yet (a pointer leaving a hover target and pressing at once).
     pub fn set_hover(&mut self, needed: bool) -> Option<String> {
         if self.button_down {
             self.deferred = Some(needed);
@@ -342,7 +343,7 @@ impl MouseModes {
         Some(if next {
             "\x1b[?1003h".to_string()
         } else {
-            "\x1b[?1003l\x1b[?1002h".to_string()
+            "\x1b[?1002h".to_string()
         })
     }
 
@@ -547,6 +548,26 @@ mod tests {
         assert_eq!(
             parser.screen().mouse_protocol_mode(),
             vt100::MouseProtocolMode::AnyMotion
+        );
+    }
+
+    #[test]
+    fn leaving_hover_tracking_resets_no_mode_so_a_press_in_flight_keeps_its_drag() {
+        let mut modes = MouseModes::new(true);
+        let mut parser = parser();
+        parser.process(modes.sequence().as_bytes());
+        let on = modes.set_hover(true).unwrap_or_default();
+        parser.process(on.as_bytes());
+        assert_eq!(
+            parser.screen().mouse_protocol_mode(),
+            vt100::MouseProtocolMode::AnyMotion
+        );
+        let off = modes.set_hover(false).unwrap_or_default();
+        assert_eq!(protocol_switches(&off), ["\x1b[?1002h"]);
+        parser.process(off.as_bytes());
+        assert_eq!(
+            parser.screen().mouse_protocol_mode(),
+            vt100::MouseProtocolMode::ButtonMotion
         );
     }
 

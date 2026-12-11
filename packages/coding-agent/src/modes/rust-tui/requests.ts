@@ -138,7 +138,7 @@ const ANSWERS: { [T in TerminalRequestType]: Answer<T> } = {
 		const command = frame.command;
 		if ((command.action === "setModel" || command.action === "setThinking") && command.persist)
 			return Promise.resolve(executed).then((receipt) => {
-				savedDefault(bridge, command);
+				if (receipt.status === "accepted") savedDefault(bridge, command);
 				return receipt;
 			});
 		return executed;
@@ -177,7 +177,6 @@ const ANSWERS: { [T in TerminalRequestType]: Answer<T> } = {
 				sessionId: bridge.session.sessionId,
 			}),
 			(type) => bridge.session.featureHost.getMessageRenderer(type),
-			bridge.columns,
 		),
 	"asset.read": (bridge, frame) => {
 		const payload = bridge.port.readAsset(frame.assetId, bridge.session.sessionId);

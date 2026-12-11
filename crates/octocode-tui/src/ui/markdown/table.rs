@@ -128,6 +128,7 @@ pub fn render(cx: &Cx<'_>, table: &Table, width: u16, base: Style) -> Vec<Row> {
             .map(|line| Row {
                 spans: line.spans,
                 links: Vec::new(),
+                ..Row::default()
             })
             .collect();
     }

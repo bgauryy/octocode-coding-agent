@@ -83,16 +83,29 @@ fn user_box(text: &str, ctx: &Ctx<'_>, width: u16) -> CellLayout {
         fill_row(Line::from(spans), width).style(surface)
     };
     let mut layout = CellLayout::default();
+    let body_len = body.lines.len();
     layout.lines.push(bar(Vec::new()));
     for line in body.lines {
         layout.lines.push(bar(line.spans));
     }
     layout.lines.push(bar(Vec::new()));
+    if !body.breaks.is_empty() {
+        layout.breaks.push(crate::text::RowBreak::Hard);
+        layout.breaks.extend(body.breaks);
+        layout
+            .breaks
+            .resize(body_len + 1, crate::text::RowBreak::Hard);
+        layout.breaks.push(crate::text::RowBreak::Hard);
+    }
+    if pad > 0 {
+        layout.set_chrome_range(0..layout.lines.len(), pad);
+    }
     layout.blocks = body
         .blocks
         .into_iter()
         .map(|mut block| {
             block.row += 1;
+            block.col = block.col.saturating_add(pad);
             block
         })
         .collect();

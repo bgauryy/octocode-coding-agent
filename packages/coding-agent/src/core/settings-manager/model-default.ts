@@ -113,14 +113,14 @@ async function commitSelection(
 	if (state.globalSettingsLoadError) throw state.globalSettingsLoadError;
 	const global = state.globalSettings;
 	const previous = { ...global };
-	const key = `${provider}/${modelId}`;
+	const key = modelId !== undefined ? `${provider}/${modelId}` : undefined;
 	const enabledModels = options.enabledModels && [...options.enabledModels];
 	global.defaultProvider = provider;
 	if (modelId === undefined) delete global.defaultModel;
 	else global.defaultModel = modelId;
 	persistence.markModified("defaultProvider");
 	persistence.markModified("defaultModel");
-	if (options.thinkingLevel !== undefined) {
+	if (options.thinkingLevel !== undefined && key !== undefined) {
 		global.modelThinkingLevels = { ...global.modelThinkingLevels, [key]: options.thinkingLevel };
 		persistence.markModified("modelThinkingLevels", key);
 	}
@@ -137,7 +137,11 @@ async function commitSelection(
 		if (previous.defaultModel === undefined) delete global.defaultModel;
 		else global.defaultModel = previous.defaultModel;
 	}
-	if (options.thinkingLevel !== undefined && global.modelThinkingLevels?.[key] === options.thinkingLevel) {
+	if (
+		options.thinkingLevel !== undefined &&
+		key !== undefined &&
+		global.modelThinkingLevels?.[key] === options.thinkingLevel
+	) {
 		const oldLevel = previous.modelThinkingLevels?.[key];
 		if (oldLevel === undefined) delete global.modelThinkingLevels[key];
 		else global.modelThinkingLevels[key] = oldLevel;

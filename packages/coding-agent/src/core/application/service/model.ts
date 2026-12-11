@@ -45,7 +45,8 @@ export function applicationModel(session: ModelSource): ApplicationSnapshot["mod
 type StartupSettings = Pick<
 	SettingsManager,
 	"getDefaultProvider" | "getDefaultModel" | "getGlobalSettings" | "getProjectSettings" | "getProviderModels"
->;
+> &
+	Partial<Pick<SettingsManager, "getDefaultThinkingLevel">>;
 
 /**
  * The model a new chat starts with, and which settings decide it, as the Node model picker's `Startup default` line
@@ -55,6 +56,7 @@ type StartupSettings = Pick<
 export function startupModel(settings: StartupSettings): ApplicationStartupModel {
 	const provider = settings.getDefaultProvider();
 	const model = settings.getDefaultModel();
+	const thinkingLevel = settings.getDefaultThinkingLevel?.();
 	const project = settings.getProjectSettings();
 	const configured = { ...settings.getGlobalSettings(), ...project };
 	const source =
@@ -68,6 +70,7 @@ export function startupModel(settings: StartupSettings): ApplicationStartupModel
 		source,
 		...(provider && provider.length <= 128 ? { provider } : {}),
 		...(provider && provider.length <= 128 && id && id.length <= 256 ? { id } : {}),
+		...(isLevel(thinkingLevel) ? { thinkingLevel } : {}),
 	};
 }
 

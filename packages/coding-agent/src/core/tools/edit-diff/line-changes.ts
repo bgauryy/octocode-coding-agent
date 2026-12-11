@@ -1,8 +1,14 @@
-import { diffLines, type Change } from "diff";
+import { type Change, diffLines } from "diff";
+import { loadRustCoreNapi } from "../../rust-core/napi-bridge.ts";
+
+const MAX_EDITS = 1000;
 
 /** A preview may use a wider replacement hunk; finding the smallest diff must not freeze input after a write. */
 export function lineChanges(before: string, after: string): Change[] {
-	const precise = diffLines(before, after, { timeout: 25, maxEditLength: 1000 });
+	const diffFile = loadRustCoreNapi()?.fileDiffLines;
+	const precise = diffFile
+		? diffFile(before, after, MAX_EDITS)
+		: diffLines(before, after, { timeout: 25, maxEditLength: MAX_EDITS });
 	if (precise) return precise;
 
 	// Keep the shared edges and replace the middle in linear time. Retain line endings, including a missing final LF.

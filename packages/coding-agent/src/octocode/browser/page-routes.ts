@@ -1,5 +1,5 @@
 import type http from "node:http";
-import { normalizeWebWorkspaces, type WebWorkspacesPrefs } from "@octocodeai/octocode-contracts";
+import { normalizeWebWorkspaces, type WebPageAssets, type WebWorkspacesPrefs } from "@octocodeai/octocode-contracts";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { workspaces as catalog } from "../../../../db/src/api.ts";
@@ -18,12 +18,7 @@ const MAX_BODY_BYTES = 4096;
  * fresh browser profile.
  */
 
-/** The worker's route and source and the preferences route, from the webview package (`WEB_PAGE_ASSETS`). */
-export interface WebPageAssets {
-	workerRoute: string;
-	workerSource: string;
-	prefsRoute: string;
-}
+export type { WebPageAssets };
 
 const WEB_THEMES = ["system", "light", "dark"] as const;
 type WebTheme = (typeof WEB_THEMES)[number];
@@ -156,16 +151,29 @@ export function serveServiceWorker(
 	res: http.ServerResponse,
 	assets: WebPageAssets,
 ): boolean {
-	if (req.method !== "GET" || pathname !== assets.workerRoute) return false;
-	res.writeHead(200, {
-		"content-type": "text/javascript; charset=utf-8",
-		"cache-control": "no-store",
-		"service-worker-allowed": "/",
-		"x-content-type-options": "nosniff",
-		"content-security-policy": "default-src 'none'",
-	});
-	res.end(assets.workerSource);
-	return true;
+	if (req.method !== "GET") return false;
+	if (pathname === assets.workerRoute) {
+		res.writeHead(200, {
+			"content-type": "text/javascript; charset=utf-8",
+			"cache-control": "no-store",
+			"service-worker-allowed": "/",
+			"x-content-type-options": "nosniff",
+			"content-security-policy": "default-src 'none'",
+		});
+		res.end(assets.workerSource);
+		return true;
+	}
+	if (assets.markdownWorkerRoute && pathname === assets.markdownWorkerRoute && assets.markdownWorkerSource) {
+		res.writeHead(200, {
+			"content-type": "text/javascript; charset=utf-8",
+			"cache-control": "no-store",
+			"x-content-type-options": "nosniff",
+			"content-security-policy": "default-src 'none'",
+		});
+		res.end(assets.markdownWorkerSource());
+		return true;
+	}
+	return false;
 }
 
 /**

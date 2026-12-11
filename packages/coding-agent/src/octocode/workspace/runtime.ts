@@ -17,7 +17,8 @@ import { teamScope } from "../team/store/workspace.ts";
 import { departedLookup } from "../team/feed-read.ts";
 import type { WorkspaceEvent, WorkspaceReceipt } from "@octocodeai/octocode-contracts/workspace";
 import { AGENT_RESULT_TYPE } from "../shared/messages.ts";
-import { redactData, redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../../core/session-manager/codec.ts";
 import { withInputOrigin } from "../../core/input-origin.ts";
 import { contentText } from "../shared/util.ts";
 import { toolHint } from "../../utils/tool-hint.ts";
@@ -132,7 +133,7 @@ export class WorkspaceRuntime {
 	private publish(type: string, text: string, details?: unknown, outcome?: WorkspaceEvent["outcome"]): void {
 		let safe: unknown;
 		try {
-			safe = details === undefined ? undefined : redactData(details);
+			safe = details === undefined ? undefined : redactValue(details);
 		} catch {
 			safe = undefined;
 		}
@@ -253,9 +254,9 @@ export class WorkspaceRuntime {
 				active();
 				return {
 					sessionId,
-					agents: redactData(this.operations.members()),
-					traffic: redactData(this.operations.traffic()),
-					events: redactData([...this.state.getState().events]),
+					agents: redactValue(this.operations.members()),
+					traffic: redactValue(this.operations.traffic()),
+					events: redactValue([...this.state.getState().events]),
 					receipts: commands.list(),
 				};
 			},

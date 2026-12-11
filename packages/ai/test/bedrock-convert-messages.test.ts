@@ -203,6 +203,16 @@ describe("bedrock convertMessages skips unknown content types", () => {
 	it("replaces blank tool result content with a placeholder", async () => {
 		const messages: Message[] = [
 			{
+				role: "assistant",
+				content: [{ type: "toolCall", id: "tool-1", name: "tool", arguments: {} }],
+				api: "bedrock-converse-stream",
+				provider: "amazon-bedrock",
+				model: baseModel.id,
+				usage: createEmptyUsage(),
+				stopReason: "toolUse",
+				timestamp: Date.now(),
+			},
+			{
 				role: "toolResult",
 				toolCallId: "tool-1",
 				toolName: "tool",
@@ -216,8 +226,8 @@ describe("bedrock convertMessages skips unknown content types", () => {
 		const p = payload as {
 			messages: Array<{ role: string; content: Array<{ toolResult: { content: unknown[] } }> }>;
 		};
-		expect(p.messages).toHaveLength(1);
-		expect(p.messages[0].content[0].toolResult.content).toEqual([{ text: "<empty>" }]);
+		expect(p.messages).toHaveLength(2);
+		expect(p.messages[1].content[0].toolResult.content).toEqual([{ text: "<empty>" }]);
 	});
 
 	// Regression for #10794: Claude rejects error tool results that contain images.
@@ -287,6 +297,16 @@ describe("bedrock convertMessages skips unknown content types", () => {
 	it("keeps images in error tool results for non-Claude models", async () => {
 		const messages: Message[] = [
 			{
+				role: "assistant",
+				content: [{ type: "toolCall", id: "call-1", name: "codemode", arguments: {} }],
+				api: "bedrock-converse-stream",
+				provider: "amazon-bedrock",
+				model: baseModel.id,
+				usage: createEmptyUsage(),
+				stopReason: "toolUse",
+				timestamp: Date.now(),
+			},
+			{
 				role: "toolResult",
 				toolCallId: "call-1",
 				toolName: "codemode",
@@ -304,7 +324,7 @@ describe("bedrock convertMessages skips unknown content types", () => {
 				content: Array<{ toolResult: { status: string }; image: { source: { bytes: Uint8Array } }; text: string }>;
 			}>;
 		};
-		expect(payload.messages[0].content).toEqual([
+		expect(payload.messages[1].content).toEqual([
 			{
 				toolResult: {
 					toolUseId: "call-1",

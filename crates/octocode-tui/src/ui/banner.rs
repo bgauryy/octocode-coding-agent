@@ -62,9 +62,9 @@ const SHIMMER_HALF_WIDTH: f32 = 0.16;
 const TYPE_PHASE_RATIO: f32 = 0.72;
 /// How far a glow of 1 mixes toward `brandGlow`.
 const GLOW_MIX: f32 = 0.78;
-/// `MOTION.bannerRevealMs` and `MOTION.bannerFrameMs`.
-const REVEAL: Duration = Duration::from_millis(600);
-const FRAME: Duration = Duration::from_millis(64);
+/// `MOTION.bannerRevealMs` and `MOTION.bannerFrameMs` from `theme::glyphs`.
+const REVEAL: Duration = glyphs::BANNER_REVEAL;
+const FRAME: Duration = glyphs::BANNER_FRAME;
 const CURSOR: char = '▌';
 
 /// The brand tokens of the ramp: start, mid, end, glow.
@@ -155,7 +155,9 @@ struct WarnRow {
 #[derive(Debug, Clone, PartialEq)]
 struct Summary {
     total: usize,
+    has_error: bool,
     expanded: bool,
+    expand_key: String,
     rows: Vec<WarnRow>,
 }
 
@@ -164,12 +166,14 @@ fn is_active(entry: &WarningEntry) -> bool {
 }
 
 impl Summary {
-    fn of(meta: &HostMeta, expanded: bool) -> Option<Self> {
+    fn of(ctx: &Ctx<'_>, expanded: bool) -> Option<Self> {
+        let meta = &ctx.store.session.meta;
         let mut active: Vec<&WarningEntry> =
             meta.warnings.iter().filter(|e| is_active(e)).collect();
         if active.is_empty() {
             return None;
         }
+        let has_error = active.iter().any(|entry| entry.severity == "error");
         // Errors before warnings; within a severity, the most recently seen first.
         active.sort_by(|a, b| {
             (b.severity == "error")
@@ -181,13 +185,22 @@ impl Summary {
         let shown: Vec<&WarningEntry> = if expanded {
             active.clone()
         } else {
-            active
+            let actionable: Vec<&WarningEntry> = active
                 .iter()
                 .filter(has_fix)
                 .take(COLLAPSED_ENTRIES)
                 .copied()
-                .collect()
+                .collect();
+            if actionable.is_empty() {
+                active.iter().take(COLLAPSED_ENTRIES).copied().collect()
+            } else {
+                actionable
+            }
         };
+        let expand_key = ctx
+            .store
+            .keymap
+            .shortcut_text(crate::keymap::cmd::TOOLS_EXPAND);
         let rows = shown
             .into_iter()
             .map(|entry| WarnRow {
@@ -207,23 +220,40 @@ impl Summary {
             .collect();
         Some(Self {
             total: active.len(),
+            has_error,
             expanded,
+            expand_key,
             rows,
         })
     }
 
-    /// The summary line plus one row per entry (and per detail line when expanded).
-    fn height(&self) -> u16 {
-        let rows: usize = self.rows.iter().map(|row| 1 + row.detail.len()).sum();
-        u16::try_from(1 + rows).unwrap_or(u16::MAX)
+    /// The summary line plus one row per entry and wrapped detail rows when expanded.
+    fn height(&self, width: u16) -> u16 {
+        let fit = usize::from(width.max(1));
+        let mut rows: usize = 1;
+        for row in &self.rows {
+            rows += 1;
+            for detail in &row.detail {
+                rows += crate::text::wrap_plain(
+                    detail,
+                    Style::default(),
+                    u16::try_from(fit).unwrap_or(u16::MAX),
+                    &crate::text::WrapOptions::indent(Span::raw("    ")),
+                )
+                .len();
+            }
+        }
+        u16::try_from(rows).unwrap_or(u16::MAX)
     }
 }
 
-/// The title without the mark it may bring (`⚠`, `✗`, `✓`): the row draws its own, so there is one.
+/// The title without the mark it may bring (`⚠`, `✗`, `✓`, `!`): the row draws its own, so there is one.
 fn unmarked(title: &str) -> String {
     let clean = sanitized(title);
     clean
-        .trim_start_matches(|c: char| matches!(c, '⚠' | '✗' | '✓' | '!') || c.is_whitespace())
+        .trim_start_matches(|c: char| {
+            matches!(c, '⚠' | '✗' | '✓' | '!' | '\u{fe0e}' | '\u{fe0f}') || c.is_whitespace()
+        })
         .to_string()
 }
 
@@ -235,16 +265,35 @@ fn summary_lines(theme: &Theme, summary: &Summary, fit: usize) -> Vec<Line<'stat
     } else {
         "warnings"
     };
+    let header_token = if summary.has_error {
+        Token::Error
+    } else {
+        Token::Warning
+    };
+    let toggle_label = if summary.expanded {
+        "collapse"
+    } else {
+        "details"
+    };
+    let suffix = if !summary.expand_key.is_empty() && summary.expand_key != "unbound" {
+        format!(
+            "{}/warnings{}{} {toggle_label}",
+            set.sep, set.sep, summary.expand_key
+        )
+    } else {
+        format!("{}/warnings", set.sep)
+    };
     let mut lines = vec![truncate_line(
         &Line::from(vec![
             Span::styled(
                 format!("{} {} {noun}", set.warning, summary.total),
-                theme.style(Token::Warning),
+                theme.style(header_token),
             ),
-            Span::styled(" · /warnings · ctrl+o details", dim),
+            Span::styled(suffix, dim),
         ]),
         fit,
     )];
+    let wrap_w = u16::try_from(fit).unwrap_or(u16::MAX);
     for row in &summary.rows {
         let (mark, token) = if row.error {
             (set.failed, Token::Error)
@@ -257,13 +306,15 @@ fn summary_lines(theme: &Theme, summary: &Summary, fit: usize) -> Vec<Line<'stat
             Span::raw(format!(" {}", row.title)),
         ];
         if let Some(command) = &row.command {
-            spans.push(Span::styled(format!(" · {command}"), dim));
+            spans.push(Span::styled(format!("{}{command}", set.sep), dim));
         }
         lines.push(truncate_line(&Line::from(spans), fit));
         for detail in &row.detail {
-            lines.push(truncate_line(
-                &Line::from(Span::styled(format!("    {detail}"), dim)),
-                fit,
+            lines.extend(crate::text::wrap_plain(
+                detail,
+                dim,
+                wrap_w,
+                &crate::text::WrapOptions::indent(Span::raw("    ")),
             ));
         }
     }
@@ -368,23 +419,32 @@ struct Tail {
 }
 
 impl Tail {
-    fn height(&self) -> u16 {
+    fn height(&self, width: u16) -> u16 {
         self.strip.as_ref().map_or(0, Strip::height)
-            + self.summary.as_ref().map_or(0, Summary::height)
+            + self.summary.as_ref().map_or(0, |s| s.height(width))
     }
 }
 
 fn summary_of(ctx: &Ctx<'_>) -> Tail {
+    if Banner::header_only(ctx.store) {
+        return Tail::default();
+    }
     let meta = &ctx.store.session.meta;
     let expanded = ctx.store.transcript.expand_all;
     Tail {
         strip: Strip::of(meta, expanded),
-        summary: Summary::of(meta, expanded),
+        summary: Summary::of(ctx, expanded),
     }
 }
 
-fn backlog_of(meta: &HostMeta) -> Option<BacklogRow> {
-    meta.startup
+fn backlog_of(store: &Store) -> Option<BacklogRow> {
+    if Banner::header_only(store) {
+        return None;
+    }
+    store
+        .session
+        .meta
+        .startup
         .as_ref()?
         .backlog
         .as_ref()
@@ -576,14 +636,15 @@ fn identity_row(
 
 /// `Backlog  ▶ 3 ongoing · ☐ 6 to do · ⧗ 44 proposed · ◆ 2 epics · ✓ 120 done` (`backlogStatusLine`).
 fn backlog_line(theme: &Theme, row: &BacklogRow) -> Line<'static> {
+    let set = glyphs::set();
     let dim = theme.style(Token::Dim);
     let epics = if row.epics == 1 { "epic" } else { "epics" };
     let parts: [(u32, Token, &str, &'static str); 5] = [
-        (row.ongoing, Token::Accent, "▶", "ongoing"),
-        (row.todo, Token::Text, "☐", "to do"),
-        (row.proposed, Token::Muted, "⧗", "proposed"),
-        (row.epics, Token::MdLink, "◆", epics),
-        (row.done, Token::Success, "✓", "done"),
+        (row.ongoing, Token::Accent, set.play, "ongoing"),
+        (row.todo, Token::Text, set.checkbox_todo, "to do"),
+        (row.proposed, Token::Muted, set.hourglass, "proposed"),
+        (row.epics, Token::MdLink, set.diamond, epics),
+        (row.done, Token::Success, set.done, "done"),
     ];
     let mut spans = vec![Span::styled("Backlog ", dim), Span::raw(" ")];
     for (index, (count, token, glyph, label)) in parts
@@ -592,7 +653,7 @@ fn backlog_line(theme: &Theme, row: &BacklogRow) -> Line<'static> {
         .enumerate()
     {
         if index > 0 {
-            spans.push(Span::styled(glyphs::SEPARATOR, dim));
+            spans.push(Span::styled(set.sep, dim));
         }
         spans.push(Span::styled(format!("{glyph} {count}"), theme.style(token)));
         spans.push(Span::raw(" "));
@@ -656,7 +717,7 @@ fn build(
         if settled {
             lines.extend(summary_lines(theme, summary, fit));
         } else {
-            lines.extend((0..summary.height()).map(|_| Line::default()));
+            lines.extend((0..summary.height(width)).map(|_| Line::default()));
         }
     }
     Built { lines, link }
@@ -749,14 +810,14 @@ fn phases(elapsed: Duration) -> (f32, Option<f32>) {
 pub struct Banner;
 
 impl Component for Banner {
-    fn desired_height(&self, ctx: &Ctx<'_>, _width: u16) -> u16 {
+    fn desired_height(&self, ctx: &Ctx<'_>, width: u16) -> u16 {
         // Nothing to say, and no rows, before the host has spoken.
         if !meta_arrived(&ctx.store.session.meta) {
             return 0;
         }
         // A spacer row, two rows of mark (or the word and a blank row) and the identity row at every width and
-        // during the reveal, plus the backlog row when the host sent counts.
-        4 + u16::from(backlog_of(&ctx.store.session.meta).is_some()) + summary_of(ctx).height()
+        // during the reveal, plus the backlog row and tail (omitted under `quietStartup: "header"`).
+        4 + u16::from(backlog_of(ctx.store).is_some()) + summary_of(ctx).height(width)
     }
 
     fn render(&self, ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, view: &mut ViewState) {
@@ -778,9 +839,15 @@ impl Component for Banner {
 }
 
 impl Banner {
-    /// Whether the host asked for a quiet start (`quietStartup: true`); `"header"` still shows the banner.
+    /// Whether the host asked for a quiet start (`quietStartup: true`); `"header"` still shows the wordmark and
+    /// identity row without backlog, strip or warnings summary.
     pub fn hidden(store: &Store) -> bool {
         store.session.meta.settings.quiet_startup == serde_json::Value::Bool(true)
+    }
+
+    /// Whether `quietStartup: "header"` is active (wordmark + identity only).
+    pub fn header_only(store: &Store) -> bool {
+        store.session.meta.settings.quiet_startup.as_str() == Some("header")
     }
 
     /// Keeps the banner's state while its rows are scrolled out of view: the identity is captured as the session
@@ -801,8 +868,7 @@ impl Banner {
         if area.is_empty() {
             return;
         }
-        let meta = &ctx.store.session.meta;
-        let backlog = backlog_of(meta);
+        let backlog = backlog_of(ctx.store);
         let summary = summary_of(ctx);
         let state = &mut view.banner;
         if capture(state, ctx.store) {
@@ -881,7 +947,13 @@ impl Banner {
         )
         .intersection(area);
         if !rect.is_empty() {
-            add_link(view, buf, rect, ISSUES_URL, meta.terminal.hyperlinks);
+            add_link(
+                view,
+                buf,
+                rect,
+                ISSUES_URL,
+                ctx.store.session.meta.terminal.hyperlinks,
+            );
         }
     }
 }
@@ -1691,7 +1763,9 @@ mod tests {
                 closed: 7,
             }
         );
-        let row = backlog_of(&meta).unwrap();
+        let mut store = Store::new();
+        store.session.meta = meta;
+        let row = backlog_of(&store).unwrap();
         assert_eq!((row.epics, row.done), (2, 120));
     }
 }

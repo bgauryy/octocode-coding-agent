@@ -50,7 +50,7 @@ describe("external runner token accounting", () => {
 			prompt: 26534,
 		},
 	])("keeps $runner ACP, child and displayed totals consistent", async ({ runner, uncached, prompt, ...counts }) => {
-		const output = new AcpOutput(acpClientHost.saveOutput);
+		const output = new AcpOutput(acpClientHost.saveOutput, acpClientHost.redact);
 		const reply = output.reply({ stopReason: "end_turn", usage: counts } as never);
 		const runners: Runners = { ids: [runner], turn: async () => ({ ...reply, text: "done: verified arithmetic" }) };
 		const cwd = tmp("octocode-runner-usage-");

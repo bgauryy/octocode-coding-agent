@@ -5,6 +5,7 @@ import type { ProviderEntry, ProviderSnapshot } from "../../../core/provider-vie
 import { getModelsPath } from "../../../config.ts";
 import { homeTilde } from "@octocodeai/octocode-common/home-tilde";
 import type { PageRow } from "../../../theme/manage-page.ts";
+import { formatDefaultModelSummary, saveGlobalDefaultProvider } from "./default-model.ts";
 import { providerStatus, removeProviderCredential, setProviderEnabled } from "./provider-actions.ts";
 import { providerDefinitionFile } from "./provider-custom.ts";
 import {
@@ -78,15 +79,7 @@ export async function showProviderDetail(
 		if (!disabled)
 			actions.set("Set as default provider for new chats", {
 				run: async () => {
-					const settings = host.session.settingsManager;
-					const pinnedProvider = settings.getDefaultProvider();
-					const pinnedModel = settings.getDefaultModel();
-					await settings.saveDefaultModelSelection(id, undefined);
-					const replaced =
-						pinnedModel !== undefined && pinnedProvider !== undefined
-							? ` It replaced the pinned default model ${pinnedProvider}/${pinnedModel}.`
-							: "";
-					host.showStatus(`Saved global default provider: ${name}. New chats use its preferred model.${replaced}`);
+					await saveGlobalDefaultProvider(host, id, name);
 				},
 			});
 		actions.set("Choose a model for this chat", { run: () => host.showModelSelector(`${id}/`), leaves: true });
@@ -210,6 +203,7 @@ export async function showProviderDetail(
 			...(entry.nextStep ? [{ label: "Next step", value: entry.nextStep.label }] : []),
 			{ label: "Access", value: "Not verified; Test sends a small request." },
 			{ label: "Provider", value: disabled ? "off (hidden from /model)" : "on" },
+			{ label: "Default", value: formatDefaultModelSummary(host.session.settingsManager) },
 			{
 				label: "Models",
 				value: `${entry.models} available · ${catalog} in catalog${hiddenCount > 0 ? ` · ${hiddenCount} hidden by you` : ""}`,

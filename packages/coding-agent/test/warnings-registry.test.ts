@@ -65,6 +65,48 @@ describe("WarningRegistry", () => {
 		expect(ids).toContain("first");
 		expect(ids).not.toContain("second");
 	});
+
+	it("batches change notifications (including nested batches and throws) and fires once if changed", () => {
+		const registry = new WarningRegistry();
+		const seen = vi.fn();
+		registry.onChange(seen);
+		registry.batch(() => {
+			registry.report(input("a"));
+			registry.batch(() => {
+				registry.report(input("b"));
+				registry.resolve("a");
+			});
+		});
+		expect(seen).toHaveBeenCalledTimes(1);
+		expect(registry.revision).toBe(3);
+
+		registry.batch(() => {
+			registry.resolve("missing");
+		});
+		expect(seen).toHaveBeenCalledTimes(1);
+
+		expect(() =>
+			registry.batch(() => {
+				registry.report(input("c"));
+				throw new Error("boom");
+			}),
+		).toThrow("boom");
+		expect(seen).toHaveBeenCalledTimes(2);
+	});
+
+	it("clears selectively when given a keep predicate", () => {
+		const registry = new WarningRegistry();
+		registry.report(input("settings:startup:0"), 10);
+		registry.report(input("session:0"), 20);
+		const seen = vi.fn();
+		registry.onChange(seen);
+		expect(registry.clear((entry) => entry.id.startsWith("settings:startup:"))).toBe(true);
+		expect(seen).toHaveBeenCalledTimes(1);
+		expect(registry.list().map((entry) => entry.id)).toEqual(["settings:startup:0"]);
+		expect(registry.list()[0]?.firstSeen).toBe(10);
+		expect(registry.clear((entry) => entry.id.startsWith("settings:startup:"))).toBe(false);
+		expect(seen).toHaveBeenCalledTimes(1);
+	});
 });
 
 describe("formatWarnings", () => {

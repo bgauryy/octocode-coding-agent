@@ -13,7 +13,7 @@ import {
 	type DocSummary,
 } from "@octocodeai/octocode-contracts/docs";
 import { mermaidScript } from "@octocodeai/octocode-webview";
-import { redactData } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../../core/session-manager/codec.ts";
 import { AGENT_FOLDERS } from "../../storage/agent-layout.ts";
 import { workspaceAgentDir } from "../shared/home.ts";
 import { docKind, MAX_DOC_BYTES, summarize } from "./doc-summary.ts";
@@ -216,7 +216,7 @@ export async function handleDocsRequest(
 			reply(304, undefined, { etag });
 			return true;
 		}
-		reply(200, redactData(await docsIndexWithRepo(repoRoot, includeTmp, repoTrusted)), { etag });
+		reply(200, redactValue(await docsIndexWithRepo(repoRoot, includeTmp, repoTrusted)), { etag });
 		return true;
 	}
 	const requested = url.searchParams.get("path") ?? "";
@@ -228,10 +228,10 @@ export async function handleDocsRequest(
 			return true;
 		}
 		const repoDoc = await readRepoDocFile(repoRoot, requested);
-		reply(repoDoc ? 200 : 404, repoDoc ? redactData(repoDoc) : { error: "Document not found in this workspace" });
+		reply(repoDoc ? 200 : 404, repoDoc ? redactValue(repoDoc) : { error: "Document not found in this workspace" });
 		return true;
 	}
 	const doc = repoRoot ? readDocFile(repoRoot, requested, includeTmp) : undefined;
-	reply(doc ? 200 : 404, doc ? redactData(doc) : { error: "Document not found in this workspace" });
+	reply(doc ? 200 : 404, doc ? redactValue(doc) : { error: "Document not found in this workspace" });
 	return true;
 }

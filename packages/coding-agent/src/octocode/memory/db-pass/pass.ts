@@ -1,6 +1,5 @@
 import type { FeatureContext, FeatureSetup } from "../../../core/features/index.ts";
 import { sharedAgentDb } from "../../../storage/database.ts";
-import { notify } from "../../shared/commands.ts";
 import { claimConsolidationWhenReady } from "../file/lease.ts";
 import { askSmallModel, MEMORY_PASS_TYPE, type SmallModel } from "../file/passes.ts";
 import type { MemoryFileRef } from "../../permission/memory-files.ts";
@@ -67,9 +66,8 @@ export async function consolidateDatabase(
 			...(trigger === "review" ? { text: "Memory database consolidation is already running." } : {}),
 		};
 	let finished = false;
-	const record = (entry: Record<string, unknown>, text: string, failed: boolean) => {
+	const record = (entry: Record<string, unknown>, text: string) => {
 		deps.api.session.appendEntry(MEMORY_PASS_TYPE, { pass: "db-consolidation", trigger, ...entry, text });
-		if (ctx.hasUI && trigger !== "review") notify(ctx.ui, text, failed ? "warning" : "info");
 	};
 	try {
 		const archived = archiveUnused(store, now);
@@ -78,7 +76,7 @@ export async function consolidateDatabase(
 			finished = true;
 			if (archived.length === 0) return { ran: true, text: "Memory database: nothing to consolidate." };
 			const text = `Memory database: ${archived.join("; ")}.`;
-			record({ applied: archived }, text, false);
+			record({ applied: archived }, text);
 			return { ran: true, text };
 		}
 		const reply = await askSmallModel(deps.api, ctx, deps.small, {
@@ -88,19 +86,27 @@ export async function consolidateDatabase(
 			timeoutMs: deps.timeoutMs,
 			...(deps.signal ? { signal: deps.signal } : {}),
 		});
-		const failed = (error: string, spent: boolean): DbPassOutcome => {
+		const failed = (error: string, spent: boolean, model?: string): DbPassOutcome => {
 			// A reply that was paid for counts as the day's pass; a failed call is tried again at the next trigger.
 			finished = spent;
 			const text = `Memory database consolidation: ${error}; ${archived.length > 0 ? `${archived.join("; ")}; other notes unchanged` : "notes unchanged"}.`;
-			if (!deps.signal?.aborted) record({ error, applied: archived }, text, true);
+			if (!deps.signal?.aborted) record({ ...(model ? { model } : {}), error, applied: archived }, text);
 			return { ran: true, error, text };
 		};
+		// A call the limiter shed is no failure: nothing is recorded or shown, and the next trigger asks again.
+		if ("error" in reply && reply.shed)
+			return {
+				ran: true,
+				...(trigger === "review"
+					? { text: "Memory database consolidation was postponed: requests are rate limited." }
+					: {}),
+			};
 		if ("error" in reply) return failed(`the model call failed (${reply.error})`, false);
 		let ops;
 		try {
 			ops = parseDbOps(reply.text, shownOf(selection));
 		} catch (problem) {
-			return failed(`the model's reply was refused (${(problem as Error).message})`, true);
+			return failed(`the model's reply was refused (${(problem as Error).message})`, true, reply.model);
 		}
 		const result = applyDbOps(store, ops, now);
 		finished = true;
@@ -116,7 +122,6 @@ export async function consolidateDatabase(
 		record(
 			{ model: reply.model, applied: [...archived, ...result.applied], queued: result.queued, skipped: result.skipped },
 			text,
-			false,
 		);
 		return { ran: true, text };
 	} finally {

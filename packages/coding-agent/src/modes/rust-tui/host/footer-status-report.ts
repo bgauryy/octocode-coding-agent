@@ -12,17 +12,21 @@ const statusLabel = (key: string): string =>
 		.trim()
 		.replace(/^octocode-/, "");
 
+/** Leading severity glyphs and variation selectors stripped from alert text before prepending the canonical mark. */
+const LEADING_SEVERITY_GLYPH = /^(?:[⚠✗✓!\uFE0E\uFE0F]+\s*)+/u;
+
 /**
  * One status as a line: the mark and word of its state (`⚠`, `✗`) in its tone, then its label and text. A text that
  * names itself (`⏵⏵ permission: full`) is not labelled again.
  */
 export function statusReportLine(key: string, entry: { text: string; tone?: string }): string {
-	const text = sanitizeTerminalText(entry.text);
-	const label = statusLabel(key);
-	const named = text.toLowerCase().includes(`${label.toLowerCase()}:`);
 	// The word as well as the mark, so the severity survives copying, screen readers and terminals without colour.
 	const mark =
 		entry.tone === "error" ? `${GLYPH.failed} ERROR · ` : entry.tone === "warning" ? `${GLYPH.warning} WARNING · ` : "";
+	const rawText = sanitizeTerminalText(entry.text);
+	const text = mark ? rawText.replace(LEADING_SEVERITY_GLYPH, "") : rawText;
+	const label = statusLabel(key);
+	const named = text.toLowerCase().includes(`${label.toLowerCase()}:`);
 	return `${mark}${named || !label ? "" : `${label}: `}${text}`;
 }
 

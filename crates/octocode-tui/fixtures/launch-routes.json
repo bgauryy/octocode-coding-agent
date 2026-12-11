@@ -1,0 +1,41 @@
+{
+	"subcommands": [
+		"models",
+		"auth",
+		"providers",
+		"mcp",
+		"context",
+		"trust",
+		"security",
+		"backlog",
+		"configuration",
+		"profile",
+		"marketplace",
+		"plugin",
+		"install",
+		"remove",
+		"update",
+		"list",
+		"config",
+		"research",
+		"native",
+		"completion",
+		"remote",
+		"__codemode-executor",
+		"__web-daemon"
+	],
+	"flags": [
+		"--print",
+		"-p",
+		"--mode",
+		"--export",
+		"--help",
+		"-h",
+		"--version",
+		"-v",
+		"--list-models",
+		"--model-size",
+		"--check-model-access",
+		"--no-input"
+	]
+}

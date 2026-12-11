@@ -451,8 +451,9 @@ pub struct Message {
     pub collapse: Option<String>,
     /// How a notice ended (`error` or `warning`), from its producer's data; a toned notice is never folded into a group.
     pub tone: Option<String>,
-    /// A custom message as the host's registered renderer drew it: SGR rows, drawn in place of the default `[label]` box.
-    pub rendered: Option<Vec<String>>,
+    /// A custom message as the host's registered renderer describes it: tool-style cards (title, state, outcome, blocks),
+    /// drawn in place of the default `[label]` box and wrapped to the client's width.
+    pub cards: Option<Vec<super::display::ToolDisplay>>,
 }
 
 /// Who sent a message: `system:monitor` is kind `system`, id `monitor`.
@@ -631,19 +632,18 @@ string_enum! {
 }
 
 /// `TERMINAL_ROW_ACTIVITY_KINDS` (`terminal-activity.ts`): activity kinds that are transcript rows whatever their data.
-const TERMINAL_ROW_ACTIVITY_KINDS: [&str; 3] = ["notice", "bash_execution_update", "octocode-wake"];
+const TERMINAL_ROW_ACTIVITY_KINDS: [&str; 2] = ["notice", "bash_execution_update"];
 
 /// `TERMINAL_ROW_CUSTOM_TYPES`: `custom` entries whose line is written for the user.
-const TERMINAL_ROW_CUSTOM_TYPES: [&str; 4] = [
+const TERMINAL_ROW_CUSTOM_TYPES: [&str; 3] = [
     "octocode-turn",
-    "octocode-backlog-line",
     "octocode-notice-line",
     "octocode-memory-pass",
 ];
 
 impl Activity {
     /// `isTerminalActivityRow`: a terminal transcript draws this activity as a row (notices, failures, a user shell's
-    /// live output, wakes, a retry series that did not succeed, a cancelled compaction and the lines features write
+    /// live output, a retry series that did not succeed, a cancelled compaction and the lines features write
     /// for the user); the rest is the web activity log.
     pub fn is_terminal_row(&self) -> bool {
         if self.outcome.as_deref() == Some("failed")
@@ -680,9 +680,9 @@ impl Activity {
             && self.custom_type() != Some("octocode-turn")
     }
 
-    /// Whether the same line twice in a row collapses into one with a count: a system line that is not a wake batch.
+    /// Whether the same line twice in a row collapses into one with a count.
     pub fn collapses_repeats(&self) -> bool {
-        self.is_system_line() && self.kind != "octocode-wake"
+        self.is_system_line()
     }
 
     /// `applicationNotice`: the notice an activity repeats (`kind == "notice"`), else `None`.
@@ -799,6 +799,8 @@ pub struct StartupModel {
     pub source: StartupModelSource,
     pub provider: Option<String>,
     pub id: Option<String>,
+    #[serde(rename = "thinkingLevel")]
+    pub thinking_level: Option<ThinkingLevel>,
 }
 
 // ---------------------------------------------------------------------------------------------------------------

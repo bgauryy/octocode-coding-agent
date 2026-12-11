@@ -26,6 +26,33 @@ import { applicationModel } from "./model.ts";
 import type { RustFrameStream } from "./rust-stream.ts";
 import type { ToolOutputProjector } from "./types.ts";
 
+/** Build the fallback error event emitted when normalizing or projecting session content throws. */
+export function contentUnavailableError(error: unknown): ApplicationEvent {
+	const detail = error instanceof Error ? error.message.slice(0, 500) : "Projection failed";
+	return {
+		type: "application.error",
+		id: randomUUID(),
+		code: "content-unavailable",
+		message: `Some content could not be displayed; the original remains in the session. ${detail}`,
+	};
+}
+
+/** A tool's own `display()` function, as the session's renderers hold it. */
+type DisplayFunction = (input: never) => unknown;
+
+/** The display callback of the Rust projection: a tool's own `display()` drawn from its JSON input. */
+export function projectionDisplay(displays: (toolName: string) => DisplayFunction | undefined): ProjectionDisplay {
+	return (toolName, input) => {
+		const display = displays(toolName);
+		if (!display) return null;
+		try {
+			return JSON.stringify(display(JSON.parse(input) as never));
+		} catch (error) {
+			return JSON.stringify({ error: String(error) });
+		}
+	};
+}
+
 interface ProjectorRegistration {
 	project: ToolOutputProjector;
 	active: boolean;
@@ -197,6 +224,23 @@ export function dispatchProjectedStep(
 	}
 }
 
+/** Serializes `messages` for Rust hydration; if one message throws, keeps the valid ones and reports each failure. */
+function safeMessagesJson(messages: readonly unknown[], onError?: (error: unknown) => void): string {
+	try {
+		return projectionJson(messages);
+	} catch {
+		const valid: string[] = [];
+		for (const message of messages) {
+			try {
+				valid.push(projectionJson(message));
+			} catch (error) {
+				onError?.(error);
+			}
+		}
+		return `[${valid.join(",")}]`;
+	}
+}
+
 /** Syncs the Rust projection and state store when the session id or messages array changed. */
 export function syncProjectedSession(options: {
 	session: ApplicationSession;
@@ -208,8 +252,9 @@ export function syncProjectedSession(options: {
 	display: ProjectionDisplay;
 	project: ProjectionProjector;
 	feedStep: (step: () => ProjectionStep) => void;
+	onError?: (error: unknown) => void;
 }): unknown {
-	const { session, currentSession, attached, state, facts, projection, display, project, feedStep } = options;
+	const { session, currentSession, attached, state, facts, projection, display, project, feedStep, onError } = options;
 	if (currentSession !== session.sessionId) {
 		facts.reset();
 		state.setState({
@@ -221,16 +266,12 @@ export function syncProjectedSession(options: {
 		state.setState({ model: applicationModel(session), errors: [] });
 	}
 	const branch = session.sessionManager?.getBranch() ?? [];
+	const errors: unknown[] = [];
+	const messagesJson = safeMessagesJson(session.messages ?? [], (error) => errors.push(error));
 	feedStep(() =>
-		projection.syncContext(
-			session.sessionId,
-			projectionJson(session.messages ?? []),
-			JSON.stringify(branch),
-			attached,
-			display,
-			project,
-		),
+		projection.syncContext(session.sessionId, messagesJson, JSON.stringify(branch), attached, display, project),
 	);
 	projection.accept(JSON.stringify({ type: "session.model", model: applicationModel(session) }));
+	for (const error of errors) onError?.(error);
 	return session.messages;
 }

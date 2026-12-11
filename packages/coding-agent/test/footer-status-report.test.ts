@@ -1,7 +1,7 @@
 import { Container, stripTerminalSequences } from "@octocodeai/octocode-tui";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StatusEntry } from "../src/core/footer-data-provider.ts";
-import { showFooterStatusReport } from "../src/modes/rust-tui/host/footer-status-report.ts";
+import { showFooterStatusReport, statusReportLine } from "../src/modes/rust-tui/host/footer-status-report.ts";
 import type { InteractiveModeHost } from "../src/modes/rust-tui/host/host.ts";
 import { initTheme } from "../src/theme/theme.ts";
 import { createUiStore } from "../src/modes/rust-tui/host/state/store.ts";
@@ -60,5 +60,19 @@ describe("complete footer status report", () => {
 		showFooterStatusReport(host);
 		expect(chatContainer.children).toHaveLength(0);
 		expect(requestRender).not.toHaveBeenCalled();
+	});
+
+	it("strips leading severity glyphs and variation selectors from alert text without touching info marks", () => {
+		expect(statusReportLine("wake-retry", { text: "⚠ Retry in 30s", tone: "warning" })).toBe(
+			"⚠ WARNING · wake-retry: Retry in 30s",
+		);
+		expect(statusReportLine("wake-retry", { text: "⚠\uFE0F ⚠ wake-retry: Retry in 30s", tone: "warning" })).toBe(
+			"⚠ WARNING · wake-retry: Retry in 30s",
+		);
+		expect(statusReportLine("provider", { text: "✗\uFE0E Failed", tone: "error" })).toBe("✗ ERROR · provider: Failed");
+		expect(statusReportLine("provider", { text: "! Rate limited", tone: "error" })).toBe(
+			"✗ ERROR · provider: Rate limited",
+		);
+		expect(statusReportLine("ready", { text: "✓ Connected" })).toBe("ready: ✓ Connected");
 	});
 });

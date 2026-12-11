@@ -134,12 +134,18 @@ const ROWS: readonly Row[] = [
 	["thinkingMedium", "thinking", "lav", "lav", "Thinking level: medium"],
 	["thinkingHigh", "thinking", "purpleDeep", "purpleDeep", "Thinking level: high"],
 	["thinkingXhigh", "thinking", "purple", "purple", "Thinking level: xhigh"],
-	["thinkingMax", "thinking", "#E879F9", "#E879F9", "Thinking level: max"],
+	["thinkingMax", "thinking", "#E879F9", "#A21CAF", "Thinking level: max"],
 	["thinkingText", "thinking", "muted", "muted", "Thinking block text"],
 	["bashMode", "mode", "dim", "dim", "Editor border in bash mode"],
-	["selectedBg", "background", "#2C2838", "#EDE9FE", "Selected item background"],
-	["userMessageBg", "background", "#161B22", "#F6F8FA", "User message background"],
-	["customMessageBg", "background", "#1A1426", "#F5F3FF", "Custom message background"],
+	["brandStart", "core", "#8B5CF6", "#5B21B6", "Brand gradient start"],
+	["brandMid", "core", "#A855F7", "#6D28D9", "Brand gradient middle"],
+	["brandEnd", "core", "#D8B4FE", "#8B5CF6", "Brand gradient end"],
+	["brandGlow", "core", "#FAF5FF", "#A78BFA", "Brand shimmer glow"],
+	["selectedBg", "background", "#2C2838", "#F0EAFB", "Selected item background"],
+	["searchMatchBg", "background", "#4A3A12", "#FEF08A", "Transcript search match background"],
+	["searchMatchText", "core", "ink", "ink", "Transcript search match foreground"],
+	["userMessageBg", "background", "#161B22", "#EFF3F6", "User message background"],
+	["customMessageBg", "background", "#1A1426", "#F3E8FF", "Custom message background"],
 ];
 
 export const THEME_TOKENS: readonly ThemeToken[] = ROWS.map(([name, group, dark, light, usage]) => ({

@@ -362,7 +362,15 @@ fn header_dimensions(data: &str) -> Option<(u32, u32)> {
     None
 }
 
-type DimensionCache = Mutex<HashMap<(String, usize), Option<(u32, u32)>>>;
+const DIMENSION_CACHE_CAP: usize = 256;
+
+#[derive(Default)]
+struct DimensionCacheInner {
+    map: HashMap<(String, usize), Option<(u32, u32)>>,
+    order: std::collections::VecDeque<(String, usize)>,
+}
+
+type DimensionCache = Mutex<DimensionCacheInner>;
 
 /// The pixel size of a base64 image, read from its header once per asset.
 pub fn pixel_dimensions(asset_id: &str, data: &str) -> Option<(u32, u32)> {
@@ -370,16 +378,23 @@ pub fn pixel_dimensions(asset_id: &str, data: &str) -> Option<(u32, u32)> {
     let cache = CACHE.get_or_init(DimensionCache::default);
     let key = (asset_id.to_string(), data.len());
     if let Ok(guard) = cache.lock()
-        && let Some(found) = guard.get(&key)
+        && let Some(found) = guard.map.get(&key)
     {
         return *found;
     }
     let found = header_dimensions(data);
-    if let Ok(mut guard) = cache.lock() {
-        if guard.len() >= 256 {
-            guard.clear();
+    if let Ok(mut guard) = cache.lock()
+        && !guard.map.contains_key(&key)
+    {
+        while guard.map.len() >= DIMENSION_CACHE_CAP {
+            if let Some(oldest) = guard.order.pop_front() {
+                guard.map.remove(&oldest);
+            } else {
+                break;
+            }
         }
-        guard.insert(key, found);
+        guard.order.push_back(key.clone());
+        guard.map.insert(key, found);
     }
     found
 }

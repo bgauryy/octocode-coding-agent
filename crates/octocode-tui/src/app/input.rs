@@ -187,7 +187,13 @@ fn release_pointer(view: &mut ViewState, timing: &mut InputTiming, store: &Store
 fn route(view: &mut ViewState, event: &PointerEvent, store: &Store) -> Vec<Action> {
     let right_click = matches!(event, PointerEvent::RightClick { .. });
     if (view.pointer.menu.is_some() || (right_click && !view.layers.has_modal()))
-        && let Some(actions) = view.pointer.menu_pointer(event, store)
+        && let Some(actions) = view.pointer.menu_pointer_with_selection(
+            event,
+            store,
+            right_click
+                .then(|| view.transcript.selection_text(store))
+                .flatten(),
+        )
     {
         return actions;
     }

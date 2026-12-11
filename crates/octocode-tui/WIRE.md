@@ -18,16 +18,20 @@ Every field name below is the wire spelling. `?` marks an optional field: omit i
 
 ## 1. Transport
 
-**Spawn.** The host starts the binary with `stdio: ["inherit", "inherit", "inherit", "pipe"]` (`transport.ts`): the terminal belongs to the client, and fd 3 is one end of a socketpair that carries frames both ways. There is no listening socket and no path, so no other process can attach.
+**Process model.** The terminal client is the process the user starts (`crates/octocode-tui/src/launcher.rs`). For a terminal session it creates a socketpair, starts Node (the bundle's `cli.js`, or `OCTOCODE_CLI`; the Node program is `OCTOCODE_NODE`) as the host with the other end as its fd 3 and `OCTOCODE_TERMINAL_HOST_FD=3` in its environment, and runs the UI in its own process over its end. The terminal belongs to the client: the host gets no stdin, its stdout and stderr are read by the client and printed after the terminal is restored, and it runs in a process group of its own so terminal signals reach only the client. There is no listening socket and no path, so no other process can attach. Print, RPC, ACP, commands, `--help`, `--version` and piped input are Node's alone: the client replaces itself with Node (`exec`). Which starts those are is listed by TypeScript (`fixtures/launch-routes.json`, from `cli/launch-routes.ts`).
 
-| Argument             | Passed by the host                                    | Meaning                                                                    |
-| -------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------- |
-| `--ipc-fd 3`         | always                                                | the inherited fd that carries the frames                                   |
-| `--images`           | when `host.meta.terminal.images` will be true         | probe the terminal for an image protocol at startup, before reading input  |
-| `--debug-log <file>` | when the host's `OCTOCODE_TUI_DEBUG_LOG` names a file | append one line per frame the client drops without acting on it, see below |
-| `--theme <file>`     | never                                                 | a theme JSON file for `--demo`                                             |
-| `--pre-session`      | for the questions before a session (§3.10)            | draw only the host's dialogs; end quietly (exit 0) when the host closes the channel |
-| `--demo`             | never                                                 | scripted standalone mode for development                                   |
+When the client ends it shuts the channel, gives the host 3 s to dispose, then stops it (TERM, then KILL after 1 s) and reaps it. A host that exits or crashes under a running client makes the client restore the terminal first, then print the host's stderr tail and its exit status, and exit with the host's code (128 + signal for a signal). A client that is killed by force takes the host with it.
+
+The client starts with `--ipc-fd <fd>` and `--pre-session` (the launcher passes them to itself; the first host frame with a session ends the pre-session state, §3.10) and resolves the screen mode and image probing before the host speaks: `--tui-mode`, then the folder's `.octocode/settings.json`, then the global settings. The host's own values win once its `host.meta` arrives.
+
+| Argument             | Meaning                                                                    |
+| -------------------- | -------------------------------------------------------------------------- |
+| `--ipc-fd <fd>`      | the inherited fd that carries the frames (a development run may pass any socket fd) |
+| `--images`           | probe the terminal for an image protocol at startup, before reading input  |
+| `--debug-log <file>` | append one line per frame the client drops without acting on it, see below (the launcher passes `OCTOCODE_TUI_DEBUG_LOG`) |
+| `--theme <file>`     | a theme JSON file for `--demo`                                             |
+| `--pre-session`      | draw only the host's dialogs until the host sends a session (§3.10)        |
+| `--demo`             | scripted standalone mode for development                                   |
 
 **Debug log.** Off unless `OCTOCODE_TUI_DEBUG_LOG=<file>` is set where the host runs; the host passes the resolved path as `--debug-log` (the client reads no environment and no settings). The file is created private to the user and appended to, one line per drop, written by a thread of its own: `<unix ms> <kind> key=value ...`, with kinds, ids and sizes only, never message text. Kinds: `frame.unknown` (`type`, `bytes`: a frame of a type this client does not know), `event.unknown` (`type`, `bytes`: an application event of an unknown type), `event.other_session` (`session`, `sequence`: an event of another session), `response.unknown_id` (`id`, `ok`, `bytes`: a response nobody waits for), and `log.overflow` (`dropped`: lines lost while the writer was behind). A file that cannot be opened is one warning notice, and the client runs without the log.
 
@@ -35,7 +39,7 @@ Every field name below is the wire spelling. `?` marks an optional field: omit i
 
 **Framing.** UTF-8 JSON, one object per line, `\n`-terminated. Both sides ignore blank lines. A client line longer than 32 × 1024 × 1024 characters closes the channel and ends the client. The host's writes wait for the client when it reads slower than the host writes; nothing is dropped while the client lives.
 
-**Platform and availability.** Unix only. The host exits with an error that names the build step on `win32` or when the binary is missing (`OCTOCODE_RUST_TUI_BIN`, else a cargo `target/release` or `target/debug` build). With no model available the client starts and the host opens the provider page (`page` request, §4.7). Sign-in, `/providers`, `/logout`, `/models`, `/share`, `/bug` and `/debug` are host flows that ask the client for `page`, `select`, `input` (`secret` for keys) and `editor` dialogs, and answer a submit with `ran`, `refused` or `report`.
+**Platform and availability.** Unix only. The launcher reports a missing Node entry or Node program and exits with 1. With no model available the client starts and the host opens the provider page (`page` request, §4.7). Sign-in, `/providers`, `/logout`, `/models`, `/share`, `/bug` and `/debug` are host flows that ask the client for `page`, `select`, `input` (`secret` for keys) and `editor` dialogs, and answer a submit with `ran`, `refused` or `report`.
 
 **Environment.** Behavior switches reach the client in host frames, not through its environment. The host reads `OCTOCODE_TUI_KITTY` into `interaction.kitty`, `OCTOCODE_TUI_ESC_TIMEOUT` and `OCTOCODE_TUI_PASTE_TIMEOUT` into the two timeouts, `OCTOCODE_IMAGE_PROTOCOL` into `terminal.imageProtocol`, and `NO_COLOR` and the other colour switches into `terminal.colorMode`.
 
@@ -71,7 +75,7 @@ Both sides speak one version. The client sends `protocol: 2`; the host accepts n
 
 ### 3.10 Before a session (`--pre-session`)
 
-Folder trust, first-time setup and the `--resume` picker are asked before any session exists. The host starts the client with `--pre-session` (`modes/rust-tui/pre-session.ts`). The handshake is §3.1 and §3.2 without the session: `hello`, then `host.meta` (the settings, keybindings and theme; no `sessionId` or `startup`), and no application connection, `host.commands`, `host.footer` or `host.queue`. The client draws only the host's dialogs over a blank screen, and prints no exit transcript.
+Folder trust, first-time setup and the `--resume` picker are asked before any session exists. The client starts with `--pre-session` (`modes/rust-tui/pre-session.ts` is the host's side). The handshake is §3.1 and §3.2 without the session: `hello`, then `host.meta` (the settings, keybindings and theme; no `sessionId` or `startup`), and no application connection, `host.commands`, `host.footer` or `host.queue`. The client draws only the host's dialogs over a blank screen, and prints no exit transcript.
 
 One client serves every question of a start, so the screen does not redraw between them; the host sends `ui.request` dialogs one after another, and closes the client before it prints anything for the person and before the session starts (a client left idle for 1.5 s is closed too):
 

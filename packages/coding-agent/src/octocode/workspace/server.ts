@@ -6,7 +6,8 @@ import {
 } from "@octocodeai/octocode-contracts";
 import { sharedClock } from "@octocodeai/octocode-common/clock";
 import { sameSecret } from "@octocodeai/octocode-common/env";
-import { redactData, redactSecrets, registerSecretValue } from "@octocodeai/octocode-common/sanitize";
+import { redactSecrets, registerSecretValue } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../../core/session-manager/codec.ts";
 import { livePageHeaderPolicy, renderBacklogHtml, WEB_PAGE_ASSETS } from "@octocodeai/octocode-webview";
 import {
 	handleWebPrefsRequest,
@@ -144,7 +145,7 @@ export async function startWorkspaceWeb(
 			}
 			if (stopProfiler) return;
 			stopProfiler = workspace.profiler.subscribe((update) => {
-				const text = JSON.stringify({ type: "profiler", data: redactData(update) } satisfies WorkspaceServerEvent);
+				const text = JSON.stringify({ type: "profiler", data: redactValue(update) } satisfies WorkspaceServerEvent);
 				for (const socket of authenticated) {
 					if (socket.readyState !== WebSocket.OPEN) continue;
 					if (readerStalled(socket)) socket.terminate();
@@ -271,7 +272,7 @@ export async function startWorkspaceWeb(
 				if (!Value.Check(ApplicationCommandSchema, input)) return reply(400, { error: "Invalid application command" });
 				if (input.sessionId !== backlog.session) return reply(409, { error: "Session changed" });
 				const receipt = await workspace!.application!.execute(input);
-				return reply(200, { receipt: redactData(receipt) });
+				return reply(200, { receipt: redactValue(receipt) });
 			}
 			if (req.url === WORKSPACE_ROUTES.workspace) {
 				if (!Value.Check(WorkspaceCommandSchema, input)) return reply(400, { error: "Invalid workspace command" });

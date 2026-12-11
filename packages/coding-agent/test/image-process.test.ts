@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { processImage } from "../src/utils/image-process.ts";
+import { processImage } from "../src/core/image/image-process.ts";
 import { detectSupportedImageMimeType } from "@octocodeai/octocode-ai/utils/mime";
 import { createTinyBmp1x1Red24bpp } from "./image-fixtures.ts";
 

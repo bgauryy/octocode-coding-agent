@@ -11,7 +11,7 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwM
 
 describe("ACP retry notices", () => {
 	it("shows a retry wait as a thought, outside the reply, with its numbers in _meta", () => {
-		const projector = new AcpEventProjector((summary) => summary);
+		const projector = new AcpEventProjector({ ...acpServerHost, compactionSummaryText: (summary) => summary });
 		const updates = projector.update({
 			type: "auto_retry_start",
 			attempt: 2,
@@ -99,7 +99,7 @@ function textChunk(text: string) {
 
 describe("ACP event projection", () => {
 	it("shows visible external messages without exposing hidden extension context", () => {
-		const projector = new AcpEventProjector(acpServerHost.compactionSummaryText);
+		const projector = new AcpEventProjector(acpServerHost);
 		const message = {
 			role: "custom" as const,
 			customType: "octocode-external",
@@ -119,7 +119,7 @@ describe("ACP event projection", () => {
 	});
 
 	it("reconciles streamed text independently for each block and hides all thinking", () => {
-		const projector = new AcpEventProjector(acpServerHost.compactionSummaryText);
+		const projector = new AcpEventProjector(acpServerHost);
 		projector.update({ type: "message_start", message: assistant("") });
 		expect(projector.update(delta(0, "Hello"))).toEqual([textChunk("Hello")]);
 		expect(
@@ -144,14 +144,14 @@ describe("ACP event projection", () => {
 	});
 
 	it("emits complete nonstreamed text and resets tracking for the next assistant message", () => {
-		const projector = new AcpEventProjector(acpServerHost.compactionSummaryText);
+		const projector = new AcpEventProjector(acpServerHost);
 		expect(projector.update({ type: "message_end", message: assistant("One") })).toEqual([textChunk("One")]);
 		projector.update({ type: "message_start", message: assistant("") });
 		expect(projector.update({ type: "message_end", message: assistant("Two") })).toEqual([textChunk("Two")]);
 	});
 
 	it("does not duplicate a final snapshot that diverges from streamed text", () => {
-		const projector = new AcpEventProjector(acpServerHost.compactionSummaryText);
+		const projector = new AcpEventProjector(acpServerHost);
 		projector.update(delta(0, "Streamed"));
 		expect(projector.update({ type: "message_end", message: assistant("Rewritten final") })).toEqual([]);
 	});
@@ -162,13 +162,13 @@ describe("ACP event projection", () => {
 		["stop", "end_turn"],
 		["toolUse", "end_turn"],
 	] as const)("maps assistant stop reason %s to %s", (stopReason, expected) => {
-		const projector = new AcpEventProjector(acpServerHost.compactionSummaryText);
+		const projector = new AcpEventProjector(acpServerHost);
 		projector.update({ type: "message_end", message: assistant("", { stopReason }) });
 		expect(projector.stopReason).toBe(expected);
 	});
 
 	it("retains generation failures until retry is scheduled, then accepts the retried result", () => {
-		const projector = new AcpEventProjector(acpServerHost.compactionSummaryText);
+		const projector = new AcpEventProjector(acpServerHost);
 		projector.update({
 			type: "message_end",
 			message: assistant("", { stopReason: "error", errorMessage: "provider unavailable" }),
@@ -184,7 +184,7 @@ describe("ACP event projection", () => {
 	});
 
 	it("preserves a command failure after its dispatched model work completes", () => {
-		const projector = new AcpEventProjector(acpServerHost.compactionSummaryText);
+		const projector = new AcpEventProjector(acpServerHost);
 		projector.update({
 			type: "extension_error",
 			event: "command",
@@ -196,7 +196,7 @@ describe("ACP event projection", () => {
 	});
 
 	it("projects tool status and bounded text without raw output or binary details", () => {
-		const projector = new AcpEventProjector(acpServerHost.compactionSummaryText);
+		const projector = new AcpEventProjector(acpServerHost);
 		expect(
 			projector.update({
 				type: "tool_execution_start",
@@ -252,7 +252,7 @@ describe("ACP event projection", () => {
 	});
 
 	it("announces a tool that ended before a start event and marks success completed", () => {
-		const projector = new AcpEventProjector(acpServerHost.compactionSummaryText);
+		const projector = new AcpEventProjector(acpServerHost);
 		expect(
 			projector.update({
 				type: "tool_execution_end",
@@ -275,7 +275,7 @@ describe("ACP event projection", () => {
 	});
 
 	it("sends a call's arguments as rawInput with credentials redacted, and leaves out oversized ones", () => {
-		const projector = new AcpEventProjector(acpServerHost.compactionSummaryText);
+		const projector = new AcpEventProjector(acpServerHost);
 		const [call] = projector.update({
 			type: "tool_execution_start",
 			toolCallId: "r",
@@ -293,7 +293,7 @@ describe("ACP event projection", () => {
 	});
 
 	it("titles a tool call with its reason on one line, as the terminal's reason row does", () => {
-		const projector = new AcpEventProjector(acpServerHost.compactionSummaryText);
+		const projector = new AcpEventProjector(acpServerHost);
 		const args = { command: "npm test", reason: "Run the focused\ntests\u0007 now" };
 		expect(projector.update({ type: "tool_execution_start", toolCallId: "c", toolName: "bash", args })).toEqual([
 			{
@@ -335,7 +335,7 @@ describe("ACP tool content", () => {
 
 describe("ACP tool calls from the host's display", () => {
 	it("titles, kinds, locates and fills a call from its display", () => {
-		const projector = new AcpEventProjector((summary) => summary);
+		const projector = new AcpEventProjector({ ...acpServerHost, compactionSummaryText: (summary) => summary });
 		const display = {
 			title: "File",
 			summary: "edit src/a.ts · 1 edit",

@@ -223,7 +223,7 @@ export async function spawnAgent(
 		detailsRef = details;
 		run.identity.runId = details.runId;
 		runs.live.set(run.identity.id, details);
-		const tracking = tracker(run.identity, details, modelLookup(ctx), ctx);
+		const tracking = tracker(run.identity, details, modelLookup(ctx));
 		// A background or handed-over non-isolated run can stay reachable for a follow-up; a runner's conversation lives in its own CLI.
 		const isolated = params.isolate === true || resumed?.worktree !== undefined;
 		const canLinger = !runner && !isolated;

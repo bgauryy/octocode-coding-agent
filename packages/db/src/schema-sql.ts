@@ -20,6 +20,8 @@ const AGENT_RUN_ROUTE_COLUMN =
 /** The parent-session index of `agent_runs` (`queries/agent-run-children.ts`); created with IF NOT EXISTS like `ITEM_HANDOFFS_SCHEMA`. */
 const AGENT_RUNS_PARENT_INDEX =
 	"CREATE INDEX IF NOT EXISTS agent_runs_parent_session ON agent_runs(parent_session_id);";
+/** The retention index of `agent_events` (`queries/agent-events.ts` `purgeBefore`); additive, so older readers still open the file. */
+export const AGENT_EVENTS_TIME_INDEX = "CREATE INDEX IF NOT EXISTS agent_events_time ON agent_events(time);";
 /** Additive indexes on `messages` (`reply_to` foreign-key cascade + team timelines); safe for older readers (`min_reader` unchanged). */
 export const MESSAGES_INDEXES = `
 CREATE INDEX IF NOT EXISTS messages_reply_to ON messages(reply_to);
@@ -27,7 +29,7 @@ CREATE INDEX IF NOT EXISTS messages_team_id ON messages(team, id DESC);
 CREATE INDEX IF NOT EXISTS messages_team_sender ON messages(team, sender, created_at);
 `;
 /** The objects an existing file of this version may lack; run each time the coordination file is opened. */
-export const ENSURED_OBJECTS = `${AGENT_RUNS_PARENT_INDEX}\n${MESSAGES_INDEXES}\n${ITEM_HANDOFFS_SCHEMA}\n${EVENTS_SCHEMA}\n${MACHINE_ALERTS_SCHEMA}\n${PROVIDER_COOLDOWNS_SCHEMA}\n${PROVIDER_QUOTA_SCHEMA}\n${PROVIDER_PACING_SCHEMA}\n${PROVIDER_THROUGHPUT_SCHEMA}\n${USAGE_DAILY_SCHEMA}\n${MEMORY_SOURCES_SCHEMA}`;
+export const ENSURED_OBJECTS = `${AGENT_RUNS_PARENT_INDEX}\n${AGENT_EVENTS_TIME_INDEX}\n${MESSAGES_INDEXES}\n${ITEM_HANDOFFS_SCHEMA}\n${EVENTS_SCHEMA}\n${MACHINE_ALERTS_SCHEMA}\n${PROVIDER_COOLDOWNS_SCHEMA}\n${PROVIDER_QUOTA_SCHEMA}\n${PROVIDER_PACING_SCHEMA}\n${PROVIDER_THROUGHPUT_SCHEMA}\n${USAGE_DAILY_SCHEMA}\n${MEMORY_SOURCES_SCHEMA}`;
 
 /** `shell_history`: the commands the user ran with `!`, one row per folder and command, for the editor's suggestions. */
 const SHELL_HISTORY_SCHEMA = `
@@ -331,6 +333,7 @@ CREATE TABLE agent_events (
 CREATE INDEX agent_events_workspace ON agent_events(workspace_id, seq DESC);
 CREATE INDEX agent_events_agent ON agent_events(workspace_id, name, seq DESC);
 CREATE INDEX agent_events_session ON agent_events(workspace_id, session_id, seq DESC);
+${AGENT_EVENTS_TIME_INDEX}
 ${AGENT_RUNS_SCHEMA}
 ${TIMERS_SCHEMA}
 ${JOBS_SCHEMA}

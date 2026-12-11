@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ToolResultContent } from "../src/utils/tool-result-images.ts";
-import { normalizeToolResultImages } from "../src/utils/tool-result-images.ts";
+import type { ToolResultContent } from "../src/core/image/tool-result-images.ts";
+import { normalizeToolResultImages } from "../src/core/image/tool-result-images.ts";
 import { createPng, createTinyBmp1x1Red24bpp } from "./image-fixtures.ts";
 
 const TINY_PNG_BASE64 =

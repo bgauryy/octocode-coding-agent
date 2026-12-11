@@ -1,0 +1,20 @@
+{
+  "id": "octocode-resume",
+  "role": "custom",
+  "customType": "octocode-resume",
+  "text": "[resume] Resuming the session\nlast: fixed login\nnext: tests",
+  "complete": true,
+  "cards": [
+    {
+      "title": "↻ [resume] Resuming the session",
+      "blocks": [
+        {
+          "type": "text",
+          "text": "last: fixed login\nnext: tests",
+          "tone": "muted"
+        }
+      ]
+    }
+  ],
+  "label": "resume"
+}

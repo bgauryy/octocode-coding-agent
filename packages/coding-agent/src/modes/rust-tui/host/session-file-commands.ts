@@ -11,8 +11,8 @@ import {
 	sessionFileProblem,
 } from "../../../core/agent-session-runtime.ts";
 import { MissingSessionCwdError } from "../../../core/session-cwd.ts";
-import { countProblem } from "./display.ts";
-import { type SlotHost } from "./dialog-slot.ts";
+import { countProblem } from "./problems.ts";
+import type { SlotHost } from "./dialog-slot.ts";
 import type { InteractiveModeHost } from "./host.ts";
 import { warnRefusedSwitch } from "./trust-switch.ts";
 

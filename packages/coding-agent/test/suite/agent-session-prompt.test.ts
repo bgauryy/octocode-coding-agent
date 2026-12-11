@@ -26,7 +26,7 @@ const processImage = vi.hoisted(() =>
 		hints: [],
 	})),
 );
-vi.mock("../../src/utils/image-process.ts", () => ({ processImage }));
+vi.mock("../../src/core/image/image-process.ts", () => ({ processImage }));
 
 const TINY_PNG_BASE64 =
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";

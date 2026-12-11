@@ -6,9 +6,10 @@ Everything here is reached from a root `yarn run` entry or imported by one. Each
 | ---------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `build/`   | Rust and TypeScript build, the coding-agent bundle and its assets, the webview page bundle, favicon | `build`, `build:offline`, `build:rust`, `build:rust-napi`, `generate:workspace`, `generate:favicon`      |
 | `check/`   | `yarn run check` runner and the boundary, link, test-trust and smoke checks it runs                 | `check`, `check:*`                                                                                       |
-| `release/` | Versioning, publish gates, packed-package install checks, installer lock (`install-lock/`)          | `release:*`, `version:*`, `publish`, `publish:dry`, `check:package-install`, `install-lock:coding-agent` |
+| `release/` | Versioning, publish gates, platform package staging, packed-package install checks, installer lock (`install-lock/`) | `release:*`, `version:*`, `publish`, `publish:dry`, `stage:platform-package`, `check:package-install`, `install-lock:coding-agent` |
 | `test/`    | Test launchers, `cargo test` wrapper and the host's one-full-run lock                               | `test`, `test:rust`, `./test.sh`                                                                         |
 | `lib/`     | Yarn and npm launchers and the source-workspace map shared by the folders above                     | none (imported)                                                                                          |
+| `bench/`   | Startup timing and RSS benchmark in an isolated tmux session                                        | `bench:startup`                                                                                          |
 
 `publish.mjs` gates on a clean tree, dependency versions on npm, tarball checks (`publish-stage.mjs`) and an install plus a real session from the tarball (`publish-preflight.mjs`). The installer lock is described in [install-lock](../packages/coding-agent/install-lock/README.md).
 

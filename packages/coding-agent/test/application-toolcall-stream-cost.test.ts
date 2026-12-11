@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseStreamingJsonThrottled } from "@octocodeai/octocode-ai";
 import type { ApplicationEvent, ApplicationFrame, ApplicationMessage } from "@octocodeai/octocode-contracts";
 import { ApplicationStream } from "@octocodeai/octocode-projections";
-import { redactData } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../src/core/session-manager/codec.ts";
 import type { AgentSession, AgentSessionEvent } from "../src/core/agent-session.ts";
 import { ApplicationAssets } from "../src/core/application/assets.ts";
 import { normalizeApplicationMessage } from "../src/core/application/normalize.ts";
@@ -168,7 +168,7 @@ describe("streamed tool-call arguments", () => {
 		for (const frame of frames) expect(view.accept(frame)).not.toBe("resync");
 		const sequences = frames.flatMap((frame) => (frame.type === "event" ? [frame.cursor.sequence] : []));
 		expect(sequences).toEqual(sequences.map((_, index) => sequences[0] + index));
-		expect(view.snapshot!.messages).toEqual(redactData(f.service.getSnapshot().messages));
+		expect(view.snapshot!.messages).toEqual(redactValue(f.service.getSnapshot().messages));
 	});
 
 	it("shows arguments mutated in place only from the next new object or the end of the call", () => {

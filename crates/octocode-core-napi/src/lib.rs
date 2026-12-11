@@ -6,9 +6,11 @@ pub mod edit_engine;
 pub mod file_guard;
 pub mod frame_info;
 pub mod fs_index;
+pub mod image_ops;
 pub mod proc_codec;
 pub mod secret_stream;
 pub mod session_io;
+pub mod sse_decoder;
 
 use napi::bindgen_prelude::{Function, Unknown, spawn, within_runtime_if_available};
 use napi::threadsafe_function::ThreadsafeFunctionCallMode;
@@ -26,6 +28,59 @@ use tokio::sync::{mpsc, watch};
 
 fn err(message: impl Into<String>) -> napi::Error {
     napi::Error::from_reason(message.into())
+}
+
+/// The wire name of a pool event's kind, for reports that must not carry its payload.
+const fn event_kind(event: &PoolEvent) -> &'static str {
+    match event {
+        PoolEvent::Pong { .. } => "pong",
+        PoolEvent::Progress { .. } => "progress",
+        PoolEvent::HostCall(_) => "host_call",
+        PoolEvent::HostCancel(_) => "host_cancel",
+        PoolEvent::RunSettled { .. } => "run_settled",
+    }
+}
+
+/// An event as the JSON line a callback receives. A callback cannot be handed an error, so a failure is reported on
+/// stderr with the event's kind (never its payload, which can carry secrets) instead of being dropped unseen.
+fn callback_line(event: &PoolEvent) -> Option<String> {
+    match serde_json::to_string(event) {
+        Ok(line) => Some(line),
+        Err(error) => {
+            eprintln!(
+                "Rust agent pool could not serialize a {} event: {error}",
+                event_kind(event)
+            );
+            None
+        }
+    }
+}
+
+/// One event with its routing keys beside the JSON line, so the host can skip parsing frames nobody owns.
+#[napi(object)]
+pub struct NapiRoutedFrame {
+    /// The run the event belongs to; `None` for events that name no run (`pong`, `host_cancel`).
+    pub run_id: Option<String>,
+    /// The wire `type` of the event.
+    pub frame_type: String,
+    /// The event as a JSON line.
+    pub line: String,
+}
+
+const fn event_run_id(event: &PoolEvent) -> Option<&String> {
+    match event {
+        PoolEvent::Progress { run_id, .. } | PoolEvent::RunSettled { run_id, .. } => Some(run_id),
+        PoolEvent::HostCall(call) => Some(&call.run_id),
+        PoolEvent::Pong { .. } | PoolEvent::HostCancel(_) => None,
+    }
+}
+
+fn routed_frame(event: &PoolEvent) -> Option<NapiRoutedFrame> {
+    callback_line(event).map(|line| NapiRoutedFrame {
+        run_id: event_run_id(event).cloned(),
+        frame_type: event_kind(event).to_owned(),
+        line,
+    })
 }
 
 fn to_u64(value: i64, what: &str) -> napi::Result<u64> {
@@ -219,7 +274,88 @@ async fn recv_event_batch(
             Err(_) => break,
         }
     }
-    Some(batch)
+    Some(coalesce_deltas(batch))
+}
+
+/// The unawaited `message_update` event of a text or thinking delta, as the pieces a join needs: the update's
+/// `assistantMessageEvent` when nothing else rides on the update or the delta, else `None`.
+fn plain_delta(event: &PoolEvent) -> Option<(&str, &serde_json::Value)> {
+    let PoolEvent::HostCall(call) = event else {
+        return None;
+    };
+    if !matches!(call.port, HostPort::Event) {
+        return None;
+    }
+    let request = call.payload.as_object()?;
+    if request.len() != 2 || request.get("ack")? != &serde_json::Value::Bool(false) {
+        return None;
+    }
+    let update = request.get("event")?.as_object()?;
+    if update.len() != 2 || update.get("type")?.as_str()? != "message_update" {
+        return None;
+    }
+    let inner = update.get("assistantMessageEvent")?.as_object()?;
+    let kind = inner.get("type")?.as_str()?;
+    if !matches!(kind, "text_delta" | "thinking_delta")
+        || inner
+            .keys()
+            .any(|key| !matches!(key.as_str(), "type" | "contentIndex" | "delta" | "partial"))
+    {
+        return None;
+    }
+    inner.get("delta")?.as_str()?;
+    inner.get("contentIndex")?.as_u64()?;
+    Some((kind, update.get("assistantMessageEvent")?))
+}
+
+/// Whether `next` continues `previous`'s delta: the same run, delta kind and block, both with or both without the
+/// message's `partial` (a later `partial` already holds the earlier text).
+fn continues(previous: &PoolEvent, next: &PoolEvent) -> bool {
+    let (PoolEvent::HostCall(a), PoolEvent::HostCall(b)) = (previous, next) else {
+        return false;
+    };
+    let (Some((kind_a, inner_a)), Some((kind_b, inner_b))) =
+        (plain_delta(previous), plain_delta(next))
+    else {
+        return false;
+    };
+    a.run_id == b.run_id
+        && kind_a == kind_b
+        && inner_a.get("contentIndex") == inner_b.get("contentIndex")
+        && inner_a.get("partial").is_some() == inner_b.get("partial").is_some()
+}
+
+/// Joins runs of consecutive deltas of one block of one run into the first one's call, so Node parses and delivers
+/// one event for a burst. Events are never reordered, and only unawaited deltas join: the host answers none of them.
+fn coalesce_deltas(batch: Vec<PoolEvent>) -> Vec<PoolEvent> {
+    let mut out: Vec<PoolEvent> = Vec::with_capacity(batch.len());
+    for event in batch {
+        match (out.last_mut(), event) {
+            (Some(last), event) if continues(last, &event) => {
+                if let (PoolEvent::HostCall(into), PoolEvent::HostCall(from)) = (last, event) {
+                    merge_delta(&mut into.payload, from.payload);
+                }
+            }
+            (_, event) => out.push(event),
+        }
+    }
+    out
+}
+
+fn merge_delta(into: &mut serde_json::Value, from: serde_json::Value) {
+    let mut from_inner = from;
+    let later = from_inner["event"]["assistantMessageEvent"].take();
+    let Some(inner) = into["event"]["assistantMessageEvent"].as_object_mut() else {
+        return;
+    };
+    if let Some(serde_json::Value::String(text)) = inner.get_mut("delta")
+        && let Some(more) = later.get("delta").and_then(serde_json::Value::as_str)
+    {
+        text.push_str(more);
+    }
+    if let Some(partial) = later.get("partial") {
+        inner.insert("partial".to_owned(), partial.clone());
+    }
 }
 
 /// The prompt-cache state of an agent: the one rule (`cache_state` in the loop crate) applied to saved or live
@@ -416,10 +552,9 @@ impl NapiPoolHandle {
         let closed = self.closed.subscribe();
         spawn(async move {
             while let Some(event) = recv_event(&events, closed.clone()).await {
-                let Ok(line) = serde_json::to_string(&event) else {
-                    continue;
-                };
-                tsfn.call(Some(line), ThreadsafeFunctionCallMode::NonBlocking);
+                if let Some(line) = callback_line(&event) {
+                    tsfn.call(Some(line), ThreadsafeFunctionCallMode::NonBlocking);
+                }
             }
             tsfn.call(None, ThreadsafeFunctionCallMode::NonBlocking);
         });
@@ -446,14 +581,38 @@ impl NapiPoolHandle {
         let closed = self.closed.subscribe();
         spawn(async move {
             while let Some(batch) = recv_event_batch(&events, closed.clone(), 64).await {
-                let mut lines = Vec::with_capacity(batch.len());
-                for event in batch {
-                    if let Ok(line) = serde_json::to_string(&event) {
-                        lines.push(line);
-                    }
-                }
+                let lines: Vec<String> = batch.iter().filter_map(callback_line).collect();
                 if !lines.is_empty() {
                     tsfn.call(Some(lines), ThreadsafeFunctionCallMode::NonBlocking);
+                }
+            }
+            tsfn.call(None, ThreadsafeFunctionCallMode::NonBlocking);
+        });
+        Ok(())
+    }
+
+    /// Like `onEvents`, but each event arrives as `{ runId, frameType, line }` so the host can route by run without
+    /// parsing `line`. Shares the single callback registration slot with `onEvent` and `onEvents`.
+    #[napi(ts_args_type = "callback: (frames: Array<NapiRoutedFrame> | null) => void")]
+    pub fn on_events_routed(
+        &self,
+        callback: Function<Option<Vec<NapiRoutedFrame>>, Unknown<'static>>,
+    ) -> napi::Result<()> {
+        if self.event_callback.swap(true, Ordering::AcqRel) {
+            return Err(err("onEvent callback is already registered"));
+        }
+        let tsfn = callback
+            .build_threadsafe_function::<Option<Vec<NapiRoutedFrame>>>()
+            .callee_handled::<false>()
+            .weak::<true>()
+            .build()?;
+        let events = Arc::clone(&self.events);
+        let closed = self.closed.subscribe();
+        spawn(async move {
+            while let Some(batch) = recv_event_batch(&events, closed.clone(), 64).await {
+                let frames: Vec<NapiRoutedFrame> = batch.iter().filter_map(routed_frame).collect();
+                if !frames.is_empty() {
+                    tsfn.call(Some(frames), ThreadsafeFunctionCallMode::NonBlocking);
                 }
             }
             tsfn.call(None, ThreadsafeFunctionCallMode::NonBlocking);
@@ -531,5 +690,69 @@ impl NapiPoolHandle {
 
     fn dispatch(&self, cmd: PoolCommand) -> bool {
         within_runtime_if_available(|| self.pool.handle_command(cmd))
+    }
+}
+
+#[cfg(test)]
+mod coalesce_tests {
+    use super::*;
+    use octocode_core_contracts::host::HostCall;
+    use serde_json::json;
+
+    fn delta(run: &str, kind: &str, index: u64, text: &str, ack: bool) -> PoolEvent {
+        PoolEvent::HostCall(HostCall {
+            call_id: format!("c-{run}-{text}"),
+            run_id: run.to_owned(),
+            port: HostPort::Event,
+            payload: json!({ "ack": ack, "event": { "type": "message_update",
+                "assistantMessageEvent": { "type": kind, "contentIndex": index, "delta": text } } }),
+        })
+    }
+
+    fn texts(events: &[PoolEvent]) -> Vec<String> {
+        events
+            .iter()
+            .map(|event| match event {
+                PoolEvent::HostCall(call) => {
+                    call.payload["event"]["assistantMessageEvent"]["delta"]
+                        .as_str()
+                        .unwrap_or("?")
+                        .to_owned()
+                }
+                _ => "-".to_owned(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn consecutive_deltas_of_one_block_join() {
+        let batch = vec![
+            delta("r", "text_delta", 0, "a", false),
+            delta("r", "text_delta", 0, "b", false),
+            delta("r", "text_delta", 0, "c", false),
+        ];
+        assert_eq!(texts(&coalesce_deltas(batch)), ["abc"]);
+    }
+
+    #[test]
+    fn other_runs_kinds_blocks_awaited_and_interleaved_events_stay_apart() {
+        let pong = PoolEvent::Pong {
+            id: "p".to_owned(),
+            active_runs: 0,
+        };
+        let batch = vec![
+            delta("r1", "text_delta", 0, "a", false),
+            delta("r2", "text_delta", 0, "b", false),
+            delta("r2", "thinking_delta", 0, "c", false),
+            delta("r2", "thinking_delta", 1, "d", false),
+            delta("r2", "thinking_delta", 1, "e", true),
+            delta("r2", "thinking_delta", 1, "f", false),
+            pong.clone(),
+            delta("r2", "thinking_delta", 1, "g", false),
+        ];
+        assert_eq!(
+            texts(&coalesce_deltas(batch)),
+            ["a", "b", "c", "d", "e", "f", "-", "g"]
+        );
     }
 }

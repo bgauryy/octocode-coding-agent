@@ -14,7 +14,12 @@ import { toolFieldMap } from "../../src/octocode/memory/file/stale.ts";
 import { consolidateDue } from "../../src/octocode/memory/file/consolidation.ts";
 import { countedLines, parseMemoryFile, serializeMemoryFile } from "../../src/octocode/memory/file/format.ts";
 import { claimConsolidation } from "../../src/octocode/memory/file/lease.ts";
-import { askSmallModel, MEMORY_PASS_TYPE, type SmallModel } from "../../src/octocode/memory/file/passes.ts";
+import {
+	askSmallModel,
+	MEMORY_PASS_TYPE,
+	replyObject,
+	type SmallModel,
+} from "../../src/octocode/memory/file/passes.ts";
 import { ensureMemoryDir } from "../../src/octocode/memory/file/paths.ts";
 import { globalMemoryFile, workspaceMemoryFile } from "../../src/octocode/permission/memory-files.ts";
 import { NO_TAINT } from "../../src/octocode/memory/file/quarantine.ts";
@@ -420,7 +425,7 @@ describe("reflection at session end", () => {
 		expect(readWorkspace()).toContain("Spend money only when I ask");
 	});
 
-	it("says what a pass changed in one line, keeps it in the pass entry, and announces memory_update only on a change", async () => {
+	it("says what a pass changed in one line (the pass entry, never also a notification), keeps it in the pass entry, and announces memory_update only on a change", async () => {
 		writeWorkspace(
 			"## Gotchas\n- The cache dir fills up on CI (agent 2026-11-01)\n- The CI cache fills the disk (agent 2026-11-02)\n",
 		);
@@ -459,14 +464,15 @@ describe("reflection at session end", () => {
 				const line = "Memory reflection: workspace MEMORY.md +3 −2 lines, 1 merged.";
 				expect(pass?.files[0]).toMatchObject({ added: 3, removed: 2, merged: 1 });
 				expect(pass?.text).toBe(line);
-				expect(told).toEqual([line]);
+				// The recorded entry is the line the user sees; a second notification would draw it twice.
+				expect(told).toEqual([]);
 				expect(notices).toEqual([{ type: "memory_update", title: "Octocode: memory updated", message: line }]);
 			} else {
 				expect(pass?.text).toBeUndefined();
 				expect(notices).toEqual([]);
 			}
 		}
-		expect(told).toHaveLength(1);
+		expect(told).toHaveLength(0);
 	});
 
 	it("leaves the files unchanged on a reply that is not the JSON asked for, or has too many ops", async () => {
@@ -729,5 +735,74 @@ describe("consolidation", () => {
 			["Old rule; why", "recheck"],
 			["Fresh rule; why", undefined],
 		]);
+	});
+
+	it("accepts long flag/evict reasons, skips a single over-200-char text op, parses fenced JSON with prose, and logs model on refusal", async () => {
+		writeWorkspace(
+			"## Decisions\n- Keep the TUI renderer (user 2026-11-18)\n## Preferences\n- placeholder (reflection 2026-11-18)\n",
+		);
+		queue("Use yarn: npm breaks the lockfile");
+		const longReason =
+			"Conflicts with the newer workspace rule about the renderer and how the bridge renders it; ".repeat(4);
+		const over200Text = "When a rule is written way too verbosely by the consolidation model: ".repeat(4);
+		const reply = [
+			"Here are the consolidation ops:",
+			"```json",
+			JSON.stringify({
+				workspace: [
+					{ op: "evict", target: "placeholder", reason: longReason },
+					{ op: "flag", target: "Keep the TUI renderer", reason: longReason },
+					{ op: "add", section: "Gotchas", text: over200Text },
+					{ op: "add", section: "Decisions", text: "Use yarn; npm breaks the lockfile" },
+				],
+			}),
+			"```",
+		].join("\n");
+		const appendEntry = vi.fn();
+		const d = {
+			...deps(scripted(reply)),
+			api: {
+				session: { appendEntry },
+				usage: { record: vi.fn() },
+				channels: { emit: vi.fn(), on: vi.fn() },
+			} as never,
+		};
+		await consolidateDue(ctxWith([]), d, "start");
+		const lines = parseMemoryFile(readWorkspace()).lines;
+		expect(lines.map((line) => [line.text, line.note])).toEqual([
+			["Keep the TUI renderer", "recheck"],
+			["Use yarn; npm breaks the lockfile", undefined],
+		]);
+		const pass = appendEntry.mock.calls.at(-1)?.[1] as {
+			files: Array<{ flagged: Array<{ reason: string }>; skipped: string[] }>;
+		};
+		expect(pass.files[0].flagged[0].reason.length).toBeLessThanOrEqual(240);
+		expect(pass.files[0].skipped).toEqual([expect.stringMatching(/over 200: shorten the rule$/)]);
+
+		// Fenced JSON with closing fence on the same line also parses; plain prose still throws.
+		expect(replyObject('```json\n{"workspace": []}```')).toEqual({ workspace: [] });
+		expect(() => replyObject("No changes needed.")).toThrow();
+
+		// A refused consolidation reply records the model and names the op's own branch error.
+		queue("Another candidate for refusal check");
+		const day = Date.now() + 2 * 86_400_000;
+		const badAppend = vi.fn();
+		const badDeps = {
+			...deps(scripted(JSON.stringify({ workspace: [{ op: "delete", target: "x", reason: "y" }] }))),
+			api: {
+				session: { appendEntry: badAppend },
+				usage: { record: vi.fn() },
+				channels: { emit: vi.fn(), on: vi.fn() },
+			} as never,
+			now: () => day,
+		};
+		await consolidateDue(ctxWith([]), badDeps, "start");
+		const refused = badAppend.mock.calls.at(-1)?.[1] as {
+			model?: string;
+			error?: string;
+		};
+		expect(refused.model).toBe("faux/small");
+		expect(refused.error).toContain('got "delete"');
+		expect(refused.error).not.toContain("required properties section, text");
 	});
 });

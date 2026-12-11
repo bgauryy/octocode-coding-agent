@@ -239,6 +239,8 @@ export function transformMessages<TApi extends Api>(
 	const heldSystemMessages: Message[] = [];
 	// Results answering a skipped (errored/aborted) assistant message would be orphans: providers reject them.
 	const skippedToolCallIds = new Set<string>();
+	// Calls of kept assistant messages seen so far; a result for any other id has no call and providers reject it.
+	const seenToolCallIds = new Set<string>();
 	const closePendingToolCalls = () => {
 		if (pendingToolCalls.length > 0) {
 			for (const tc of pendingToolCalls) {
@@ -281,6 +283,7 @@ export function transformMessages<TApi extends Api>(
 			}
 
 			const toolCalls = assistantMsg.content.filter((b) => b.type === "toolCall");
+			for (const tc of toolCalls) seenToolCallIds.add(tc.id);
 			if (toolCalls.length > 0) {
 				pendingToolCalls = toolCalls;
 				existingToolResultIds = new Set();
@@ -288,7 +291,7 @@ export function transformMessages<TApi extends Api>(
 
 			result.push(msg);
 		} else if (msg.role === "toolResult") {
-			if (skippedToolCallIds.has(msg.toolCallId)) continue;
+			if (skippedToolCallIds.has(msg.toolCallId) || !seenToolCallIds.has(msg.toolCallId)) continue;
 			existingToolResultIds.add(msg.toolCallId);
 			result.push(msg);
 		} else if (msg.role === "system") {

@@ -13,6 +13,7 @@ import { BUILTIN_SLASH_COMMANDS } from "../../core/slash-commands.ts";
 import { splitConfigWords, runConfigWords } from "../../configuration/command.ts";
 import { formatSessionReport } from "../../octocode/shared/session-report.ts";
 import { findCommand } from "./host/command-menu.ts";
+import { projectDefaultOverrideWarning } from "./host/default-model.ts";
 import { statusReportLine } from "./host/footer-status-report.ts";
 import { formatResumeCommand } from "./host/helpers.ts";
 import { handleModelCommand, handleThinkingCommand } from "../../core/slash/model.ts";
@@ -79,16 +80,26 @@ async function runNativeByName(bridge: Bridge, name: string, args: string): Prom
 	return true;
 }
 
-/** `/model --set-default`: the model this chat runs becomes the global default for new chats. */
-async function saveCurrentModelAsDefault(bridge: Bridge): Promise<Outcome> {
+/** `/model --set-default [--local]`: the model this chat runs becomes the global or project default for new chats. */
+async function saveCurrentModelAsDefault(bridge: Bridge, scope: "global" | "project" = "global"): Promise<Outcome> {
 	const { model } = bridge.session;
 	if (!model) return { kind: "refused", message: "No model is selected yet: choose one with /model first." };
 	try {
-		await bridge.port.invoke("setModel", model, { persist: true, scope: "global" });
+		await bridge.port.invoke("setModel", model, { persist: true, scope });
 	} catch (error) {
 		return { kind: "refused", message: errorMessage(error) };
 	}
-	return { kind: "ran", command: "model", message: DEFAULT_MODEL(model.id), owner: STATUS_OWNER };
+	bridge.settingsChanged();
+	if (scope === "global") {
+		const override = projectDefaultOverrideWarning(bridge.session.settingsManager, model.provider, model.id);
+		if (override) bridge.notice(override, "warning");
+	}
+	return {
+		kind: "ran",
+		command: "model",
+		message: scope === "project" ? `Project default model: ${model.id}.` : DEFAULT_MODEL(model.id),
+		owner: STATUS_OWNER,
+	};
 }
 
 /** The session's statistics, as `/status` shows them without the native features (`handleSessionCommand`). */
@@ -177,14 +188,20 @@ const TABLE: Record<string, Row> = {
 			: { kind: "refused", message: outcome.lines.join("\n") };
 	},
 	/**
-	 * `/model [ref]`: the command (`handleModelCommand`): a short or full id, a catalog refresh before a term
-	 * nothing matches, a confirmation for an id its provider does not list, the Bedrock and cache-switch notices, and
-	 * the picker searching an unmatched term. Saving a default is not offered.
+	 * `/model [ref] [--set-default] [--local]`: picks a model or saves the current/named model as the global or project
+	 * default for new chats.
 	 */
 	model: async (bridge, args) => {
 		const ref = args.trim();
 		if (!ref) return open("model");
-		if (/^--(?:set-)?default$/.test(ref)) return saveCurrentModelAsDefault(bridge);
+		const tokens = ref.split(/\s+/).filter(Boolean);
+		const isDefaultOnly =
+			tokens.some((t) => t === "--set-default" || t === "--default") &&
+			tokens.every((t) => t === "--set-default" || t === "--default" || t === "--local" || t === "--project");
+		if (isDefaultOnly) {
+			const scope = tokens.some((t) => t === "--local" || t === "--project") ? "project" : "global";
+			return saveCurrentModelAsDefault(bridge, scope);
+		}
 		const opened: OpenedPicker = {};
 		await handleModelCommand(modelControls(bridge, opened), ref);
 		// A term no cached model matched refreshed the catalogs: `/model ` completes from the models listed now.

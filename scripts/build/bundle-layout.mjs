@@ -19,6 +19,12 @@ export const FAST_COMMANDS = [
 	},
 ];
 
+/**
+ * The small file a start that may be a terminal session loads before the bundle: it hands over to the native program
+ * (`src/cli/native-handover.ts`).
+ */
+export const HANDOVER = { file: "native-handover.js", entry: join("cli", "native-handover.ts"), run: "handOver" };
+
 /** The code files beside the launchers: the bundle, its workers (each its own file by design) and the fast commands. */
 export const BUNDLE_CODE_FILES = new Set([
 	"octocode.js",
@@ -26,6 +32,7 @@ export const BUNDLE_CODE_FILES = new Set([
 	"archive-index-worker.js",
 	"dir-watch-worker.js",
 	...FAST_COMMANDS.map(({ file }) => file),
+	HANDOVER.file,
 ]);
 
 /**
@@ -62,7 +69,7 @@ const NODE_GUARD_LINES = [
  * A launcher: it turns on the compile cache, then imports the bundle and calls `run`. With `fast`, a fast command given
  * alone loads only its own file. The bundle uses top-level await, which require() cannot load.
  */
-export function launcherSource(run, fast = []) {
+export function launcherSource(run, fast = [], handover = false) {
 	const lines = [
 		"#!/usr/bin/env node",
 		'import { enableCompileCache } from "node:module";',
@@ -70,8 +77,14 @@ export function launcherSource(run, fast = []) {
 		...NODE_GUARD_LINES,
 		"enableCompileCache();",
 	];
+	const handOver = handover
+		? [
+				`const code = await (await import("./${HANDOVER.file}")).${HANDOVER.run}(process.argv.slice(2), import.meta.filename);`,
+				"if (code !== undefined) process.exit(code);",
+			]
+		: [];
 	if (fast.length === 0)
-		return `${[...lines, `const { ${run} } = await import("./octocode.js");`, `await ${run}();`].join("\n")}\n`;
+		return `${[...lines, ...handOver, `const { ${run} } = await import("./octocode.js");`, `await ${run}();`].join("\n")}\n`;
 	lines.push("const only = process.argv.length === 3 ? process.argv[2] : undefined;");
 	fast.forEach((command, index) => {
 		const test = command.flags.map((flag) => `only === ${JSON.stringify(flag)}`).join(" || ");
@@ -79,6 +92,13 @@ export function launcherSource(run, fast = []) {
 			`${index === 0 ? "if" : "else if"} (${test}) await (await import("./${command.file}")).${command.run}();`,
 		);
 	});
-	lines.push(`else await (await import("./octocode.js")).${run}();`);
+	if (handOver.length > 0) {
+		lines.push(
+			"else {",
+			...handOver.map((line) => `\t${line}`),
+			`\tawait (await import("./octocode.js")).${run}();`,
+			"}",
+		);
+	} else lines.push(`else await (await import("./octocode.js")).${run}();`);
 	return `${lines.join("\n")}\n`;
 }

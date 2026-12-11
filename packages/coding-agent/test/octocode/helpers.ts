@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { PhotonImage } from "@silvia-odwyer/photon-node";
+import { deflateSync } from "node:zlib";
+import { requireRustCoreNapi } from "../../src/core/rust-core/napi-bridge.ts";
 import type { Fetched } from "../../src/octocode/web/fetch.ts";
 import { configDiscovery, discoveryInput } from "../../src/core/discovery/service.ts";
 import { grantFolder } from "../../src/octocode/trust/grants.ts";
@@ -95,6 +96,41 @@ export function asText(fetched: Fetched): string {
 	return fetched;
 }
 
+function crc32(bytes: Uint8Array): number {
+	let crc = 0xffff_ffff;
+	for (const byte of bytes) {
+		crc ^= byte;
+		for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb8_8320 & -(crc & 1));
+	}
+	return (crc ^ 0xffff_ffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Uint8Array): Buffer {
+	const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+	const chunk = Buffer.alloc(body.length + 8);
+	chunk.writeUInt32BE(data.length, 0);
+	body.copy(chunk, 4);
+	chunk.writeUInt32BE(crc32(body), body.length + 4);
+	return chunk;
+}
+
+/** A png of RGBA `pixels` (`width` x `height`), written without an image library. */
+export function encodePng(pixels: Uint8Array, width: number, height: number): Buffer {
+	const header = Buffer.alloc(13);
+	header.writeUInt32BE(width, 0);
+	header.writeUInt32BE(height, 4);
+	header.set([8, 6, 0, 0, 0], 8); // 8-bit RGBA, no interlace
+	const rows = Buffer.alloc((width * 4 + 1) * height); // filter byte 0 before each row
+	for (let y = 0; y < height; y++)
+		rows.set(pixels.subarray(y * width * 4, (y + 1) * width * 4), y * (width * 4 + 1) + 1);
+	return Buffer.concat([
+		Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+		pngChunk("IHDR", header),
+		pngChunk("IDAT", deflateSync(rows)),
+		pngChunk("IEND", Buffer.alloc(0)),
+	]);
+}
+
 /** A square RGBA png of incompressible pseudo-random pixels: `size` 512 encodes to about 1 MB. */
 export function noisyPng(size: number): Buffer {
 	const pixels = new Uint8Array(size * size * 4);
@@ -103,22 +139,14 @@ export function noisyPng(size: number): Buffer {
 		random = (Math.imul(random, 1_664_525) + 1_013_904_223) >>> 0;
 		pixels[index] = index % 4 === 3 ? 255 : random >>> 24;
 	}
-	const image = new PhotonImage(pixels, size, size);
-	try {
-		return Buffer.from(image.get_bytes());
-	} finally {
-		image.free();
-	}
+	return encodePng(pixels, size, size);
 }
 
 /** The pixel size of a decoded base64 or raw png/jpeg/webp image. */
 export function pixelSize(image: string | Uint8Array): { width: number; height: number } {
-	const decoded = PhotonImage.new_from_byteslice(typeof image === "string" ? Buffer.from(image, "base64") : image);
-	try {
-		return { width: decoded.get_width(), height: decoded.get_height() };
-	} finally {
-		decoded.free();
-	}
+	const probe = requireRustCoreNapi().imageProbeSync(typeof image === "string" ? Buffer.from(image, "base64") : image);
+	if (!probe) throw new Error("not a decodable image");
+	return { width: probe.width, height: probe.height };
 }
 
 /** Every prompt section an event's handlers wrote: base sections (cached with the tools) first, then the session's. */

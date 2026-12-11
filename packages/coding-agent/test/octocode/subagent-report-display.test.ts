@@ -4,7 +4,8 @@ import path from "node:path";
 import { sha256 } from "@octocodeai/octocode-common/atomic-file";
 import { describe, expect, it } from "vitest";
 import { displayReport, withoutOutcome } from "../../src/octocode/subagents/report-display.ts";
-import { renderAgentCall, renderAgentMessage } from "../../src/octocode/subagents/render.ts";
+import { agentMessageDisplay } from "../../src/octocode/subagents/display.ts";
+import { renderAgentCall } from "../../src/octocode/subagents/render.ts";
 import { fenceUntrusted } from "../../src/octocode/shared/fence.ts";
 import { rendered, theme } from "./fake-host.ts";
 
@@ -52,75 +53,62 @@ describe("displayReport", () => {
 	});
 });
 
-describe("background report rows", () => {
-	const message = (content: string, expanded = false, extra: Record<string, unknown> = {}) =>
-		rendered(
-			renderAgentMessage(
-				{
-					role: "custom",
-					customType: "x",
-					content,
-					display: true,
-					timestamp: 0,
-					details: {
-						id: "sleepy-otter",
-						status: "done",
-						outcome: "done",
-						summary: "Done · 2 tool calls · 15s",
-						durationMs: 15_000,
-						...extra,
-					},
-				} as never,
-				{ expanded, outputPad: 1 },
-				theme,
-			) as never,
-		);
+describe("background report cards", () => {
+	const card = (content: string, extra: Record<string, unknown> = {}) =>
+		agentMessageDisplay({
+			content,
+			details: {
+				id: "sleepy-otter",
+				status: "done",
+				outcome: "done",
+				summary: "Done · 2 tool calls · 15s",
+				durationMs: 15_000,
+				...extra,
+			},
+		});
 	const report = (body: string) => fenceUntrusted("Background subagent sleepy-otter reported done", body);
 
 	it("does not repeat the outcome word under the summary", () => {
-		const text = message(report("done\n- name: pkg"));
-		expect(text).toContain("⎿  Done · 2 tool calls · 15s");
-		expect(text).toContain("- name: pkg");
-		expect(text).not.toMatch(/\n\s+done\n/);
-		expect(text).not.toContain("sleepy-otter · 2 tool calls");
+		const shown = card(report("done\n- name: pkg"));
+		expect(shown.outcome?.text).toBe("Done · 2 tool calls · 15s");
+		expect(shown.blocks).toEqual([{ type: "markdown", text: "- name: pkg" }]);
+		expect(shown.summary).toBe("sleepy-otter");
 	});
 
-	it("folds earlier reports into one line collapsed and shows them all expanded", () => {
-		const body = `partial: asked${SEP}done: answered red`;
-		expect(message(report(body))).toMatch(/\+1 earlier report \(\S+ to expand\)\n\s+answered red/);
-		expect(message(report(body))).not.toContain("asked");
-		const open = message(report(body), true);
-		expect(open).toContain("asked");
-		expect(open).toContain("answered red");
-		expect(open).not.toContain("earlier report");
+	it("leads with the latest report and keeps every earlier one in the expanded preface", () => {
+		const shown = card(report(`partial: asked${SEP}done: answered red`));
+		expect(shown.blocks[0]).toEqual({ type: "text", text: "+1 earlier report", tone: "muted" });
+		expect(shown.blocks[1]).toEqual({ type: "markdown", text: "answered red" });
+		expect(JSON.stringify(shown.blocks)).not.toContain("asked");
+		expect(JSON.stringify(shown.preface)).toContain("asked");
+		expect(JSON.stringify(shown.preface)).toContain("answered red");
 	});
 
-	it("draws the whole saved report, collapsed too, where the message content holds only the head", () => {
+	it("carries the whole saved report where the message content holds only the head", () => {
 		const full = `done\n${Array.from({ length: 80 }, (_, i) => `finding ${i}`).join("\n")}\nthe last finding`;
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "report-full-"));
 		const hash = sha256(full);
 		const file = path.join(dir, `report-${hash}.md`);
 		fs.writeFileSync(file, full);
 		const reportArtifact = { path: file, sha256: hash };
-		const shown = message(report("done\nfinding 0\n… cut"), false, { reportArtifact });
+		const shown = JSON.stringify(card(report("done\nfinding 0\n… cut"), { reportArtifact }).blocks);
 		expect(shown).toContain("finding 79");
 		expect(shown).toContain("the last finding");
-		expect(shown).not.toMatch(/\+\d+ lines/);
 		// A saved version that no longer matches its hash is not trusted: the content is drawn.
 		fs.writeFileSync(file, "tampered");
-		expect(message(report("done\nfinding 0\n… cut"), false, { reportArtifact })).not.toContain("tampered");
+		expect(JSON.stringify(card(report("done\nfinding 0\n… cut"), { reportArtifact }).blocks)).not.toContain("tampered");
 		fs.rmSync(dir, { recursive: true });
 	});
 
-	it("shows tokens, cost and the model without provider only when expanded", () => {
+	it("carries tokens, cost and the model without provider as a muted stats line", () => {
 		const extra = {
 			usage: { input: 1_000, output: 200, cacheRead: 0, cacheWrite: 0, cost: { total: 0.5 } },
 			model: "anthropic/claude-haiku-5-5",
 		};
-		expect(message(report("done\nx"), false, extra)).not.toContain("claude-haiku");
-		const open = message(report("done\nx"), true, extra);
-		expect(open).toContain("Done · 2 tool calls · 15s · ↑1k ↓200 · ≈$0.50 · claude-haiku-5-5");
-		expect(open).not.toContain("anthropic/");
+		const stats = card(report("done\nx"), extra).blocks.at(-1);
+		expect(stats).toMatchObject({ type: "text", tone: "muted" });
+		expect((stats as { text: string }).text).toContain("↑1k ↓200 · ≈$0.50 · claude-haiku-5-5");
+		expect((stats as { text: string }).text).not.toContain("anthropic/");
 	});
 });
 

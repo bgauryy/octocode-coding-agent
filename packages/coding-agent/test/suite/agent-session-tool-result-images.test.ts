@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHarness, type Harness } from "./harness.ts";
 
 const normalizeToolResultImages = vi.hoisted(() => vi.fn(async (content: unknown[]) => content));
-vi.mock("../../src/utils/tool-result-images.ts", () => ({ normalizeToolResultImages }));
+vi.mock("../../src/core/image/tool-result-images.ts", () => ({ normalizeToolResultImages }));
 
 const TINY_PNG_BASE64 =
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";

@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 autobins = false
 autotests = false
-description = "v3 JSONL SessionCodec, SessionWriter/SessionReader, and batched SQLite WAL state mux"
+description = "v3 JSONL SessionCodec, append-only session I/O, and batched SQLite WAL state mux"
 
 [lib]
 doctest = false

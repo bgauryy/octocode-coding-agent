@@ -20,7 +20,7 @@ async function start() {
 	const env = await createBridgeRuntime();
 	cleanups.push(env.cleanup);
 	const outcome: Promise<RustTuiOutcome> = runRustTuiMode(env.runtime, {
-		binary: peer.binary,
+		client: peer.client,
 		consoleLogFile: join(env.dir, "console.log"),
 		createFolderTrustAsker: () => async () => ({ ok: true }),
 	});
@@ -177,6 +177,7 @@ describe("bounded wire numbers", () => {
 			closed: false,
 			signal: new AbortController().signal,
 			kill: () => {},
+			releaseFrames: () => {},
 		};
 		const bridge = new Bridge(env.runtime, client, helloFrame());
 		cleanups.push(() => bridge.close());

@@ -4,6 +4,7 @@
 //!
 //! The transcript view relies on `cells()`, `rev`, `SortKey`, `expand_all`, `layout_epoch` and `cleared_through`.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -104,6 +105,16 @@ impl Cell {
         }
     }
 
+    /// Whether the cell is a system row, the kind that stacks without blank rows between: a notice, or an activity row
+    /// that is a line of text.
+    pub fn is_system_row(&self) -> bool {
+        match &self.body {
+            CellBody::Notice(_) => true,
+            CellBody::Activity(activity) => activity.is_system_line(),
+            _ => false,
+        }
+    }
+
     /// What makes two system rows the same line: an activity row that collapses repeats, by kind and text.
     fn repeat_key(&self) -> Option<(&str, &str)> {
         match &self.body {
@@ -121,38 +132,6 @@ impl Cell {
         }
         let notice = self.message()?.host_notice()?;
         (!notice.failure).then_some(notice.name)
-    }
-
-    /// A visible `octocode-wake` activity row.
-    pub fn is_wake(&self) -> bool {
-        matches!(
-            &self.body,
-            CellBody::Activity(activity)
-                if activity.is_terminal_row() && activity.kind == "octocode-wake"
-        )
-    }
-
-    /// A visible `octocode-backlog-line` activity row.
-    pub fn is_backlog_line(&self) -> bool {
-        match &self.body {
-            CellBody::Activity(activity) if activity.is_terminal_row() => {
-                activity.kind == "octocode-backlog-line"
-                    || activity
-                        .data
-                        .as_ref()
-                        .and_then(|data| data.get("customType"))
-                        .and_then(serde_json::Value::as_str)
-                        == Some("octocode-backlog-line")
-            }
-            _ => false,
-        }
-    }
-
-    pub fn activity(&self) -> Option<&Activity> {
-        match &self.body {
-            CellBody::Activity(activity) => Some(activity),
-            _ => None,
-        }
     }
 
     pub fn message(&self) -> Option<&Message> {
@@ -206,12 +185,42 @@ impl Flash {
     }
 }
 
+/// Id -> position of each cell. Entries below `dirty_from` are exact; those at or above it are rebuilt on the next
+/// lookup, so a burst of mid-list inserts and removes pays for one pass, not one per change.
+#[derive(Debug, Clone, Default)]
+struct CellIndex {
+    map: HashMap<CellId, usize>,
+    dirty_from: Option<usize>,
+}
+
+impl CellIndex {
+    fn invalidate_from(&mut self, from: usize) {
+        self.dirty_from = Some(self.dirty_from.map_or(from, |dirty| dirty.min(from)));
+    }
+
+    fn refresh(&mut self, cells: &[Cell]) {
+        if let Some(from) = self.dirty_from.take() {
+            for (offset, cell) in cells.iter().enumerate().skip(from) {
+                self.map.insert(cell.id.clone(), offset);
+            }
+        }
+    }
+}
+
 /// The transcript slice.
 #[derive(Debug, Clone, Default)]
 pub struct TranscriptSlice {
     cells: Vec<Cell>,
-    index: HashMap<CellId, usize>,
+    index: RefCell<CellIndex>,
     next_rev: u64,
+    /// Bumps when the visible list or the gaps between cells can differ: an insert, remove, reorder, clear, replace, a
+    /// change of what a cell draws as (shown, notice, repeat or group member) or its expansion. A streamed delta leaves
+    /// it alone, so a view's layout memo survives it.
+    structural_rev: u64,
+    /// Indices of the cells whose content changed since `structural_rev` last moved, oldest first.
+    content_log: Vec<usize>,
+    /// How many content changes were ever logged (the log is cleared by a structural change; this never goes back).
+    content_seq: u64,
     next_sub: u64,
     next_local: u64,
     max_order: Option<u64>,
@@ -250,10 +259,51 @@ pub struct TranscriptSlice {
     pub flashes: Vec<Flash>,
     /// Bumps to ask the view to open the search box.
     pub search_seq: u64,
-    /// What a copy in flight will say when it succeeds (`3 lines · 1,204 chars`).
-    pub pending_copy: Option<String>,
+    /// Feedback modes queued in FIFO order for in-flight copies (`Copier` reports completions in order).
+    pub pending_copies: std::collections::VecDeque<PendingCopy>,
     /// The terminal-selection hint was shown once.
     pub copy_hint_shown: bool,
+}
+
+/// Feedback mode queued for an in-flight clipboard copy so concurrent copies never race.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingCopy {
+    /// Transient flash (`Copied {amount}`).
+    Flash(String),
+    /// Info notice with custom message (e.g. `/copy`).
+    Notice(String),
+    /// Generic notice (`Copied to the clipboard`).
+    Default,
+}
+
+/// The most content changes a slice logs before it asks views to rebuild instead.
+const MAX_CONTENT_LOG: usize = 256;
+/// Bounds in-flight copy feedback items if clipboard completion is stalled or dropped.
+const MAX_PENDING_COPIES: usize = 32;
+
+/// What decides a cell's place in the visible list and the gaps around it; content that leaves it alone changes only
+/// the cell's own height.
+#[derive(Debug, PartialEq)]
+struct Shape {
+    visible: bool,
+    notice: bool,
+    toggled: bool,
+    repeat: Option<(String, String)>,
+    group: Option<String>,
+}
+
+impl Shape {
+    fn of(cell: &Cell) -> Self {
+        Self {
+            visible: cell.is_visible(),
+            notice: cell.is_system_row(),
+            toggled: cell.toggled,
+            repeat: cell
+                .repeat_key()
+                .map(|(kind, text)| (kind.to_owned(), text.to_owned())),
+            group: cell.group_member(),
+        }
+    }
 }
 
 impl TranscriptSlice {
@@ -267,36 +317,16 @@ impl TranscriptSlice {
         self.cells.len()
     }
 
-    /// Whether the contiguous visible `octocode-backlog-line` run starting at `start` has 3 or more distinct texts
-    /// (enough to fold into one expandable `Backlog (N updates)` summary instead of per-text `×N` repeat rows).
-    fn backlog_run_folds(&self, start: usize) -> bool {
-        let mut distinct: Vec<&str> = Vec::with_capacity(3);
-        for cell in self.cells[start..].iter().filter(|cell| cell.is_visible()) {
-            if !cell.is_backlog_line() {
-                break;
-            }
-            let Some(text) = cell.activity().map(|a| a.text.as_str()) else {
-                break;
-            };
-            if !distinct.contains(&text) {
-                distinct.push(text);
-                if distinct.len() >= 3 {
-                    return true;
-                }
-            }
-        }
-        false
+    /// Cells that draw something. A system row that repeats the one drawn just before it (hidden cells between them
+    /// do not count) is folded into that row, which shows the count (`repeat_count`).
+    pub fn visible(&self) -> impl Iterator<Item = &Cell> {
+        self.visible_indices().map(|index| &self.cells[index])
     }
 
-    /// Cells that draw something. A system row that repeats the one drawn just before it (hidden cells between them
-    /// do not count) is folded into that row, which shows the count (`repeat_count`). Consecutive visible
-    /// `octocode-wake` rows fold into the first row of the run (`wake_group`), and consecutive visible
-    /// `octocode-backlog-line` runs with 3+ distinct texts fold into the first row (`backlog_group`).
-    pub fn visible(&self) -> impl Iterator<Item = &Cell> {
+    /// `visible`, as indices into `cells()`.
+    pub fn visible_indices(&self) -> impl Iterator<Item = usize> {
         let mut previous: Option<(&str, &str)> = None;
         let mut in_group = false;
-        let mut in_wake = false;
-        let mut in_backlog: Option<bool> = None;
         self.cells
             .iter()
             .enumerate()
@@ -304,25 +334,6 @@ impl TranscriptSlice {
                 if !cell.is_visible() {
                     return None;
                 }
-                let wake = cell.is_wake();
-                let wake_folded = wake && in_wake;
-                in_wake = wake;
-
-                let backlog = cell.is_backlog_line();
-                let backlog_folded = if backlog {
-                    match in_backlog {
-                        Some(folds) => folds,
-                        None => {
-                            let folds = self.backlog_run_folds(index);
-                            in_backlog = Some(folds);
-                            false
-                        }
-                    }
-                } else {
-                    in_backlog = None;
-                    false
-                };
-
                 let key = cell.repeat_key();
                 let repeat = key.is_some() && key == previous;
                 previous = key;
@@ -330,153 +341,8 @@ impl TranscriptSlice {
                 let member = cell.group_member().is_some();
                 let folded = member && in_group;
                 in_group = member;
-                (!repeat && !folded && !wake_folded && !backlog_folded).then_some(cell)
+                (!repeat && !folded).then_some(index)
             })
-    }
-
-    /// The activities of the contiguous visible `octocode-wake` run that opens at `id`, in order.
-    pub fn wake_group(&self, id: &CellId) -> Vec<&Activity> {
-        let Some(index) = self.index_of(id) else {
-            return Vec::new();
-        };
-        if !self.cells.get(index).is_some_and(Cell::is_wake) {
-            return Vec::new();
-        }
-        let before_is_wake = self.cells[..index]
-            .iter()
-            .rev()
-            .find(|cell| cell.is_visible())
-            .is_some_and(Cell::is_wake);
-        if before_is_wake {
-            return Vec::new();
-        }
-        self.cells[index..]
-            .iter()
-            .filter(|cell| cell.is_visible())
-            .take_while(|cell| cell.is_wake())
-            .filter_map(Cell::activity)
-            .collect()
-    }
-
-    /// Marks the first row of the `octocode-wake` run that holds `index` as changed (walking backward over the run).
-    fn touch_wake_head(&mut self, index: usize) {
-        if !self.cells.get(index).is_some_and(Cell::is_wake) {
-            return;
-        }
-        let mut head = index;
-        let mut cursor = index;
-        while cursor > 0 {
-            cursor -= 1;
-            let cell = &self.cells[cursor];
-            if !cell.is_visible() {
-                continue;
-            }
-            if cell.is_wake() {
-                head = cursor;
-            } else {
-                break;
-            }
-        }
-        if head != index {
-            let rev = self.bump();
-            self.cells[head].rev = rev;
-        }
-    }
-
-    /// The activities of the contiguous visible `octocode-backlog-line` run that opens at `id`, when the run has
-    /// 3 or more distinct texts; empty otherwise (so 1–2 distinct texts keep per-text `repeat_count` rows).
-    pub fn backlog_group(&self, id: &CellId) -> Vec<&Activity> {
-        let Some(index) = self.index_of(id) else {
-            return Vec::new();
-        };
-        if !self.cells.get(index).is_some_and(Cell::is_backlog_line) {
-            return Vec::new();
-        }
-        let before_is_backlog = self.cells[..index]
-            .iter()
-            .rev()
-            .find(|cell| cell.is_visible())
-            .is_some_and(Cell::is_backlog_line);
-        if before_is_backlog || !self.backlog_run_folds(index) {
-            return Vec::new();
-        }
-        self.cells[index..]
-            .iter()
-            .filter(|cell| cell.is_visible())
-            .take_while(|cell| cell.is_backlog_line())
-            .filter_map(Cell::activity)
-            .collect()
-    }
-
-    /// Marks the first row of the `octocode-backlog-line` run that holds `index` as changed (walking backward over the run).
-    fn touch_backlog_head(&mut self, index: usize) {
-        if !self.cells.get(index).is_some_and(Cell::is_backlog_line) {
-            return;
-        }
-        let mut head = index;
-        let mut cursor = index;
-        while cursor > 0 {
-            cursor -= 1;
-            let cell = &self.cells[cursor];
-            if !cell.is_visible() {
-                continue;
-            }
-            if cell.is_backlog_line() {
-                head = cursor;
-            } else {
-                break;
-            }
-        }
-        if head != index {
-            let rev = self.bump();
-            self.cells[head].rev = rev;
-        }
-    }
-
-    /// Bumps the surviving wake/backlog group head around `removed_at` after a cell is removed.
-    fn touch_group_after_remove(&mut self, removed_at: usize, was_wake: bool, was_backlog: bool) {
-        if was_wake {
-            if let Some(prev) = self.cells[..removed_at.min(self.cells.len())]
-                .iter()
-                .rposition(Cell::is_visible)
-                && self.cells[prev].is_wake()
-            {
-                let rev = self.bump();
-                self.cells[prev].rev = rev;
-                self.touch_wake_head(prev);
-            }
-            if let Some(offset) = self.cells[removed_at.min(self.cells.len())..]
-                .iter()
-                .position(Cell::is_visible)
-            {
-                let next = removed_at.min(self.cells.len()) + offset;
-                if self.cells[next].is_wake() {
-                    let rev = self.bump();
-                    self.cells[next].rev = rev;
-                }
-            }
-        }
-        if was_backlog {
-            if let Some(prev) = self.cells[..removed_at.min(self.cells.len())]
-                .iter()
-                .rposition(Cell::is_visible)
-                && self.cells[prev].is_backlog_line()
-            {
-                let rev = self.bump();
-                self.cells[prev].rev = rev;
-                self.touch_backlog_head(prev);
-            }
-            if let Some(offset) = self.cells[removed_at.min(self.cells.len())..]
-                .iter()
-                .position(Cell::is_visible)
-            {
-                let next = removed_at.min(self.cells.len()) + offset;
-                if self.cells[next].is_backlog_line() {
-                    let rev = self.bump();
-                    self.cells[next].rev = rev;
-                }
-            }
-        }
     }
 
     /// The names of the host notices the row `id` stands for when it opens a run of two or more (itself first, in order,
@@ -548,6 +414,7 @@ impl TranscriptSlice {
         if let Some(head) = head.filter(|head| *head != index) {
             let rev = self.bump();
             self.cells[head].rev = rev;
+            self.log_content(head);
         }
     }
 
@@ -583,11 +450,14 @@ impl TranscriptSlice {
         if let Some(head) = head {
             let rev = self.bump();
             self.cells[head].rev = rev;
+            self.log_content(head);
         }
     }
 
     pub fn index_of(&self, id: &CellId) -> Option<usize> {
-        self.index.get(id).copied()
+        let mut index = self.index.borrow_mut();
+        index.refresh(&self.cells);
+        index.map.get(id).copied()
     }
 
     pub fn get(&self, id: &CellId) -> Option<&Cell> {
@@ -597,6 +467,49 @@ impl TranscriptSlice {
     /// Changes whenever a cell is added, changed or removed: the newest revision handed out and the cell count.
     pub fn stamp(&self) -> (u64, usize) {
         (self.next_rev, self.cells.len())
+    }
+
+    /// Changes only when the shape of the transcript does (see `structural_rev`), with the cell count.
+    pub fn structure(&self) -> (u64, usize) {
+        (self.structural_rev, self.cells.len())
+    }
+
+    /// The sequence number of the newest logged content change.
+    pub fn content_seq(&self) -> u64 {
+        self.content_seq
+    }
+
+    /// The content changes logged after `since` (a previous `content_seq`): the new sequence number and the indices of
+    /// the cells changed, oldest first. `None` when the log no longer reaches back to `since` (a structural change
+    /// cleared it): the caller rebuilds.
+    pub fn content_changes(&self, since: u64) -> Option<(u64, &[usize])> {
+        let missed = usize::try_from(self.content_seq.checked_sub(since)?).ok()?;
+        let from = self.content_log.len().checked_sub(missed)?;
+        Some((self.content_seq, &self.content_log[from..]))
+    }
+
+    /// The shape of the transcript changed: views must rebuild what they derived from the cell list.
+    fn restructure(&mut self) {
+        self.structural_rev += 1;
+        self.content_log.clear();
+    }
+
+    /// Cell `index` changed content only (its height may move, its place and gaps do not).
+    fn log_content(&mut self, index: usize) {
+        if self.content_log.len() >= MAX_CONTENT_LOG {
+            self.restructure();
+            return;
+        }
+        self.content_log.push(index);
+        self.content_seq += 1;
+    }
+
+    /// Records that cell `index` changed from `before`: structural when what it draws as moved.
+    fn settle(&mut self, index: usize, before: &Shape) {
+        match self.cells.get(index) {
+            Some(cell) if Shape::of(cell) == *before => self.log_content(index),
+            _ => self.restructure(),
+        }
     }
 
     fn bump(&mut self) -> u64 {
@@ -609,8 +522,10 @@ impl TranscriptSlice {
         let index = self.index_of(id)?;
         let rev = self.bump();
         let cell = self.cells.get_mut(index)?;
+        let before = Shape::of(cell);
         let result = change(cell);
         cell.rev = rev;
+        self.settle(index, &before);
         Some(result)
     }
 
@@ -624,6 +539,7 @@ impl TranscriptSlice {
     ) -> Option<Result<(), E>> {
         let index = self.index_of(id)?;
         let cell = self.cells.get_mut(index)?;
+        let before = Shape::of(cell);
         let CellBody::Message(message) = &mut cell.body else {
             return None;
         };
@@ -633,6 +549,7 @@ impl TranscriptSlice {
         self.thinking_spans.observe_message(message, now);
         self.next_rev += 1;
         cell.rev = self.next_rev;
+        self.settle(index, &before);
         Some(Ok(()))
     }
 
@@ -740,14 +657,16 @@ impl TranscriptSlice {
         if let Some(index) = self.index_of(&id) {
             let same_key = self.cells.get(index).is_some_and(|cell| cell.key == key);
             if same_key {
+                let before = self.cells.get(index).map(Shape::of);
                 if let Some(cell) = self.cells.get_mut(index) {
                     cell.body = body;
                     cell.rev = rev;
                 }
+                if let Some(before) = before {
+                    self.settle(index, &before);
+                }
                 self.touch_run_head(index);
                 self.touch_notice_head(index);
-                self.touch_wake_head(index);
-                self.touch_backlog_head(index);
                 return;
             }
             let toggled = self.cells.get(index).is_some_and(|cell| cell.toggled);
@@ -801,25 +720,19 @@ impl TranscriptSlice {
         self.reindex_from(position);
         self.touch_run_head(position);
         self.touch_notice_head(position);
-        self.touch_wake_head(position);
-        self.touch_backlog_head(position);
     }
 
     fn reindex_from(&mut self, from: usize) {
-        for (offset, cell) in self.cells[from..].iter().enumerate() {
-            self.index.insert(cell.id.clone(), from + offset);
-        }
+        self.restructure();
+        self.index.get_mut().invalidate_from(from);
     }
 
     /// Removes a cell.
     pub fn remove(&mut self, id: &CellId) -> Option<Cell> {
-        let index = self.index.remove(id)?;
-        if index >= self.cells.len() {
-            return None;
-        }
+        let index = self.index_of(id)?;
+        self.index.get_mut().map.remove(id);
         let cell = self.cells.remove(index);
         self.reindex_from(index);
-        self.touch_group_after_remove(index, cell.is_wake(), cell.is_backlog_line());
         Some(cell)
     }
 
@@ -828,7 +741,7 @@ impl TranscriptSlice {
     pub fn clear_locals(&mut self) {
         self.cells
             .retain(|cell| !matches!(cell.id, CellId::Local(_)));
-        self.index.clear();
+        self.index.get_mut().map.clear();
         self.reindex_from(0);
         self.owned_notice = None;
         self.notice_links.clear();
@@ -871,7 +784,7 @@ impl TranscriptSlice {
                 old.insert(cell.id.clone(), cell);
             }
         }
-        self.index.clear();
+        self.index.get_mut().map.clear();
         self.max_order = None;
         // A notice the host said while it started is in the snapshot as an activity too: the local one stays alone.
         let links = &self.notice_links;
@@ -898,31 +811,9 @@ impl TranscriptSlice {
                 body,
             });
         }
-        self.cells.sort_by_key(|cell| cell.key);
         self.cells.extend(locals);
         self.cells.sort_by_key(|cell| cell.key);
         self.reindex_from(0);
-        // A resync can add or remove trailing members behind an unchanged wake/backlog group head: bump every
-        // visible wake/backlog group head's rev so its cached layout refreshes.
-        let mut heads: Vec<usize> = Vec::new();
-        let mut prev_wake = false;
-        let mut prev_backlog = false;
-        for (index, cell) in self.cells.iter().enumerate() {
-            if !cell.is_visible() {
-                continue;
-            }
-            let wake = cell.is_wake();
-            let backlog = cell.is_backlog_line();
-            if (wake && !prev_wake) || (backlog && !prev_backlog) {
-                heads.push(index);
-            }
-            prev_wake = wake;
-            prev_backlog = backlog;
-        }
-        for head in heads {
-            let rev = self.bump();
-            self.cells[head].rev = rev;
-        }
     }
 
     /// Appends a local notice after the last cell.
@@ -1002,7 +893,7 @@ impl TranscriptSlice {
         let known = id
             .as_ref()
             .and_then(|id| self.reports.get(id))
-            .filter(|cell| self.index.contains_key(*cell))
+            .filter(|cell| self.index_of(cell).is_some())
             .cloned();
         if let Some(cell) = known {
             self.update(&cell, |cell| cell.body = CellBody::Report(Box::new(report)));
@@ -1028,7 +919,7 @@ impl TranscriptSlice {
             .map(|(cell, _)| cell)
     }
 
-    /// Inserts a new feature row (a feature's entry or a wake) above the reply that streams now, so the reply stays
+    /// Inserts a new feature row (a feature's entry) above the reply that streams now, so the reply stays
     /// whole (`addAboveStreaming`); after the last cell when nothing streams. A row already shown is replaced where it
     /// is.
     pub fn upsert_above_streaming(&mut self, id: CellId, body: CellBody) {
@@ -1120,41 +1011,44 @@ impl TranscriptSlice {
             .filter(move |flash| flash.expires() > now)
     }
 
-    /// A copy started by `CopySelection` finished. Returns `false` when none was pending (the caller then reports
-    /// the copy the usual way). `hint` is the terminal-selection hint to show once after a first success.
+    /// Pops the oldest in-flight copy feedback. Handles `PendingCopy::Flash` directly and returns `Ok(true)`; returns
+    /// `Ok(false)` with an optional custom notice text when the caller should emit a transcript notice instead.
     pub fn finish_copy(
         &mut self,
         result: &Result<(), String>,
         now: Instant,
         hint: Option<String>,
-    ) -> bool {
-        let Some(amount) = self.pending_copy.take() else {
-            return false;
-        };
-        match result {
-            Ok(()) => {
-                self.flash(
-                    format!("Copied {amount}"),
-                    Duration::from_millis(1_000),
-                    now,
-                );
-                if let Some(hint) = hint
-                    && !self.copy_hint_shown
-                {
-                    self.copy_hint_shown = true;
-                    self.flash(hint, Duration::from_millis(4_000), now);
+    ) -> (bool, Option<String>) {
+        match self.pending_copies.pop_front() {
+            Some(PendingCopy::Flash(amount)) => {
+                match result {
+                    Ok(()) => {
+                        self.flash(
+                            format!("Copied {amount}"),
+                            Duration::from_millis(1_000),
+                            now,
+                        );
+                        if let Some(hint) = hint
+                            && !self.copy_hint_shown
+                        {
+                            self.copy_hint_shown = true;
+                            self.flash(hint, Duration::from_millis(4_000), now);
+                        }
+                    }
+                    Err(error) => {
+                        let text = if error.starts_with("Copy failed") {
+                            error.clone()
+                        } else {
+                            format!("Copy failed: {error}")
+                        };
+                        self.flash(text, Duration::from_millis(5_000), now);
+                    }
                 }
+                (true, None)
             }
-            Err(error) => {
-                let text = if error.starts_with("Copy failed") {
-                    error.clone()
-                } else {
-                    format!("Copy failed: {error}")
-                };
-                self.flash(text, Duration::from_millis(5_000), now);
-            }
+            Some(PendingCopy::Notice(status)) => (false, Some(status)),
+            Some(PendingCopy::Default) | None => (false, None),
         }
-        true
     }
 
     /// Marks every cell for a new layout.
@@ -1286,7 +1180,14 @@ pub fn reduce(store: &mut Store, action: TranscriptAction) -> Vec<Effect> {
             if let Err(error) = crate::clipboard::check_size(&text) {
                 transcript.flash(error, Duration::from_millis(5_000), now);
             } else {
-                transcript.pending_copy = Some(crate::store::copy_text::copied_amount(&text));
+                if transcript.pending_copies.len() >= MAX_PENDING_COPIES {
+                    transcript.pending_copies.pop_front();
+                }
+                transcript
+                    .pending_copies
+                    .push_back(PendingCopy::Flash(crate::store::copy_text::copied_amount(
+                        &text,
+                    )));
                 return vec![Effect::CopyToClipboard(text)];
             }
         }
@@ -1364,6 +1265,30 @@ mod tests {
     }
 
     #[test]
+    fn lookups_stay_exact_after_a_burst_of_mid_list_inserts_and_removes() {
+        let mut slice = TranscriptSlice::default();
+        for order in (0..40).step_by(2) {
+            let key = slice.key_for_order(Some(order));
+            slice.upsert(CellId::Tool(format!("c{order}")), key, notice("x"));
+        }
+        let before = slice.structural_rev;
+        for order in [7, 3, 21, 15] {
+            let key = slice.key_for_order(Some(order));
+            slice.upsert(CellId::Tool(format!("c{order}")), key, notice("y"));
+        }
+        for order in [10, 0, 38] {
+            assert!(slice.remove(&CellId::Tool(format!("c{order}"))).is_some());
+        }
+        assert!(slice.remove(&CellId::Tool("c10".into())).is_none());
+        assert!(slice.structural_rev > before);
+        assert_eq!(slice.index_of(&CellId::Tool("c10".into())), None);
+        assert_eq!(slice.cells().len(), 20 + 4 - 3);
+        for (position, cell) in slice.cells().iter().enumerate() {
+            assert_eq!(slice.index_of(&cell.id), Some(position));
+        }
+    }
+
+    #[test]
     fn bumps_only_the_changed_cell() {
         let mut slice = TranscriptSlice::default();
         let a = CellId::Message("a".to_string());
@@ -1432,146 +1357,107 @@ mod tests {
         assert_eq!(texts(&slice), vec!["local", "x"]);
     }
 
-    fn wake_body(id: &str, label: &str) -> CellBody {
-        let activity: Activity = serde_json::from_value(serde_json::json!({
-            "id": id,
-            "kind": "octocode-wake",
-            "at": 1.0,
-            "source": "session",
-            "text": label,
-            "data": { "events": [{ "kind": "message", "label": label }] }
-        }))
-        .expect("wake activity");
-        CellBody::Activity(Box::new(activity))
+    fn reply(id: &str, text: &str) -> CellBody {
+        CellBody::Message(Box::new(
+            serde_json::from_value(serde_json::json!({
+                "id": id, "role": "assistant", "text": text, "complete": false
+            }))
+            .expect("a message"),
+        ))
     }
 
-    fn backlog_body(id: &str, text: &str) -> CellBody {
-        let activity: Activity = serde_json::from_value(serde_json::json!({
-            "id": id,
-            "kind": "custom",
-            "at": 1.0,
-            "source": "session",
-            "text": text,
-            "data": { "customType": "octocode-backlog-line" }
-        }))
-        .expect("backlog activity");
-        CellBody::Activity(Box::new(activity))
-    }
-
-    #[test]
-    fn consecutive_wake_cells_fold_across_hidden_cells_and_break_on_visible_cells() {
+    fn two_replies() -> (TranscriptSlice, CellId, CellId) {
         let mut slice = TranscriptSlice::default();
-        let hidden: Activity = serde_json::from_value(serde_json::json!({
-            "id": "h1", "kind": "model_change", "at": 1.5, "source": "session", "text": "hidden"
-        }))
-        .expect("hidden");
-        let put = |slice: &mut TranscriptSlice, id: CellId, order: u64, body: CellBody| {
+        let (a, b) = (CellId::Message("a".into()), CellId::Message("b".into()));
+        for (id, order) in [(&a, 0), (&b, 1)] {
             let key = slice.key_for_order(Some(order));
-            slice.upsert(id, key, body);
-        };
-        put(
-            &mut slice,
-            CellId::Activity("w1".into()),
-            1,
-            wake_body("w1", "a"),
-        );
-        let rev_after_w1 = slice.get(&CellId::Activity("w1".into())).unwrap().rev;
-        put(
-            &mut slice,
-            CellId::Activity("h1".into()),
-            2,
-            CellBody::Activity(Box::new(hidden)),
-        );
-        put(
-            &mut slice,
-            CellId::Activity("w2".into()),
-            3,
-            wake_body("w2", "b"),
-        );
-        assert_ne!(
-            slice.get(&CellId::Activity("w1".into())).unwrap().rev,
-            rev_after_w1,
-            "adding w2 must invalidate w1's cached layout"
-        );
-        put(&mut slice, CellId::Message("m1".into()), 4, notice("hi"));
-        put(
-            &mut slice,
-            CellId::Activity("w3".into()),
-            5,
-            wake_body("w3", "c"),
-        );
+            slice.upsert(id.clone(), key, reply(&id_text(id), "hello"));
+        }
+        (slice, a, b)
+    }
 
-        let visible_ids: Vec<&CellId> = slice.visible().map(|c| &c.id).collect();
+    fn id_text(id: &CellId) -> String {
+        match id {
+            CellId::Message(id) => id.clone(),
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn a_streamed_delta_bumps_the_cell_but_not_the_structure() {
+        let (mut slice, a, b) = two_replies();
+        let (structure, rev, seq) = (
+            slice.structure(),
+            slice.get(&b).unwrap().rev,
+            slice.content_seq(),
+        );
+        slice.update_message(&b, Instant::now(), |message| {
+            message.text.push_str(" world");
+            Ok::<(), ()>(())
+        });
+        assert_eq!(slice.structure(), structure, "a delta keeps the memo key");
+        assert_ne!(slice.get(&b).unwrap().rev, rev, "the cell's own rev moved");
+        assert_ne!(slice.stamp().0, 0);
+        let (now, changed) = slice.content_changes(seq).expect("the log reaches back");
         assert_eq!(
-            visible_ids,
-            vec![
-                &CellId::Activity("w1".into()),
-                &CellId::Message("m1".into()),
-                &CellId::Activity("w3".into()),
-            ]
+            (now, changed),
+            (seq + 1, &[slice.index_of(&b).unwrap()][..])
         );
-        assert_eq!(slice.wake_group(&CellId::Activity("w1".into())).len(), 2);
-        assert_eq!(slice.wake_group(&CellId::Activity("w2".into())).len(), 0);
-        assert_eq!(slice.wake_group(&CellId::Activity("w3".into())).len(), 1);
+        assert_eq!(slice.content_changes(now).unwrap().1, &[] as &[usize]);
+        assert!(slice.get(&a).unwrap().rev < slice.get(&b).unwrap().rev);
     }
 
     #[test]
-    fn backlog_lines_fold_when_three_or_more_distinct_texts_run_consecutively() {
-        let mut slice = TranscriptSlice::default();
-        let k1 = slice.key_for_order(Some(1));
-        slice.upsert(
-            CellId::Activity("b1".into()),
-            k1,
-            backlog_body("b1", "Backlog B538 claimed"),
-        );
-        let k2 = slice.key_for_order(Some(2));
-        slice.upsert(
-            CellId::Activity("b2".into()),
-            k2,
-            backlog_body("b2", "Backlog B536 claimed"),
-        );
-        // Only 2 distinct texts so far: not folded into backlog_group yet.
-        assert_eq!(slice.visible().count(), 2);
+    fn inserts_removes_toggles_and_visibility_are_structural() {
+        let (mut slice, a, b) = two_replies();
+        let mut last = slice.structure();
+        let mut moved = |slice: &TranscriptSlice, what: &str| {
+            let now = slice.structure();
+            assert_ne!(now.0, last.0, "{what} is structural");
+            last = now;
+        };
+        slice.update(&a, |cell| cell.toggled = true);
+        moved(&slice, "expanding a cell");
+        slice.update_message(&b, Instant::now(), |message| {
+            message.display = Some(false);
+            Ok::<(), ()>(())
+        });
+        moved(&slice, "hiding a cell");
+        assert_eq!(slice.visible_indices().collect::<Vec<_>>(), vec![0]);
+        let key = slice.key_for_order(Some(2));
+        slice.upsert(CellId::Message("c".into()), key, reply("c", "new"));
+        moved(&slice, "an insert");
+        slice.upsert(CellId::Message("c".into()), key, notice("now a notice"));
+        moved(&slice, "a cell that draws as another kind");
+        slice.remove(&b);
+        moved(&slice, "a remove");
+        slice.replace_wire(vec![(a.clone(), Some(0), reply("a", "x"))]);
+        moved(&slice, "a replace");
+        slice.clear_locals();
+        moved(&slice, "a clear");
+    }
+
+    #[test]
+    fn a_replaced_body_of_the_same_kind_keeps_the_structure_and_logs_the_cell() {
+        let (mut slice, _, b) = two_replies();
+        let structure = slice.structure();
+        let seq = slice.content_seq();
+        let key = slice.get(&b).unwrap().key;
+        slice.upsert(b.clone(), key, reply("b", "longer text now"));
+        assert_eq!(slice.structure(), structure);
+        assert_eq!(slice.content_changes(seq).unwrap().1, &[1]);
+    }
+
+    #[test]
+    fn a_log_that_no_longer_reaches_back_asks_for_a_rebuild() {
+        let (mut slice, _, b) = two_replies();
+        let seq = slice.content_seq();
+        for _ in 0..=MAX_CONTENT_LOG {
+            slice.update(&b, |_| ());
+        }
         assert!(
-            slice
-                .backlog_group(&CellId::Activity("b1".into()))
-                .is_empty()
+            slice.content_changes(seq).is_none(),
+            "a long run of deltas falls back to one rebuild"
         );
-
-        let rev_before = slice.get(&CellId::Activity("b1".into())).unwrap().rev;
-        let k3 = slice.key_for_order(Some(3));
-        slice.upsert(
-            CellId::Activity("b3".into()),
-            k3,
-            backlog_body("b3", "Backlog B537 claimed"),
-        );
-        // 3 distinct texts: folds into b1 and bumps b1's rev.
-        assert_ne!(
-            slice.get(&CellId::Activity("b1".into())).unwrap().rev,
-            rev_before
-        );
-        let visible_ids: Vec<&CellId> = slice.visible().map(|c| &c.id).collect();
-        assert_eq!(visible_ids, vec![&CellId::Activity("b1".into())]);
-        assert_eq!(slice.backlog_group(&CellId::Activity("b1".into())).len(), 3);
-    }
-
-    #[test]
-    fn replace_wire_and_remove_bump_coalesced_group_head_revisions() {
-        let mut slice = TranscriptSlice::default();
-        let w1_id = CellId::Activity("w1".into());
-        let w2_id = CellId::Activity("w2".into());
-        slice.replace_wire(vec![(w1_id.clone(), Some(1), wake_body("w1", "a"))]);
-        let rev_after_one = slice.get(&w1_id).unwrap().rev;
-        // Resync adds w2 behind unchanged w1: w1's rev must bump so its cached layout refreshes.
-        slice.replace_wire(vec![
-            (w1_id.clone(), Some(1), wake_body("w1", "a")),
-            (w2_id.clone(), Some(2), wake_body("w2", "b")),
-        ]);
-        let rev_after_two = slice.get(&w1_id).unwrap().rev;
-        assert_ne!(rev_after_two, rev_after_one);
-        // Removing w2 bumps w1's rev again.
-        slice.remove(&w2_id);
-        let rev_after_remove = slice.get(&w1_id).unwrap().rev;
-        assert_ne!(rev_after_remove, rev_after_two);
     }
 }

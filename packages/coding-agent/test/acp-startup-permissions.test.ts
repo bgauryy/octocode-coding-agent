@@ -15,7 +15,7 @@ it("holds startup output and permission requests for replay, uses canonical iden
 		worker,
 		{ notify, request } as unknown as AgentContext,
 		1000,
-		acpServerHost.compactionSummaryText,
+		acpServerHost,
 	);
 	worker.start.mockImplementationOnce(async () => {
 		worker.identify(state.sessionId);

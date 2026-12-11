@@ -139,11 +139,6 @@ export function hostSettings(
 	};
 }
 
-/** Whether the client should probe the terminal for an image protocol (`--images`). */
-export function wantsImages(settings: SettingsManager): boolean {
-	return settings.getShowImages() && imageProtocol(settings) !== undefined;
-}
-
 interface MetaInput {
 	session: AgentSession;
 	cwd: string;

@@ -10,7 +10,7 @@ use ratatui::text::{Line, Span};
 use serde_json::Value;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::protocol::{ContentBlock, Message};
+use crate::protocol::{ContentBlock, Message, Tone, Tool, ToolData, ToolDisplay, ToolStatus};
 use crate::store::Cell;
 use crate::text::{
     WrapOptions, format_tokens, plural, str_width, truncate_line, wrap_line, wrap_plain,
@@ -20,7 +20,7 @@ use crate::ui::cells::notice::{
     RESPONSE_FOLD_ROWS, blank, fill_row, fold, pad_of, sanitize, spaces, tools_expand_hint,
     with_pad,
 };
-use crate::ui::cells::{CellLayout, CellRegion, expanded};
+use crate::ui::cells::{CellLayout, CellRegion, expanded, tool};
 use crate::ui::component::Ctx;
 use crate::ui::interact::Target;
 use crate::ui::markdown;
@@ -503,23 +503,44 @@ fn context_row(
     )
 }
 
-/// `CustomMessageComponent` with a registered renderer: `Spacer(1)`, then the rows the host's renderer drew (SGR text
-/// that carries its own padding and styling; only styling survives), wrapped to the width and folded like a long
-/// response.
-fn rendered_layout(rows: &[String], cell: &Cell, ctx: &Ctx<'_>, width: u16) -> CellLayout {
-    let open = expanded(cell, ctx);
+/// `CustomMessageComponent` with a registered renderer: `Spacer(1)`, then each card the host described, drawn as a tool
+/// card (state light, title, summary, outcome, blocks) at this width and folded like one. The cards share the message's
+/// open state.
+fn cards_layout(
+    cards: &[ToolDisplay],
+    cell: &Cell,
+    message: &Message,
+    ctx: &Ctx<'_>,
+    width: u16,
+) -> CellLayout {
     let mut body = CellLayout::default();
-    for row in rows {
-        body.lines.extend(wrap_line(
-            &crate::text::ansi::parse_line(row),
-            width.max(1),
-            &WrapOptions::default(),
-        ));
+    for (index, card) in cards.iter().enumerate() {
+        let failed = card
+            .outcome
+            .as_ref()
+            .is_some_and(|outcome| outcome.tone == Some(Tone::Error));
+        let tool = Tool {
+            tool_call_id: format!("{}#card{index}", message.id),
+            order: None,
+            tool_name: message.custom_type.clone().unwrap_or_default(),
+            hint: None,
+            text: String::new(),
+            status: if failed {
+                ToolStatus::Failed
+            } else {
+                ToolStatus::Completed
+            },
+            data: ToolData {
+                display: Some(card.clone()),
+                ..ToolData::default()
+            },
+        };
+        if index > 0 {
+            body.lines.push(blank());
+        }
+        body.append(tool::layout(cell, &tool, ctx, width));
     }
-    after_blanks(
-        1,
-        fold(body, &cell.id, ctx, open, RESPONSE_FOLD_ROWS, width),
-    )
+    after_blanks(1, body)
 }
 
 /// A run of host notices as one dim row: `· 3 notices: monitor, team, job (ctrl+o to expand)`; expanded, each notice's
@@ -571,8 +592,8 @@ fn custom_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16) -> C
     let pad = pad_of(ctx);
     let inner_width = width.saturating_sub(pad.saturating_mul(2)).max(1);
     let open = expanded(cell, ctx);
-    if let Some(rows) = message.rendered.as_ref().filter(|rows| !rows.is_empty()) {
-        return rendered_layout(rows, cell, ctx, width);
+    if let Some(cards) = message.cards.as_ref().filter(|cards| !cards.is_empty()) {
+        return cards_layout(cards, cell, message, ctx, width);
     }
     let group = ctx.store.transcript.notice_group(&cell.id);
     if !group.is_empty() {
@@ -599,33 +620,93 @@ fn custom_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16) -> C
             &WrapOptions::default(),
         ));
     } else if !body.contains('\n') {
-        // `[label] <inline Markdown>` on one row: the body renders wide, its rows join with a space.
+        // `[label] <inline Markdown>` on one row: the body renders wide, its rows join with a space while preserving
+        // inline link regions. If Markdown produced a rich block (e.g. a table/image), keep the multi-line layout so
+        // the block is not dropped.
         let wide = u16::try_from(str_width(&body) * 2 + 16).unwrap_or(u16::MAX);
         let rendered = markdown::render(&body, ctx, wide, text_style, 0);
-        let mut spans = vec![label_span(&label, ctx), Span::raw(" ")];
-        let mut first = true;
-        for row in rendered.lines {
-            let mut row_spans = row.spans;
-            while row_spans
-                .last()
-                .is_some_and(|span| span.content.trim_end().is_empty())
-            {
-                row_spans.pop();
+        if !rendered.blocks.is_empty() {
+            inner.lines.push(Line::from(label_span(&label, ctx)));
+            inner.append(markdown::render(&body, ctx, inner_width, text_style, 0));
+        } else {
+            let prefix_spans = vec![label_span(&label, ctx), Span::raw(" ")];
+            let prefix_width: usize = prefix_spans
+                .iter()
+                .map(|s| str_width(s.content.as_ref()))
+                .sum();
+            let mut spans = prefix_spans;
+            let mut first = true;
+            let mut row_offsets: Vec<Option<usize>> = Vec::with_capacity(rendered.lines.len());
+            let mut cursor_col = prefix_width;
+            for row in rendered.lines {
+                let mut row_spans = row.spans;
+                while row_spans
+                    .last()
+                    .is_some_and(|span| span.content.trim_end().is_empty())
+                {
+                    row_spans.pop();
+                }
+                if row_spans.is_empty() {
+                    row_offsets.push(None);
+                    continue;
+                }
+                if !first {
+                    spans.push(Span::raw(" "));
+                    cursor_col += 1;
+                }
+                first = false;
+                row_offsets.push(Some(cursor_col));
+                for span in &row_spans {
+                    cursor_col += str_width(span.content.as_ref());
+                }
+                spans.extend(row_spans);
             }
-            if row_spans.is_empty() {
-                continue;
+            let wrapped = crate::text::wrap::wrap_line_with_breaks(
+                &Line::from(spans),
+                inner_width,
+                &WrapOptions::default(),
+            );
+            let mut row_widths: Vec<usize> = Vec::with_capacity(wrapped.len());
+            for (line, brk) in wrapped {
+                let w: usize = line
+                    .spans
+                    .iter()
+                    .map(|s| str_width(s.content.as_ref()))
+                    .sum();
+                row_widths.push(w);
+                inner.lines.push(line);
+                inner.breaks.push(brk);
             }
-            if !first {
-                spans.push(Span::raw(" "));
+            for region in rendered.regions {
+                let Some(base) = row_offsets.get(region.row).copied().flatten() else {
+                    continue;
+                };
+                let mut remaining_start = base + usize::from(region.col);
+                let mut remaining_len = usize::from(region.width);
+                for (r_idx, &rw) in row_widths.iter().enumerate() {
+                    if remaining_len == 0 {
+                        break;
+                    }
+                    if remaining_start >= rw {
+                        remaining_start -= rw;
+                        continue;
+                    }
+                    let take = remaining_len.min(rw - remaining_start);
+                    if take > 0 {
+                        inner.push_region(crate::ui::cells::CellRegion {
+                            row: r_idx,
+                            col: u16::try_from(remaining_start).unwrap_or(u16::MAX),
+                            width: u16::try_from(take).unwrap_or(u16::MAX),
+                            target: region.target.clone(),
+                            hover: region.hover,
+                            tooltip: region.tooltip.clone(),
+                        });
+                    }
+                    remaining_len -= take;
+                    remaining_start = 0;
+                }
             }
-            first = false;
-            spans.extend(row_spans);
         }
-        inner.lines.extend(wrap_line(
-            &Line::from(spans),
-            inner_width,
-            &WrapOptions::default(),
-        ));
     } else {
         inner.lines.push(Line::from(label_span(&label, ctx)));
         inner.append(markdown::render(&body, ctx, inner_width, text_style, 0));
@@ -819,40 +900,140 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_rendered_custom_message_draws_the_host_rows_instead_of_the_label_box() {
+    /// A message the host sent with `cards` (`packages/coding-agent/test/octocode/message-cards.test.ts` writes it).
+    fn card_message(name: &str) -> Cell {
+        let text = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("fixtures/cards")
+                .join(format!("message-{name}.json")),
+        )
+        .unwrap_or_else(|error| panic!("fixture {name}: {error}"));
+        message_cell(serde_json::from_str(&text).expect("fixture json"))
+    }
+
+    fn drawn(name: &str, open: bool, width: u16) -> Vec<String> {
         let store = Store::new();
-        let cell = message_cell(json!({
-            "id": "m1", "role": "custom", "customType": "octocode-external", "complete": true,
-            "text": "hello", "rendered": [
-                " \u{1b}[33m✉ external\u{1b}[0m says it is cli · another process, not you",
-                " hello\u{1b}]0;title\u{7}\u{1b}[2J"
-            ]
-        }));
-        let layout = lay(&cell, &store, 80);
-        let rows = rows(&layout);
-        assert_eq!(rows[0], "");
+        let mut cell = card_message(name);
+        cell.toggled = open;
+        rows(&lay(&cell, &store, width))
+    }
+
+    #[test]
+    fn a_bash_job_card_draws_status_reason_outcome_and_log_tail() {
+        let closed = drawn("bash-job", false, 60);
+        assert_eq!(closed[0], "");
         assert_eq!(
-            rows[1],
-            " ✉ external says it is cli · another process, not you"
+            closed[1],
+            " \u{2297} Bash(bash-1: yarn build) \u{b7} background"
         );
-        assert_eq!(rows[2], " hello", "controls other than colour are dropped");
-        assert!(rows.iter().all(|row| !row.contains("[external]")));
-        // A coloured span keeps its colour.
+        assert_eq!(closed[2], "   \u{21b3} Check the build after the refactor");
+        assert!(closed[3].starts_with("   \u{23bf}  failed with exit code 1 after 1m01s"));
+        let open = drawn("bash-job", true, 60);
         assert!(
-            layout.lines[1]
-                .spans
-                .iter()
-                .any(|span| span.content.contains("✉ external") && span.style.fg.is_some())
+            open.contains(&"      error TS2322: nope".to_string()),
+            "{open:?}"
+        );
+        assert!(
+            open.last()
+                .is_some_and(|row| row.contains("log: ~/.octocode/sessions/abc/bash/bash-1.log"))
         );
     }
 
     #[test]
-    fn a_custom_message_with_empty_rendered_rows_keeps_the_default_drawing() {
+    fn a_task_and_a_timer_card_draw_their_header_and_outcome() {
+        let task = drawn("task", true, 60);
+        assert_eq!(
+            task[1],
+            " \u{25c9} web__fetch(task-1: fetch the docs) \u{b7} background"
+        );
+        assert_eq!(task[2], "   \u{23bf}  finished after 3s");
+        assert_eq!(task[4], "      second line");
+        let timer = drawn("timer", true, 60);
+        assert_eq!(
+            timer[1],
+            " \u{25c9} \u{23f0} Notify(7: ci is green \u{b7} done)"
+        );
+        assert_eq!(timer[2], "   \u{23bf}  check the PR now");
+        assert_eq!(timer[3], "      exit 0: all passed");
+    }
+
+    #[test]
+    fn a_subagent_report_card_shows_the_prompt_only_when_open() {
+        let closed = drawn("agent-report", false, 80);
+        assert_eq!(
+            closed[1],
+            " \u{25c9} Agent(general-0001 \u{b7} fix login flow) \u{b7} background \u{b7} 3s"
+        );
+        assert!(!closed.join("\n").contains("Fix login"));
+        let open = drawn("agent-report", true, 80).join("\n");
+        assert!(
+            open.contains("Fix login") && open.contains("All fixed."),
+            "{open}"
+        );
+    }
+
+    #[test]
+    fn stop_hook_external_and_resume_cards_draw_their_text_blocks() {
+        let stop = drawn("stop-hook", false, 60);
+        assert_eq!(stop[1], " \u{25c9} \u{2691} Stop hook \u{b7} continuing");
+        assert_eq!(stop[2], "   \u{23bf}  run the tests before you stop");
+        let external = drawn("external", true, 60);
+        assert_eq!(external[1], " \u{25c9} \u{2709} external(says it is cli)");
+        assert_eq!(external[2], "   \u{23bf}  vscode \u{b7} pid 42");
+        assert!(external.contains(&"      second line".to_string()));
+        let resume = drawn("resume", true, 60);
+        assert_eq!(
+            resume[1],
+            " \u{25c9} \u{21bb} [resume] Resuming the session"
+        );
+        assert_eq!(resume[3], "      next: tests");
+    }
+
+    #[test]
+    fn a_mail_batch_draws_one_card_per_message_wrapped_to_the_width() {
+        let wide = drawn("mail", true, 100);
+        assert!(wide[1].starts_with(" \u{25c9} \u{2709} \u{1f419} ink(implementer) \u{2192} kraken \u{b7} #51 \u{b7} request"), "{wide:?}");
+        assert!(
+            wide.iter()
+                .any(|row| row.starts_with(" \u{25c9} \u{2709} kelp \u{2192} kraken \u{b7} #52"))
+        );
+        assert_eq!(
+            wide.iter().filter(|row| row.contains('\u{2709}')).count(),
+            2
+        );
+        // At another width the same data lays out again; no row is wider than the screen.
+        for width in [24u16, 40, 100] {
+            for row in drawn("mail", true, width) {
+                assert!(
+                    unicode_width::UnicodeWidthStr::width(row.as_str()) <= usize::from(width),
+                    "{width}: {row:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_card_message_ignores_control_sequences_in_its_text() {
+        let store = Store::new();
+        let cell = message_cell(json!({
+            "id": "m1", "role": "custom", "customType": "x", "complete": true, "text": "t",
+            "cards": [{ "title": "T", "blocks": [{ "type": "text", "text": "a\u{1b}]0;pwn\u{7}b\u{1b}[2J" }] }]
+        }));
+        let mut open = cell.clone();
+        open.toggled = true;
+        let drawn = rows(&lay(&open, &store, 60)).join("\n");
+        assert!(
+            drawn.contains("ab") && !drawn.contains("pwn") && !drawn.contains('\u{1b}'),
+            "{drawn}"
+        );
+    }
+
+    #[test]
+    fn a_custom_message_with_empty_cards_keeps_the_default_drawing() {
         let store = Store::new();
         let cell = message_cell(json!({
             "id": "m1", "role": "custom", "customType": "notes", "complete": true,
-            "text": "plain", "rendered": []
+            "text": "plain", "cards": []
         }));
         assert_eq!(rows(&lay(&cell, &store, 60)), vec!["", " [notes] plain"]);
     }

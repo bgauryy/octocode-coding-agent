@@ -8,7 +8,8 @@ import {
 	type ApplicationAssetPayload,
 	type ApplicationPort,
 } from "@octocodeai/octocode-contracts";
-import { redactData, redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../../core/session-manager/codec.ts";
 
 const UploadSchema = Type.Object(
 	{
@@ -21,16 +22,16 @@ type Reply = (status: number, body: unknown) => void;
 
 /** JSON assets receive the same redaction as frames; binary payloads must not be rewritten. */
 function publicAsset(value: ApplicationAssetPayload): ApplicationAssetPayload {
-	if (value.encoding !== "utf8") return { ...value, asset: redactData(value.asset) };
+	if (value.encoding !== "utf8") return { ...value, asset: redactValue(value.asset) };
 	let data = redactSecrets(value.data);
 	if (value.asset.mimeType === "application/json") {
 		try {
-			data = JSON.stringify(redactData(JSON.parse(value.data)));
+			data = JSON.stringify(redactValue(JSON.parse(value.data)));
 		} catch {
 			/* Plain text still receives redaction. */
 		}
 	}
-	return { ...value, asset: { ...redactData(value.asset), size: Buffer.byteLength(data) }, data };
+	return { ...value, asset: { ...redactValue(value.asset), size: Buffer.byteLength(data) }, data };
 }
 
 /** Called only after the loopback host, origin and bearer capability have been checked. */
@@ -63,7 +64,7 @@ export async function handleApplicationDataRequest(
 			}
 			reply(
 				200,
-				redactData(
+				redactValue(
 					await port.history({
 						sessionId,
 						before: url.searchParams.get("before") ?? undefined,
@@ -75,7 +76,7 @@ export async function handleApplicationDataRequest(
 			return true;
 		}
 		if (isWarnings && port.readWarnings) {
-			reply(200, redactData(await port.readWarnings(sessionId)));
+			reply(200, redactValue(await port.readWarnings(sessionId)));
 			return true;
 		}
 		if (isAsset && port.readAsset) {

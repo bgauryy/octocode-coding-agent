@@ -120,6 +120,50 @@ describe("Anthropic workload identity federation with the SDK", () => {
 		expect(await Promise.all([token(), token()])).toEqual(["token-2", "token-2"]);
 		expect(fetch).toHaveBeenCalledTimes(2);
 	});
+	it("keeps one token per config when configs alternate", async () => {
+		let calls = 0;
+		const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+			Response.json({ access_token: `token-${++calls}`, expires_in: 3600, token_type: "Bearer" }),
+		);
+		const a = federationToken(
+			anthropicModel,
+			getAnthropicFederation(anthropicModel, undefined, undefined, {
+				...federationEnv,
+				ANTHROPIC_WORKSPACE_ID: "wrkspc_a",
+			})!,
+			fetch,
+		);
+		const b = federationToken(
+			anthropicModel,
+			getAnthropicFederation(anthropicModel, undefined, undefined, {
+				...federationEnv,
+				ANTHROPIC_WORKSPACE_ID: "wrkspc_b",
+			})!,
+			fetch,
+		);
+		expect([await a(), await b(), await a(), await b()]).toEqual(["token-1", "token-2", "token-1", "token-2"]);
+		expect(fetch).toHaveBeenCalledTimes(2);
+	});
+	it("bounds how many configs it remembers", async () => {
+		const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+			Response.json({ access_token: "t", expires_in: 3600, token_type: "Bearer" }),
+		);
+		const token = (i: number) =>
+			federationToken(
+				anthropicModel,
+				getAnthropicFederation(anthropicModel, undefined, undefined, {
+					...federationEnv,
+					ANTHROPIC_WORKSPACE_ID: `wrkspc_bound_${i}`,
+				})!,
+				fetch,
+			)();
+		for (let i = 0; i < 40; i++) await token(i);
+		expect(fetch).toHaveBeenCalledTimes(40);
+		await token(39);
+		expect(fetch).toHaveBeenCalledTimes(40);
+		await token(0);
+		expect(fetch).toHaveBeenCalledTimes(41);
+	});
 	it("rejects an oversized identity file before any token exchange", async () => {
 		const path = join(tempDir, "oversized.jwt");
 		writeFileSync(path, "x".repeat(16 * 1024 + 1));

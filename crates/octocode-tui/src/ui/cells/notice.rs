@@ -6,8 +6,6 @@
 //! Source: `display.ts` `noticeLine`, `long-response.ts`, `octocode/shared/text.ts` `expandHint`, `tui/components/text.ts`
 //! `hangingIndentOf`.
 
-use std::collections::HashMap;
-
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -15,7 +13,7 @@ use crate::keymap::cmd;
 use crate::protocol::{Activity, ApplicationError, Message, NoticeLevelWire};
 use crate::store::transcript::{Notice, NoticeLevel};
 use crate::store::{Cell, CellId};
-use crate::text::{WrapOptions, line_width, str_width, truncate, wrap_line, wrap_plain};
+use crate::text::{WrapOptions, line_width, str_width, wrap_line, wrap_plain};
 use crate::theme::{Theme, Token, glyphs};
 use crate::ui::cells::columns::{ColumnsOptions, column_rows};
 use crate::ui::cells::roles::{gap_row, style_notice};
@@ -111,69 +109,6 @@ pub fn hanging_indent(line: &str) -> String {
     String::new()
 }
 
-/// Shortens embedded 36-char UUIDs (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`) or truncated UUIDs
-/// (`xxxxxxxx-xxxx-xxxx-...` / `…`) to `#xxxxxxxx` (keeping a single `#` if already preceded by `#`).
-pub(super) fn shorten_uuids(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let is_hex = |b: u8| b.is_ascii_hexdigit();
-    let is_hex_run = |start: usize, len: usize| {
-        start + len <= bytes.len() && bytes[start..start + len].iter().all(|&b| is_hex(b))
-    };
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let preceded_by_hex = i > 0 && is_hex(bytes[i - 1]);
-        if !preceded_by_hex
-            && i + 19 <= bytes.len()
-            && is_hex_run(i, 8)
-            && bytes[i + 8] == b'-'
-            && is_hex_run(i + 9, 4)
-            && bytes[i + 13] == b'-'
-            && is_hex_run(i + 14, 4)
-            && bytes[i + 18] == b'-'
-        {
-            // Full 36-char UUID: 8-4-4-4-12
-            let full_end = if i + 36 <= bytes.len()
-                && is_hex_run(i + 19, 4)
-                && bytes[i + 23] == b'-'
-                && is_hex_run(i + 24, 12)
-                && (i + 36 == bytes.len() || !is_hex(bytes[i + 36]))
-            {
-                Some(i + 36)
-            } else {
-                // Truncated UUID: 8-4-4-... / 8-4-4-… / 8-4-4-4-... / 8-4-4-4-…
-                let after =
-                    if is_hex_run(i + 19, 4) && i + 24 <= bytes.len() && bytes[i + 23] == b'-' {
-                        i + 24
-                    } else {
-                        i + 19
-                    };
-                if text[after..].starts_with("...") {
-                    Some(after + 3)
-                } else if text[after..].starts_with('\u{2026}') {
-                    Some(after + '\u{2026}'.len_utf8())
-                } else {
-                    None
-                }
-            };
-            if let Some(end) = full_end {
-                if !out.ends_with('#') {
-                    out.push('#');
-                }
-                out.push_str(&text[i..i + 8]);
-                i = end;
-                continue;
-            }
-        }
-        let Some(ch) = text[i..].chars().next() else {
-            break;
-        };
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
-}
-
 /// Wraps one source line to `width` cells with its hanging indent (`wrapWithHangingIndent`): no hang when the indent
 /// takes half the row or more.
 pub fn wrap_hanging(line: Line<'static>, plain: &str, width: u16) -> Vec<Line<'static>> {
@@ -225,10 +160,25 @@ pub fn fold(
         regions.extend(layout.regions);
         return CellLayout { regions, ..layout };
     }
-    let hidden = total - RESPONSE_HEAD_ROWS - RESPONSE_TAIL_ROWS;
-    let tail_start = total - RESPONSE_TAIL_ROWS;
+    // Keep any rich block that would otherwise cross a fold boundary whole by adjusting the head/tail cuts so no
+    // blank placeholder rows are left behind for a dropped block.
+    let mut head_rows = RESPONSE_HEAD_ROWS;
+    let mut tail_start = total - RESPONSE_TAIL_ROWS;
+    for block in &layout.blocks {
+        let block_end = block.row + usize::from(block.height);
+        if block.row < head_rows && block_end > head_rows {
+            head_rows = block.row;
+        }
+        if block.row < tail_start && block_end > tail_start {
+            tail_start = block_end.min(total);
+        }
+    }
+    if head_rows >= tail_start {
+        return layout;
+    }
+    let hidden = tail_start - head_rows;
     let hint = tools_expand_hint(ctx);
-    let mut label = format!("… {hidden} lines hidden");
+    let mut label = format!("{} {hidden} lines hidden", glyphs::set().ellipsis);
     if !hint.is_empty() {
         label.push(' ');
         label.push_str(&hint);
@@ -243,24 +193,54 @@ pub fn fold(
     let label_count = label_rows.len();
 
     let mut lines: Vec<Line<'static>> =
-        Vec::with_capacity(RESPONSE_HEAD_ROWS + label_count + RESPONSE_TAIL_ROWS);
-    lines.extend(layout.lines[..RESPONSE_HEAD_ROWS].iter().cloned());
+        Vec::with_capacity(head_rows + label_count + (total - tail_start));
+    lines.extend(layout.lines[..head_rows].iter().cloned());
     lines.extend(label_rows);
     lines.extend(layout.lines[tail_start..].iter().cloned());
 
+    let mut breaks = Vec::new();
+    if !layout.breaks.is_empty() {
+        let get_break = |i: usize| {
+            layout
+                .breaks
+                .get(i)
+                .copied()
+                .unwrap_or(crate::text::RowBreak::Hard)
+        };
+        breaks.extend((0..head_rows).map(get_break));
+        breaks.extend(std::iter::repeat_n(
+            crate::text::RowBreak::Hard,
+            label_count,
+        ));
+        for i in tail_start..total {
+            breaks.push(if i == tail_start {
+                crate::text::RowBreak::Hard
+            } else {
+                get_break(i)
+            });
+        }
+    }
+    let mut chrome_cols = Vec::new();
+    if !layout.chrome_cols.is_empty() {
+        let get_chrome = |i: usize| layout.chrome_cols.get(i).copied().unwrap_or(0);
+        chrome_cols.extend((0..head_rows).map(get_chrome));
+        chrome_cols.extend(std::iter::repeat_n(0u16, label_count));
+        chrome_cols.extend((tail_start..total).map(get_chrome));
+    }
+
     // Source row -> folded row.
     let remap = |row: usize| -> Option<usize> {
-        if row < RESPONSE_HEAD_ROWS {
+        if row < head_rows {
             Some(row)
         } else if row >= tail_start {
-            Some(row - tail_start + RESPONSE_HEAD_ROWS + label_count)
+            Some(row - tail_start + head_rows + label_count)
         } else {
             None
         }
     };
     let mut regions: Vec<CellRegion> = (0..lines.len())
         .map(|row| {
-            let label_row = (RESPONSE_HEAD_ROWS..RESPONSE_HEAD_ROWS + label_count).contains(&row);
+            let label_row = (head_rows..head_rows + label_count).contains(&row);
             CellRegion {
                 hover: if label_row {
                     HoverStyle::Bg(Token::SelectedBg)
@@ -281,8 +261,8 @@ pub fn fold(
         .blocks
         .into_iter()
         .filter_map(|block| {
-            let fits = block.row + usize::from(block.height) <= RESPONSE_HEAD_ROWS
-                || block.row >= tail_start;
+            let fits =
+                block.row + usize::from(block.height) <= head_rows || block.row >= tail_start;
             if !fits {
                 return None;
             }
@@ -294,6 +274,8 @@ pub fn fold(
         blocks,
         regions,
         animated: None,
+        breaks,
+        chrome_cols,
     }
 }
 
@@ -334,11 +316,17 @@ pub fn notice_rows(
     let inner = width.saturating_sub(pad.saturating_mul(2)).max(1);
     let status = level == NoticeLevel::Info;
     let text = sanitize(text).replace('\t', "   ");
-    // A warning, success or error text may bring its own mark; the label is the one mark.
+    // A warning, success or error text may bring its own mark (including variation selectors or ASCII `! `); the
+    // label is the one mark.
     let text = if status {
         text
     } else {
-        text.trim_start_matches(['⚠', '✗', '✓'])
+        let stripped = text
+            .trim_start_matches(['⚠', '✗', '✓', '\u{fe0e}', '\u{fe0f}'])
+            .trim_start();
+        stripped
+            .strip_prefix("! ")
+            .unwrap_or(stripped)
             .trim_start()
             .to_string()
     };
@@ -450,38 +438,90 @@ pub fn notice_layout(cell: &Cell, notice: &Notice, ctx: &Ctx<'_>, width: u16) ->
     layout
 }
 
-/// Marks the notice's trailing `label` as a link. A label on the last row gets exactly its cells; one the wrap split
-/// across rows links the whole last row.
+/// Marks the notice's trailing `label` as a link. Handles both single-row labels and labels wrapped across multiple
+/// trailing rows so every part of a wrapped link is clickable.
 fn link_label(layout: &mut CellLayout, label: &str, url: &str) {
     let label = sanitize(label);
-    let Some(row) = layout.lines.len().checked_sub(1) else {
+    let Some(last_row) = layout.lines.len().checked_sub(1) else {
         return;
     };
-    let text: String = layout.lines[row]
-        .spans
-        .iter()
-        .map(|span| span.content.as_ref())
-        .collect();
-    let used = text.trim_end();
-    let (col, cells) = if !label.is_empty() && used.ends_with(&label) {
-        (str_width(used) - str_width(&label), str_width(&label))
-    } else {
-        let lead = used.len() - used.trim_start().len();
-        (str_width(&used[..lead]), str_width(used.trim_start()))
+    let row_text = |r: usize| -> String {
+        layout.lines[r]
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect()
     };
-    if cells == 0 {
+    let last_used = row_text(last_row);
+    let last_trimmed = last_used.trim_end();
+    if !label.is_empty() && last_trimmed.ends_with(&label) {
+        let col = str_width(last_trimmed) - str_width(&label);
+        let cells = str_width(&label);
+        if cells > 0 {
+            layout.push_region(CellRegion {
+                row: last_row,
+                col: u16::try_from(col).unwrap_or(u16::MAX),
+                width: u16::try_from(cells).unwrap_or(u16::MAX),
+                target: Target::Link {
+                    url: url.to_string(),
+                },
+                hover: HoverStyle::Underline,
+                tooltip: None,
+            });
+        }
         return;
     }
-    layout.push_region(CellRegion {
-        row,
-        col: u16::try_from(col).unwrap_or(u16::MAX),
-        width: u16::try_from(cells).unwrap_or(u16::MAX),
-        target: Target::Link {
-            url: url.to_string(),
-        },
-        hover: HoverStyle::Underline,
-        tooltip: None,
-    });
+    let target_chars: Vec<char> = label.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut remaining = target_chars.len();
+    let mut hits: Vec<(usize, usize, usize)> = Vec::new();
+    for r in (0..=last_row).rev() {
+        let text = row_text(r);
+        let used = text.trim_end();
+        let lead = used.len() - used.trim_start().len();
+        let content = used.trim_start();
+        if content.is_empty() || remaining == 0 {
+            break;
+        }
+        let non_ws: Vec<(usize, char)> = content
+            .char_indices()
+            .filter(|(_, c)| !c.is_whitespace())
+            .collect();
+        if non_ws.is_empty() {
+            break;
+        }
+        if non_ws.len() >= remaining {
+            let start_byte = non_ws[non_ws.len() - remaining].0;
+            let prefix = &used[..lead + start_byte];
+            let slice = &used[lead + start_byte..];
+            hits.push((r, str_width(prefix), str_width(slice)));
+            break;
+        }
+        hits.push((r, str_width(&used[..lead]), str_width(content)));
+        remaining -= non_ws.len();
+    }
+    if hits.is_empty() {
+        let lead = last_trimmed.len() - last_trimmed.trim_start().len();
+        let cells = str_width(last_trimmed.trim_start());
+        if cells > 0 {
+            hits.push((last_row, str_width(&last_trimmed[..lead]), cells));
+        }
+    }
+    hits.reverse();
+    for (row, col, cells) in hits {
+        if cells == 0 {
+            continue;
+        }
+        layout.push_region(CellRegion {
+            row,
+            col: u16::try_from(col).unwrap_or(u16::MAX),
+            width: u16::try_from(cells).unwrap_or(u16::MAX),
+            target: Target::Link {
+                url: url.to_string(),
+            },
+            hover: HoverStyle::Underline,
+            tooltip: None,
+        });
+    }
 }
 
 /// The notice level an activity reads as: a notice repeated from `ui.notify` keeps its level; a failed outcome is
@@ -496,83 +536,10 @@ pub fn activity_level(activity: &Activity) -> NoticeLevel {
     }
 }
 
-/// Extracts a short item label (e.g. `B538 claimed`) from a backlog-line activity for the collapsed summary.
-fn short_backlog_item(activity: &Activity) -> String {
-    if let Some(data) = &activity.data
-        && let Some(item_ref) = data.get("ref").and_then(serde_json::Value::as_str)
-        && let Some(change) = data.get("change").and_then(serde_json::Value::as_str)
-    {
-        return shorten_uuids(&format!("{item_ref} {change}"));
-    }
-    let clean = shorten_uuids(&activity.text);
-    let trimmed = clean.trim();
-    let body = trimmed
-        .strip_prefix("Backlog ")
-        .or_else(|| trimmed.strip_prefix("Backlog: "))
-        .unwrap_or(trimmed);
-    body.split(" \u{b7} ")
-        .next()
-        .unwrap_or(body)
-        .split(" \u{2014} ")
-        .next()
-        .unwrap_or(body)
-        .trim()
-        .to_string()
-}
-
-/// Builds a one-row `Backlog (N updates) · <items>` summary that fits within `room` cells.
-fn collapsed_backlog_summary(group: &[&Activity], room: usize) -> String {
-    let mut order: Vec<String> = Vec::with_capacity(group.len());
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    for activity in group {
-        let item = short_backlog_item(activity);
-        let count = counts.entry(item.clone()).or_insert(0);
-        if *count == 0 {
-            order.push(item);
-        }
-        *count += 1;
-    }
-    let items: Vec<String> = order
-        .into_iter()
-        .map(|item| {
-            let count = counts[&item];
-            if count >= 2 {
-                format!("{item} \u{d7}{count}")
-            } else {
-                item
-            }
-        })
-        .collect();
-    let prefix = format!("Backlog ({} updates)", group.len());
-    for shown in (2..=items.len()).rev() {
-        let more = if shown < items.len() {
-            format!(" \u{b7} +{} more", items.len() - shown)
-        } else {
-            String::new()
-        };
-        let text = format!("{prefix} \u{b7} {}{more}", items[..shown].join(" \u{b7} "));
-        if str_width(&text) <= room {
-            return text;
-        }
-    }
-    let more = if items.len() > 1 {
-        format!(" \u{b7} +{} more", items.len() - 1)
-    } else {
-        String::new()
-    };
-    let first = items.first().map_or("", String::as_str);
-    truncate(&format!("{prefix} \u{b7} {first}{more}"), room).into_owned()
-}
-
 /// A session activity as a notice line; a job's summary (`octocode-turn`) as its `✻ Worked …` line.
 pub fn activity_layout(cell: &Cell, activity: &Activity, ctx: &Ctx<'_>, width: u16) -> CellLayout {
     if !activity.is_terminal_row() {
         return CellLayout::default();
-    }
-    if activity.kind == "octocode-wake"
-        && let Some(wake) = super::wake::layout(cell, activity, ctx, width)
-    {
-        return wake;
     }
     if let Some(open_items) = turn_summary(activity) {
         return CellLayout::from_lines(vec![
@@ -580,45 +547,8 @@ pub fn activity_layout(cell: &Cell, activity: &Activity, ctx: &Ctx<'_>, width: u
             crate::ui::working::turn_line(ctx, &activity.text, open_items, usize::from(width)),
         ]);
     }
-    if cell.is_backlog_line() {
-        let group = ctx.store.transcript.backlog_group(&cell.id);
-        if group.len() >= 2 {
-            let level = activity_level(activity);
-            let rows = if expanded(cell, ctx) {
-                let full = group
-                    .iter()
-                    .map(|a| shorten_uuids(&a.text))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                notice_rows(level, &full, true, ctx, width)
-            } else {
-                let pad = pad_of(ctx);
-                let inner = width.saturating_sub(pad.saturating_mul(2)).max(1);
-                let (label, _) = mark(level, ctx.theme);
-                let room = usize::from(inner)
-                    .saturating_sub(str_width(&label) + 1)
-                    .max(1);
-                let summary = collapsed_backlog_summary(&group, room);
-                notice_rows(level, &summary, true, ctx, width)
-            };
-            let mut layout = CellLayout::from_lines(vec![blank()]);
-            let first = layout.lines.len();
-            for row in 0..rows.len() {
-                layout.push_region(CellRegion::row(
-                    first + row,
-                    Target::ToggleCell(cell.id.clone()),
-                ));
-            }
-            layout.lines.extend(rows);
-            return layout;
-        }
-    }
     let repeats = ctx.store.transcript.repeat_count(&cell.id);
-    let base_text = if cell.is_backlog_line() {
-        shorten_uuids(&activity.text)
-    } else {
-        activity.text.clone()
-    };
+    let base_text = activity.text.clone();
     let text = if repeats > 1 {
         let (first, rest) = base_text
             .split_once('\n')
@@ -1316,89 +1246,5 @@ mod tests {
         assert!(drawn[1].starts_with(" System \u{b7} "), "{drawn:?}");
         // Continuation row starts with 1 pad + 9 indent = 10 spaces.
         assert!(drawn[2].starts_with("          "), "{drawn:?}");
-    }
-
-    #[test]
-    fn shorten_uuids_handles_full_and_truncated_uuids() {
-        assert_eq!(
-            shorten_uuids("peer 019d5f80-1234-5678-9abc-def012345678 joined"),
-            "peer #019d5f80 joined"
-        );
-        assert_eq!(
-            shorten_uuids("from 019d5f80-1234-5678-... and #019d5f80-1234-5678-9abc-def012345678"),
-            "from #019d5f80 and #019d5f80"
-        );
-        assert_eq!(
-            shorten_uuids("date 2026-12-06 stays"),
-            "date 2026-12-06 stays"
-        );
-    }
-
-    #[test]
-    fn coalesced_backlog_lines_collapse_to_one_toggleable_row_and_expand_to_all_lines() {
-        let mut store = Store::new();
-        let make = |id: &str, text: &str| -> Activity {
-            serde_json::from_value(serde_json::json!({
-                "id": id,
-                "kind": "custom",
-                "at": 1.0,
-                "source": "session",
-                "text": text,
-                "data": { "customType": "octocode-backlog-line" }
-            }))
-            .expect("backlog")
-        };
-        let b1 = make(
-            "b1",
-            "Backlog B538 claimed by 019d5f80-1234-5678-9abc-def012345678",
-        );
-        let b2 = make("b2", "Backlog B536 claimed");
-        let b3 = make("b3", "Backlog B537 done");
-        for (order, act) in [(1, b1.clone()), (2, b2), (3, b3)] {
-            let key = store.transcript.key_for_order(Some(order));
-            store.transcript.upsert(
-                CellId::Activity(act.id.clone()),
-                key,
-                CellBody::Activity(Box::new(act)),
-            );
-        }
-        let head = store
-            .transcript
-            .get(&CellId::Activity("b1".into()))
-            .unwrap()
-            .clone();
-        let collapsed = with_ctx(&store, |ctx| activity_layout(&head, &b1, ctx, 100));
-        let drawn = rows(&collapsed);
-        assert_eq!(drawn.len(), 2, "{drawn:?}");
-        assert!(drawn[1].contains("Backlog (3 updates)"), "{drawn:?}");
-        assert!(drawn[1].contains("#019d5f80"), "{drawn:?}");
-        assert!(!drawn[1].contains("def012345678"), "{drawn:?}");
-        assert!(
-            collapsed
-                .regions
-                .iter()
-                .any(|r| r.row == 1 && r.target == Target::ToggleCell(head.id.clone()))
-        );
-
-        let mut open_head = head;
-        open_head.toggled = true;
-        let expanded_layout = with_ctx(&store, |ctx| activity_layout(&open_head, &b1, ctx, 100));
-        let open_rows = rows(&expanded_layout);
-        assert_eq!(open_rows.len(), 4, "{open_rows:?}");
-        assert!(
-            open_rows[1].contains("B538 claimed by #019d5f80"),
-            "{open_rows:?}"
-        );
-        assert!(
-            open_rows[2].contains("Backlog B536 claimed"),
-            "{open_rows:?}"
-        );
-        assert!(open_rows[3].contains("Backlog B537 done"), "{open_rows:?}");
-        assert!(
-            expanded_layout
-                .regions
-                .iter()
-                .any(|r| r.row == 3 && r.target == Target::ToggleCell(open_head.id.clone()))
-        );
     }
 }

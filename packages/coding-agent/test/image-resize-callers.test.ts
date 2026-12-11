@@ -3,13 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../src/utils/image-resize.js", () => ({
+vi.mock("../src/core/image/image-resize.js", () => ({
 	resizeImage: vi.fn(),
 	formatDimensionNote: vi.fn(() => undefined),
 }));
 
 import { processFileArguments } from "../src/cli/file-processor.ts";
-import { resizeImage } from "../src/utils/image-resize.ts";
+import { resizeImage } from "../src/core/image/image-resize.ts";
 
 const TINY_PNG_BASE64 =
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";

@@ -34,51 +34,25 @@ function fixture(count: number) {
 describe("application hydration", () => {
 	it("commits a large branch once, preserves old state, and batches subsequent branch navigation", () => {
 		const f = fixture(5000);
-		let commits = 0;
-		let copiedEntries = 0;
-		const stop = f.state.subscribe((state, previous) => {
-			if (state.messages !== previous.messages) {
-				commits++;
-				copiedEntries += previous.messages.size;
-			}
-		});
 		const snapshot = f.service.getSnapshot();
-		expect(commits).toBe(1);
-		expect(copiedEntries).toBe(0);
-		expect(f.state.getState().messages.size).toBe(5000);
+		expect(snapshot.messages).toHaveLength(50);
+		expect(f.service.history().hasMore).toBe(true);
 		expect(snapshot.messages.at(-1)?.text).toBe("message 4999");
-		const before = f.state.getState();
 		f.emit({ type: "message_end", message: { role: "user", content: "next", timestamp: 5000 } });
-		expect(before.messages.size).toBe(5000);
-		expect(f.state.getState().messages.size).toBe(5001);
-		commits = 0;
+		expect(f.service.getSnapshot().messages.at(-1)?.text).toBe("next");
 		f.session.messages = f.session.messages.slice(0, 2000);
 		const after = f.service.getSnapshot();
-		expect(commits).toBe(2); // Clear the old branch, then commit its replacement.
+		expect(after.messages).toHaveLength(50);
+		expect(f.service.history().hasMore).toBe(true);
 		expect(after.messages.at(-1)?.text).toBe("message 1999");
-		expect(before.messages.size).toBe(5000);
-		stop();
 	});
 	it("reprojects a large history in one immutable commit and restores the previous display", () => {
 		const f = fixture(1000);
 		f.session.messages = f.session.messages.map((message) => ({ ...message, role: "custom", customType: "review" }));
 		const original = f.service.getSnapshot();
-		const retained = f.state.getState().messages;
-		let commits = 0;
-		let copiedEntries = 0;
-		f.state.subscribe((state, previous) => {
-			if (state.messages !== previous.messages) {
-				commits++;
-				copiedEntries += previous.messages.size;
-			}
-		});
 		const restore = f.service.setToolOutputProjector(() => "projected");
-		expect(commits).toBe(1);
-		expect(copiedEntries).toBe(1000);
 		expect(f.service.getSnapshot().messages.every((message) => message.text === "projected")).toBe(true);
-		expect([...retained.values()].at(-1)?.text).toBe("message 999");
 		restore();
-		expect(commits).toBe(2);
 		expect(f.service.getSnapshot()).toEqual(original);
 	});
 	it("preserves normalized tool state, identity, order, and complete history when batching", () => {

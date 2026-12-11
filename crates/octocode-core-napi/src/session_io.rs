@@ -4,7 +4,8 @@
 use napi_derive::napi;
 use octocode_core_session::append::{self, OwnTail, SyncMode};
 use octocode_core_session::codec::{SessionCodec, json_exceeds_depth, parse_json};
-use octocode_core_session::redact::{redact_entry, set_secret_values};
+use octocode_core_session::js_json::to_js_json;
+use octocode_core_session::redact::{redact_all_strings, redact_entry, set_secret_values};
 use serde_json::Value;
 use std::path::Path;
 
@@ -119,6 +120,52 @@ pub fn redact_session_entry(entry: String) -> napi::Result<String> {
         serde_json::to_string(&redact_entry(&record)).map_err(|error| error.to_string())
     })
     .map_err(err)
+}
+
+/// The JSON text with credentials removed from every string it holds, nothing exempt: for evidence shown to a client
+/// (a snapshot, an event), where `redact_session_entry` keeps traces, signatures and images as written.
+#[napi]
+pub fn redact_json_value(json: String) -> napi::Result<String> {
+    let deep = json_exceeds_depth(&json, DEEP_ENTRY);
+    on_deep_stack(deep, || {
+        let value = parse_json(&json).ok_or_else(|| "value is not valid JSON".to_owned())?;
+        Ok(to_js_json(&redact_all_strings(&value)))
+    })
+    .map_err(err)
+}
+
+/// Whether `value` nests deeper than `limit` levels, found without recursion.
+fn value_exceeds_depth(value: &Value, limit: usize) -> bool {
+    let mut level = vec![value];
+    for _ in 0..limit {
+        let next: Vec<&Value> = level
+            .iter()
+            .flat_map(|value| match value {
+                Value::Array(items) => items.iter().collect::<Vec<_>>(),
+                Value::Object(map) => map.values().collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        if next.is_empty() {
+            return false;
+        }
+        level = next;
+    }
+    true
+}
+
+/// `redact_json_value` for a value that crosses as an object, not as text: the same rules, no JSON text between.
+#[napi]
+pub fn redact_value(value: Value) -> napi::Result<Value> {
+    let deep = value_exceeds_depth(&value, DEEP_ENTRY);
+    on_deep_stack(deep, move || Ok(redact_all_strings(&value))).map_err(err)
+}
+
+/// `redact_session_entry` for an entry that crosses as an object, not as text.
+#[napi]
+pub fn redact_entry_value(entry: Value) -> napi::Result<Value> {
+    let deep = value_exceeds_depth(&entry, DEEP_ENTRY);
+    on_deep_stack(deep, move || Ok(redact_entry(&entry))).map_err(err)
 }
 
 /// The outcome of an append: `ok`, else the message, error code and the file's size afterwards.

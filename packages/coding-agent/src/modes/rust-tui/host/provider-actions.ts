@@ -51,6 +51,11 @@ export function setProviderEnabled(host: ProviderManagerHost, id: string, name: 
 			`This chat still runs on ${id}/${current.id}. Switch with /model or Ctrl+P; to keep using ${name}, run /providers ${id} and choose Enable provider.`,
 		);
 	}
+	if (settingsManager.getDefaultProvider?.() === id) {
+		host.showWarning(
+			`Your default model uses ${name}; new chats will fall back to another provider until you re-enable ${name} or pick a new default.`,
+		);
+	}
 }
 
 /** Remove the saved (and session) credential for a provider after one confirmation. Returns true when it was removed. */
@@ -85,6 +90,11 @@ export async function removeProviderCredential(
 				`${remains ? `Still configured: ${await providerStatus(host, id)}. ` : ""}Environment and models.json are unchanged.`,
 			),
 		);
+		if (!remains && host.session.settingsManager.getDefaultProvider?.() === id) {
+			host.showWarning(
+				`Your default model uses ${name}; new chats will fall back to another provider until you sign in again or pick a new default.`,
+			);
+		}
 		return true;
 	} catch (error) {
 		host.showError(

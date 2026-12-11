@@ -9,7 +9,8 @@ use ratatui::text::{Line, Span};
 use super::Cx;
 use super::ast::Inline;
 use super::linkify::{self, Segment};
-use crate::text::{WrapOptions, line_width, wrap_line};
+use crate::text::wrap::wrap_line_with_breaks;
+use crate::text::{RowBreak, WrapOptions, line_width};
 use crate::theme::Token;
 
 /// A link's columns on one row.
@@ -20,11 +21,12 @@ pub struct LinkSpan {
     pub url: Arc<str>,
 }
 
-/// One drawn row: styled spans plus the links on it.
+/// One drawn row: styled spans plus the links on it and whether it is a soft-wrap continuation.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Row {
     pub spans: Vec<Span<'static>>,
     pub links: Vec<LinkSpan>,
+    pub row_break: RowBreak,
 }
 
 impl Row {
@@ -32,6 +34,7 @@ impl Row {
         Self {
             spans: vec![Span::styled(text.into(), style)],
             links: Vec::new(),
+            row_break: RowBreak::Hard,
         }
     }
 
@@ -277,9 +280,13 @@ pub fn wrap(flat: &Flat, width: u16) -> Vec<Row> {
             Span::styled(piece.text.clone(), style)
         })
         .collect();
-    wrap_line(&Line::from(spans), width.max(1), &WrapOptions::default())
+    wrap_line_with_breaks(&Line::from(spans), width.max(1), &WrapOptions::default())
         .into_iter()
-        .map(|line| decode(&line, &flat.links))
+        .map(|(line, brk)| {
+            let mut row = decode(&line, &flat.links);
+            row.row_break = brk;
+            row
+        })
         .collect()
 }
 

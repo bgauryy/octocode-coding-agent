@@ -64,7 +64,42 @@ export function secretAwareAddon() {
  * entry shown from memory, such as an export. System messages, request traces, signatures and images stay as written.
  */
 export function redactSessionEntry<T extends object>(entry: T): T {
-	return JSON.parse(secretAwareAddon().redactSessionEntry(JSON.stringify(entry))) as T;
+	const addon = secretAwareAddon();
+	return redactStructured(entry, addon.redactEntryValue && ((value) => addon.redactEntryValue?.(value)), (json) =>
+		addon.redactSessionEntry(json),
+	);
+}
+
+/**
+ * Redacts through the addon's object entry point when it has one. A value JSON text can hold but an object crossing
+ * cannot (`undefined` members, functions, symbols) is refused as an invalid argument; that value takes the text route,
+ * whose `JSON.stringify` drops or converts it as session lines do.
+ */
+function redactStructured<T>(
+	value: T,
+	structured: ((value: unknown) => unknown) | undefined,
+	viaText: (json: string) => string,
+): T {
+	if (structured) {
+		try {
+			return structured(value) as T;
+		} catch (error) {
+			if ((error as { code?: unknown }).code !== "InvalidArg") throw error;
+		}
+	}
+	return JSON.parse(viaText(JSON.stringify(value))) as T;
+}
+
+/**
+ * `value` with credentials removed from every string it holds, by the Rust
+ * redaction, so the rules and the registered credential values are the session writer's. Nothing is exempt, unlike
+ * `redactSessionEntry`: for evidence shown to a client, such as a snapshot or an event.
+ */
+export function redactValue<T>(value: T): T {
+	const addon = secretAwareAddon();
+	return redactStructured(value, addon.redactValue && ((input) => addon.redactValue?.(input)), (json) =>
+		addon.redactJsonValue(json),
+	);
 }
 
 export class SessionCodec {

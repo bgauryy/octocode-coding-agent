@@ -1,7 +1,7 @@
 import os from "node:os";
 import { envInt } from "@octocodeai/octocode-common/env";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import { type NapiPoolHandle, requireRustCoreNapi } from "./napi-bridge.ts";
+import { type NapiPoolHandle, type NapiRoutedFrame, requireRustCoreNapi } from "./napi-bridge.ts";
 
 /** A frame of the runtime's event stream (`PoolEvent`): every frame of a run names its `runId`; `host_cancel` names a call. */
 export interface RuntimeFrame {
@@ -75,7 +75,9 @@ export class SharedRuntime {
 		const { maxConcurrency, shellConcurrency, maxPending } = this.#limits();
 		const handle = new addon.NapiPoolHandle(maxConcurrency, shellConcurrency, maxPending);
 		this.#handle = handle;
-		if (typeof handle.onEvents === "function") {
+		if (typeof handle.onEventsRouted === "function") {
+			handle.onEventsRouted((frames) => this.#onRoutedFrames(handle, frames));
+		} else if (typeof handle.onEvents === "function") {
 			handle.onEvents((lines) => this.#onEvents(handle, lines));
 		} else {
 			handle.onEvent((line) => this.#onEvent(handle, line));
@@ -98,7 +100,7 @@ export class SharedRuntime {
 	send(payload: object): boolean {
 		if (!this.#handle) return false;
 		try {
-			return this.#handle.sendCommand(JSON.stringify(payload));
+			return this.#handle.sendCommand(sanitizeJsonSurrogates(JSON.stringify(payload)));
 		} catch {
 			return false;
 		}
@@ -119,6 +121,22 @@ export class SharedRuntime {
 		}
 		for (let i = 0; i < lines.length; i++) {
 			this.#onEvent(handle, lines[i]);
+		}
+	}
+
+	/** Parses a frame only when someone can receive it: a `host_cancel`, or a run this handle has an owner for. */
+	#onRoutedFrames(handle: NapiPoolHandle, frames: NapiRoutedFrame[] | null): void {
+		if (frames === null) {
+			this.#onEvent(handle, null);
+			return;
+		}
+		for (let i = 0; i < frames.length; i++) {
+			const { runId, frameType, line } = frames[i];
+			if (frameType !== "host_cancel") {
+				if (runId === undefined || runId === null) continue;
+				if (this.#owners.get(runId)?.handle !== handle) continue;
+			}
+			this.#onEvent(handle, line);
 		}
 	}
 
@@ -214,4 +232,72 @@ export function processRuntime(limits?: () => RuntimeLimits): SharedRuntime {
 		processWide.setLimits(limits);
 	}
 	return processWide;
+}
+
+const isHex4 = (s: string, at: number): boolean => {
+	if (at + 4 > s.length) return false;
+	for (let i = at; i < at + 4; i++) {
+		const c = s.charCodeAt(i);
+		const hex = (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+		if (!hex) return false;
+	}
+	return true;
+};
+
+/**
+ * Replaces lone UTF-16 surrogate `\uD800`–`\uDFFF` JSON escapes with `\ufffd` while leaving valid surrogate pairs and
+ * escaped literal `\\u...` sequences untouched. Rust `serde_json` rejects lone surrogates that JS `JSON.stringify` emits.
+ */
+export function sanitizeJsonSurrogates(json: string): string {
+	if (!json.includes("\\u")) return json;
+	let out: string | undefined;
+	let last = 0;
+	let i = 0;
+	while (i < json.length) {
+		if (json.charCodeAt(i) !== 92 /* \ */) {
+			i++;
+			continue;
+		}
+		// Count consecutive backslashes: only an odd run starts an escape sequence.
+		let slashes = 1;
+		while (i + slashes < json.length && json.charCodeAt(i + slashes) === 92) slashes++;
+		const esc = i + slashes - 1;
+		if (
+			(slashes & 1) === 1 &&
+			esc + 5 < json.length &&
+			json.charCodeAt(esc + 1) === 117 /* u */ &&
+			isHex4(json, esc + 2)
+		) {
+			const code = Number.parseInt(json.slice(esc + 2, esc + 6), 16);
+			if (code >= 0xd800 && code <= 0xdbff) {
+				// Valid high surrogate only when immediately followed by a low surrogate `\uDC00`–`\uDFFF`.
+				if (
+					esc + 11 < json.length &&
+					json.charCodeAt(esc + 6) === 92 &&
+					json.charCodeAt(esc + 7) === 117 &&
+					isHex4(json, esc + 8)
+				) {
+					const low = Number.parseInt(json.slice(esc + 8, esc + 12), 16);
+					if (low >= 0xdc00 && low <= 0xdfff) {
+						i = esc + 12;
+						continue;
+					}
+				}
+				out = (out ?? "") + json.slice(last, esc) + "\\ufffd";
+				last = esc + 6;
+				i = esc + 6;
+				continue;
+			}
+			if (code >= 0xdc00 && code <= 0xdfff) {
+				out = (out ?? "") + json.slice(last, esc) + "\\ufffd";
+				last = esc + 6;
+				i = esc + 6;
+				continue;
+			}
+			i = esc + 6;
+			continue;
+		}
+		i += slashes;
+	}
+	return out === undefined ? json : out + json.slice(last);
 }

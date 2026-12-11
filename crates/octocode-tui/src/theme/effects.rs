@@ -337,11 +337,26 @@ pub fn light_frame_in(state: &UiState, options: LightOptions) -> Option<Duration
     }
 }
 
-/// The bright end of the green ramp: lighter on a dark theme, deeper on a light one.
+/// The bright end of the success ramp, derived from the theme's own `Success` hue in OKLCH so colorblind themes
+/// (where `Success` is blue) glow brighter in their own palette rather than shifting green.
 pub fn bright_green(theme: &Theme) -> Rgb {
-    match theme.appearance {
+    let base = theme.concrete(Token::Success);
+    let target = match theme.appearance {
+        super::Appearance::Dark => Rgb(255, 255, 255),
         super::Appearance::Light => Rgb(0, 150, 60),
-        super::Appearance::Dark => Rgb(150, 255, 170),
+    };
+    match theme.appearance {
+        super::Appearance::Dark => mix_oklch(base, target, 0.55),
+        // On light themes, deepen/intensify the theme's own success hue without overriding colorblind palettes.
+        super::Appearance::Light => {
+            let lch = super::oklab::rgb_to_oklch(base);
+            // Green hues sit around 125..=170° in OKLCH; preserve hue for non-green (colorblind) palettes.
+            if (120.0..=175.0).contains(&lch.h) {
+                mix_oklch(base, target, 0.55)
+            } else {
+                mix_oklch(base, Rgb(0, 0, 0), 0.25)
+            }
+        }
     }
 }
 
@@ -573,12 +588,27 @@ mod tests {
     }
 
     #[test]
-    fn the_bright_green_follows_the_appearance() {
+    fn the_bright_green_follows_the_appearance_and_preserves_colorblind_hue() {
         let dark = Theme::default();
-        assert_eq!(bright_green(&dark), Rgb(150, 255, 170));
+        let dark_base = super::super::oklab::rgb_to_oklch(dark.concrete(Token::Success));
+        let dark_glow = super::super::oklab::rgb_to_oklch(bright_green(&dark));
+        assert!(
+            dark_glow.l > dark_base.l,
+            "dark success glow should be lighter than base"
+        );
         let Some(light) = Theme::builtin("octocode-light", ColorMode::TrueColor) else {
             panic!("the light theme loads");
         };
-        assert_eq!(bright_green(&light), Rgb(0, 150, 60));
+        assert_ne!(bright_green(&light), bright_green(&dark));
+        let Some(cb) = Theme::builtin("octocode-colorblind", ColorMode::TrueColor) else {
+            panic!("the colorblind theme loads");
+        };
+        let cb_base = super::super::oklab::rgb_to_oklch(cb.concrete(Token::Success));
+        let cb_glow = super::super::oklab::rgb_to_oklch(bright_green(&cb));
+        let hue_diff = (cb_glow.h - cb_base.h).abs().min(360.0 - (cb_glow.h - cb_base.h).abs());
+        assert!(
+            hue_diff < 15.0,
+            "colorblind success glow must preserve its blue hue (diff={hue_diff})"
+        );
     }
 }

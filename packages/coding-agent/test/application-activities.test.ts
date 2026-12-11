@@ -555,23 +555,13 @@ it("sends a UI notice as a live activity once within the repeat window, and forg
 	expect(activities.notice("Bad hook", "error", 10_001)).toBeDefined();
 });
 
-it("keeps long notices readable and routes recorded wake events into the activity history", () => {
+it("keeps long notices readable", () => {
 	const assets = new ApplicationAssets({ memory: true });
 	const activities = new ApplicationActivities(assets, createApplicationState("s"));
 	const text = "Line of warning. ".repeat(500) + "Final detail";
 	const notice = activities.notice(text, "warning")!;
 	expect(notice.data).toEqual({ level: "warning" });
 	expect(assets.get(notice.full!.id)?.data).toBe(text);
-	const event = { kind: "job.exit", label: "Build finished", from: "job build", data: { exit: 0 } };
-	const wake = activities.entry({
-		...base,
-		id: "wake1",
-		type: "custom",
-		customType: "octocode-wake",
-		data: { events: [event], privateField: 123 },
-	});
-	expect(wake?.text).toContain("job build → this session");
-	expect(wake?.data).toEqual({ events: [event] });
 	assets.clear();
 });
 

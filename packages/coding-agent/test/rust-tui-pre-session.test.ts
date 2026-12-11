@@ -83,17 +83,9 @@ describe("the pre-session screen", () => {
 });
 
 describe("one client for many questions", () => {
-	it("starts a single client for a multi-question flow and ends it once, on close", async () => {
+	it("serves a multi-question flow on one client, which stays open after the questions end", async () => {
 		const rig = fakeClient();
-		let starts = 0;
-		const handle = await openPreSession("/bin/octocode-tui", {
-			...options(),
-			start: (_binary, args) => {
-				starts++;
-				expect(args).toContain("--pre-session");
-				return rig.client;
-			},
-		});
+		const handle = await openPreSession({ ...options(), client: rig.client });
 		expect(handle).toBeDefined();
 		const answer = async (ask: Promise<unknown>, value: string | { confirmed: boolean }) => {
 			await tick();
@@ -112,21 +104,16 @@ describe("one client for many questions", () => {
 		expect(await answer(screen.trust({ path: "/work/app", projectFiles: [] }), "folder")).toBe("folder");
 		expect(await answer(screen.confirm("Resume?", "Another process has it"), { confirmed: true })).toBe(true);
 		expect(await answer(screen.select("Continue?", ["Continue", "Cancel"]), "Cancel")).toBe(1);
-		expect(starts).toBe(1);
 		expect(rig.requests().map((request) => request.method)).toEqual(["trust", "confirm", "select"]);
 		expect(rig.sent.filter((frame) => frame.type === "host.meta")).toHaveLength(1);
 		expect(handle!.closed).toBe(false);
 		await handle!.close();
 		expect(handle!.closed).toBe(true);
+		// The session binds on the same client: it is still open.
+		expect(rig.client.closed).toBe(false);
 	});
 
-	it("does not start a client that fails to start: the caller asks plainly", async () => {
-		const handle = await openPreSession("/bin/octocode-tui", {
-			...options(),
-			start: () => {
-				throw new Error("spawn ENOENT");
-			},
-		});
-		expect(handle).toBeUndefined();
+	it("asks plainly when no client started this process", async () => {
+		expect(await openPreSession({ ...options() })).toBeUndefined();
 	});
 });

@@ -648,7 +648,7 @@ fn combine(complete: Message, preview: Message) -> Message {
         label: complete.label.or(preview.label),
         collapse: complete.collapse.or(preview.collapse),
         tone: complete.tone.or(preview.tone),
-        rendered: complete.rendered.or(preview.rendered),
+        cards: complete.cards.or(preview.cards),
     }
 }
 

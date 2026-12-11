@@ -1,10 +1,11 @@
 /**
- * The Rust terminal client's host (`crates/octocode-tui/WIRE.md` §3): spawns the client on the inherited fd 3, and
- * after its `hello` sends `host.meta` and `host.commands`, binds the features in `terminal-client`
- * mode, opens the application connection with the terminal's origin and sends the startup inputs. It answers the
- * client's frames until the client exits, then disposes the runtime, or, when the client or the host's own startup
- * fails, hands the same runtime back to the caller (which reports the reason and exits) with the features torn down as a reload does. On every path the
- * child is gone, its pipe closed, the open dialogs closed and the runtime's hooks put back before this returns.
+ * The Rust terminal client's host (`crates/octocode-tui/WIRE.md` §3). The client started this process and owns the
+ * terminal; its channel is fd 3. After its `hello` this sends `host.meta` and `host.commands`, binds the features in
+ * `terminal-client` mode, opens the application connection with the terminal's origin and sends the startup inputs. It
+ * answers the client's frames until the channel closes, then disposes the runtime. When the host's own startup fails,
+ * it hands the same runtime back to the caller (which reports the reason and exits) with the features torn down as a
+ * reload does. On every path the channel is closed, the open dialogs closed and the runtime's hooks put back before
+ * this returns.
  */
 
 import { join } from "node:path";
@@ -15,19 +16,17 @@ import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
 import { drainDbWriters } from "../../storage/database.ts";
 import { getAgentDir } from "../../config.ts";
 import { STALL_LOG, watchMainThread } from "../../utils/stall-guard.ts";
-import { foregroundChildActive } from "../../utils/foreground-child.ts";
 import type { InteractiveModeOptions } from "./host/types.ts";
 import { formatResumeCommand } from "./host/helpers.ts";
 import { handleTerminationSignals } from "../termination-signals.ts";
 import { openProvidersWithoutModel } from "./accounts.ts";
 import { Bridge } from "./bridge.ts";
-import { exitWithin, restoreTerminalAfter, shutdownOnSignal, stopClient } from "./client-shutdown.ts";
+import { shutdownOnSignal } from "./client-shutdown.ts";
 import { captureClientOutput } from "./console.ts";
-import { wantsImages } from "./meta.ts";
 import { answerFrame } from "./requests.ts";
 import { sendStartupInputs, type StartupInputs, type StartupProgress, unsentInputs } from "./startup-inputs.ts";
 import { startupEnded, submitState } from "./submit.ts";
-import { spawnClient, type SpawnClientOptions, type TerminalClient } from "./transport.ts";
+import { hostClient, type TerminalClient } from "./transport.ts";
 import { askFolderTrust } from "./trust.ts";
 
 export type { StartupInputs } from "./startup-inputs.ts";
@@ -38,27 +37,16 @@ export type { StartupInputs } from "./startup-inputs.ts";
  */
 export interface RustTuiOptions
 	extends StartupInputs, Pick<InteractiveModeOptions, "createFolderTrustAsker" | "verbose"> {
-	/** The client binary, resolved before the UI was chosen (`resolveRustTuiBinary`). */
-	binary: string;
+	/** The client's channel; the process's host channel by default (tests bring their own). */
+	client?: TerminalClient;
 	/** Where console output goes while the client runs; the agent folder's console log by default. */
 	consoleLogFile?: string;
-	/** A file the client records what it drops to (`--debug-log`); off when unset. */
-	debugLog?: string;
-	/** `regular` draws on the main screen and its scrollback (`--inline`); the full screen otherwise. */
-	tuiMode?: "fullscreen" | "regular";
-	/** The client's spawn options (its hello deadline, its environment). */
-	spawn?: SpawnClientOptions;
-	/**
-	 * How long a client may outlive its channel, and then a SIGTERM, before it is stopped harder; by default 5 s after
-	 * the channel closed (it drains input and prints its transcript) and 2 s after a SIGTERM.
-	 */
-	exitGraceMs?: number;
 	/** Ends the process after a termination signal; `process.exit` by default. */
 	exit?: (code: number) => void;
 }
 
 export type RustTuiOutcome =
-	/** The client exited on its own; the runtime is disposed and the resume hint printed. */
+	/** The client ended the session; the runtime is disposed and the resume hint printed. */
 	| { kind: "exited"; code: number }
 	/**
 	 * The caller reports `reason` and exits; the runtime is handed back with `inputs`. `started` says whether the client got as far as the
@@ -66,11 +54,6 @@ export type RustTuiOutcome =
 	 * prompt is never sent twice).
 	 */
 	| { kind: "fallback"; reason: string; started: boolean; inputs: StartupInputs };
-
-/** How long a client may keep running after it closed its channel. */
-const CLOSED_GRACE_MS = 5000;
-/** How long a client may take to exit after a SIGTERM before it is killed. */
-const TERM_GRACE_MS = 2000;
 
 /** Thrown from the reload's last step: the fresh runner stays unstarted, so the caller's rebinding starts it once. */
 class UnstartedRunner extends Error {}
@@ -98,23 +81,6 @@ function reportFaults(bridge: Bridge): void {
 	for (const fault of bridge.faults) process.stderr.write(`octocode: terminal bridge: ${fault.message}\n`);
 }
 
-/** A spawn that never ran (no such binary, no permission): no terminal was touched. */
-const isSpawnFailure = (error: unknown): boolean =>
-	typeof (error as NodeJS.ErrnoException | undefined)?.syscall === "string" &&
-	(error as NodeJS.ErrnoException).syscall?.startsWith("spawn") === true;
-
-/**
- * The client's exit code when the host's channel ended while the user was still there (`HOST_ENDED_EXIT_CODE` in
- * `crates/octocode-tui/src/store.rs`). The host closed it, so this is not a client crash and nothing starts after it.
- */
-export const HOST_ENDED_EXIT_CODE = 69;
-
-/**
- * The client's exit code when its terminal went away without a hangup signal (`TerminalGone` in
- * `crates/octocode-tui/src/store.rs`): the code of a hangup. Not a crash; the session ends as after SIGHUP.
- */
-const TERMINAL_GONE_EXIT_CODE = 129;
-
 export async function runRustTuiMode(runtime: AgentSessionRuntime, options: RustTuiOptions): Promise<RustTuiOutcome> {
 	// A host whose main thread blocks cannot answer the client or stop its children: the watch records the stall and
 	// ends the session. It stops with this mode, so a caller that rebinds brings its own.
@@ -128,22 +94,11 @@ export async function runRustTuiMode(runtime: AgentSessionRuntime, options: Rust
 
 async function serveRustTui(runtime: AgentSessionRuntime, options: RustTuiOptions): Promise<RustTuiOutcome> {
 	const exit = options.exit ?? ((code: number) => process.exit(code));
-	const closedGraceMs = options.exitGraceMs ?? CLOSED_GRACE_MS;
-	const termGraceMs = options.exitGraceMs ?? TERM_GRACE_MS;
-	const settings = runtime.session.settingsManager;
-	let client: TerminalClient;
-	try {
-		const args = [
-			...(wantsImages(settings) ? ["--images"] : []),
-			...(options.debugLog ? ["--debug-log", options.debugLog] : []),
-			...(options.tuiMode === "regular" ? ["--inline"] : []),
-		];
-		client = spawnClient(options.binary, args, options.spawn);
-	} catch (error) {
-		// A spawn refused at once (bad arguments, a platform without fd passing): nothing ran.
+	const client = options.client ?? hostClient();
+	if (!client) {
 		return {
 			kind: "fallback",
-			reason: `The Rust terminal UI did not start: ${errorMessage(error)}`,
+			reason: "The terminal UI did not start this process: start octocode, not the bundle, to get the terminal UI.",
 			started: false,
 			inputs: unsentInputs(options, { notices: false, prompts: 0 }),
 		};
@@ -153,45 +108,27 @@ async function serveRustTui(runtime: AgentSessionRuntime, options: RustTuiOption
 		running = false;
 		return code;
 	});
-	// From the spawn on, until the process is gone, the screen is the client's: it takes the alternate screen before
-	// its hello and keeps it while it restores the terminal after closing its channel.
+	// From here on, until the channel closes, the screen is the client's: console and stderr output go to the console
+	// log, not to the pipe the launcher prints after the terminal is restored.
 	const restoreOutput = captureClientOutput(() => running, options.consoleLogFile);
 
 	let bridge: Bridge | undefined;
 	let release = () => {};
 	let signalled: Promise<void> | undefined;
-	/** A SIGINT was handed to the client: its exit by that signal ends the session as the signal would. */
-	let interrupted = false;
-	const removeSignals = handleTerminationSignals(
-		(signal, code) => {
-			// A second signal while the first shutdown waits ends the process at once, as in RPC mode.
-			if (signalled) return exit(code);
-			signalled = shutdownOnSignal({ runtime, client, exited, bridge, signal, code, graceMs: termGraceMs, exit });
-		},
-		(signal) => {
-			// A Ctrl+C reaches this process only while the terminal is in cooked mode (the client in raw mode reads it as
-			// a key), so a program on the terminal owns it: a child the host started, or the client's own editor run. The
-			// client decides: it ignores SIGINT while an editor holds the terminal and ends with 130 otherwise.
-			if (signal !== "SIGINT" || signalled || !bridge) return true;
-			if (!foregroundChildActive()) {
-				interrupted = true;
-				client.kill("SIGINT");
-			}
-			return false;
-		},
-	);
+	const removeSignals = handleTerminationSignals((_signal, code) => {
+		// A second signal while the first shutdown waits ends the process at once, as in RPC mode.
+		if (signalled) return exit(code);
+		signalled = shutdownOnSignal({ runtime, client, bridge, code, exit });
+	});
 	try {
 		let hello: TerminalHello;
 		try {
 			hello = await client.hello;
 		} catch (error) {
-			// The transport has already sent SIGTERM; a client that ignores it is killed.
-			const code = await stopClient(client, exited, termGraceMs);
 			if (signalled) {
 				await signalled;
 				return { kind: "exited", code: 1 };
 			}
-			if (!isSpawnFailure(error)) restoreTerminalAfter(code);
 			return {
 				kind: "fallback",
 				reason: `The Rust terminal UI did not start: ${errorMessage(error)}`,
@@ -240,8 +177,8 @@ async function serveRustTui(runtime: AgentSessionRuntime, options: RustTuiOption
 				served.resolve();
 			}
 		});
-		// The host's own startup failing after the handshake leaves a client holding the screen: it is stopped, and the
-		// the caller gets the runtime back with the failure as its reason.
+		// The host's own startup failing after the handshake leaves a client holding the screen: its channel is closed,
+		// and the caller gets the runtime back with the failure as its reason.
 		let startFailure: string | undefined;
 		try {
 			live.greet();
@@ -281,54 +218,23 @@ async function serveRustTui(runtime: AgentSessionRuntime, options: RustTuiOption
 				});
 		} catch (error) {
 			startFailure = `The Rust terminal UI did not start: ${errorMessage(error)}`;
-			client.kill("SIGTERM");
+			client.kill();
 		}
-		const code = await (startFailure !== undefined
-			? stopClient(client, exited, termGraceMs)
-			: Promise.race([
-					exited,
-					// The channel closed: the client is leaving. One that stays is told to stop, then killed.
-					served.promise.then(async () => {
-						if ((await exitWithin(exited, closedGraceMs)) !== "running") return exited;
-						client.kill("SIGTERM");
-						return stopClient(client, exited, termGraceMs);
-					}),
-				]));
-		const requested = live.shutdownRequested;
+		// The session ends when the channel closes: the client quit, or its terminal went away.
+		await (startFailure !== undefined ? exited : Promise.race([exited, served.promise]));
 		// Open dialogs close with their defaults; nothing reaches the client from here on.
 		release();
-		// The client ended by the SIGINT it was handed (130, or the signal itself before its handlers ran).
-		if (!signalled && interrupted && (code === 130 || code === null))
-			signalled = shutdownOnSignal({
-				runtime,
-				client,
-				exited,
-				bridge,
-				signal: "SIGINT",
-				code: 130,
-				graceMs: termGraceMs,
-				exit,
-			});
 		// The signal's shutdown disposes the runtime and exits the process with the signal's code.
 		if (signalled) {
 			await signalled;
 			return { kind: "exited", code: 1 };
 		}
-		restoreTerminalAfter(code);
-		if (
-			startFailure !== undefined ||
-			(code !== 0 && code !== HOST_ENDED_EXIT_CODE && code !== TERMINAL_GONE_EXIT_CODE && !requested)
-		) {
-			// A failed start or a crash: open dialogs closed above; the startup inputs already sent are not sent again.
+		if (startFailure !== undefined) {
+			// A failed start: open dialogs closed above; the startup inputs already sent are not sent again.
 			await releaseFeatures(runtime.session);
 			await live.settle(2000);
 			reportFaults(live);
-			return {
-				kind: "fallback",
-				reason: startFailure ?? `The Rust terminal UI exited with ${code === null ? "a signal" : `code ${code}`}.`,
-				started: true,
-				inputs: unsentInputs(options, progress),
-			};
+			return { kind: "fallback", reason: startFailure, started: true, inputs: unsentInputs(options, progress) };
 		}
 		await runtime.dispose();
 		await live.settle(2000);
@@ -336,8 +242,8 @@ async function serveRustTui(runtime: AgentSessionRuntime, options: RustTuiOption
 		if (resume) process.stdout.write(`To resume this session: ${resume}\n`);
 		await drainDbWriters();
 		reportFaults(live);
-		// A host that ended under the client is a failed session: the process says so, and no second UI starts.
-		return { kind: "exited", code: code === TERMINAL_GONE_EXIT_CODE ? code : code === HOST_ENDED_EXIT_CODE ? 1 : 0 };
+		// The launcher owns the exit code the user sees: this host ends cleanly once the client has gone.
+		return { kind: "exited", code: 0 };
 	} finally {
 		removeSignals();
 		release();

@@ -10,10 +10,14 @@ while [[ -L "$self" ]]; do
 done
 root="$(cd -- "$(dirname -- "$self")" && pwd -P)"
 cli="$root/packages/coding-agent/dist/bundle/cli.js"
+tui="${OCTOCODE_RUST_TUI_BIN:-$root/target/release/octocode-tui}"
 
-if [[ ! -f "$cli" || ! -f "$root/target/release/octocode-core.node" ]]; then
+if [[ ! -f "$cli" || ! -x "$tui" || ! -f "$root/target/release/octocode-core.node" ]]; then
 	printf 'start.sh: not built; run ./install.sh\n' >&2
 	exit 1
 fi
 
-exec node "$cli" "$@"
+# The terminal UI program is the process: it runs Node (OCTOCODE_CLI) as its host, or replaces itself with Node for
+# print, RPC, commands and piped input.
+export OCTOCODE_CLI="$cli"
+exec "$tui" "$@"

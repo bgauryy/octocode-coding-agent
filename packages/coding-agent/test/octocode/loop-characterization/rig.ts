@@ -8,7 +8,7 @@ import type { LiveHandle, LiveHostOptions } from "../../../src/octocode/wake/liv
 import { sessionPhaseOf } from "../../../src/octocode/shared/session-phase.ts";
 import { sessionStore } from "../../../src/octocode/wake/live-durable.ts";
 import { registerWake } from "../../../src/octocode/wake/register.ts";
-import { wakeGateOf, WAKE_TYPE, type Held } from "../../../src/octocode/wake/gate.ts";
+import { wakeGateOf, type Held } from "../../../src/octocode/wake/gate.ts";
 import {
 	createHarness,
 	createTestUiContext,
@@ -156,14 +156,6 @@ export function blockingTool(name = "slow") {
 		},
 	};
 	return { tool, release, started };
-}
-
-/** The lines of the wake rows (`octocode-wake` entries) on the session's branch, one `kind` list per row. */
-export function wakeRows(harness: Harness): string[][] {
-	return harness.sessionManager
-		.getBranch()
-		.filter((entry) => entry.type === "custom" && entry.customType === WAKE_TYPE)
-		.map((entry) => ((entry as { data?: { events?: Array<{ kind: string }> } }).data?.events ?? []).map((e) => e.kind));
 }
 
 /** The transcript as `role:text` / `custom:text` lines, in order. */

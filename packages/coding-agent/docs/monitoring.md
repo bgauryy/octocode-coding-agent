@@ -146,7 +146,7 @@ flowchart LR
 
 A threshold alerts after it holds for several samples in a row, then stays quiet for a cooldown. The session whose processes weigh most is woken with the reading and the busiest processes; other sessions get a note at their next turn, and the footer shows tripped readings until they clear. A background `bash` job that is silent and idle for too long wakes the session that started it, once per silence.
 
-The same rules also cover a session's own work: context bands before compaction, a subagent check-in, an idle agent (a child its parent is told about, or a main session that tells itself and marks the footer), idle items, and the early compaction summary (a warning to the user, never to the model, when it was billed for nothing or the compaction still waited on it). Each rule tells the owner of the cause once per state change, as a `monitor.alert` wake (listed with its rule on the woken turn's row) or as a note that starts no turn. Thresholds, defaults and the rule table: [configuration](#machine-monitor).
+The same rules also cover a session's own work: context bands before compaction, a subagent check-in, an idle agent (a child its parent is told about, or a main session that tells itself and marks the footer), idle items, and the early compaction summary (a warning to the user, never to the model, when it was billed for nothing or the compaction still waited on it). Each rule tells the owner of the cause once per state change, as a `monitor.alert` wake or as a note that starts no turn. Thresholds, defaults and the rule table: [configuration](#machine-monitor).
 
 - Rules: `load`, `memory`, `swap`, `gpu`, `job`, `context`, `check-in`, `idle-agent`, `compaction-prewarm`, `stalled-item`, `idle-items`; `monitor.enabled: false` stops sampling. Thresholds are the `monitor.*` settings below.
 
@@ -179,7 +179,7 @@ GPU use is read on macOS and on Linux with `nvidia-smi`; elsewhere the GPU thres
 
 ### Attention rules
 
-The monitor also owns the nudges about a session's own work. A wake is listed as `monitor.alert` with its rule on the woken turn's row; a note joins the next request and starts no turn.
+The monitor also owns the nudges about a session's own work. A wake is delivered as `monitor.alert` with its rule; a note joins the next request and starts no turn.
 
 | Rule                            | Checked                                              | Told as                                                                                        | Setting                                                                                              |
 | ------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |

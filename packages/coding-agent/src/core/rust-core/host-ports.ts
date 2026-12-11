@@ -26,7 +26,7 @@ interface HostCallContext<P extends HostPortName = HostPortName> {
 	/** Aborted when the runtime sends `host_cancel` for this call. */
 	readonly signal: AbortSignal;
 	/** Streams one delta to the runtime; checked against the port's chunk schema (throws on a mismatch). */
-	chunk(payload: HostChunkPayload<P>): void;
+	chunk(payload: HostChunkPayload<P>): boolean;
 }
 
 export type HostPortHandler<P extends HostPortName> = (
@@ -153,7 +153,8 @@ export class HostPortRegistry {
 			chunk: (payload) => {
 				const checked = parseHostChunkPayload(port, payload);
 				if (!checked.ok) throw new Error(checked.error);
-				if (!controller.signal.aborted) send({ type: "host_chunk", callId, payload });
+				if (controller.signal.aborted) return false;
+				return send({ type: "host_chunk", callId, payload });
 			},
 		};
 		const invoke = async (): Promise<unknown> => handler(call.payload, ctx);

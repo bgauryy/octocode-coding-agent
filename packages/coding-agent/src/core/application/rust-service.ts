@@ -27,17 +27,17 @@ import {
 } from "../rust-core/napi-bridge.ts";
 import { type ApplicationOperations, type ApplicationSession } from "./session-port.ts";
 import { acceptApplicationCommand, type CommandOrigin, type RecordingCommand } from "./service/accept.ts";
-import { contentUnavailableError } from "./service/lifecycle.ts";
 import { applicationModel } from "./service/model.ts";
 import { projectionJson } from "./service/host-output.ts";
 import { SessionFacts } from "./service/facts.ts";
 import { ApplicationDelivery, type ListenerErrorHandler, type NativeListener } from "./service/delivery.ts";
-import { projectionDisplay } from "./service/shadow.ts";
 import {
+	contentUnavailableError,
 	dispatchProjectedStep,
 	invokeProjected,
 	type HistoryOptions,
 	normalizeProjectedMessage,
+	projectionDisplay,
 	ProjectorRegistry,
 	projectedHistory,
 	reprojectAll,
@@ -177,7 +177,7 @@ export class RustApplicationService implements LocalApplicationPort<AgentSession
 			});
 		}
 		this.lane.open();
-		this.unsubscribe ??= this.session.subscribe(
+		this.unsubscribe ??= this.session.subscribe?.(
 			(event) =>
 				this.delivery.runForSession(this.session, () => {
 					if (this.disposed) return;
@@ -230,25 +230,26 @@ export class RustApplicationService implements LocalApplicationPort<AgentSession
 				display: this.display,
 				project: this.projectors.callback,
 				feedStep: (step) => this.feedStep(step),
+				onError: (error) => void this.publish(contentUnavailableError(error)),
 			});
 		});
 		if (this.attached) this.syncFacts();
 	}
 
-	/** Publish changed facts (model, spend, quota, models) while a listener or view follows them; else the check waits. */
 	private syncFacts(event?: AgentSessionEvent): void {
 		if (this.disposed) return;
 		if (this.following() || this.stream.open)
 			this.safely(() => this.facts.sync((change) => this.publish(change), event));
 		else this.facts.hold(event);
 	}
-
 	private catchUpFacts(): void {
 		this.delivery.run(() => {
 			if (!this.disposed) this.safely(() => this.facts.catchUp((change) => this.publish(change)));
 		});
 	}
-
+	refreshFacts(): void {
+		if (!this.disposed) this.delivery.run(() => this.syncFacts());
+	}
 	publishDomain(event: ApplicationEvent): void {
 		if (this.disposed) throw new Error("Application service is closed");
 		const sessionId = this.sessionId;
@@ -330,6 +331,7 @@ export class RustApplicationService implements LocalApplicationPort<AgentSession
 	private assertOpen(sessionId?: string): void {
 		if (this.disposed) throw new Error("Application service is closed");
 		if (sessionId !== undefined && sessionId !== this.session.sessionId) throw new Error("Session changed");
+		if (!this.attached) return;
 		this.delivery.run(() => {
 			if (!this.disposed) this.checkSession();
 		});

@@ -49,6 +49,23 @@ describe("lax message content handling", () => {
 				timestamp: Date.now(),
 			},
 			{
+				role: "assistant",
+				content: [{ type: "toolCall", id: "call_1", name: "web_search", arguments: {} }],
+				api: "openai-completions",
+				provider: "openai",
+				model: "test-model",
+				usage: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 0,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				},
+				stopReason: "toolUse",
+				timestamp: Date.now(),
+			},
+			{
 				role: "toolResult",
 				toolCallId: "call_1",
 				toolName: "web_search",
@@ -59,8 +76,9 @@ describe("lax message content handling", () => {
 
 		const result = transformMessages(messages, makeTextOnlyModel());
 
-		expect(result).toHaveLength(3);
-		for (const msg of result) {
+		expect(result).toHaveLength(4);
+		// The second assistant message only supplies the call the tool result answers.
+		for (const msg of result.filter((_, i) => i !== 2)) {
 			expect(msg.content).toEqual([]);
 		}
 	});

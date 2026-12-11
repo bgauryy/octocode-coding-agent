@@ -2,7 +2,6 @@ import { bindToCurrentContext } from "@octocodeai/octocode-common/async-context"
 import { envFlag, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
 import type { ApplicationHandle } from "./handle.ts";
 import { RustApplicationService } from "./rust-service.ts";
-import { ApplicationService } from "./service.ts";
 import type { ApplicationSession } from "./session-port.ts";
 
 const services = new WeakMap<ApplicationSession, ApplicationHandle>();
@@ -27,15 +26,12 @@ export function getApplicationPort(session: ApplicationSession): ApplicationHand
 			registered.delete(disposed);
 			services.delete(session);
 		};
-		// A session the process runs (it can be watched and attached to) is projected by the Rust runtime; a subagent's
-		// session, which only follows from its first observer, keeps the TypeScript projection.
+		// Main sessions start following immediately so an attaching view sees live progress; subagent sessions
+		// have no attach endpoint and stay lazy until a first observer attaches.
 		const main = typeof session.subscribe === "function" && !envFlag(process.env, SUBAGENT_ENV);
-		service = main ? new RustApplicationService(session, onDispose) : new ApplicationService(session, onDispose);
+		service = new RustApplicationService(session, onDispose);
 		services.set(session, service);
 		registered.add(service);
-		// A view may attach to a running session (every other session has an attach endpoint), and then sees the
-		// streamed text and tool progress so far: the port follows from the start. A subagent's session has no endpoint,
-		// so its port follows from its first observer, if one ever comes (`ApplicationService.attach`).
 		if (main) service.start();
 		for (const listener of openedListeners) listener(service);
 	}

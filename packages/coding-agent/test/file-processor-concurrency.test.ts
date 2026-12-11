@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const imageCalls = vi.hoisted(() => ({ active: 0, max: 0 }));
 
-vi.mock("../src/utils/image-process.js", () => ({
+vi.mock("../src/core/image/image-process.js", () => ({
 	processImage: vi.fn(async (bytes: Uint8Array, mimeType: string) => {
 		imageCalls.active++;
 		imageCalls.max = Math.max(imageCalls.max, imageCalls.active);

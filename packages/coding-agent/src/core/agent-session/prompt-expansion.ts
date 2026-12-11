@@ -10,7 +10,7 @@ import { dirname } from "node:path";
 import type { Model, TextContent, PromptAttachment } from "@octocodeai/octocode-ai/compat";
 import { repoKey } from "../../utils/git-repository.ts";
 import { stripFrontmatter } from "../../utils/frontmatter.ts";
-import { processImage } from "../../utils/image-process.ts";
+import { processImage } from "../image/image-process.ts";
 import { expandClaudeArguments, expandClaudeVariables } from "../claude-arguments.ts";
 import type { FeatureHost, InputSource } from "../features/index.ts";
 import { expandPromptTemplate, parseCommandArgs } from "../prompt-templates.ts";

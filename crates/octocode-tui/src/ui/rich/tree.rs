@@ -38,17 +38,6 @@ pub struct TreeBlock {
     pub nodes: Vec<TreeNode>,
 }
 
-/// The colour of a state light (the tool card's state colours).
-pub fn state_token(state: &UiState) -> Token {
-    match state {
-        UiState::Running | UiState::Pending => Token::Accent,
-        UiState::Waiting => Token::Warning,
-        UiState::Done => Token::Success,
-        UiState::Failed => Token::Error,
-        UiState::Stopped | UiState::Other(_) => Token::Muted,
-    }
-}
-
 /// One visible node with its guides: `first` before its first row, `rest` before wrapped rows, `child` is the
 /// prefix its children continue.
 struct Row<'a> {
@@ -58,15 +47,19 @@ struct Row<'a> {
 }
 
 fn flatten<'a>(nodes: &'a [TreeNode], prefix: &str, root: bool, out: &mut Vec<Row<'a>>) {
+    let set = glyphs::set();
     for (index, node) in nodes.iter().enumerate() {
         let last = index + 1 == nodes.len();
         let (first, rest, child) = if root {
             (String::new(), String::new(), String::new())
         } else {
             (
-                format!("{prefix}{}", if last { "└─ " } else { "├─ " }),
-                format!("{prefix}{}", if last { "   " } else { "│  " }),
-                format!("{prefix}{}", if last { "   " } else { "│  " }),
+                format!(
+                    "{prefix}{}",
+                    if last { set.tree_elbow } else { set.tree_tee }
+                ),
+                format!("{prefix}{}", if last { "   " } else { set.tree_pipe }),
+                format!("{prefix}{}", if last { "   " } else { set.tree_pipe }),
             )
         };
         out.push(Row { first, rest, node });
@@ -78,10 +71,8 @@ fn flatten<'a>(nodes: &'a [TreeNode], prefix: &str, root: bool, out: &mut Vec<Ro
 
 fn light(node: &TreeNode, ctx: &Ctx<'_>) -> Option<Span<'static>> {
     node.state.as_ref().map(|state| {
-        Span::styled(
-            format!("{} ", glyphs::light(state)),
-            ctx.theme.style(state_token(state)),
-        )
+        let mark = crate::ui::design::state_light_static(ctx.theme, state);
+        Span::styled(format!("{} ", mark.content), mark.style)
     })
 }
 

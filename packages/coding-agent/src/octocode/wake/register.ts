@@ -23,8 +23,8 @@ export function writtenRefs(tool: string, args: unknown): string[] {
  */
 export function registerWake(api: FeatureSetup, loops: { live?: LiveHostOptions } = {}): WakeGate {
 	const gate = wakeGateOf(api);
-	api.bus.on("agent_start", async (_event, ctx) => {
-		gate.segmentStarted(ctx.hasUI);
+	api.bus.on("agent_start", async () => {
+		gate.segmentStarted();
 	});
 	api.bus.on("tool_execution_start", async (event) => {
 		gate.toolStarted(event.toolCallId, writtenRefs(event.toolName, event.args));

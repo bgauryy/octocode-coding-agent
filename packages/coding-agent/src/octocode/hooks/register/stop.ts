@@ -1,9 +1,7 @@
-import { animationClock, Box, MOTION, Text } from "@octocodeai/octocode-tui";
+import { animationClock, MOTION } from "@octocodeai/octocode-tui";
 import { redactSecrets, sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import type { FeatureSetup, FeatureContext } from "../../../core/features/index.ts";
 import { formatDuration } from "../../shared/format.ts";
-import { resultBlock } from "../../render/tool.ts";
-import { TOOL_PREVIEW_LINES } from "../../../theme/theme-tui-helpers.ts";
 import { runningWorkOf } from "../../shared/running-work.ts";
 import { STATUS } from "../../shared/status.ts";
 import { clipText, contentText, firstLine } from "../../shared/util.ts";
@@ -124,31 +122,11 @@ export function registerStopHook(api: FeatureSetup, session: HookSession, dispat
 	});
 }
 
-/** `⚑ Stop hook`, then the hook's feedback: untrusted text, sanitized and previewed by resultBlock, never drawn as Markdown. */
+/** `⚑ Stop hook`, then the hook's feedback: untrusted text the client sanitizes and previews, never draws as Markdown. */
 export function registerStopRenderer(api: FeatureSetup): void {
-	api.renderers.message(STOP_TYPE, (message, { expanded, outputPad }, theme) => {
+	api.renderers.message(STOP_TYPE, (message) => {
 		const text = contentText(message.content);
-		const box = new Box(outputPad ?? 1, 0);
-		box.addChild(
-			new Text(
-				`${theme.fg("warning", "⚑")} ${theme.fg("toolTitle", theme.bold("Stop hook"))} ${theme.fg("dim", "· continuing")}`,
-				0,
-				0,
-			),
-		);
-		box.addChild(
-			resultBlock(
-				theme,
-				{ expanded },
-				{
-					summary: "",
-					body: text.startsWith(STOP_PREFIX) ? text.slice(STOP_PREFIX.length) : text,
-					error: false,
-					// Feedback the agent acts on, not a tool result: its first lines stay in view.
-					max: TOOL_PREVIEW_LINES,
-				},
-			),
-		);
-		return box;
+		const body = (text.startsWith(STOP_PREFIX) ? text.slice(STOP_PREFIX.length) : text).trim();
+		return { title: "⚑ Stop hook", meta: ["continuing"], blocks: body ? [{ type: "text", text: body }] : [] };
 	});
 }

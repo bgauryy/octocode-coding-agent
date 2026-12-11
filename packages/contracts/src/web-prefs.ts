@@ -4,6 +4,15 @@ import { Type } from "typebox";
 export const WEB_RECENT_CAP = 8;
 export const WEB_PINNED_CAP = 20;
 
+/** Static worker and preference routes served alongside the web page (`WEB_PAGE_ASSETS`). */
+export interface WebPageAssets {
+	workerRoute: string;
+	workerSource: string;
+	markdownWorkerRoute?: string;
+	markdownWorkerSource?: () => string;
+	prefsRoute: string;
+}
+
 /** The page's workspace lists in global settings (`web.workspaces`): workspace catalog ids, newest first. */
 export interface WebWorkspacesPrefs {
 	recent: string[];

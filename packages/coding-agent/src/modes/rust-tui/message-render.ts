@@ -1,31 +1,28 @@
 /**
  * Custom messages for the terminal client: a message whose `customType` has a registered renderer (`api.renderers.message`)
- * goes out with `rendered`, the rows that renderer draws, SGR text the client draws in place of its default. The host
- * draws, the client shows rows; a message without a renderer, or whose renderer throws or draws nothing, goes out as it is.
+ * goes out with `cards`, the tool-style cards that renderer describes. The host describes, the client draws and wraps at
+ * its own width; a message without a renderer, or whose renderer throws or describes nothing, goes out as it is.
  */
 
 import { displayOf } from "@octocodeai/octocode-common/text";
-import type { ApplicationFrame, ApplicationHistory, ApplicationMessage } from "@octocodeai/octocode-contracts";
+import type {
+	ApplicationFrame,
+	ApplicationHistory,
+	ApplicationMessage,
+	ToolDisplay,
+} from "@octocodeai/octocode-contracts";
 import { contextKindOf, toneOf, withoutCompactionMarker } from "../../octocode/ui/context-row.ts";
 import { customTypeLabel } from "../../core/messages.ts";
 import type { MessageRenderer } from "../../core/features/index.ts";
 import type { CustomMessage } from "../../core/messages.ts";
-import { theme } from "../../theme/theme.ts";
 
-/** Columns a message renders for until the client reports its terminal size. */
-export const DEFAULT_RENDER_WIDTH = 100;
-const OUTPUT_PAD = 1;
-/** Rows kept per message, so a renderer cannot flood the wire. */
-const MAX_ROWS = 400;
+/** Cards kept per message, so a renderer cannot flood the wire. */
+const MAX_CARDS = 50;
 
 export type FindRenderer = (customType: string) => MessageRenderer | undefined;
 
-/** A row without the blanks a component pads it with to the render width (they may sit before a closing colour reset). */
-const trimEnd = (row: string) => row.replace(/ +((?:\x1b\[[0-9;]*m)*)$/, "$1");
-
-function draw(message: ApplicationMessage, find: FindRenderer, width: number): string[] | undefined {
-	if (message.role !== "custom" || !message.customType || message.display === false || message.rendered)
-		return undefined;
+function draw(message: ApplicationMessage, find: FindRenderer): ToolDisplay[] | undefined {
+	if (message.role !== "custom" || !message.customType || message.display === false || message.cards) return undefined;
 	const renderer = find(message.customType);
 	if (!renderer) return undefined;
 	const custom: CustomMessage = {
@@ -37,9 +34,9 @@ function draw(message: ApplicationMessage, find: FindRenderer, width: number): s
 		timestamp: message.timestamp ?? Date.now(),
 	};
 	try {
-		const component = renderer(custom, { expanded: false, outputPad: OUTPUT_PAD }, theme);
-		const rows = component?.render(width).slice(0, MAX_ROWS).map(trimEnd);
-		return rows && rows.some((row) => row.trim() !== "") ? rows : undefined;
+		const drawn = renderer(custom);
+		const cards = (Array.isArray(drawn) ? drawn : drawn ? [drawn] : []).slice(0, MAX_CARDS);
+		return cards.length > 0 ? cards : undefined;
 	} catch {
 		// The default drawing stands in for a renderer that fails.
 		return undefined;
@@ -57,67 +54,71 @@ function withOrigin(message: ApplicationMessage): ApplicationMessage {
 	const context = message.customType ? contextKindOf(message.customType, message.text) : undefined;
 	const label = message.customType ? (context?.label ?? customTypeLabel(message.customType)) : undefined;
 	const tone = message.role === "custom" ? toneOf(message.details) : undefined;
-	const shown = {
-		...(label ? { label } : {}),
-		...(context ? { collapse: context.collapse } : {}),
-		...(tone ? { tone } : {}),
-	};
+	const hasShown = label !== undefined || context !== undefined || tone !== undefined;
 	// What the host restored after a compaction shows without its marker (the model keeps it).
 	const shownText = (text: string) =>
 		context?.label === "after compaction" ? withoutCompactionMarker(displayOf(text).body) : displayOf(text).body;
-	if (!origin && shownText(message.text) === message.text) return { ...message, ...shown };
+	if (!origin && shownText(message.text) === message.text) {
+		if (!hasShown) return message;
+		return {
+			...message,
+			...(label ? { label } : {}),
+			...(context ? { collapse: context.collapse } : {}),
+			...(tone ? { tone } : {}),
+		};
+	}
 	const content = message.content?.map((block) =>
 		block.type === "text" ? { ...block, text: shownText(block.text) } : block,
 	);
 	return {
 		...message,
-		...shown,
+		...(label ? { label } : {}),
+		...(context ? { collapse: context.collapse } : {}),
+		...(tone ? { tone } : {}),
 		...(origin ? { origin } : {}),
 		text: context?.label === "after compaction" ? withoutCompactionMarker(body) : body,
 		...(content ? { content } : {}),
 	};
 }
 
-function renderMessage(message: ApplicationMessage, find: FindRenderer, width: number): ApplicationMessage {
+function renderMessage(message: ApplicationMessage, find: FindRenderer): ApplicationMessage {
 	// Renderers get the model's text; the client gets the display form.
-	const rendered = draw(message, find, width);
-	return withOrigin(rendered ? { ...message, rendered } : message);
+	const cards = draw(message, find);
+	return withOrigin(cards ? { ...message, cards } : message);
 }
 
-const renderAll = (messages: ApplicationMessage[], find: FindRenderer, width: number) =>
-	messages.map((message) => renderMessage(message, find, width));
-
-/** Whether `frame` carries a message a renderer drew: the client's copy of it goes stale when the width or theme changes. */
-export function carriesRendered(frame: ApplicationFrame): boolean {
-	if (frame.type === "snapshot") return frame.snapshot.messages.some((message) => message.rendered);
-	if (frame.type !== "event") return false;
-	const { event } = frame;
-	if (event.type === "message.started" || event.type === "message.completed") return Boolean(event.message.rendered);
-	return event.type === "session.reset" && event.messages.some((message) => message.rendered);
+function renderAll(messages: ApplicationMessage[], find: FindRenderer): ApplicationMessage[] {
+	let changed = false;
+	const out: ApplicationMessage[] = [];
+	for (const message of messages) {
+		const rendered = renderMessage(message, find);
+		out.push(rendered);
+		if (rendered !== message) changed = true;
+	}
+	return changed ? out : messages;
 }
 
-/** `frame` with each custom message drawn by its renderer. */
-export function renderFrameMessages(
-	frame: ApplicationFrame,
-	find: FindRenderer,
-	width = DEFAULT_RENDER_WIDTH,
-): ApplicationFrame {
-	if (frame.type === "snapshot")
-		return { ...frame, snapshot: { ...frame.snapshot, messages: renderAll(frame.snapshot.messages, find, width) } };
+/** `frame` with each custom message described by its renderer; preserves reference identity when unchanged. */
+export function renderFrameMessages(frame: ApplicationFrame, find: FindRenderer): ApplicationFrame {
+	if (frame.type === "snapshot") {
+		const messages = renderAll(frame.snapshot.messages, find);
+		return messages === frame.snapshot.messages ? frame : { ...frame, snapshot: { ...frame.snapshot, messages } };
+	}
 	if (frame.type !== "event") return frame;
 	const { event } = frame;
-	if (event.type === "message.started" || event.type === "message.completed")
-		return { ...frame, event: { ...event, message: renderMessage(event.message, find, width) } };
-	if (event.type === "session.reset")
-		return { ...frame, event: { ...event, messages: renderAll(event.messages, find, width) } };
+	if (event.type === "message.started" || event.type === "message.completed") {
+		const message = renderMessage(event.message, find);
+		return message === event.message ? frame : { ...frame, event: { ...event, message } };
+	}
+	if (event.type === "session.reset") {
+		const messages = renderAll(event.messages, find);
+		return messages === event.messages ? frame : { ...frame, event: { ...event, messages } };
+	}
 	return frame;
 }
 
-/** A history page with each custom message drawn by its renderer. */
-export function renderHistoryMessages(
-	page: ApplicationHistory,
-	find: FindRenderer,
-	width = DEFAULT_RENDER_WIDTH,
-): ApplicationHistory {
-	return { ...page, messages: renderAll(page.messages, find, width) };
+/** A history page with each custom message described by its renderer. */
+export function renderHistoryMessages(page: ApplicationHistory, find: FindRenderer): ApplicationHistory {
+	const messages = renderAll(page.messages, find);
+	return messages === page.messages ? page : { ...page, messages };
 }

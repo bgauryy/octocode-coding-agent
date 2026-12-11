@@ -1,6 +1,7 @@
 import type { FeatureContext } from "../../../core/features/index.ts";
 import { asRecord, errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
-import { redactData, redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../../../core/session-manager/codec.ts";
 import { ERR, RpcError } from "../protocol.ts";
 import { boundedExternal } from "./bounded.ts";
 import type { Connection } from "../server.ts";
@@ -43,7 +44,7 @@ export async function callExternal(
 		const facts = await host.verify(claim, params, connection);
 		// The ticket goes back to the claimed instance only (`bridge/verify.ts`): the dialog and the audit never show it.
 		const caller = isRecord(params.caller) ? { ...params.caller, ticket: undefined } : params.caller;
-		const request = JSON.stringify(redactData({ ...params, caller }));
+		const request = JSON.stringify(redactValue({ ...params, caller }));
 		const signal = admitSignal(connection as { signal?: AbortSignal });
 		await operations
 			.admit?.(admission(facts, request, ceilings.current()), host.session(), signal)
@@ -61,7 +62,7 @@ export async function callExternal(
 		const evidence = boundedExternal(data);
 		const visible =
 			isRecord(evidence) && evidence.fullOutput
-				? { ...redactData({ execution: data.execution }), ...evidence }
+				? { ...redactValue({ execution: data.execution }), ...evidence }
 				: evidence;
 		throw new RpcError(ERR.unavailable, redactSecrets(errorMessage(error)), visible);
 	}

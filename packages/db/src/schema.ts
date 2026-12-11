@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import * as schemaVersion from "./queries/schema-version.ts";
 import { BACKLOG_FTS_SCHEMA } from "./schema-backlog-fts.ts";
-import { FTS, MESSAGES_INDEXES, SCHEMA } from "./schema-sql.ts";
+import { AGENT_EVENTS_TIME_INDEX, FTS, MESSAGES_INDEXES, SCHEMA } from "./schema-sql.ts";
 import { isBusy } from "./sqlite.ts";
 import { type AddedColumn, addColumn, BACKLOG_ADDED_COLUMNS, missingColumns } from "./schema-columns.ts";
 import {
@@ -169,16 +169,17 @@ function addMissingColumns(db: DatabaseSync, kind: FileKind): void {
 		addColumn(db, table, column, definition);
 }
 
-/** Adds additive `messages` indexes to an existing file of this version that predates them. */
+/** Adds the additive `messages` and `agent_events` indexes to an existing file of this version that predates them. */
 function ensureMessageIndexes(db: DatabaseSync, transaction: Transaction): void {
 	const found = db
 		.prepare(
 			"SELECT COUNT(*) AS n FROM sqlite_schema WHERE type='index' AND name IN ('messages_reply_to','messages_team_id','messages_team_sender')",
 		)
 		.get() as { n: number } | undefined;
-	if ((found?.n ?? 0) >= 3) return;
+	const timed = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='agent_events_time'").get();
+	if ((found?.n ?? 0) >= 3 && timed) return;
 	try {
-		transaction(() => db.exec(MESSAGES_INDEXES));
+		transaction(() => db.exec(`${MESSAGES_INDEXES}\n${AGENT_EVENTS_TIME_INDEX}`));
 	} catch (error) {
 		if (!isBusy(error)) throw error;
 	}

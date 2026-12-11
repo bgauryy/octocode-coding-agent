@@ -7,13 +7,11 @@ import type { Theme } from "../../theme/theme.ts";
 import { resultBlock, resultText, SHOW_ALL_LINES, toolHeader } from "../render/tool.ts";
 import { contentText } from "../shared/util.ts";
 import { clip, expandHint, linkPath, plural } from "../shared/text.ts";
-import { isInformativeReason } from "../shared/reason.ts";
 import type { RenderContext } from "../render/types.ts";
 import { timingOf } from "../render/rows.ts";
 import { formatDuration } from "../shared/format.ts";
 import { stateMark } from "../../theme/status.ts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
-import { parseJobMessage, readJobEnd } from "./bash-jobs/message.ts";
 import { bashOutcome, querySize, type BashDetails, type QueryOutcome } from "./outcome.ts";
 
 /**
@@ -121,52 +119,6 @@ export function renderBashResult(
 		details,
 		theme,
 	);
-}
-
-/**
- * A finished background job: `✓ Bash(bash-1: yarn build) · background`, `↳ <why>`, `⎿  finished after 3s`, its output tail;
- * the status header names its log. The row reads the job's `details` (`bash-jobs/message.ts`); text alone draws the
- * report's first line as a failure.
- */
-export function renderJobMessage(
-	text: string,
-	expanded: boolean,
-	theme: Theme,
-	outputPad = 1,
-	details?: unknown,
-): Component {
-	const parsed = parseJobMessage(text);
-	const end = readJobEnd(details);
-	const facts = isRecord(details) ? details : {};
-	const head = parsed.head;
-	const ok = end?.ok ?? false;
-	// Killed by the user or at shutdown: interrupted, not failed.
-	const stopped = end?.interrupted === true;
-	const id = typeof facts.id === "string" ? facts.id : undefined;
-	const command = typeof facts.command === "string" ? facts.command : undefined;
-	const why = end?.why;
-	const log = typeof facts.log === "string" ? facts.log : parsed.log;
-	const summary = end ? `${end.how} after ${formatDuration(end.seconds * 1000)}` : head;
-	const context: RenderContext = { isPartial: false, isError: !ok, expanded, state: stopped ? { stopped: true } : {} };
-	const box = new Box(outputPad, 0); // custom messages are drawn flush left; pad them like a tool row
-	const lines = isInformativeReason(why) ? [theme.fg("toolReason", `↳ ${clip(sanitizeTerminalText(why), 200)}`)] : [];
-	box.addChild(
-		toolHeader(theme, context, "Bash", id && command !== undefined ? `${id}: ${command}` : head, {
-			lines,
-			meta: "background",
-		}),
-	);
-	box.addChild(
-		resultBlock(theme, context, {
-			summary,
-			body: parsed.rest.join("\n"),
-			tail: true,
-			error: !ok,
-			stopped,
-			...(log ? { spill: log, spillLabel: "log" } : {}),
-		}),
-	);
-	return box;
 }
 
 type FileArgs = {

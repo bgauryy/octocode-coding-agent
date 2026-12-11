@@ -3,7 +3,8 @@ import { Value } from "typebox/value";
 import { ApplicationCommandSchema, WORKSPACE_ROUTES } from "@octocodeai/octocode-contracts";
 import { WorkspaceCommandSchema } from "@octocodeai/octocode-contracts/protocol";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import { redactData, redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../../core/session-manager/codec.ts";
 import { handleProfilerRequest } from "../profiler/route.ts";
 import { handleApplicationDataRequest } from "../workspace/application-data.ts";
 import { handleEvidenceRequest } from "../workspace/evidence-route.ts";
@@ -55,7 +56,7 @@ export async function handleSessionRequest(
 			return true;
 		}
 		try {
-			reply(200, { receipt: redactData(await client.application.execute(input)) });
+			reply(200, { receipt: redactValue(await client.application.execute(input)) });
 		} catch (error) {
 			reply(409, { error: redactSecrets(errorMessage(error)) });
 		}

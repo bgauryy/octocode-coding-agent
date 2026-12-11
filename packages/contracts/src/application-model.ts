@@ -98,6 +98,8 @@ export const ApplicationStartupModelSchema = Type.Object({
 	source: StringEnum(["global", "project", "run"] as const),
 	provider: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
 	id: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
+	/** Saved default reasoning effort (`defaultThinkingLevel`), when set. */
+	thinkingLevel: Type.Optional(ApplicationThinkingLevelSchema),
 });
 export type ApplicationStartupModel = Static<typeof ApplicationStartupModelSchema>;
 

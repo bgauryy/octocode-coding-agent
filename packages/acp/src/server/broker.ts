@@ -225,7 +225,7 @@ export class AcpBroker {
 				worker,
 				client,
 				this.options.cancelTimeoutMs ?? 5_000,
-				(summary, tokensBefore) => this.options.host.compactionSummaryText(summary, tokensBefore),
+				this.options.host,
 				() => {
 					if (session && this.sessions.get(session.id) === session) this.sessions.delete(session.id);
 				},

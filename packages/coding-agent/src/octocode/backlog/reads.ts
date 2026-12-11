@@ -13,7 +13,8 @@ import {
 	type BacklogAudit,
 } from "@octocodeai/octocode-contracts/snapshot";
 import { escapeRegExp } from "@octocodeai/octocode-common/regexp";
-import { redactData, visibleControls } from "@octocodeai/octocode-common/sanitize";
+import { visibleControls } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../../core/session-manager/codec.ts";
 import { type Db, backlog, itemHandoffs, recordAnchors, sessions } from "../../../../db/src/api.ts";
 import { anchorMatchesQueryPaths, extractQueryPathTokens } from "../shared/anchors.ts";
 import { sessionRowsOf } from "../../storage/workspace-database.ts";
@@ -317,7 +318,7 @@ export function audit(
 	const merged = [...rows, ...archived.filter((row) => !stored.has(Number(row.id)))]
 		.sort((a, b) => Number(b.id) - Number(a.id))
 		.slice(0, size);
-	return redactData(
+	return redactValue(
 		merged.reverse().map((row) => ({
 			id: Number(row.id),
 			backlogId: String(row.backlog_id),

@@ -1,10 +1,10 @@
 /**
  * The questions asked before any session exists (folder trust, first-time setup, the `--resume` picker), drawn by the
- * Rust terminal client: the host starts it with `--pre-session`, answers its `hello` with a `host.meta` (the settings,
+ * Rust terminal client that started this process: the host answers its `hello` with a `host.meta` (the settings,
  * keybindings and theme, no session) and then sends `ui.request` dialogs (`crates/octocode-tui/WIRE.md` §3.10). The
  * client draws the dialog alone on the screen; the host serves what the dialogs ask (`theme.set` previews and the
- * picker's `sessions.*` requests) and ends the client when the questions are done. No session, runtime or feature
- * exists here: nothing of the folder is read.
+ * picker's `sessions.*` requests). When the questions are done the same client stays and the session binds on it (a
+ * `host.meta` with a session). No session, runtime or feature exists here: nothing of the folder is read.
  */
 
 import { homedir } from "node:os";
@@ -24,18 +24,15 @@ import type { SessionPickerOptions } from "../../core/session-picker.ts";
 import type { SettingsManager } from "../../core/settings-manager.ts";
 import { getAvailableThemesWithPaths } from "../../theme/theme-loader.ts";
 import { folderTrustView, type TrustChoice, type TrustPromptInput } from "../../octocode/trust/prompt-view.ts";
-import { stopClient } from "./client-shutdown.ts";
 import { askDialog, type DialogPorts } from "./dialog.ts";
 import { hostSettings } from "./meta.ts";
 import { PendingDialogs } from "./pending-dialogs.ts";
 import { type PickerManager, SessionPickers } from "./pick-session.ts";
 import { ClientThemeState } from "./theme.ts";
-import { spawnClient, type SpawnClientOptions, type TerminalClient, TransportClosedError } from "./transport.ts";
+import { hostClient, type TerminalClient, TransportClosedError } from "./transport.ts";
 
 /** Enter is inert this long after the trust question appears, as in a running session (`trust.ts`). */
 const TRUST_ARM_DELAY_MS = 300;
-/** How long a client that was told to stop has to restore the terminal before it is killed. */
-const STOP_GRACE_MS = 2000;
 
 const isTrustChoice = (value: string): value is TrustChoice =>
 	(TERMINAL_TRUST_CHOICES as readonly string[]).includes(value);
@@ -227,43 +224,33 @@ export async function servePreSession<T>(
 	try {
 		return await fn(screen);
 	} finally {
-		await Promise.allSettled(writes);
+		// The channel stays open for whatever comes next (more questions, the session): only this reader stops.
+		client.releaseFrames();
+		await Promise.allSettled([...writes, reading.catch(() => {})]);
 	}
 }
 
 export interface OpenPreSessionOptions extends PreSessionOptions {
-	spawn?: SpawnClientOptions;
-	extraArgs?: readonly string[];
-	/** Starts the client; defaults to `spawnClient` (tests bring their own). */
-	start?: (binary: string, args: readonly string[], options?: SpawnClientOptions) => TerminalClient;
+	/** The client to ask on; defaults to the process's host channel (tests bring their own). */
+	client?: TerminalClient;
 }
 
-/** A started client that keeps asking until it is closed: one process, one screen, however many questions. */
+/** The questions' screen on a client that keeps asking until it is released: one process, one screen. */
 export interface PreSessionHandle {
 	readonly screen: PreSessionScreen;
-	/** The client has gone (the user ended it, it crashed, or `close` ran): the next question needs a new one. */
+	/** The questions ended (`close` ran) or the client has gone: the next question opens a new handle. */
 	readonly closed: boolean;
-	/** Stops the client and waits for it to restore the terminal. Safe to call more than once. */
+	/** Ends the questions. The client stays on its screen for the session. Safe to call more than once. */
 	close(): Promise<void>;
-	/** Ends the client at once, without waiting: for a process that is exiting. */
-	kill(): void;
 }
 
 /**
- * Starts the client and greets it; every question asked on the handle's screen is drawn by the same process, so the
- * screen does not flicker between questions. Resolves with `undefined` when the client could not start (the caller
- * asks plainly then).
+ * Greets the client; every question asked on the handle's screen is drawn by the same process, so the screen does not
+ * flicker between questions. Resolves with `undefined` when there is no client (the caller asks plainly).
  */
-export async function openPreSession(
-	binary: string,
-	options: OpenPreSessionOptions,
-): Promise<PreSessionHandle | undefined> {
-	let client: TerminalClient;
-	try {
-		client = (options.start ?? spawnClient)(binary, ["--pre-session", ...(options.extraArgs ?? [])], options.spawn);
-	} catch {
-		return undefined;
-	}
+export async function openPreSession(options: OpenPreSessionOptions): Promise<PreSessionHandle | undefined> {
+	const client = options.client ?? hostClient();
+	if (!client) return undefined;
 	const ready = Promise.withResolvers<PreSessionScreen>();
 	const release = Promise.withResolvers<void>();
 	const serving = servePreSession(client, options, async (screen) => {
@@ -275,39 +262,19 @@ export async function openPreSession(
 	try {
 		screen = await ready.promise;
 	} catch {
-		// A client that never said hello left the terminal untouched or restored it itself: ask plainly.
-		client.kill("SIGTERM");
-		await stopClient(client, client.exited, STOP_GRACE_MS);
+		// A client that never said hello has already been closed by the transport: ask plainly.
 		return undefined;
 	}
 	let closing: Promise<void> | undefined;
 	return {
 		screen,
 		get closed() {
-			return client.closed;
+			return client.closed || closing !== undefined;
 		},
 		close: () =>
 			(closing ??= (async () => {
 				release.resolve();
 				await serving.catch(() => {});
-				client.kill("SIGTERM");
-				await stopClient(client, client.exited, STOP_GRACE_MS);
 			})()),
-		kill: () => client.kill("SIGTERM"),
 	};
-}
-
-/** Asks `fn`'s questions on a client of their own and stops it afterwards; `undefined` when it could not start. */
-export async function runPreSession<T>(
-	binary: string,
-	options: OpenPreSessionOptions,
-	fn: (screen: PreSessionScreen) => Promise<T>,
-): Promise<{ value: T } | undefined> {
-	const handle = await openPreSession(binary, options);
-	if (!handle) return undefined;
-	try {
-		return { value: await fn(handle.screen) };
-	} finally {
-		await handle.close();
-	}
 }

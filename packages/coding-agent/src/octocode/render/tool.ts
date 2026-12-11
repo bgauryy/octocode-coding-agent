@@ -291,13 +291,6 @@ export function spillPath(text: string): string | undefined {
 	return /Full output: (.+?); search it or read it by line range\.\]\s*$/.exec(text)?.[1];
 }
 
-/** Already-styled lines as one component, padded like a tool row (custom messages are drawn flush left). */
-export function textBlock(text: string, padX = 1): Component {
-	const box = new Box(padX, 0);
-	box.addChild(new Text(text, 0, 0));
-	return box;
-}
-
 export function resultText(result: { content: Array<{ type: string; text?: string }> }): string {
 	return sanitizeTerminalText(contentText(result.content, { image: "[image]" }));
 }

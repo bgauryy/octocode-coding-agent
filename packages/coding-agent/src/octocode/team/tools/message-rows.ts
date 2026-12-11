@@ -1,7 +1,5 @@
-import { Box, type Component, Text } from "@octocodeai/octocode-tui";
+import type { ToolDisplay } from "@octocodeai/octocode-contracts";
 import { asRecord } from "@octocodeai/octocode-contracts/guards";
-import type { Theme } from "../../../theme/theme.ts";
-import { resultBlock } from "../../render/tool.ts";
 import { entityOfRole } from "../../shared/entity.ts";
 import { formatClock } from "../../shared/format.ts";
 import { USER_SENDER } from "../../shared/messages.ts";
@@ -59,10 +57,8 @@ export function sendOutcome(args: Record<string, unknown>, details: Record<strin
 	return `#${text(details.id)} ${verb}${recipients}${relayed}${departed}`;
 }
 
-const KIND_COLOR = { request: "warning", interrupt: "error", FYI: "dim" } as const;
-
-/** One delivered message: `✉ 🐙 ink(main) [worktree fix] → you(main) · #51 · request · 16:05:00`, then its whole body. */
-function mailEntry(theme: Theme, entry: Record<string, unknown>, resolve: EndpointResolver | undefined): Component[] {
+/** One delivered message: `✉ 🐙 ink(main) [worktree fix] → you(main)` with `#51 · request · 16:05:00`, then its whole body. */
+function mailEntry(entry: Record<string, unknown>, resolve: EndpointResolver | undefined): ToolDisplay {
 	const from = clip(text(entry.from) || "agent", 64);
 	const recorded = asRecord(entry.sender).role;
 	const isUser = from === USER_SENDER;
@@ -80,38 +76,30 @@ function mailEntry(theme: Theme, entry: Record<string, unknown>, resolve: Endpoi
 		const marks = endpointMarks(end);
 		return marks.length ? `${endpointName(end)} [${marks.join(", ")}]` : endpointName(end);
 	};
-	const kind = mailKinds(entry).map((word) =>
-		theme.fg(word in KIND_COLOR ? KIND_COLOR[word as keyof typeof KIND_COLOR] : "success", word),
-	);
 	const by = typeof entry.forwardedBy === "string" ? clip(entry.forwardedBy, 64) : undefined;
-	const dot = theme.fg("dim", " · ");
 	const meta = [
-		typeof entry.id === "number" ? theme.fg("accent", `#${entry.id}`) : "",
-		...kind,
-		by ? theme.fg("dim", `forwarded by ${by}`) : "",
-		theme.fg("dim", formatClock(typeof entry.at === "number" ? entry.at : Date.now())),
+		typeof entry.id === "number" ? `#${entry.id}` : "",
+		...mailKinds(entry),
+		by ? `forwarded by ${by}` : "",
+		formatClock(typeof entry.at === "number" ? entry.at : Date.now()),
 	].filter(Boolean);
-	const who = theme.fg("toolTitle", theme.bold(shown(sender)));
-	const to = recipient ? ` ${theme.fg("dim", "→")} ${theme.fg("toolTitle", shown(recipient))}` : "";
-	const header = `${theme.fg("accent", "✉")} ${mark}${who}${to}${dot}${meta.join(dot)}`;
 	const note = by && entry.note !== undefined ? `${by}: ${text(entry.note)}\n` : "";
 	// The user reads every message whole (a spilled one from its saved file); the model's copy is separate.
-	const body = `${note}${fullMessageText(text(entry.text))}`;
-	// resultBlock sanitizes the body.
-	return [new Text(header, 0, 0), resultBlock(theme, { expanded: true }, { summary: "", body, error: false })];
+	const body = `${note}${fullMessageText(text(entry.text))}`.trim();
+	return {
+		title: `✉ ${mark}${shown(sender)}${recipient ? ` → ${shown(recipient)}` : ""}`,
+		meta,
+		blocks: body ? [{ type: "text", text: body }] : [],
+	};
 }
 
-/** Delivered team mail: one header and body per message of the batch. */
-export function mailRows(
+/** Delivered team mail: one card per message of the batch. */
+export function mailDisplays(
 	message: { content?: unknown; details?: unknown },
-	options: { expanded?: boolean; outputPad?: number; endpoints?: EndpointResolver },
-	theme: Theme,
-): Component {
+	endpoints?: EndpointResolver,
+): ToolDisplay[] {
 	const mail = (message.details as Partial<MailDetails> | undefined)?.messages;
-	const box = new Box(options.outputPad ?? 1, 0);
 	// Details are another process's data: anything but a batch shows the text the model got.
 	const entries: unknown[] = Array.isArray(mail) ? mail : [{ from: "agent", text: text(message.content) }];
-	for (const entry of entries)
-		for (const row of mailEntry(theme, asRecord(entry), options.endpoints)) box.addChild(row);
-	return box;
+	return entries.map((entry) => mailEntry(asRecord(entry), endpoints));
 }

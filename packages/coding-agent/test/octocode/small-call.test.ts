@@ -95,6 +95,20 @@ describe("callSmallModel", () => {
 		expect(once).toHaveBeenCalledTimes(1);
 	});
 
+	it("marks a call the request limiter shed on purpose, so a caller does not report it as a failure", async () => {
+		const shed = fauxAssistantMessage("", {
+			stopReason: "error",
+			errorMessage: "background request shed for anthropic-custom: 20 requests per minute leave no slot to spare.",
+		});
+		const options = { text: "hi", signal: new AbortController().signal, maxTokens: 8 };
+		expect(
+			await callSmallModel(ctx([parent, cheap]), { ...options, complete: vi.fn().mockResolvedValue(shed) }),
+		).toEqual({
+			error: shed.errorMessage,
+			shed: true,
+		});
+	});
+
 	it("returns the reply's usage and cost so a caller can record the spend", async () => {
 		const reply = fauxAssistantMessage("ok");
 		reply.usage = {

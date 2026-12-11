@@ -1,6 +1,7 @@
 /** Message and entry rendering, and command registration. */
 
 import type { AutocompleteItem, Component } from "@octocodeai/octocode-common/terminal-types";
+import type { ToolDisplay } from "@octocodeai/octocode-contracts";
 import type { Theme } from "../../../theme/theme.ts";
 import type { CustomMessage } from "../../messages.ts";
 import type { CustomEntry } from "../../session-manager.ts";
@@ -9,12 +10,6 @@ import type { CommandContext } from "./context.ts";
 
 // Message and Entry Rendering
 // ============================================================================
-
-interface MessageRenderOptions {
-	expanded: boolean;
-	/** Horizontal padding configured by the outputPad setting. */
-	outputPad: number;
-}
 
 export interface MarkdownTransformContext {
 	messageType: "user" | "assistant" | "assistant-thinking";
@@ -28,11 +23,11 @@ interface EntryRenderOptions {
 	expanded: boolean;
 }
 
-export type MessageRenderer<T = unknown> = (
-	message: CustomMessage<T>,
-	options: MessageRenderOptions,
-	theme: Theme,
-) => Component | undefined;
+/**
+ * What a custom message looks like, as data: one tool-style card, or several. The terminal client draws, wraps and
+ * folds them; a renderer that returns nothing leaves the default drawing.
+ */
+export type MessageRenderer<T = unknown> = (message: CustomMessage<T>) => ToolDisplay | ToolDisplay[] | undefined;
 
 export type EntryRenderer<T = unknown> = (
 	entry: CustomEntry<T>,

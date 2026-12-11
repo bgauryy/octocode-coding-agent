@@ -10,7 +10,7 @@ use ratatui::text::Span;
 
 use crate::protocol::{ActivityLight, FooterState, PermissionChip, UiState};
 use crate::text::{format_tokens, js_round, truncate, usage_cells};
-use crate::theme::effects::{LightOptions, light_style};
+use crate::theme::effects::LightOptions;
 use crate::theme::{Theme, Token, glyphs};
 
 use super::fit::{Part, Spans};
@@ -61,6 +61,8 @@ pub struct Paint<'a> {
     pub animate: bool,
     /// The wall clock (ms since the epoch): the decoration clock and the quota's `now`.
     pub wall_ms: f64,
+    /// Wall clock (ms) when a `done` activity light settled in (drives `flashMs` dimming).
+    pub done_since_ms: Option<f64>,
 }
 
 impl Paint<'_> {
@@ -73,7 +75,7 @@ impl Paint<'_> {
     }
 
     fn dot(&self) -> Span<'static> {
-        self.span(Token::Dim, " · ")
+        self.span(Token::Dim, glyphs::set().sep)
     }
 }
 
@@ -232,9 +234,14 @@ pub fn usage_percent(percent: f64) -> String {
 /// An 8-cell gauge of the window and its colour: green under half, yellow after, red above `alarm_at`, judged on the
 /// rounded percent the label shows.
 pub fn context_bar(percent: f64, alarm_at: f64) -> (String, Token) {
+    let set = glyphs::set();
     let shown = js_round(percent);
     let filled = usage_cells(percent, BAR_CELLS);
-    let bar = format!("{}{}", "▰".repeat(filled), "▱".repeat(BAR_CELLS - filled));
+    let bar = format!(
+        "{}{}",
+        set.bar_full.repeat(filled),
+        set.bar_empty.repeat(BAR_CELLS - filled)
+    );
     let token = if shown > alarm_at {
         Token::Error
     } else if shown >= 50.0 {
@@ -497,13 +504,14 @@ pub fn light_span(paint: &Paint<'_>, state: &str) -> Span<'static> {
     let state = ui_state(state);
     let options = LightOptions {
         now_ms: paint.wall_ms,
-        since_ms: None,
+        since_ms: if matches!(state, UiState::Done) {
+            paint.done_since_ms
+        } else {
+            None
+        },
         reduced_motion: !paint.animate,
     };
-    Span::styled(
-        glyphs::light(&state).to_string(),
-        light_style(paint.theme, &state, options),
-    )
+    crate::ui::design::state_light(paint.theme, &state, options)
 }
 
 /// The word of an activity light: loud only when it asks for the user or reports a failure.
@@ -576,6 +584,7 @@ mod tests {
             screen_reader: false,
             animate: false,
             wall_ms: 1_000.0,
+            done_since_ms: None,
         }
     }
 

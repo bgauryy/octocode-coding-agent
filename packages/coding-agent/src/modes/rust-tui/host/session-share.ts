@@ -7,12 +7,8 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 
 import * as path from "node:path";
-import type { TUI } from "@octocodeai/octocode-tui";
 import { getShareViewerUrl } from "../../../config.ts";
 import type { AgentSession } from "../../../core/agent-session.ts";
-import { BorderedLoader } from "./components/bordered-loader.ts";
-import { theme } from "../../../theme/theme.ts";
-import type { EditorSlot } from "./dialog-slot.ts";
 import type { StatusText } from "./types.ts";
 
 /** A running upload as the screen shows it. */
@@ -28,32 +24,6 @@ export interface SessionShareContext {
 	showError: (message: string) => void;
 	/** Shows `message` while the upload runs; `stop` ends the upload when the person cancels or the screen is taken. */
 	beginProgress: (message: string, stop: () => void) => ShareProgress;
-}
-
-/** The progress row: a loader in the editor slot; Escape cancels and says so. */
-export function nodeShareProgress(
-	ui: TUI,
-	editorSlot: Pick<EditorSlot, "acquire">,
-	showStatus: (message: StatusText) => void,
-): SessionShareContext["beginProgress"] {
-	return (message, stop) => {
-		const loader = new BorderedLoader(ui, theme, message);
-		let displaced = false;
-		// A dialog that opens while the upload runs takes the slot; the upload is abandoned, not the dialog.
-		const lease = editorSlot.acquire({
-			cancel: () => {
-				displaced = true;
-				stop();
-			},
-		});
-		lease.mount(loader, loader, () => loader.dispose());
-		loader.onAbort = () => {
-			stop();
-			lease.release();
-			showStatus("Share cancelled");
-		};
-		return { cancelled: () => loader.signal.aborted || displaced, release: () => lease.release() };
-	};
 }
 
 /** Trailing `octocode.share` entry carrying the system prompt and tool schemas for the session viewer. */

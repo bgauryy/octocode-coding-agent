@@ -340,33 +340,44 @@ impl Checkpoint {
     }
 }
 
-/// The checkpoint of the code block that grew last: a streaming block advances it by its new lines instead of
-/// parsing from its first line again.
-fn checkpoint() -> &'static Mutex<Option<Checkpoint>> {
-    static SLOT: OnceLock<Mutex<Option<Checkpoint>>> = OnceLock::new();
-    SLOT.get_or_init(|| Mutex::new(None))
+/// Maximum concurrent streaming code blocks kept in the incremental highlight checkpoint ring.
+const MAX_CHECKPOINTS: usize = 4;
+
+/// Checkpoints of the most recently growing code blocks: concurrent streaming blocks (e.g. an assistant code fence
+/// alongside a streaming tool block) each advance by only their new lines instead of evicting one another.
+fn checkpoint() -> &'static Mutex<Vec<Checkpoint>> {
+    static SLOTS: OnceLock<Mutex<Vec<Checkpoint>>> = OnceLock::new();
+    SLOTS.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-/// The runs of `code`, and whether they continued the checkpoint (a growing block, not worth a cache entry).
+/// The runs of `code`, and whether they continued a checkpoint (a growing block, not worth a cache entry).
 fn tokenize_growing(code: &str, language: &str, syntax: &SyntaxReference) -> Option<(Lines, bool)> {
     let mut guard = checkpoint().lock().ok()?;
     continue_from(&mut guard, code, language, syntax)
 }
 
 fn continue_from(
-    slot: &mut Option<Checkpoint>,
+    slots: &mut Vec<Checkpoint>,
     code: &str,
     language: &str,
     syntax: &SyntaxReference,
 ) -> Option<(Lines, bool)> {
-    let held = slot
-        .take()
-        .filter(|held| held.language == language && code.starts_with(&held.prefix));
+    // Pick the matching slot with the longest prefix so multiple concurrent blocks do not thrash each other.
+    let best = slots
+        .iter()
+        .enumerate()
+        .filter(|(_, held)| held.language == language && code.starts_with(&held.prefix))
+        .max_by_key(|(_, held)| held.prefix.len())
+        .map(|(index, _)| index);
+    let held = best.map(|index| slots.remove(index));
     let continued = held.as_ref().is_some_and(|held| !held.prefix.is_empty());
     let mut base = held.unwrap_or_else(|| Checkpoint::start(language, syntax));
     // A failed parse leaves no checkpoint behind.
     let lines = base.advance(code)?;
-    *slot = Some(base);
+    slots.push(base);
+    if slots.len() > MAX_CHECKPOINTS {
+        slots.remove(0);
+    }
     Some((lines, continued))
 }
 
@@ -667,22 +678,43 @@ mod tests {
     #[test]
     fn growing_steps_continue_the_checkpoint_and_a_different_block_restarts_it() {
         let syntax = find_syntax("python").expect("syntax");
-        let mut slot = None;
+        let mut slots = Vec::new();
         let mut code = String::from("# start\n");
-        let (_, first) = continue_from(&mut slot, &code, "python", syntax).expect("first");
+        let (_, first) = continue_from(&mut slots, &code, "python", syntax).expect("first");
         assert!(!first, "nothing to continue yet");
         for i in 0..40 {
             code.push_str(&format!("x_{i} = {i}\n"));
             let (lines, continued) =
-                continue_from(&mut slot, &code, "python", syntax).expect("step");
+                continue_from(&mut slots, &code, "python", syntax).expect("step");
             assert!(continued, "step {i}");
             assert_eq!(lines, fresh(&code, "python"));
         }
-        let (_, other) = continue_from(&mut slot, "y = 1\n", "python", syntax).expect("other");
+        let (_, other) = continue_from(&mut slots, "y = 1\n", "python", syntax).expect("other");
         assert!(
             !other,
             "a block that does not extend the prefix starts over"
         );
+    }
+
+    #[test]
+    fn two_interleaved_growing_blocks_both_continue_their_checkpoints() {
+        let py = find_syntax("python").expect("python");
+        let rs = find_syntax("rust").expect("rust");
+        let mut slots = Vec::new();
+        let mut a = String::from("# block a\n");
+        let mut b = String::from("// block b\n");
+        assert!(!continue_from(&mut slots, &a, "python", py).expect("a0").1);
+        assert!(!continue_from(&mut slots, &b, "rust", rs).expect("b0").1);
+        for i in 0..10 {
+            a.push_str(&format!("a_{i} = {i}\n"));
+            b.push_str(&format!("let b_{i} = {i};\n"));
+            let (lines_a, cont_a) = continue_from(&mut slots, &a, "python", py).expect("a step");
+            let (lines_b, cont_b) = continue_from(&mut slots, &b, "rust", rs).expect("b step");
+            assert!(cont_a, "python block step {i} should hit checkpoint");
+            assert!(cont_b, "rust block step {i} should hit checkpoint");
+            assert_eq!(lines_a, fresh(&a, "python"));
+            assert_eq!(lines_b, fresh(&b, "rust"));
+        }
     }
 
     #[test]

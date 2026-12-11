@@ -1,4 +1,4 @@
-import { redactData } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../../src/core/session-manager/codec.ts";
 import type { ExternalAgents } from "../../src/octocode/external/manager.ts";
 import { externalFailure } from "../../src/octocode/external/register.ts";
 
@@ -17,6 +17,6 @@ export async function externalCall(
 		data = externalFailure(error);
 		isError = true;
 	}
-	const details = redactData(data);
+	const details = redactValue(data);
 	return { details, isError, content: [{ type: "text", text: JSON.stringify(details) }] };
 }

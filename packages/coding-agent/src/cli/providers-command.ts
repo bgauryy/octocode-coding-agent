@@ -12,17 +12,29 @@ export interface ProviderRow {
 	source: ProviderSource | "built-in";
 	/** The file whose definition replaced this one; undefined for the definition in use. */
 	shadowedBy?: string;
+	/** True when this provider is disabled in settings. */
+	disabled?: boolean;
+	/** True when this provider is the effective startup default provider. */
+	default?: boolean;
 }
 
 type RowRuntime = Pick<ModelRuntime, "getProviders" | "getProviderDefinitionFile" | "getModelsDiagnostics">;
+type RowSettings = Pick<SettingsManager, "getDisabledProviders" | "getDefaultProvider">;
 
 /** Every provider with where it is defined, then each replaced definition with the file that replaced it. */
-export function providerRows(runtime: RowRuntime): ProviderRow[] {
+export function providerRows(runtime: RowRuntime, settings?: RowSettings): ProviderRow[] {
+	const disabled = new Set(settings?.getDisabledProviders());
+	const defaultProvider = settings?.getDefaultProvider();
 	const rows: ProviderRow[] = runtime
 		.getProviders()
 		.map((provider) => {
 			const source = providerSource(runtime, provider.id);
-			return { id: provider.id, source: source.file ? source : ("built-in" as const) };
+			return {
+				id: provider.id,
+				source: source.file ? source : ("built-in" as const),
+				...(disabled.has(provider.id) ? { disabled: true } : {}),
+				...(defaultProvider === provider.id ? { default: true } : {}),
+			};
 		})
 		.sort((a, b) => a.id.localeCompare(b.id));
 	for (const shadowed of runtime.getModelsDiagnostics().getShadowedDefinitions()) {
@@ -37,11 +49,14 @@ export function providerRows(runtime: RowRuntime): ProviderRow[] {
 }
 
 function formatRows(rows: readonly ProviderRow[]): string {
-	const cells = rows.map((row) => [
-		row.id,
-		row.source === "built-in" ? "built-in" : providerSourceLabel(row.source),
-		row.shadowedBy ? `shadowed by ${homeTilde(row.shadowedBy)}` : "",
-	]);
+	const cells = rows.map((row) => {
+		const notes = [
+			...(row.default ? ["default"] : []),
+			...(row.disabled ? ["disabled"] : []),
+			...(row.shadowedBy ? [`shadowed by ${homeTilde(row.shadowedBy)}`] : []),
+		];
+		return [row.id, row.source === "built-in" ? "built-in" : providerSourceLabel(row.source), notes.join(", ")];
+	});
 	const width = (column: number) => Math.max(...cells.map((cell) => cell[column].length));
 	return cells
 		.map((cell) => `${cell[0].padEnd(width(0))}  ${cell[1].padEnd(width(1))}  ${cell[2]}`.trimEnd())
@@ -79,7 +94,7 @@ export async function runProvidersCommand(args: string[], context: { cwd: string
 		project: { cwd: context.cwd, isTrusted: () => settings.isProjectTrusted() },
 	});
 	try {
-		const rows = providerRows(runtime);
+		const rows = providerRows(runtime, settings);
 		console.log(rest.includes("--json") ? JSON.stringify({ providers: rows }) : formatRows(rows));
 		const problem = runtime.getError();
 		if (problem) console.error(cliStyle.warn(`Warning: errors loading models.json:\n${problem}`));

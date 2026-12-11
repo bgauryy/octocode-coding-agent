@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -20,7 +20,7 @@ import type { ApplicationOperations } from "../src/core/application/session-port
 import { openReferenceWith } from "../src/modes/reference-opener.ts";
 import { type RustTuiOutcome, runRustTuiMode } from "../src/modes/rust-tui/index.ts";
 import { createClientUi } from "../src/modes/rust-tui/session-ui.ts";
-import { MAX_CLIENT_LINE_CHARS, spawnClient } from "../src/modes/rust-tui/transport.ts";
+import { adoptClient, MAX_CLIENT_LINE_CHARS } from "../src/modes/rust-tui/transport.ts";
 import { RpcCommandSchema } from "../src/modes/rpc/rpc-command-schema.ts";
 import type { PendingUiRequests } from "../src/modes/rpc/rpc-mode/ui-context.ts";
 import { createPeer, helloFrame, type PeerClient } from "./rust-tui-bridge-peer.ts";
@@ -75,6 +75,10 @@ setTimeout(() => {
 `;
 
 const cleanups: Array<() => unknown> = [];
+const spawned: ChildProcess[] = [];
+afterEach(() => {
+	for (const child of spawned.splice(0)) child.kill("SIGKILL");
+});
 afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
@@ -91,7 +95,7 @@ async function start() {
 	const env = await createBridgeRuntime();
 	cleanups.push(env.cleanup);
 	const outcome: Promise<RustTuiOutcome> = runRustTuiMode(env.runtime, {
-		binary: peer.binary,
+		client: peer.client,
 		consoleLogFile: join(env.dir, "console.log"),
 	});
 	const client = await peer.connected;
@@ -120,6 +124,13 @@ const hello = { type: "hello", protocol: 2, client: "octocode-tui" };
 const [mode, size] = process.argv.slice(4);
 `;
 
+/** The scripted peer `file` on the far end of a socketpair; the host's end is adopted as the launcher's child adopts fd 3. */
+function spawnClient(file: string, args: string[], options: { helloDeadlineMs?: number } = {}) {
+	const child = spawn(file, ["--ipc-fd", "3", ...args], { stdio: ["ignore", "ignore", "inherit", "pipe"] });
+	spawned.push(child);
+	return adoptClient({ ...options, channel: child.stdio[3] as Duplex });
+}
+
 describe("the bridge channel", () => {
 	it("is reachable from no process the host starts: a shell child finds no socket to write into", async () => {
 		const attack = join(scratch, "fd-attack.mjs");
@@ -138,8 +149,6 @@ describe("the bridge channel", () => {
 
 		const { env, client, outcome } = await start();
 		// The only channel is the inherited fd: no socket path in the client's arguments.
-		expect(client.argv.slice(0, 2)).toEqual(["--ipc-fd", "3"]);
-		expect(client.argv).not.toContain("--socket");
 		// A `!` command runs in a shell the host spawns, as the bash tool's commands do.
 		const report = join(env.dir, "attack.json");
 		const typed = await client.request({
@@ -211,7 +220,7 @@ if (mode === "flood") {
 		await long.hello;
 		const frames: TerminalClientFrame[] = [];
 		for await (const frame of long.frames) frames.push(frame);
-		expect(await long.exited).toBe(0);
+		expect(await long.exited).toBeNull();
 		expect(frames.map((frame) => frame.type)).toEqual(["resync", "focus"]);
 		const [first] = frames;
 		expect(first?.type === "resync" ? first.reason.length : 0).toBe(size);

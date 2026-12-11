@@ -20,6 +20,7 @@ pub enum NoticeRole {
     Path,
     Id,
     Warning,
+    Error,
     Hint,
 }
 
@@ -31,6 +32,7 @@ impl NoticeRole {
             Self::Title | Self::Path | Self::Id => Token::Accent,
             Self::Label | Self::Hint => Token::Muted,
             Self::Warning => Token::Warning,
+            Self::Error => Token::Error,
         }
     }
 }
@@ -216,6 +218,9 @@ pub fn notice_parts(text: &str) -> Vec<Vec<(NoticeRole, String)>> {
                 return Vec::new();
             }
             let trimmed = line.trim_start();
+            if trimmed.starts_with('✗') {
+                return vec![(NoticeRole::Error, (*line).to_string())];
+            }
             if ["⚠", "Usage:", "Warning:", "Error:"]
                 .iter()
                 .any(|prefix| trimmed.starts_with(prefix))

@@ -14,7 +14,7 @@ import { getPromptCommands } from "../../core/prompt-templates.ts";
 import { getSkillCommands } from "../../core/skill-commands.ts";
 import { BUILTIN_SLASH_COMMANDS } from "../../core/slash-commands.ts";
 import { buildSkillVocabulary } from "../../octocode/ui/skill-words.ts";
-import { getAutocompleteSourceTag, getSlashCommands, type SlashCommandSource } from "./host/autocomplete.ts";
+import { getAutocompleteSourceTag, getSlashCommands, type SlashCommandSource } from "./host/slash-completions.ts";
 import { MENU_ALIASES, menuAliasesOf as aliasesOf, menuRank } from "./host/command-menu.ts";
 
 type HostCommands = Extract<TerminalHostFrame, { type: "host.commands" }>;

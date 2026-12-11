@@ -17,7 +17,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { rolldown } from "rolldown";
 import { readWorkspacePackages, sourceWorkspaceGroups } from "../lib/source-workspaces.mjs";
-import { BUNDLE_CODE_FILES, FAST_COMMANDS, launcherSource, workerForeignModules } from "./bundle-layout.mjs";
+import { BUNDLE_CODE_FILES, FAST_COMMANDS, HANDOVER, launcherSource, workerForeignModules } from "./bundle-layout.mjs";
 import { copyNative } from "./copy-native.mjs";
 import { copyCodemodeWasm } from "./codemode-vendor.mjs";
 import { copySandboxVendor } from "./sandbox-vendor.mjs";
@@ -34,7 +34,6 @@ const tuiNative = join(repoRoot, "packages", "tui", "native");
 const banner =
 	'import { createRequire as __octocodeCreateRequire } from "node:module"; const require = __octocodeCreateRequire(import.meta.url);';
 const allowedExternalPackages = new Set([
-	"@silvia-odwyer/photon-node",
 	// Optional native accelerators. Their callers fall back to JavaScript when absent.
 	"bufferutil",
 	"utf-8-validate",
@@ -94,7 +93,7 @@ async function bundle(input, output, unresolved) {
 		input,
 		platform: "node",
 		// Native or lazily loaded: the local embedding runtime ships as an installed dependency, never inside the bundle.
-		external: ["@silvia-odwyer/photon-node", "@huggingface/transformers"],
+		external: ["@huggingface/transformers"],
 		// Do not apply the monorepo's source path aliases: workspace libraries must resolve the same package entries as an
 		// installed npm package. Relative imports (including the private source workspaces) need no configuration.
 		tsconfig: false,
@@ -183,7 +182,7 @@ async function buildBundle() {
 	);
 	if (watchWorker.length !== 1) throw new Error(`Expected one directory watch worker file, got ${watchWorker.length}`);
 	const fast = [];
-	for (const command of FAST_COMMANDS) {
+	for (const command of [...FAST_COMMANDS, HANDOVER]) {
 		const name = command.file.replace(/\.js$/, "");
 		const files = await bundle(
 			{ [name]: join(src, command.entry) },
@@ -215,12 +214,12 @@ async function buildBundle() {
 		throw new Error(`The bundle compiled in the models snapshot (${snapshot[0]}); import only the package root`);
 
 	// The bundle is imported after the compile cache is enabled, so it is cached too.
-	for (const [file, run, commands] of [
-		["cli.js", "runCli", FAST_COMMANDS],
+	for (const [file, run, commands, handover] of [
+		["cli.js", "runCli", FAST_COMMANDS, true],
 		["octocode-api.js", "runApiCli"],
 		["rpc-entry.js", "runRpcEntry"],
 	]) {
-		writeFileSync(join(bundleDir, file), launcherSource(run, commands));
+		writeFileSync(join(bundleDir, file), launcherSource(run, commands, handover === true));
 		chmodSync(join(bundleDir, file), 0o755);
 	}
 	const code = [...chunks, ...worker, ...indexWorker, ...watchWorker, ...fast].map((chunk) => chunk.fileName);
@@ -266,6 +265,21 @@ function copyAssets(hostedWorkspaces) {
 	copySandboxVendor(packageDir, bundleDir);
 	// The codemode tool's engine, read from `vendor/` beside the bundle file.
 	copyCodemodeWasm(packageDir, bundleDir);
+	// Stage built Rust native binaries (octocode-tui + octocode-core.node) for the current platform so the dist tree is self-contained.
+	const rustRelease = join(repoRoot, "target", "release");
+	const rustPlatformDir = join(dist, "native", "rust", `${process.platform}-${process.arch}`);
+	const tuiName = process.platform === "win32" ? "octocode-tui.exe" : "octocode-tui";
+	const tuiSrc = join(rustRelease, tuiName);
+	const coreSrc = join(rustRelease, "octocode-core.node");
+	if (existsSync(tuiSrc) || existsSync(coreSrc)) {
+		mkdirSync(rustPlatformDir, { recursive: true });
+		if (existsSync(tuiSrc)) {
+			const dest = join(rustPlatformDir, tuiName);
+			cpSync(tuiSrc, dest);
+			if (process.platform !== "win32") chmodSync(dest, 0o755);
+		}
+		if (existsSync(coreSrc)) cpSync(coreSrc, join(rustPlatformDir, "octocode-core.node"));
+	}
 }
 
 export async function buildCodingAgent() {

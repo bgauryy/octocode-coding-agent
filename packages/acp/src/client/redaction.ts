@@ -1,11 +1,11 @@
 import type { SessionNotification } from "@agentclientprotocol/sdk";
 import {
-	redactData,
 	redactSecretFragments,
 	redactSecrets,
 	secretContinuesAfterLine,
 	unfinishedPrivateKey,
 } from "@octocodeai/octocode-common/sanitize";
+import type { AcpClientHost } from "../host-types.ts";
 import { cutText } from "@octocodeai/octocode-common/text";
 
 export const ACP_TEXT_BYTES = 64 * 1024;
@@ -204,8 +204,12 @@ export function textStreamKey(notification: SessionNotification): string {
 }
 
 /** Small replies retain their notification shapes; streamed secret spans may cross metadata changes. */
-export function redactedUpdates(updates: readonly SessionNotification[], archived: boolean): SessionNotification[] {
-	const safe = redactData(updates) as SessionNotification[];
+export function redactedUpdates(
+	redact: AcpClientHost["redact"],
+	updates: readonly SessionNotification[],
+	archived: boolean,
+): SessionNotification[] {
+	const safe = redact(updates) as SessionNotification[];
 	const groups = new Map<string, Array<{ source: string; update: TextUpdate }>>();
 	for (let index = 0; index < updates.length; index++) {
 		const source = textUpdate(updates[index]);

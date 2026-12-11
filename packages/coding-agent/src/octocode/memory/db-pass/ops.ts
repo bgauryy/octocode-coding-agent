@@ -19,8 +19,8 @@ const Title = Type.String({ minLength: 3, maxLength: 200 });
 const Body = Type.String({ maxLength: 800 });
 const Keywords = Type.String({ maxLength: 120 });
 
-const DbOpSchema = Type.Union([
-	Type.Object(
+const DB_OP_SCHEMAS = {
+	add: Type.Object(
 		{
 			op: Type.Literal("add"),
 			scope: Type.Union([Type.Literal("project"), Type.Literal("workspace")]),
@@ -31,7 +31,7 @@ const DbOpSchema = Type.Union([
 		},
 		{ additionalProperties: false },
 	),
-	Type.Object(
+	merge: Type.Object(
 		{
 			op: Type.Literal("merge"),
 			targets: Type.Array(Id, { minItems: 2, maxItems: 6 }),
@@ -42,15 +42,15 @@ const DbOpSchema = Type.Union([
 		},
 		{ additionalProperties: false },
 	),
-	Type.Object(
-		{ op: Type.Literal("supersede"), old: Id, by: Id, reason: Type.String({ minLength: 3, maxLength: 200 }) },
+	supersede: Type.Object(
+		{ op: Type.Literal("supersede"), old: Id, by: Id, reason: Type.String({ minLength: 3, maxLength: 500 }) },
 		{ additionalProperties: false },
 	),
-	Type.Object(
-		{ op: Type.Literal("promote"), id: Id, evidence: Type.String({ minLength: 8, maxLength: 300 }) },
+	promote: Type.Object(
+		{ op: Type.Literal("promote"), id: Id, evidence: Type.String({ minLength: 8, maxLength: 500 }) },
 		{ additionalProperties: false },
 	),
-	Type.Object(
+	split: Type.Object(
 		{
 			op: Type.Literal("split"),
 			id: Id,
@@ -64,9 +64,21 @@ const DbOpSchema = Type.Union([
 		},
 		{ additionalProperties: false },
 	),
-	Type.Object({ op: Type.Literal("noop") }, { additionalProperties: false }),
+	noop: Type.Object({ op: Type.Literal("noop") }, { additionalProperties: false }),
+} as const;
+const DB_OP_NAMES = Object.keys(DB_OP_SCHEMAS).join(", ");
+const DbOpSchema = Type.Union([
+	DB_OP_SCHEMAS.add,
+	DB_OP_SCHEMAS.merge,
+	DB_OP_SCHEMAS.supersede,
+	DB_OP_SCHEMAS.promote,
+	DB_OP_SCHEMAS.split,
+	DB_OP_SCHEMAS.noop,
 ]);
-const ReplySchema = Type.Object({ ops: Type.Array(DbOpSchema, { maxItems: 40 }) }, { additionalProperties: false });
+const ReplyEnvelopeSchema = Type.Object(
+	{ ops: Type.Array(Type.Unknown(), { maxItems: 40 }) },
+	{ additionalProperties: false },
+);
 
 export type DbOp = Static<typeof DbOpSchema>;
 
@@ -111,13 +123,35 @@ export function parseDbOps(text: string, shown: ShownNotes, maxOps = MAX_DB_OPS)
 	} catch (error) {
 		throw new Error(`the reply is not JSON (${errorMessage(error)})`, { cause: error });
 	}
-	if (!Value.Check(ReplySchema, value)) {
-		const problems = [...Value.Errors(ReplySchema, value)]
+	if (!Value.Check(ReplyEnvelopeSchema, value)) {
+		const problems = [...Value.Errors(ReplyEnvelopeSchema, value)]
 			.slice(0, 5)
 			.map((error) => `${error.instancePath || "/"} ${error.message}`);
 		throw new Error(`the reply is not {"ops": [...]} of valid ops: ${problems.join("; ")}`);
 	}
-	const ops = value.ops.filter((op) => op.op !== "noop");
+	const schemaProblems: string[] = [];
+	for (const [index, item] of value.ops.entries()) {
+		if (typeof item !== "object" || item === null || Array.isArray(item)) {
+			schemaProblems.push(`/ops/${index} must be object`);
+			continue;
+		}
+		const op = (item as Record<string, unknown>).op;
+		if (typeof op !== "string" || !Object.hasOwn(DB_OP_SCHEMAS, op)) {
+			schemaProblems.push(`/ops/${index}/op must be one of ${DB_OP_NAMES} (got ${JSON.stringify(op) ?? "undefined"})`);
+			continue;
+		}
+		const schema = DB_OP_SCHEMAS[op as keyof typeof DB_OP_SCHEMAS];
+		if (!Value.Check(schema, item)) {
+			for (const error of Value.Errors(schema, item)) {
+				schemaProblems.push(`/ops/${index} (${op})${error.instancePath} ${error.message}`);
+				if (schemaProblems.length >= 5) break;
+			}
+		}
+		if (schemaProblems.length >= 5) break;
+	}
+	if (schemaProblems.length > 0)
+		throw new Error(`the reply is not {"ops": [...]} of valid ops: ${schemaProblems.slice(0, 5).join("; ")}`);
+	const ops = (value.ops as DbOp[]).filter((op) => op.op !== "noop");
 	const problems = ops.flatMap((op, index) => {
 		const problem = checkOp(op, shown);
 		return problem ? [`op ${index + 1} (${op.op}): ${problem}`] : [];

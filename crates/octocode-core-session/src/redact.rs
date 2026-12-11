@@ -250,6 +250,22 @@ fn redact_record(record: &Map<String, Value>, depth: usize) -> Map<String, Value
         .collect()
 }
 
+/// `value` with credentials removed from every string it holds, with no field or kind exempt: the policy of evidence
+/// shown to a client (a snapshot, an event), as opposed to a session line (`redact_entry`).
+#[must_use]
+pub fn redact_all_strings(value: &Value) -> Value {
+    match value {
+        Value::String(text) => Value::String(redact_cow(text).into_owned()),
+        Value::Array(items) => Value::Array(items.iter().map(redact_all_strings).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, item)| (key.clone(), redact_all_strings(item)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
 /// `entry` with credentials removed from its text; a system message entry is left as it is.
 #[must_use]
 pub fn redact_entry(entry: &Value) -> Value {
@@ -302,6 +318,26 @@ mod tests {
                 "{input}"
             );
         }
+    }
+
+    /// A client-facing value is redacted everywhere: the fields a session line keeps as written are not exempt.
+    #[test]
+    fn redacts_every_string_of_a_value_without_exemptions() {
+        let key = format!("sk-{}", "q".repeat(24));
+        let value = json!({
+            "requestTrace": key,
+            "thoughtSignature": key,
+            "message": {"role": "system", "content": [key, {"type": "image", "data": key}]},
+            "n": 1.5, "flag": true, "none": null,
+        });
+        let out = redact_all_strings(&value);
+        assert_eq!(out["requestTrace"], "[redacted]");
+        assert_eq!(out["thoughtSignature"], "[redacted]");
+        assert_eq!(out["message"]["content"][0], "[redacted]");
+        assert_eq!(out["message"]["content"][1]["data"], "[redacted]");
+        assert_eq!(out["n"], 1.5);
+        assert_eq!(out["none"], Value::Null);
+        assert_eq!(redact_all_strings(&json!("fine")), "fine");
     }
 
     #[test]

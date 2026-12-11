@@ -234,7 +234,24 @@ export function mergeEvents(
 	applicationSessionId: string | undefined,
 ): WorkspaceSnapshot {
 	const extra = applicationSessionId === domain.sessionId ? application : [];
-	return { ...domain, events: [...domain.events, ...extra].sort((a, b) => a.at - b.at).slice(-EVENT_LIMIT) };
+	return { ...domain, events: mergeOrdered(domain.events, extra) };
+}
+
+const isTimeOrdered = (events: readonly WorkspaceEvent[]) =>
+	events.every((e, i) => i === 0 || events[i - 1].at <= e.at);
+
+/** The newest EVENT_LIMIT of two lists by time, domain first on ties; walks from the newest end of ordered inputs. */
+function mergeOrdered(first: readonly WorkspaceEvent[], second: readonly WorkspaceEvent[]): WorkspaceEvent[] {
+	if (!isTimeOrdered(first) || !isTimeOrdered(second)) {
+		return [...first, ...second].sort((a, b) => a.at - b.at).slice(-EVENT_LIMIT);
+	}
+	const out: WorkspaceEvent[] = [];
+	let i = first.length - 1;
+	let j = second.length - 1;
+	while (out.length < EVENT_LIMIT && (i >= 0 || j >= 0)) {
+		out.push(j < 0 || (i >= 0 && first[i].at > second[j].at) ? first[i--] : second[j--]);
+	}
+	return out.reverse();
 }
 
 export type ConnectionTone = "live" | "connecting" | "error";
@@ -321,10 +338,15 @@ export function terminalEntries(events: readonly FeedEvent[]): TerminalEntry[] {
  * A tool event's lines with colour codes removed: the tool name first, then its output. The workspace path appends
  * " failed" to the name of a failed call; the outcome already says so.
  */
+const headlines = new WeakMap<WorkspaceEvent, string[]>();
 function toolHeadline(event: WorkspaceEvent): string[] {
+	const cached = headlines.get(event);
+	if (cached) return cached;
 	// Output usually ends with a newline; trailing whitespace would render as blank lines.
 	const [name = "", ...lines] = stripAnsi(event.text).trimEnd().split("\n");
-	return [displayToolName(event.outcome === "failed" ? name.replace(/ failed$/, "") : name), ...lines];
+	const headline = [displayToolName(event.outcome === "failed" ? name.replace(/ failed$/, "") : name), ...lines];
+	headlines.set(event, headline);
+	return headline;
 }
 
 /** MCP tools are registered as `mcp__<server>__<tool>`; the host labels them `server/tool`, and so does the feed. */

@@ -1,9 +1,9 @@
-import type { ApplicationFrame, ApplicationMessage } from "@octocodeai/octocode-contracts";
-import { Text } from "@octocodeai/octocode-tui";
+import type { ApplicationFrame, ApplicationMessage, ToolDisplay } from "@octocodeai/octocode-contracts";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { MessageRenderer } from "../src/core/features/index.ts";
 import { renderFrameMessages, renderHistoryMessages } from "../src/modes/rust-tui/message-render.ts";
 import { registerExternalMessageRenderer } from "../src/octocode/api/bridge/renderer.ts";
+import { fenceUntrusted } from "../src/octocode/shared/fence.ts";
 import { EXTERNAL_MESSAGE_TYPE } from "../src/octocode/shared/messages.ts";
 import { initTheme } from "../src/theme/theme.ts";
 
@@ -16,7 +16,8 @@ const custom = (customType: string, text: string, extra: Partial<ApplicationMess
 	...extra,
 });
 
-const upper: MessageRenderer = (message) => new Text(`<<${String(message.content).toUpperCase()}>>`, 0, 0);
+const upper: MessageRenderer = (message) => ({ title: String(message.content).toUpperCase(), blocks: [] });
+const card = (title: string): ToolDisplay[] => [{ title, blocks: [] }];
 const find = (type: string) => (type === "known" ? upper : undefined);
 const frame = (message: ApplicationMessage): ApplicationFrame => ({
 	protocolVersion: 1,
@@ -30,8 +31,8 @@ const messageOf = (out: ApplicationFrame) => (out as { event: { message: Applica
 describe("custom messages for the Rust client", () => {
 	beforeAll(() => initTheme("dark"));
 
-	it("attaches the registered renderer's rows to a custom message in every frame that carries messages", () => {
-		expect(messageOf(renderFrameMessages(frame(custom("known", "hi")), find)).rendered).toEqual(["<<HI>>"]);
+	it("attaches the registered renderer's cards to a custom message in every frame that carries messages", () => {
+		expect(messageOf(renderFrameMessages(frame(custom("known", "hi")), find)).cards).toEqual(card("HI"));
 		const snapshot = renderFrameMessages(
 			{
 				protocolVersion: 1,
@@ -42,9 +43,9 @@ describe("custom messages for the Rust client", () => {
 			},
 			find,
 		) as { snapshot: { messages: ApplicationMessage[] } };
-		expect(snapshot.snapshot.messages.map((m) => m.rendered)).toEqual([["<<A>>"], undefined]);
+		expect(snapshot.snapshot.messages.map((m) => m.cards)).toEqual([card("A"), undefined]);
 		const page = renderHistoryMessages({ messages: [custom("known", "c")], tools: [], hasMore: false }, find);
-		expect(page.messages[0]?.rendered).toEqual(["<<C>>"]);
+		expect(page.messages[0]?.cards).toEqual(card("C"));
 	});
 
 	it("leaves a message alone when no renderer exists, it is hidden, or the renderer fails or draws nothing", () => {
@@ -52,13 +53,13 @@ describe("custom messages for the Rust client", () => {
 		// Nothing is drawn for it; the client is told only what to call it.
 		expect(renderFrameMessages(frame(plain), find)).toEqual(frame({ ...plain, label: "other" }));
 		const hidden = custom("known", "x", { display: false });
-		expect(messageOf(renderFrameMessages(frame(hidden), find)).rendered).toBeUndefined();
+		expect(messageOf(renderFrameMessages(frame(hidden), find)).cards).toBeUndefined();
 		const boom = () => {
 			throw new Error("boom");
 		};
-		expect(messageOf(renderFrameMessages(frame(custom("known", "x")), () => boom as never)).rendered).toBeUndefined();
-		const empty = () => new Text("", 0, 0);
-		expect(messageOf(renderFrameMessages(frame(custom("known", "x")), () => empty as never)).rendered).toBeUndefined();
+		expect(messageOf(renderFrameMessages(frame(custom("known", "x")), () => boom as never)).cards).toBeUndefined();
+		const empty = () => [];
+		expect(messageOf(renderFrameMessages(frame(custom("known", "x")), () => empty as never)).cards).toBeUndefined();
 	});
 
 	it("tells the client how a host notice ended from the producer's own data, never from its words", () => {
@@ -93,18 +94,11 @@ describe("custom messages for the Rust client", () => {
 		expect(restored.collapse).toBe("notice");
 	});
 
-	it("draws a custom message at the width the client reports", () => {
-		const widths: number[] = [];
-		const probe: MessageRenderer = () => ({
-			render: (width: number) => {
-				widths.push(width);
-				return ["x"];
-			},
-			invalidate() {},
-		});
-		renderFrameMessages(frame(custom("known", "a")), () => probe, 60);
-		renderFrameMessages(frame(custom("known", "a")), () => probe);
-		expect(widths).toEqual([60, 100]);
+	it("takes one card or a list, and bounds the list", () => {
+		const many = () => Array.from({ length: 80 }, (_, index) => ({ title: `c${index}`, blocks: [] }));
+		expect(messageOf(renderFrameMessages(frame(custom("known", "a")), () => many)).cards).toHaveLength(50);
+		const one = () => ({ title: "one", blocks: [] });
+		expect(messageOf(renderFrameMessages(frame(custom("known", "a")), () => one)).cards).toEqual(card("one"));
 	});
 
 	it("hands the client the origin and the body of a message the event loop wrapped, not the header", () => {
@@ -153,18 +147,39 @@ describe("custom messages for the Rust client", () => {
 		expect(plain.text).toBe("no header");
 	});
 
-	it("draws an external message as external, with the sender's claim and its text kept free of control sequences", () => {
+	it("describes an external message as external, with the sender's claim and its text", () => {
 		let renderer: MessageRenderer | undefined;
 		registerExternalMessageRenderer({
 			renderers: { message: (_type: string, r: MessageRenderer) => (renderer = r) },
 		} as never);
-		const message = custom(EXTERNAL_MESSAGE_TYPE, "[src external]\nhello \u001b]0;pwn\u0007there", {
+		const message = custom(EXTERNAL_MESSAGE_TYPE, fenceUntrusted("from the API", "hello \u001b]0;pwn\u0007there"), {
 			details: { from: "cli", at: 0 },
 		});
-		const rows = (messageOf(renderFrameMessages(frame(message), () => renderer)).rendered ?? []).join("\n");
-		expect(rows).toContain("external");
-		expect(rows).toContain("says it is cli");
-		expect(rows).toContain("another process, not you");
-		expect(rows).not.toContain("\u001b]0;pwn");
+		const [external] = messageOf(renderFrameMessages(frame(message), () => renderer)).cards ?? [];
+		expect(external).toMatchObject({ title: "✉ external", summary: "says it is cli" });
+		expect(external?.meta?.[0]).toBe("another process, not you");
+		const body = JSON.stringify(external?.blocks);
+		expect(body).toContain("hello");
+		expect(body).toContain("there");
+		expect(body).not.toContain("\\u001b");
+	});
+
+	it("preserves exact frame reference identity when no message changes so zero-copy JSON caching survives", () => {
+		const assistant: ApplicationMessage = {
+			id: "m1",
+			role: "assistant",
+			text: "hello",
+			complete: true,
+		};
+		const completed = frame(assistant);
+		expect(renderFrameMessages(completed, find)).toBe(completed);
+		const snap: ApplicationFrame = {
+			protocolVersion: 1,
+			cursor: { sessionId: "s", epoch: "e", sequence: 2 },
+			at: 0,
+			type: "snapshot",
+			snapshot: { messages: [assistant] } as never,
+		};
+		expect(renderFrameMessages(snap, find)).toBe(snap);
 	});
 });

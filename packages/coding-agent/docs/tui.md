@@ -248,7 +248,7 @@ yarn build:rust   # once, from an Octocode source checkout
 octocode          # Rust terminal UI
 ```
 
-Octocode looks for the binary in the `target/release` and `target/debug` folders of the checkout it runs from. To use one built elsewhere, set `OCTOCODE_RUST_TUI_BIN` to its path; when that path does not exist, Octocode does not look anywhere else.
+`octocode` is the Rust program: it draws the first screen, then runs Node as its host. Print mode, RPC, commands and piped input run in Node alone. Started as `node cli.js`, Octocode hands over to the binary in the `target/release` or `target/debug` folder of its checkout; to use one built elsewhere, set `OCTOCODE_RUST_TUI_BIN` to its path (a missing path is an error, with no search elsewhere).
 
 When the Rust UI cannot run, Octocode prints the reason and exits with code 1, pointing at `yarn build:rust` and print mode:
 
@@ -256,7 +256,8 @@ When the Rust UI cannot run, Octocode prints the reason and exits with code 1, p
 | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | Windows                                                                | The Rust UI needs a Unix terminal; use print mode                               |
 | The binary is not found, or `OCTOCODE_RUST_TUI_BIN` names no file      | Build it with `yarn build:rust`, or set `OCTOCODE_RUST_TUI_BIN` to the binary   |
-| The binary does not start, or does not greet Octocode within 5 seconds | Octocode exits with the reason; nothing was sent                                |
+| Node is missing or the bundle is not built                             | The UI prints the reason and exits 1                                            |
+| Node crashes while the UI runs                                         | The terminal is restored, then Node's last output and exit code are printed     |
 | The Rust UI crashes                                                    | Open questions close with their safe default and Octocode exits with the reason |
 
 The session itself is the same: prompts, tools, permissions, queued messages, `/` commands and `!` commands run in Octocode, and the Rust UI only draws and sends what you type. Questions asked before the session starts (trusting the starting folder, first-time setup) use the Rust UI's start screen (plain prompts without a terminal); after that the Rust UI draws everything until it exits. It draws both modes: fullscreen, and regular with `--tui-mode regular` or `"tuiMode": "regular"`. In regular mode it stays on your terminal's main screen: each message, once finished, is written into the terminal's scrollback, and only the reply still streaming, the editor and the footer are redrawn below it. A resize, a theme change or a session switch clears the screen and scrollback and writes the transcript again. Images show as text there, and the terminal keeps the mouse, so `/mouse` changes nothing. `OCTOCODE_TUI_INLINE` is ignored with a warning. While it runs, Octocode's own console output goes to `octocode-console.log` in the agent folder instead of over the screen. On exit from fullscreen it prints the transcript or the resume command as `fullscreenExitOutput` says; in regular mode the transcript is already in scrollback, and the rest of it (a reply cut short included) is written there. Both then print `To resume this session: …`.

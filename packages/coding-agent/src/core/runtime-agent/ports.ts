@@ -26,8 +26,8 @@ export type RuntimePortName =
 export interface PortCallContext<P extends RuntimePortName> {
 	/** Aborts when the runtime cancels this call (the run was cancelled or the call timed out). */
 	signal: AbortSignal;
-	/** Stream one chunk of a port that streams (`model.stream`, `tool.execute`). */
-	chunk: (payload: P extends "model.stream" | "tool.execute" ? HostChunkPayload<P> : never) => void;
+	/** Stream one chunk of a port that streams (`model.stream`, `tool.execute`); false if dropped/aborted. */
+	chunk: (payload: P extends "model.stream" | "tool.execute" ? HostChunkPayload<P> : never) => boolean | void;
 }
 
 type PortHandler<P extends RuntimePortName> = (

@@ -10,8 +10,8 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
-use std::sync::{Arc, mpsc};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, OnceLock, mpsc};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// Lines queued for the writer; a drop past this many is counted and reported, not waited for.
 const QUEUE: usize = 4_096;
@@ -60,6 +60,18 @@ fn clean(value: &str) -> String {
         out.push('…');
     }
     out
+}
+
+static START: OnceLock<Instant> = OnceLock::new();
+
+/// Marks the process start; `main` calls it first, and a later call changes nothing.
+pub fn mark_start() {
+    START.get_or_init(Instant::now);
+}
+
+/// Milliseconds since `mark_start`, for the startup timing lines.
+pub fn since_start_ms() -> u128 {
+    START.get_or_init(Instant::now).elapsed().as_millis()
 }
 
 fn now_ms() -> u128 {

@@ -2,13 +2,17 @@
 //! Every line becomes an `Action::Host` or, when it does not decode, an `Action::DecodeFailed` (never dropped); EOF
 //! becomes `Action::Disconnected`.
 
+use std::io::{self, BufRead, BufReader, Write};
+use std::thread;
+
 use anyhow::Result;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 
-use crate::protocol::{ClientFrame, decode_host_line, encode_client_frame};
+use crate::protocol::{ClientFrame, DecodeError, decode_host_line, encode_client_frame};
 use crate::store::Action;
+
+/// Hard upper bound on a single NDJSON frame from the host (matches TS `MAX_CLIENT_LINE_CHARS` = 32 MiB).
+const MAX_HOST_LINE_BYTES: usize = 32 * 1024 * 1024;
 
 /// Converts one host line to an action.
 pub fn line_action(line: &str) -> Option<Action> {
@@ -34,8 +38,8 @@ pub fn parse_fd(value: &str) -> Result<i32> {
 /// spawns never inherits the host's channel. Call it before anything spawns a process, inside the tokio runtime.
 #[cfg(unix)]
 pub fn connect_fd(fd: i32, actions: mpsc::Sender<Action>) -> Result<mpsc::Sender<ClientFrame>> {
-    let stream = UnixStream::from_std(adopt_fd(fd)?)?;
-    Ok(start(stream, actions))
+    let stream = adopt_fd(fd)?;
+    start(stream, actions)
 }
 
 #[cfg(not(unix))]
@@ -97,59 +101,134 @@ fn adopt_fd(fd: i32) -> Result<std::os::unix::net::UnixStream> {
     }
     // SAFETY: the host passed this fd to this process alone and nothing else here owns it; the stream closes it.
     let stream = unsafe { std::os::unix::net::UnixStream::from_raw_fd(fd) };
-    stream.set_nonblocking(true)?;
+    stream.set_nonblocking(false)?;
     Ok(stream)
 }
 
-/// Starts the reader and writer tasks over `stream`. Returns the bounded frame sender.
-fn start(stream: UnixStream, actions: mpsc::Sender<Action>) -> mpsc::Sender<ClientFrame> {
-    let (read_half, mut write_half) = stream.into_split();
+/// Reads one newline-delimited frame into `buf` up to `MAX_HOST_LINE_BYTES`. Returns `Ok(None)` on EOF,
+/// `Ok(Some(true))` for a line within budget, or `Ok(Some(false))` if oversized (draining through `\n`).
+#[cfg(unix)]
+fn read_line_capped<R: BufRead>(reader: &mut R, buf: &mut Vec<u8>) -> io::Result<Option<bool>> {
+    buf.clear();
+    let mut oversized = false;
+    loop {
+        let available = match reader.fill_buf() {
+            Ok(slice) => slice,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        if available.is_empty() {
+            return if buf.is_empty() && !oversized {
+                Ok(None)
+            } else {
+                Ok(Some(!oversized))
+            };
+        }
+        let (take, found_newline) = match available.iter().position(|&b| b == b'\n') {
+            Some(pos) => (pos + 1, true),
+            None => (available.len(), false),
+        };
+        if !oversized {
+            if buf.len().saturating_add(take) > MAX_HOST_LINE_BYTES {
+                oversized = true;
+                buf.clear();
+            } else {
+                buf.extend_from_slice(&available[..take]);
+            }
+        }
+        reader.consume(take);
+        if found_newline {
+            if !oversized {
+                if buf.ends_with(b"\n") {
+                    buf.pop();
+                }
+                if buf.ends_with(b"\r") {
+                    buf.pop();
+                }
+            }
+            return Ok(Some(!oversized));
+        }
+    }
+}
+
+/// Starts dedicated reader and writer OS threads over `stream` so large `serde_json` decodes/encodes never stall
+/// the single-threaded Tokio UI loop. Bounded `actions` applies backpressure via `blocking_send`.
+#[cfg(unix)]
+fn start(
+    stream: std::os::unix::net::UnixStream,
+    actions: mpsc::Sender<Action>,
+) -> Result<mpsc::Sender<ClientFrame>> {
+    let read_stream = stream.try_clone()?;
+    let mut write_stream = stream;
     let (frames_tx, mut frames_rx) = mpsc::channel::<ClientFrame>(1024);
 
     let reader_actions = actions.clone();
-    tokio::spawn(async move {
-        let mut lines = BufReader::new(read_half).lines();
-        let reason = loop {
-            match lines.next_line().await {
-                Ok(Some(line)) => {
-                    if let Some(action) = line_action(&line)
-                        && reader_actions.send(action).await.is_err()
-                    {
-                        return;
+    thread::Builder::new()
+        .name("tui-ipc-reader".to_string())
+        .spawn(move || {
+            let mut reader = BufReader::with_capacity(64 * 1024, read_stream);
+            let mut raw = Vec::with_capacity(4096);
+            let reason = loop {
+                match read_line_capped(&mut reader, &mut raw) {
+                    Ok(Some(true)) => {
+                        let action = match std::str::from_utf8(&raw) {
+                            Ok(line) => line_action(line),
+                            Err(error) => Some(Action::DecodeFailed(DecodeError {
+                                frame_type: None,
+                                message: format!("invalid UTF-8 frame: {error}"),
+                            })),
+                        };
+                        if raw.capacity() > 256 * 1024 {
+                            raw.shrink_to(64 * 1024);
+                        }
+                        if let Some(action) = action
+                            && reader_actions.blocking_send(action).is_err()
+                        {
+                            return;
+                        }
                     }
-                }
-                Ok(None) => break "the host closed the connection".to_string(),
-                Err(error) => break error.to_string(),
-            }
-        };
-        let _ = reader_actions.send(Action::Disconnected { reason }).await;
-    });
-
-    tokio::spawn(async move {
-        while let Some(frame) = frames_rx.recv().await {
-            let line = match encode_client_frame(&frame) {
-                Ok(line) => line,
-                Err(error) => {
-                    let _ = actions
-                        .send(Action::Notice {
-                            level: crate::store::NoticeLevel::Error,
-                            text: format!("Could not encode a frame for the host: {error}"),
-                        })
-                        .await;
-                    continue;
+                    Ok(Some(false)) => {
+                        let action = Action::DecodeFailed(DecodeError {
+                            frame_type: None,
+                            message: format!(
+                                "host frame exceeded {MAX_HOST_LINE_BYTES} byte limit"
+                            ),
+                        });
+                        if reader_actions.blocking_send(action).is_err() {
+                            return;
+                        }
+                    }
+                    Ok(None) => break "the host closed the connection".to_string(),
+                    Err(error) => break error.to_string(),
                 }
             };
-            if write_half.write_all(line.as_bytes()).await.is_err()
-                || write_half.flush().await.is_err()
-            {
-                break;
-            }
-        }
-        // The sender is gone (the client is quitting) or the host stopped reading: close our side cleanly.
-        let _ = write_half.shutdown().await;
-    });
+            let _ = reader_actions.blocking_send(Action::Disconnected { reason });
+        })?;
 
-    frames_tx
+    thread::Builder::new()
+        .name("tui-ipc-writer".to_string())
+        .spawn(move || {
+            while let Some(frame) = frames_rx.blocking_recv() {
+                let line = match encode_client_frame(&frame) {
+                    Ok(line) => line,
+                    Err(error) => {
+                        let _ = actions.blocking_send(Action::Notice {
+                            level: crate::store::NoticeLevel::Error,
+                            text: format!("Could not encode a frame for the host: {error}"),
+                        });
+                        continue;
+                    }
+                };
+                if write_stream.write_all(line.as_bytes()).is_err() || write_stream.flush().is_err()
+                {
+                    break;
+                }
+            }
+            // The sender is gone (the client is quitting) or the host stopped reading: close our side cleanly.
+            let _ = write_stream.shutdown(std::net::Shutdown::Write);
+        })?;
+
+    Ok(frames_tx)
 }
 
 #[cfg(test)]
@@ -158,7 +237,8 @@ mod tests {
     use std::os::fd::{AsRawFd, IntoRawFd};
     use std::time::Duration;
 
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as AsyncBufReader};
+    use tokio::net::UnixStream;
 
     use super::*;
     use crate::protocol::HostFrame;
@@ -198,7 +278,7 @@ mod tests {
         host.set_nonblocking(true).unwrap();
         let host = UnixStream::from_std(host).unwrap();
         let (read, mut write) = host.into_split();
-        let mut lines = BufReader::new(read).lines();
+        let mut lines = AsyncBufReader::new(read).lines();
 
         frames
             .send(ClientFrame::Resync {
@@ -291,5 +371,25 @@ mod tests {
             count += 1;
         }
         assert_eq!(count, 32);
+    }
+
+    #[test]
+    fn read_line_capped_rejects_oversized_line_and_keeps_framing() {
+        let huge = format!(
+            "{}\n{{\"type\":\"ui.dismiss\",\"id\":\"ok\"}}\n",
+            "a".repeat(MAX_HOST_LINE_BYTES + 16)
+        );
+        let mut reader = std::io::BufReader::new(huge.as_bytes());
+        let mut buf = Vec::new();
+        assert_eq!(
+            read_line_capped(&mut reader, &mut buf).unwrap(),
+            Some(false)
+        );
+        assert_eq!(read_line_capped(&mut reader, &mut buf).unwrap(), Some(true));
+        assert_eq!(
+            std::str::from_utf8(&buf).unwrap(),
+            r#"{"type":"ui.dismiss","id":"ok"}"#
+        );
+        assert_eq!(read_line_capped(&mut reader, &mut buf).unwrap(), None);
     }
 }

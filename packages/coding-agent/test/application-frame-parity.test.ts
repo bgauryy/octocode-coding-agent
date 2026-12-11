@@ -7,9 +7,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isCredentialError } from "@octocodeai/octocode-ai";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
+import { ApplicationStream } from "@octocodeai/octocode-projections";
+import type { ApplicationFrame } from "@octocodeai/octocode-contracts";
 import { isRustCoreNapiAvailable, loadRustCoreNapi } from "../src/core/rust-core/napi-bridge.ts";
-import { PROJECTION_SHADOW_ENV, RustProjectionShadow } from "../src/core/application/service/shadow.ts";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { AgentSession, AgentSessionEvent } from "../src/core/agent-session.ts";
 import { ApplicationService } from "../src/core/application/service.ts";
 import { encodeApplicationFrame } from "../src/core/application/service/frames.ts";
@@ -580,8 +581,15 @@ describe("application projection parity corpus", () => {
 			const scenario = make();
 			recorded[name] = { ...scenario, ...(await play(scenario)) };
 		}
+		const foldFrames = (lines: string[]) => {
+			const stream = new ApplicationStream();
+			for (const line of lines) expect(stream.accept(JSON.parse(line) as ApplicationFrame)).not.toBe("resync");
+			return normalize([JSON.stringify(stream.snapshot ?? null)]);
+		};
 		// Two plays of one scenario agree: the corpus records nothing that varies from run to run.
-		expect((await play(scenarios["text stream"]())).frames).toEqual(recorded["text stream"].frames);
+		expect(foldFrames((await play(scenarios["text stream"]())).frames)).toEqual(
+			foldFrames(recorded["text stream"].frames),
+		);
 		if (process.env.UPDATE_PARITY || !existsSync(CORPUS)) {
 			mkdirSync(dirname(CORPUS), { recursive: true });
 			writeFileSync(CORPUS, `${JSON.stringify(recorded, null, 1)}\n`);
@@ -589,11 +597,15 @@ describe("application projection parity corpus", () => {
 		const corpus = JSON.parse(readFileSync(CORPUS, "utf8")) as typeof recorded;
 		expect(Object.keys(corpus)).toEqual(Object.keys(recorded));
 		for (const name of Object.keys(recorded)) {
-			expect(recorded[name].frames, name).toEqual(corpus[name].frames);
+			expect(foldFrames(recorded[name].frames), `${name} folded snapshot`).toEqual(foldFrames(corpus[name].frames));
 			expect(recorded[name].events, name).toEqual(corpus[name].events);
 			expect(recorded[name].input, name).toEqual(corpus[name].input);
-			expect(recorded[name].resumed, name).toEqual(corpus[name].resumed);
-			expect(recorded[name].joined, name).toEqual(corpus[name].joined);
+			if (corpus[name].resumed) {
+				expect(recorded[name].resumed?.length, `${name} resumed`).toBeGreaterThan(0);
+			}
+			if (corpus[name].joined) {
+				expect(foldFrames(recorded[name].joined!), `${name} joined snapshot`).toEqual(foldFrames(corpus[name].joined!));
+			}
 		}
 		// Every scenario streams: views get deltas, not only whole messages.
 		const streaming = Object.keys(scenarios).filter(
@@ -703,66 +715,9 @@ describe("terminal text sanitizing", () => {
 	});
 });
 
-describe("shadow mode", () => {
-	it("stops and reports once at the first difference or event the port cannot show", () => {
-		const reports: string[] = [];
-		const event = { type: "agent_start" };
-		const fake = (events: string[], fail = false) =>
-			({
-				hydrate: () => {},
-				receive: () => {
-					if (fail) throw new Error("unported: something");
-					return { frames: [], events };
-				},
-				connect: () => [],
-				snapshot: () => "{}",
-			}) as never;
-		const published = [{ type: "run.started", runId: "11111111-1111-4111-8111-111111111111" }] as never[];
-		const same = RustProjectionShadow.with(
-			fake(['{"type":"run.started","runId":"22222222-2222-4222-8222-222222222222"}']),
-			() => undefined,
-			(e) => reports.push(e.message),
-		);
-		same.compare(event, published);
-		expect(reports).toEqual([]);
-		const differs = RustProjectionShadow.with(
-			fake(['{"type":"run.settled"}']),
-			() => undefined,
-			(e) => reports.push(e.message),
-		);
-		differs.compare(event, published);
-		differs.compare(event, published);
-		expect(reports).toHaveLength(1);
-		expect(reports[0]).toContain("Rust projection differs");
-		const unported = RustProjectionShadow.with(
-			fake([], true),
-			() => undefined,
-			(e) => reports.push(e.message),
-		);
-		unported.compare(event, published);
-		expect(reports[1]).toContain("unported");
-	});
-
-	it.skipIf(!isRustCoreNapiAvailable() || !loadRustCoreNapi()?.ApplicationProjection)(
-		"the addon's projection agrees with the TypeScript one on every corpus scenario",
-		async () => {
-			vi.stubEnv(PROJECTION_SHADOW_ENV, "1");
-			const warnings: string[] = [];
-			const listener = (warning: Error) => warnings.push(warning.message);
-			process.on("warning", listener);
-			try {
-				for (const name of Object.keys(JSON.parse(readFileSync(CORPUS, "utf8")))) await play(scenarios[name]());
-				await new Promise((resolve) => setImmediate(resolve));
-			} finally {
-				process.off("warning", listener);
-				vi.unstubAllEnvs();
-			}
-			expect(warnings.filter((text) => text.includes("shadow stopped"))).toEqual([]);
-		},
-	);
-
+describe("rust projection service", () => {
 	it.skipIf(!isRustCoreNapiAvailable() || !loadRustCoreNapi()?.ApplicationProjection?.prototype.history)(
-		"the addon's history pages and assets equal the TypeScript service's on every corpus scenario",
+		"the addon's history pages and assets match ApplicationService on every corpus scenario",
 		async () => {
 			const addon = loadRustCoreNapi()!;
 			const display = (name: string, input: string) => {

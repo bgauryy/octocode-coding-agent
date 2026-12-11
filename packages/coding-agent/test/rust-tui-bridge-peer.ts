@@ -1,13 +1,15 @@
 /**
- * A scripted fd-3 peer standing in for the Rust client, for the bridge tests: a small Node program the bridge spawns as
- * its binary. It relays every host frame from fd 3 to the test over a private socket, and every line the test sends to
- * fd 3, so the test speaks the real protocol over the real transport. `{"__exit": n}` makes it exit with code `n`;
- * `{"__ignoreTerm": true}` makes it hang (it survives SIGTERM and a closed channel); `{"__ignoreInt": true}` makes it
- * survive SIGINT (as a client running an editor); `{"__closeChannel": true}` closes fd 3 and keeps it running;
- * `{"__kill": "SIGKILL"}` makes it die by that signal.
+ * A scripted peer standing in for the Rust client, for the bridge tests: a small Node program whose fd 3 is the channel
+ * the host adopts (the way the launcher's child adopts its fd 3). It relays every host frame from that channel to the
+ * test over a private socket, and every line the test sends back, so the test speaks the real protocol over the real
+ * transport. `{"__exit": n}` makes it exit with code `n`;
+ * `{"__closeChannel": true}` closes fd 3 and keeps it running; `{"__together": [frames]}` writes those frames in one write, so the host reads them in one chunk.
  */
 
+import { type ChildProcess, spawn } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import type { Duplex } from "node:stream";
+import { type AdoptClientOptions, adoptClient, type TerminalClient } from "../src/modes/rust-tui/transport.ts";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,6 +59,7 @@ relay.on("data", (chunk) => {
 			// Still running, as a client that closed its channel and goes on restoring the terminal.
 			setInterval(() => {}, 1000);
 		} else if ("__kill" in message) process.kill(process.pid, message.__kill);
+		else if ("__together" in message) host.write(message.__together.map((frame) => JSON.stringify(frame) + "\\n").join(""));
 		else host.write(line + "\\n");
 	}
 });
@@ -109,6 +112,8 @@ export class PeerClient {
 
 	attach(socket: Socket): void {
 		this.socket = socket;
+		// A peer that ended first closes its relay: a control line to it has no one to reach.
+		socket.on("error", () => {});
 		let buffer = "";
 		socket.setEncoding("utf8");
 		socket.on("data", (chunk: string) => {
@@ -228,26 +233,42 @@ export class PeerClient {
 	}
 }
 
-/** A peer binary and the socket it reports to; `connected` resolves with the client once the bridge spawned it. */
-export function createPeer(): { binary: string; connected: Promise<PeerClient>; close(): void } {
+/**
+ * A peer process and the socket it reports to. `client` is the host's end of the peer's fd 3 (created on first use);
+ * `connected` resolves with the test's side once the peer is up.
+ */
+export function createPeer(options: AdoptClientOptions = {}): {
+	client: TerminalClient;
+	connected: Promise<PeerClient>;
+	close(): void;
+} {
 	const dir = mkdtempSync(join(tmpdir(), "rust-tui-bridge-"));
 	const relay = join(dir, "relay.sock");
 	const binary = join(dir, "peer.mjs");
 	writeFileSync(binary, PEER(relay));
 	chmodSync(binary, 0o755);
-	const client = new PeerClient();
+	const peer = new PeerClient();
 	let server: Server | undefined;
 	const connected = new Promise<PeerClient>((resolve) => {
 		server = createServer((socket) => {
-			client.attach(socket);
-			resolve(client);
+			peer.attach(socket);
+			resolve(peer);
 		});
 		server.listen(relay);
 	});
+	let child: ChildProcess | undefined;
+	let client: TerminalClient | undefined;
 	return {
-		binary,
+		get client() {
+			if (!client) {
+				child = spawn(binary, ["--ipc-fd", "3"], { stdio: ["ignore", "ignore", "inherit", "pipe"] });
+				client = adoptClient({ ...options, channel: child.stdio[3] as Duplex });
+			}
+			return client;
+		},
 		connected,
 		close: () => {
+			child?.kill("SIGKILL");
 			server?.close();
 			rmSync(dir, { recursive: true, force: true });
 		},

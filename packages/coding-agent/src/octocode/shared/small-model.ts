@@ -4,7 +4,8 @@ import type { SideRetry } from "./side-retry.ts";
 /** A reply's text, the `provider/id` that wrote it and what the call used and cost (so a caller can record the spend). */
 export type SmallCallResult =
 	| { text: string; model: string; provider: string; modelId: string; usage: Usage }
-	| { error: string };
+	/** `shed`: the request limiter dropped a background call on purpose; nothing failed, a later trigger asks again. */
+	| { error: string; shed?: true };
 
 /**
  * The `small` purpose's caller (`subagents/small-call.ts`), which the composition root hands to the features that ask a

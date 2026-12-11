@@ -1,10 +1,7 @@
-import { Box, Text } from "@octocodeai/octocode-tui";
 import type { FeatureSetup } from "../../../core/features/index.ts";
 import { fencedBody } from "../../shared/fence.ts";
 import { formatClock } from "../../shared/format.ts";
 import { EXTERNAL_MESSAGE_TYPE } from "../../shared/messages.ts";
-import { resultBlock } from "../../render/tool.ts";
-import { TOOL_PREVIEW_LINES } from "../../../theme/theme-tui-helpers.ts";
 import { contentText } from "../../shared/util.ts";
 import { clip } from "../../shared/text.ts";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
@@ -17,26 +14,22 @@ function externalCallerLine(facts: Partial<ExternalFacts> | undefined): string {
 		.join(" · ");
 }
 
-/** `✉ external · says it is <client>`, the caller it claims, then its text: untrusted, so resultBlock sanitizes and previews it instead of Markdown. */
+/** `✉ external · says it is <client>`, the caller it claims, then its text: untrusted, so the client sanitizes and previews it instead of drawing Markdown. */
 export function registerExternalMessageRenderer(api: FeatureSetup): void {
-	api.renderers.message(EXTERNAL_MESSAGE_TYPE, (message, { expanded, outputPad }, theme) => {
+	api.renderers.message(EXTERNAL_MESSAGE_TYPE, (message) => {
 		const details = message.details as { from?: unknown; at?: unknown; external?: Partial<ExternalFacts> } | undefined;
 		const from = clip(typeof details?.from === "string" ? details.from : "API client", 60);
-		const text = contentText(message.content);
-		// The content is the fenced message the model reads; the header above says who sent it, so draw only the body.
-		const body = fencedBody(text);
+		// The content is the fenced message the model reads; the header says who sent it, so show only the body.
+		const body = sanitizeTerminalText(fencedBody(contentText(message.content))).trim();
 		const caller = clip(sanitizeTerminalText(externalCallerLine(details?.external)), 160);
-		const box = new Box(outputPad ?? 1, 0);
-		box.addChild(
-			new Text(
-				`${theme.fg("warning", "✉ external")} ${theme.fg("toolTitle", theme.bold(`says it is ${from}`))} ${theme.fg("dim", `· another process, not you · ${formatClock(typeof details?.at === "number" ? details.at : Date.now())}`)}`,
-				0,
-				0,
-			),
-		);
-		if (caller) box.addChild(new Text(theme.fg("dim", caller), 0, 0));
-		// A message, not a tool result: its first lines stay in view.
-		box.addChild(resultBlock(theme, { expanded }, { summary: "", body, error: false, max: TOOL_PREVIEW_LINES }));
-		return box;
+		return {
+			title: "✉ external",
+			summary: `says it is ${from}`,
+			meta: ["another process, not you", formatClock(typeof details?.at === "number" ? details.at : Date.now())],
+			blocks: [
+				...(caller ? [{ type: "text" as const, text: caller, tone: "muted" as const }] : []),
+				...(body ? [{ type: "text" as const, text: body }] : []),
+			],
+		};
 	});
 }

@@ -13,11 +13,12 @@ use std::sync::Arc;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
-use super::cells::{self, CellLayout, StreamCaches, transcript_layout};
+use super::cells::{self, CellLayout};
 use super::component::{Component, Ctx};
 use super::{ViewState, banner, transcript};
 use crate::protocol::ToolStatus;
 use crate::store::{Cell, CellBody, CellId};
+use crate::terminal::inline::encode_rows;
 
 /// What regular mode has written to scrollback.
 #[derive(Default)]
@@ -29,13 +30,21 @@ pub struct InlineView {
     printed: bool,
     /// The last committed cell was a notice: a notice next stacks directly below it.
     last_notice: bool,
-    streams: StreamCaches,
+    /// Cached indices into `store.transcript.cells()` of visible cells not yet committed.
+    live_indices: Vec<usize>,
+    /// `store.transcript.structure()` when `live_indices` was last built (`None` when invalid).
+    live_structure: Option<(u64, usize)>,
 }
 
 impl InlineView {
     /// Whether `id` is in scrollback (the live transcript skips it).
     pub fn is_committed(&self, id: &CellId) -> bool {
         self.committed.contains(id)
+    }
+
+    /// How many cells are in scrollback.
+    pub fn committed_len(&self) -> usize {
+        self.committed.len()
     }
 
     /// Whether the banner is in scrollback.
@@ -57,6 +66,29 @@ impl InlineView {
     pub fn reset(&mut self) {
         *self = Self::default();
     }
+
+    /// Cached live visible indices when synchronized with `store.transcript.structure()`.
+    pub fn cached_live_indices(&self, store: &crate::store::Store) -> Option<&[usize]> {
+        (self.live_structure == Some(store.transcript.structure()))
+            .then_some(self.live_indices.as_slice())
+    }
+
+    /// Refreshes `live_indices` only when the transcript's structural revision changed.
+    fn sync_live_indices(&mut self, store: &crate::store::Store) {
+        let structure = store.transcript.structure();
+        if self.live_structure == Some(structure) {
+            return;
+        }
+        let all = store.transcript.cells();
+        self.live_indices.clear();
+        self.live_indices.extend(
+            store
+                .transcript
+                .visible_indices()
+                .filter(|&index| !self.committed.contains(&all[index].id)),
+        );
+        self.live_structure = Some(structure);
+    }
 }
 
 /// Whether a cell will not change any more: no streaming reply, no running tool.
@@ -70,11 +102,13 @@ fn settled(cell: &Cell) -> bool {
     }
 }
 
-/// Draws the cells that are done and not yet committed, in order up to the first that is still changing (every
-/// remaining cell with `all`, at exit), into rows `width` wide for scrollback, and marks them committed. `None` when
+/// Encodes the cells that are done and not yet committed, in order up to the first that is still changing (every
+/// remaining cell with `all`, at exit), into rows `width` wide for scrollback, and marks them committed. Empty when
 /// there is nothing to commit.
-pub fn take_commits(ctx: &Ctx<'_>, view: &mut ViewState, width: u16, all: bool) -> Option<Buffer> {
-    let mut inline = view.inline.take()?;
+pub fn take_commits(ctx: &Ctx<'_>, view: &mut ViewState, width: u16, all: bool) -> Vec<String> {
+    let Some(mut inline) = view.inline.take() else {
+        return Vec::new();
+    };
     let rows = commit_rows(ctx, view, &mut inline, width.max(1), all);
     view.inline = Some(inline);
     rows
@@ -86,33 +120,36 @@ fn commit_rows(
     inline: &mut InlineView,
     width: u16,
     all: bool,
-) -> Option<Buffer> {
-    let mut layouts: Vec<Arc<CellLayout>> = Vec::new();
-    // Whether each layout leads with a blank row (`cells::gap_after`); the first only after earlier commits.
-    let mut leads: Vec<bool> = Vec::new();
+) -> Vec<String> {
+    inline.sync_live_indices(ctx.store);
+    let all_cells = ctx.store.transcript.cells();
+    let mut layouts: Vec<(Arc<CellLayout>, bool)> = Vec::new();
     let mut last_notice = inline.last_notice;
     let mut printed = inline.printed;
-    for cell in ctx.store.transcript.visible() {
-        if inline.committed.contains(&cell.id) {
-            continue;
-        }
+    let mut consumed = 0usize;
+    for &index in &inline.live_indices {
+        let cell = &all_cells[index];
         if !all && !settled(cell) {
             break;
         }
-        let layout = transcript_layout(cell, ctx, width, &mut inline.streams);
+        let layout = view.transcript.cache.get(cell, ctx, width);
         if !all && layout.animated.is_some() {
             break;
         }
         inline.committed.insert(cell.id.clone());
+        consumed += 1;
         if !layout.lines.is_empty() {
-            leads.push(printed && !(last_notice && cells::is_notice(cell)));
+            let lead = printed && !(last_notice && cells::is_notice(cell));
             printed = true;
             last_notice = cells::is_notice(cell);
-            layouts.push(Arc::new(layout));
+            layouts.push((layout, lead));
         }
     }
+    if consumed > 0 {
+        inline.live_indices.drain(..consumed);
+    }
     if layouts.is_empty() {
-        return None;
+        return Vec::new();
     }
     let banner_rows = if inline.banner || banner::Banner::hidden(ctx.store) {
         0
@@ -121,59 +158,68 @@ fn commit_rows(
         banner::Banner.desired_height(ctx, width)
     };
     inline.banner = true;
-    let mut height = usize::from(banner_rows);
-    // The banner's rows end in their own spacing, as at the top of the fullscreen transcript.
-    let mut starts = Vec::with_capacity(layouts.len());
-    for (layout, lead) in layouts.iter().zip(&leads) {
-        height += usize::from(*lead);
-        starts.push(height);
-        height += layout.height();
-    }
     inline.printed = true;
     inline.last_notice = last_notice;
-    let area = Rect::new(0, 0, width, u16::try_from(height).unwrap_or(u16::MAX));
-    let mut buf = Buffer::empty(area);
+
+    let total_rows = usize::from(banner_rows)
+        + layouts
+            .iter()
+            .map(|(layout, lead)| layout.height() + usize::from(*lead))
+            .sum::<usize>();
+    let mut encoded = Vec::with_capacity(total_rows);
+    let mut scratch = Buffer::empty(Rect::new(0, 0, width, 1));
+    // Render banner and each committed cell into a per-item reused buffer so huge replays never allocate one
+    // monolithic multi-MB buffer or truncate past `u16::MAX` rows.
     if banner_rows > 0 {
-        banner::Banner::draw(
-            ctx,
-            Rect {
-                height: banner_rows,
-                ..area
-            },
-            0,
-            &mut buf,
-            view,
-        );
+        let area = Rect::new(0, 0, width, banner_rows);
+        scratch.resize(area);
+        scratch.reset();
+        banner::Banner::draw(ctx, area, 0, &mut scratch, view);
+        encoded.extend(encode_rows(&scratch, area));
     }
-    for (layout, start) in layouts.iter().zip(starts) {
-        transcript::draw_cell(
-            ctx,
-            view,
-            layout,
-            i64::try_from(start).unwrap_or(i64::MAX),
-            area,
-            &mut buf,
-        );
+    for (layout, lead) in &layouts {
+        if *lead {
+            encoded.push(String::new());
+        }
+        let cell_height = layout.height();
+        let mut offset = 0usize;
+        while offset < cell_height {
+            let chunk = (cell_height - offset).min(usize::from(u16::MAX));
+            let area = Rect::new(0, 0, width, u16::try_from(chunk).unwrap_or(u16::MAX));
+            scratch.resize(area);
+            scratch.reset();
+            transcript::draw_cell_plain(
+                ctx,
+                view,
+                layout,
+                -i64::try_from(offset).unwrap_or(i64::MAX),
+                area,
+                &mut scratch,
+            );
+            encoded.extend(encode_rows(&scratch, area));
+            offset += chunk;
+        }
     }
-    Some(buf)
+    encoded
 }
 
 /// The rows the live transcript takes at `width`: the banner until it is committed, the blank row below committed
 /// rows, then the cells not yet committed with one blank row between them.
 pub fn live_rows(ctx: &Ctx<'_>, view: &mut ViewState, width: u16) -> u16 {
-    let Some(inline) = view.inline.as_ref() else {
+    let Some(mut inline) = view.inline.take() else {
         return 0;
     };
+    inline.sync_live_indices(ctx.store);
     let banner_rows = if inline.banner || banner::Banner::hidden(ctx.store) {
         0
     } else {
         usize::from(banner::Banner.desired_height(ctx, width))
     };
-    let live: Vec<&Cell> = ctx
-        .store
-        .transcript
-        .visible()
-        .filter(|cell| !inline.is_committed(&cell.id))
+    let all_cells = ctx.store.transcript.cells();
+    let live: Vec<&Cell> = inline
+        .live_indices
+        .iter()
+        .map(|&index| &all_cells[index])
         .collect();
     let gaps = cells::gaps(&live);
     let mut rows = 0usize;
@@ -184,5 +230,6 @@ pub fn live_rows(ctx: &Ctx<'_>, view: &mut ViewState, width: u16) -> u16 {
         drawn += usize::from(height > 0);
     }
     let lead = usize::from(drawn > 0 && live.first().is_some_and(|first| inline.leads(first)));
+    view.inline = Some(inline);
     u16::try_from(banner_rows + lead + rows).unwrap_or(u16::MAX)
 }

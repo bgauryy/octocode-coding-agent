@@ -71,6 +71,7 @@ a.metric:hover { border-color: var(--accent-line); text-decoration: none; }
 .feed-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }
 .feed-status .live-dot { color: var(--success); }
 .activity-feed { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.activity-feed > li { content-visibility: auto; contain-intrinsic-size: auto 96px; }
 .result-card { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--border); border-left: 3px solid var(--tone); border-radius: var(--radius); background: var(--surface); overflow-wrap: anywhere; content-visibility: auto; contain-intrinsic-size: auto 160px; }
 .result-card.is-compact { padding: 10px 12px; gap: 6px; border-left-width: 2px; box-shadow: none; }
 .result-card [role=alert]:not(:empty) { color: var(--danger); font-size: 13px; }
@@ -94,7 +95,7 @@ a.metric:hover { border-color: var(--accent-line); text-decoration: none; }
 .session-activity-detail > div { min-width: 0; }
 .session-activity-detail dt { color: var(--text-3); }
 .session-activity-detail dd { margin: 0; color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.tool-group { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.tool-group { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); content-visibility: auto; contain-intrinsic-size: auto 48px; }
 .tool-group.has-failure { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
 .tool-group > summary { display: flex; align-items: center; gap: 10px; padding: 10px 14px; cursor: pointer; font-size: 13px; list-style: none; }
 .tool-group > summary::-webkit-details-marker { display: none; }

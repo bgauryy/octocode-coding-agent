@@ -3,6 +3,7 @@
  * arguments and terminal ask for (interactive, print, JSON or RPC).
  */
 
+import { hostChannelFd } from "../modes/rust-tui/host-channel.ts";
 import { closeStartupScreen } from "../cli/startup-screen.ts";
 import { exitOnNoInput } from "./no-input-exit.ts";
 import { setCapabilityOverrides } from "@octocodeai/octocode-tui";
@@ -34,7 +35,6 @@ import { readSkillResourceSnapshot, withoutCoordinatorSkills } from "../core/ski
 import { printTimings, time } from "../core/timings.ts";
 import { runPrintMode } from "../modes/print-mode.ts";
 import { runRpcMode } from "../modes/rpc/rpc-mode.ts";
-import { resolveRustTuiBinary } from "../modes/rust-tui/binary.ts";
 import { runRustTui, type StartupInputs } from "../modes/rust-tui/start.ts";
 import { folderTrustResolver } from "../octocode/trust/port.ts";
 import { initTheme, stopThemeWatcher } from "../theme/theme.ts";
@@ -133,6 +133,13 @@ async function runSessionUnguarded(
 	}
 
 	let appMode = resolveAppMode(parsed, process.stdin.isTTY, process.stdout.isTTY);
+	if (appMode !== "interactive" && hostChannelFd() !== undefined) {
+		// The launcher's list of non-interactive starts (`cli/launch-routes.ts`) missed this one: it owns the terminal.
+		console.error(
+			"octocode: this start is not a terminal session; run it without the terminal client (a launch-routes gap).",
+		);
+		process.exit(1);
+	}
 	// Before the database, settings and runtime are set up, so a crash in any of them is one line and exit 1.
 	if (appMode !== "interactive") crashHandlers.install();
 	withoutDesktopWhenNobodyCanAnswer(appMode);
@@ -336,10 +343,9 @@ async function runSessionUnguarded(
 			initialMessages,
 		};
 		printTimings();
-		await runRustTui(runtime, resolveRustTuiBinary(), startup, {
+		await runRustTui(runtime, startup, {
 			createFolderTrustAsker: askTrust,
 			verbose: parsed.verbose,
-			tuiMode: parsed.tuiMode,
 		});
 	} else {
 		printTimings();

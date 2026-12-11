@@ -1,4 +1,4 @@
-import { agentTaskDisplay } from "./display.ts";
+import { agentTaskDisplay, registerAgentMessageRenderer } from "./display.ts";
 import { desktopAvailable } from "../../../../mcp/src/api.ts";
 import type { RunDetails } from "./run-types.ts";
 import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts";
@@ -35,7 +35,7 @@ import { SUBAGENT_STOP_GRACE_MS } from "./process/outcome.ts";
 import type { ChildSession } from "./process/session.ts";
 import type { AgentProfile } from "./profiles.ts";
 import type { RelayHost } from "./relay.ts";
-import { registerAgentMessageRenderer, renderAgentCall, renderAgentResult } from "./render.ts";
+import { renderAgentCall, renderAgentResult } from "./render.ts";
 import { registerIdleItems } from "./idle-items.ts";
 import { sendGraphNotice } from "../wake/senders.ts";
 import { startNotices } from "./start-notices.ts";

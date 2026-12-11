@@ -1,10 +1,11 @@
-import { redactData, redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../../../../core/session-manager/codec.ts";
 import type { ConfigEntry, ConfigOp, ConfigScope } from "../../../../configuration/index.ts";
 import { sensitiveOp } from "../../../../configuration/sensitive.ts";
 import { clip } from "../../../shared/text.ts";
 
 const show = (value: unknown): string =>
-	value === undefined ? "(unset)" : clip(redactSecrets(JSON.stringify(redactData(value)) ?? "undefined"), 400);
+	value === undefined ? "(unset)" : clip(redactSecrets(JSON.stringify(redactValue(value)) ?? "undefined"), 400);
 
 function afterOf(op: ConfigOp): unknown {
 	switch (op.verb) {

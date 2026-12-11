@@ -1,0 +1,42 @@
+{
+  "id": "octocode-agent-result",
+  "role": "custom",
+  "customType": "octocode-agent-result",
+  "text": "Background subagent general-0001 finished:\nAll fixed.",
+  "complete": true,
+  "details": {
+    "id": "general-0001",
+    "status": "done",
+    "summary": "Done (1 tool call)",
+    "durationMs": 3000,
+    "goal": "fix login flow",
+    "task": "Fix login\nin src/auth.ts"
+  },
+  "cards": [
+    {
+      "title": "Agent",
+      "summary": "general-0001 · fix login flow",
+      "meta": [
+        "background",
+        "3s"
+      ],
+      "kind": "agent",
+      "preface": [
+        {
+          "type": "markdown",
+          "text": "Fix login\nin src/auth.ts"
+        }
+      ],
+      "outcome": {
+        "text": "Done (1 tool call)"
+      },
+      "blocks": [
+        {
+          "type": "markdown",
+          "text": "All fixed."
+        }
+      ]
+    }
+  ],
+  "label": "agent result"
+}

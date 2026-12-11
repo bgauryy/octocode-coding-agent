@@ -64,15 +64,7 @@ fn is_alert(entry: Option<&StatusEntry>) -> bool {
 }
 
 fn tone_token(tone: Option<&StatusTone>) -> Option<Token> {
-    tone.map(|tone| match tone {
-        StatusTone::Accent => Token::Accent,
-        StatusTone::Muted => Token::Muted,
-        StatusTone::Dim => Token::Dim,
-        StatusTone::Success => Token::Success,
-        StatusTone::Warning => Token::Warning,
-        StatusTone::Error => Token::Error,
-        StatusTone::Other(_) => Token::Muted,
-    })
+    crate::ui::design::status_tone_token(tone)
 }
 
 /// The statuses of a frame by key.
@@ -337,10 +329,15 @@ pub fn build(
     let right: Vec<Part> = moved.iter().cloned().chain(details).collect();
     let mut bottom = fit_line_two(identity.clone(), right.clone(), width, dim);
     let details_hidden = top.partly_hidden || bottom.details_hidden;
-    let route_text = if width < 9 { "/status" } else { "… /status" };
+    let route_text = if width < 9 {
+        "/status".to_string()
+    } else {
+        format!("{} /status", glyphs::set().ellipsis)
+    };
     if details_hidden {
         let mut with_route = right;
-        with_route.push(Part::new(vec![paint.span(Token::Dim, route_text)], 101).keep());
+        // Keep `/status` route below `identity_part` floor (94) so narrow viewports never cut the model name to `⏺…`.
+        with_route.push(Part::new(vec![paint.span(Token::Dim, &route_text)], 85).keep());
         bottom = fit_line_two(identity, with_route, width, dim);
     }
     let mut lines = vec![top.line, bottom.line];
@@ -359,7 +356,10 @@ pub fn build(
             .into_iter()
             .filter(|entry| {
                 let shown = plain_row(&entry.text);
-                !shown.is_empty() && !lines.iter().any(|line| plain(&line.spans).contains(&shown))
+                !shown.is_empty()
+                    && !lines
+                        .iter()
+                        .any(|line| line.spans.iter().any(|s| s.content.trim() == shown))
             })
             .collect();
         let mut remaining = ALERT_ROWS;
@@ -461,18 +461,28 @@ pub fn footer_statuses(ctx: &Ctx<'_>) -> Vec<StatusEntry> {
 
 /// The paint of a frame. Decoration moves unless reduced motion holds it; without focus it only steps slower
 /// (`Footer::next_frame_in`).
-pub fn paint_of<'a>(ctx: &'a Ctx<'a>) -> Paint<'a> {
+pub fn paint_of_with_done<'a>(ctx: &'a Ctx<'a>, done_since_ms: Option<f64>) -> Paint<'a> {
     Paint {
         theme: ctx.theme,
         screen_reader: ctx.screen_reader,
         animate: !ctx.reduced_motion,
         wall_ms: ctx.wall_ms,
+        done_since_ms,
     }
 }
 
 /// The footer's lines at `width`.
 pub fn footer_lines(ctx: &Ctx<'_>, width: u16) -> Vec<Line<'static>> {
-    let paint = paint_of(ctx);
+    footer_lines_with_done(ctx, width, None)
+}
+
+/// The footer's lines at `width` with optional `done` light settle timestamp.
+pub fn footer_lines_with_done(
+    ctx: &Ctx<'_>,
+    width: u16,
+    done_since_ms: Option<f64>,
+) -> Vec<Line<'static>> {
+    let paint = paint_of_with_done(ctx, done_since_ms);
     let state = effective_state(ctx);
     let statuses = footer_statuses(ctx);
     build(&paint, &state, ctx.store.session.branch(), &statuses, width)
@@ -509,6 +519,7 @@ mod tests {
             screen_reader: false,
             animate: false,
             wall_ms: 1_000.0,
+            done_since_ms: None,
         }
     }
 

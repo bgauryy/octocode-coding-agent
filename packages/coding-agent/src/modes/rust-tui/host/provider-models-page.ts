@@ -9,6 +9,13 @@ import { noticeDisabledProvider } from "../../../core/provider-sources/notice.ts
 import { ScopedModelsSelectorComponent } from "./components/scoped-models-selector.ts";
 import { providerAccessLabel } from "../../../core/provider-label.ts";
 import { keyText } from "../../../theme/theme-tui-helpers.ts";
+import {
+	formatDefaultModelSummary,
+	hiddenDefaultModelWarning,
+	isCurrentDefaultModel,
+	saveGlobalDefaultModel,
+	useModelNow,
+} from "./default-model.ts";
 import type { ProviderManagerHost } from "./provider-manager-host.ts";
 import { showPage, successNotice } from "./provider-ui.ts";
 
@@ -16,7 +23,7 @@ type ModelsHost = Pick<
 	ProviderManagerHost,
 	"session" | "showSelector" | "showStatus" | "updateAvailableProviderCount"
 > &
-	Partial<Pick<ProviderManagerHost, "showManagePage">> & {
+	Partial<Pick<ProviderManagerHost, "showManagePage" | "showWarning" | "showError">> & {
 		ui: { requestRender(): void; terminal: { rows: number } };
 	};
 
@@ -77,49 +84,64 @@ async function chooseModelsOnPage(view: ModelsHost, id: string, name: string): P
 	const { modelRuntime: runtime, settingsManager } = view.session;
 	const models = [...runtime.getModels(id)];
 	let initialId: string | undefined;
+	let alert: string | undefined;
 	for (;;) {
 		const hidden = settingsManager.getHiddenModels();
 		const choice = await showPage(view as Parameters<typeof showPage>[0], {
 			title: `${name} — choose models`,
+			facts: [{ label: "Default", value: formatDefaultModelSummary(settingsManager) }],
+			alerts: alert ? [alert] : undefined,
 			sections: [
 				{
 					heading: name,
 					rows: models.map((model) => {
 						const shown = badge(isModelHidden(hidden, id, model.id) ? "off" : "ready");
+						const isDefault = isCurrentDefaultModel(settingsManager, id, model.id);
+						const detailParts = [
+							...(model.name && model.name !== model.id ? [model.name] : []),
+							...(isDefault ? ["default"] : []),
+						];
 						return {
 							id: model.id,
 							name: model.id,
-							detail: model.name && model.name !== model.id ? model.name : undefined,
+							detail: detailParts.length > 0 ? detailParts.join(" · ") : undefined,
 							badge: shown.text,
 							tone: shown.tone,
-							keys: { d: "default" },
+							keys: { d: "default", u: "use" },
 						};
 					}),
 				},
 			],
-			notes: [
-				"Off models leave /model, Ctrl+P and subagents. Enter toggles one; d makes it the default for new chats.",
-			],
+			notes: ["Off models leave /model, Ctrl+P and subagents. Enter toggles one; d sets default; u uses now."],
 			initialId,
 			enter: "toggle",
 			nested: true,
 		});
 		if (!choice) return;
 		initialId = choice.id;
+		alert = undefined;
 		if (choice.key === "d") {
-			await settingsManager.saveDefaultModelSelection(id, choice.id);
-			view.updateAvailableProviderCount();
-			view.showStatus(`Saved global default model: ${id}/${choice.id}.`);
+			const saved = await saveGlobalDefaultModel(view, id, choice.id);
+			alert = saved.projectOverride;
+			continue;
+		}
+		if (choice.key === "u") {
+			const result = await useModelNow(view, id, choice.id);
+			if (result.switched) return;
+			alert = result.error;
 			continue;
 		}
 		const current = settingsManager.getHiddenModels()[id] ?? [];
 		const next = current.includes(choice.id) ? current.filter((each) => each !== choice.id) : [...current, choice.id];
+		const hiding = next.includes(choice.id);
 		setProviderHiddenModels(settingsManager, id, next);
 		applyProviderVisibility(runtime, settingsManager);
 		noticeDisabledProvider(view.session);
 		view.updateAvailableProviderCount();
-		view.showStatus(
-			successNotice(next.includes(choice.id) ? "Turned off" : "Turned on", `${id}/${choice.id}`, "Saved to settings."),
-		);
+		view.showStatus(successNotice(hiding ? "Turned off" : "Turned on", `${id}/${choice.id}`, "Saved to settings."));
+		if (hiding && isCurrentDefaultModel(settingsManager, id, choice.id)) {
+			alert = hiddenDefaultModelWarning(id, choice.id);
+			view.showWarning?.(alert);
+		}
 	}
 }

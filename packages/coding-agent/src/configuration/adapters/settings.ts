@@ -56,10 +56,24 @@ async function set(op: ConfigOp, leaf: SettingLeaf, value: unknown, ctx: ConfigC
 			? applied(op, "next-session", `${message} New sessions use this default; the current chat keeps its model.`)
 			: applied(op, "now", message);
 	}
+	const scopeSettings = scope === "project" ? ctx.settings.getProjectSettings() : ctx.settings.getGlobalSettings();
+	const previousProvider = leaf.key === "defaultProvider" ? scopeSettings.defaultProvider : undefined;
+	const staleModel =
+		leaf.key === "defaultProvider" && value !== previousProvider ? scopeSettings.defaultModel : undefined;
 	await writeSettingsKey(ctx, scope, leaf.key, value);
+	if (staleModel !== undefined) await writeSettingsKey(ctx, scope, "defaultModel", undefined);
 	const saved = `${leaf.key} = ${JSON.stringify(value)} saved ${scope === "project" ? "for this project" : "globally"}.`;
-	if (MODEL_DEFAULTS.has(leaf.key))
-		return applied(op, "next-session", `${saved} New sessions use this default; the current chat keeps its model.`);
+	if (MODEL_DEFAULTS.has(leaf.key)) {
+		const cleared =
+			staleModel !== undefined
+				? ` Cleared stale defaultModel (${staleModel}) so new sessions use ${String(value)}'s preferred model.`
+				: "";
+		return applied(
+			op,
+			"next-session",
+			`${saved}${cleared} New sessions use this default; the current chat keeps its model.`,
+		);
+	}
 	// A session applies the keys its live settings list changes at once, from the files as they now are.
 	if (ctx.live?.applySetting?.(leaf.key)) return applied(op, "now", saved);
 	return applied(

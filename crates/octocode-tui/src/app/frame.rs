@@ -17,7 +17,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::{Notify, mpsc};
-use tokio::time::{Instant, sleep_until};
+use tokio::time::Instant;
+#[cfg(test)]
+use tokio::time::sleep_until;
 
 /// The draw rate cap.
 pub const MAX_FPS: u32 = 120;
@@ -109,14 +111,38 @@ impl FrameRequester {
         Self::start_gated(Arc::new(|| (0, None)))
     }
 
+    /// An inline requester driven directly by the event loop's `select!` (no extra Tokio task or mpsc ping-pong).
+    pub fn start_inline(gate: Gate) -> (Self, InlineFrameDriver) {
+        let shared = Arc::new(Shared::new());
+        let driver = InlineFrameDriver {
+            scheduler: FrameScheduler {
+                shared: Arc::clone(&shared),
+                draw_tx: None,
+                gate,
+                deadline: None,
+                pointer: false,
+                last_start: None,
+                last_end: None,
+                held: false,
+            },
+        };
+        (
+            Self {
+                inner: Arc::new(RequesterInner { shared }),
+            },
+            driver,
+        )
+    }
+
     /// A requester whose frames wait at the output gate `gate`.
+    #[cfg(test)]
     pub fn start_gated(gate: Gate) -> (Self, mpsc::Receiver<()>) {
         let shared = Arc::new(Shared::new());
         let (draw_tx, draw_rx) = mpsc::channel(1);
         tokio::spawn(
             FrameScheduler {
                 shared: Arc::clone(&shared),
-                draw_tx,
+                draw_tx: Some(draw_tx),
                 gate,
                 deadline: None,
                 pointer: false,
@@ -185,9 +211,43 @@ impl FrameRequester {
     }
 }
 
+/// Drives frame pacing inline inside the event loop's own `select!` without spawning a second Tokio task.
+pub struct InlineFrameDriver {
+    scheduler: FrameScheduler,
+}
+
+impl InlineFrameDriver {
+    /// Absorbs pending requests and returns the next draw deadline, if any.
+    pub fn next_deadline(&mut self) -> Option<std::time::Instant> {
+        self.scheduler.drain_pending();
+        self.scheduler.deadline.map(Instant::into_std)
+    }
+
+    /// Absorbs pending requests and returns `true` when a frame is due at `now` and the output gate is open.
+    pub fn take_due(&mut self, now: std::time::Instant) -> bool {
+        self.scheduler.drain_pending();
+        let now = Instant::from_std(now);
+        let Some(deadline) = self.scheduler.deadline else {
+            return false;
+        };
+        if now < deadline {
+            return false;
+        }
+        if self.scheduler.gated() {
+            self.scheduler.deadline = Some(now + RETRY);
+            return false;
+        }
+        self.scheduler.deadline = None;
+        self.scheduler.pointer = false;
+        self.scheduler.last_start = Some(now);
+        true
+    }
+}
+
 struct FrameScheduler {
     shared: Arc<Shared>,
-    draw_tx: mpsc::Sender<()>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    draw_tx: Option<mpsc::Sender<()>>,
     gate: Gate,
     deadline: Option<Instant>,
     /// The pending frame follows the pointer: it waits only at the frame cap.
@@ -263,6 +323,7 @@ impl FrameScheduler {
         self.held
     }
 
+    #[cfg(test)]
     async fn run(mut self) {
         let shared = Arc::clone(&self.shared);
         loop {
@@ -286,9 +347,11 @@ impl FrameScheduler {
                     self.deadline = None;
                     self.pointer = false;
                     self.last_start = Some(now);
-                    match self.draw_tx.try_send(()) {
-                        Ok(()) | Err(mpsc::error::TrySendError::Full(())) => {}
-                        Err(mpsc::error::TrySendError::Closed(())) => break,
+                    if let Some(draw_tx) = &self.draw_tx {
+                        match draw_tx.try_send(()) {
+                            Ok(()) | Err(mpsc::error::TrySendError::Full(())) => {}
+                            Err(mpsc::error::TrySendError::Closed(())) => break,
+                        }
                     }
                 }
             }

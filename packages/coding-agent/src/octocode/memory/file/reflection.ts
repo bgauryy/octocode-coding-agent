@@ -98,7 +98,9 @@ export async function reflectOnSession(
 		timeoutMs: deps.timeoutMs,
 	});
 	if ("error" in reply) {
-		recordPass(deps.api, ctx, {
+		// A call the limiter shed is no failure: nothing is recorded or shown.
+		if (reply.shed) return;
+		recordPass(deps.api, {
 			pass: "reflection",
 			trigger: "end",
 			files: [],
@@ -118,7 +120,7 @@ export async function reflectOnSession(
 		);
 		defect = replyDefect(reply.text);
 	} catch (problem) {
-		recordPass(deps.api, ctx, {
+		recordPass(deps.api, {
 			pass: "reflection",
 			trigger: "end",
 			model: reply.model,
@@ -167,7 +169,7 @@ export async function reflectOnSession(
 		);
 		outcomes.push(outcome);
 	}
-	recordPass(deps.api, ctx, {
+	recordPass(deps.api, {
 		pass: "reflection",
 		trigger: "end",
 		model: reply.model,

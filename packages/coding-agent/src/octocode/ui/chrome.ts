@@ -15,8 +15,6 @@ import { registerWebNotices } from "./web-notices.ts";
 import { backlogOpenItems, registerPhaseFeed } from "./phase-feed.ts";
 import { registerPhaseLine } from "./phase-line.ts";
 import { registerTurnLine } from "./turn-line.ts";
-import { registerWakeRow } from "./wake-row.ts";
-import { registerBacklogLine } from "./backlog-line.ts";
 import { backlogStatusLine, startupBacklogCounts } from "./backlog-status.ts";
 import type { BacklogCounts } from "../backlog/counts.ts";
 
@@ -177,8 +175,6 @@ export function registerUi(api: FeatureSetup, isSubagent: boolean): void {
 	registerPhaseFeed(api, backlogOpenItems);
 	registerTurnLine(api);
 	registerPhaseLine(api);
-	registerWakeRow(api);
-	registerBacklogLine(api);
 	registerAwaiting(api);
 	registerWebNotices(api);
 	let generated = { output: 0, ms: 0 };

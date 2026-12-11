@@ -22,6 +22,10 @@ use crate::ui::component::{Component, Ctx};
 pub struct FooterView {
     /// Rows drawn last frame.
     pub rows: u16,
+    /// Wall clock (ms) when the activity light last transitioned to `done` (drives the 450 ms settle).
+    pub done_since_ms: Option<f64>,
+    /// Previous activity light state for edge detection.
+    pub last_light_state: String,
 }
 
 /// The footer component.
@@ -33,7 +37,16 @@ impl Component for Footer {
     }
 
     fn render(&self, ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, view: &mut ViewState) {
-        let lines = rows::footer_lines(ctx, area.width);
+        let light_state = ctx.store.session.light().state;
+        if light_state == "done" {
+            if !view.footer.last_light_state.is_empty() && view.footer.last_light_state != "done" {
+                view.footer.done_since_ms = Some(ctx.wall_ms);
+            }
+        } else {
+            view.footer.done_since_ms = None;
+        }
+        view.footer.last_light_state = light_state;
+        let lines = rows::footer_lines_with_done(ctx, area.width, view.footer.done_since_ms);
         view.footer.rows = u16::try_from(lines.len()).unwrap_or(0);
         for (index, line) in lines.iter().enumerate().take(usize::from(area.height)) {
             let y = area.y + u16::try_from(index).unwrap_or(0);
@@ -41,25 +54,33 @@ impl Component for Footer {
         }
     }
 
-    /// The running light steps up its green ramp every 200 ms (every 500 ms without focus, never with reduced
-    /// motion), and a freshly done light settles for 450 ms; nothing else in the footer moves by itself, so an idle
-    /// footer asks for no frame.
-    fn next_frame_in(&self, ctx: &Ctx<'_>, _view: &ViewState) -> Option<Duration> {
-        if ctx.reduced_motion {
+    /// The running light steps up its ramp every 200 ms (every 500 ms without focus, never with reduced
+    /// motion or screen reader), and a freshly done light settles for 450 ms; nothing else in the footer moves by
+    /// itself, so an idle footer asks for no frame.
+    fn next_frame_in(&self, ctx: &Ctx<'_>, view: &ViewState) -> Option<Duration> {
+        if ctx.reduced_motion || ctx.screen_reader {
             return None;
         }
-        let running = ctx.store.session.light().state == "running";
-        if !running {
-            return None;
+        let state = ctx.store.session.light().state;
+        if state == "running" {
+            let step = if ctx.focused {
+                glyphs::SPINNER_INTERVAL
+            } else {
+                glyphs::SPINNER_INTERVAL.max(glyphs::UNFOCUSED_DECOR)
+            };
+            let step = step.as_secs_f64() * 1000.0;
+            let into = ctx.wall_ms.rem_euclid(step);
+            return Some(Duration::from_secs_f64((step - into).max(1.0) / 1000.0));
         }
-        let step = if ctx.focused {
-            glyphs::SPINNER_INTERVAL
-        } else {
-            glyphs::SPINNER_INTERVAL.max(glyphs::UNFOCUSED_DECOR)
-        };
-        let step = step.as_secs_f64() * 1000.0;
-        let into = ctx.wall_ms.rem_euclid(step);
-        Some(Duration::from_secs_f64((step - into).max(1.0) / 1000.0))
+        if state == "done" {
+            let opts = crate::theme::effects::LightOptions {
+                now_ms: ctx.wall_ms,
+                since_ms: view.footer.done_since_ms,
+                reduced_motion: ctx.reduced_motion,
+            };
+            return crate::ui::design::state_light_frame_in(&crate::protocol::UiState::Done, opts);
+        }
+        None
     }
 }
 

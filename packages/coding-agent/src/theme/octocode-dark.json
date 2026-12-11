@@ -1,6 +1,7 @@
 {
 	"$schema": "../../../../schemas/theme.schema.json",
 	"name": "octocode-dark",
+	"appearance": "dark",
 	"vars": {
 		"purple": "#C084FC",
 		"purpleDeep": "#A78BFA",
@@ -31,7 +32,11 @@
 		"dim": "dim",
 		"text": "",
 		"thinkingText": "muted",
+		"scrollbarTrack": "faint",
+		"scrollbarThumb": "muted",
 		"selectedBg": "#2C2838",
+		"searchMatchBg": "#4A3A12",
+		"searchMatchText": "ink",
 		"userMessageBg": "#161B22",
 		"userMessageText": "",
 		"customMessageBg": "#1A1426",

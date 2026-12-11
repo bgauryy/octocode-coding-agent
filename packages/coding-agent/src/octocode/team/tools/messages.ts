@@ -11,7 +11,7 @@ import { PARENT_BLOCKED_ENV, PARENT_WAITS_ENV } from "../store/env.ts";
 import { timedTool, timingOf } from "../../render/rows.ts";
 import { asRecord, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { liveEndpoints, type LiveTeam } from "../endpoint-live.ts";
-import { mailRows, sendOutcome, sendSummary } from "./message-rows.ts";
+import { mailDisplays, sendOutcome, sendSummary } from "./message-rows.ts";
 import { attachmentText } from "../attachment.ts";
 import { type HandItem, type SendParams, handAndSend } from "./hand.ts";
 import { runMessageBatch } from "./message-batch.ts";
@@ -27,9 +27,7 @@ const deliveryFlags = (delivery: Delivery | undefined): Pick<SendParams, "wake" 
 /** Shows team mail in the conversation: a header per message, its body previewed while collapsed. */
 export function registerMessageRenderer(api: FeatureSetup, team?: LiveTeam): void {
 	const endpoints = team ? liveEndpoints(team) : undefined;
-	api.renderers.message(INTERNAL_MESSAGE_TYPE, (message, options, theme) =>
-		mailRows(message, { ...options, ...(endpoints ? { endpoints } : {}) }, theme),
-	);
+	api.renderers.message(INTERNAL_MESSAGE_TYPE, (message) => mailDisplays(message, endpoints));
 }
 
 /** The result of `forward`: stored message #N delivered to more agents, or a finished subagent resumed with it. */

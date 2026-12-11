@@ -27,6 +27,7 @@ pub struct LayoutKey {
     pub epoch: u64,
     pub expand_all: bool,
     pub thinking_hidden: bool,
+    pub streaming: bool,
 }
 
 #[derive(Debug)]
@@ -80,12 +81,22 @@ impl LayoutCache {
 
     fn key_for(cell: &Cell, ctx: &Ctx<'_>, width: u16) -> LayoutKey {
         let transcript = &ctx.store.transcript;
+        let streaming = match &cell.body {
+            crate::store::CellBody::Tool(tool) => {
+                matches!(
+                    crate::ui::cells::tool::state(tool),
+                    crate::protocol::UiState::Running | crate::protocol::UiState::Waiting
+                ) && ctx.store.session.streaming
+            }
+            _ => false,
+        };
         LayoutKey {
             rev: cell.rev,
             width,
             epoch: transcript.layout_epoch,
             expand_all: transcript.expand_all,
             thinking_hidden: transcript.thinking_hidden,
+            streaming,
         }
     }
 
@@ -456,6 +467,33 @@ mod tests {
         assert_eq!(
             cache.builds, builds,
             "an evicted cell's height needs no build"
+        );
+    }
+
+    #[test]
+    fn settled_cells_do_not_rebuild_when_session_streaming_flips() {
+        let mut store = Store::new();
+        store.session.streaming = true;
+        let theme = Theme::default();
+        let mut cache = LayoutCache::default();
+        let cell = notice_cell(1, "settled notice", 1);
+
+        {
+            let ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
+            cache.begin_frame(false);
+            cache.get(&cell, &ctx, 40);
+        }
+        assert_eq!(cache.builds, 1);
+
+        store.session.streaming = false;
+        {
+            let ctx = Ctx::new(&store, &theme, Instant::now(), 10.0);
+            cache.begin_frame(false);
+            cache.get(&cell, &ctx, 40);
+        }
+        assert_eq!(
+            cache.builds, 1,
+            "turning off streaming must not invalidate settled cells"
         );
     }
 }

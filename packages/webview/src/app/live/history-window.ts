@@ -2,6 +2,8 @@ import type { ApplicationHistory, ApplicationMessage, ApplicationTool } from "@o
 
 /** Messages one "Load earlier messages" request asks for (`limit` in `application-api.ts`). */
 const HISTORY_PAGE = 50;
+/** Hard ceiling on retained history messages, so repeated "load more" cannot grow memory without bound. */
+const MAX_HISTORY_LIMIT = 500;
 
 /**
  * The loaded history: a contiguous run of messages directly before the live window. The live stream keeps only its
@@ -22,7 +24,7 @@ type Transcript = { messages: readonly ApplicationMessage[]; tools?: readonly Ap
 /** Start or deepen the history before a request, so messages evicted while it is in flight have room. */
 export function requestHistory(history: LoadedHistory | undefined, liveFirst: string | undefined): LoadedHistory {
 	return history
-		? { ...history, limit: history.limit + HISTORY_PAGE }
+		? { ...history, limit: Math.min(history.limit + HISTORY_PAGE, MAX_HISTORY_LIMIT) }
 		: { messages: [], tools: [], before: liveFirst, hasMore: true, limit: HISTORY_PAGE };
 }
 

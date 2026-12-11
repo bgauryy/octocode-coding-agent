@@ -1,6 +1,6 @@
 import { renderPrompt } from "../../core/prompt-template.ts";
 import path from "node:path";
-import { Text } from "@octocodeai/octocode-tui";
+import type { ToolDisplay } from "@octocodeai/octocode-contracts";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import { sessions as sessionRows, transactionWhenReady } from "../../../../db/src/api.ts";
 import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts";
@@ -12,7 +12,6 @@ import { reportSweep } from "./sweep-report.ts";
 import { SpendScan } from "../shared/spend.ts";
 import { currentSessionId } from "../shared/home.ts";
 import { workspaceDb, workspaceDbWhenReady } from "../../storage/workspace-database.ts";
-import { expandHint, plural } from "../shared/text.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import {
 	addUsage,
@@ -132,6 +131,14 @@ function registerRunningWork(api: FeatureSetup, team?: TeamNotes): void {
  * messages). Database failures never break the session: the feature warns once and stays out of the way. Git runs off
  * the event loop, so a slow repository never stalls a turn.
  */
+/** The resume brief as a card: the arrow and its first line, the rest muted. The tag is for the model, not the person. */
+export function resumeMessageDisplay(content: string): ToolDisplay {
+	const text = sanitizeTerminalText(content.replace(`${RESUME_TAG} `, "")).trim();
+	const [head = "", ...rest] = text.split("\n");
+	const body = rest.join("\n").trim();
+	return { title: `↻ ${head}`, blocks: body ? [{ type: "text", text: body, tone: "muted" }] : [] };
+}
+
 export function registerSessions(api: FeatureSetup, options: SessionsOptions): void {
 	registerRunningWork(api, options.team);
 	if (options.isSubagent) {
@@ -206,18 +213,7 @@ export function registerSessions(api: FeatureSetup, options: SessionsOptions): v
 		});
 	};
 
-	api.renderers.message(RESUME_MESSAGE_TYPE, (message, { expanded }, theme) => {
-		// The tag is for the model; the arrow already marks the brief for the person.
-		const text = contentText(message.content).replace(`${RESUME_TAG} `, "");
-		const [head = "", ...rest] = sanitizeTerminalText(text).split("\n");
-		// Collapsed, the hidden lines get resultBlock's hint, so the brief reads as expandable like any tool row.
-		const tail = !rest.length
-			? ""
-			: expanded
-				? `\n  ${rest.join("\n  ")}`
-				: [` … +${plural(rest.length, "line")}`, expandHint()].filter(Boolean).join(" ");
-		return new Text(theme.fg("dim", `↻ ${head}${tail}`), 1, 0);
-	});
+	api.renderers.message(RESUME_MESSAGE_TYPE, (message) => resumeMessageDisplay(contentText(message.content)));
 
 	api.bus.on("session_start", async (event, ctx) => {
 		const putOff = deferredSplit();

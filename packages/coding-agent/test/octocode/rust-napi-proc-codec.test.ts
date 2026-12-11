@@ -5,7 +5,6 @@ import { loadRustCoreNapi, type ProcessRow } from "../../src/core/rust-core/napi
 interface ProcCodecAddon {
 	listProcessDescendants(rootPid: number): Promise<ProcessRow[]>;
 	isProcessAlive(pid: number): boolean;
-	parseSessionJsonl(content: string): string[];
 	countSessionEntries(content: string): number;
 }
 
@@ -41,15 +40,6 @@ maybe("rust napi proc codec", () => {
 		child.kill();
 		await exited;
 		expect(addon!.isProcessAlive(child.pid as number)).toBe(false);
-	});
-
-	it("parses JSONL, normalizing and skipping blank lines", () => {
-		const out = addon!.parseSessionJsonl('{"type": "session", "version": 3}\n\n  \n{"a":[1, 2]}\n');
-		expect(out).toEqual(['{"type":"session","version":3}', '{"a":[1,2]}']);
-	});
-
-	it("reports the line of invalid JSON", () => {
-		expect(() => addon!.parseSessionJsonl('{"a":1}\n{oops\n')).toThrow(/line 2/);
 	});
 
 	it("counts non-blank entries", () => {

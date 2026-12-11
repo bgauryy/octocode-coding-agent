@@ -58,9 +58,9 @@ export function completionsMessages(model: Model<"openai-completions">, context:
 				break;
 			}
 			case "user": {
-				if (typeof message.content === "string")
-					result.push({ role: "user", content: sanitizeSurrogates(message.content) });
-				else {
+				if (typeof message.content === "string") {
+					if (message.content) result.push({ role: "user", content: sanitizeSurrogates(message.content) });
+				} else {
 					const content = message.content.flatMap<
 						Exclude<Extract<ModelMessage, { role: "user" }>["content"], string>[number]
 					>((part) =>

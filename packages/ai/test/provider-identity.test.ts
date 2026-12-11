@@ -189,7 +189,24 @@ describe("Mistral non-vision placeholders", () => {
 			isError: true,
 			timestamp: 0,
 		};
-		const context = normalizeContext({ messages: [{ role: "user", content: "x", timestamp: 0 }, result] });
+		const call: AssistantMessage = {
+			role: "assistant",
+			content: [{ type: "toolCall", id: "abcdefghi", name: "shot", arguments: {} }],
+			api: "mistral-conversations",
+			provider: "mistral",
+			model: model.id,
+			usage: {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			stopReason: "toolUse",
+			timestamp: 0,
+		};
+		const context = normalizeContext({ messages: [{ role: "user", content: "x", timestamp: 0 }, call, result] });
 		const payload = await captureMistralPayload(blind, context);
 		const tool = payload.messages.find((m) => m.role === "tool") as { content: Array<{ text: string }> };
 		expect(tool.content[0].text).toBe("[tool error] (tool image omitted: model does not support images)");

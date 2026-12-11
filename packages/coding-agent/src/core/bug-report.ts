@@ -5,7 +5,8 @@ import { hasTmuxSession } from "@octocodeai/octocode-common/multiplexer";
 import type { OutputTelemetry } from "@octocodeai/octocode-common/terminal-types";
 import { contentText, normalizeContext, type RetryPolicy, uuidv7 } from "@octocodeai/octocode-ai";
 import type { Api, Model, Provider, SimpleStreamOptions } from "@octocodeai/octocode-ai/compat";
-import { redactData, redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "./session-manager/codec.ts";
 import { redactUrlCredentials } from "@octocodeai/octocode-common/url-credentials";
 import { VERSION } from "../config.ts";
 import { getOctocodeUserAgent } from "../utils/user-agent.ts";
@@ -252,7 +253,7 @@ interface BugReportFile {
  * hint, provider errors, crash records, transcript and summary can all quote a key.
  */
 export function bugReportFiles(bundle: BugReportBundle): BugReportFile[] {
-	const json = (value: unknown) => `${JSON.stringify(redactData(value), null, 2)}\n`;
+	const json = (value: unknown) => `${JSON.stringify(redactValue(value), null, 2)}\n`;
 	const files: BugReportFile[] = [
 		{ name: "report.json", contentType: "application/json", data: json(bundle.metadata) },
 		{ name: "diagnostics.json", contentType: "application/json", data: json(bundle.diagnostics) },

@@ -13,4 +13,5 @@
 
 pub mod cancellation;
 pub mod policy;
+pub mod sse;
 pub mod stagger;

@@ -4,7 +4,6 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Worker } from "node:worker_threads";
 import { codingAgentName, smokeTestCodingAgent } from "./coding-agent-smoke.mjs";
 import { execNpmSync } from "../lib/npm-command.mjs";
 
@@ -16,7 +15,6 @@ const BASH_COMMAND = "echo preflight-$((40+2)) | cat";
 const BASH_OUTPUT = "preflight-42";
 const SESSION_TIMEOUT_MS = 180_000;
 // A 1x1 PNG.
-const TINY_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
 function completionChunks(request) {
 	const chunk = (choice) => ({
@@ -131,26 +129,6 @@ async function runSessionCheck(consumerDirectory) {
 	}
 }
 
-/** The bundle started as its own image worker, with the installed image library. Returns the failures. */
-function runImageWorkerCheck(consumerDirectory) {
-	const bundle = join(consumerDirectory, "node_modules", codingAgentName, "dist/bundle/octocode.js");
-	return new Promise((resolve) => {
-		const worker = new Worker(bundle, { workerData: "octocode:image-resize-worker" });
-		const finish = (failures) => {
-			clearTimeout(timer);
-			void worker.terminate();
-			resolve(failures);
-		};
-		const timer = setTimeout(() => finish(["image worker did not answer"]), 30_000);
-		worker.on("error", (error) => finish([`image worker failed: ${error.message}`]));
-		worker.on("message", (message) => {
-			if (message?.type !== "octocode:image-resize-response") return;
-			finish(message.result?.data ? [] : [`image worker returned no image: ${message.error ?? "no result"}`]);
-		});
-		worker.postMessage({ inputBytes: new Uint8Array(Buffer.from(TINY_PNG, "base64")), mimeType: "image/png" });
-	});
-}
-
 /** This platform's native terminal helper is present, and loads where it needs no display server. */
 function findNativeHelperProblems(consumerDirectory, platform = process.platform, arch = process.arch) {
 	const directory = join(
@@ -197,7 +175,6 @@ export async function runPublishPreflight(tarball, parentDirectory = tmpdir()) {
 			failures.push(`install smoke test: ${error.message}`);
 		}
 		failures.push(...findNativeHelperProblems(consumer));
-		failures.push(...(await runImageWorkerCheck(consumer)));
 		failures.push(...(await runSessionCheck(consumer)));
 		const warnings = [];
 		const bin = join(consumer, "node_modules/.bin/octocode");

@@ -1,3 +1,4 @@
+import { hostChannelFd } from "../modes/rust-tui/host-channel.ts";
 import type { PromptAttachment } from "@octocodeai/octocode-ai";
 import { cliStyle } from "../utils/cli-style.ts";
 import type { Args, Mode } from "../cli/args.ts";
@@ -26,7 +27,7 @@ export async function readPipedStdin(
 	noticeMs = STDIN_NOTICE_MS,
 ): Promise<string | undefined> {
 	// If stdin is a TTY, we're running interactively - don't read stdin
-	if (stdin.isTTY) {
+	if (stdin.isTTY || hostChannelFd() !== undefined) {
 		return undefined;
 	}
 
@@ -84,7 +85,9 @@ export function resolveAppMode(
 	if (parsed.mode === "json") {
 		return "json";
 	}
-	if (parsed.print || !stdinIsTTY || !stdoutIsTTY || isInputDisabled(env)) {
+	// A host the terminal client started has no tty of its own: the client has it.
+	const terminal = hostChannelFd(env) !== undefined || (stdinIsTTY && stdoutIsTTY);
+	if (parsed.print || !terminal || isInputDisabled(env)) {
 		return "print";
 	}
 	return "interactive";

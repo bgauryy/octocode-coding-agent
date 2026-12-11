@@ -34,7 +34,7 @@ async function start() {
 		},
 	});
 	cleanups.push(env.cleanup);
-	void runRustTuiMode(env.runtime, { binary: peer.binary, consoleLogFile: join(env.dir, "console.log") });
+	void runRustTuiMode(env.runtime, { client: peer.client, consoleLogFile: join(env.dir, "console.log") });
 	const client = await peer.connected;
 	client.send(helloFrame());
 	await client.wait((frame) => frame.type === "snapshot");

@@ -75,12 +75,25 @@ export interface Transcript {
 	waitingForRoom: boolean;
 }
 
+const MAX_TRANSCRIPTS = 256;
 const transcripts = new Map<string, Transcript>();
+
+function evictIdleTranscript(): void {
+	for (const [k, existing] of transcripts) {
+		if (existing.pending === 0 && !existing.waitingForRoom) {
+			transcripts.delete(k);
+			return;
+		}
+	}
+}
 
 export function transcriptOf(state: SessionState, file: string): Transcript {
 	const key = `${state.sessionId}\n${file}`;
 	let transcript = transcripts.get(key);
 	if (!transcript) {
+		if (transcripts.size >= MAX_TRANSCRIPTS) {
+			evictIdleTranscript();
+		}
 		const cwd = state.cwd;
 		transcript = {
 			sessionId: state.sessionId,

@@ -102,6 +102,11 @@ describe("Gemini SDK migration", () => {
 				normalizeContext({
 					messages: [
 						{
+							...createPendingAssistantMessage(model),
+							content: [{ type: "toolCall", id: "call", name: "inspect", arguments: {} }],
+							stopReason: "toolUse",
+						},
+						{
 							role: "toolResult",
 							toolCallId: "call",
 							toolName: "inspect",
@@ -115,7 +120,7 @@ describe("Gemini SDK migration", () => {
 					],
 				}),
 			);
-			expect(messages[0]).toMatchObject({
+			expect(messages.find((m) => m.role === "tool")).toMatchObject({
 				role: "tool",
 				content: [
 					{

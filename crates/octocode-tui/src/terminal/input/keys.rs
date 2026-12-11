@@ -344,6 +344,7 @@ fn letter_key(body: &str, last: char) -> Option<Event> {
         'F' => KeyCode::End,
         'P' => KeyCode::F(1),
         'Q' => KeyCode::F(2),
+        'R' => KeyCode::F(3),
         'S' => KeyCode::F(4),
         _ => return None,
     };
@@ -458,9 +459,25 @@ fn csi(payload: &str) -> Option<Parsed> {
             _ => Reply::Other,
         }));
     }
-    if body.starts_with('>') || last == 'R' || last == 't' || last == 'n' {
-        // Secondary DA, cursor position, window reports, status reports.
+    if body.starts_with('>') || last == 't' || last == 'n' {
+        // Secondary DA, window reports, status reports.
         return Some(Parsed::Reply(Reply::Other));
+    }
+    if last == 'R' {
+        // `CSI 1;mod[:event] R` is modified F3 in xterm/kitty (`encode.rs` emits it); cursor position reports
+        // (`CSI row;col R`) have row != 1 or a column above the modifier mask range, and this client never sends DSR.
+        let is_modified_f3 = body.strip_prefix("1;").is_some_and(|rest| {
+            let mut parts = rest.split(':');
+            let mask = parts.next().and_then(|s| s.parse::<u32>().ok());
+            let event_ok = match parts.next() {
+                None => true,
+                Some(ev) => matches!(ev, "1" | "2" | "3") && parts.next().is_none(),
+            };
+            event_ok && mask.is_some_and(|m| (1..=16).contains(&m))
+        });
+        if !is_modified_f3 {
+            return Some(Parsed::Reply(Reply::Other));
+        }
     }
     let event = match (body, last) {
         ("", 'I') => Event::FocusGained,

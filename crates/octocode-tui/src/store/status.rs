@@ -143,30 +143,57 @@ pub struct Widget {
 
 /// The feature widgets by key, in the order they were first set (the host keeps them in a `Map`): setting a key
 /// again replaces its widget in place; a cleared key that is set again goes last.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Widgets(Vec<(String, Widget)>);
+#[derive(Debug, Clone, Default)]
+pub struct Widgets {
+    items: Vec<(String, Widget)>,
+    /// Monotonic revision bumped whenever a widget is inserted, updated, or removed.
+    rev: u64,
+}
+
+impl PartialEq for Widgets {
+    fn eq(&self, other: &Self) -> bool {
+        self.items == other.items
+    }
+}
 
 impl Widgets {
     pub fn insert(&mut self, key: String, widget: Widget) {
-        match self.0.iter_mut().find(|(known, _)| *known == key) {
-            Some((_, kept)) => *kept = widget,
-            None => self.0.push((key, widget)),
+        match self.items.iter_mut().find(|(known, _)| *known == key) {
+            Some((_, kept)) => {
+                if *kept == widget {
+                    return;
+                }
+                *kept = widget;
+            }
+            None => self.items.push((key, widget)),
         }
+        self.rev = self.rev.wrapping_add(1);
     }
 
     pub fn remove(&mut self, key: &str) {
-        self.0.retain(|(known, _)| known != key);
+        let before = self.items.len();
+        self.items.retain(|(known, _)| known != key);
+        if self.items.len() != before {
+            self.rev = self.rev.wrapping_add(1);
+        }
+    }
+
+    /// Monotonic revision for caching wrapped widget rows across frames.
+    pub fn rev(&self) -> u64 {
+        self.rev
     }
 
     /// The widgets with their keys, in the order they were first set.
     pub fn iter_keyed(&self) -> impl Iterator<Item = (&str, &Widget)> {
-        self.0.iter().map(|(key, widget)| (key.as_str(), widget))
+        self.items
+            .iter()
+            .map(|(key, widget)| (key.as_str(), widget))
     }
 
     /// The widgets in the order they were first set.
     #[cfg(test)]
     pub fn values(&self) -> impl Iterator<Item = &Widget> {
-        self.0.iter().map(|(_, widget)| widget)
+        self.items.iter().map(|(_, widget)| widget)
     }
 }
 

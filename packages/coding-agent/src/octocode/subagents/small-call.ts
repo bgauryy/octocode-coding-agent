@@ -4,6 +4,7 @@ import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { FeatureContext } from "../../core/features/index.ts";
 import { retrySideCall, type SideRetry } from "../shared/side-retry.ts";
 import type { SmallCallResult } from "../shared/small-model.ts";
+import { isShedMessage } from "../../core/model-runtime/throughput-request.ts";
 import { currentCatalog } from "../../core/model-catalog/index-store.ts";
 import { resolveTierChoice } from "./model.ts";
 
@@ -78,7 +79,10 @@ export async function callSmallModel(ctx: FeatureContext, options: SmallCallOpti
 		const reply = await retrySideCall(() => send(model, context, request), options.retry, options.signal);
 		const label = `${model.provider}/${model.id}`;
 		if (reply.stopReason === "aborted") return { error: "the call was cancelled" };
-		if (reply.stopReason === "error") return { error: reply.errorMessage || `${label} returned an error` };
+		if (reply.stopReason === "error") {
+			const error = reply.errorMessage || `${label} returned an error`;
+			return isShedMessage(error) ? { error, shed: true } : { error };
+		}
 		const text = contentText(reply.content);
 		return text.trim()
 			? { text, model: label, provider: model.provider, modelId: model.id, usage: reply.usage }

@@ -71,7 +71,7 @@ async function start(feature?: (api: FeatureSetup) => void) {
 	const env = await createBridgeRuntime(feature ? { feature } : {});
 	cleanups.push(env.cleanup);
 	const outcome: Promise<RustTuiOutcome> = runRustTuiMode(env.runtime, {
-		binary: peer.binary,
+		client: peer.client,
 		consoleLogFile: join(env.dir, "console.log"),
 	});
 	const client = await peer.connected;

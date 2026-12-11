@@ -24,7 +24,7 @@ export function createLingeringReviver(options: {
 		const details = runDetails(run, session);
 		const generation = runs.session;
 		runs.live.set(run.identity.id, details);
-		const tracking = tracker(run.identity, details, modelLookup(ctx), ctx);
+		const tracking = tracker(run.identity, details, modelLookup(ctx));
 		const args = buildRouteArgs(run.profile, run.route, session, run.identity.mcpNamed);
 		const host = relayHost(ctx);
 		const onProgress = tracking(undefined);

@@ -1,0 +1,46 @@
+{
+  "id": "octocode-bash-job",
+  "role": "custom",
+  "customType": "octocode-bash-job",
+  "text": "[exit 1 · 61s · log: ~/.octocode/sessions/abc/bash/bash-1.log]\nBackground bash bash-1 failed with exit code 1 after 1m01s: yarn build\n[+48173 earlier lines in the log]\nerror TS2322: nope",
+  "complete": true,
+  "details": {
+    "id": "bash-1",
+    "command": "yarn build",
+    "log": "~/.octocode/sessions/abc/bash/bash-1.log",
+    "how": "failed with exit code 1",
+    "ok": false,
+    "seconds": 61,
+    "why": "Check the build after the refactor"
+  },
+  "cards": [
+    {
+      "title": "Bash",
+      "summary": "bash-1: yarn build",
+      "meta": [
+        "background"
+      ],
+      "kind": "execute",
+      "reason": "Check the build after the refactor",
+      "outcome": {
+        "text": "failed with exit code 1 after 1m01s",
+        "tone": "error"
+      },
+      "blocks": [
+        {
+          "type": "text",
+          "text": "[+48173 earlier lines in the log]\nerror TS2322: nope",
+          "preview": "tail"
+        },
+        {
+          "type": "path",
+          "text": "log: ~/.octocode/sessions/abc/bash/bash-1.log",
+          "label": "log",
+          "path": "~/.octocode/sessions/abc/bash/bash-1.log"
+        }
+      ]
+    }
+  ],
+  "label": "bash job",
+  "tone": "error"
+}

@@ -23,6 +23,7 @@ import { showProviderTemplates } from "./provider-template.ts";
 import { loadModelFiles, modelFileRows, showSourcesPage } from "./provider-sources-page.ts";
 import type { ProviderManagerOptions, ProviderPart } from "./provider-options.ts";
 import { providerRows } from "./provider-rows.ts";
+import { currentDefaultSelection, formatDefaultModelSummary, saveGlobalDefaultProvider } from "./default-model.ts";
 import { showPage } from "./provider-ui.ts";
 import { partOfRow, partsSection, runProviderPart } from "./provider-parts.ts";
 
@@ -83,6 +84,7 @@ export async function showProviderManager(
 	const refresh = (): Promise<ProviderSnapshot> =>
 		buildProviderSnapshot({ runtime, disabledProviders: settingsManager.getDisabledProviders() });
 	let initialId: string | undefined;
+	let alert: string | undefined;
 	// The explanation belongs to the page that opened by itself, not to the list the user returns to.
 	let intro = options.intro;
 	for (;;) {
@@ -119,7 +121,7 @@ export async function showProviderManager(
 			if (typeof picked === "string") await openRunner(picked);
 			return;
 		}
-		const rows = providerRows(snapshot);
+		const rows = providerRows(snapshot, currentDefaultSelection(settingsManager));
 		const runnerStates: BadgeState[] = runners.length ? ["ready", "off"] : [];
 		const { files } = await loadModelFiles(ctx, options.sourceEnvironment);
 		const sections: PageSection[] = [
@@ -180,6 +182,8 @@ export async function showProviderManager(
 			host,
 			{
 				title: intro ? `AI providers · ${intro}` : "AI providers",
+				facts: [{ label: "Default", value: formatDefaultModelSummary(settingsManager) }],
+				alerts: alert ? [alert] : undefined,
 				notes: [
 					...(reloadError
 						? [
@@ -192,6 +196,7 @@ export async function showProviderManager(
 				],
 				sections,
 				initialId,
+				enter: "open",
 				legend: [...rows.states, ...runnerStates],
 			},
 			closesOn,
@@ -199,6 +204,7 @@ export async function showProviderManager(
 		intro = undefined;
 		if (!choice) return;
 		initialId = choice.id;
+		alert = undefined;
 		try {
 			const [kind, ...rest] = choice.id.split(":");
 			const key = rest.join(":");
@@ -224,7 +230,10 @@ export async function showProviderManager(
 			else if (kind === "models") result = await showSourcesPage(ctx, snapshot.saved, options.sourceEnvironment);
 			else if (kind === "provider") {
 				const entry = snapshot.entry(key);
-				if (choice.key) setProviderEnabled(host, key, entry?.name ?? key, isProviderDisabled(host, key));
+				if (choice.key === "d") {
+					const saved = await saveGlobalDefaultProvider(host, key, entry?.name ?? key);
+					alert = saved.projectOverride;
+				} else if (choice.key) setProviderEnabled(host, key, entry?.name ?? key, isProviderDisabled(host, key));
 				else {
 					// A ready provider opens on its model chooser; closing it lands on the provider's page.
 					if (entry?.state === "ready" && runtime.getModels(key).length > 0)

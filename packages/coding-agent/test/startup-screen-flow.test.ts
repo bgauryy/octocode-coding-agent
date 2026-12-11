@@ -2,20 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as PreSession from "../src/modes/rust-tui/pre-session.ts";
 import { fakeClient } from "./helpers/fake-terminal-client.ts";
 
-// The real pre-session host, over a client the test drives by hand instead of a spawned binary.
+// The real pre-session host, over a client the test drives by hand instead of the launcher's channel.
 const rig = vi.hoisted(() => ({ current: undefined as undefined | { client: unknown }, starts: 0 }));
 vi.mock("../src/modes/rust-tui/pre-session.ts", async (original) => {
 	const actual = await original<typeof PreSession>();
 	return {
 		...actual,
-		openPreSession: (binary: string, options: Parameters<typeof actual.openPreSession>[1]) =>
-			actual.openPreSession(binary, {
-				...options,
-				start: () => {
-					rig.starts++;
-					return rig.current!.client as never;
-				},
-			}),
+		openPreSession: (options: Parameters<typeof actual.openPreSession>[0]) => {
+			rig.starts++;
+			return actual.openPreSession({ ...options, client: rig.current!.client as never });
+		},
 	};
 });
 
@@ -25,9 +21,7 @@ import { showFirstTimeSetup } from "../src/cli/startup-ui.ts";
 import { showFolderTrustPrompt } from "../src/cli/trust-prompt.ts";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
-const original = { stdin: process.stdin.isTTY, stdout: process.stdout.isTTY, bin: process.env.OCTOCODE_RUST_TUI_BIN };
-const setTty = (stream: NodeJS.ReadStream | NodeJS.WriteStream, value: boolean | undefined) =>
-	Object.defineProperty(stream, "isTTY", { value, configurable: true, writable: true });
+const original = { fd: process.env.OCTOCODE_TERMINAL_HOST_FD };
 
 describe("the questions before a session, on the Rust screen", () => {
 	let fake: ReturnType<typeof fakeClient>;
@@ -36,16 +30,12 @@ describe("the questions before a session, on the Rust screen", () => {
 		fake = fakeClient();
 		rig.current = fake;
 		rig.starts = 0;
-		setTty(process.stdin, true);
-		setTty(process.stdout, true);
-		process.env.OCTOCODE_RUST_TUI_BIN = process.execPath;
+		process.env.OCTOCODE_TERMINAL_HOST_FD = "3";
 	});
 	afterEach(async () => {
 		await closeStartupScreen();
-		setTty(process.stdin, original.stdin);
-		setTty(process.stdout, original.stdout);
-		if (original.bin === undefined) delete process.env.OCTOCODE_RUST_TUI_BIN;
-		else process.env.OCTOCODE_RUST_TUI_BIN = original.bin;
+		if (original.fd === undefined) delete process.env.OCTOCODE_TERMINAL_HOST_FD;
+		else process.env.OCTOCODE_TERMINAL_HOST_FD = original.fd;
 	});
 
 	const reply = (value: string) => {
@@ -106,12 +96,11 @@ describe("the questions before a session, on the Rust screen", () => {
 		expect(rig.starts).toBe(1);
 	});
 
-	it("starts a new client for the next question once the screen was closed", async () => {
+	it("opens the questions again on the same client once the screen was closed", async () => {
 		await onStartupScreen(SettingsManager.inMemory(), "/work", async () => 1);
 		await closeStartupScreen();
-		fake = fakeClient();
-		rig.current = fake;
 		await onStartupScreen(SettingsManager.inMemory(), "/work", async () => 2);
 		expect(rig.starts).toBe(2);
+		expect(fake.client.closed).toBe(false);
 	});
 });

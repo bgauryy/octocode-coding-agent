@@ -14,7 +14,8 @@ vi.mock("node:child_process", async (importOriginal) => ({
 	...childProcessMocks,
 }));
 
-import { nodeShareProgress, shareSession as shareWithProgress } from "../src/modes/rust-tui/host/session-share.ts";
+import { shareSession as shareWithProgress } from "../src/modes/rust-tui/host/session-share.ts";
+import { nodeShareProgress } from "../src/modes/rust-tui/host/session-share-node.ts";
 import type { StatusText } from "../src/modes/rust-tui/host/types.ts";
 import { editorSlotFor } from "./interactive-mode-host.ts";
 import { initTheme } from "../src/theme/theme.ts";

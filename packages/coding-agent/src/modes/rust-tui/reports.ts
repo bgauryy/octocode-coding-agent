@@ -6,7 +6,7 @@
 
 import type { TerminalSubmitOutcome } from "@octocodeai/octocode-contracts";
 import { reportBug, type BugReportScreen } from "./host/bug-report.ts";
-import { writeDebugLog } from "./host/info-commands.ts";
+import { writeDebugLog } from "./host/debug-log.ts";
 import { unsaved } from "./host/session-file-commands.ts";
 import type { StatusText } from "./host/types.ts";
 import { type SessionShareContext, shareSession } from "./host/session-share.ts";

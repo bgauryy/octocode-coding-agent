@@ -31,6 +31,8 @@ export interface AcpClientHost {
 	 * credentials (an API key would bill in place of the agent's own sign-in) and its internal variables.
 	 */
 	childEnv(vendor: string): NodeJS.ProcessEnv;
+	/** `value` with credentials removed from every string it holds, shape and keys unchanged: the host's one redaction. */
+	redact<T>(value: T): T;
 }
 
 /** A displayed message a feature, hook or subagent injected into the transcript. */
@@ -235,6 +237,8 @@ export interface AcpServerHost {
 		write(text: string): Promise<void>;
 		flush(): Promise<void>;
 	};
+	/** `value` with credentials removed from every string it holds, shape and keys unchanged: the host's one redaction. */
+	redact<T>(value: T): T;
 	/** Starts a native worker process (not yet running; `start()` runs it). */
 	createWorker(launch: AcpWorkerLaunch): AcpWorkerClient;
 }
@@ -249,4 +253,5 @@ export type AcpBrokerHost = Pick<
 	| "listSessions"
 	| "openTranscript"
 	| "compactionSummaryText"
+	| "redact"
 >;

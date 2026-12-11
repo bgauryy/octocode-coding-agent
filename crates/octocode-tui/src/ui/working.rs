@@ -589,7 +589,7 @@ fn trimmed(mut line: Line<'static>) -> Line<'static> {
 
 /// `rule` repeated `count` times.
 fn dashes(count: usize, rule: Style) -> Span<'static> {
-    Span::styled("─".repeat(count), rule)
+    Span::styled(glyphs::set().rule.repeat(count), rule)
 }
 
 /// The editor's top rule of `width` columns with the status set into it, `hidden` rows scrolled off above

@@ -1,7 +1,7 @@
 import { ELLIPSIS } from "@octocodeai/octocode-tui";
 import { getApplicationPort } from "../../../core/application/index.ts";
 import * as path from "node:path";
-import type { Container, TUI } from "@octocodeai/octocode-tui";
+import type { TUI } from "@octocodeai/octocode-tui";
 import type { AgentSession } from "../../../core/agent-session.ts";
 import {
 	BUG_REPORT_CUSTOM_ENTRY_TYPE,
@@ -15,15 +15,9 @@ import {
 import { bugReportUploadTarget, uploadBugReport } from "../../../core/bug-report-upload.ts";
 import { clearCrashLog, readCrashLog } from "../../../core/crash-log.ts";
 import { readProblems } from "../../../core/diagnostics-log.ts";
-import type { KeybindingsManager } from "../../../core/keybindings.ts";
 import { serializeSessionBranch } from "../../../core/session-export.ts";
 import { isOfflineModeEnabled } from "../../../utils/env-flag.ts";
-import { BorderedLoader } from "./components/bordered-loader.ts";
-import { DialogEditorComponent } from "./components/dialog-editor.ts";
-import { DialogSelectorComponent } from "./components/dialog-selector.ts";
-import type { EditorSlot, SlotLease } from "./dialog-slot.ts";
 import { createShareTrailingEntries } from "./session-share.ts";
-import { theme } from "../../../theme/theme.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /** The questions and the progress row of the `/bug` flow, drawn by the screen it runs in. */
@@ -49,8 +43,6 @@ interface BugReportOptions {
 	includeSummary: boolean;
 	delivery: "upload" | "zip";
 }
-
-type Overlay = Container & { dispose?: () => void };
 
 const DISCLAIMER =
 	"This report can be exported locally or sent to your configured report service. It includes your Octocode version, operating system, the current model and provider configuration (without API keys), loaded features, settings, and provider error diagnostics from this session.";
@@ -240,63 +232,8 @@ function recordInSession(
 	if (bundle.diagnostics.crashes.length > 0) clearCrashLog();
 }
 
-/** A screen of dialogs in the editor slot. */
-export function nodeBugReportScreen(
-	ui: TUI,
-	editorSlot: Pick<EditorSlot, "acquire">,
-	keybindings: KeybindingsManager,
-	session: AgentSession,
-): BugReportScreen {
-	return {
-		input: (title, description, initialValue) =>
-			new Promise((resolve) => {
-				const finish = (value: string | null) => {
-					lease.release();
-					resolve(value);
-				};
-				const component = new DialogEditorComponent(
-					ui,
-					keybindings,
-					title,
-					initialValue,
-					(value) => finish(value),
-					() => finish(null),
-					{ description },
-					session.settingsManager.getExternalEditorCommand(),
-				);
-				const lease = showOverlay(editorSlot, component, () => finish(null));
-			}),
-		choose: (title, options, description) =>
-			new Promise((resolve) => {
-				const finish = (value?: string) => {
-					lease.release();
-					resolve(value);
-				};
-				const component = new DialogSelectorComponent(title, options, finish, () => finish(), {
-					tui: ui,
-					description,
-				});
-				const lease = showOverlay(editorSlot, component, () => finish());
-			}),
-		loader: (message) => {
-			const loader = new BorderedLoader(ui, theme, message);
-			const displaced = new AbortController();
-			const lease = showOverlay(editorSlot, loader, () => displaced.abort());
-			return { signal: AbortSignal.any([loader.signal, displaced.signal]), release: () => lease.release() };
-		},
-		stalls: () => ui.terminal.getOutputTelemetry?.().stalls,
-	};
-}
-
 interface LoaderHandle {
 	/** Aborts on Esc or when another dialog takes the slot. */
 	signal: AbortSignal;
 	release: () => void;
-}
-
-/** Mounts `component` in the editor slot; a dialog that opens meanwhile displaces it through `cancel`. */
-function showOverlay(slot: Pick<EditorSlot, "acquire">, component: Overlay, cancel: () => void): SlotLease {
-	const lease = slot.acquire({ cancel });
-	lease.mount(component, component, () => component.dispose?.());
-	return lease;
 }

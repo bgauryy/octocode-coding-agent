@@ -16,6 +16,8 @@ export class WarningRegistry {
 	private readonly entries = new Map<string, WarningEntry>();
 	private readonly listeners = new Set<() => void>();
 	private version = 0;
+	private batchDepth = 0;
+	private batchDirty = false;
 
 	/** Adds the entry, or, when its `id` is known, updates its text and counts the repeat. Clears `resolved`. */
 	report(input: WarningInput, now = Date.now()): WarningEntry {
@@ -49,12 +51,37 @@ export class WarningRegistry {
 		return true;
 	}
 
-	/** Drops every entry (a new session starts with none of the last one's causes); false when there was none. */
-	clear(): boolean {
+	/** Drops entries (all by default, or those `keep` returns false for); false when none were removed. */
+	clear(keep?: (entry: WarningEntry) => boolean): boolean {
 		if (this.entries.size === 0) return false;
-		this.entries.clear();
-		this.changed();
-		return true;
+		if (!keep) {
+			this.entries.clear();
+			this.changed();
+			return true;
+		}
+		let removed = false;
+		for (const [id, entry] of this.entries) {
+			if (!keep(entry)) {
+				this.entries.delete(id);
+				removed = true;
+			}
+		}
+		if (removed) this.changed();
+		return removed;
+	}
+
+	/** Defers listener notifications until `fn` finishes, firing once if anything changed. */
+	batch<T>(fn: () => T): T {
+		this.batchDepth++;
+		try {
+			return fn();
+		} finally {
+			this.batchDepth--;
+			if (this.batchDepth === 0 && this.batchDirty) {
+				this.batchDirty = false;
+				this.notifyListeners();
+			}
+		}
 	}
 
 	/** Every entry, oldest report first, resolved ones included; copies. */
@@ -87,6 +114,14 @@ export class WarningRegistry {
 
 	private changed(): void {
 		this.version++;
+		if (this.batchDepth > 0) {
+			this.batchDirty = true;
+			return;
+		}
+		this.notifyListeners();
+	}
+
+	private notifyListeners(): void {
 		for (const listener of Array.from(this.listeners)) {
 			try {
 				listener();

@@ -13,7 +13,7 @@ import {
 	type ReportsIndex,
 } from "@octocodeai/octocode-contracts/protocol";
 import { workspaceAgentDir } from "../shared/home.ts";
-import { redactData } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../../core/session-manager/codec.ts";
 import { cutText } from "@octocodeai/octocode-common/text";
 import { ListStamp, notModified } from "./list-etag.ts";
 
@@ -217,14 +217,14 @@ export function handleReportsRequest(req: IncomingMessage, url: URL, repoRoot: s
 		// Taken before the scan: a change in between costs one more full answer, never a stale list.
 		const etag = reportsListEtag(repoRoot);
 		if (notModified(req, etag)) reply(304, undefined, { etag });
-		else reply(200, redactData(readReportsIndex(repoRoot)), { etag });
+		else reply(200, redactValue(readReportsIndex(repoRoot)), { etag });
 		return true;
 	}
 	const id = url.searchParams.get("id") ?? "";
 	const kind = url.searchParams.get("kind") ?? "";
 	const name = url.searchParams.get("name") ?? "";
 	const report = id && kind && name ? readReportFile(repoRoot, id, kind, name) : undefined;
-	reply(report ? 200 : 404, report ? redactData(report) : { error: "Report not found in this workspace" });
+	reply(report ? 200 : 404, report ? redactValue(report) : { error: "Report not found in this workspace" });
 	return true;
 }
 

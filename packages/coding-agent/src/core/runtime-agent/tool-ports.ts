@@ -212,7 +212,9 @@ export async function toolExecute(
 		const executed = await executePreparedToolCall(
 			prepared,
 			signal,
-			(partial) => context.chunk({ partial: toHostResult(partial, false) }),
+			(partial) => {
+				context.chunk({ partial: toHostResult(partial, false) });
+			},
 			run.config.onListenerError,
 			run.config.onAbandonedTools,
 		);

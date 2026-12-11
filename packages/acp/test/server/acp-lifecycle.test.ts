@@ -12,13 +12,7 @@ describe("ACP session lifecycle", () => {
 			.mockImplementationOnce(() => flushed.promise)
 			.mockResolvedValue(undefined);
 		const worker = new FakeWorker();
-		const session = new AcpSession(
-			"session",
-			worker,
-			{ notify } as unknown as AgentContext,
-			5000,
-			acpServerHost.compactionSummaryText,
-		);
+		const session = new AcpSession("session", worker, { notify } as unknown as AgentContext, 5000, acpServerHost);
 		try {
 			worker.emit({ type: "session_dispatch", active: true, dispatchId: "external" });
 			worker.emit({ type: "message_end", message: assistant("external reply", "aborted") });
@@ -54,13 +48,7 @@ describe("ACP session lifecycle", () => {
 			.mockImplementationOnce(() => firstWrite.promise)
 			.mockImplementationOnce(() => secondWrite.promise);
 		const worker = new FakeWorker();
-		const session = new AcpSession(
-			"session",
-			worker,
-			{ notify } as unknown as AgentContext,
-			5000,
-			acpServerHost.compactionSummaryText,
-		);
+		const session = new AcpSession("session", worker, { notify } as unknown as AgentContext, 5000, acpServerHost);
 		try {
 			worker.emit({ type: "session_dispatch", active: true, dispatchId: "first" });
 			worker.finish("first reply");

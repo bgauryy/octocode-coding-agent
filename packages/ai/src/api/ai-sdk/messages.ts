@@ -27,7 +27,20 @@ function replayMetadata(
 	return undefined;
 }
 
+/** Providers reject a turn without content (Gemini: no parts; Mistral, Responses: empty), so turns that convert to nothing are dropped. */
+function isEmptyTurn(message: ModelMessage): boolean {
+	if (message.role === "system" || message.role === "tool") return false;
+	const { content } = message;
+	if (typeof content === "string") return content.length === 0;
+	return content.every((part) => part.type === "text" && part.text.length === 0 && !part.providerOptions);
+}
+
 export function sdkMessages(model: Model<Api>, context: TranscriptContext): ModelMessage[] {
+	// Dropping a turn can leave two user turns in a row; Gemini accepts that, and merging would rewrite the cached prefix.
+	return convertMessages(model, context).filter((message) => !isEmptyTurn(message));
+}
+
+function convertMessages(model: Model<Api>, context: TranscriptContext): ModelMessage[] {
 	return transformMessages(context.messages, model).map((message): ModelMessage => {
 		switch (message.role) {
 			case "system":

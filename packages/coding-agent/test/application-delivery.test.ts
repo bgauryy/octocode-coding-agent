@@ -99,7 +99,7 @@ describe("application delivery ordering", () => {
 		f.emit({ type: "agent_start" });
 		expect(observed).not.toHaveBeenCalled();
 		expect((await iterator.next()).done).toBe(true);
-		expect((f.service as unknown as { stream: { replay: { frames: unknown[] } } }).stream.replay.frames).toEqual([]);
+		expect(() => f.service.connect()).toThrow("closed");
 		expect(() => f.service.getSnapshot()).toThrow("closed");
 	});
 	it("queues command acceptance without exposing its receipt in an earlier notification", async () => {

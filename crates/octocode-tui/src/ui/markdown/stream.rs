@@ -51,6 +51,37 @@ pub fn open_fence(skipped: &str) -> Option<&str> {
     fence.map(|(_, line)| line)
 }
 
+/// Whether a line (after stripping any blockquote `>` prefixes) looks like a GFM table row or delimiter row
+/// (either leading `|` or unescaped internal `|` with at least two cells, e.g. `a | b` or `--- | ---`).
+fn looks_like_table_line(body: &str) -> bool {
+    let mut s = body.trim_start();
+    while let Some(rest) = s.strip_prefix('>') {
+        s = rest.trim_start();
+    }
+    if s.is_empty() {
+        return false;
+    }
+    if s.starts_with('|') {
+        return true;
+    }
+    // Pipe-less GFM table row: contains an unescaped `|` separating non-empty content.
+    let mut escaped = false;
+    for ch in s.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == '|' {
+            return true;
+        }
+    }
+    false
+}
+
 /// The byte offset where an open table at the end of `committed` begins, when one is still growing.
 fn open_table_start(committed: &str) -> Option<usize> {
     let mut fence: Option<(char, usize)> = None;
@@ -65,7 +96,7 @@ fn open_table_start(committed: &str) -> Option<usize> {
         } else if let Some(opener) = fence_marker(body) {
             fence = Some(opener);
             table_start = None;
-        } else if body.trim_start().starts_with('|') {
+        } else if looks_like_table_line(body) {
             table_start.get_or_insert(offset);
         } else {
             table_start = None;

@@ -219,14 +219,16 @@ pub fn word_at(text: &str, col: u16) -> Option<(u16, u16)> {
     Some((segments[first].start, segments[last].end))
 }
 
-/// One copied line and what dedenting needs to know about its row.
+/// One copied line and what dedenting / soft-wrap rejoining needs to know about its row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedLine {
     pub text: String,
-    /// Leading spaces of the whole row: the padding its component drew.
+    /// Leading spaces of the whole row after any decorative chrome: the padding its component drew.
     pub row_indent: usize,
-    /// The column of the row the copied text starts at.
+    /// The column of the content (after chrome) the copied text starts at.
     pub start_col: usize,
+    /// How this row relates to the previous row in the same cell (hard newline vs soft wrap).
+    pub row_break: crate::text::RowBreak,
 }
 
 fn leading_spaces(text: &str) -> usize {
@@ -255,6 +257,8 @@ pub fn dedent(lines: &[SelectedLine]) -> Vec<String> {
 
 /// The text a selection copies. `cells` holds, in transcript order, each selected cell's index and plain rows
 /// (cells the selection does not reach are ignored); a blank line stands for the row between two cells.
+/// Leading decorative chrome columns (`RowText::chrome_cols`) are excluded while preserving visual column mapping,
+/// and soft-wrapped continuation rows (`RowBreak::SoftSpace` / `SoftJoin`) are rejoined without spurious `\n`.
 pub fn selected_text(range: &Range, cells: &[(usize, Arc<RowText>)]) -> String {
     let mut lines: Vec<SelectedLine> = Vec::new();
     let mut previous: Option<usize> = None;
@@ -267,22 +271,73 @@ pub fn selected_text(range: &Range, cells: &[(usize, Arc<RowText>)]) -> String {
                 text: String::new(),
                 row_indent: 0,
                 start_col: 0,
+                row_break: crate::text::RowBreak::Hard,
             });
         }
         previous = Some(*idx);
+        let mut first_in_cell = true;
         for (row, text) in rows.text.iter().enumerate() {
             let Some((start, end)) = range.columns(*idx, row, text) else {
                 continue;
             };
-            let piece = slice_columns(text, usize::from(start), usize::from(end));
+            let chrome = rows.chrome_cols.get(row).copied().unwrap_or(0);
+            let effective_start = start.max(chrome);
+            let piece = if effective_start >= end {
+                String::new()
+            } else {
+                slice_columns(text, usize::from(effective_start), usize::from(end))
+            };
+            let content_indent = if chrome == 0 {
+                leading_spaces(text)
+            } else {
+                leading_spaces(&slice_columns(text, usize::from(chrome), usize::MAX))
+            };
+            let raw_break = rows
+                .breaks
+                .get(row)
+                .copied()
+                .unwrap_or(crate::text::RowBreak::Hard);
+            // Only rejoin soft-wrapped rows when the previous row of the same cell was also included and this row
+            // starts at the content origin (column <= chrome).
+            let row_break = if !first_in_cell && start <= chrome {
+                raw_break
+            } else {
+                crate::text::RowBreak::Hard
+            };
+            first_in_cell = false;
             lines.push(SelectedLine {
                 text: piece.trim_end().to_string(),
-                row_indent: leading_spaces(text),
-                start_col: usize::from(start),
+                row_indent: content_indent,
+                start_col: usize::from(effective_start.saturating_sub(chrome)),
+                row_break,
             });
         }
     }
-    dedent(&lines).join("\n")
+    let dedented = dedent(&lines);
+    let mut out = String::new();
+    for (index, (line, meta)) in dedented.iter().zip(&lines).enumerate() {
+        if index == 0 {
+            out.push_str(line);
+            continue;
+        }
+        match meta.row_break {
+            crate::text::RowBreak::Hard => {
+                out.push('\n');
+                out.push_str(line);
+            }
+            crate::text::RowBreak::SoftSpace => {
+                let piece = line.trim_start();
+                if !out.is_empty() && !out.ends_with('\n') && !piece.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str(piece);
+            }
+            crate::text::RowBreak::SoftJoin => {
+                out.push_str(line.trim_start());
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -297,6 +352,7 @@ mod tests {
         Arc::new(RowText {
             text: lines.iter().map(|line| (*line).to_string()).collect(),
             opaque: vec![false; lines.len()],
+            ..RowText::default()
         })
     }
 
@@ -435,11 +491,13 @@ mod tests {
                 text: "tail of first".to_string(),
                 row_indent: 2,
                 start_col: 8,
+                row_break: crate::text::RowBreak::Hard,
             },
             SelectedLine {
                 text: "  nested".to_string(),
                 row_indent: 4,
                 start_col: 0,
+                row_break: crate::text::RowBreak::Hard,
             },
         ];
         assert_eq!(dedent(&lines), vec!["tail of first", "nested"]);

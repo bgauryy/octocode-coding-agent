@@ -21,7 +21,7 @@ describe("assistant text reaches the client as the model writes it", () => {
 		const env = await createBridgeRuntime({ pace: { tokensPerSecond: 50, tokenSize: 1 } });
 		cleanups.push(env.cleanup);
 		const outcome: Promise<RustTuiOutcome> = runRustTuiMode(env.runtime, {
-			binary: peer.binary,
+			client: peer.client,
 			createFolderTrustAsker: () => async () => ({ ok: true }),
 		});
 		const client = await peer.connected;

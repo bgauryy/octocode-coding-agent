@@ -22,4 +22,4 @@ pub use truncate::{clip, truncate, truncate_line};
 pub use width::{
     grapheme_width, line_width, pad_end, pad_start, slice_columns, spans_width, str_width,
 };
-pub use wrap::{WrapOptions, wrap_line, wrap_plain};
+pub use wrap::{RowBreak, WrapOptions, wrap_line, wrap_plain};

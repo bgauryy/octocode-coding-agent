@@ -225,6 +225,32 @@ impl Estimate {
         self.prefix.len().saturating_sub(1)
     }
 
+    /// The rows cell `idx` takes with its blank row, `0` for a cell with no rows (`new`).
+    fn span(&self, idx: usize) -> usize {
+        self.prefix[idx + 1] - self.prefix[idx]
+    }
+
+    /// Sets the height of cell `idx` (`gap`: a blank row follows it), moving only the prefix sums after it. Returns
+    /// whether anything moved; an unknown `idx` changes nothing.
+    pub fn patch(&mut self, idx: usize, height: usize, gap: bool) -> bool {
+        if idx >= self.count() {
+            return false;
+        }
+        let span = if height > 0 {
+            height + usize::from(gap)
+        } else {
+            0
+        };
+        let old = self.span(idx);
+        if span == old {
+            return false;
+        }
+        for before in &mut self.prefix[idx + 1..] {
+            *before = *before - old + span;
+        }
+        true
+    }
+
     /// All rows: header, cells and the blanks between them.
     pub fn total(&self) -> usize {
         let cells = self.prefix.last().copied().unwrap_or(0);
@@ -764,6 +790,25 @@ mod tests {
         let pos = walk(Pos { idx: 0, off: 0 }, 3, 3, 0, &mut heights);
         assert_eq!(pos, Pos { idx: 1, off: 0 });
         assert_eq!(end(3, &mut heights), Pos { idx: 2, off: 4 });
+    }
+
+    #[test]
+    fn patching_one_height_equals_rebuilding_the_estimate() {
+        let gaps = [true, false, true, true];
+        let mut heights = [3usize, 2, 4, 1];
+        let mut estimate = Estimate::new(&heights, &gaps, 1);
+        for (idx, height) in [(1usize, 5usize), (3, 0), (0, 0), (2, 7), (2, 7)] {
+            let moved = estimate.patch(idx, height, gaps[idx]);
+            assert_eq!(moved, heights[idx] != height, "cell {idx} to {height}");
+            heights[idx] = height;
+            let rebuilt = Estimate::new(&heights, &gaps, 1);
+            assert_eq!(estimate.prefix, rebuilt.prefix);
+            assert_eq!(estimate.total(), rebuilt.total());
+        }
+        assert!(
+            !estimate.patch(9, 1, true),
+            "an unknown cell changes nothing"
+        );
     }
 
     #[test]

@@ -44,9 +44,11 @@ export function reportStartupWarnings(
 		})),
 	];
 	const current = new Set(inputs.map((input) => input.id));
-	for (const id of reportedAtStartup.get(registry) ?? []) if (!current.has(id)) registry.resolve(id);
-	reportedAtStartup.set(registry, current);
-	for (const input of inputs) registry.report(input);
+	registry.batch(() => {
+		for (const id of reportedAtStartup.get(registry) ?? []) if (!current.has(id)) registry.resolve(id);
+		reportedAtStartup.set(registry, current);
+		for (const input of inputs) registry.report(input);
+	});
 }
 
 /** The registry id of the feature loader's problems at startup: one entry, its lines the detail. */
@@ -88,17 +90,19 @@ export function reportStartupDiagnostics(
 	showStatus: (message: string) => void,
 	registry: WarningRegistry = getWarningRegistry(),
 ): void {
-	for (const [index, diagnostic] of diagnostics.entries()) {
-		if (diagnostic.type === "info") {
-			showStatus(diagnostic.message);
-			continue;
+	registry.batch(() => {
+		for (const [index, diagnostic] of diagnostics.entries()) {
+			if (diagnostic.type === "info") {
+				showStatus(diagnostic.message);
+				continue;
+			}
+			registry.report({
+				id: `settings:startup:${index}`,
+				source: "settings",
+				severity: diagnostic.type,
+				title: diagnostic.message,
+				detail: [],
+			});
 		}
-		registry.report({
-			id: `settings:startup:${index}`,
-			source: "settings",
-			severity: diagnostic.type,
-			title: diagnostic.message,
-			detail: [],
-		});
-	}
+	});
 }

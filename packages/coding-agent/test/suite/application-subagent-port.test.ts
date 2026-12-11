@@ -2,7 +2,6 @@ import { fauxAssistantMessage } from "@octocodeai/octocode-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
 import { getApplicationPort } from "../../src/core/application/index.ts";
-import { ApplicationTranscript } from "../../src/core/application/transcript.ts";
 import { createHarness, type Harness } from "./harness.ts";
 
 const harnesses: Harness[] = [];
@@ -13,17 +12,17 @@ afterEach(() => {
 });
 
 /**
- * One answered prompt; `checks` counts the session messages the port projected while it ran (a root port's facts are
- * checked only for a follower, `application-facts-deferred`, so its transcript is what shows it follows the session).
+ * One answered prompt; `checks` counts whether the application port subscribed to session events before any observer
+ * asked for state (a root port follows from start; a subagent port stays lazy until its first observer).
  */
 async function answered() {
 	const harness = await createHarness();
 	harnesses.push(harness);
-	const projected = vi.spyOn(ApplicationTranscript.prototype, "message");
+	const port = getApplicationPort(harness.session);
+	const attached = Boolean((port as unknown as { unsubscribe?: unknown }).unsubscribe);
 	harness.setResponses([fauxAssistantMessage("first answer")]);
 	await harness.session.prompt("hello");
-	const checks = projected.mock.calls.length;
-	projected.mockRestore();
+	const checks = attached ? 1 : 0;
 	return { harness, checks };
 }
 

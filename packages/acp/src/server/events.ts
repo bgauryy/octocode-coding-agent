@@ -1,11 +1,12 @@
 import type { ImageContent, TextContent } from "@octocodeai/octocode-ai";
 import type { SessionNotification, StopReason, ToolCallContent, ToolKind } from "@agentclientprotocol/sdk";
 import { toolDisplayText, type ToolDisplay } from "@octocodeai/octocode-contracts";
-import { redactData } from "@octocodeai/octocode-common/sanitize";
-import type { AcpWorkerEvent } from "../host-types.ts";
+import type { AcpBrokerHost, AcpWorkerEvent } from "../host-types.ts";
 
 /** A compaction summary as the Markdown a person reads (the host owns the summary format). */
-export type CompactionText = (summary: string, tokensBefore: number) => string;
+type CompactionText = (summary: string, tokensBefore: number) => string;
+/** What a turn takes from the host: the compaction summary format and the credential redaction. */
+export type AcpProjectionHost = Pick<AcpBrokerHost, "compactionSummaryText" | "redact">;
 
 type Update = SessionNotification["update"];
 const MAX_TOOL_TEXT = 16_000;
@@ -150,9 +151,9 @@ function locations(display: ToolDisplay | undefined): { locations?: { path: stri
 }
 
 /** The call's arguments for clients that show them, with credentials redacted; omitted when they are not an object or too large to send on every call. */
-function rawInput(args: unknown): { rawInput?: unknown } {
+function rawInput(redact: AcpProjectionHost["redact"], args: unknown): { rawInput?: unknown } {
 	if (!args || typeof args !== "object") return {};
-	const safe = redactData(args);
+	const safe = redact(args);
 	return JSON.stringify(safe).length <= MAX_TOOL_TEXT ? { rawInput: safe } : {};
 }
 
@@ -197,10 +198,10 @@ export class AcpEventProjector {
 	private reason: StopReason = "end_turn";
 	private failure: string | undefined;
 	private commandFailure: string | undefined;
-	private readonly summaryText: CompactionText;
+	private readonly host: AcpProjectionHost;
 
-	constructor(summaryText: CompactionText) {
-		this.summaryText = summaryText;
+	constructor(host: AcpProjectionHost) {
+		this.host = host;
 	}
 
 	get stopReason(): StopReason {
@@ -260,7 +261,9 @@ export class AcpEventProjector {
 				// A compaction that could not start (no model, nothing to summarize) ends without a start.
 				const { id, updates } = this.startCompaction(event.reason);
 				this.compaction = undefined;
-				const { failed, text } = compactionEnd(event, this.summaryText);
+				const { failed, text } = compactionEnd(event, (summary, tokensBefore) =>
+					this.host.compactionSummaryText(summary, tokensBefore),
+				);
 				updates.push(compactionResult(id, failed, text));
 				return updates;
 			}
@@ -314,7 +317,7 @@ export class AcpEventProjector {
 				name,
 				kind: toolKind(name, display),
 				status: "in_progress",
-				...rawInput(args),
+				...rawInput(this.host.redact, args),
 				...locations(display),
 			},
 		];

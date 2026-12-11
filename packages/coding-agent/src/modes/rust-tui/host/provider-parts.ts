@@ -13,14 +13,13 @@ const ROWS: { part: ProviderPart; name: string; detail: string; native: boolean 
 	{
 		part: "models",
 		name: "Models",
-		detail: "turn models on or off; d makes one the default for new chats",
+		detail: "turn models on or off for /model, Ctrl+P and subagents; d sets default",
 		native: false,
 	},
-	{ part: "shortcuts", name: "Model shortcuts", detail: "which models Ctrl+P cycles", native: false },
 	{
 		part: "effort",
 		name: "Default effort",
-		detail: "this chat's effort; the save key stores it as the default",
+		detail: "this chat's effort; Ctrl+S in the picker stores it as the default",
 		native: false,
 	},
 	{ part: "catalog", name: "Model catalog", detail: "prices, capabilities and agent routing", native: true },

@@ -1,6 +1,7 @@
 {
 	"$schema": "../../../../schemas/theme.schema.json",
 	"name": "octocode-colorblind",
+	"appearance": "dark",
 	"vars": {
 		"purple": "#CC79A7",
 		"purpleDeep": "#D79BBD",
@@ -31,7 +32,11 @@
 		"dim": "dim",
 		"text": "",
 		"thinkingText": "muted",
+		"scrollbarTrack": "faint",
+		"scrollbarThumb": "muted",
 		"selectedBg": "#1D2633",
+		"searchMatchBg": "#4D3B14",
+		"searchMatchText": "ink",
 		"userMessageBg": "#161B22",
 		"userMessageText": "",
 		"customMessageBg": "#1B2230",

@@ -179,4 +179,36 @@ mod pty {
         }
         assert_eq!(kept, [MOTIONS; 4], "xterm.js would have dropped the drag");
     }
+
+    /// A drag over the transcript shows its effect: the release answers with the copy's flash, whatever the terminal
+    /// does with the bytes (no highlight and no flash was the user's report in VS Code).
+    #[test]
+    fn a_finished_drag_confirms_the_copy() {
+        let mut client = Client::start();
+        client.read_for(Duration::from_secs(3));
+        client.send(b"\x1b[I");
+        client.read_for(Duration::from_millis(200));
+        // Bare movement first, as a real session sees it: hover tracking switches modes under the pointer.
+        for step in 0..30 {
+            client.send(format!("\x1b[<35;{};{}M", 3 + step, 4 + step % 6).as_bytes());
+            client.read_for(Duration::from_millis(40));
+        }
+        client.send(b"\x1b[<0;3;6M");
+        client.read_for(Duration::from_millis(50));
+        let mut seen = Vec::new();
+        for column in 4..60 {
+            client.send(format!("\x1b[<32;{column};{}M", 6 + column / 20).as_bytes());
+            seen.extend(client.read_for(Duration::from_millis(15)));
+        }
+        client.send(b"\x1b[<0;60;8m");
+        seen.extend(client.read_for(Duration::from_millis(1500)));
+        let text = String::from_utf8_lossy(&seen);
+        assert!(
+            text.contains("Copied")
+                || text.contains("Copy failed")
+                || text.contains("Clipboard failed"),
+            "a finished drag said nothing: {} bytes drawn",
+            seen.len()
+        );
+    }
 }

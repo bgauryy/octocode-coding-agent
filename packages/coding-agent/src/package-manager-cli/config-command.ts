@@ -21,7 +21,7 @@ export async function handleConfigCommand(args: string[]): Promise<boolean> {
 		process.exitCode = 1;
 		return true;
 	}
-	if (command !== "configuration") return false;
+	if (command !== "configuration" && command !== "settings") return false;
 
 	if (rest.includes("-h") || rest.includes("--help")) {
 		printConfigCommandHelp();

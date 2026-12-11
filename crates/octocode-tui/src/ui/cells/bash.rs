@@ -524,24 +524,69 @@ fn spinner(ctx: &Ctx<'_>) -> String {
     }
 }
 
-/// Where `needle` sits in `lines` when one row holds it whole: `(row, column, width)`.
-fn find_on_rows(lines: &[Line<'_>], needle: &str) -> Option<(usize, u16, u16)> {
+/// Finds `needle` across `lines` (either whole on a single row, or wrapped across consecutive rows) and returns each
+/// `(row, col, width)` segment so wrapped paths remain clickable across every wrapped row.
+fn find_on_rows(lines: &[Line<'_>], needle: &str) -> Vec<(usize, u16, u16)> {
     if needle.is_empty() {
-        return None;
+        return Vec::new();
     }
-    lines.iter().enumerate().find_map(|(row, line)| {
-        let text: String = line
-            .spans
-            .iter()
-            .map(|span| span.content.as_ref())
-            .collect();
+    let plain_rows: Vec<String> = lines
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        })
+        .collect();
+    if let Some(hit) = plain_rows.iter().enumerate().find_map(|(row, text)| {
         let at = text.find(needle)?;
         Some((
             row,
             u16::try_from(str_width(&text[..at])).ok()?,
             u16::try_from(str_width(needle)).ok()?,
         ))
-    })
+    }) {
+        return vec![hit];
+    }
+    // Wrapped across rows: join trimmed row contents and map needle byte span back to row slices.
+    let mut joined = String::new();
+    let mut spans: Vec<(usize, usize, usize, usize)> = Vec::new(); // (row, joined_start, joined_end, row_lead_bytes)
+    for (row, text) in plain_rows.iter().enumerate() {
+        let trimmed = text.trim_end();
+        let lead = if row == 0 {
+            0
+        } else {
+            trimmed.len() - trimmed.trim_start().len()
+        };
+        let slice = &trimmed[lead..];
+        let j_start = joined.len();
+        joined.push_str(slice);
+        spans.push((row, j_start, joined.len(), lead));
+    }
+    let Some(match_start) = joined.find(needle) else {
+        return Vec::new();
+    };
+    let match_end = match_start + needle.len();
+    let mut hits = Vec::new();
+    for (row, j_start, j_end, lead) in spans {
+        let ov_start = match_start.max(j_start);
+        let ov_end = match_end.min(j_end);
+        if ov_start >= ov_end {
+            continue;
+        }
+        let local_start = lead + (ov_start - j_start);
+        let local_end = lead + (ov_end - j_start);
+        let text = &plain_rows[row];
+        if let (Ok(col), Ok(w)) = (
+            u16::try_from(str_width(&text[..local_start])),
+            u16::try_from(str_width(&text[local_start..local_end])),
+        ) && w > 0
+        {
+            hits.push((row, col, w));
+        }
+    }
+    hits
 }
 
 fn loader_rows(bash: &UserBash, ctx: &Ctx<'_>, width: u16) -> Vec<Line<'static>> {
@@ -735,21 +780,41 @@ pub fn message_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16)
 
     let path_regions: Vec<CellRegion> = paths
         .into_iter()
-        .filter_map(|(rows, path)| {
+        .flat_map(|(rows, path)| {
             let shown = clip(&path, 4096);
             let first = rows.start;
-            let (row, col, span) = find_on_rows(lines.get(rows)?, &shown)?;
-            Some(CellRegion {
-                row: first + row,
-                col,
-                width: span,
-                target: Target::Path { path, line: None },
-                hover: HoverStyle::Underline,
-                tooltip: None,
-            })
+            let slice = lines.get(rows).unwrap_or(&[]);
+            find_on_rows(slice, &shown)
+                .into_iter()
+                .map(move |(row, col, span)| CellRegion {
+                    row: first + row,
+                    col,
+                    width: span,
+                    target: Target::Path {
+                        path: path.clone(),
+                        line: None,
+                    },
+                    hover: HoverStyle::Underline,
+                    tooltip: None,
+                })
         })
         .collect();
     let mut layout = CellLayout::from_lines(lines);
+    let g = gutter();
+    let gutter_chrome = u16::try_from(pad + str_width(&g)).unwrap_or(0);
+    let gutter_rows: Vec<usize> = layout
+        .lines
+        .iter()
+        .enumerate()
+        .filter_map(|(row_idx, line)| {
+            let plain: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+            let after_pad = crate::text::slice_columns(&plain, pad, pad + str_width(&g));
+            (after_pad == g).then_some(row_idx)
+        })
+        .collect();
+    for row_idx in gutter_rows {
+        layout.set_chrome(row_idx, gutter_chrome);
+    }
     layout.animated = animated;
     let height = layout.lines.len();
     if expandable {

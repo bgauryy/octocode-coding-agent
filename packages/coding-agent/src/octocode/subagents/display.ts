@@ -1,11 +1,21 @@
 import type { ToolDisplay, ToolDisplayBlock } from "@octocodeai/octocode-contracts";
 import type { ToolDisplayInput } from "../../core/features/types.ts";
 import { displayText, pathBlock, textResultDisplay } from "../render/display.ts";
-import { fencedParts } from "../shared/fence.ts";
+import { fencedParts, withoutSourceHeader } from "../shared/fence.ts";
 import { withoutProvider } from "./model.ts";
-import { doneSummary, finishedStats, runStats } from "./render.ts";
+import type { SetupPick } from "../../core/features/index.ts";
+import { doneSummary, finishedStats, runStats, usageTotals } from "./render.ts";
+import { asRecord } from "@octocodeai/octocode-contracts/guards";
+import { formatDuration } from "../shared/format.ts";
+import { clip, plural } from "../shared/text.ts";
+import { displayReport } from "./report-display.ts";
+import { AGENT_RESULT_TYPE } from "../shared/messages.ts";
+import { contentText } from "../shared/util.ts";
+import { itemTitle, withItemTitlesIn } from "../render/item-titles.ts";
+import { presentAgentReport } from "./presentation.ts";
+import { fullReportText } from "./report-full.ts";
 import { agentState, headerOverride } from "./render-state.ts";
-import type { RunDetails } from "./run-types.ts";
+import type { ResultDetails, RunDetails } from "./run-types.ts";
 
 interface AgentArgs {
 	task?: string;
@@ -88,4 +98,67 @@ export function agentTaskDisplay(input: ToolDisplayInput<AgentArgs, RunDetails |
 			...(stats ? [{ type: "text" as const, text: stats, tone: "muted" as const }] : []),
 		],
 	};
+}
+
+/** Characters of the goal a report's summary shows. */
+const GOAL_ROW_CHARS = 60;
+
+/**
+ * A background subagent's report as a card, like the tool row it came from: `Agent(id · goal)`, its outcome and the report
+ * as Markdown; the prompt is one expand away.
+ */
+export function agentMessageDisplay(message: { content?: unknown; details?: unknown }): ToolDisplay {
+	const details = asRecord(message.details) as Partial<ResultDetails>;
+	const presentation = presentAgentReport(message.content, details);
+	const footer =
+		fencedParts(withoutSourceHeader(contentText(message.content)).split("\n").slice(1).join("\n"))?.footer ?? "";
+	// The model reads the head of a long report; the user reads all of it from the saved version.
+	const everything = withItemTitlesIn(fullReportText(details) ?? presentation.body, footer, itemTitle);
+	// Collapsed, the latest report leads without its outcome word; the older ones come with the prompt, one expand away.
+	const latest = displayReport(everything, false);
+	const report = latest.text;
+	const earlier = latest.earlier > 0 ? displayReport(everything, true).text : "";
+	const stopped = details.status === "stopped";
+	const state = headerOverride(agentState(details));
+	const stats = finishedStats(usageTotals(details), details);
+	const failed = details.status === "failed" || stopped;
+	return {
+		title: "Agent",
+		summary: [details.id ?? "background", details.goal && clip(details.goal, GOAL_ROW_CHARS)]
+			.filter(Boolean)
+			.join(" · "),
+		meta: [
+			"background",
+			...(details.durationMs === undefined || details.durationMs < 1_000
+				? []
+				: [formatDuration(details.durationMs, true)]),
+		],
+		kind: "agent",
+		...(state ? { state } : stopped ? { state: "stopped" as const } : {}),
+		...(details.task?.trim() || earlier
+			? {
+					preface: [
+						...(details.task?.trim() ? [{ type: "markdown" as const, text: details.task }] : []),
+						...(earlier ? [{ type: "markdown" as const, text: earlier }] : []),
+					],
+				}
+			: {}),
+		outcome: {
+			text: presentation.summary,
+			...(failed ? { tone: "error" as const } : {}),
+			...(stopped ? { stopped: true as const } : {}),
+		},
+		blocks: [
+			...(latest.earlier > 0
+				? [{ type: "text" as const, text: `+${plural(latest.earlier, "earlier report")}`, tone: "muted" as const }]
+				: []),
+			...(report.trim() ? [{ type: "markdown" as const, text: report }] : []),
+			...(stats ? [{ type: "text" as const, text: stats, tone: "muted" as const }] : []),
+		],
+	};
+}
+
+/** Describes background subagent reports (`AGENT_RESULT_TYPE` custom messages) in the transcript. */
+export function registerAgentMessageRenderer(api: SetupPick<"renderers", "message">): void {
+	api.renderers.message(AGENT_RESULT_TYPE, agentMessageDisplay);
 }

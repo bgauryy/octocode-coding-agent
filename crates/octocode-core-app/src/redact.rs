@@ -1,4 +1,4 @@
-//! Secret redaction of what views read: `redactData` (`packages/common/src/sanitize.ts`), every string of a value
+//! Secret redaction of what views read: `redactValue` (`packages/coding-agent/src/core/session-manager/codec.ts`), every string of a value
 //! through `redact_secrets`, the shape and keys unchanged.
 
 use octocode_core_session::redact::redact_secrets;

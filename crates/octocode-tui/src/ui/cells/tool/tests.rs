@@ -1320,6 +1320,54 @@ fn huge_tool_output_stays_within_frame_budget_and_shows_truncation_notice() {
     );
 }
 
+/// Wall time of a 1 MB tool cell's build and of streaming-append frames on a cell that is already over the budget:
+/// `cargo test -p octocode-tui huge_cell_cost -- --ignored --nocapture` (add `--release` for production numbers).
+#[test]
+#[ignore = "measurement, run explicitly"]
+fn huge_cell_cost_and_streaming_append_frames() {
+    let line = "line 00000: output payload padding text for frame budget check\n";
+    let huge = line.repeat(1_100_000 / line.len());
+    let shell = |text: &str| {
+        open(cell_of(bash_tool(json!({
+            "display": {
+                "title": "Bash", "summary": "cat big.log", "outcome": { "text": "" },
+                "blocks": [{ "type": "output", "command": "cat big.log", "exitCode": 0, "text": text }]
+            }
+        }))))
+    };
+    let generic = |text: &str| {
+        open(cell_of(json!({
+            "toolCallId": "t-bench", "toolName": "read", "status": "completed", "text": text
+        })))
+    };
+    for (name, cell) in [("shell", shell(&huge)), ("generic", generic(&huge))] {
+        let start = Instant::now();
+        let rows = render(&cell, 100).rows.len();
+        eprintln!(
+            "{name}: first build of {} bytes: {:?} ({rows} rows)",
+            huge.len(),
+            start.elapsed()
+        );
+    }
+    // Streaming: each frame lays out the cell again with one more chunk appended.
+    let mut text = huge.clone();
+    let mut worst = Duration::ZERO;
+    let mut total = Duration::ZERO;
+    for _ in 0..50 {
+        text.push_str(line);
+        let cell = shell(&text);
+        let start = Instant::now();
+        render(&cell, 100);
+        let took = start.elapsed();
+        worst = worst.max(took);
+        total += took;
+    }
+    eprintln!(
+        "50 streaming append frames over a 1 MB cell: worst {worst:?}, mean {:?}",
+        total / 50
+    );
+}
+
 #[test]
 fn render_tool_with_table_places_rich_block_and_renders_cells_while_collapsed() {
     let cell = cell_of(json!({

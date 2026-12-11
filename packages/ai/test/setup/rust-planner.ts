@@ -11,13 +11,30 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { type ModelPlanner, setModelPlanner } from "../../src/model-planner.ts";
+import { type DecodedSseEvent, setSseDecoderFactory } from "../../src/utils/sse-decoder.ts";
 
 const addonPath = fileURLToPath(new URL("../../../../target/release/octocode-core.node", import.meta.url));
 
 if (existsSync(addonPath)) {
-	const addon = createRequire(import.meta.url)(addonPath) as { modelPlan(kind: string, factsJson: string): string };
+	const addon = createRequire(import.meta.url)(addonPath) as {
+		modelPlan(kind: string, factsJson: string): string;
+		NapiSseDecoder: new () => {
+			push(chunk: Uint8Array): DecodedSseEvent[];
+			finish(): DecodedSseEvent | null;
+		};
+	};
 	const planner: ModelPlanner = {
 		plan: (kind, facts) => JSON.parse(addon.modelPlan(kind, JSON.stringify(facts))) as never,
 	};
 	setModelPlanner(planner);
+	setSseDecoderFactory(() => {
+		const decoder = new addon.NapiSseDecoder();
+		return {
+			push: (chunk) => decoder.push(chunk),
+			finish: () => {
+				const last = decoder.finish();
+				return last ? [last] : [];
+			},
+		};
+	});
 }

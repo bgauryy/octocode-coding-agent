@@ -108,18 +108,18 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{
 		name: "model",
 		description: "Pick a model for this chat or as the default",
-		argumentHint: "[provider/model] [--set-default]",
+		argumentHint: "[provider/model] [--set-default] [--local]",
 	},
-	{ name: "models", description: "Turn models on or off per provider" },
+	{ name: "models", description: "Turn models on or off and set the default" },
 	{ name: "tree", description: "Browse session branches and jump to a message" },
 	{
 		name: "effort",
 		description: "Set reasoning effort: how hard the model thinks",
-		argumentHint: "[level]",
+		argumentHint: "[level] [--set-default]",
 	},
 	{
 		name: "modelsettings",
-		description: "Model shortcuts, prices and subagent routing",
+		description: "Show model prices, capabilities and routing",
 		argumentHint: "[check]",
 	},
 	{
@@ -224,6 +224,7 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 export const SLASH_MENU_ORDER: readonly string[] = [
 	"help",
 	"model",
+	"models",
 	"providers",
 	"effort",
 	"new",
@@ -286,6 +287,7 @@ export const COMMAND_ALIASES: ReadonlyMap<string, string> = new Map([
 	["release-notes", "changelog"],
 	["feedback", "bug"],
 	["login", "providers"],
+	["thinking", "effort"],
 	["continue", "resume"],
 	["allowed-tools", "permissions"],
 	["doctor", "debug"],

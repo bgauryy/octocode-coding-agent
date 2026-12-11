@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { useFollowLatest } from "../hooks.ts";
@@ -123,14 +123,17 @@ export function ActivityView({ index, params, setParams }: ViewProps) {
 					<HistoryPanel />
 					{feed.length ? (
 						<ol className="activity-feed" role="log" aria-label="Activity feed" aria-live="off">
-							{feed.map((entry) => (
-								<li key={entry.kind === "tools" ? `tools:${entry.id}` : entry.event.id}>
+							{feed.map((entry, position) => (
+								<LazyItem
+									key={entry.kind === "tools" ? `tools:${entry.id}` : entry.event.id}
+									eager={position >= feed.length - EAGER_TAIL}
+								>
 									{entry.kind === "tools" ? (
 										<ToolGroup entry={entry} live={liveProgress} />
 									) : (
 										<ResultCard event={entry.event} live={liveProgress} showModel={modelShown.has(entry.event.id)} />
 									)}
-								</li>
+								</LazyItem>
 							))}
 						</ol>
 					) : (
@@ -149,6 +152,41 @@ export function ActivityView({ index, params, setParams }: ViewProps) {
 				</>
 			)}
 		</div>
+	);
+}
+
+/** The newest feed entries always render, so following the latest never waits on an observer. */
+const EAGER_TAIL = 20;
+
+/**
+ * A feed row whose body mounts when it first nears the viewport and stays mounted after. Without IntersectionObserver
+ * (SSR, jsdom) the body renders immediately.
+ */
+function LazyItem({ eager, children }: { eager: boolean; children: ReactNode }) {
+	const ref = useRef<HTMLLIElement>(null);
+	const supported = typeof IntersectionObserver !== "undefined";
+	const [seen, setSeen] = useState(!supported);
+	const [height, setHeight] = useState<number>();
+	const shown = eager || seen;
+	useEffect(() => {
+		const node = ref.current;
+		if (shown || !node) return;
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
+			},
+			{ rootMargin: "600px 0px" },
+		);
+		observer.observe(node);
+		return () => observer.disconnect();
+	}, [shown]);
+	useEffect(() => {
+		if (shown && ref.current) setHeight(ref.current.offsetHeight);
+	}, [shown]);
+	return (
+		<li ref={ref} style={shown ? undefined : { minHeight: height ?? 72 }}>
+			{shown ? children : null}
+		</li>
 	);
 }
 

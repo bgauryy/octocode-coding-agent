@@ -1,15 +1,13 @@
+import type { WebPageAssets } from "@octocodeai/octocode-contracts";
+import { MARKDOWN_WORKER_ROUTE } from "./markdown.ts";
+
+export { MARKDOWN_WORKER_ROUTE, type WebPageAssets };
+
 /** Where both page servers serve the service worker; its scope is the whole origin. */
 export const SERVICE_WORKER_ROUTE = "/octocode-sw.js";
 
 /** Where both page servers keep the web workspace preferences (the notification sound). */
 export const WEB_PREFS_ROUTE = "/api/web-prefs";
-
-/** What a page server needs to answer the worker and preference routes, in one value so hosts pass it on whole. */
-export interface WebPageAssets {
-	workerRoute: string;
-	workerSource: string;
-	prefsRoute: string;
-}
 
 /** The message the worker sends a focused window when a notification is clicked. */
 export const NOTIFICATION_OPEN_MESSAGE = "octocode:open";
@@ -47,5 +45,6 @@ self.addEventListener("notificationclick", (event) => {
 export const WEB_PAGE_ASSETS: WebPageAssets = {
 	workerRoute: SERVICE_WORKER_ROUTE,
 	workerSource: SERVICE_WORKER_JS,
+	markdownWorkerRoute: MARKDOWN_WORKER_ROUTE,
 	prefsRoute: WEB_PREFS_ROUTE,
 };

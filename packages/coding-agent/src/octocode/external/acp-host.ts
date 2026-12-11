@@ -1,6 +1,7 @@
 import { AcpBackend, type AcpClientHost, type AcpConnectInput, type AcpPermission } from "../../../../acp/src/host.ts";
 import { adoptTree, KILL_GRACE_MS, prepareTree, reapWithParent, stopTree } from "../shared/process.ts";
 import { saveTimestamped } from "../shared/spill.ts";
+import { redactValue } from "../../core/session-manager/codec.ts";
 import { agentEnv } from "./runner-env.ts";
 import { type DescendantPoller, pollDescendants } from "../shared/descendant-poller.ts";
 import { descendantRows } from "../shared/process-descendants.ts";
@@ -44,6 +45,7 @@ export const acpClientHost: AcpClientHost = {
 		},
 	},
 	childEnv: (vendor) => agentEnv(vendor),
+	redact: redactValue,
 };
 
 /** The one place the outbound client is installed with its host. */

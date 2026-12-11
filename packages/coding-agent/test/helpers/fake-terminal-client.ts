@@ -7,6 +7,7 @@ export function fakeClient() {
 	const queue: TerminalClientFrame[] = [];
 	let wake: (() => void) | undefined;
 	let ended = false;
+	let released = false;
 	const abort = new AbortController();
 	const client: TerminalClient = {
 		send: (frame) => {
@@ -16,7 +17,8 @@ export function fakeClient() {
 		frames: {
 			[Symbol.asyncIterator]: () => ({
 				next: async () => {
-					while (queue.length === 0 && !ended) await new Promise<void>((resolve) => (wake = resolve));
+					released = false;
+					while (queue.length === 0 && !ended && !released) await new Promise<void>((resolve) => (wake = resolve));
 					const value = queue.shift();
 					return value ? { value, done: false } : { value: undefined, done: true };
 				},
@@ -35,6 +37,10 @@ export function fakeClient() {
 		kill: () => {
 			ended = true;
 			abort.abort();
+			wake?.();
+		},
+		releaseFrames: () => {
+			released = true;
 			wake?.();
 		},
 	};

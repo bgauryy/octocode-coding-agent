@@ -1152,3 +1152,18 @@ fn without_a_host_provider_tab_on_a_shell_line_stays_local() {
     };
     assert!(!actions.iter().any(|a| matches!(a, Action::Extension(_))));
 }
+
+#[test]
+fn the_menu_is_built_once_per_catalog() {
+    let mut store = Store::default();
+    store.session.commands = vec![entry("compact", "Compact"), entry("model", "Pick a model")];
+    let first = menu_commands(&store);
+    assert!(
+        std::rc::Rc::ptr_eq(&first, &menu_commands(&store)),
+        "a keystroke reuses the menu"
+    );
+    store.session.commands.push(entry("new", "Start"));
+    let next = menu_commands(&store);
+    assert!(!std::rc::Rc::ptr_eq(&first, &next));
+    assert_eq!(next.len(), 3, "a changed catalog builds again");
+}

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { fenceUntrusted } from "../../src/octocode/shared/fence.ts";
 import { setItemTitles, withItemTitlesIn } from "../../src/octocode/render/item-titles.ts";
-import { renderAgentMessage, renderAgentResult } from "../../src/octocode/subagents/render.ts";
+import { agentMessageDisplay } from "../../src/octocode/subagents/display.ts";
+import { renderAgentResult } from "../../src/octocode/subagents/render.ts";
 import type { RunDetails } from "../../src/octocode/subagents/run-types.ts";
 import { rendered, theme } from "./fake-host.ts";
 
@@ -30,13 +31,8 @@ describe("titles in subagent report rows", () => {
 
 	it("does the same for a background report message", () => {
 		setItemTitles(new Map([["B12", "Report notices"]]));
-		const text = rendered(
-			renderAgentMessage(
-				{ customType: "agent-result", content: [{ type: "text", text: content }], details } as never,
-				{ expanded: true, outputPad: 1 },
-				theme,
-			)!,
-		);
+		const card = agentMessageDisplay({ content: [{ type: "text", text: content }], details });
+		const text = JSON.stringify(card.blocks);
 		expect(text).toContain("Noted on B12 “Report notices”.");
 		expect(text).toContain("Child says B12 is fine");
 	});

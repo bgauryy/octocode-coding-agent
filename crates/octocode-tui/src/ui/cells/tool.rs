@@ -723,7 +723,7 @@ fn result_rows(spec: ResultSpec, ctx: &Ctx<'_>) -> Vec<Row> {
 }
 
 /// Draws rows at `width`: a row that does not wrap is cut with `…`; a wrapping row hangs under its lead. Returns the
-/// lines and, per path link, the first visual row it sits on.
+/// lines and per-row path link segments (splitting a link across wrapped rows when it wraps).
 fn draw_rows(rows: Vec<Row>, width: usize) -> (Vec<Line<'static>>, Vec<(usize, LinkSpan, u16)>) {
     let mut lines = Vec::new();
     let mut links = Vec::new();
@@ -736,16 +736,50 @@ fn draw_rows(rows: Vec<Row>, width: usize) -> (Vec<Line<'static>>, Vec<(usize, L
                 vec![row.lead.clone().unwrap_or_else(|| Span::raw(INDENT))],
                 vec![Span::raw(INDENT)],
             );
-            for wrapped in wrap_line(&row.line, width_u16, &options) {
-                lines.push(truncate_line(&wrapped, width));
+            let wrapped_rows = wrap_line(&row.line, width_u16, &options);
+            let mut row_metas: Vec<(usize, usize, usize)> = Vec::with_capacity(wrapped_rows.len());
+            for (idx, wrapped) in wrapped_rows.into_iter().enumerate() {
+                let row_lead = if idx == 0 { lead_width } else { INDENT.len() };
+                let truncated = truncate_line(&wrapped, width);
+                let total_w = line_width(&truncated);
+                let content_w = total_w.saturating_sub(row_lead);
+                row_metas.push((lines.len(), row_lead, content_w));
+                lines.push(truncated);
+            }
+            if let Some(link) = row.link {
+                let mut rem_start = usize::from(link.col);
+                let mut rem_len = usize::from(link.width);
+                for (r_idx, row_lead, content_w) in row_metas {
+                    if rem_len == 0 {
+                        break;
+                    }
+                    if rem_start >= content_w {
+                        rem_start -= content_w;
+                        continue;
+                    }
+                    let take = rem_len.min(content_w - rem_start);
+                    if take > 0 {
+                        links.push((
+                            r_idx,
+                            LinkSpan {
+                                path: link.path.clone(),
+                                col: u16::try_from(rem_start).unwrap_or(u16::MAX),
+                                width: u16::try_from(take).unwrap_or(u16::MAX),
+                            },
+                            u16::try_from(row_lead).unwrap_or(0),
+                        ));
+                    }
+                    rem_len -= take;
+                    rem_start = 0;
+                }
             }
         } else {
             let mut spans: Vec<Span<'static>> = row.lead.iter().cloned().collect();
             spans.extend(row.line.spans);
             lines.push(truncate_line(&Line::from(spans), width));
-        }
-        if let Some(link) = row.link {
-            links.push((first, link, u16::try_from(lead_width).unwrap_or(0)));
+            if let Some(link) = row.link {
+                links.push((first, link, u16::try_from(lead_width).unwrap_or(0)));
+            }
         }
     }
     (lines, links)
@@ -756,13 +790,7 @@ fn draw_rows(rows: Vec<Row>, width: usize) -> (Vec<Line<'static>>, Vec<(usize, L
 // ---------------------------------------------------------------------------------------------------------------
 
 fn tone_token(tone: Option<&Tone>) -> Token {
-    match tone {
-        Some(Tone::Success) => Token::Success,
-        Some(Tone::Warning) => Token::Warning,
-        Some(Tone::Error) => Token::Error,
-        Some(Tone::Muted) => Token::Muted,
-        _ => Token::ToolOutput,
-    }
+    crate::ui::design::tone_token(tone, Token::ToolOutput)
 }
 
 fn plain_lines(text: &str, token: Token, ctx: &Ctx<'_>) -> Vec<StyledLine> {
@@ -1279,21 +1307,32 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
         lines.extend(args_rows(args, ctx, inner));
     }
 
-    // Progress (`3/10 (30%) · message`) is carried by the contract; the Node row does not draw it, this one does.
+    // Progress (`3/10 (30%) · message`) is carried by the contract; split on `\n` so multi-line progress never embeds
+    // a raw newline inside one ratatui `Line`.
     if tool.status == ToolStatus::Running
         && let Some(progress) = &tool.data.progress
     {
-        lines.push(truncate_line(
-            &Line::from(Span::styled(
-                format!("{INDENT}{}", sanitize_terminal_text(&progress.text())),
-                ctx.theme.style(Token::Dim),
-            )),
-            inner,
-        ));
+        for part in sanitize_terminal_text(&progress.text()).split('\n') {
+            lines.push(truncate_line(
+                &Line::from(Span::styled(
+                    format!("{INDENT}{part}"),
+                    ctx.theme.style(Token::Dim),
+                )),
+                inner,
+            ));
+        }
+    }
+
+    struct DeferredRich<'a> {
+        shown: Vec<&'a DisplayBlock>,
+        draw_text: bool,
+        notes: Vec<String>,
+        emitted_result: bool,
+        spill: Option<(String, String)>,
     }
 
     let mut links: Vec<(usize, LinkSpan, u16)> = Vec::new();
-    let mut deferred_rich: Option<(Vec<&DisplayBlock>, bool, Vec<String>)> = None;
+    let mut deferred_rich: Option<DeferredRich<'_>> = None;
     if has_result(tool) {
         let rich_blocks = display.and_then(|display| {
             let mut shown = display.shown_blocks(open);
@@ -1321,6 +1360,7 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
                 let is_render = tool.tool_name == "render";
                 let draw_text = is_render || open || spec.failed || spec.summary.is_empty();
                 spec.notes = Vec::new();
+                let deferred_spill = open.then(|| spec.spill.take()).flatten();
                 if draw_text {
                     spec.body = Body::None;
                     spec.max = Some(0);
@@ -1339,6 +1379,7 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
                 }
                 let rows = result_rows(spec, ctx);
                 let (result_lines, result_links) = draw_rows(rows, inner);
+                let emitted_result = !result_lines.is_empty();
                 let offset = lines.len();
                 links.extend(
                     result_links
@@ -1346,7 +1387,13 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
                         .map(|(row, link, lead)| (row + offset, link, lead)),
                 );
                 lines.extend(result_lines);
-                deferred_rich = Some((shown, draw_text, notes));
+                deferred_rich = Some(DeferredRich {
+                    shown,
+                    draw_text,
+                    notes,
+                    emitted_result,
+                    spill: deferred_spill,
+                });
             } else {
                 let notes = std::mem::take(&mut spec.notes);
                 let rows = result_rows(spec, ctx);
@@ -1388,28 +1435,51 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
             .collect(),
     );
 
-    if let Some((shown, draw_text, notes)) = deferred_rich {
+    if let Some(DeferredRich {
+        shown,
+        draw_text,
+        notes,
+        mut emitted_result,
+        spill: deferred_spill,
+    }) = deferred_rich
+    {
         let markdown_width = u16::try_from(inner.saturating_sub(INDENT.len())).unwrap_or(1);
+        let rich_col = u16::try_from(pad + INDENT.len()).unwrap_or(0);
+        let rich_width = width
+            .saturating_sub(rich_col.saturating_add(u16::try_from(pad).unwrap_or(0)))
+            .max(1);
         for block in shown {
             if let Some(rich) = block.to_rich_block() {
-                let height = crate::ui::accessibility::rich_height(ctx, &rich, width);
+                let height = crate::ui::accessibility::rich_height(ctx, &rich, rich_width);
                 if height > 0 {
                     let start = layout.lines.len();
-                    layout.push_block(rich, height);
-                    for row in &mut layout.lines[start..] {
-                        *row = finish_line(Line::default(), pad, total, band);
+                    layout.push_block_at(rich, height, rich_col);
+                    for (idx, row) in layout.lines[start..].iter_mut().enumerate() {
+                        let prefix_line = if idx == 0 && !emitted_result {
+                            emitted_result = true;
+                            Line::from(Span::styled(gutter(), ctx.theme.style(Token::Dim)))
+                        } else {
+                            Line::default()
+                        };
+                        *row = finish_line(prefix_line, pad, total, band);
                     }
                 }
             } else if draw_text {
-                let rows: Vec<Row> = block_body(block, ctx, markdown_width)
-                    .into_iter()
-                    .map(|line| Row {
-                        lead: Some(Span::raw(INDENT)),
+                let mut rows: Vec<Row> = Vec::new();
+                for line in block_body(block, ctx, markdown_width) {
+                    let lead = if !emitted_result {
+                        emitted_result = true;
+                        Span::styled(gutter(), ctx.theme.style(Token::Dim))
+                    } else {
+                        Span::raw(INDENT)
+                    };
+                    rows.push(Row {
+                        lead: Some(lead),
                         line: line.line,
                         wrap: true,
                         link: line.link,
-                    })
-                    .collect();
+                    });
+                }
                 let (block_lines, block_links) = draw_rows(rows, inner);
                 let offset = layout.lines.len();
                 links.extend(
@@ -1424,6 +1494,36 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
                 );
             }
         }
+        if let Some((label, path)) = deferred_spill {
+            let meta = &ctx.store.session.meta;
+            let label = sanitize_terminal_text(&label).replace(['\n', '\t'], " ");
+            let shown_path = clip(&short_path(&path, &meta.cwd, meta.home.as_deref()), 300);
+            let spill_row = Row {
+                lead: Some(Span::raw(INDENT)),
+                line: Line::from(Span::styled(
+                    format!("{label}: {shown_path}"),
+                    ctx.theme.style(Token::Dim),
+                )),
+                wrap: true,
+                link: Some(LinkSpan {
+                    path,
+                    col: u16::try_from(str_width(&label) + 2).unwrap_or(0),
+                    width: u16::try_from(str_width(&shown_path)).unwrap_or(0),
+                }),
+            };
+            let (spill_lines, spill_links) = draw_rows(vec![spill_row], inner);
+            let offset = layout.lines.len();
+            links.extend(
+                spill_links
+                    .into_iter()
+                    .map(|(row, link, lead)| (row + offset, link, lead)),
+            );
+            layout.lines.extend(
+                spill_lines
+                    .into_iter()
+                    .map(|line| finish_line(line, pad, total, band)),
+            );
+        }
         if !notes.is_empty() {
             layout.lines.extend(
                 note_rows(&notes, ctx, inner)
@@ -1431,6 +1531,22 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
                     .map(|line| finish_line(line, pad, total, band)),
             );
         }
+    }
+    // Exclude decorative left gutter (`  ⎿  ` / `  |  `) from copied text while keeping column alignment.
+    let g = gutter();
+    let gutter_chrome = u16::try_from(pad + str_width(&g)).unwrap_or(0);
+    let gutter_rows: Vec<usize> = layout
+        .lines
+        .iter()
+        .enumerate()
+        .filter_map(|(row_idx, line)| {
+            let plain: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+            let after_pad = crate::text::slice_columns(&plain, pad, pad + str_width(&g));
+            (after_pad == g).then_some(row_idx)
+        })
+        .collect();
+    for row_idx in gutter_rows {
+        layout.set_chrome(row_idx, gutter_chrome);
     }
 
     layout.animated = animated.then_some(0..1);
@@ -1517,11 +1633,11 @@ pub fn animated_rows(
     let (spans, _) = header_parts(tool, ctx, expanded(cell, ctx), inner);
     // The clock changes width as it counts (`9.8s`, `10s`), and the summary is cut to what the clock leaves. Only the
     // clock and the band's fill may differ from the row drawn last time, else the cell lays out again.
-    let (_clock, rest) = spans.split_last()?;
-    let line = finish_line(Line::from(spans.clone()), pad, total, band_style(tool, ctx));
-    let kept = rest.len() + 1;
+    let rest_len = spans.len().checked_sub(1)?;
+    let header_line = truncate_line(&Line::from(spans), inner);
+    let line = finish_line(header_line, pad, total, band_style(tool, ctx));
+    let kept = (rest_len + 1).min(line.spans.len()).min(old[0].spans.len());
     let unchanged = line.spans.len() == old[0].spans.len()
-        && spans_width(&spans) <= inner
         && line.spans[..kept]
             .iter()
             .zip(&old[0].spans[..kept])

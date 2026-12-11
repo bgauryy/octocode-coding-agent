@@ -34,7 +34,7 @@ async function start() {
 	const env = await createBridgeRuntime();
 	cleanups.push(env.cleanup);
 	const outcome: Promise<RustTuiOutcome> = runRustTuiMode(env.runtime, {
-		binary: peer.binary,
+		client: peer.client,
 		consoleLogFile: join(env.dir, "console.log"),
 		createFolderTrustAsker: () => async () => ({ ok: true }),
 	});

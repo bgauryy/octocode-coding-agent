@@ -1,0 +1,36 @@
+{
+  "id": "octocode-timer-wake",
+  "role": "custom",
+  "customType": "octocode-timer-wake",
+  "text": "timer 7 fired",
+  "complete": true,
+  "details": {
+    "id": 7,
+    "kind": "until",
+    "status": "done",
+    "reason": "ci is green",
+    "note": "check the PR now",
+    "runs": 2,
+    "maxRuns": null,
+    "exit": 0,
+    "output": "all passed\nsecond line"
+  },
+  "cards": [
+    {
+      "title": "⏰ Notify",
+      "summary": "7: ci is green · done",
+      "outcome": {
+        "text": "check the PR now",
+        "tone": "warning"
+      },
+      "blocks": [
+        {
+          "type": "text",
+          "text": "exit 0: all passed",
+          "tone": "muted"
+        }
+      ]
+    }
+  ],
+  "label": "timer wake"
+}

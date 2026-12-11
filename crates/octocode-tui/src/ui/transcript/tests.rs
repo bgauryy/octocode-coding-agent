@@ -651,12 +651,12 @@ fn consecutive_notices_stack_and_other_neighbours_keep_one_blank_row() {
     );
 }
 
-fn backlog_line(rig: &mut Rig, id: &str, text: &str) {
+fn system_line(rig: &mut Rig, id: &str, text: &str) {
     rig.activity(
         id,
         "custom",
         text,
-        serde_json::json!({ "customType": "octocode-backlog-line" }),
+        serde_json::json!({ "customType": "octocode-notice-line" }),
     );
 }
 
@@ -668,9 +668,9 @@ fn drawn(rows: &[String]) -> Vec<String> {
 #[test]
 fn system_activity_rows_stack_without_blank_rows() {
     let mut rig = Rig::new(0);
-    backlog_line(&mut rig, "a1", "Backlog B1 done");
+    system_line(&mut rig, "a1", "Backlog B1 done");
     rig.push("middle");
-    backlog_line(&mut rig, "a2", "Backlog B2 done");
+    system_line(&mut rig, "a2", "Backlog B2 done");
     let rows = drawn(&rig.rows(60, 12));
     assert_eq!(rows.len(), 3, "{rows:?}");
     assert!(rows.iter().all(|row| !row.trim().is_empty()), "{rows:?}");
@@ -681,9 +681,9 @@ fn system_activity_rows_stack_without_blank_rows() {
 fn identical_system_rows_collapse_with_a_count() {
     let mut rig = Rig::new(0);
     for index in 0..3 {
-        backlog_line(&mut rig, &format!("r{index}"), "Backlog B1 claimed");
+        system_line(&mut rig, &format!("r{index}"), "Backlog B1 claimed");
     }
-    backlog_line(&mut rig, "other", "Backlog B2 done");
+    system_line(&mut rig, "other", "Backlog B2 done");
     let rows = drawn(&rig.rows(60, 12));
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert!(
@@ -696,7 +696,7 @@ fn identical_system_rows_collapse_with_a_count() {
         "late",
         "custom",
         "Backlog B2 done",
-        serde_json::json!({ "customType": "octocode-backlog-line" }),
+        serde_json::json!({ "customType": "octocode-notice-line" }),
     );
     let rows = drawn(&rig.rows(60, 12));
     assert_eq!(rows.len(), 2, "{rows:?}");
@@ -706,8 +706,8 @@ fn identical_system_rows_collapse_with_a_count() {
 #[test]
 fn a_collapsed_run_keeps_one_blank_row_before_the_next_message() {
     let mut rig = Rig::new(0);
-    backlog_line(&mut rig, "r1", "Backlog B1 claimed");
-    backlog_line(&mut rig, "r2", "Backlog B1 claimed");
+    system_line(&mut rig, "r1", "Backlog B1 claimed");
+    system_line(&mut rig, "r2", "Backlog B1 claimed");
     let message: crate::protocol::Message = serde_json::from_value(serde_json::json!({
         "id": "u", "role": "user", "text": "prompt", "complete": true, "order": 5
     }))
@@ -735,13 +735,13 @@ fn a_warning_with_a_trailing_newline_leaves_no_blank_row() {
         "ps failed: no access\n",
         serde_json::json!({ "level": "warning" }),
     );
-    backlog_line(&mut rig, "a1", "Backlog B1 done");
+    system_line(&mut rig, "a1", "Backlog B1 done");
     let rows = drawn(&rig.rows(60, 12));
     assert_eq!(rows.len(), 2, "{rows:?}");
 }
 
 /// The session of the 1.12.10 screenshot: a recall row, the ps warning, the compaction warning, three internal
-/// compaction notes, two backlog rows and a wake row drew 19 rows (each separated by a blank row).
+/// compaction notes, two notes drew 19 rows (each separated by a blank row).
 #[test]
 fn the_screenshot_session_draws_at_most_half_its_old_rows() {
     let mut rig = Rig::new(0);
@@ -771,18 +771,12 @@ fn the_screenshot_session_draws_at_most_half_its_old_rows() {
             serde_json::json!({ "customType": "octocode-compaction-note", "kind": "downshift" }),
         );
     }
-    backlog_line(
+    system_line(
         &mut rig,
         "b1",
         "Backlog B4 claimed · mouse modes were rewritten…",
     );
-    backlog_line(&mut rig, "b2", "Backlog B5 claimed");
-    rig.activity(
-        "k1",
-        "octocode-wake",
-        "Session woke",
-        serde_json::json!({ "events": [{ "kind": "timer", "label": "Timer fired" }] }),
-    );
+    system_line(&mut rig, "b2", "Backlog B5 claimed");
     let rows = rig.rows(80, 30);
     let shown = drawn(&rows);
     assert!(shown.len() * 2 <= 19, "{} rows: {shown:?}", shown.len());

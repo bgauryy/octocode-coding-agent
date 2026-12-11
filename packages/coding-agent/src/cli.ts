@@ -11,6 +11,14 @@ try {
 }
 
 const args = process.argv.slice(2);
+/** A start that may be a terminal session runs under the native program, which starts this entry again as its host. */
+async function handedOver(argv: string[]): Promise<boolean> {
+	const { handOver } = await import("./cli/native-handover.ts");
+	const code = await handOver(argv, import.meta.filename);
+	if (code === undefined) return false;
+	process.exitCode = code;
+	return true;
+}
 // `--version` and `--help` alone load only their own modules. The bundle's `cli.js` launcher makes the same choice
 // before it loads the bundle (`FAST_COMMANDS` in `scripts/build/bundle-layout.mjs`).
 const only = args.length === 1 ? args[0] : undefined;
@@ -36,6 +44,8 @@ if (only === "--version" || only === "-v") {
 	await import("./main/native-features.ts");
 	const { runWebDaemon } = await import("./octocode/web-daemon/main.ts");
 	await runWebDaemon();
+} else if (await handedOver(args)) {
+	// The native program ran the session and set the exit code.
 } else {
 	const { setupCli } = await import("./cli/setup.ts");
 	setupCli(args);

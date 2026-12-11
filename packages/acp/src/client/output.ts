@@ -1,7 +1,7 @@
 import { appendFileSync } from "node:fs";
 import type { PromptResponse, SessionNotification } from "@agentclientprotocol/sdk";
-import { redactData, redactSecrets } from "@octocodeai/octocode-common/sanitize";
-import type { AcpSaveOutput } from "../host-types.ts";
+import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import type { AcpClientHost, AcpSaveOutput } from "../host-types.ts";
 import {
 	ACP_TEXT_BYTES,
 	ACP_TEXT_POINTER,
@@ -133,9 +133,11 @@ export class AcpOutput {
 	private completedStreamOmissions = 0;
 	private result?: ExternalReply;
 	private readonly save: AcpSaveOutput;
+	private readonly redact: AcpClientHost["redact"];
 
-	constructor(save: AcpSaveOutput) {
+	constructor(save: AcpSaveOutput, redact: AcpClientHost["redact"]) {
 		this.save = save;
+		this.redact = redact;
 	}
 
 	append(notification: SessionNotification): void {
@@ -179,13 +181,13 @@ export class AcpOutput {
 			...(response ? { stopReason: response.stopReason } : {}),
 			...(usage ? { usage } : {}),
 			updates: [
-				...redactedUpdates(this.updates, !!this.archive),
+				...redactedUpdates(this.redact, this.updates, !!this.archive),
 				...(this.archive ? [this.archive.metadata(status)] : []),
 				...(terminal
 					? [
 							this.archive
 								? { type: "prompt_response", response: { stopReason: terminal.response.stopReason } }
-								: redactData(terminal),
+								: this.redact(terminal),
 						]
 					: []),
 			],

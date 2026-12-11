@@ -71,23 +71,25 @@ describe("application port", () => {
 		});
 		service.dispose();
 	});
-	it("keeps the replay buffer within 256 KB of serialized frames while text streams", () => {
+	it("keeps the replay buffer within 256 KB of serialized frames while text streams", async () => {
 		const f = fixture();
-		// The TypeScript projection's own replay buffer (the Rust projection's window is tested in its crate).
 		const service = new ApplicationService(f.session);
 		// Frames are kept for replay once a view has connected.
-		service.connect();
-		for (let i = 0; i < 40; i++)
+		const initial = service.connect();
+		const initialIter = initial[Symbol.asyncIterator]();
+		const first = (await initialIter.next()).value;
+		for (let i = 0; i < 80; i++)
 			f.emit({
-				type: "message_update",
-				message: { role: "assistant", timestamp: 101 },
-				assistantMessageEvent: { type: "text_delta", delta: `${i}`.padEnd(5000, "x"), contentIndex: 0 },
+				type: "message_end",
+				message: { role: "user", content: `${i}`.padEnd(5000, "x"), timestamp: 101 + i },
 			});
-		const replay = (service as unknown as { stream: { replay: { frames: { cursor: { sequence: number } }[] } } }).stream
-			.replay.frames;
-		expect(JSON.stringify(replay).length).toBeLessThanOrEqual(262144);
-		expect(replay.length).toBeGreaterThan(1);
-		expect(replay.at(-1)).toMatchObject({ type: "event", event: { type: "message.delta" } });
+		// Reconnecting from the initial cursor must resync with a snapshot once >256 KB evicted older frames.
+		const reconnected = service.connect({ cursor: first.cursor });
+		const firstReconnected = (await reconnected[Symbol.asyncIterator]().next()).value;
+		expect(firstReconnected.type).toBe("snapshot");
+		expect(firstReconnected.snapshot.messages.at(-1)?.text.startsWith("79")).toBe(true);
+		reconnected.close();
+		initial.close();
 		service.dispose();
 	});
 	it("replays retained events and snapshots expired epochs", async () => {

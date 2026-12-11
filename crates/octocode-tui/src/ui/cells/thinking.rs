@@ -118,6 +118,9 @@ pub fn layout_cached(
         width.saturating_sub(pad).max(1),
         &WrapOptions::indent(spaces(pad)),
     ));
+    let glyph_chrome =
+        pad.saturating_add(u16::try_from(crate::text::str_width(glyph) + 1).unwrap_or(2));
+    layout.set_chrome(0, glyph_chrome);
     if !hidden {
         let italic = theme
             .style(Token::ThinkingText)

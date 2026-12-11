@@ -861,9 +861,11 @@ mod tests {
         assert_eq!(theme.fg(Token::Accent), Color::Rgb(0xC0, 0x84, 0xFC));
         assert_eq!(theme.fg(Token::Text), Color::Reset);
         assert_eq!(theme.bg(Token::UserMessageBg), Color::Rgb(0x16, 0x1B, 0x22));
-        // Fallbacks: scrollbarTrack -> muted, searchMatchBg -> selectedBg.
-        assert_eq!(theme.fg(Token::ScrollbarTrack), theme.fg(Token::Muted));
-        assert_eq!(theme.bg(Token::SearchMatchBg), theme.bg(Token::SelectedBg));
+        // Explicit design tokens declared by octocode-dark.json (fallbacks still apply for custom themes omitting them).
+        assert_eq!(theme.fg(Token::ScrollbarTrack), Color::Rgb(0x6E, 0x76, 0x81));
+        assert_eq!(theme.fg(Token::ScrollbarThumb), Color::Rgb(0xA7, 0xB0, 0xBC));
+        assert_eq!(theme.bg(Token::SearchMatchBg), Color::Rgb(0x4A, 0x3A, 0x12));
+        assert_eq!(theme.fg(Token::SearchMatchText), Color::Rgb(0xE6, 0xED, 0xF3));
         assert_eq!(theme.fg(Token::ThinkingMax), Color::Rgb(0xE8, 0x79, 0xF9));
     }
 
@@ -1441,5 +1443,49 @@ mod tests {
             painted.tool_band(ToolBand::Success, true).bg,
             Some(Color::Rgb(0x10, 0x20, 0x10))
         );
+    }
+
+    #[test]
+    fn every_builtin_theme_declares_appearance_and_distinct_search_and_user_bgs() {
+        for (name, raw) in BUILTIN_THEMES {
+            let parsed: serde_json::Value =
+                serde_json::from_str(raw).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(
+                matches!(
+                    parsed.get("appearance").and_then(|v| v.as_str()),
+                    Some("dark" | "light")
+                ),
+                "{name} must declare explicit appearance"
+            );
+            let colors = parsed
+                .get("colors")
+                .and_then(|v| v.as_object())
+                .unwrap_or_else(|| panic!("{name} missing colors"));
+            for required in [
+                "scrollbarTrack",
+                "scrollbarThumb",
+                "searchMatchBg",
+                "searchMatchText",
+            ] {
+                assert!(
+                    colors.contains_key(required),
+                    "{name} missing explicit {required}"
+                );
+            }
+            let theme = Theme::builtin(name, ColorMode::TrueColor)
+                .unwrap_or_else(|| panic!("{name} failed to load"));
+            assert_ne!(
+                theme.bg(Token::SearchMatchBg),
+                theme.bg(Token::SelectedBg),
+                "{name}: searchMatchBg must differ from selectedBg"
+            );
+            if name != "octocode-ansi" {
+                assert_ne!(
+                    theme.bg(Token::UserMessageBg),
+                    theme.bg(Token::SelectedBg),
+                    "{name}: userMessageBg must differ from selectedBg"
+                );
+            }
+        }
     }
 }

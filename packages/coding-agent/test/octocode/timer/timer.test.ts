@@ -10,9 +10,9 @@ import type { ConditionDeps } from "../../../src/octocode/timer/conditions/types
 import { type CheckOutcome, timerFields } from "../../../src/octocode/timer/model.ts";
 import { sendCustomMessage } from "../../../src/core/agent-session/prompting.ts";
 import { registerTimers } from "../../../src/octocode/timer/register.ts";
-import { renderTimerMessage } from "../../../src/octocode/timer/render.ts";
+import { timerMessageDisplay } from "../../../src/octocode/timer/render.ts";
 import { TimerScheduler } from "../../../src/octocode/timer/scheduler.ts";
-import { fakeCtx, fakeHost, rendered } from "../fake-host.ts";
+import { fakeCtx, fakeHost } from "../fake-host.ts";
 import { tmp } from "../helpers.ts";
 
 /** Conditions' host with nothing to read: a test sets only what it exercises. */
@@ -552,11 +552,7 @@ describe("the timer tool in a session", () => {
 });
 
 describe("the wake notice", () => {
-	it("is drawn in the theme's warning colour with why it fired and the last result", () => {
-		const colored = {
-			fg: (color: string, text: string) => `<${color}>${text}</${color}>`,
-			bold: (text: string) => text,
-		} as never;
+	it("is described in the warning tone with why it fired and the last result", () => {
 		const details = {
 			id: 7,
 			kind: "until",
@@ -568,9 +564,15 @@ describe("the wake notice", () => {
 			exit: null,
 			output: "src/a.ts is not reserved.",
 		};
-		const text = rendered(renderTimerMessage(details, "", false, colored));
-		expect(text).toContain("<warning>⏰ Notify 7: condition met: src/a.ts unlocked · done</warning>");
-		expect(text).toContain("<warning>  edit src/a.ts now</warning>");
-		expect(text).toContain("src/a.ts is not reserved.");
+		expect(timerMessageDisplay(details, "")).toEqual({
+			title: "⏰ Notify",
+			summary: "7: condition met: src/a.ts unlocked · done",
+			outcome: { text: "edit src/a.ts now", tone: "warning" },
+			blocks: [{ type: "text", text: "src/a.ts is not reserved.", tone: "muted" }],
+		});
+		expect(
+			timerMessageDisplay({ id: 8, status: "active", reason: "r", note: "n", exit: 2, output: "boom" }, "").blocks,
+		).toEqual([{ type: "text", text: "exit 2: boom", tone: "muted" }]);
+		expect(timerMessageDisplay(undefined, "plain text").outcome).toEqual({ text: "plain text", tone: "warning" });
 	});
 });

@@ -100,7 +100,7 @@ const { SettingsManager } = await import(path.join(packageRoot, "src/core/settin
 const { SessionManager } = await import(path.join(packageRoot, "src/core/session-manager.ts"));
 const { ApiClient } = await import(path.join(packageRoot, "src/octocode/api/client.ts"));
 const { apiDir, listInstances } = await import(path.join(packageRoot, "src/octocode/api/registry.ts"));
-const { redactData } = await import(path.join(packageRoot, "../common/src/sanitize.ts"));
+const { redactValue } = await import(path.join(packageRoot, "src/core/session-manager/codec.ts"));
 const { descendantPids, groupMembers, stopTree, processMatch } = await import(
 	path.join(packageRoot, "src/octocode/shared/process.ts")
 );
@@ -140,7 +140,8 @@ const report = {
 		].map((file) => [file, hash(path.join(packageRoot, file))]),
 	),
 };
-const save = () => fs.writeFileSync(path.join(run, "results.json"), `${JSON.stringify(redactData(report), null, 2)}\n`);
+const save = () =>
+	fs.writeFileSync(path.join(run, "results.json"), `${JSON.stringify(redactValue(report), null, 2)}\n`);
 const readJsonl = (file) =>
 	fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map(JSON.parse) : [];
 const events = [];
@@ -597,7 +598,7 @@ try {
 			}),
 		)
 	).flat();
-	fs.writeFileSync(path.join(run, "tool-events.json"), `${JSON.stringify(redactData(events), null, 2)}\n`);
+	fs.writeFileSync(path.join(run, "tool-events.json"), `${JSON.stringify(redactValue(events), null, 2)}\n`);
 	save();
 	console.log(
 		JSON.stringify(

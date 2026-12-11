@@ -161,6 +161,9 @@ pub struct AppFlags {
     /// `--pre-session`: the questions asked before a session exists. Only the host's dialogs are drawn, and the host
     /// closing its channel is how they end (a plain exit, not a failure).
     pub pre_session: bool,
+    /// This process started the host (`launcher.rs`): the host ending is reported by the launcher with the host's exit
+    /// status, and the questions before a session end on the same client (the session's `host.meta` follows them).
+    pub owns_host: bool,
     /// Terminal focus (FocusGained / FocusLost); animations pause without it.
     pub focused: bool,
     pub mouse_capture: bool,
@@ -199,6 +202,7 @@ impl Default for AppFlags {
             quit: false,
             demo: false,
             pre_session: false,
+            owns_host: false,
             focused: true,
             mouse_capture: true,
             cols: 80,
@@ -487,7 +491,7 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
             // printing the transcript, before the host's deadline stops the process (`crates/octocode-tui/WIRE.md` 3.9).
             if store.app.demo {
                 Vec::new()
-            } else if store.app.pre_session {
+            } else if store.app.pre_session && !store.app.owns_host {
                 // The questions are done: the host closes the channel to end the client.
                 store.app.quit = true;
                 Vec::new()
@@ -495,7 +499,10 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
                 // A host that ended while the user was still here is a failure, not a plain quit.
                 if !store.app.quit {
                     store.app.exit_code = HOST_ENDED_EXIT_CODE;
-                    store.app.exit_message = Some("host ended".to_string());
+                    // The launcher that owns the host says why, with the host's exit status.
+                    if !store.app.owns_host {
+                        store.app.exit_message = Some("host ended".to_string());
+                    }
                 }
                 store.app.quit = true;
                 Vec::new()
@@ -552,7 +559,13 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
                 root: std::path::PathBuf::from(cwd),
             }]
         }
-        Action::Copy(text) => vec![Effect::CopyToClipboard(text)],
+        Action::Copy(text) => {
+            store
+                .transcript
+                .pending_copies
+                .push_back(transcript::PendingCopy::Default);
+            vec![Effect::CopyToClipboard(text)]
+        }
         Action::PasteClipboard(context) => vec![Effect::PasteClipboard(context)],
         Action::Copied(result) => {
             let hint = store
@@ -560,8 +573,10 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
                 .mouse_capture
                 .then(|| mouse_notice(store, MouseNotice::SelectionHint));
             // A selection copy and ctrl+x confirm with a flash; a typed `/copy` and any other copy with a notice.
-            let status = store.app.copy_status.take();
-            if !store.transcript.finish_copy(&result, store.now, hint) {
+            let (flashed, queued_status) =
+                store.transcript.finish_copy(&result, store.now, hint);
+            let status = queued_status.or_else(|| store.app.copy_status.take());
+            if !flashed {
                 match result {
                     Ok(()) => match status {
                         Some(status) => store.notice(NoticeLevel::Info, status),
@@ -844,11 +859,16 @@ pub fn copy_last_reply(store: &mut Store, confirm: CopyConfirm) -> Vec<Effect> {
     }
     let amount = crate::store::copy_text::copied_amount(&text);
     match confirm {
-        CopyConfirm::Flash => store.transcript.pending_copy = Some(amount),
-        CopyConfirm::Status => {
-            store.app.copy_status =
-                Some(format!("Copied last agent message to clipboard · {amount}"));
-        }
+        CopyConfirm::Flash => store
+            .transcript
+            .pending_copies
+            .push_back(transcript::PendingCopy::Flash(amount)),
+        CopyConfirm::Status => store
+            .transcript
+            .pending_copies
+            .push_back(transcript::PendingCopy::Notice(format!(
+                "Copied last agent message to clipboard · {amount}"
+            ))),
     }
     vec![Effect::CopyToClipboard(text)]
 }

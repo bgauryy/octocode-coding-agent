@@ -1017,7 +1017,7 @@ fn only_terminal_row_activities_draw() {
             "capabilities": [], "messages": [], "tools": [], "activities": [
                 activity("a1", "model_change", 1.0, "Model: faux/faux-1", json!({ "provider": "faux" })),
                 activity("a2", "custom", 2.0, "Feature state: octocode-team", json!({ "customType": "octocode-team" })),
-                activity("a3", "custom", 3.0, "B-1 done", json!({ "customType": "octocode-backlog-line" })),
+                activity("a3", "custom", 3.0, "B-1 done", json!({ "customType": "octocode-notice-line" })),
                 activity("a3b", "custom", 3.5, "Feature state: octocode-compaction-note",
                     json!({ "customType": "octocode-compaction-note", "kind": "downshift" })),
             ] }
@@ -1695,14 +1695,14 @@ fn feature_rows_go_above_the_streaming_reply() {
             "custom",
             3.0,
             "B-1 done",
-            json!({ "customType": "octocode-backlog-line" }),
+            json!({ "customType": "octocode-notice-line" }),
         ),
         activity(
             "f2",
             "custom",
             4.0,
             "B-2 done",
-            json!({ "customType": "octocode-backlog-line" }),
+            json!({ "customType": "octocode-notice-line" }),
         ),
         activity(
             "n1",
@@ -1740,7 +1740,7 @@ fn feature_rows_go_above_the_streaming_reply() {
         event(
             7,
             json!({ "type": "session.activity", "activity": activity("f3", "custom", 7.0, "B-3 done",
-            json!({ "customType": "octocode-backlog-line" })) }),
+            json!({ "customType": "octocode-notice-line" })) }),
         ),
     );
     assert_eq!(

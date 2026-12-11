@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
 pub use keys::{ColorTarget, KeyMode, Reply};
-use split::{ESC, extract, has_reply_header, is_control_string};
+use split::{ESC, extract, has_reply_header, is_control_string, is_partial_reply_header};
 
 /// How long an incomplete keyboard or mouse sequence waits for its rest (`DEFAULT_SEQUENCE_TIMEOUT_MS`).
 pub const SEQUENCE_TIMEOUT: Duration = Duration::from_millis(50);
@@ -401,6 +401,8 @@ impl Decoder {
             self.timing.escape
         } else if paste_prefix {
             self.timing.paste
+        } else if is_partial_reply_header(&self.buffer) {
+            REPLY_FRAGMENT_TIMEOUT
         } else {
             SEQUENCE_TIMEOUT
         };
@@ -588,28 +590,58 @@ fn unmodified_kitty_printable(sequence: &str) -> Option<u32> {
     codepoint.parse::<u32>().ok().filter(|code| *code >= 32)
 }
 
-/// A kitty flags reply (`CSI ? n u`) or DA1 (`CSI ? … c`).
+/// A kitty flags reply (`CSI ? n u`), DA1 (`CSI ? … c`), DECRPM (`CSI ? mode ; state $ y`), or window/cell-size
+/// report (`CSI digits ; … t`).
 fn is_protocol_reply(sequence: &str) -> bool {
-    let Some(body) = sequence.strip_prefix("\x1b[?") else {
+    if let Some(body) = sequence.strip_prefix("\x1b[?") {
+        if let Some(flags) = body.strip_suffix('u') {
+            return !flags.is_empty() && flags.bytes().all(|byte| byte.is_ascii_digit());
+        }
+        if let Some(attrs) = body.strip_suffix('c') {
+            return attrs
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b';');
+        }
+        if let Some(mode_state) = body.strip_suffix("$y") {
+            return mode_state.split_once(';').is_some_and(|(m, s)| {
+                !m.is_empty()
+                    && !s.is_empty()
+                    && m.bytes().all(|b| b.is_ascii_digit())
+                    && s.bytes().all(|b| b.is_ascii_digit())
+            });
+        }
         return false;
-    };
-    if let Some(flags) = body.strip_suffix('u') {
-        return !flags.is_empty() && flags.bytes().all(|byte| byte.is_ascii_digit());
     }
-    body.strip_suffix('c').is_some_and(|attrs| {
-        attrs
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte == b';')
-    })
+    sequence
+        .strip_prefix("\x1b[")
+        .and_then(|body| body.strip_suffix('t'))
+        .is_some_and(|params| {
+            !params.is_empty()
+                && params
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || byte == b';')
+        })
 }
 
-/// `ESC [` or `ESC [ ? digits-and-semicolons`.
+/// `ESC [`, `ESC [ ? digits;… [$]`, or `ESC [ digits;…` (partial protocol/DECRPM/window-size reply).
 fn is_protocol_reply_prefix(sequence: &str) -> bool {
-    sequence == "\x1b["
-        || sequence.strip_prefix("\x1b[?").is_some_and(|body| {
-            body.bytes()
-                .all(|byte| byte.is_ascii_digit() || byte == b';')
-        })
+    if sequence == "\x1b[" {
+        return true;
+    }
+    if let Some(body) = sequence.strip_prefix("\x1b[?") {
+        let core = body.strip_suffix('$').unwrap_or(body);
+        return core
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b';');
+    }
+    if let Some(body) = sequence.strip_prefix("\x1b[") {
+        // Only hold window-size reply prefixes (`CSI 4;...`, `CSI 6;...`, `CSI 8;...`) so ordinary typing is untouched.
+        return (body.starts_with("4;") || body.starts_with("6;") || body.starts_with("8;"))
+            && body
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b';');
+    }
+    false
 }
 
 #[cfg(test)]

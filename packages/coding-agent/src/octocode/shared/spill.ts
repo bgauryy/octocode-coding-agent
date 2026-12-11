@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { truncateHead, truncateTail } from "../../core/tools/index.ts";
 import { formatBytes } from "@octocodeai/octocode-common/bytes";
-import { formatDimensionNote, resizeImage } from "../../utils/image-resize.ts";
+import { formatDimensionNote, resizeImage } from "../../core/image/image-resize.ts";
 import { shortHash } from "@octocodeai/octocode-common/atomic-file";
 import { shortPath } from "../../utils/display-path.ts";
 import { sessionOutputDir } from "./home.ts";

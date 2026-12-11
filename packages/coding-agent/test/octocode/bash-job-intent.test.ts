@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { registerBashTool } from "../../src/octocode/native/tools/bash/tool.ts";
 import { BashJobs } from "../../src/octocode/files/bash-jobs.ts";
-import { renderJobMessage } from "../../src/octocode/files/render.ts";
+import { jobMessageDisplay } from "../../src/octocode/files/display.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
 import { withReason } from "../../src/octocode/shared/reason.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
@@ -25,12 +25,6 @@ const setup = (shell: { backgroundAfterSeconds?: number } = {}) => {
 	const cwd = tmp();
 	return { tool: tools.get("bash"), commands, jobs, sent, fire, ctx: fakeCtx({ cwd }) };
 };
-
-const plainTheme = {
-	fg: (_color: string, text: string) => text,
-	bold: (text: string) => text,
-	italic: (text: string) => text,
-} as never;
 
 describe.runIf(process.platform !== "win32")("background job intent", () => {
 	it("declares reason itself, and registration moves its own definition first", () => {
@@ -56,11 +50,10 @@ describe.runIf(process.platform !== "win32")("background job intent", () => {
 		expect(report).not.toContain(reason);
 		const details = sent[0].message.details;
 		expect(details).toMatchObject({ id: "bash-1", ok: true, how: "finished", why: reason });
-		const lines = renderJobMessage(report, false, plainTheme, 1, details).render(120).join("\n");
-		expect(lines).toContain(`↳ ${reason}`);
-		expect(lines).toContain("bash-1: sleep 0.3; echo done");
-		expect(lines).toMatch(/finished after \d/);
-		expect(lines).not.toContain("Why:");
+		const card = jobMessageDisplay(report, details);
+		expect(card.reason).toBe(reason);
+		expect(card.summary).toBe("bash-1: sleep 0.3; echo done");
+		expect(card.outcome?.text).toMatch(/finished after \d/);
 	});
 
 	it("keeps the why of a foreground command that moved to the background", async () => {

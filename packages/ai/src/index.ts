@@ -33,6 +33,7 @@ export type {
 } from "./compat/extension-oauth-types.ts";
 export * from "./models.ts";
 export * from "./model-planner.ts";
+export * from "./utils/sse-decoder.ts";
 export * from "./models-store.ts";
 export * from "./operations/index.ts";
 export * from "./providers/faux.ts";

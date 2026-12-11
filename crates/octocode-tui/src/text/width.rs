@@ -74,26 +74,45 @@ pub fn pad_start(text: &str, width: usize) -> String {
 
 /// Replaces each tab with spaces up to the next multiple of `tab_width` columns.
 pub fn expand_tabs(text: &str, tab_width: usize) -> std::borrow::Cow<'_, str> {
+    let mut column = 0usize;
+    expand_tabs_from(text, tab_width, &mut column)
+}
+
+/// Replaces each tab with spaces up to the next multiple of `tab_width` columns, tracking `column` across multiple
+/// spans on the same line (resetting `column` to 0 after newlines).
+pub fn expand_tabs_from<'a>(
+    text: &'a str,
+    tab_width: usize,
+    column: &mut usize,
+) -> std::borrow::Cow<'a, str> {
     if !text.contains('\t') {
+        for grapheme in text.graphemes(true) {
+            if grapheme == "\n" || grapheme == "\r\n" {
+                *column = 0;
+            } else if grapheme != "\r" {
+                *column += grapheme_width(grapheme);
+            }
+        }
         return std::borrow::Cow::Borrowed(text);
     }
     let tab_width = tab_width.max(1);
     let mut out = String::with_capacity(text.len() + 8);
-    let mut column = 0usize;
     for grapheme in text.graphemes(true) {
         match grapheme {
             "\t" => {
-                let spaces = tab_width - column % tab_width;
+                let spaces = tab_width - *column % tab_width;
                 out.extend(std::iter::repeat_n(' ', spaces));
-                column += spaces;
+                *column += spaces;
             }
             "\n" | "\r\n" => {
                 out.push_str(grapheme);
-                column = 0;
+                *column = 0;
             }
             other => {
                 out.push_str(other);
-                column += grapheme_width(other);
+                if other != "\r" {
+                    *column += grapheme_width(other);
+                }
             }
         }
     }

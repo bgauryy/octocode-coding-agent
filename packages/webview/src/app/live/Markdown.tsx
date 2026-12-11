@@ -1,11 +1,14 @@
 import { Lexer, marked, Parser, type Token, type TokensList } from "marked";
-import { createElement, Fragment, memo, type ReactNode, useContext, useMemo, useState } from "react";
+import { createElement, Fragment, memo, type ReactNode, useContext, useEffect, useId, useMemo, useState } from "react";
 import {
 	codeLanguage,
 	MARKDOWN_TAGS,
+	MarkdownCancelled,
 	markdownOptions,
 	sanitizeMarkdown,
 	sanitizeMarkdownHtml,
+	sanitizeMarkdownOffThread,
+	shouldOffloadMarkdown,
 } from "../../markdown.ts";
 import { EvidenceContext, linkAnchors } from "./evidence.tsx";
 import { useCopy } from "../hooks.ts";
@@ -197,6 +200,39 @@ function splittable(tokens: TokensList, source: string): boolean {
 	return !html;
 }
 
+/**
+ * Large text is parsed and highlighted in a worker so the page stays responsive; the last finished render stays up
+ * until the next one arrives, and a render the worker cannot give is made on this thread. Smaller text, and pages
+ * without a worker, render in `MarkdownBlocks`.
+ */
+function useOffThreadMarkdown(
+	source: string,
+	hooks: MarkdownHooks | undefined,
+	enabled: boolean,
+): ReactNode[] | undefined {
+	const key = useId();
+	const [nodes, setNodes] = useState<ReactNode[]>();
+	useEffect(() => {
+		if (!enabled) return;
+		const { result, cancel } = sanitizeMarkdownOffThread(key, source);
+		let live = true;
+		result.then(
+			(fragment) => {
+				if (live) setNodes(toReact(fragment.childNodes, "", hooks));
+			},
+			(error: unknown) => {
+				if (!live || error instanceof MarkdownCancelled) return;
+				setNodes(renderMarkdown(source, hooks));
+			},
+		);
+		return () => {
+			live = false;
+			cancel();
+		};
+	}, [key, source, hooks, enabled]);
+	return enabled ? (nodes ?? [source]) : undefined;
+}
+
 /** One short line with no Markdown syntax reads the same either way, so it skips the source and copy controls. */
 function isPlainLine(text: string): boolean {
 	return text.length <= 200 && !/[\n*_`#[\]>|~-]/.test(text);
@@ -216,14 +252,16 @@ export const Markdown = memo(function Markdown({
 	const evidence = useContext(EvidenceContext);
 	// One renderer per view: a streamed answer extends its text, and only its newest blocks are parsed again.
 	const [blocks] = useState(() => new MarkdownBlocks());
-	const content = useMemo(
-		() => blocks.render(decorate ? decorate(text) : text, evidence ? { text: linkAnchors } : undefined),
-		[blocks, text, decorate, evidence],
-	);
+	const source = useMemo(() => (decorate ? decorate(text) : text), [text, decorate]);
+	const hooks = useMemo(() => (evidence ? { text: linkAnchors } : undefined), [evidence]);
+	const offload = shouldOffloadMarkdown(source);
+	const offloaded = useOffThreadMarkdown(source, hooks, offload);
+	const content = useMemo(() => (offload ? [] : blocks.render(source, hooks)), [blocks, source, hooks, offload]);
+	const shown = offloaded ?? content;
 	if (isPlainLine(text))
 		return (
 			<div className="markdown-view">
-				<div className="markdown-body">{content}</div>
+				<div className="markdown-body">{shown}</div>
 			</div>
 		);
 	return (
@@ -247,7 +285,7 @@ export const Markdown = memo(function Markdown({
 				</Button>
 			</div>
 			<div className="markdown-body" hidden={showSource}>
-				{content}
+				{shown}
 			</div>
 			<pre className="markdown-source" hidden={!showSource}>
 				{text}

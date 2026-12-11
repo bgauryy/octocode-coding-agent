@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
 	clearSecretValues,
 	MIN_SECRET_VALUE_LENGTH,
-	redactData,
 	redactSecretFragments,
 	redactSecrets,
 	registerSecretValue,
@@ -20,13 +19,10 @@ describe("registered credential values", () => {
 		expect(redactSecrets(`rejected ${KEY} twice ${KEY}`)).toBe("rejected [redacted] twice [redacted]");
 	});
 
-	it("redacts it in JSON evidence, including the JSON-escaped form", () => {
+	it("redacts it in its JSON-escaped form", () => {
 		const awkward = 'quote"and\\slash-0123456789';
 		registerSecretValue(KEY);
 		registerSecretValue(awkward);
-		const data = redactData({ message: `bad ${KEY}`, nested: [`x ${awkward}`] });
-		expect(JSON.stringify(data)).not.toContain(KEY);
-		expect(JSON.stringify(data)).not.toContain("slash-0123456789");
 		expect(redactSecrets(JSON.stringify({ value: awkward }))).not.toContain("slash-0123456789");
 	});
 

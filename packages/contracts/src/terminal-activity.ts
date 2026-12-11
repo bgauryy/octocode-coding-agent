@@ -3,9 +3,9 @@ import type { ApplicationActivity } from "./application-activity.ts";
 
 /**
  * Which session activities (`ApplicationActivity`) a terminal transcript draws as rows: what a terminal
- * shows in its chat. That is a notice, a failure, a user shell's live output, a wake, a retry series that did not
+ * shows in its chat. That is a notice, a failure, a user shell's live output, a retry series that did not
  * succeed (`Retry cancelled`, `Retry failed after N attempts: …`), a compaction the user cancelled, and the lines
- * features write for the user (a job's `Worked …` line, a backlog change, a once-only note, a memory pass, a
+ * features write for the user (a job's `Worked …` line, a once-only note, a memory pass, a
  * compaction note). The rest is the activity log a web client lists (model and thinking changes, turn and attempt
  * boundaries, retries that are scheduled or succeed, compaction progress, usage, labels, session names, context edits,
  * feature state, the warnings revision): a terminal shows their effect in the footer, the status line or the working
@@ -18,17 +18,10 @@ const TERMINAL_ROW_ACTIVITY_KINDS: readonly string[] = [
 	APPLICATION_NOTICE_KIND,
 	// A user `!` command's output while it runs; the client replaces it with the command's card when that arrives.
 	"bash_execution_update",
-	// `core/wake-entry.ts` `WAKE_TYPE`: the session woke for a timer, a message or an agent.
-	"octocode-wake",
 ];
 
 /** `custom` entries whose line is written for the user (`entryActivity` in `core/application/service/activity-data.ts`). */
-const TERMINAL_ROW_CUSTOM_TYPES: readonly string[] = [
-	"octocode-turn",
-	"octocode-backlog-line",
-	"octocode-notice-line",
-	"octocode-memory-pass",
-];
+const TERMINAL_ROW_CUSTOM_TYPES: readonly string[] = ["octocode-turn", "octocode-notice-line", "octocode-memory-pass"];
 
 const field = (data: unknown, name: string): unknown =>
 	typeof data === "object" && data !== null ? (data as Record<string, unknown>)[name] : undefined;

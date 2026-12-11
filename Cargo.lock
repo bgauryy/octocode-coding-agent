@@ -1781,6 +1781,7 @@ name = "octocode-core-napi"
 version = "1.3.0"
 dependencies = [
  "ignore",
+ "image",
  "napi",
  "napi-build",
  "napi-derive",
@@ -1843,7 +1844,7 @@ dependencies = [
 
 [[package]]
 name = "octocode-tui"
-version = "0.1.0"
+version = "1.3.0"
 dependencies = [
  "ansi-to-tui",
  "anyhow",

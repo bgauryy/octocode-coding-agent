@@ -18,7 +18,6 @@ pub mod summary;
 pub mod thinking;
 pub mod tool;
 pub mod user;
-pub mod wake;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,8 +26,8 @@ use ratatui::text::Line;
 
 use crate::store::transcript::Report;
 use crate::store::{Cell, CellBody};
-use crate::text::{WrapOptions, wrap_plain};
-use crate::theme::Token;
+use crate::text::{RowBreak, WrapOptions, wrap_plain};
+use crate::theme::{Token, glyphs};
 
 pub use assistant::StreamCaches;
 
@@ -36,11 +35,13 @@ use super::component::Ctx;
 use super::interact::{HoverStyle, Target};
 use super::rich::RichBlock;
 
-/// A rich block placed in a cell: rows `row..row + height` are blank in `lines` and drawn by the block.
+/// A rich block placed in a cell: rows `row..row + height` are blank in `lines` and drawn by the block,
+/// indented by `col` columns from the transcript body's left edge.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacedBlock {
     pub row: usize,
     pub height: u16,
+    pub col: u16,
     pub block: Arc<RichBlock>,
 }
 
@@ -79,6 +80,11 @@ pub struct CellLayout {
     /// The rows that change with the animation tick (a running light, a clock, a spinner) and nothing else: the
     /// layout cache redraws just these on a tick instead of laying the cell out again (see [`repaint`]).
     pub animated: Option<std::ops::Range<usize>>,
+    /// Per-row break kind (hard newline vs soft wrap); shorter/empty implies `RowBreak::Hard`.
+    pub breaks: Vec<RowBreak>,
+    /// Per-row leading decorative chrome width in columns (e.g. `▎ `, `⎿ `, `▸ `) excluded from copied text while
+    /// keeping visual column alignment for selection painting; shorter/empty implies `0`.
+    pub chrome_cols: Vec<u16>,
 }
 
 impl CellLayout {
@@ -93,6 +99,30 @@ impl CellLayout {
         self.lines.len()
     }
 
+    /// Marks `cols` leading columns of `row` as decorative chrome (skipped when copying text).
+    pub fn set_chrome(&mut self, row: usize, cols: u16) {
+        if cols == 0 {
+            return;
+        }
+        if self.chrome_cols.len() <= row {
+            self.chrome_cols.resize(row + 1, 0);
+        }
+        self.chrome_cols[row] = cols;
+    }
+
+    /// Marks `cols` leading columns on every row in `rows` as decorative chrome.
+    pub fn set_chrome_range(&mut self, rows: std::ops::Range<usize>, cols: u16) {
+        if cols == 0 || rows.is_empty() {
+            return;
+        }
+        if self.chrome_cols.len() < rows.end {
+            self.chrome_cols.resize(rows.end, 0);
+        }
+        for slot in &mut self.chrome_cols[rows] {
+            *slot = cols;
+        }
+    }
+
     /// Appends another layout below this one, shifting its rows.
     pub fn append(&mut self, other: Self) {
         let offset = self.lines.len();
@@ -100,6 +130,14 @@ impl CellLayout {
             self.animated = other
                 .animated
                 .map(|rows| rows.start + offset..rows.end + offset);
+        }
+        if !other.breaks.is_empty() {
+            self.breaks.resize(offset, RowBreak::Hard);
+            self.breaks.extend(other.breaks);
+        }
+        if !other.chrome_cols.is_empty() {
+            self.chrome_cols.resize(offset, 0);
+            self.chrome_cols.extend(other.chrome_cols);
         }
         self.lines.extend(other.lines);
         self.blocks
@@ -114,14 +152,20 @@ impl CellLayout {
             }));
     }
 
-    /// Appends a rich block, reserving its rows.
+    /// Appends a rich block at column 0, reserving its rows.
     pub fn push_block(&mut self, block: RichBlock, height: u16) {
+        self.push_block_at(block, height, 0);
+    }
+
+    /// Appends a rich block indented by `col` columns, reserving its rows.
+    pub fn push_block_at(&mut self, block: RichBlock, height: u16, col: u16) {
         let row = self.lines.len();
         self.lines
             .extend(std::iter::repeat_n(Line::default(), usize::from(height)));
         self.blocks.push(PlacedBlock {
             row,
             height,
+            col,
             block: Arc::new(block),
         });
     }
@@ -138,13 +182,9 @@ pub fn gap_after(prev: &Cell, next: &Cell) -> bool {
 }
 
 /// Whether `cell` is a system row, the kind that stacks without blank rows between: a notice, or an activity row that
-/// is a line of text (a backlog change, a memory pass, a wake, a warning the host raised).
+/// is a line of text (a memory pass, a warning the host raised).
 pub fn is_notice(cell: &Cell) -> bool {
-    match &cell.body {
-        CellBody::Notice(_) => true,
-        CellBody::Activity(activity) => activity.is_system_line(),
-        _ => false,
-    }
+    cell.is_system_row()
 }
 
 /// [`gap_after`] for every cell of `cells`; the last has no next cell and keeps the default.
@@ -222,7 +262,12 @@ pub fn layout(cell: &Cell, ctx: &Ctx<'_>, width: u16, streams: &mut StreamCaches
 /// and a closing rule. The rules are `DynamicBorder`s in the theme's rule gradient.
 fn report_layout(report: &Report, ctx: &Ctx<'_>, width: u16) -> CellLayout {
     let pad = notice::pad_of(ctx);
-    let rule = || Line::from(ctx.theme.rule_spans(&"─".repeat(usize::from(width))));
+    let rule = || {
+        Line::from(
+            ctx.theme
+                .rule_spans(&glyphs::set().rule.repeat(usize::from(width))),
+        )
+    };
     let mut layout = CellLayout::from_lines(vec![notice::blank(), rule()]);
     let title = crate::text::sanitize_terminal_text(report.title.trim());
     layout.lines.extend(notice::with_pad(
@@ -299,6 +344,10 @@ pub fn expanded(cell: &Cell, ctx: &Ctx<'_>) -> bool {
 pub struct RowText {
     pub text: Vec<String>,
     pub opaque: Vec<bool>,
+    /// Per-row break kind (hard newline vs soft wrap) so copying rejoins wrapped lines cleanly.
+    pub breaks: Vec<RowBreak>,
+    /// Leading decorative chrome columns skipped when copying text.
+    pub chrome_cols: Vec<u16>,
 }
 
 /// Plain rows of `layout`.
@@ -313,7 +362,16 @@ pub fn text_rows(layout: &CellLayout) -> RowText {
                 .collect::<String>()
         })
         .collect();
-    let mut opaque = vec![false; text.len()];
+    let count = text.len();
+    let mut opaque = vec![false; count];
+    let mut breaks = vec![RowBreak::Hard; count];
+    for (slot, brk) in breaks.iter_mut().zip(&layout.breaks) {
+        *slot = *brk;
+    }
+    let mut chrome_cols = vec![0u16; count];
+    for (slot, cols) in chrome_cols.iter_mut().zip(&layout.chrome_cols) {
+        *slot = *cols;
+    }
     for placed in &layout.blocks {
         let mut plain = placed.block.text().lines();
         for row in placed.row..placed.row + usize::from(placed.height) {
@@ -321,9 +379,20 @@ pub fn text_rows(layout: &CellLayout) -> RowText {
                 *slot = plain.next().unwrap_or("").to_string();
                 *flag = true;
             }
+            if let Some(brk) = breaks.get_mut(row) {
+                *brk = RowBreak::Hard;
+            }
+            if let Some(chrome) = chrome_cols.get_mut(row) {
+                *chrome = 0;
+            }
         }
     }
-    RowText { text, opaque }
+    RowText {
+        text,
+        opaque,
+        breaks,
+        chrome_cols,
+    }
 }
 
 /// The text every expand hint ends in. `expandHint()` is only shown where content is hidden, so search reads it as
@@ -333,8 +402,12 @@ pub const FOLD_MARK: &str = "to expand)";
 /// Whether a row carries an expand hint (`… N lines hidden (ctrl+o to expand)`, a collapsed card's or summary's
 /// `(click to expand)`). A hint wrapped over two rows is found in the joined search corpus instead.
 pub fn is_fold_row(text: &str) -> bool {
-    text.contains(FOLD_MARK)
+    text.contains(FOLD_MARK) || text.contains(BUDGET_MARK)
 }
+
+/// The text a body clipped to the per-frame budget ends its notice in: the clipped part is not laid out, so search
+/// treats the cell as folded too.
+pub const BUDGET_MARK: &str = "omitted for frame budget";
 
 #[cfg(test)]
 mod tests {
@@ -347,6 +420,9 @@ mod tests {
             " [compaction] summary (ctrl+o or click to expand)"
         ));
         assert!(!is_fold_row("plain text about expanding"));
+        assert!(is_fold_row(
+            "… +12 later lines (3 KiB) omitted for frame budget"
+        ));
     }
 
     #[test]

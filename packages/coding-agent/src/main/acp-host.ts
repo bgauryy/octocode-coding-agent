@@ -10,6 +10,7 @@ import type {
 import { ENV_SESSION_DIR, getAgentDir, getCliInvocation, isBunBinary, VERSION } from "../config.ts";
 import { compactionSummaryDisplay, createCustomMessage } from "../core/messages.ts";
 import { flushRawStdout, takeOverStdout, writeRawStdoutAsync } from "../core/output-guard.ts";
+import { redactValue } from "../core/session-manager/codec.ts";
 import { SessionManager } from "../core/session-manager.ts";
 import { SettingsManager } from "../core/settings-manager.ts";
 import { type RpcEvent, RpcClient } from "../modes/rpc/rpc-client.ts";
@@ -136,6 +137,7 @@ export const acpServerHost: AcpServerHost = {
 		}
 		return { sessionId: manager.getSessionId(), branch };
 	},
+	redact: redactValue,
 	compactionSummaryText: (summary, tokensBefore) => compactionSummaryDisplay({ summary, tokensBefore }),
 	stdout: { takeOver: takeOverStdout, write: writeRawStdoutAsync, flush: flushRawStdout },
 	createWorker,

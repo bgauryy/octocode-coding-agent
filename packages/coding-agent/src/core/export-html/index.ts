@@ -5,7 +5,8 @@ import { basename, join } from "node:path";
 import { APP_NAME, getExportTemplateDir } from "../../config.ts";
 import { getResolvedThemeColors, getThemeExportColors } from "../../theme/theme.ts";
 import { normalizePath, resolvePath } from "@octocodeai/octocode-common/paths";
-import { redactData, redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../session-manager/codec.ts";
 import { compactionSummaryDisplay } from "../messages.ts";
 import type { ToolDefinition } from "../features/types.ts";
 import type { SessionEntry } from "../session-manager.ts";
@@ -178,7 +179,7 @@ function generateHtml(sessionData: SessionData, themeName?: string): string {
 			// Read from memory, not the session file: credentials come out here as the file's encoding removes them.
 			entries: sessionData.entries.map((entry) => withSummaryDisplay(redactSessionEntry(entry))),
 			systemPrompt: sessionData.systemPrompt === undefined ? undefined : redactSecrets(sessionData.systemPrompt),
-			renderedTools: sessionData.renderedTools && redactData(sessionData.renderedTools),
+			renderedTools: sessionData.renderedTools && redactValue(sessionData.renderedTools),
 		}),
 	).toString("base64");
 

@@ -3,17 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BACKLOG_PEER_TYPE } from "../../../src/octocode/backlog/peer-notify.ts";
 import { MAX_EVENT_WINDOW_SECONDS, RUNTIME_DEFAULTS } from "../../../src/core/settings-schema/runtime.ts";
 import type { AgentEvent } from "../../../src/octocode/wake/catalog.ts";
-import {
-	blockingTool,
-	count,
-	createRig,
-	expectHeld,
-	pendingWakes,
-	quiet,
-	wakeGateOf,
-	wakeRows,
-	type Rig,
-} from "./rig.ts";
+import { blockingTool, count, createRig, expectHeld, pendingWakes, quiet, wakeGateOf, type Rig } from "./rig.ts";
 
 /**
  * Characterization of the wake gate in a real session (RFC agent-event-loop R0, §4). Every case pins what the code does
@@ -111,14 +101,6 @@ describe("the wake gate without a hold window (the suite's pinned 0)", () => {
 		expect(r.requests).toHaveLength(1);
 		expect(count(r.requests[0], "WAKE-A")).toBe(1);
 		expect(count(r.requests[0], "WAKE-B")).toBe(1);
-	});
-
-	it("draws no wake row without a UI (the harness has none)", async () => {
-		const r = await rig();
-		r.harness.setResponses([r.reply("woken")]);
-		await wakeGateOf(r.api).emit(exit("bash-1"), message("WAKE-A"), wake);
-		await r.harness.session.waitForIdle();
-		expect(wakeRows(r.harness)).toEqual([]);
 	});
 
 	it("merges wakes arriving inside a configured window into one turn, only while idle", async () => {

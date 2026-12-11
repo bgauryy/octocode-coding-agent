@@ -3,20 +3,18 @@
  * and importing one, the notices shown as it starts, `/changelog` as a report.
  */
 
-import { homeTilde } from "@octocodeai/octocode-common/home-tilde";
 import type { TerminalSubmitOutcome } from "@octocodeai/octocode-contracts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { getWarningRegistry } from "../../core/application/warnings.ts";
 import type { CommandActions } from "../../core/features/index.ts";
 import { warningsReply } from "../../core/slash/warnings.ts";
 import { fence } from "../../octocode/history/archive/text.ts";
-import { keybindingProblems } from "../../core/keybindings.ts";
 import { formatMissingSessionCwdPrompt, type MissingSessionCwdError } from "../../core/session-cwd.ts";
 import { changelogMarkdown } from "../../utils/changelog.ts";
 import { headlessCommandActions } from "../headless-actions.ts";
 import { formatResumeNotice } from "./host/resume-notice.ts";
 import { handleImportCommand, type ImportCommandPort } from "./host/session-file-commands.ts";
-import { handleResumeSession, offerForkOfTornSession, type ResumeSessionPort } from "./host/session-navigation.ts";
+import { handleResumeSession, offerForkOfTornSession, type ResumeSessionPort } from "./host/resume-session.ts";
 import { createSessionControls } from "../rpc/rpc-mode/session-controls.ts";
 import type { AgentSession } from "../../core/agent-session.ts";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
@@ -129,14 +127,9 @@ export function bridgeCommandActions(bridge: BridgeSurface): CommandActions {
 	};
 }
 
-/** One warning per keybindings file the loader skips in whole or in part. */
-export function keybindingNotices(bridge: BridgeSurface): void {
-	for (const { path, problem } of keybindingProblems()) bridge.notice(`${homeTilde(path)}: ${problem}`, "warning");
-}
-
 /**
  * After the first snapshot, what is said as it starts: the session it resumed and a record of it cut off when
- * it was written, the keybinding entries the loader skipped, and (`beginNotices`) a theme that did not load.
+ * it was written, and (`beginNotices`) a theme that did not load (keybinding problems are filed in the warnings registry).
  */
 export function startupNotices(bridge: BridgeSurface): void {
 	const manager = bridge.session.sessionManager;
@@ -146,6 +139,5 @@ export function startupNotices(bridge: BridgeSurface): void {
 		{ showWarning: (message) => bridge.notice(message, "warning") },
 		manager.getSessionFile(),
 	);
-	keybindingNotices(bridge);
 	bridge.beginNotices();
 }

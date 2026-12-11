@@ -11,7 +11,7 @@ import { CredentialSynchronizationError } from "../../core/model-runtime.ts";
 import { APP_NAME } from "../../config.ts";
 import type { AuthSelectorProvider } from "./host/components/oauth-selector.ts";
 import { getLoginProviderOptions, showOAuthSelector } from "./host/login-flow.ts";
-import { completeProviderAuthentication, type LoginSurface, loginProvider } from "./host/login-dialogs.ts";
+import { completeProviderAuthentication, type LoginSurface, loginProvider } from "./host/login-core.ts";
 import { showModelsPage } from "./host/models-page.ts";
 import { noModelPageOptions } from "./host/no-model-start.ts";
 import type { ProviderManagerHost } from "./host/provider-manager-host.ts";
@@ -212,6 +212,7 @@ function providerHost(bridge: Bridge): ProviderManagerHost {
 		updateAvailableProviderCount: () => {
 			bridge.footer.countProviders(bridge.session);
 			bridge.commands.refresh(bridge.session);
+			bridge.settingsChanged();
 		},
 		// The components the shared pages fall back to; every screen that would use them is served above.
 		showSelector: unavailable,

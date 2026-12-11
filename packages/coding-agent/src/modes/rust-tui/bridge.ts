@@ -5,6 +5,7 @@
  * the client's frames.
  */
 
+import { createHash } from "node:crypto";
 import type {
 	ApplicationConnection,
 	TerminalHello,
@@ -37,7 +38,7 @@ import { ClientSize } from "./client-size.ts";
 import { BridgeQueue } from "./queue.ts";
 import { bindClientFeatures, clearFeatureUi, resetSessionIsolation, syncMotionSettings } from "./bind.ts";
 import { type ClientUi, statusRequest, uiRequest } from "./session-ui.ts";
-import { bridgeCommandActions, keybindingNotices } from "./surfaces.ts";
+import { bridgeCommandActions } from "./surfaces.ts";
 import { BackgroundTasks } from "./tasks.ts";
 import { type ClientTheme, ClientThemeState, registerSessionThemes } from "./theme.ts";
 import { type TerminalClient, TransportClosedError } from "./transport.ts";
@@ -107,7 +108,7 @@ export class Bridge {
 		this.footer.countProviders(runtime.session);
 		// The startup summary follows the warnings registry: a late report or a resolve is a new `host.meta`.
 		this.stopWarnings = getWarningRegistry().onChange(() => {
-			if (this.greeted && !this.uiAbort.signal.aborted) this.refreshMeta();
+			if (this.greeted && !this.rebinding && !this.uiAbort.signal.aborted) this.refreshMeta();
 		});
 		this.dialogs = {
 			pending: this.pending,
@@ -124,7 +125,6 @@ export class Bridge {
 		this.stream = new ClientStream({
 			write: (frame) => this.write(frame),
 			session: () => this.session,
-			width: () => this.columns,
 			closed: () => this.closed,
 			run: (work) => this.run(work),
 			resynced: () => this.queue.publish(),
@@ -134,10 +134,9 @@ export class Bridge {
 		this.rebindBeat();
 	}
 
-	private readonly size = new ClientSize(() => {
-		if (!this.closed) this.run(() => this.stream.redraw());
-	});
+	private readonly size = new ClientSize();
 	private stopBeat: (() => void) | undefined;
+	private rebinding = false;
 
 	private rebindBeat(): void {
 		this.stopBeat?.();
@@ -160,14 +159,10 @@ export class Bridge {
 		this.size.set(columns, rows);
 	}
 
-	/**
-	 * The theme the client shows changed (its terminal's appearance or colours, a setting): the host's own theme follows,
-	 * and the custom messages drawn in the old one are drawn again.
-	 */
+	/** The theme the client shows changed (its terminal's appearance or colours, a setting): the host's own theme follows. */
 	private themeMoved(): void {
 		const name = this.lastMeta?.theme?.name;
 		if (name) applyTheme(name);
-		this.size.redrawLater();
 	}
 
 	get session(): AgentSession {
@@ -213,6 +208,16 @@ export class Bridge {
 	}
 
 	notice(message: string, level: NoticeLevel = "info"): void {
+		if (level === "warning" || level === "error") {
+			const [title = "", ...detail] = message.split("\n").filter((line) => line.trim());
+			getWarningRegistry().report({
+				id: `notice:${level}:${createHash("sha1").update(message).digest("hex").slice(0, 12)}`,
+				source: "notice",
+				severity: level,
+				title: title.slice(0, 300),
+				detail,
+			});
+		}
 		this.send(uiRequest({ method: "notify", message, notifyType: level }));
 	}
 
@@ -255,7 +260,7 @@ export class Bridge {
 		if (JSON.stringify(next) !== JSON.stringify(this.lastMeta)) this.publishMeta(next);
 	}
 
-	/** Sends `meta`; a theme that moved redraws the custom messages, and a theme that failed to load is said. */
+	/** Sends `meta`; a theme that failed to load is said. */
 	private publishMeta(meta: TerminalHostMeta): void {
 		const themeMoved = JSON.stringify(meta.theme) !== JSON.stringify(this.lastMeta?.theme);
 		this.lastMeta = meta;
@@ -290,17 +295,14 @@ export class Bridge {
 	settingsChanged(): void {
 		syncMotionSettings(this.session);
 		this.refreshMeta();
+		this.port.refreshFacts();
 	}
-
 	sendCommands(): void {
 		this.commands.sendNow(this.session);
 	}
-
 	resetFeatureUi(): void {
 		clearFeatureUi(this, this.clientUi);
 	}
-
-	/** After a reload: keybindings, settings, commands and theme may all have changed. */
 	afterReload(): void {
 		this.keybindings = KeybindingsManager.create();
 		this.reason = "reload";
@@ -309,30 +311,23 @@ export class Bridge {
 		registerSessionThemes(this.session);
 		this.sendMeta();
 		this.sendCommands();
-		keybindingNotices(this);
 		reportSessionStartupWarnings(this.session);
 	}
-
 	refreshTheme(): void {
 		const next = this.theme.resolve(this.session.settingsManager);
 		if (JSON.stringify(this.lastMeta?.theme) !== JSON.stringify(next)) this.sendMeta(next);
 	}
-
-	/** `SessionUI.setTheme` and `theme.set`: applies `name` in this process and tells the client. */
 	setTheme(name: string, save: boolean): { success: boolean; error?: string } {
 		const result = this.theme.apply(name, save ? this.session.settingsManager : undefined);
 		if (result.success) this.sendMeta();
 		return result;
 	}
-
-	/** Binds the current session's features to the client (`terminal-client` mode); never before `hello`. */
 	async bind(): Promise<void> {
 		await bindClientFeatures(this, bridgeCommandActions(this), (ui) => {
 			this.clientUi = ui;
 			if (this.size.known) void ui.extension.handle({ type: "terminal.size", columns: this.columns, rows: this.rows });
 		});
 	}
-
 	async expect<T>(reason: StartupReason, run: () => Promise<T>): Promise<T> {
 		this.nextReason = reason;
 		try {
@@ -344,17 +339,23 @@ export class Bridge {
 
 	/** After `/new`, resume, fork, clone or import replaced the session (`setRebindSession`). */
 	async rebind(): Promise<void> {
-		this.stream.close();
-		this.sessionAbort.abort();
-		this.sessionAbort = new AbortController();
-		resetSessionIsolation(this, this.asked);
-		this.reason = this.nextReason ?? "resume";
-		this.startup = undefined;
-		this.resetFeatureUi();
-		this.rebindBeat();
-		syncMotionSettings(this.session);
-		this.footer.rebind(this.session, this.runtime.cwd);
-		await this.bind();
+		this.rebinding = true;
+		try {
+			this.stream.close();
+			this.sessionAbort.abort();
+			this.sessionAbort = new AbortController();
+			this.reason = this.nextReason ?? "resume";
+			this.startup = undefined;
+			resetSessionIsolation(this, this.asked);
+			this.resetFeatureUi();
+			this.rebindBeat();
+			syncMotionSettings(this.session);
+			this.footer.rebind(this.session, this.runtime.cwd);
+			await this.bind();
+			reportSessionStartupWarnings(this.session);
+		} finally {
+			this.rebinding = false;
+		}
 		this.sendMeta();
 		this.sendCommands();
 		await this.connect();
@@ -386,7 +387,6 @@ export class Bridge {
 		this.stopWarnings();
 		this.pendingDialogs.cancelAll();
 		this.holds.clear();
-		this.size.cancel();
 		this.stopBeat?.();
 		this.stream.close();
 		this.queue.dispose();

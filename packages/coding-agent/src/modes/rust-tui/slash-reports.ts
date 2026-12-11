@@ -44,7 +44,7 @@ export async function context(bridge: Bridge, args: string): Promise<Outcome> {
 		session: bridge.session,
 		select: (title: string, options: string[]) => bridge.ui.ui.select(title, options),
 		showStatus: (message: string) => notes.push(message),
-		showWarning: (message: string) => notes.push(message),
+		showWarning: (message: string) => bridge.notice(message, "warning"),
 		render: () => {},
 	};
 	if (await handleContextSize(host, args))

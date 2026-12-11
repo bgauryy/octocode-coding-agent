@@ -58,6 +58,28 @@ pub fn has_reply_header(text: &str) -> bool {
     false
 }
 
+/// Whether `text` is a valid prefix of a terminal reply header (`ESC ] 10;`, `11;`, `4;N;`, `7501;?`, `ESC P >|`,
+/// `ESC _ G...;`) that has not yet received its `;` / final header delimiter, so a read split across SSH packets does
+/// not prematurely flush the header as typed text.
+pub fn is_partial_reply_header(text: &str) -> bool {
+    if let Some(osc) = text.strip_prefix("\x1b]") {
+        if osc.is_empty() {
+            return false;
+        }
+        if "10;".starts_with(osc) || "11;".starts_with(osc) || "7501;?".starts_with(osc) {
+            return true;
+        }
+        if osc == "4" {
+            return true;
+        }
+        if let Some(rest) = osc.strip_prefix("4;") {
+            return rest.len() <= 3 && rest.bytes().all(|b| b.is_ascii_digit());
+        }
+        return false;
+    }
+    text == "\x1bP>" || (text.starts_with("\x1b_G") && !text.contains(';'))
+}
+
 /// Whether a candidate is a whole sequence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Status {
@@ -91,11 +113,10 @@ fn csi_status(data: &str) -> Status {
         return Status::Incomplete;
     }
     if let Some(mouse) = payload.strip_prefix('<') {
-        return if is_sgr_mouse_body(mouse) {
-            Status::Complete
-        } else {
-            Status::Incomplete
-        };
+        // `last` is already a CSI final byte (`0x40..=0x7e`): a valid SGR mouse report or any other finalized
+        // `CSI < ...` sequence is complete; returning `Incomplete` would stall subsequent input until timeout.
+        let _ = is_sgr_mouse_body(mouse);
+        return Status::Complete;
     }
     Status::Complete
 }

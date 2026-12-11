@@ -9,7 +9,7 @@ Leave pinned lines (marked `!`) alone. Changing nothing is a good answer when th
 
 {{> workflows/memory/rules.md}}
 
-Reply with JSON only: an object whose keys are files under review ({{scopes}}), each a list of ops, at most {{maxOps}} ops in all, for example {"workspace": [{"op": "merge", "targets": ["…", "…"], "text": "…"}]}. Ops: `add` (section, text), `merge` (targets: 2 to 10 existing lines, text, optional section), `rewrite` (target: an existing line's text, text, optional section), `evict` (target, reason) and `flag` (target, reason). Today is {{date}}.
+Reply with JSON only: an object whose keys are files under review ({{scopes}}), each a list of ops, at most {{maxOps}} ops in all, for example {"workspace": [{"op": "merge", "targets": ["…", "…"], "text": "…"}]}. Ops: `add` (section, text), `merge` (targets: 2 to 10 existing lines, text, optional section), `rewrite` (target: an existing line's text, text, optional section), `evict` (target, brief reason) and `flag` (target, brief reason). Today is {{date}}.
 
 ## Files
 {{files}}

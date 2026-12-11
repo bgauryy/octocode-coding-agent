@@ -1,4 +1,4 @@
-import { type ModelPlanner, setModelPlanner } from "@octocodeai/octocode-ai";
+import { type ModelPlanner, setModelPlanner, setSseDecoderFactory } from "@octocodeai/octocode-ai";
 import { type RustCoreNapiAddon, requireRustCoreNapi } from "./napi-bridge.ts";
 
 /**
@@ -13,7 +13,17 @@ export function createRustModelPlanner(load: () => RustCoreNapiAddon = requireRu
 	};
 }
 
-/** Registers the Rust planner for every `packages/ai` adapter in this process. Idempotent. */
+/** Registers the Rust planner and the Rust SSE decoder for every `packages/ai` adapter in this process. Idempotent. */
 export function registerRustModelPlanner(): void {
 	setModelPlanner(createRustModelPlanner());
+	setSseDecoderFactory(() => {
+		const decoder = new (requireRustCoreNapi().NapiSseDecoder)();
+		return {
+			push: (chunk) => decoder.push(chunk),
+			finish: () => {
+				const last = decoder.finish();
+				return last ? [last] : [];
+			},
+		};
+	});
 }

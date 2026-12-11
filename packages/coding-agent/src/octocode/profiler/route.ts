@@ -11,7 +11,7 @@ import {
 import type { ChromeTrace } from "./trace.ts";
 import type { FeedCursor } from "@octocodeai/octocode-contracts/team";
 import { WORKSPACE_ROUTES } from "@octocodeai/octocode-contracts/protocol";
-import { redactData } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../../core/session-manager/codec.ts";
 
 /** The profiler as a route sees it: in this process, or reached through the attach protocol (then answers are promises). */
 export interface ProfilerRoutePort {
@@ -80,13 +80,13 @@ export async function handleProfilerRequest(
 			return true;
 		}
 		onWatch?.(true, viewer);
-		reply(200, redactData(await port.agents()));
+		reply(200, redactValue(await port.agents()));
 		return true;
 	}
 	if (rest === PROFILER_PATHS.timeline) {
 		const since = number("since");
 		if (since === null) reply(400, { error: "Invalid since" });
-		else reply(200, redactData(await port.timeline(since)));
+		else reply(200, redactValue(await port.timeline(since)));
 		return true;
 	}
 	if (rest === PROFILER_PATHS.messages) {
@@ -98,7 +98,7 @@ export async function handleProfilerRequest(
 			at === undefined && key === null ? undefined : at != null && key && MESSAGE_KEY.test(key) ? { at, key } : null;
 		if (limit === null || limit < 1 || limit > MAX_MESSAGES || cursor === null)
 			reply(400, { error: "Invalid limit or cursor" });
-		else reply(200, redactData(await port.messages(limit, cursor)));
+		else reply(200, redactValue(await port.messages(limit, cursor)));
 		return true;
 	}
 	if (rest === PROFILER_PATHS.transcript) {
@@ -117,15 +117,15 @@ export async function handleProfilerRequest(
 		const found = await port.transcript(agent, entry, session);
 		if (!found)
 			reply(404, { error: "That agent is not part of this session, or its transcript for that session is missing." });
-		else reply(200, redactData(found));
+		else reply(200, redactValue(found));
 		return true;
 	}
 	if (rest === PROFILER_PATHS.insights) {
-		reply(200, redactData(await port.insights()));
+		reply(200, redactValue(await port.insights()));
 		return true;
 	}
 	if (rest === PROFILER_PATHS.trace) {
-		reply(200, redactData(await port.trace()), {
+		reply(200, redactValue(await port.trace()), {
 			"content-disposition": 'attachment; filename="octocode-profile.trace.json"',
 		});
 		return true;
@@ -147,6 +147,6 @@ export async function handleProfilerRequest(
 	}
 	const found = await port.requests(agentId, after, url.searchParams.get("detail") === "1");
 	if (!found) reply(404, { error: "That agent is not part of this session." });
-	else reply(200, redactData(found));
+	else reply(200, redactValue(found));
 	return true;
 }

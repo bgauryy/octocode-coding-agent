@@ -6,7 +6,7 @@
  */
 
 import { displayOf } from "@octocodeai/octocode-common/text";
-import { redactData } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../../core/session-manager/codec.ts";
 import { TERMINAL_RPC_COMMANDS, type TerminalRpcCommand } from "@octocodeai/octocode-contracts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import type { AgentSession } from "../../core/agent-session.ts";
@@ -53,7 +53,7 @@ export async function runRpc(
 	if (!response.success) throw new Error(response.error);
 	const data = "data" in response ? (response.data ?? null) : null;
 	const shaped = command.type === "get_tree" ? flatTree(data) : data;
-	return SESSION_CONTENT.has(command.type) ? redactData(shaped) : shaped;
+	return SESSION_CONTENT.has(command.type) ? redactValue(shaped) : shaped;
 }
 
 /** A typed line carries the event loop's `[src …]` header, which the model reads and a person does not: the tree shows the body. */
@@ -81,7 +81,7 @@ function shownMessage(node: Record<string, unknown>): Record<string, unknown> {
 /**
  * `get_tree` as the client takes it (`TerminalTreeDataSchema`): `{nodes, leafId}`, every node without its `children` and with the index of its
  * `parent` in `nodes` (`null` for a root), in preorder. RPC nests each entry inside its parent, so a long session is a
- * chain as deep as it has entries: deeper than a JSON reader (the client's stops at 128 levels) or `redactData` goes.
+ * chain as deep as it has entries: deeper than a JSON reader (the client's stops at 128 levels) or `redactValue` goes.
  */
 export function flatTree(data: unknown): unknown {
 	if (!isRecord(data) || !Array.isArray(data.tree)) return data;

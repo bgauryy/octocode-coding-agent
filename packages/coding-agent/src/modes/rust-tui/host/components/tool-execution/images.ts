@@ -1,6 +1,6 @@
 import { type Container, getCapabilities, Image, Spacer } from "@octocodeai/octocode-tui";
 import { theme } from "../../../../../theme/theme.ts";
-import { ensurePngTranscoder } from "../../../../../utils/image-convert.ts";
+import { ensurePngTranscoder } from "../../../../../core/image/image-convert.ts";
 
 interface ImageSource {
 	data: string;

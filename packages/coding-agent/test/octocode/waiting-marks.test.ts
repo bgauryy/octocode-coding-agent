@@ -1,3 +1,4 @@
+import { agentMessageDisplay } from "../../src/octocode/subagents/display.ts";
 import { animationClock } from "@octocodeai/octocode-tui";
 import { afterEach, describe, expect, it } from "vitest";
 import { KeybindingsManager } from "../../src/core/keybindings.ts";
@@ -5,7 +6,7 @@ import { showAskDialog } from "./ask-dialog-helper.ts";
 import { tabMark } from "../../src/octocode/ask/dialog/marks.ts";
 import { registerAskUser } from "../../src/octocode/native/tools/ask-user/tool.ts";
 import { agentState } from "../../src/octocode/subagents/render-state.ts";
-import { renderAgentCall, renderAgentMessage, renderAgentResult } from "../../src/octocode/subagents/render.ts";
+import { renderAgentCall, renderAgentResult } from "../../src/octocode/subagents/render.ts";
 import type { RunDetails } from "../../src/octocode/subagents/run-types.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
 
@@ -177,17 +178,13 @@ describe("agent rows", () => {
 	});
 
 	it.each([
-		["done", "<success>◉"],
-		["failed", "<error>⊗"],
-		["stopped", "<error>⊘"],
-	])("draws a background report that %s with its mark", (status, mark) => {
-		const message = renderAgentMessage(
-			{ content: "Done", details: { id: "general-0001", status, summary: "x" } } as never,
-			{ expanded: false } as never,
-			tagged,
-		) as unknown as { render(width: number): string[] };
-		expect(message.render(120)[0]?.trimEnd()).toBe(
-			` ${mark} <toolTitle>Agent<muted>(<muted>general-0001<muted>)<dim> · background`,
-		);
+		["done", undefined],
+		["failed", "failed"],
+		["stopped", "stopped"],
+	])("describes a background report that %s with its mark", (status, state) => {
+		const card = agentMessageDisplay({ content: "Done", details: { id: "general-0001", status, summary: "x" } });
+		expect(card.state).toBe(state);
+		expect(card.summary).toBe("general-0001");
+		expect(card.meta).toEqual(["background"]);
 	});
 });

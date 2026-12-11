@@ -13,7 +13,7 @@ use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Widget};
+use ratatui::widgets::{Clear, Widget};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::keymap::{KeyContext, cmd, format_key_text};
@@ -73,11 +73,7 @@ pub fn modal_rect(area: Rect, width: u16, height: u16) -> Rect {
 /// Clears `rect`, draws the frame with `title`, returns the inner area.
 pub fn frame(ctx: &Ctx<'_>, rect: Rect, title: &str, border: Token, buf: &mut Buffer) -> Rect {
     Clear.render(rect, buf);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(ctx.theme.style(border))
-        .title(Span::styled(format!(" {title} "), ctx.theme.bold(border)));
+    let block = crate::ui::design::frame_block(ctx.theme, Some(title), border);
     let inner = block.inner(rect);
     block.render(rect, buf);
     Rect {
@@ -124,10 +120,11 @@ pub fn move_key(store: &Store) -> String {
             _ => glyph.to_string(),
         }
     };
+    let set = glyphs::set();
     format!(
         "{}/{}",
-        arrow(cmd::SELECT_UP, "↑", "up"),
-        arrow(cmd::SELECT_DOWN, "↓", "down")
+        arrow(cmd::SELECT_UP, set.arrow_up, "up"),
+        arrow(cmd::SELECT_DOWN, set.arrow_down, "down")
     )
 }
 

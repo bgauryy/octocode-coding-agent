@@ -1,8 +1,7 @@
 /**
  * Wire-level capture for the cache matrix: a transcript goes through a real adapter's request builder and what comes
- * back is the serialized payload and the headers, never a network call. Every adapter but Google's runs its own client
- * with a stub `fetch` that records the request and answers 400; Google's adapters refuse a custom fetch, so their
- * payload hook records the request and aborts (they send no cache headers).
+ * back is the serialized payload and the headers, never a network call. Every adapter runs its own client with a stub
+ * `fetch` that records the request headers and answers 400.
  */
 import { streamSimple } from "../../src/compat.ts";
 import { getBuiltinModel } from "../../src/providers/all.ts";
@@ -147,8 +146,6 @@ export const WIRE_CASES: WireCase[] = [
 
 export const wireCase = (id: WireId): WireCase => WIRE_CASES.find((entry) => entry.id === id)!;
 
-class Captured extends Error {}
-
 /**
  * Gives each assistant message the identity of `model`, as if the session had run on it: the adapters replay thinking and
  * tool-call ids only for their own history, and a faux transcript carries the scripted provider's identity.
@@ -177,17 +174,12 @@ export async function wireRequest(
 		// The payload hook sees the request before encoding (the Codex SSE body is zstd-compressed on the wire).
 		onPayload: (value: unknown) => {
 			payload = structuredClone(value) as Payload;
-			if (entry.implicit) throw new Captured();
 			return undefined;
 		},
-		...(entry.implicit
-			? {}
-			: {
-					fetch: async (_url: unknown, init?: RequestInit) => {
-						headers = new Headers(init?.headers);
-						return new Response("{}", { status: 400 });
-					},
-				}),
+		fetch: async (_url: unknown, init?: RequestInit) => {
+			headers = new Headers(init?.headers);
+			return new Response("{}", { status: 400 });
+		},
 	}).result();
 	const captured: Wire | undefined = payload && {
 		payload,

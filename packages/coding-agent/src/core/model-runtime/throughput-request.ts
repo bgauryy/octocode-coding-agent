@@ -139,6 +139,9 @@ export class ThroughputShedError extends Error {
 	override readonly name = "ThroughputShedError";
 }
 
+/** Whether `message` (an error reply's text, where the error class is gone) says a request was shed on purpose. */
+export const isShedMessage = (message: string): boolean => / request shed for /.test(message);
+
 function messageOf(event: AssistantMessageEvent): AssistantMessage | undefined {
 	if (event.type === "done") return event.message;
 	if (event.type === "error") return event.error;

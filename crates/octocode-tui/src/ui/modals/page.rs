@@ -94,12 +94,7 @@ fn position_label_in(set: &glyphs::GlyphSet, first: usize, last: usize, total: u
 }
 
 fn tone_token(tone: Option<&str>) -> Token {
-    match tone {
-        Some("success") => Token::Success,
-        Some("warning") => Token::Warning,
-        Some("error") => Token::Error,
-        _ => Token::Muted,
-    }
+    crate::ui::design::tone_str_token(tone, Token::Muted)
 }
 
 /// Page hints as list-kit hints: keys print as key text (`formatKeyText`: lowercase, `esc`, `option` for alt on

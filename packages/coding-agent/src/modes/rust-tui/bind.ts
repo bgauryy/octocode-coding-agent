@@ -96,7 +96,11 @@ export function syncMotionSettings(session: AgentSession): void {
 	animationClock.setReducedMotion(session.settingsManager.isReduceMotionActive());
 }
 
-/** A session switch: the old session's dialogs, countdowns, shown links and warnings go with it. */
+/** Process-level startup warnings that survive a session switch (`rebind`). */
+const isProcessStartupWarning = (id: string): boolean =>
+	id.startsWith("settings:startup:") || id === "terminal:tmux" || id === "routing:saved-default";
+
+/** A session switch: the old session's dialogs, countdowns, shown links and session warnings go with it. */
 export function resetSessionIsolation(
 	host: {
 		readonly pendingDialogs: PendingDialogs;
@@ -110,5 +114,5 @@ export function resetSessionIsolation(
 	host.pendingDialogs.cancelAll();
 	host.holds.clear();
 	host.sent.clear();
-	getWarningRegistry().clear();
+	getWarningRegistry().clear((entry) => isProcessStartupWarning(entry.id));
 }

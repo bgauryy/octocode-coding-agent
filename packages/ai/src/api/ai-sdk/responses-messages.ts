@@ -280,7 +280,10 @@ export function responsesMessages(
 				providerOptions: { openai: { reasoningEffortUpdate: message.providerThinkingLevel } },
 			});
 		}
-		messages.push(replayMessage(model, message, grammarProperties));
+		const replayed = replayMessage(model, message, grammarProperties);
+		// An empty user turn becomes `content: []` on the wire, which the Responses API rejects.
+		if (replayed.role === "user" && (replayed.content.length === 0 || replayed.content === "")) continue;
+		messages.push(replayed);
 	}
 	if (update !== undefined)
 		messages.push({ role: "system", content: "", providerOptions: { openai: { reasoningEffortUpdate: update } } });

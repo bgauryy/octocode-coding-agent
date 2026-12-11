@@ -208,7 +208,7 @@ interface TableFilters {
 export function filterTable(index: BacklogIndex, filters: TableFilters): SnapshotItem[] {
 	const column = TABLE_COLUMNS.find((c) => c.key === filters.sort) ?? TABLE_COLUMNS[6];
 	const direction = (filters.dir ?? column.first) === "asc" ? 1 : -1;
-	return index.items
+	const kept = index.items
 		.filter(
 			(it) =>
 				(!filters.state || (it.closed ? "closed" : it.state) === filters.state) &&
@@ -217,12 +217,12 @@ export function filterTable(index: BacklogIndex, filters: TableFilters): Snapsho
 				(!filters.assignee || it.assignee === filters.assignee) &&
 				matchesQuery(it, filters.q),
 		)
-		.sort((a, b) => {
-			const x = column.value(a, index);
-			const y = column.value(b, index);
-			const order = x < y ? -1 : x > y ? 1 : 0;
-			return order * direction || sequence(a) - sequence(b);
-		});
+		.map((item) => ({ item, key: column.value(item, index), seq: sequence(item) }));
+	kept.sort((a, b) => {
+		const order = a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+		return order * direction || a.seq - b.seq;
+	});
+	return kept.map((entry) => entry.item);
 }
 
 export function distinct(items: readonly SnapshotItem[], pick: (it: SnapshotItem) => readonly string[]): string[] {

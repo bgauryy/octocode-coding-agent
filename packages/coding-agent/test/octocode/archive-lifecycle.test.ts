@@ -418,7 +418,7 @@ describe("durable agent lifecycle", () => {
 		}
 	});
 
-	it("warns once per problem, stops projecting into a foreign view until it changes, and recovers when it is removed", async () => {
+	it("warns once per real problem (never for a held lock), stops projecting into a foreign view until it changes, and recovers when it is removed", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 		const view = path.join(root, ".octocode", "agent", "agents.txt");
 		fs.mkdirSync(path.dirname(view), { recursive: true });
@@ -463,15 +463,16 @@ describe("durable agent lifecycle", () => {
 			await until(() => viewChecks() > checks, `the projection after commit ${id}`);
 		};
 		try {
-			// The lock is held the whole time: the retries run out, and the warning comes once.
+			// The lock is held the whole time: another session's write is contention, so the retries run out quietly.
 			await fake.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
-			await until(() => warnings(/lock/i) > 0, "the held-lock warning");
-			expect(warnings(/lock/i)).toBe(1);
-			// One retry budget: every attempt from the first to the warning. A later commit gets a fresh one.
+			await until(() => lockAttempts() >= 41, "the retry budget to run out");
+			await vi.advanceTimersByTimeAsync(2_000);
+			expect(warnings(/lock/i)).toBe(0);
+			// One retry budget: every attempt from the first to the last. A later commit gets a fresh one.
 			const budget = lockAttempts();
 			commit("held");
 			await until(() => lockAttempts() >= 2 * budget, "the second retry budget to run out");
-			expect(warnings(/lock/i)).toBe(1);
+			expect(warnings(/lock/i)).toBe(0);
 			// Only retry waits need a fake clock. A real lock's heartbeat and the filesystem must share elapsed time.
 			vi.useRealTimers();
 			// The lock frees: the foreign view is the next problem, reported once however often the problems alternate.
@@ -482,7 +483,7 @@ describe("durable agent lifecycle", () => {
 			fs.mkdirSync(`${view}.lock`);
 			for (const id of ["a", "b", "c"]) await commitAndCheck(id);
 			// A permanent problem is not tried again: the held lock is never met, nothing warns more.
-			expect(warnings(/lock/i)).toBe(1);
+			expect(warnings(/lock/i)).toBe(0);
 			expect(warnings(/another database/)).toBe(1);
 			fs.rmdirSync(`${view}.lock`);
 			const attempts = lockAttempts();
@@ -500,7 +501,7 @@ describe("durable agent lifecycle", () => {
 			expect(fs.readFileSync(view, "utf8")).toContain('"id":"e"');
 			// Projections run one at a time, so every earlier one has ended: the only lock taken since is the rebuild's.
 			expect(lockAttempts()).toBe(attempts + 1);
-			expect(ctx.ui.notes.filter((note) => note.type === "warning")).toHaveLength(2);
+			expect(ctx.ui.notes.filter((note) => note.type === "warning")).toHaveLength(1);
 		} finally {
 			locks.mockRestore();
 			stats.mockRestore();

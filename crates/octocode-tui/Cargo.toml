@@ -1,6 +1,6 @@
 [package]
 name = "octocode-tui"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 description = "Rust Ratatui terminal UI for Octocode coding agent"
 license = "MIT"
@@ -39,7 +39,6 @@ serde_json = { workspace = true }
 syntect = { version = "5.3", default-features = false, features = [
 	"parsing",
 	"default-syntaxes",
-	"default-themes",
 	"regex-fancy",
 ] }
 tokio = { version = "1", features = ["rt", "macros", "sync", "time", "net", "io-util", "signal"] }

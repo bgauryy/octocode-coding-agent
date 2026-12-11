@@ -237,12 +237,16 @@ export async function modelStream(
 	run.streamingRead = 0;
 	let started = false;
 	for await (const event of response) {
-		// The runtime announces deltas only after `start`, one `message_update` each, in order.
-		if (event.type === "start") started = true;
-		else if (started && isSlim(event)) run.streamingDeltas.push({ event, message: streamingSnapshot(event.partial) });
 		// The runtime takes this message's text deltas aside when nothing reads them one by one (`DeltaLaneConfig`).
 		const lane = event.type === "start" && run.config.deltaLane?.active() === true;
-		context.chunk(lane ? { ...modelStreamChunk(event), lane: true } : modelStreamChunk(event));
+		const sent = context.chunk(lane ? { ...modelStreamChunk(event), lane: true } : modelStreamChunk(event));
+		// The runtime announces deltas only after `start`, one `message_update` each, in order. Record only chunks
+		// that actually reached the runtime so an aborted/dropped chunk never desyncs `streamingDeltas`.
+		if (event.type === "start") {
+			if (sent !== false) started = true;
+		} else if (started && sent !== false && isSlim(event)) {
+			run.streamingDeltas.push({ event, message: streamingSnapshot(event.partial) });
+		}
 		if (event.type === "done" || event.type === "error") break;
 	}
 	const message: AssistantMessage = await result();

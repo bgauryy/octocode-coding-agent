@@ -180,22 +180,25 @@ function mirror(run: RunState, event: AgentEvent): AgentEvent {
  */
 export async function deliverRuntimeEvent(run: RunState, request: HostRequest<"event">): Promise<void> {
 	if (!request.ack) {
-		run.enqueueEvent(() =>
+		void run.enqueueEvent(() =>
 			deliver(run, request).catch((error: unknown) => {
 				run.listenerFailure ??= { error };
 			}),
 		);
 		return;
 	}
-	await run.drainEvents();
-	try {
-		return await deliver(run, request);
-	} catch (error) {
-		// Preserve the host's error, including a listener that rejects the runtime's failure report. The wire
-		// carries only its message, and a cancelled stream may settle before its reply is read.
-		run.listenerFailure = { error };
-		throw error;
-	}
+	// Serialize acked events on the same FIFO chain as unacked events so no concurrent unacked delta can overtake an
+	// acked event while its listener awaits.
+	return run.enqueueEvent(async () => {
+		try {
+			return await deliver(run, request);
+		} catch (error) {
+			// Preserve the host's error, including a listener that rejects the runtime's failure report. The wire
+			// carries only its message, and a cancelled stream may settle before its reply is read.
+			run.listenerFailure = { error };
+			throw error;
+		}
+	});
 }
 
 /**
@@ -222,7 +225,11 @@ function withStreamingMessage(run: RunState, incoming: AgentEvent): AgentEvent {
 		kept.event.type !== update.type ||
 		(kept.event as { contentIndex?: number }).contentIndex !== update.contentIndex
 	)
-		throw new Error(`The runtime sent a ${update.type} update the host did not stream`);
+		throw new Error(
+			`The runtime sent a ${update.type} update the host did not stream (expected ${
+				kept ? `${kept.event.type}#${(kept.event as { contentIndex?: number }).contentIndex ?? "?"}` : "none"
+			} at ${run.streamingRead - 1}/${run.streamingDeltas.length})`,
+		);
 	return {
 		...event,
 		message: { ...kept.message },

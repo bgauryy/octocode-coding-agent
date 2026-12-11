@@ -5,8 +5,11 @@ import type { ToolDisplayInput } from "../../core/features/types.ts";
 import { formatDuration } from "../../utils/duration.ts";
 import { plural } from "@octocodeai/octocode-common/clip";
 import { contentText } from "../shared/util.ts";
-import { pathBlock } from "../render/display.ts";
+import { endedOutcome, pathBlock } from "../render/display.ts";
 import { fileChanges } from "../tool-input/file-input.ts";
+import { isInformativeReason } from "../shared/reason.ts";
+import { clip } from "../shared/text.ts";
+import { parseJobMessage, readJobEnd } from "./bash-jobs/message.ts";
 import { bashOutcome, querySize, type BashDetails, type QueryOutcome } from "./outcome.ts";
 
 type BashArgs = { command?: string; timeout?: number; background?: boolean; type?: string };
@@ -69,6 +72,35 @@ export function bashDisplay({
 				: []),
 			...notices,
 			...pathBlock(spill),
+		],
+	};
+}
+
+/**
+ * A finished background job: `Bash(bash-1: yarn build) · background`, `↳ <why>`, `⎿ finished after 3s`, its output tail;
+ * the status header names its log. It reads the job's `details` (`bash-jobs/message.ts`); text alone shows the report's
+ * first line as a failure.
+ */
+export function jobMessageDisplay(text: string, details?: unknown): ToolDisplay {
+	const parsed = parseJobMessage(text);
+	const end = readJobEnd(details);
+	const facts = isRecord(details) ? details : {};
+	const ok = end?.ok ?? false;
+	const id = typeof facts.id === "string" ? facts.id : undefined;
+	const command = typeof facts.command === "string" ? facts.command : undefined;
+	const log = typeof facts.log === "string" ? facts.log : parsed.log;
+	const summary = end ? `${end.how} after ${formatDuration(end.seconds * 1000)}` : parsed.head;
+	const body = parsed.rest.join("\n").trim();
+	return {
+		title: "Bash",
+		summary: id && command !== undefined ? `${id}: ${command}` : parsed.head,
+		meta: ["background"],
+		kind: "execute",
+		...(isInformativeReason(end?.why) ? { reason: clip(end?.why ?? "", 200) } : {}),
+		outcome: endedOutcome(summary, ok, end?.interrupted === true),
+		blocks: [
+			...(body ? [{ type: "text" as const, text: body, preview: "tail" as const }] : []),
+			...pathBlock(log, "log"),
 		],
 	};
 }

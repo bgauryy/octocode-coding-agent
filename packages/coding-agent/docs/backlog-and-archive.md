@@ -137,7 +137,7 @@ The `backlog` tool's `done` runs Octocode's own check first, in the process that
 
 `close` as `obsolete`, `duplicate` or `wont_do` is never blocked: it ends an item whose work is dropped. Each process checks only its own resources: a child marking its own item done is not held by its parent's children, jobs or reservations, and the paths its parent reserved for it do not count (the parent releases them when the run ends). Changes from the web board, `/backlog` or another process are not checked.
 
-Every state change (claim, release, done, close, reopen, a state edit), from the tool, the web board or `/backlog`, adds one dim line to the transcript and the web activity, such as `Backlog B12 done · Fix search · web board` (the writer is named when it was not this session). The line is a display-only session entry: it never reaches the model's context and starts no turn. New items, notes, steps and path edits add none.
+State changes (claim, release, done, close, reopen, a state edit), from the tool, the web board or `/backlog`, add nothing to the transcript; the board and the backlog tool show the current state.
 
 ### QA review
 

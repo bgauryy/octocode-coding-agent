@@ -4,7 +4,6 @@
 
 use crate::assets::AssetError;
 use crate::normalize::{Assets, Unported, str_at};
-use crate::sanitize::sanitize_terminal_text;
 use crate::summary::compaction_summary_text;
 use crate::text::utf16_prefix;
 use octocode_core_session::js_json::{to_js_json, utf16_len};
@@ -119,50 +118,6 @@ pub fn compaction(value: &Value) -> Value {
         );
     }
     Value::Object(shown)
-}
-
-const WAKE_TYPE: &str = "octocode-wake";
-
-fn field(value: &str) -> String {
-    let clean = sanitize_terminal_text(value);
-    let mut out = String::new();
-    let mut gap = false;
-    for char in clean.chars() {
-        if char.is_whitespace() || char == '\u{feff}' {
-            gap = true;
-        } else {
-            if gap && !out.is_empty() {
-                out.push(' ');
-            }
-            gap = false;
-            out.push(char);
-        }
-    }
-    out
-}
-
-/// `readWakeLines`: the events of an `octocode-wake` entry; damaged ones yield none.
-fn wake_lines(data: &Value) -> Vec<Value> {
-    let Some(events) = data.get("events").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    events
-        .iter()
-        .filter_map(|each| {
-            let kind = str_at(each, "kind")?;
-            let label = str_at(each, "label")?;
-            let mut line = Map::new();
-            line.insert("kind".to_owned(), json!(field(kind)));
-            line.insert("label".to_owned(), json!(field(label)));
-            if let Some(data) = each.get("data").filter(|data| data.is_object()) {
-                line.insert("data".to_owned(), data.clone());
-            }
-            if let Some(from) = str_at(each, "from") {
-                line.insert("from".to_owned(), json!(field(from)));
-            }
-            Some(Value::Object(line))
-        })
-        .collect()
 }
 
 /// `formatDuration`: `45s`, `2m14s`, `15m`, `1h03m`, `2h`.
@@ -384,31 +339,6 @@ fn custom_entry(entry: &Value) -> Option<ActivityData> {
             );
             activity.failed = true;
             return Some(activity);
-        }
-        "octocode-backlog-line" if has_text(note).is_some() => {
-            return Some(data(
-                kind,
-                has_text(note).unwrap_or(""),
-                Some(with(pick(note, &["ref", "change"]))),
-            ));
-        }
-        WAKE_TYPE => {
-            let events = entry.get("data").map(wake_lines).unwrap_or_default();
-            if !events.is_empty() {
-                let mut lines = vec!["Session woke".to_owned()];
-                lines.extend(events.iter().map(|event| {
-                    let label = str_at(event, "label").unwrap_or("");
-                    match str_at(event, "from").filter(|from| !from.is_empty()) {
-                        Some(from) => format!("{label} · {from} → this session"),
-                        None => label.to_owned(),
-                    }
-                }));
-                return Some(data(
-                    WAKE_TYPE,
-                    lines.join("\n"),
-                    Some(json!({ "events": events })),
-                ));
-            }
         }
         "octocode-notice-line" if has_text(note).is_some() => {
             return Some(data(

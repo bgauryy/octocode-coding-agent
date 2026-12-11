@@ -4,7 +4,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { BUNDLE_CODE_FILES, FAST_COMMANDS, MIN_NODE, launcherSource, workerForeignModules } from "./bundle-layout.mjs";
+import {
+	BUNDLE_CODE_FILES,
+	FAST_COMMANDS,
+	HANDOVER,
+	MIN_NODE,
+	launcherSource,
+	workerForeignModules,
+} from "./bundle-layout.mjs";
 
 /** A bundle folder whose files print which of them ran, with `cli.js` as the build writes it. */
 function stubBundle(t) {
@@ -19,7 +26,12 @@ function stubBundle(t) {
 			join(directory, file),
 			`export const ${run} = async () => { await Promise.resolve(); console.log("${file}"); };\n`,
 		);
-	writeFileSync(join(directory, "cli.js"), launcherSource("runCli", FAST_COMMANDS));
+	// The hand-over answers from the environment: a code means the native program ran the session.
+	writeFileSync(
+		join(directory, HANDOVER.file),
+		`export const ${HANDOVER.run} = async (args, entry) => { await Promise.resolve(); if (process.env.TEST_HANDOVER === undefined) return undefined; console.log("handover", args.join(" "), entry.endsWith("cli.js")); return Number(process.env.TEST_HANDOVER); };\n`,
+	);
+	writeFileSync(join(directory, "cli.js"), launcherSource("runCli", FAST_COMMANDS, true));
 	writeFileSync(join(directory, "octocode-api.js"), launcherSource("runApiCli"));
 	return (launcher, ...args) =>
 		execFileSync(process.execPath, [join(directory, launcher), ...args], { encoding: "utf8" }).trim();
@@ -73,6 +85,29 @@ test("anything else loads the bundle, a fast flag among other arguments included
 	assert.equal(run("--Version"), "bundle --Version");
 });
 
+test("a start the native program ran ends with its code, without loading the bundle; fast commands never hand over", (t) => {
+	const directory = mkdtempSync(join(tmpdir(), "bundle-handover-"));
+	t.after(() => rmSync(directory, { recursive: true, force: true }));
+	writeFileSync(join(directory, "octocode.js"), 'throw new Error("bundle loaded");\n');
+	for (const { file, run } of FAST_COMMANDS)
+		writeFileSync(
+			join(directory, file),
+			`export const ${run} = async () => { await Promise.resolve(); console.log("${file}"); };\n`,
+		);
+	writeFileSync(
+		join(directory, HANDOVER.file),
+		`export const ${HANDOVER.run} = async (args) => { await Promise.resolve(); console.log("handover", args.join(" ")); return 7; };\n`,
+	);
+	writeFileSync(join(directory, "cli.js"), launcherSource("runCli", FAST_COMMANDS, true));
+	const run = (...args) => spawnSync(process.execPath, [join(directory, "cli.js"), ...args], { encoding: "utf8" });
+	const handed = run("fix", "it");
+	assert.equal(handed.status, 7);
+	assert.equal(handed.stdout.trim(), "handover fix it");
+	const version = run("--version");
+	assert.equal(version.status, 0);
+	assert.equal(version.stdout.trim(), "version.js");
+});
+
 test("a launcher without fast commands always loads the bundle", (t) => {
 	const launch = stubBundle(t);
 	assert.equal(launch("octocode-api.js", "--version"), "api");
@@ -80,7 +115,8 @@ test("a launcher without fast commands always loads the bundle", (t) => {
 
 test("launchers stay small and every fast command's file is a listed code file", () => {
 	// `publish-stage.mjs` refuses a file beside the bundle larger than this unless it is a listed code file.
-	assert.ok(Buffer.byteLength(launcherSource("runCli", FAST_COMMANDS)) <= 1024);
+	assert.ok(Buffer.byteLength(launcherSource("runCli", FAST_COMMANDS, true)) <= 1024);
+	assert.ok(BUNDLE_CODE_FILES.has(HANDOVER.file));
 	for (const { file } of FAST_COMMANDS) assert.ok(BUNDLE_CODE_FILES.has(file), file);
 });
 

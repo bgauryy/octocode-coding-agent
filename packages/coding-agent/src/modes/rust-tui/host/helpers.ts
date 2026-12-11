@@ -2,6 +2,7 @@
  * Stateless helpers for InteractiveMode and its collaborator modules.
  */
 
+import { hostChannelFd } from "../host-channel.ts";
 import * as fs from "node:fs";
 import { type AutocompleteItem, type EditorComponent, fuzzyFilter } from "@octocodeai/octocode-tui";
 import { APP_NAME } from "../../../config.ts";
@@ -32,7 +33,7 @@ function quoteIfNeeded(value: string): string {
 }
 
 export function formatResumeCommand(sessionManager: SessionManager): string | undefined {
-	if (!process.stdout.isTTY) return undefined;
+	if (!process.stdout.isTTY && hostChannelFd() === undefined) return undefined;
 	if (!sessionManager.isPersisted()) return undefined;
 
 	const sessionFile = sessionManager.getSessionFile();

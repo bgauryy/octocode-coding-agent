@@ -3,6 +3,7 @@ import type { AssistantMessage, Model } from "@octocodeai/octocode-ai";
 import { describe, expect, it } from "vitest";
 import { deliverRuntimeEvent } from "../src/core/runtime-agent/event-port.ts";
 import { buildRunSpec, RunState } from "../src/core/runtime-agent/index.ts";
+import { sanitizeJsonSurrogates } from "../src/core/rust-core/shared-runtime.ts";
 
 const model = { api: "openai-responses", provider: "fixture", id: "mock" } as Model<"openai-responses">;
 const partial = { role: "assistant", content: [{ type: "text", text: "" }], stopReason: "stop" } as AssistantMessage;
@@ -56,5 +57,34 @@ describe("unacknowledged streaming deltas", () => {
 		await deliverRuntimeEvent(run, { event: { type: "agent_end", messages: [] }, ack: true });
 		expect(heard).toEqual(["a", "c", "agent_end"]);
 		expect(String(run.listenerFailure?.error)).toContain("listener broke");
+	});
+
+	it("keeps strict FIFO order when an unacked event arrives while an acked event awaits its listener", async () => {
+		const heard: string[] = [];
+		const run = runWith(async (event) => {
+			const label =
+				event.type === "message_update" ? (event.assistantMessageEvent as { delta: string }).delta : event.type;
+			await new Promise((resolve) => setTimeout(resolve, label === "acked" ? 25 : 1));
+			heard.push(label);
+		});
+		const acked = deliverRuntimeEvent(run, { event: update("acked"), ack: true });
+		// Arrives while `acked` is still awaiting its listener: must wait behind `acked`.
+		await deliverRuntimeEvent(run, { event: update("after"), ack: false });
+		await acked;
+		await run.drainEvents();
+		expect(heard).toEqual(["acked", "after"]);
+	});
+
+	it("sanitizes lone UTF-16 surrogates in JSON commands while preserving valid pairs and literal escapes", () => {
+		const plain = JSON.stringify({ text: "hello world" });
+		expect(sanitizeJsonSurrogates(plain)).toBe(plain);
+		const pair = JSON.stringify({ text: "ok \uD83D\uDE00" });
+		expect(sanitizeJsonSurrogates(pair)).toBe(pair);
+		const literal = JSON.stringify({ text: "\\ud800" });
+		expect(sanitizeJsonSurrogates(literal)).toBe(literal);
+		const loneHigh = JSON.stringify({ text: "a\uD800b" });
+		expect(JSON.parse(sanitizeJsonSurrogates(loneHigh))).toEqual({ text: "a\uFFFDb" });
+		const loneLow = JSON.stringify({ text: "a\uDC00b" });
+		expect(JSON.parse(sanitizeJsonSurrogates(loneLow))).toEqual({ text: "a\uFFFDb" });
 	});
 });

@@ -2,7 +2,8 @@
 import { shellCompletion } from "../shared/shell-completion.ts";
 import { completeApi } from "./completion.ts";
 import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
-import { redactData, redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../../core/session-manager/codec.ts";
 import { API_COMMAND_FLAGS, integerFlag, parseArgs, pickInstance } from "./args.ts";
 import { ApiCallError, ApiClient } from "./client.ts";
 import { CLIENT_MARGIN_MS, EXTERNAL_CALL_MARGIN_MS, EXTERNAL_PROMPT_DEFAULT_MS, WAIT_MS } from "./protocol.ts";
@@ -149,7 +150,7 @@ async function main(argv: string[]): Promise<void> {
 		if (!flags.get("wait")) console.log(JSON.stringify(result));
 		else if (typeof result.text === "string" && runSucceeded(result)) console.log(result.text);
 		else {
-			console.error(JSON.stringify(redactData(result)));
+			console.error(JSON.stringify(redactValue(result)));
 			process.exitCode = 1;
 		}
 	} else {
@@ -173,7 +174,7 @@ main(process.argv.slice(2)).catch((error: unknown) => {
 	console.error(
 		error instanceof ApiCallError || execution
 			? JSON.stringify(
-					redactData({
+					redactValue({
 						error: errorMessage(error),
 						...(error instanceof ApiCallError ? { code: error.code, data: error.data } : {}),
 						...(execution ? { execution } : {}),

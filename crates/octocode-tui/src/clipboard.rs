@@ -89,6 +89,45 @@ pub fn copy_native(text: &str) -> Result<(), String> {
     })
 }
 
+/// The OS clipboard by every means the machine has: `arboard`, then platform helpers (`pbcopy` on macOS,
+/// `wl-copy`/`xclip`/`xsel` on Linux) which keep working where the pasteboard handle cannot be made. A copy only
+/// counts as native when one of them took it: OSC 52 alone cannot tell, and VS Code's terminal drops it unless enabled.
+fn copy_os(text: &str) -> Result<(), String> {
+    native_then(text, copy_native, os_clipboard_helper)
+}
+
+/// `native`, then `helper` when it failed; the first error is the one reported when both fail.
+fn native_then(
+    text: &str,
+    native: impl FnOnce(&str) -> Result<(), String>,
+    helper: impl FnOnce(&str) -> bool,
+) -> Result<(), String> {
+    native(text).or_else(|error| if helper(text) { Ok(()) } else { Err(error) })
+}
+
+/// Platform native CLI clipboard fallback (`pbcopy` on macOS; `wl-copy`, `xclip`, `xsel` on Linux).
+fn os_clipboard_helper(text: &str) -> bool {
+    if cfg!(target_os = "macos") {
+        return run_with_input(std::process::Command::new("pbcopy"), text, TMUX_TIMEOUT);
+    }
+    if cfg!(target_os = "linux") {
+        if std::env::var_os("WAYLAND_DISPLAY").is_some()
+            && run_with_input(std::process::Command::new("wl-copy"), text, TMUX_TIMEOUT)
+        {
+            return true;
+        }
+        let mut xclip = std::process::Command::new("xclip");
+        xclip.args(["-selection", "clipboard"]);
+        if run_with_input(xclip, text, TMUX_TIMEOUT) {
+            return true;
+        }
+        let mut xsel = std::process::Command::new("xsel");
+        xsel.args(["--clipboard", "--input"]);
+        return run_with_input(xsel, text, TMUX_TIMEOUT);
+    }
+    false
+}
+
 /// The OSC 52 sequence that copies `text`.
 pub fn osc52(text: &str) -> String {
     format!("\x1b]52;c;{}\x07", base64_encode(text.as_bytes()))
@@ -167,7 +206,7 @@ pub fn copy(
     write_raw: impl FnOnce(&str) -> Result<(), String>,
     tmux_load: impl FnOnce(&str) -> bool,
 ) -> Result<(), String> {
-    copy_with(text, route, copy_native, write_raw, tmux_load)
+    copy_with(text, route, copy_os, write_raw, tmux_load)
 }
 
 /// `copy` with the native clipboard injected.
@@ -298,6 +337,37 @@ mod tests {
         let wait = Duration::from_secs(5);
         assert_eq!(rx.recv_timeout(wait), Ok(Ok(())));
         assert_eq!(rx.recv_timeout(wait), Ok(Err("no two".to_string())));
+    }
+
+    #[test]
+    fn a_failed_pasteboard_handle_falls_back_to_the_system_helper_before_osc52() {
+        let failed = |_: &str| Err("no pasteboard".to_string());
+        assert_eq!(native_then("x", failed, |_| true), Ok(()));
+        assert_eq!(
+            native_then("x", failed, |_| false),
+            Err("no pasteboard".to_string())
+        );
+        // The helper is not asked when the native clipboard took the text.
+        assert_eq!(
+            native_then("x", |_| Ok(()), |_| panic!("helper asked")),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_copy_nothing_can_carry_reports_its_failure() {
+        let big = "x".repeat(MAX_OSC52_ENCODED);
+        let result = copy_with(
+            &big,
+            Route::Direct,
+            |_| Err("no pasteboard".to_string()),
+            |_| Ok(()),
+            |_| false,
+        );
+        assert!(
+            matches!(&result, Err(error) if error.starts_with("Copy failed") && error.contains("no pasteboard")),
+            "{result:?}"
+        );
     }
 
     #[test]

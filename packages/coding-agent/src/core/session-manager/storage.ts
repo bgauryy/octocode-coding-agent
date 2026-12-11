@@ -135,23 +135,31 @@ export function findMostRecentSession(sessionDir: string, cwd?: string): string 
 		if (code === "ENOENT" || code === "ENOTDIR") return null;
 		throw error;
 	}
-	const files = names
-		.filter((file) => file.endsWith(".jsonl"))
-		.map((file) => join(resolvedSessionDir, file))
-		.flatMap((path) => {
-			try {
-				const stats = statSync(path);
-				return stats.isFile() ? [{ path, mtime: stats.mtimeMs }] : [];
-			} catch {
-				return [];
-			}
-		})
-		.sort((a, b) => b.mtime - a.mtime);
-
-	for (const { path } of files) {
-		const header = readSessionHeaderForDiscovery(path);
-		if (header && (!resolvedCwd || sessionCwdMatches(getSessionHeaderCwd(header), resolvedCwd))) return path;
+	const files: Array<{ path: string; mtime: number }> = [];
+	for (const file of names) {
+		if (!file.endsWith(".jsonl")) continue;
+		const path = join(resolvedSessionDir, file);
+		try {
+			const stats = statSync(path);
+			if (stats.isFile()) files.push({ path, mtime: stats.mtimeMs });
+		} catch {
+			// Unreadable entries are not sessions.
+		}
 	}
+	const accepts = (path: string): boolean => {
+		const header = readSessionHeaderForDiscovery(path);
+		return !!header && (!resolvedCwd || sessionCwdMatches(getSessionHeaderCwd(header), resolvedCwd));
+	};
+
+	// The newest file usually qualifies: pick it in one pass (first of equal mtimes, as a stable sort would) and sort
+	// the rest only when it does not.
+	let newest = 0;
+	for (let i = 1; i < files.length; i++) if (files[i].mtime > files[newest].mtime) newest = i;
+	if (files.length === 0) return null;
+	if (accepts(files[newest].path)) return files[newest].path;
+	files.splice(newest, 1);
+	files.sort((a, b) => b.mtime - a.mtime);
+	for (const { path } of files) if (accepts(path)) return path;
 	return null;
 }
 

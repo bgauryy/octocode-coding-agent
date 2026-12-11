@@ -12,10 +12,15 @@
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc as std_mpsc;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
+
+/// Upper bound on one batched stdout write before flushing, coalescing bursts into one syscall while keeping latency low.
+const WRITE_BATCH_BYTES: usize = 256 * 1024;
+/// Scratch batch capacity retained by the writer thread across bursts.
+const WRITE_BATCH_RETAIN_CAP: usize = 64 * 1024;
 
 /// What a write is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,6 +76,9 @@ struct Shared {
     broken: AtomicBool,
     /// The decoration waiting to be written, one slot per kind (counted in `pending`).
     slots: Mutex<[Option<Vec<u8>>; 3]>,
+    /// Notified when `pending` hits 0 or `broken` becomes true so `drain` wakes immediately without sleeping.
+    drain_lock: Mutex<()>,
+    drain_cv: Condvar,
 }
 
 impl Shared {
@@ -78,6 +86,14 @@ impl Shared {
         self.slots
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn notify_drained(&self) {
+        let _guard = self
+            .drain_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.drain_cv.notify_all();
     }
 }
 
@@ -102,33 +118,75 @@ impl Output {
         std::thread::Builder::new()
             .name("terminal-output".to_string())
             .spawn(move || {
-                let mut put = |bytes: &[u8]| {
+                let mut batch: Vec<u8> = Vec::new();
+                let mut flush_batch = |batch: &mut Vec<u8>| {
+                    let count = batch.len();
+                    if count == 0 {
+                        return;
+                    }
                     if !thread_shared.broken.load(Ordering::Relaxed)
-                        && sink.write_all(bytes).and_then(|()| sink.flush()).is_err()
+                        && sink.write_all(batch).and_then(|()| sink.flush()).is_err()
                     {
-                        thread_shared.broken.store(true, Ordering::Relaxed);
+                        thread_shared.broken.store(true, Ordering::Release);
+                    }
+                    batch.clear();
+                    if batch.capacity() > WRITE_BATCH_RETAIN_CAP {
+                        batch.shrink_to(WRITE_BATCH_RETAIN_CAP);
                     }
                     let left = thread_shared
                         .pending
-                        .fetch_sub(bytes.len(), Ordering::AcqRel)
-                        .saturating_sub(bytes.len());
-                    if left == 0 && thread_shared.dropped.swap(false, Ordering::AcqRel) {
-                        let _ = recover.try_send(());
+                        .fetch_sub(count, Ordering::AcqRel)
+                        .saturating_sub(count);
+                    if left == 0 {
+                        if thread_shared.dropped.swap(false, Ordering::AcqRel) {
+                            let _ = recover.try_send(());
+                        }
+                        thread_shared.notify_drained();
+                    } else if thread_shared.broken.load(Ordering::Acquire) {
+                        thread_shared.notify_drained();
                     }
                 };
-                while let Ok(message) = rx.recv() {
-                    match message {
-                        Message::Bytes(bytes) => put(&bytes),
-                        Message::Decoration => {
-                            for decor in Decor::ALL {
-                                let waiting = thread_shared.slots()[decor.slot()].take();
-                                if let Some(bytes) = waiting {
-                                    put(&bytes);
+                let mut deferred_decor = false;
+                loop {
+                    let first = if std::mem::take(&mut deferred_decor) {
+                        Message::Decoration
+                    } else {
+                        match rx.recv() {
+                            Ok(message) => message,
+                            Err(_) => break,
+                        }
+                    };
+                    match first {
+                        Message::Bytes(bytes) => {
+                            batch.extend_from_slice(&bytes);
+                            // Coalesce consecutive immediately-queued `Bytes` chunks into one `write_all` + `flush`.
+                            // Leave `Decoration` slots untouched until after this write completes so a stalled
+                            // terminal keeps collapsing repeated decorations in place.
+                            while batch.len() < WRITE_BATCH_BYTES {
+                                match rx.try_recv() {
+                                    Ok(Message::Bytes(next)) => batch.extend_from_slice(&next),
+                                    Ok(Message::Decoration) => {
+                                        deferred_decor = true;
+                                        break;
+                                    }
+                                    Err(std_mpsc::TryRecvError::Empty)
+                                    | Err(std_mpsc::TryRecvError::Disconnected) => break,
                                 }
                             }
+                            flush_batch(&mut batch);
+                        }
+                        Message::Decoration => {
+                            for decor in Decor::ALL {
+                                if let Some(bytes) = thread_shared.slots()[decor.slot()].take() {
+                                    batch.extend_from_slice(&bytes);
+                                }
+                            }
+                            flush_batch(&mut batch);
                         }
                     }
                 }
+                thread_shared.broken.store(true, Ordering::Release);
+                thread_shared.notify_drained();
             })?;
         Ok(Self { tx, shared })
     }
@@ -208,11 +266,25 @@ impl Output {
     /// Waits until everything queued was written, at most `budget`; whether it was.
     pub fn drain(&self, budget: Duration) -> bool {
         let deadline = Instant::now() + budget;
-        while self.pending() > 0 && !self.shared.broken.load(Ordering::Relaxed) {
-            if Instant::now() >= deadline {
+        let mut guard = self
+            .shared
+            .drain_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while self.pending() > 0 && !self.shared.broken.load(Ordering::Acquire) {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                return false;
+            };
+            let (next, wait) = self
+                .shared
+                .drain_cv
+                .wait_timeout(guard, remaining)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard = next;
+            if wait.timed_out() && self.pending() > 0 && !self.shared.broken.load(Ordering::Acquire)
+            {
                 return false;
             }
-            std::thread::sleep(Duration::from_millis(2));
         }
         true
     }

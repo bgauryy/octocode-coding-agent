@@ -132,3 +132,44 @@ describe("component widgets in the Rust UI", () => {
 		expect(widgets()).toHaveLength(before);
 	});
 });
+
+describe("notices that are also warnings in the Rust UI", () => {
+	const notices = (frames: TerminalHostFrame[]) =>
+		frames.flatMap((frame) =>
+			frame.type === "ui.request" && frame.request.method === "notify" ? [frame.request.message] : [],
+		);
+
+	function notifyHarness() {
+		const frames: TerminalHostFrame[] = [];
+		const client = createClientUi({
+			send: (frame) => frames.push(frame),
+			pending: new Map(),
+			signal: new AbortController().signal,
+			keybindings: () => ({}) as never,
+			holds: new Map(),
+			setStatus: () => {},
+			setFooterState: () => {},
+			pickSession: async () => undefined,
+			page: async () => undefined,
+			setTheme: () => ({ success: true }),
+		});
+		return { client, frames };
+	}
+
+	it("lists a warning in the warnings summary only, never again in the transcript", () => {
+		const { client, frames } = notifyHarness();
+		client.ui.notify("3 items are off", "warning", {
+			id: "security:off",
+			source: "security",
+			severity: "warning",
+			title: "3 items are off until checked",
+		});
+		expect(notices(frames)).toEqual([]);
+	});
+
+	it("still prints a plain notice into the transcript", () => {
+		const { client, frames } = notifyHarness();
+		client.ui.notify("Saved", "info");
+		expect(notices(frames)).toEqual(["Saved"]);
+	});
+});

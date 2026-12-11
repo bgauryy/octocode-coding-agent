@@ -187,9 +187,17 @@ export async function consolidateDue(
 				timeoutMs: deps.timeoutMs,
 				...(deps.signal ? { signal: deps.signal } : {}),
 			});
-			const failure = (error: string) =>
-				recordPass(deps.api, ctx, { pass: "consolidation", trigger, files: [], error });
+			const failure = (error: string, failedModel?: string) =>
+				recordPass(deps.api, {
+					pass: "consolidation",
+					trigger,
+					...(failedModel ? { model: failedModel } : {}),
+					files: [],
+					error,
+				});
 			if ("error" in reply) {
+				// A call the limiter shed is no failure: nothing is recorded or shown, and the next trigger asks again.
+				if (reply.shed) return true;
 				// A pass the session's end stopped is taken over by the end's own pass: nothing to record.
 				if (!deps.signal?.aborted) failure(`the model call failed (${reply.error})`);
 				return true;
@@ -201,7 +209,7 @@ export async function consolidateDue(
 			} catch (problem) {
 				// The reply was paid for: the pass counts as done for today.
 				finished = true;
-				failure(`the model's reply was refused (${(problem as Error).message})`);
+				failure(`the model's reply was refused (${(problem as Error).message})`, model);
 				return true;
 			}
 		}
@@ -237,7 +245,7 @@ export async function consolidateDue(
 		);
 		// A day's check that found nothing to do and spent nothing leaves no entry.
 		if (model || outcomes.length > 0 || unreadable.length > 0)
-			recordPass(deps.api, ctx, {
+			recordPass(deps.api, {
 				pass: "consolidation",
 				trigger,
 				...(model ? { model } : {}),

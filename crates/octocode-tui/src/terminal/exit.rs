@@ -6,7 +6,7 @@
 //! A SIGINT while another program owns the terminal (`suspend::SigintHold`) never reaches
 //! this handler. The exit code after a signal is 128 plus its number.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::time::Duration;
 
 /// How long a quit may take before the process is ended: room for the exit drain (1 s) and the exit transcript.
@@ -15,6 +15,18 @@ pub const GRACE: Duration = Duration::from_secs(3);
 const RESTORE_BUDGET: Duration = Duration::from_millis(250);
 
 static STARTED: AtomicBool = AtomicBool::new(false);
+/// The host process this one started (`launcher.rs`), and the extra time a quit gives it to dispose.
+static HOST_PID: AtomicI32 = AtomicI32::new(0);
+static HOST_EXTRA_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Records the host this process started: a quit gets `extra` more time for it, and ending the process kills it.
+pub fn set_host(pid: i32, extra: Duration) {
+    HOST_PID.store(pid, Ordering::Release);
+    HOST_EXTRA_MS.store(
+        u64::try_from(extra.as_millis()).unwrap_or(u64::MAX),
+        Ordering::Release,
+    );
+}
 
 /// Listens for SIGTERM, SIGHUP and SIGINT on a thread of its own: each starts the grace period.
 #[cfg(unix)]
@@ -44,7 +56,9 @@ pub fn begin(code: i32, grace: Duration) {
     let spawned = std::thread::Builder::new()
         .name("exit-deadline".to_string())
         .spawn(move || {
-            std::thread::sleep(grace);
+            std::thread::sleep(
+                grace + Duration::from_millis(HOST_EXTRA_MS.load(Ordering::Acquire)),
+            );
             force_exit(code);
         });
     if spawned.is_err() {
@@ -63,6 +77,15 @@ fn force_exit(code: i32) -> ! {
         });
     if restoring.is_ok() {
         let _ = done.recv_timeout(RESTORE_BUDGET);
+    }
+    // No host outlives a process that is ending by force.
+    #[cfg(unix)]
+    {
+        let host = HOST_PID.load(Ordering::Acquire);
+        if host > 0 {
+            // SAFETY: `kill` to the pid of the child this process started.
+            unsafe { libc::kill(host, libc::SIGKILL) };
+        }
     }
     // `_exit`: no destructors or atexit handlers, which could wait on the stuck loop's locks.
     #[cfg(unix)]

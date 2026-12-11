@@ -10,7 +10,7 @@ import {
 import type { AcpUiRequest, AcpWorkerClient, AcpWorkerEvent } from "../host-types.ts";
 import { modelConfigOptions } from "./config-options.ts";
 import { advertiseCommands } from "./commands.ts";
-import type { CompactionText } from "./events.ts";
+import type { AcpProjectionHost } from "./events.ts";
 import { convertPrompt } from "./input.ts";
 import { closeInBackground, reportFailure } from "./failure.ts";
 import { AcpStartup } from "./startup.ts";
@@ -40,7 +40,7 @@ export class AcpSession {
 	private readonly client: AgentContext;
 	private readonly cancelTimeoutMs: number;
 	private readonly onTerminated: () => void;
-	private readonly summaryText: CompactionText;
+	private readonly host: AcpProjectionHost;
 	/** The client advertised `elicitation.form`, so non-approval questions can be asked (`ask.ts`). */
 	private readonly elicitationForm: boolean;
 
@@ -49,13 +49,13 @@ export class AcpSession {
 		worker: AcpWorker,
 		client: AgentContext,
 		cancelTimeoutMs: number,
-		summaryText: CompactionText,
+		host: AcpProjectionHost,
 		onTerminated: () => void = () => {},
 		elicitationForm = false,
 	) {
 		this.id = id;
 		this.elicitationForm = elicitationForm;
-		this.summaryText = summaryText;
+		this.host = host;
 		this.worker = worker;
 		this.client = client;
 		this.cancelTimeoutMs = cancelTimeoutMs;
@@ -146,7 +146,7 @@ export class AcpSession {
 		if (this.active) throw RequestError.invalidRequest(undefined, "Session already has an active prompt.");
 		if (this.isBusy()) throw RequestError.invalidRequest(undefined, "Session is busy; nothing was sent.");
 		const input = convertPrompt(content);
-		const turn = createTurn(this.summaryText);
+		const turn = createTurn(this.host);
 		this.active = turn;
 		void this.worker.prompt(input.text, input.images, undefined, { waitForCompletion: true, dispatchId: turn.id }).then(
 			(disposition) => {
@@ -205,8 +205,7 @@ export class AcpSession {
 	private event(event: AcpWorkerEvent): void {
 		if (event.type === "session_dispatch") {
 			this.workerBusy = event.active;
-			if (event.active)
-				this.observed = this.active?.id === event.dispatchId ? this.active : createTurn(this.summaryText);
+			if (event.active) this.observed = this.active?.id === event.dispatchId ? this.active : createTurn(this.host);
 			else if (this.observed) {
 				if (this.observed !== this.active) this.observed.accepted = true;
 				this.observed.settled = true;

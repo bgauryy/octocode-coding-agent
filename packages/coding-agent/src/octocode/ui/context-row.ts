@@ -1,9 +1,5 @@
-import { Box, type Component, Text, truncateToWidth } from "@octocodeai/octocode-tui";
 import { displayOf } from "@octocodeai/octocode-common/text";
 import { customTypeLabel } from "../../core/messages.ts";
-import type { FeatureSetup } from "../../core/features/index.ts";
-import type { Theme } from "../../theme/theme.ts";
-import { clip } from "../shared/text.ts";
 
 /**
  * Notices the host adds to the model's context on its own (a routing change, the backlog digest, peer updates, the plan
@@ -17,8 +13,6 @@ export const CONTEXT_ROW_LABELS: Readonly<Record<string, string>> = {
 	"backlog-events": "backlog",
 	"octocode-plan-reminder": "plan",
 };
-
-const PREVIEW = 100;
 
 const textOf = (content: unknown): string =>
 	typeof content === "string"
@@ -60,35 +54,4 @@ export function toneOf(details: unknown): "error" | "warning" | undefined {
 	if (status === "failed") return "error";
 	if (status === "stopped" || outcome === "blocked") return "warning";
 	return undefined;
-}
-
-/** The dim row for one injected message. */
-function contextRow(
-	label: string,
-	message: { content?: unknown; details?: unknown },
-	options: { expanded?: boolean; outputPad?: number; collapse?: ContextKind["collapse"] },
-	theme: Theme,
-): Component {
-	// The source header says who sent it, not what: a person reads the body.
-	const text = withoutCompactionMarker(displayOf(textOf(message.content).trim()).body).trim();
-	const box = new Box(options.outputPad ?? 1, 0);
-	const preview = text.split("\n").find((line) => line.trim() !== "") ?? "";
-	const body = options.expanded ? text : clip(preview, PREVIEW);
-	const tone = toneOf(message.details);
-	const paint = (line: string) => theme.fg(tone === "error" ? "error" : tone === "warning" ? "warning" : "dim", line);
-	const line = `· ${label}: ${body}`;
-	// A notice keeps to one row (its preview ends in `…` where the row does); a context row wraps.
-	if (options.collapse === "notice" && !options.expanded)
-		box.addChild({
-			render: (width) => [paint(truncateToWidth(line, Math.max(1, width - 2 * (options.outputPad ?? 1))))],
-			invalidate() {},
-		});
-	else box.addChild(new Text(paint(line), 0, 0));
-	return box;
-}
-
-/** Registers the dim row for every injected-context message type. */
-export function registerContextRows(api: FeatureSetup): void {
-	for (const [type, label] of Object.entries(CONTEXT_ROW_LABELS))
-		api.renderers.message(type, (message, options, theme) => contextRow(label, message, options, theme));
 }

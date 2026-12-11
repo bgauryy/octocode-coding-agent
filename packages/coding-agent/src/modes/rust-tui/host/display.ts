@@ -8,7 +8,7 @@ import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import type { MarkdownTransformer, ToolRenderers } from "../../../core/features/index.ts";
 import { withBuiltInRenderers } from "../../../octocode/files/built-in-renderers.ts";
 import { itemTitle, withItemTitlesInMarkdown } from "../../../octocode/render/item-titles.ts";
-import { ensurePngTranscoder as ensureSharedPngTranscoder } from "../../../utils/image-convert.ts";
+import { ensurePngTranscoder as ensureSharedPngTranscoder } from "../../../core/image/image-convert.ts";
 import { LongResponse } from "./components/long-response.ts";
 import { type StreamingMarkdownTransform, streamingMarkdownTransformer } from "./components/markdown-transform.ts";
 import { STATE_COLOR } from "../../../theme/status.ts";
@@ -168,19 +168,8 @@ export function noticeLine(kind: NoticeKind, message: string, pad: number, expan
 	return new LongResponse(body, expanded, undefined, false, undefined, NOTICE_FOLD_THRESHOLD);
 }
 
-/**
- * Warnings, errors and cancellations shown per host: a command that showed one did not do what was asked
- * (`problemsShown`).
- */
-const problems = new WeakMap<object, number>();
-
-/** How many warnings, errors and cancellations `host` has shown; a command compares it before and after it runs. */
-function problemsShown(host: object): number {
-	return problems.get(host) ?? 0;
-}
-
-/** Counts a notice that says the command did not do its job; warnings and errors count themselves. */
-export const countProblem = (host: object) => void problems.set(host, problemsShown(host) + 1);
+import { countProblem } from "./problems.ts";
+export { countProblem } from "./problems.ts";
 
 export function showError(host: DisplayHost, errorMessage: string): void {
 	countProblem(host);

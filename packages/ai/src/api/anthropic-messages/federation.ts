@@ -80,9 +80,15 @@ interface Token {
 	token: string;
 	expiresAt: number;
 }
-let cache:
-	| { key: string; fetch: typeof globalThis.fetch; value?: Token; pending?: Promise<Token>; lastError?: number }
-	| undefined;
+interface CacheEntry {
+	fetch: typeof globalThis.fetch;
+	value?: Token;
+	pending?: Promise<Token>;
+	lastError?: number;
+}
+const MAX_CACHED_CONFIGS = 16;
+/** Token state per endpoint and config, least recently used first; bounded so changing configs cannot grow it. */
+const cache = new Map<string, CacheEntry>();
 export function federationToken(
 	model: Model<"anthropic-messages">,
 	config: Federation,
@@ -96,11 +102,15 @@ export function federationToken(
 	)
 		throw new Error("Anthropic federation requires a secure token endpoint");
 	const key = JSON.stringify([base, config]);
-	if (cache?.key !== key || cache.fetch !== fetch) cache = { key, fetch };
-	const state = cache;
+	let state = cache.get(key);
+	cache.delete(key);
+	if (!state || state.fetch !== fetch) state = { fetch };
+	cache.set(key, state);
+	while (cache.size > MAX_CACHED_CONFIGS) cache.delete(cache.keys().next().value!);
+	const entry = state;
 	const refresh = () => {
-		if (state.pending) return state.pending;
-		state.pending = (async (): Promise<Token> => {
+		if (entry.pending) return entry.pending;
+		entry.pending = (async (): Promise<Token> => {
 			// Federation reads a token file and is Node only: a variable specifier keeps node:fs out of browser bundles.
 			const { open } = (await import(NODE_FS_PROMISES)) as typeof NodeFsPromises;
 			const file = await open(config.authentication.identity_token.path, "r");
@@ -143,21 +153,21 @@ export function federationToken(
 			if (typeof data.access_token !== "string" || !data.access_token || !Number.isFinite(expires))
 				throw new Error("Anthropic token endpoint response missing required fields");
 			const token = { token: data.access_token, expiresAt: Date.now() + expires * 1000 };
-			state.value = token;
+			entry.value = token;
 			return token;
 		})().finally(() => {
-			state.pending = undefined;
+			entry.pending = undefined;
 		});
-		return state.pending;
+		return entry.pending;
 	};
 	return async () => {
-		const remaining = state.value ? state.value.expiresAt - Date.now() : 0;
-		if (state.value && remaining > 30_000) {
-			if (remaining <= 120_000 && Date.now() - (state.lastError ?? 0) >= 5_000)
+		const remaining = entry.value ? entry.value.expiresAt - Date.now() : 0;
+		if (entry.value && remaining > 30_000) {
+			if (remaining <= 120_000 && Date.now() - (entry.lastError ?? 0) >= 5_000)
 				void refresh().catch(() => {
-					state.lastError = Date.now();
+					entry.lastError = Date.now();
 				});
-			return state.value.token;
+			return entry.value.token;
 		}
 		return (await refresh()).token;
 	};

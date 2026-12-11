@@ -5,6 +5,7 @@
  */
 
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
+import { getWarningRegistry } from "../../core/application/warnings.ts";
 import { withInputOrigin } from "../../core/input-origin.ts";
 import type { InteractiveModeOptions } from "./host/types.ts";
 import type { Bridge } from "./bridge.ts";
@@ -65,11 +66,13 @@ export async function sendStartupInputs(
 	if (bridge.closed) return;
 	startupNotices(bridge);
 	// Startup problems are registry entries: the client's summary names them and `/warnings` lists them.
-	reportStartupDiagnostics(options.startupDiagnostics ?? [], (message) => bridge.notice(message, "info"));
-	if (options.modelFallbackMessage && bridge.session.model)
-		reportStartupWarning("routing:saved-default", "routing", options.modelFallbackMessage, "/providers");
-	// What the startup listing files besides: context and skill problems, feature problems, the last crash, then tmux.
-	reportSessionStartupWarnings(bridge.session);
+	getWarningRegistry().batch(() => {
+		reportStartupDiagnostics(options.startupDiagnostics ?? [], (message) => bridge.notice(message, "info"));
+		if (options.modelFallbackMessage && bridge.session.model)
+			reportStartupWarning("routing:saved-default", "routing", options.modelFallbackMessage, "/providers");
+		// What the startup listing files besides: context and skill problems, feature problems, the last crash, then tmux.
+		reportSessionStartupWarnings(bridge.session);
+	});
 	bridge.run(() => reportTmuxWarning());
 	progress.notices = true;
 	for (const prompt of startupPrompts(options)) {

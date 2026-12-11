@@ -34,6 +34,13 @@ const ERASE_BELOW: &str = "\x1b[J";
 /// Clear the screen, home, then clear the scrollback (the full redraw).
 pub const CLEAR_ALL: &str = "\x1b[2J\x1b[H\x1b[3J";
 
+/// Max commit rows/bytes kept inside one DEC 2026 sync block so normal single-cell commits never flash the live
+/// region blank, while large replays still stream commits outside sync.
+const SYNC_COMMIT_MAX_ROWS: usize = 32;
+const SYNC_COMMIT_MAX_BYTES: usize = 8 * 1024;
+/// Scratch buffer capacity retained between frames; larger peak replay buffers shrink back to this cap.
+const SCRATCH_RETAIN_CAP: usize = 64 * 1024;
+
 /// One frame of the live area: its encoded rows and where the cursor goes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Live {
@@ -51,6 +58,8 @@ pub struct InlineScreen {
     cursor_row: usize,
     /// The cursor was shown at the last frame's caret.
     cursor: Option<Position>,
+    /// Whether the cursor was left hidden on the last emitted frame.
+    cursor_hidden: bool,
     /// Screen rows: the live area never takes more.
     height: u16,
     /// The bytes of the last frame's escape sequences, kept to build the next without growing again.
@@ -97,17 +106,22 @@ impl InlineScreen {
             0
         };
         let unchanged = commits.is_empty() && first == rows.len() && self.rows.len() == rows.len();
-        if unchanged && cursor == self.cursor {
+        let want_hidden = cursor.is_none() || hide_cursor;
+        if unchanged && cursor == self.cursor && want_hidden == self.cursor_hidden {
             return None;
         }
         let mut out = std::mem::take(&mut self.scratch);
         out.clear();
-        // Commits are unbounded history (a resize or replay writes all of it): a synchronized update holds the
-        // terminal's output back until it ends, so the commits go between two small updates, the erase of the old
-        // live rows before and the redraw of the new ones after.
+        // Large commits (e.g. a resize replay) are unbounded history: a synchronized update holds the terminal's
+        // output back until it ends, so large bursts go between two small updates. Normal small commits stay inside
+        // one sync block with the live redraw so the terminal never flashes the live region blank.
         let committing = !commits.is_empty();
         let mut commits = commits;
-        if synchronized && !commits.is_empty() {
+        let split_sync = synchronized
+            && committing
+            && (commits.len() > SYNC_COMMIT_MAX_ROWS
+                || commits.iter().map(String::len).sum::<usize>() > SYNC_COMMIT_MAX_BYTES);
+        if split_sync {
             out.push_str(BEGIN_SYNC);
             out.push_str(HIDE_CURSOR);
             out.push('\r');
@@ -179,11 +193,15 @@ impl InlineScreen {
             }
         }
         self.cursor = cursor;
+        self.cursor_hidden = want_hidden;
         if synchronized {
             out.push_str(END_SYNC);
         }
         let bytes = out.as_bytes().to_vec();
         out.clear();
+        if out.capacity() > SCRATCH_RETAIN_CAP {
+            out.shrink_to(SCRATCH_RETAIN_CAP);
+        }
         self.scratch = out;
         Some(bytes)
     }
@@ -245,6 +263,7 @@ impl InlineScreen {
         self.rows.clear();
         self.cursor_row = 0;
         self.cursor = None;
+        self.cursor_hidden = false;
     }
 }
 
@@ -271,14 +290,14 @@ fn is_blank(cell: &Cell) -> bool {
 /// skipped, OSC 8 links (kept in the cell symbols) as they are. Ends in the style it set; the caller resets.
 pub fn encode_row(buf: &Buffer, y: u16) -> String {
     let area = buf.area;
-    let mut out = String::new();
     if y < area.top() || y >= area.bottom() {
-        return out;
+        return String::new();
     }
     let end = (area.left()..area.right())
         .rev()
         .find(|&x| !is_blank(&buf[(x, y)]))
         .map_or(area.left(), |x| x + 1);
+    let mut out = String::with_capacity(usize::from(end.saturating_sub(area.left())) * 2);
     let mut style: Option<Style> = None;
     let mut x = area.left();
     while x < end {
@@ -324,6 +343,35 @@ pub fn encode_rows(buf: &Buffer, area: Rect) -> Vec<String> {
     (area.top()..area.bottom())
         .map(|y| encode_row(buf, y))
         .collect()
+}
+
+/// Every row of `area` in `buf`, encoded, reusing `prev_rows` for rows whose cells match `prev` identically.
+pub fn encode_rows_diff(
+    buf: &Buffer,
+    prev: Option<&Buffer>,
+    prev_area: Rect,
+    prev_rows: &[String],
+    area: Rect,
+) -> Vec<String> {
+    let reusable = prev.filter(|p| {
+        p.area == buf.area && prev_area == area && prev_rows.len() == usize::from(area.height)
+    });
+    let mut rows = Vec::with_capacity(usize::from(area.height));
+    for (index, y) in (area.top()..area.bottom()).enumerate() {
+        if let Some(prev_buf) = reusable
+            && rows_equal(buf, prev_buf, area.left()..area.right(), y)
+        {
+            rows.push(prev_rows[index].clone());
+        } else {
+            rows.push(encode_row(buf, y));
+        }
+    }
+    rows
+}
+
+/// Whether row `y` of `a` and `b` has identical cells across `cols`.
+fn rows_equal(a: &Buffer, b: &Buffer, cols: std::ops::Range<u16>, y: u16) -> bool {
+    cols.into_iter().all(|x| a[(x, y)] == b[(x, y)])
 }
 
 #[cfg(test)]
@@ -564,6 +612,20 @@ pub mod tests {
     }
 
     #[test]
+    fn small_commits_stay_in_one_sync_block_without_blank_flash() {
+        let mut screen = InlineScreen::new(10);
+        let current = live(&["editor", "footer"]);
+        let _ = screen.frame(&[], &current, false, true);
+        let commits = strings(&["done line 1", "done line 2"]);
+        let bytes = screen.frame(&commits, &current, false, true).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert_eq!(text.matches(BEGIN_SYNC).count(), 1);
+        assert_eq!(text.matches(END_SYNC).count(), 1);
+        assert!(text.contains("done line 1"));
+        assert!(text.contains("editor"));
+    }
+
+    #[test]
     fn an_unchanged_frame_writes_nothing() {
         let mut screen = InlineScreen::new(6);
         assert!(screen.frame(&[], &live(&["a", "b"]), true, false).is_some());
@@ -682,5 +744,32 @@ pub mod tests {
         );
         assert_eq!(screen.cell(0, 8).map(vt100::Cell::contents), Some("x"));
         assert!(!row.ends_with(' '), "trailing blanks are not written");
+    }
+
+    #[test]
+    fn hide_cursor_flip_on_unchanged_frame_emits_hide_and_show() {
+        let mut screen = InlineScreen::new(4);
+        let live = Live {
+            rows: vec!["> hi".to_string()],
+            cursor: Some(Position::new(4, 0)),
+        };
+        let first = screen
+            .frame(&[], &live, false, false)
+            .expect("initial draw");
+        assert!(String::from_utf8_lossy(&first).contains(SHOW_CURSOR));
+        // Unchanged frame with same hide_cursor produces None.
+        assert!(screen.frame(&[], &live, false, false).is_none());
+        // Flipping hide_cursor false -> true must emit HIDE_CURSOR without SHOW_CURSOR.
+        let hidden = screen
+            .frame(&[], &live, true, false)
+            .expect("hide cursor frame");
+        let hidden_str = String::from_utf8_lossy(&hidden);
+        assert!(hidden_str.contains(HIDE_CURSOR));
+        assert!(!hidden_str.contains(SHOW_CURSOR));
+        // Flipping back true -> false emits SHOW_CURSOR again.
+        let shown = screen
+            .frame(&[], &live, false, false)
+            .expect("show cursor frame");
+        assert!(String::from_utf8_lossy(&shown).contains(SHOW_CURSOR));
     }
 }

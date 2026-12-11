@@ -60,6 +60,10 @@ pub const FLASH: Duration = Duration::from_millis(450);
 pub const GLOW_FRAME: Duration = Duration::from_millis(200);
 /// `MOTION.unfocusedDecorMs`: step of decoration while the terminal is unfocused.
 pub const UNFOCUSED_DECOR: Duration = Duration::from_millis(500);
+/// `MOTION.bannerRevealMs`: total duration of the one-time startup banner reveal.
+pub const BANNER_REVEAL: Duration = Duration::from_millis(600);
+/// `MOTION.bannerFrameMs`: frame cadence of the startup banner reveal.
+pub const BANNER_FRAME: Duration = Duration::from_millis(64);
 
 /// 1 at `since`, easing to 0 after `duration` (ease-out quadratic): how much a just-finished mark still glows.
 /// Times are milliseconds on one clock.
@@ -118,6 +122,55 @@ pub struct GlyphSet {
     pub caret: &'static str,
     /// Joins the ends of a range: `1–5/20`.
     pub range_dash: &'static str,
+    /// Joins parts within a zone or a row (` · ` / ` | `).
+    pub sep: &'static str,
+    /// Ellipsis (`…` / `...`).
+    pub ellipsis: &'static str,
+    /// Horizontal rule (`─` / `-`).
+    pub rule: &'static str,
+    /// Vertical bar (`│` / `|`).
+    pub border_v: &'static str,
+    /// Box corners (rounded in Unicode, `+` in ASCII).
+    pub corner_tl: &'static str,
+    pub corner_tr: &'static str,
+    pub corner_bl: &'static str,
+    pub corner_br: &'static str,
+    /// Tree branch guides (`│  `, `├─ `, `└─ `).
+    pub tree_pipe: &'static str,
+    pub tree_tee: &'static str,
+    pub tree_elbow: &'static str,
+    /// Progress/gauge fill and track segments (`▰`, `▱`).
+    pub bar_full: &'static str,
+    pub bar_empty: &'static str,
+    /// Scrollbar track, thumb, and hovered/dragged thumb (`│`, `┃`, `█`).
+    pub scroll_track: &'static str,
+    pub scroll_thumb: &'static str,
+    pub scroll_thumb_active: &'static str,
+    /// List bullet (`•` / `*`).
+    pub bullet: &'static str,
+    /// Highlight/recommended star (`★` / `*`).
+    pub star: &'static str,
+    /// Active/epic diamond (`◆` / `*`).
+    pub diamond: &'static str,
+    /// Task/backlog checkboxes (`✔`, `☐`).
+    pub checkbox_done: &'static str,
+    pub checkbox_todo: &'static str,
+    /// Backlog ongoing play and proposed hourglass (`▶`, `⧗`).
+    pub play: &'static str,
+    pub hourglass: &'static str,
+    /// Directional arrows (`↑`, `↓`, `←`, `→`).
+    pub arrow_up: &'static str,
+    pub arrow_down: &'static str,
+    pub arrow_left: &'static str,
+    pub arrow_right: &'static str,
+    /// Markdown alert badges (`ℹ`, `✦`, `‼`, `⚠`, `⊘`).
+    pub alert_note: &'static str,
+    pub alert_tip: &'static str,
+    pub alert_important: &'static str,
+    pub alert_warning: &'static str,
+    pub alert_caution: &'static str,
+    /// Heavy vertical quote bar (`┃` / `|`).
+    pub bar_heavy: &'static str,
 }
 
 impl GlyphSet {
@@ -150,6 +203,39 @@ impl GlyphSet {
             search: "⌕",
             caret: "▏",
             range_dash: "–",
+            sep: SEPARATOR,
+            ellipsis: ELLIPSIS,
+            rule: "─",
+            border_v: "│",
+            corner_tl: "╭",
+            corner_tr: "╮",
+            corner_bl: "╰",
+            corner_br: "╯",
+            tree_pipe: "│  ",
+            tree_tee: "├─ ",
+            tree_elbow: "└─ ",
+            bar_full: "▰",
+            bar_empty: "▱",
+            scroll_track: "│",
+            scroll_thumb: "┃",
+            scroll_thumb_active: "█",
+            bullet: "•",
+            star: "★",
+            diamond: "◆",
+            checkbox_done: "✔",
+            checkbox_todo: "☐",
+            play: "▶",
+            hourglass: "⧗",
+            arrow_up: "↑",
+            arrow_down: "↓",
+            arrow_left: "←",
+            arrow_right: "→",
+            alert_note: "ℹ",
+            alert_tip: "✦",
+            alert_important: "‼",
+            alert_warning: "⚠",
+            alert_caution: "⊘",
+            bar_heavy: "┃",
         }
     }
 
@@ -182,6 +268,39 @@ impl GlyphSet {
             search: "?",
             caret: "|",
             range_dash: "-",
+            sep: " | ",
+            ellipsis: "...",
+            rule: "-",
+            border_v: "|",
+            corner_tl: "+",
+            corner_tr: "+",
+            corner_bl: "+",
+            corner_br: "+",
+            tree_pipe: "|  ",
+            tree_tee: "|- ",
+            tree_elbow: "`- ",
+            bar_full: "#",
+            bar_empty: "-",
+            scroll_track: "|",
+            scroll_thumb: "#",
+            scroll_thumb_active: "#",
+            bullet: "*",
+            star: "*",
+            diamond: "*",
+            checkbox_done: "[x]",
+            checkbox_todo: "[ ]",
+            play: ">",
+            hourglass: "~",
+            arrow_up: "^",
+            arrow_down: "v",
+            arrow_left: "<",
+            arrow_right: ">",
+            alert_note: "i",
+            alert_tip: "*",
+            alert_important: "!",
+            alert_warning: "!",
+            alert_caution: "x",
+            bar_heavy: "|",
         }
     }
 

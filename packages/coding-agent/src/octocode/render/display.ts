@@ -51,3 +51,8 @@ export function textResultDisplay(
 		],
 	};
 }
+
+/** The outcome row a finished piece of work ends with: an error when it failed, interrupted when it was stopped. */
+export function endedOutcome(text: string, ok: boolean, stopped: boolean): NonNullable<ToolDisplay["outcome"]> {
+	return { text, ...(ok ? {} : { tone: "error" as const }), ...(!ok && stopped ? { stopped: true as const } : {}) };
+}

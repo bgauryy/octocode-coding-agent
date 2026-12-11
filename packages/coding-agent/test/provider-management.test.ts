@@ -536,6 +536,27 @@ describe("provider setup flow", () => {
 		await run;
 	});
 
+	it("sets a ready provider as default from the main page with d and displays it visibly", async () => {
+		const { host, value } = manager();
+		const settings = value.session.settingsManager;
+		let savedProvider: string | undefined;
+		settings.getDefaultProvider.mockImplementation(() => savedProvider);
+		settings.saveDefaultModelSelection.mockImplementation(async (provider: string) => {
+			savedProvider = provider;
+		});
+		const run = showProviderManager(host, "", { sourceEnvironment: sourceEnvironment() });
+		const first = await pageAt(value, 0);
+		expect(textOf(first)).toContain("automatic");
+		first.handleInput("d");
+		const second = await pageAt(value, 1);
+		expect(settings.saveDefaultModelSelection).toHaveBeenCalledWith("openai", undefined);
+		expect(value.updateAvailableProviderCount).toHaveBeenCalled();
+		expect(textOf(second)).toContain("openai (preferred model)");
+		expect(textOf(second)).toContain("default provider");
+		second.handleInput(ESC);
+		await run;
+	});
+
 	it("disables a provider, warns when the chat runs on it, and offers enabling afterwards", async () => {
 		const { host, value, runtime } = manager();
 		const first = showProviderManager(host, "openai", { sourceEnvironment: sourceEnvironment() });
@@ -984,7 +1005,8 @@ describe("/providers as the home of models and defaults", () => {
 		const page = await pageAt(value, 0);
 		const text = textOf(page);
 		expect(text).toContain("Models and defaults");
-		for (const label of ["Switch model", "Model shortcuts", "Default effort"]) expect(text).toContain(label);
+		for (const label of ["Switch model", "Models", "Default effort"]) expect(text).toContain(label);
+		expect(text).not.toContain("Model shortcuts");
 		choose(page, "Default effort");
 		await vi.waitFor(() => expect(value.handleThinkingCommand).toHaveBeenCalledTimes(1));
 		(await pageAt(value, 1)).handleInput(ESC);

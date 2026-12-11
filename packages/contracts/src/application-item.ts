@@ -52,8 +52,11 @@ export const MessageSchema = Type.Object({
 	collapse: Type.Optional(Type.Union([Type.Literal("context"), Type.Literal("notice")])),
 	/** How a notice ended, from the producer's data (a job's exit, a child's status): never read from its words. */
 	tone: Type.Optional(Type.Union([Type.Literal("error"), Type.Literal("warning")])),
-	/** A custom message as its registered renderer drew it, SGR rows; a client draws these in place of its default. */
-	rendered: Type.Optional(Type.Array(Type.String())),
+	/**
+	 * A custom message as its registered renderer describes it: one tool-style card per entry (title, state, outcome,
+	 * blocks). A client draws the cards in place of its default `[label]` box, wrapped to its own width.
+	 */
+	cards: Type.Optional(Type.Array(ToolDisplaySchema)),
 });
 export const toolData = {
 	content: Type.Optional(Type.Array(ApplicationContentBlockSchema)),

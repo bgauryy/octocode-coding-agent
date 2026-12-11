@@ -172,9 +172,30 @@ describe("memory ops", () => {
 			MEMORY_SOURCES.map((source) => ({ op: "add", section, text: `${section} by ${source}`, source })),
 		);
 		expect(parseMemoryOps(every)).toHaveLength(MEMORY_SECTIONS.length * MEMORY_SOURCES.length);
-		expect(() => parseMemoryOps([{ op: "add", section: "Notes", text: "x" }])).toThrow(/Invalid memory ops/);
-		expect(() => parseMemoryOps([{ op: "merge", targets: ["one"], text: "x" }])).toThrow(/Invalid memory ops/);
-		expect(() => parseMemoryOps([{ op: "rewrite", target: "a", text: "b", extra: 1 }])).toThrow(/Invalid memory ops/);
+		expect(() => parseMemoryOps([{ op: "add", section: "Notes", text: "x" }])).toThrow(
+			/Invalid memory ops: \/0 \(add\)\/section/,
+		);
+		expect(() => parseMemoryOps([{ op: "merge", targets: ["one"], text: "x" }])).toThrow(
+			/Invalid memory ops: \/0 \(merge\)\/targets/,
+		);
+		expect(() => parseMemoryOps([{ op: "rewrite", target: "a", text: "b", extra: 1 }])).toThrow(
+			/Invalid memory ops: \/0 \(rewrite\)\/extra/,
+		);
+		// A failing flag/evict op names its own branch error instead of blaming add's required section/text.
+		expect(() => parseMemoryOps([{ op: "flag", target: "a", reason: "" }])).toThrow(
+			/Invalid memory ops: \/0 \(flag\)\/reason/,
+		);
+		expect(() => parseMemoryOps([{ op: "delete", target: "a", reason: "gone" }])).toThrow(
+			/Invalid memory ops: \/0\/op must be one of add, merge, rewrite, evict, flag \(got "delete"\)/,
+		);
+		// Conflict and eviction reasons over 200 chars are accepted by the parser (background passes clip them).
+		const longReason = "Conflicts with another rule: ".repeat(10);
+		expect(
+			parseMemoryOps([
+				{ op: "flag", target: "a", reason: longReason },
+				{ op: "evict", target: "b", reason: longReason },
+			]),
+		).toHaveLength(2);
 	});
 
 	it("applies add, merge, rewrite, evict and flag, and applying the same ops again changes nothing", () => {

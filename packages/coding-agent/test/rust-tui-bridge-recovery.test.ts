@@ -1,4 +1,3 @@
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import type { Socket } from "node:net";
 import { join } from "node:path";
 import type * as OpenTarget from "@octocodeai/octocode-common/open-target";
@@ -44,44 +43,18 @@ afterEach(async () => {
 	systemOpened.length = 0;
 });
 
-/**
- * The scripted peer writes each line it is given with a write of its own, so the host may read two of them apart. This
- * copy also takes `{"__together": [frames]}` and writes those frames to fd 3 in one write: the host reads them in one
- * chunk, as it reads a client that flushed two frames at once.
- */
-function batchingPeer(binary: string): string {
-	const relayed = 'else host.write(line + "\\n");';
-	const source = readFileSync(binary, "utf8");
-	if (!source.includes(relayed)) throw new Error("The scripted peer no longer relays lines the way this test patches");
-	const patched = `${binary}.batching.mjs`;
-	writeFileSync(
-		patched,
-		source.replace(
-			relayed,
-			`else if ("__together" in message) host.write(message.__together.map((frame) => JSON.stringify(frame) + "\\n").join(""));\n\t\t${relayed}`,
-		),
-	);
-	chmodSync(patched, 0o755);
-	return patched;
-}
-
-/** Sends `frames` so the host reads them in one chunk (`batchingPeer`). */
+/** Sends `frames` so the host reads them in one chunk . */
 function togetherTo(client: PeerClient, frames: readonly TerminalClientFrame[]): void {
 	(Reflect.get(client, "socket") as Socket).write(`${JSON.stringify({ __together: frames })}\n`);
 }
 
-async function start(
-	options: Partial<RustTuiOptions> = {},
-	runtime: Parameters<typeof createBridgeRuntime>[0] = {},
-	batching = false,
-) {
+async function start(options: Partial<RustTuiOptions> = {}, runtime: Parameters<typeof createBridgeRuntime>[0] = {}) {
 	const peer = createPeer();
 	cleanups.push(peer.close);
-	if (batching) peer.binary = batchingPeer(peer.binary);
 	const env = await createBridgeRuntime(runtime);
 	cleanups.push(env.cleanup);
 	const outcome: Promise<RustTuiOutcome> = runRustTuiMode(env.runtime, {
-		binary: peer.binary,
+		client: peer.client,
 		consoleLogFile: join(env.dir, "console.log"),
 		...options,
 	});
@@ -122,7 +95,7 @@ const responseTo = (client: PeerClient, id: string) =>
 
 describe("the Rust terminal UI bridge under trouble", () => {
 	it("starts one run for two lines the host reads in one chunk, and queues the second", async () => {
-		const { env, client, outcome } = await started({}, {}, true);
+		const { env, client, outcome } = await started({}, {});
 		env.faux.setResponses([neverReplies, fauxReply("unexpected second run")]);
 
 		togetherTo(client, [
@@ -157,7 +130,6 @@ describe("the Rust terminal UI bridge under trouble", () => {
 					});
 				},
 			},
-			true,
 		);
 		env.faux.setResponses([neverReplies, fauxReply("unexpected second run")]);
 
@@ -259,7 +231,7 @@ describe("the Rust terminal UI bridge under trouble", () => {
 			written.push(String(chunk));
 			return true;
 		});
-		const { env, client, outcome } = await start({ initialMessage: "kept for the fallback", exitGraceMs: 2000 });
+		const { env, client, outcome } = await start({ initialMessage: "kept for the fallback" });
 		vi.spyOn(env.runtime.session, "bindFeatures").mockRejectedValueOnce(new Error("a feature could not start"));
 		client.send(helloFrame());
 
@@ -269,8 +241,8 @@ describe("the Rust terminal UI bridge under trouble", () => {
 			reason: "The Rust terminal UI did not start: a feature could not start",
 			inputs: { initialMessage: "kept for the fallback" },
 		});
-		// The client was stopped by a signal and restored nothing: the host leaves its screen and modes.
-		expect(written.join("")).toContain("\x1b[?1049l");
+		// The terminal is the launcher's to restore: the host writes nothing to it.
+		expect(written.join("")).not.toContain("\x1b[?1049l");
 		// The runtime is the fallback's now: its binding starts the features.
 		await env.runtime.session.bindFeatures({ mode: "tui" });
 		expect(env.recorded.lifecycle.filter((entry) => entry.type === "session_start")).toHaveLength(1);
@@ -299,7 +271,8 @@ describe("the Rust terminal UI bridge under trouble", () => {
 		expect(stderr.join("")).not.toContain("the focus listener broke");
 		client.exit(3);
 
-		expect(await outcome).toMatchObject({ kind: "fallback", started: true });
+		// The client ended the session; nothing falls back, the host disposes and ends.
+		expect(await outcome).toMatchObject({ kind: "exited" });
 		expect(stderr.join("")).toContain("octocode: terminal bridge: the focus listener broke\n");
 	}, 60_000);
 
@@ -329,7 +302,7 @@ describe("the Rust terminal UI bridge under trouble", () => {
 		expect(listening).toBe(1);
 
 		client.exit(3);
-		expect(await outcome).toMatchObject({ kind: "fallback" });
+		expect(await outcome).toMatchObject({ kind: "exited" });
 		// The question ends later, or was ended with the client's features: nobody was left to show its answer to.
 		service.cancel();
 		await vi.waitFor(() => expect(listeningAtTheEnd).toBeDefined());
@@ -379,6 +352,7 @@ function recordingClient(): { client: TerminalClient; sent: TerminalHostFrame[] 
 		hello: Promise.resolve(helloFrame()),
 		exited: Promise.resolve(0),
 		kill: () => {},
+		releaseFrames: () => {},
 	};
 	return { client, sent };
 }

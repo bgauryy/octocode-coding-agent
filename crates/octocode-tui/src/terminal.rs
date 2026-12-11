@@ -537,8 +537,15 @@ impl TerminalGuard {
         } else {
             String::new()
         };
+        // Re-assert keyboard mode idempotently (never push onto the kitty stack again; `CSI = flags;1 u` sets the
+        // current stack entry in place, and `MODIFY_OTHER_KEYS_ON` is idempotent).
+        let keyboard = match self.keyboard {
+            Keyboard::Kitty(flags) => format!("\x1b[={};1u", flags.bits()),
+            Keyboard::ModifyOtherKeys => modes::MODIFY_OTHER_KEYS_ON.to_string(),
+            Keyboard::Legacy => String::new(),
+        };
         format!(
-            "{paste}{}{}{}",
+            "{paste}{keyboard}{}{}{}",
             modes::ansi(ratatui::crossterm::event::EnableFocusChange),
             modes::ansi(modes::Autowrap(false)),
             self.modes.reassert()

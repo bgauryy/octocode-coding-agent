@@ -18,7 +18,7 @@ export const CLI_FLAGS = [
 ];
 /** Subcommands and their actions. A first argument named here is a command, not a prompt. */
 const commands: Record<string, readonly string[]> = {
-	models: ["discover"],
+	models: ["list", "discover"],
 	auth: ["check", "print-api-key", "print-bearer-token"],
 	providers: ["list"],
 	mcp: MCP_COMMANDS.map(([name]) => name),
@@ -27,6 +27,7 @@ const commands: Record<string, readonly string[]> = {
 	security: [],
 	backlog: ["get", "list", "export", "groom", "graph"],
 	configuration: ["list", "get", "enable", "disable", "set", "unset", "add", "remove"],
+	settings: ["list", "get", "enable", "disable", "set", "unset", "add", "remove"],
 	profile: [],
 	marketplace: ["add", "list", "update", "remove"],
 	plugin: ["install", "update", "remove", "list"],

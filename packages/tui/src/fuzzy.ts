@@ -9,79 +9,92 @@ export interface FuzzyMatch {
 	score: number;
 }
 
-export function fuzzyMatch(query: string, text: string): FuzzyMatch {
-	const queryLower = query.toLowerCase();
-	const textLower = text.toLowerCase();
+function isWordBoundaryChar(ch: string): boolean {
+	const code = ch.charCodeAt(0);
+	return (
+		code === 32 || // ' '
+		code === 45 || // '-'
+		code === 95 || // '_'
+		code === 46 || // '.'
+		code === 47 || // '/'
+		code === 58 || // ':'
+		code === 9 || // '\t'
+		code === 10 || // '\n'
+		code === 13 || // '\r'
+		/\s/.test(ch)
+	);
+}
 
-	const matchQuery = (normalizedQuery: string): FuzzyMatch => {
-		if (normalizedQuery.length === 0) {
-			return { matches: true, score: 0 };
-		}
-
-		if (normalizedQuery.length > textLower.length) {
-			return { matches: false, score: 0 };
-		}
-
-		let queryIndex = 0;
-		let score = 0;
-		let lastMatchIndex = -1;
-		let consecutiveMatches = 0;
-
-		while (queryIndex < normalizedQuery.length) {
-			const i = textLower.indexOf(normalizedQuery[queryIndex], lastMatchIndex + 1);
-			if (i === -1) break;
-
-			const isWordBoundary = i === 0 || /[\s\-_./:]/.test(textLower[i - 1]);
-
-			if (lastMatchIndex === i - 1) {
-				consecutiveMatches++;
-				score -= consecutiveMatches * 5;
-			} else {
-				consecutiveMatches = 0;
-				if (lastMatchIndex >= 0) {
-					score += (i - lastMatchIndex - 1) * 2;
-				}
-			}
-
-			if (isWordBoundary) {
-				score -= 10;
-			}
-
-			score += i * 0.1;
-
-			lastMatchIndex = i;
-			queryIndex++;
-		}
-
-		if (queryIndex < normalizedQuery.length) {
-			return { matches: false, score: 0 };
-		}
-
-		if (normalizedQuery === textLower) {
-			score -= 100;
-		}
-
-		return { matches: true, score };
-	};
-
-	const primaryMatch = matchQuery(queryLower);
-	if (primaryMatch.matches) {
-		return primaryMatch;
-	}
-
+function computeSwappedQuery(queryLower: string): string {
 	const alphaNumericMatch = queryLower.match(/^(?<letters>[a-z]+)(?<digits>[0-9]+)$/);
+	if (alphaNumericMatch) {
+		return `${alphaNumericMatch.groups?.digits ?? ""}${alphaNumericMatch.groups?.letters ?? ""}`;
+	}
 	const numericAlphaMatch = queryLower.match(/^(?<digits>[0-9]+)(?<letters>[a-z]+)$/);
-	const swappedQuery = alphaNumericMatch
-		? `${alphaNumericMatch.groups?.digits ?? ""}${alphaNumericMatch.groups?.letters ?? ""}`
-		: numericAlphaMatch
-			? `${numericAlphaMatch.groups?.letters ?? ""}${numericAlphaMatch.groups?.digits ?? ""}`
-			: "";
+	if (numericAlphaMatch) {
+		return `${numericAlphaMatch.groups?.letters ?? ""}${numericAlphaMatch.groups?.digits ?? ""}`;
+	}
+	return "";
+}
 
-	if (!swappedQuery) {
+function matchLowerQuery(normalizedQuery: string, textLower: string): FuzzyMatch {
+	if (normalizedQuery.length === 0) {
+		return { matches: true, score: 0 };
+	}
+
+	if (normalizedQuery.length > textLower.length) {
+		return { matches: false, score: 0 };
+	}
+
+	let queryIndex = 0;
+	let score = 0;
+	let lastMatchIndex = -1;
+	let consecutiveMatches = 0;
+
+	while (queryIndex < normalizedQuery.length) {
+		const i = textLower.indexOf(normalizedQuery[queryIndex], lastMatchIndex + 1);
+		if (i === -1) break;
+
+		const isWordBoundary = i === 0 || isWordBoundaryChar(textLower[i - 1]);
+
+		if (lastMatchIndex === i - 1) {
+			consecutiveMatches++;
+			score -= consecutiveMatches * 5;
+		} else {
+			consecutiveMatches = 0;
+			if (lastMatchIndex >= 0) {
+				score += (i - lastMatchIndex - 1) * 2;
+			}
+		}
+
+		if (isWordBoundary) {
+			score -= 10;
+		}
+
+		score += i * 0.1;
+
+		lastMatchIndex = i;
+		queryIndex++;
+	}
+
+	if (queryIndex < normalizedQuery.length) {
+		return { matches: false, score: 0 };
+	}
+
+	if (normalizedQuery === textLower) {
+		score -= 100;
+	}
+
+	return { matches: true, score };
+}
+
+function fuzzyMatchNormalized(queryLower: string, swappedQuery: string, textLower: string): FuzzyMatch {
+	const primaryMatch = matchLowerQuery(queryLower, textLower);
+	if (primaryMatch.matches || !swappedQuery) {
 		return primaryMatch;
 	}
 
-	const swappedMatch = matchQuery(swappedQuery);
+	const swappedMatch = matchLowerQuery(swappedQuery, textLower);
 	if (!swappedMatch.matches) {
 		return primaryMatch;
 	}
@@ -89,33 +102,41 @@ export function fuzzyMatch(query: string, text: string): FuzzyMatch {
 	return { matches: true, score: swappedMatch.score + 5 };
 }
 
+export function fuzzyMatch(query: string, text: string): FuzzyMatch {
+	const queryLower = query.toLowerCase();
+	const textLower = text.toLowerCase();
+	return fuzzyMatchNormalized(queryLower, computeSwappedQuery(queryLower), textLower);
+}
+
 /**
  * Filter and sort items by fuzzy match quality (best matches first).
  * Supports whitespace- and slash-separated tokens: all tokens must match.
  */
 export function fuzzyFilter<T>(items: T[], query: string, getText: (item: T) => string): T[] {
-	if (!query.trim()) {
+	const trimmed = query.trim();
+	if (!trimmed) {
 		return items;
 	}
 
-	const tokens = query
-		.trim()
-		.split(/[\s/]+/)
-		.filter((t) => t.length > 0);
-
-	if (tokens.length === 0) {
+	const rawTokens = trimmed.split(/[\s/]+/).filter((t) => t.length > 0);
+	if (rawTokens.length === 0) {
 		return items;
 	}
+
+	const tokens = rawTokens.map((t) => {
+		const lower = t.toLowerCase();
+		return { lower, swapped: computeSwappedQuery(lower) };
+	});
 
 	const results: { item: T; totalScore: number }[] = [];
 
 	for (const item of items) {
-		const text = getText(item);
+		const textLower = getText(item).toLowerCase();
 		let totalScore = 0;
 		let allMatch = true;
 
 		for (const token of tokens) {
-			const match = fuzzyMatch(token, text);
+			const match = fuzzyMatchNormalized(token.lower, token.swapped, textLower);
 			if (match.matches) {
 				totalScore += match.score;
 			} else {

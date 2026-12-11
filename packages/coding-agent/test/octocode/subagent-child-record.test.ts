@@ -248,14 +248,8 @@ describe("what the parent keeps of a child's run", () => {
 			updates.some((update) => update.details.compacting && update.content[0]?.text === "compacting its context"),
 		).toBe(true);
 		expect(result.details.compacting).toBeUndefined();
-		expect(s.ctx.ui.notes.map((note) => note.message)).toEqual([
-			expect.stringContaining("compaction started"),
-			expect.stringContaining("compaction finished"),
-			expect.stringContaining("compaction started"),
-			expect.stringContaining("compaction failed"),
-			expect.stringContaining("compaction started"),
-			expect.stringContaining("compaction cancelled"),
-		]);
+		// The transcript carries no note of the child's compactions: the row and the report do.
+		expect(s.ctx.ui.notes).toEqual([]);
 		// The summary's own model usage is in the run's: the reply (100 in, 20 out, 0.01) plus the compaction (50, 10, 0.005), once.
 		expect(result.details).toMatchObject({ input: 150, output: 30 });
 		expect(result.details.cost).toBeCloseTo(0.015);
@@ -289,8 +283,7 @@ describe("what the parent keeps of a child's run", () => {
 	it("puts a background run's compaction counts in the parent's footer and its failure text inside the fence", async () => {
 		await s.run({ task: "compacts", background: true });
 		await vi.waitFor(() => expect(s.sent.length).toBe(1));
-		expect(s.ctx.ui.notes).toHaveLength(6);
-		expect(s.ctx.ui.notes[1].message).toContain("150k → 32k");
+		expect(s.ctx.ui.notes).toEqual([]);
 		const content = String(s.sent[0].message.content);
 		const [fenced, footer] = content.split(/untrusted-[0-9a-f]{16}>>>/);
 		expect(footer).toContain("Compactions: 1 done, 1 aborted, 1 failed; latest 150k → 32k tokens.");
@@ -336,10 +329,7 @@ describe("what the parent keeps of a child's run", () => {
 			notices: { kept: [{ level: "warning" }, { level: "error" }], more: 0 },
 			session: { file: expect.stringMatching(/\.jsonl$/) },
 		});
-		expect(s.ctx.ui.notes.map((note) => note.message)).toEqual([
-			expect.stringContaining("compaction started"),
-			expect.stringContaining("compaction cancelled"),
-		]);
+		expect(s.ctx.ui.notes).toEqual([]);
 	});
 
 	it("keeps the first few notices inline and names the file that holds every one of them", async () => {

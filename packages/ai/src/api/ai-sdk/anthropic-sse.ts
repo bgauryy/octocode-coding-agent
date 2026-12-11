@@ -5,11 +5,8 @@ export function repairAnthropicSse(response: Response): Response {
 	let pending = "";
 	let stopped = false;
 	let outputTokens = 0;
-	const line = (value: string): string => {
-		if (!value.startsWith("data:")) return value;
-		const end = value.endsWith("\r\n") ? "\r\n" : value.endsWith("\n") ? "\n" : "";
-		const prefix = value.startsWith("data: ") ? "data: " : "data:";
-		const data = value.slice(prefix.length, value.length - end.length);
+	/** Repairs the data of one event; `data` is its data lines joined with "\n", as the SSE spec reads them. */
+	const repair = (data: string, prefix: string, end: string, original: string | undefined): string => {
 		let parsed: Record<string, unknown>;
 		let repaired = false;
 		try {
@@ -27,7 +24,44 @@ export function repairAnthropicSse(response: Response): Response {
 			parsed.usage = { output_tokens: outputTokens };
 			repaired = true;
 		}
-		return repaired ? prefix + JSON.stringify(parsed) + end : value;
+		return repaired || original === undefined ? prefix + JSON.stringify(parsed) + end : original;
+	};
+	const dataOf = (value: string): { text: string; prefix: string; end: string } => {
+		const end = value.endsWith("\r\n") ? "\r\n" : value.endsWith("\n") ? "\n" : "";
+		const prefix = value.startsWith("data: ") ? "data: " : "data:";
+		return { text: value.slice(prefix.length, value.length - end.length), prefix, end };
+	};
+	/** Lines of the event being read, held until its blank line so multi-line data is parsed as one value. */
+	let block: string[] = [];
+	const flushBlock = (): string => {
+		const lines = block;
+		block = [];
+		const first = lines.findIndex((value) => value.startsWith("data:"));
+		if (first < 0) return lines.join("");
+		const out: string[] = [];
+		const parts: string[] = [];
+		let last = first;
+		lines.forEach((value, index) => {
+			if (value.startsWith("data:")) {
+				parts.push(dataOf(value).text);
+				last = index;
+			}
+		});
+		const head = dataOf(lines[first]!);
+		const joined = parts.length > 1 ? parts.join("\n") : head.text;
+		const repaired = repair(joined, head.prefix, head.end, parts.length > 1 ? undefined : lines[first]);
+		lines.forEach((value, index) => {
+			if (!value.startsWith("data:")) out.push(value);
+			else if (index === last) out.push(repaired);
+		});
+		return out.join("");
+	};
+	const line = (value: string): string => {
+		if (value.trim()) {
+			block.push(value);
+			return "";
+		}
+		return flushBlock() + value;
 	};
 	const body = response.body
 		.pipeThrough(new TextDecoderStream())
@@ -49,7 +83,9 @@ export function repairAnthropicSse(response: Response): Response {
 					if (pending.length > 4 * 1024 * 1024) throw new Error("Anthropic SSE data line exceeds 4 MiB");
 				},
 				flush(controller) {
-					if (pending) controller.enqueue(line(pending));
+					if (pending) block.push(pending);
+					const rest = flushBlock();
+					if (rest) controller.enqueue(rest);
 				},
 			}),
 		)

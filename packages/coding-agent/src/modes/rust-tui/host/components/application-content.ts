@@ -8,7 +8,7 @@ import {
 } from "@octocodeai/octocode-contracts";
 import { Container, Image, Text, getCapabilities } from "@octocodeai/octocode-tui";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
-import { ensurePngTranscoder } from "../../../../utils/image-convert.ts";
+import { ensurePngTranscoder } from "../../../../core/image/image-convert.ts";
 import { theme } from "../../../../theme/theme.ts";
 
 type AssetReader = (id: string) => ApplicationAssetPayload | undefined;

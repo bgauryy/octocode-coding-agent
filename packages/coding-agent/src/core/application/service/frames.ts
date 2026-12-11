@@ -3,7 +3,7 @@ import {
 	type ApplicationCursor,
 	type ApplicationFrame,
 } from "@octocodeai/octocode-contracts";
-import { redactData } from "@octocodeai/octocode-common/sanitize";
+import { redactValue } from "../../session-manager/codec.ts";
 
 export type ApplicationFramePayload =
 	| Omit<Extract<ApplicationFrame, { type: "snapshot" }>, "protocolVersion" | "cursor" | "at">
@@ -36,7 +36,7 @@ export function createApplicationFrame(cursor: ApplicationCursor, payload: Appli
 export function encodeApplicationFrame(frame: ApplicationFrame): string {
 	const existing = encoded.get(frame);
 	if (existing !== undefined) return existing;
-	const safe = redactData(frame);
+	const safe = redactValue(frame);
 	const json = JSON.stringify(safe);
 	encoded.set(safe, json);
 	return json;
@@ -56,7 +56,7 @@ export function markApplicationFrameRedacted<T extends ApplicationFrame>(frame: 
 /** Redact an untrusted/relayed frame once and memoize its serialized JSON so later sends reuse it. */
 export function cacheApplicationFrame(frame: ApplicationFrame): ApplicationFrame {
 	if (encoded.has(frame)) return frame;
-	const safe = redactData(frame);
+	const safe = redactValue(frame);
 	encoded.set(safe, JSON.stringify(safe));
 	return safe;
 }

@@ -70,4 +70,23 @@ describe("octocode providers", () => {
 		expect(await run(["list"])).toBe(0);
 		expect(out.stdout()).toMatch(/^openai\s+built-in/m);
 	});
+
+	it("marks the default and disabled providers in list output and JSON", async () => {
+		write(
+			join(sandbox.agentDir, "settings.json"),
+			JSON.stringify({ defaultProvider: "openai", disabledProviders: ["anthropic"] }),
+		);
+		const out = capture();
+		expect(await run(["list", "--json"])).toBe(0);
+		const { providers } = JSON.parse(out.stdout()) as {
+			providers: Array<{ id: string; default?: boolean; disabled?: boolean }>;
+		};
+		expect(providers.find((row) => row.id === "openai")?.default).toBe(true);
+		expect(providers.find((row) => row.id === "anthropic")?.disabled).toBe(true);
+		vi.restoreAllMocks();
+		const table = capture();
+		expect(await run(["list"])).toBe(0);
+		expect(table.stdout()).toMatch(/^openai\s+built-in\s+default/m);
+		expect(table.stdout()).toMatch(/^anthropic\s+built-in\s+disabled/m);
+	});
 });

@@ -14,7 +14,7 @@ import {
 	runToolCall,
 } from "@octocodeai/octocode-agent-core";
 import type { Model } from "@octocodeai/octocode-ai/compat";
-import { normalizeToolResultImages } from "../../utils/tool-result-images.ts";
+import { normalizeToolResultImages } from "../image/tool-result-images.ts";
 import type { ExecuteToolOptions } from "../features/index.ts";
 import type { ToolInfo } from "../features/types.ts";
 import { NestedToolCallRunner } from "../nested-tool-calls.ts";

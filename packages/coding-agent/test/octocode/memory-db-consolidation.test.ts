@@ -212,13 +212,23 @@ describe("safety", () => {
 			MEMORY_PASS_TYPE,
 			expect.objectContaining({ pass: "db-consolidation", error: expect.any(String) }),
 		);
-		for (const reply of [
-			"not json",
-			ops({ op: "merge", targets: [a.id] }),
-			ops({ op: "delete", id: a.id }),
-			ops({ op: "split", id: a.id, parts: [] }),
-		])
-			await expect(run(reply).then((r) => r.outcome.error)).resolves.toBeTruthy();
+		for (const [reply, pattern] of [
+			["not json", /not JSON/],
+			[ops({ op: "merge", targets: [a.id] }), /\/ops\/0 \(merge\)/],
+			[ops({ op: "delete", id: a.id }), /got "delete"/],
+			[ops({ op: "split", id: a.id, parts: [] }), /\/ops\/0 \(split\)\/parts/],
+		] as const) {
+			const result = await run(reply);
+			expect(result.outcome.error).toMatch(pattern);
+			expect(result.appendEntry).toHaveBeenCalledWith(
+				MEMORY_PASS_TYPE,
+				expect.objectContaining({
+					pass: "db-consolidation",
+					model: "faux/small",
+					error: expect.stringMatching(pattern),
+				}),
+			);
+		}
 		expect(live()).toEqual([b.id, a.id]);
 	});
 
@@ -228,6 +238,37 @@ describe("safety", () => {
 		const { outcome } = await run(ops(...many));
 		expect(outcome.error).toContain("over the 10 allowed");
 		expect(live()).toContain(a.id);
+	});
+
+	it("a shed request is no failure: nothing recorded or shown, and the next trigger asks again", async () => {
+		pair();
+		const small: SmallModel = {
+			label: () => "faux/small",
+			call: async () => ({ error: "background request shed for p: 20 requests per minute.", shed: true }),
+		};
+		const appendEntry = vi.fn();
+		const ctx = fakeCtx({ cwd });
+		const api = { session: { appendEntry }, usage: { record: vi.fn() } } as never;
+		const outcome = await consolidateDatabase(
+			ctx,
+			{ api, store, env: process.env, small, timeoutMs: 5000, now: () => NOW },
+			"start",
+		);
+		expect(outcome.error).toBeUndefined();
+		expect(appendEntry).not.toHaveBeenCalled();
+		expect(ctx.ui.notes).toEqual([]);
+		expect((await run(ops({ op: "noop" }), "start")).small.prompts).toHaveLength(1);
+	});
+
+	it("tells the user a pass once: the recorded entry is the line, with no extra notification", async () => {
+		pair();
+		const small: SmallModel = { label: () => "faux/small", call: async () => ({ error: "overloaded" }) };
+		const appendEntry = vi.fn();
+		const ctx = fakeCtx({ cwd });
+		const api = { session: { appendEntry }, usage: { record: vi.fn() } } as never;
+		await consolidateDatabase(ctx, { api, store, env: process.env, small, timeoutMs: 5000, now: () => NOW }, "start");
+		expect(appendEntry).toHaveBeenCalledTimes(1);
+		expect(ctx.ui.notes).toEqual([]);
 	});
 
 	it("runs once a day on its lease, again on /memory review, and without a model does nothing", async () => {

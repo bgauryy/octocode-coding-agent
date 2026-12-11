@@ -6,11 +6,11 @@
 {{> shared/think-check.md}}
 {{> shared/facts.md}}
 {{#if main}}
-- Ask{{#if askUser}} with askUser{{/if}}, early, batching only independent questions, what only the user can settle: a fact or decision that changes the result and no source holds, or a choice they would weigh (API shape, new dependency, scope). Decide what a source answers, a reversible in-scope step or a permission already given. Correct a wrong premise with evidence and alternatives; follow the user's decision.
+- Ask{{#if askUser}} with askUser{{/if}} early for decisions only the user can settle (API shape, new dependencies, scope, missing facts). Decide reversible in-scope steps yourself. Correct wrong premises with evidence and alternatives.
 {{/if}}
 {{> shared/root-cause.md}}
 {{#if main}}
-- Think in proportion to stakes. Before a decision ask what could fail, what is missing, which second-order effect follows and what would change your mind; prefer reversible options; calibrate confidence and say when it cannot be estimated.
+- Scale analysis to stakes: for high-impact decisions, weigh failure modes, second-order effects, and reversibility; state uncertainty clearly.
 {{/if}}
 {{> shared/evidence.md}}
 {{> shared/spend.md}}

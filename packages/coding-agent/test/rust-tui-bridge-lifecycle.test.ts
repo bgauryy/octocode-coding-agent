@@ -8,6 +8,7 @@ import type { FeatureSetup } from "../src/core/features/index.ts";
 import { Bridge } from "../src/modes/rust-tui/bridge.ts";
 import { type RustTuiOptions, type RustTuiOutcome, runRustTuiMode } from "../src/modes/rust-tui/index.ts";
 import { type TerminalClient, TransportClosedError } from "../src/modes/rust-tui/transport.ts";
+import type { AdoptClientOptions } from "../src/modes/rust-tui/transport.ts";
 import { createPeer, helloFrame, lastQueue, type PeerClient } from "./rust-tui-bridge-peer.ts";
 import { createBridgeRuntime, fauxChange, fauxReply } from "./rust-tui-bridge-runtime.ts";
 
@@ -40,14 +41,15 @@ async function start(
 	options: Partial<RustTuiOptions> = {},
 	runtime: Parameters<typeof createBridgeRuntime>[0] = {},
 	prepare?: (env: Awaited<ReturnType<typeof createBridgeRuntime>>) => void,
+	transport: AdoptClientOptions = {},
 ) {
-	const peer = createPeer();
+	const peer = createPeer(transport);
 	cleanups.push(peer.close);
 	const env = await createBridgeRuntime(runtime);
 	cleanups.push(env.cleanup);
 	prepare?.(env);
 	const outcome: Promise<RustTuiOutcome> = runRustTuiMode(env.runtime, {
-		binary: peer.binary,
+		client: peer.client,
 		consoleLogFile: join(env.dir, "console.log"),
 		...options,
 	});
@@ -207,7 +209,7 @@ describe("the Rust terminal UI bridge lifecycle", () => {
 		expect(await outcome).toMatchObject({ kind: "exited" });
 	}, 60_000);
 
-	it("stops the startup inputs when the client crashes and hands the rest to the fallback", async () => {
+	it("stops the startup inputs when the client crashes, and sends the rest nowhere", async () => {
 		const { env, client, outcome } = await start({
 			initialMessage: "change the setting",
 			initialMessages: ["then this"],
@@ -217,13 +219,9 @@ describe("the Rust terminal UI bridge lifecycle", () => {
 		await client.uiRequest("confirm");
 		client.exit(3);
 
-		expect(await outcome).toEqual({
-			kind: "fallback",
-			started: true,
-			reason: "The Rust terminal UI exited with code 3.",
-			inputs: { initialMessages: ["then this"] },
-		});
-		// The first prompt ran once; the second waits for the fallback.
+		// The terminal ended the session: nothing falls back, so the host ends.
+		expect(await outcome).toEqual({ kind: "exited", code: 0 });
+		// The first prompt ran once; the second was never sent.
 		expect(env.recorded.inputs.map((input) => input.text)).toEqual(["change the setting"]);
 	}, 60_000);
 
@@ -264,33 +262,22 @@ describe("the Rust terminal UI bridge lifecycle", () => {
 		expect(env.recorded.lifecycle.filter((entry) => entry.type === "session_start")).toEqual([]);
 	}, 60_000);
 
-	it("kills a client that never says hello and ignores SIGTERM, resets the terminal and falls back", async () => {
-		stubTty(process.stdout, true);
-		const written: string[] = [];
-		vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
-			written.push(String(chunk));
-			return true;
+	it("falls back when the client never says hello, and closes the channel", async () => {
+		const { env, client, outcome } = await start({ initialMessage: "kept for the fallback" }, {}, undefined, {
+			helloDeadlineMs: 300,
 		});
-		const { env, client, outcome } = await start({
-			// Long enough for the peer to start under load and be told to hang before the deadline.
-			spawn: { helloDeadlineMs: 3000 },
-			exitGraceMs: 300,
-			initialMessage: "kept for the fallback",
-		});
-		client.ignoreTerm();
+		void client;
 		expect(await outcome).toEqual({
 			kind: "fallback",
 			started: false,
-			reason: expect.stringContaining("no hello within 3000 ms"),
+			reason: expect.stringContaining("no hello within 300 ms"),
 			inputs: { initialMessage: "kept for the fallback" },
 		});
-		// It died by SIGKILL, restoring nothing: the host leaves the alternate screen and the modes for the fallback.
-		expect(written.join("")).toContain("\x1b[?1049l");
 		expect(env.recorded.lifecycle).toEqual([]);
 	}, 30_000);
 
-	it("keeps console output off the screen until the client exits, and stops one that hangs after closing", async () => {
-		const { env, client, outcome } = await start({ exitGraceMs: 1500 });
+	it("keeps console output off the screen while the client's channel is open", async () => {
+		const { env, client, outcome } = await start();
 		client.send(helloFrame());
 		await client.wait((frame) => frame.type === "snapshot");
 		client.closeChannel();
@@ -299,8 +286,8 @@ describe("the Rust terminal UI bridge lifecycle", () => {
 		expect(readFileSync(join(env.dir, "console.log"), "utf8")).toContain(
 			"written while the client restores the terminal",
 		);
-		// It never exits by itself: the host stops it and the fallback takes over.
-		expect(await outcome).toMatchObject({ kind: "fallback", started: true, reason: expect.stringContaining("signal") });
+		// The channel closed: the session ends, and the host disposes.
+		expect(await outcome).toEqual({ kind: "exited", code: 0 });
 		expect(env.recorded.lifecycle.filter((entry) => entry.type === "session_start")).toHaveLength(1);
 	}, 30_000);
 
@@ -318,12 +305,11 @@ describe("the Rust terminal UI bridge lifecycle", () => {
 		expect(await outcome).toMatchObject({ kind: "exited" });
 	}, 60_000);
 
-	it("falls back when the spawn is refused at once", async () => {
+	it("falls back when no terminal client started this process", async () => {
 		const env = await createBridgeRuntime();
 		cleanups.push(env.cleanup);
 		expect(
 			await runRustTuiMode(env.runtime, {
-				binary: "octocode-tui\0",
 				consoleLogFile: join(env.dir, "console.log"),
 				initialMessage: "for the fallback",
 			}),
@@ -344,6 +330,7 @@ describe("the Rust terminal UI bridge lifecycle", () => {
 			hello: Promise.resolve(helloFrame()),
 			exited: Promise.resolve(0),
 			kill: () => {},
+			releaseFrames: () => {},
 		};
 		const bridge = new Bridge(env.runtime, refusing, helloFrame());
 		cleanups.push(() => bridge.close());
@@ -473,20 +460,33 @@ describe("the Rust terminal UI bridge lifecycle", () => {
 		const resumed = await noticeWith(client, "Resumed ", after);
 		expect(resumed).toMatchObject({ owner: "status" });
 		expect(resumed.message).toMatch(/^Resumed \w{8} · 1 message · last active just now$/);
-		const skipped = await noticeWith(client, "keybindings.json", after);
-		expect(skipped).toMatchObject({ notifyType: "warning" });
-		expect(skipped.message).toContain("1 entry ignored (unknown action app.not-an-action)");
+		// Keybinding problems are reported once in WarningRegistry (via host.meta.warnings), not duplicated as a toast.
+		const metaWithKeys = await client.wait(
+			(frame) => frame.type === "host.meta" && (frame.warnings ?? []).some((w) => w.title.includes("keybindings.json")),
+			after,
+		);
+		expect(
+			metaWithKeys.type === "host.meta" && metaWithKeys.warnings?.find((w) => w.title.includes("keybindings.json")),
+		).toMatchObject({
+			severity: "warning",
+			title: expect.stringContaining("1 entry ignored (unknown action app.not-an-action)"),
+		});
 		const theme = await noticeWith(client, "no-such-theme", after);
 		expect(theme).toMatchObject({ notifyType: "error" });
 		expect(theme.message).toMatch(/^Failed to load theme "no-such-theme": [\s\S]*\nFell back to the system theme\.$/);
 		expect(ofType(client, "host.meta").at(-1)?.theme.name).toBe("system");
 
-		// A reload reads the keybindings again and says what it skipped again; the theme failure was said already.
+		// A reload reads the keybindings again and keeps them in host.meta.warnings; the theme failure was said already.
 		const since = client.frames.length;
 		expect(await client.request({ type: "submit", text: "/reload", intent: "send" })).toMatchObject({
 			data: { kind: "ran", command: "reload" },
 		});
-		expect(noticesSince(client, since).filter((notice) => notice.message.includes("keybindings.json"))).toHaveLength(1);
+		expect(
+			ofType(client, "host.meta")
+				.at(-1)
+				?.warnings?.some((w) => w.title.includes("keybindings.json")),
+		).toBe(true);
+		expect(noticesSince(client, since).some((notice) => notice.message.includes("keybindings.json"))).toBe(false);
 		expect(noticesSince(client, since).some((notice) => notice.message.includes("no-such-theme"))).toBe(false);
 
 		expect(client.invalid).toEqual([]);
@@ -509,16 +509,16 @@ describe("the Rust terminal UI bridge lifecycle", () => {
 		client.exit(0);
 		expect(await outcome).toEqual({ kind: "exited", code: 0 });
 
-		// A client that dies with the question open: the feature hears the default, and the session goes to the fallback.
+		// A client that dies with the question open: the feature hears the default, and the host ends.
 		const second = await start({}, { feature: ask });
 		second.client.send(helloFrame());
 		await second.client.uiRequest("confirm");
 		second.client.die("SIGKILL");
-		expect(await second.outcome).toMatchObject({ kind: "fallback", started: true });
+		expect(await second.outcome).toMatchObject({ kind: "exited" });
 		expect(answers).toEqual([true, false]);
 	}, 60_000);
 
-	it("hands the session to the fallback and leaves the terminal clean when the client is killed after a reply", async () => {
+	it("disposes the session and ends when the client is killed after a reply", async () => {
 		const { env, client, outcome } = await start();
 		client.send(helloFrame());
 		await client.wait((frame) => frame.type === "snapshot");
@@ -527,23 +527,9 @@ describe("the Rust terminal UI bridge lifecycle", () => {
 		await vi.waitFor(() =>
 			expect(env.runtime.session.messages.some((message) => message.role === "assistant")).toBe(true),
 		);
-		stubTty(process.stdout, true);
-		const written: string[] = [];
-		vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
-			written.push(String(chunk));
-			return true;
-		});
 
 		client.die("SIGKILL");
-		expect(await outcome).toEqual({
-			kind: "fallback",
-			started: true,
-			reason: "The Rust terminal UI exited with a signal.",
-			inputs: {},
-		});
-		// Nothing restored the terminal for the client: the host left the alternate screen and the client's modes.
-		expect(written.join("")).toContain("\x1b[?1049l");
-		// The features were torn down for the fallback, which starts them once.
-		expect(env.recorded.lifecycle.at(-1)).toMatchObject({ type: "session_shutdown", runner: 1 });
+		expect(await outcome).toEqual({ kind: "exited", code: 0 });
+		expect(env.recorded.lifecycle.at(-1)).toMatchObject({ type: "session_shutdown" });
 	}, 60_000);
 });

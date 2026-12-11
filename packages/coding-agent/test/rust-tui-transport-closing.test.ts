@@ -1,35 +1,12 @@
-import type * as ChildProcess from "node:child_process";
-import { EventEmitter } from "node:events";
 import { Duplex } from "node:stream";
 import { TERMINAL_BRIDGE_PROTOCOL_VERSION, TERMINAL_CLIENT_NAME } from "@octocodeai/octocode-contracts";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { spawnClient } from "../src/modes/rust-tui/transport.ts";
+import { describe, expect, it, vi } from "vitest";
+import { adoptClient } from "../src/modes/rust-tui/transport.ts";
 
 /**
  * The moment a real client cannot be made to hit on demand: the channel is already destroyed, and its close has not
- * been delivered yet, when a line the host must refuse is read. The child here is a stand-in whose fd 3 the test holds.
+ * been delivered yet, when a line the host must refuse is read. The channel here is one the test holds.
  */
-
-const spawned = vi.hoisted(() => ({ child: undefined as unknown }));
-vi.mock("node:child_process", async (importOriginal) => ({
-	...(await importOriginal<typeof ChildProcess>()),
-	spawn: () => spawned.child,
-}));
-
-afterEach(() => {
-	spawned.child = undefined;
-});
-
-/** A child that never exits on its own, with `channel` as its fd 3. */
-function childWith(channel: Duplex) {
-	return Object.assign(new EventEmitter(), {
-		stdio: [null, null, null, channel],
-		exitCode: null,
-		signalCode: null,
-		pid: 4242,
-		kill: () => true,
-	});
-}
 
 describe("the terminal client transport while its channel goes away", () => {
 	it("drops the refusal of an unreadable line when the channel is destroyed before its close is seen", async () => {
@@ -41,8 +18,7 @@ describe("the terminal client transport while its channel goes away", () => {
 				done();
 			},
 		});
-		spawned.child = childWith(channel);
-		const client = spawnClient("octocode-tui", []);
+		const client = adoptClient({ channel });
 		channel.push(
 			`${JSON.stringify({
 				type: "hello",

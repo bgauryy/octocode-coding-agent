@@ -101,3 +101,218 @@ pub fn file_find_all_occurrences(content: Utf16String, old_text: Utf16String) ->
         .map(unit_count)
         .collect()
 }
+
+/// One run of a line diff: lines both sides share, lines only the old side has (`removed`) or only the new side has
+/// (`added`). `value` is the run's text with its line endings.
+#[napi(object)]
+pub struct DiffPartJs {
+    pub value: Utf16String,
+    pub count: u32,
+    pub added: bool,
+    pub removed: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Op {
+    Keep,
+    Remove,
+    Add,
+}
+
+/// The lines of `text`, each with its `\n`; the last may lack one. Ranges are UTF-16 offsets.
+fn line_ranges(text: &[u16]) -> Vec<(usize, usize)> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for (at, unit) in text.iter().enumerate() {
+        if *unit == u16::from(b'\n') {
+            lines.push((start, at + 1));
+            start = at + 1;
+        }
+    }
+    if start < text.len() {
+        lines.push((start, text.len()));
+    }
+    lines
+}
+
+/// The id of each line of `text`: equal lines, in either text, share one.
+fn line_ids<'a>(
+    ids: &mut std::collections::HashMap<&'a [u16], u32>,
+    text: &'a [u16],
+    lines: &[(usize, usize)],
+) -> Vec<u32> {
+    lines
+        .iter()
+        .map(|(start, end)| {
+            let next = u32::try_from(ids.len()).unwrap_or(u32::MAX);
+            *ids.entry(&text[*start..*end]).or_insert(next)
+        })
+        .collect()
+}
+
+/// Myers' shortest edit script of `old` to `new` (line ids), or `None` when it needs more than `max_edits` edits.
+fn shortest_edit(old: &[u32], new: &[u32], max_edits: usize) -> Option<Vec<Op>> {
+    let (n, m) = (old.len(), new.len());
+    let max = (n + m).min(max_edits);
+    let at = |k: isize| usize::try_from(k + max as isize + 1).unwrap_or(0);
+    let mut v = vec![0_usize; 2 * max + 3];
+    let mut trace: Vec<Vec<usize>> = Vec::new();
+    let mut found = None;
+    'search: for d in 0..=max as isize {
+        trace.push(v.clone());
+        let mut k = -d;
+        while k <= d {
+            let mut x = if k == -d || (k != d && v[at(k - 1)] < v[at(k + 1)]) {
+                v[at(k + 1)]
+            } else {
+                v[at(k - 1)] + 1
+            };
+            let mut y = usize::try_from(x as isize - k).unwrap_or(0);
+            while x < n && y < m && old[x] == new[y] {
+                x += 1;
+                y += 1;
+            }
+            v[at(k)] = x;
+            if x >= n && y >= m {
+                found = Some(d);
+                break 'search;
+            }
+            k += 2;
+        }
+    }
+    let mut d = found?;
+    let (mut x, mut y) = (n as isize, m as isize);
+    let mut ops = Vec::new();
+    while d > 0 {
+        let before = &trace[usize::try_from(d).unwrap_or(0)];
+        let k = x - y;
+        let previous = if k == -d || (k != d && before[at(k - 1)] < before[at(k + 1)]) {
+            k + 1
+        } else {
+            k - 1
+        };
+        let prev_x = before[at(previous)] as isize;
+        let prev_y = prev_x - previous;
+        while x > prev_x && y > prev_y {
+            ops.push(Op::Keep);
+            x -= 1;
+            y -= 1;
+        }
+        ops.push(if x == prev_x { Op::Add } else { Op::Remove });
+        x = prev_x;
+        y = prev_y;
+        d -= 1;
+    }
+    ops.extend(std::iter::repeat_n(
+        Op::Keep,
+        usize::try_from(x).unwrap_or(0),
+    ));
+    ops.reverse();
+    Some(ops)
+}
+
+/// The line diff of `before` to `after` as runs, a removed run before the added run that replaces it; `None` when it
+/// needs more than `max_edits` line edits (the host then keeps a coarser diff).
+#[napi]
+#[must_use]
+pub fn file_diff_lines(
+    before: Utf16String,
+    after: Utf16String,
+    max_edits: Option<u32>,
+) -> Option<Vec<DiffPartJs>> {
+    let (before, after) = (before.to_vec(), after.to_vec());
+    let old_lines = line_ranges(&before);
+    let new_lines = line_ranges(&after);
+    let mut ids = std::collections::HashMap::new();
+    let old_ids = line_ids(&mut ids, &before, &old_lines);
+    let new_ids = line_ids(&mut ids, &after, &new_lines);
+    let cap = max_edits.map_or(usize::MAX, |cap| cap as usize);
+    let ops = shortest_edit(&old_ids, &new_ids, cap)?;
+    let (mut old_at, mut new_at) = (0_usize, 0_usize);
+    let mut parts: Vec<DiffPartJs> = Vec::new();
+    let mut index = 0;
+    while index < ops.len() {
+        let start = index;
+        let keep = ops[index] == Op::Keep;
+        while index < ops.len() && (ops[index] == Op::Keep) == keep {
+            index += 1;
+        }
+        let run = &ops[start..index];
+        let text = |lines: &[(usize, usize)], from: usize, count: usize, source: &[u16]| {
+            if count == 0 {
+                return Utf16String::from(Vec::<u16>::new());
+            }
+            Utf16String::from(source[lines[from].0..lines[from + count - 1].1].to_vec())
+        };
+        let count = |kind: Op| run.iter().filter(|op| **op == kind).count();
+        if keep {
+            let kept = run.len();
+            parts.push(DiffPartJs {
+                value: text(&new_lines, new_at, kept, &after),
+                count: u32::try_from(kept).unwrap_or(u32::MAX),
+                added: false,
+                removed: false,
+            });
+            old_at += kept;
+            new_at += kept;
+        } else {
+            let (removed, added) = (count(Op::Remove), count(Op::Add));
+            if removed > 0 {
+                parts.push(DiffPartJs {
+                    value: text(&old_lines, old_at, removed, &before),
+                    count: u32::try_from(removed).unwrap_or(u32::MAX),
+                    added: false,
+                    removed: true,
+                });
+            }
+            if added > 0 {
+                parts.push(DiffPartJs {
+                    value: text(&new_lines, new_at, added, &after),
+                    count: u32::try_from(added).unwrap_or(u32::MAX),
+                    added: true,
+                    removed: false,
+                });
+            }
+            old_at += removed;
+            new_at += added;
+        }
+    }
+    Some(parts)
+}
+
+#[cfg(test)]
+mod diff_tests {
+    use super::*;
+
+    fn edit(old: &str, new: &str, cap: usize) -> Option<String> {
+        let (o, n): (Vec<u16>, Vec<u16>) =
+            (old.encode_utf16().collect(), new.encode_utf16().collect());
+        let mut ids = std::collections::HashMap::new();
+        let a = line_ids(&mut ids, &o, &line_ranges(&o));
+        let b = line_ids(&mut ids, &n, &line_ranges(&n));
+        shortest_edit(&a, &b, cap).map(|ops| {
+            ops.iter()
+                .map(|op| match op {
+                    Op::Keep => '=',
+                    Op::Remove => '-',
+                    Op::Add => '+',
+                })
+                .collect()
+        })
+    }
+
+    #[test]
+    fn finds_the_shortest_script() {
+        assert_eq!(edit("a\nb\nc\n", "a\nx\nc\n", 100).as_deref(), Some("=-+="));
+        assert_eq!(edit("", "a\n", 100).as_deref(), Some("+"));
+        assert_eq!(edit("a\n", "", 100).as_deref(), Some("-"));
+        assert_eq!(edit("a\nb\n", "a\nb\n", 100).as_deref(), Some("=="));
+        assert_eq!(edit("a\nb", "a\nb\n", 100).as_deref(), Some("=-+"));
+    }
+
+    #[test]
+    fn gives_up_past_the_edit_cap() {
+        assert_eq!(edit("a\nb\nc\n", "x\ny\nz\n", 2), None);
+        assert!(edit("a\nb\nc\n", "x\ny\nz\n", 6).is_some());
+    }
+}

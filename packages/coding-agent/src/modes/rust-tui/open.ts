@@ -55,16 +55,21 @@ export class SentText {
 	 * (`openForClient` lazily scans full session text on click misses). Relative files resolve against `cwd`.
 	 */
 	record(frame: TerminalHostFrame, cwd: string): void {
-		if (frame.type === "response" && (!frame.ok || isAssetPayload(frame.data))) return;
-		if (
-			frame.type === "event" &&
-			(frame.event.type === "message.delta" ||
-				frame.event.type === "tool.progress" ||
-				frame.event.type === "session.activity")
-		) {
+		if (frame.type === "response") {
+			if (!frame.ok || isAssetPayload(frame.data)) return;
+			this.recordValue(frame, cwd);
 			return;
 		}
-		this.recordValue(frame, cwd);
+		// Session snapshots, message/tool stream events, and host tick/meta frames either have no clickable links
+		// or carry transcript content that `openForClient` scans lazily via `scanSession()` on click misses.
+		if (
+			frame.type === "ui.request" ||
+			frame.type === "notify" ||
+			frame.type === "panel.lines" ||
+			(frame.type === "event" && frame.event.type === "application.error")
+		) {
+			this.recordValue(frame, cwd);
+		}
 	}
 
 	/** Indexes every string value inside `value` against `cwd`. */

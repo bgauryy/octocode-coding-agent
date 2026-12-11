@@ -177,16 +177,20 @@ export function since(db: DatabaseSync, after: number, scope: EventScope, limit 
  * the `create` event of every registered agent that is still in the team. Call it again while it returns `limit`.
  */
 export function purgeBefore(db: DatabaseSync, cutoff: number, limit: number): number {
+	// The newest event of each workspace, read once: inline, SQLite may re-evaluate the grouped subquery per row.
+	const newest = (
+		db.prepare("SELECT MAX(seq) AS seq FROM agent_events GROUP BY workspace_id").all() as { seq: number }[]
+	).map((row) => row.seq);
 	return Number(
 		db
 			.prepare(
 				`DELETE FROM agent_events WHERE seq IN (
 					SELECT seq FROM agent_events WHERE time < ?
-						AND seq NOT IN (SELECT MAX(seq) FROM agent_events GROUP BY workspace_id)
+						AND seq NOT IN (SELECT value FROM json_each(?))
 						AND id NOT IN (SELECT registration_id FROM agents WHERE registration_id IS NOT NULL)
 					LIMIT ?)`,
 			)
-			.run(new Date(cutoff).toISOString(), limit).changes,
+			.run(new Date(cutoff).toISOString(), JSON.stringify(newest), limit).changes,
 	);
 }
 

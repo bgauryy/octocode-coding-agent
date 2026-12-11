@@ -243,6 +243,8 @@ fn only_the_streaming_cell_lays_out_again() {
     )]);
     harness.draw();
     let builds = harness.view.transcript.cache.builds;
+    harness.draw();
+    let rebuilds = harness.view.transcript.rebuilds;
     let delta = json!({ "type": "event", "protocolVersion": 1, "cursor": { "sessionId": "demo-session", "epoch": "demo", "sequence": 2 }, "at": 0,
         "event": { "type": "message.delta", "messageId": "live", "delta": "streaming words", "block": { "index": 0, "length": 0 } } });
     harness.apply(vec![Action::Host(
@@ -253,6 +255,10 @@ fn only_the_streaming_cell_lays_out_again() {
         harness.view.transcript.cache.builds,
         builds + 1,
         "one delta rebuilds one cell"
+    );
+    assert_eq!(
+        harness.view.transcript.rebuilds, rebuilds,
+        "a delta patches the one cell: no height vector or prefix rebuild"
     );
     assert!(harness.screen().contains("streaming words"));
 }

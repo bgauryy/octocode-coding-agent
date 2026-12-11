@@ -120,7 +120,7 @@ it("clears outgoing wake indicators when another session opens during a shutdown
 	expect(count).toBeLessThan(ids.length);
 	expect(sent).toHaveLength(count);
 	expect(sessionPhaseOf(host.api).phase().state).toBe("idle");
-	gate.segmentStarted(true);
+	gate.segmentStarted();
 	expect(host.entries).toEqual([]);
 	expect(failures).toEqual([]);
 	model.resolve();

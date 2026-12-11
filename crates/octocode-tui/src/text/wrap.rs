@@ -7,7 +7,19 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::width::{expand_tabs, grapheme_width, line_width};
+use super::width::{expand_tabs_from, grapheme_width, line_width};
+
+/// How a visual row relates to the row immediately above it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RowBreak {
+    /// First row of a cell or preceded by an explicit newline (`\n`).
+    #[default]
+    Hard,
+    /// Soft-wrapped at whitespace (rejoin with `" "` when copying).
+    SoftSpace,
+    /// Soft-wrapped mid-word with no dropped whitespace (rejoin with `""` when copying).
+    SoftJoin,
+}
 
 /// Indents for wrapped rows.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -75,18 +87,19 @@ fn items_of<'a>(spans: &'a [Span<'a>], out: &mut Vec<Item<'a>>) {
     }
 }
 
-/// Splits `items` (no newlines) into rows; each row is a range into `items`.
+/// Splits `items` (no newlines) into rows; each row is `(range into items, how this row broke from the previous)`.
 fn break_rows(
     items: &[Item<'_>],
     first_avail: usize,
     rest_avail: usize,
-) -> Vec<std::ops::Range<usize>> {
+) -> Vec<(std::ops::Range<usize>, RowBreak)> {
     let mut rows = Vec::new();
     let mut start = 0usize;
     let mut i = 0usize;
     let mut row_width = 0usize;
     let mut last_break: Option<usize> = None;
     let mut avail = first_avail;
+    let mut next_break = RowBreak::Hard;
     let trim_end = |from: usize, mut end: usize| {
         while end > from && items[end - 1].space {
             end -= 1;
@@ -101,6 +114,14 @@ fn break_rows(
     };
     while i < items.len() {
         let item = items[i];
+        // When the first row's hanging indent leaves zero columns but later rows have room, break cleanly before
+        // emitting a grapheme past `width`.
+        if i == start && avail == 0 && rows.is_empty() && rest_avail > 0 {
+            rows.push((start..start, next_break));
+            avail = rest_avail;
+            next_break = RowBreak::SoftJoin;
+            continue;
+        }
         if row_width + item.width <= avail || i == start {
             row_width += item.width;
             i += 1;
@@ -109,22 +130,26 @@ fn break_rows(
             }
             continue;
         }
-        if item.space {
-            rows.push(start..trim_end(start, i));
+        let kind = if item.space {
+            rows.push((start..trim_end(start, i), next_break));
             i = skip_spaces(i);
+            RowBreak::SoftSpace
         } else if let Some(at) = last_break.filter(|at| *at > start && *at <= i) {
-            rows.push(start..trim_end(start, at));
+            rows.push((start..trim_end(start, at), next_break));
             i = at;
+            RowBreak::SoftSpace
         } else {
-            rows.push(start..i);
-        }
+            rows.push((start..i, next_break));
+            RowBreak::SoftJoin
+        };
+        next_break = kind;
         start = i;
         row_width = 0;
         last_break = None;
         avail = rest_avail;
     }
     if start < items.len() || rows.is_empty() {
-        rows.push(start..items.len());
+        rows.push((start..items.len(), next_break));
     }
     rows
 }
@@ -154,11 +179,29 @@ fn row_spans(items: &[Item<'_>]) -> Vec<Span<'static>> {
 
 /// Wraps one styled line to `width` cells, indent included. Always returns at least one row.
 pub fn wrap_line(line: &Line<'_>, width: u16, options: &WrapOptions) -> Vec<Line<'static>> {
+    wrap_line_with_breaks(line, width, options)
+        .into_iter()
+        .map(|(row, _)| row)
+        .collect()
+}
+
+/// Wraps one styled line to `width` cells and returns each row with its `RowBreak` (hard newline vs soft wrap).
+pub fn wrap_line_with_breaks(
+    line: &Line<'_>,
+    width: u16,
+    options: &WrapOptions,
+) -> Vec<(Line<'static>, RowBreak)> {
     let width = usize::from(width);
+    let mut tab_col = 0usize;
     let expanded: Vec<Span<'_>> = line
         .spans
         .iter()
-        .map(|span| Span::styled(expand_tabs(&span.content, 4).into_owned(), span.style))
+        .map(|span| {
+            Span::styled(
+                expand_tabs_from(&span.content, 4, &mut tab_col).into_owned(),
+                span.style,
+            )
+        })
         .collect();
     let mut items = Vec::new();
     items_of(&expanded, &mut items);
@@ -190,7 +233,7 @@ pub fn wrap_line(line: &Line<'_>, width: u16, options: &WrapOptions) -> Vec<Line
             if first { first_avail } else { rest_avail },
             rest_avail,
         );
-        for range in rows {
+        for (range, row_break) in rows {
             let indent = if out.is_empty() {
                 options.initial_indent.clone()
             } else {
@@ -200,7 +243,7 @@ pub fn wrap_line(line: &Line<'_>, width: u16, options: &WrapOptions) -> Vec<Line
             spans.extend(row_spans(&segment[range]));
             let mut row = Line::from(spans).style(line.style);
             row.alignment = line.alignment;
-            out.push(row);
+            out.push((row, row_break));
         }
     }
     out
@@ -214,6 +257,20 @@ pub fn wrap_plain(
     options: &WrapOptions,
 ) -> Vec<Line<'static>> {
     wrap_line(
+        &Line::from(Span::styled(text.to_string(), style)),
+        width,
+        options,
+    )
+}
+
+/// Wraps plain text (which may contain newlines) and returns each row with its `RowBreak`.
+pub fn wrap_plain_with_breaks(
+    text: &str,
+    style: Style,
+    width: u16,
+    options: &WrapOptions,
+) -> Vec<(Line<'static>, RowBreak)> {
+    wrap_line_with_breaks(
         &Line::from(Span::styled(text.to_string(), style)),
         width,
         options,
@@ -322,5 +379,40 @@ mod tests {
     #[test]
     fn expands_tabs() {
         assert_eq!(wrap_text("a\tb", 20), vec!["a   b"]);
+    }
+
+    #[test]
+    fn expands_tabs_across_multiple_spans_from_line_column() {
+        let line = Line::from(vec![Span::raw("ab"), Span::raw("\tc")]);
+        let rows = wrap_line(&line, 20, &WrapOptions::default());
+        assert_eq!(plain(&rows), vec!["ab  c"]);
+    }
+
+    #[test]
+    fn wrap_plain_with_breaks_distinguishes_hard_soft_space_and_soft_join() {
+        let rows = wrap_plain_with_breaks(
+            "hello world\nabcdefgh",
+            Style::default(),
+            6,
+            &WrapOptions::default(),
+        );
+        let breaks: Vec<RowBreak> = rows.iter().map(|(_, b)| *b).collect();
+        assert_eq!(
+            breaks,
+            vec![
+                RowBreak::Hard,
+                RowBreak::SoftSpace,
+                RowBreak::Hard,
+                RowBreak::SoftJoin
+            ]
+        );
+    }
+
+    #[test]
+    fn breaks_cleanly_when_first_indent_fills_width_but_subsequent_indent_fits() {
+        let opts = WrapOptions::with(vec![Span::raw("12345")], vec![Span::raw(" ")]);
+        let rows = wrap_plain("abc", Style::default(), 5, &opts);
+        assert!(rows.iter().all(|row| line_width(row) <= 5), "{rows:?}");
+        assert_eq!(plain(&rows), vec!["12345", " abc"]);
     }
 }

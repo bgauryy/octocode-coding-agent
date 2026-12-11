@@ -1,0 +1,60 @@
+{
+  "id": "octocode-agent-message",
+  "role": "custom",
+  "customType": "octocode-agent-message",
+  "text": "mail",
+  "complete": true,
+  "details": {
+    "messages": [
+      {
+        "at": 0,
+        "id": 51,
+        "from": "ink",
+        "sender": {
+          "role": "implementer"
+        },
+        "to": "kraken",
+        "text": "done\nsee the diff",
+        "replyRequired": true
+      },
+      {
+        "at": 0,
+        "id": 52,
+        "from": "kelp",
+        "to": "kraken",
+        "text": "FYI"
+      }
+    ]
+  },
+  "cards": [
+    {
+      "title": "✉ 🐙 ink(implementer) → kraken",
+      "meta": [
+        "#51",
+        "request",
+        "00:00:00"
+      ],
+      "blocks": [
+        {
+          "type": "text",
+          "text": "done\nsee the diff"
+        }
+      ]
+    },
+    {
+      "title": "✉ kelp → kraken",
+      "meta": [
+        "#52",
+        "FYI",
+        "00:00:00"
+      ],
+      "blocks": [
+        {
+          "type": "text",
+          "text": "FYI"
+        }
+      ]
+    }
+  ],
+  "label": "agent message"
+}

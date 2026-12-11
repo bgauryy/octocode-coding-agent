@@ -1,15 +1,9 @@
 import { childCacheLabel } from "./cache-monitor.ts";
-import { Box, type Component, Container } from "@octocodeai/octocode-tui";
-import type {
-	AgentToolResult,
-	MessageRenderer,
-	ToolRenderResultOptions,
-	SetupPick,
-} from "../../core/features/index.ts";
+import { type Component, Container } from "@octocodeai/octocode-tui";
+import type { AgentToolResult, ToolRenderResultOptions } from "../../core/features/index.ts";
 import type { Theme } from "../../theme/theme.ts";
 import { archiveSearch, LIBRARY_FILE } from "../history/archive.ts";
-import { fencedParts, withoutSourceHeader } from "../shared/fence.ts";
-import { presentAgentReport } from "./presentation.ts";
+import { fencedParts } from "../shared/fence.ts";
 import { formatSpend, formatTokens, formatTokenUsage, toolCallCount } from "../shared/format.ts";
 import { shortPath } from "../../utils/display-path.ts";
 import { resultBlock, toolHeader } from "../render/tool.ts";
@@ -30,14 +24,12 @@ import { agentState, headerOverride } from "./render-state.ts";
 import { backgroundSummary } from "./background-summary.ts";
 import type { RunDetails, ResultDetails } from "./run-types.ts";
 import { bodyLines, clip, linkPath, plural } from "../shared/text.ts";
-import { itemTitle, withItemTitles, withItemTitlesIn } from "../render/item-titles.ts";
+import { itemTitle, withItemTitles } from "../render/item-titles.ts";
 import type { RenderContext } from "../render/types.ts";
 import { ReportView } from "../render/report.ts";
 import { displayReport } from "./report-display.ts";
-import { fullReportText } from "./report-full.ts";
 import { timingOf } from "../render/rows.ts";
 import { asRecord } from "@octocodeai/octocode-contracts/guards";
-import { AGENT_RESULT_TYPE } from "../shared/messages.ts";
 
 /** `2 denied`: tool calls the child had no one to approve (empty when none). */
 export const deniedLabel = (details: Pick<RunDetails, "denied">): string =>
@@ -146,7 +138,7 @@ export function finishedStats(
 }
 
 /** A background report's usage as run totals (what `RunDetails` carries directly). */
-function usageTotals(details: Partial<ResultDetails>) {
+export function usageTotals(details: Partial<ResultDetails>) {
 	const totals = emptyTotals();
 	addReply(totals, details.usage, details.unpriced === true);
 	return totals;
@@ -346,55 +338,4 @@ function reportBlock(
 			new ReportView(theme, shown.text, expanded, options.preface.length > 0 ? "prompt" : undefined, shown.earlier),
 		);
 	return container;
-}
-
-/**
- * A background subagent's report, drawn like the tool row it came from: `● Agent(id)` then `⎿ Done (…)` and
- * the report; expanded, the full prompt comes first.
- */
-export const renderAgentMessage: MessageRenderer = (message, { expanded, outputPad }, theme) => {
-	const details = (message.details ?? {}) as Partial<ResultDetails>;
-	const presentation = presentAgentReport(message.content, details);
-	const footer =
-		fencedParts(withoutSourceHeader(contentText(message.content)).split("\n").slice(1).join("\n"))?.footer ?? "";
-	// The model reads the head of a long report; the user reads all of it from the saved version.
-	const report = withItemTitlesIn(fullReportText(details) ?? presentation.body, footer, itemTitle);
-	const stopped = details.status === "stopped";
-	// A stop (asked for or not) is an interruption, not a failure: drawn `◼` in the warning colour.
-	const context = {
-		isPartial: false,
-		isError: details.status === "failed" || stopped,
-		expanded,
-		state: stopped ? { stopped: true } : {},
-	};
-	// Octocode draws custom messages flush left; pad them like a tool row.
-	const box = new Box(outputPad ?? 1, 0);
-	box.addChild(
-		toolHeader(
-			theme,
-			context,
-			AGENT_TITLE,
-			[details.id ?? "background", details.goal && clip(details.goal, GOAL_ROW_CHARS)].filter(Boolean).join(" · "),
-			{
-				meta: "background",
-				state: agentState(details),
-				...(details.durationMs === undefined ? {} : { durationMs: details.durationMs }),
-			},
-		),
-	);
-	box.addChild(
-		reportBlock(theme, context, {
-			summary: presentation.summary,
-			stats: finishedStats(usageTotals(details), details),
-			report,
-			stopped,
-			preface: promptPreface(theme, details.task, report.trim() ? "Report" : undefined),
-		}),
-	);
-	return box;
-};
-
-/** Draws background subagent reports (`AGENT_RESULT_TYPE` custom messages) in the transcript. */
-export function registerAgentMessageRenderer(api: SetupPick<"renderers", "message">): void {
-	api.renderers.message(AGENT_RESULT_TYPE, renderAgentMessage);
 }

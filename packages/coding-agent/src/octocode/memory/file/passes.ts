@@ -1,10 +1,10 @@
 import { storedText } from "@octocodeai/octocode-common/sanitize";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { FeatureContext, FeatureSetup } from "../../../core/features/index.ts";
-import { notify } from "../../shared/commands.ts";
 import { publishUserNotice } from "../../shared/user-notice.ts";
 import { BACKGROUND_RETRY } from "../../shared/side-retry.ts";
 import type { SmallModel as SmallModelOf } from "../../shared/small-model.ts";
+import { clipText } from "../../shared/util.ts";
 import type { MemoryStore } from "../store.ts";
 import { type MemoryOp, parseMemoryOps } from "./consolidate.ts";
 import { type Defect, parseDefects } from "./defects.ts";
@@ -77,7 +77,7 @@ export async function askSmallModel(
 	ctx: FeatureContext,
 	small: SmallModel,
 	request: { kind: string; prompt: string; maxTokens: number; timeoutMs: number; signal?: AbortSignal },
-): Promise<{ text: string; model: string } | { error: string }> {
+): Promise<{ text: string; model: string } | { error: string; shed?: true }> {
 	const deadline = AbortSignal.timeout(request.timeoutMs);
 	const reply = await small.call(ctx, {
 		text: request.prompt,
@@ -90,10 +90,18 @@ export async function askSmallModel(
 	return { text: reply.text, model: reply.model };
 }
 
-/** A reply's JSON object: bare, or inside one fenced block. */
+/** A reply's JSON object: bare, or inside one fenced block (even with brief surrounding text). */
 export function replyObject(text: string): unknown {
-	const fenced = /^\s*```(?:json)?\s*\n([\s\S]*?)\n\s*```\s*$/.exec(text);
-	return JSON.parse(fenced ? fenced[1] : text.trim());
+	const trimmed = text.trim();
+	const fenced = /^\s*```(?:json)?\s*\n?([\s\S]*?)\s*```\s*$/.exec(trimmed);
+	if (fenced) return JSON.parse(fenced[1]);
+	try {
+		return JSON.parse(trimmed);
+	} catch (firstError) {
+		const blocks = [...trimmed.matchAll(/```(?:json)?\s*\n?([\s\S]*?)\s*```/g)];
+		if (blocks.length === 1) return JSON.parse(blocks[0][1]);
+		throw firstError;
+	}
 }
 
 /**
@@ -132,9 +140,20 @@ export function replyDefect(text: string): Defect | undefined {
 	return parseDefects((replyObject(text) as Record<string, unknown>).defects);
 }
 
+const PASS_REASON_MAX_CHARS = 240;
+
 /** `op` as a background pass applies it: invisible characters gone, marked as the reflection's, never pinned. */
 export function passOp(op: MemoryOp): MemoryOp {
-	if (op.op === "evict" || op.op === "flag") return op;
+	if (op.op === "evict") {
+		const reason = op.reason
+			? clipText(storedText(op.reason).replace(/\s+/g, " ").trim(), PASS_REASON_MAX_CHARS)
+			: undefined;
+		return reason ? { op: "evict", target: op.target, reason } : { op: "evict", target: op.target };
+	}
+	if (op.op === "flag") {
+		const cleaned = storedText(op.reason).replace(/\s+/g, " ").trim();
+		return { op: "flag", target: op.target, reason: clipText(cleaned || op.reason, PASS_REASON_MAX_CHARS) };
+	}
 	const text = storedText(op.text).replace(/\s+/g, " ");
 	if (op.op === "add") return { op: "add", section: op.section, text, source: "reflection" };
 	return { ...op, text, source: "reflection" };
@@ -295,7 +314,6 @@ function passSummary(
  */
 export function recordPass(
 	api: Pick<FeatureSetup, "session" | "channels">,
-	ctx: Pick<FeatureContext, "hasUI" | "ui">,
 	record: {
 		pass: string;
 		trigger: string;
@@ -315,7 +333,6 @@ export function recordPass(
 		: passSummary(record.pass, record.files, record.proposed ?? []);
 	api.session.appendEntry(MEMORY_PASS_TYPE, { ...record, ...(summary ? { text: summary } : {}) });
 	if (!summary) return;
-	if (ctx.hasUI) notify(ctx.ui, summary, record.error ? "warning" : "info");
 	if (!record.error && record.files.some((file) => file.changed))
 		publishUserNotice(api.channels, { type: "memory_update", title: "Octocode: memory updated", message: summary });
 }

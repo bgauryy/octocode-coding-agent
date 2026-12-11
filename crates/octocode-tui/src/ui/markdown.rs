@@ -21,7 +21,7 @@ use ratatui::text::{Line, Span};
 
 use self::ast::{AlertKind, Block, BlockNode, Item, List};
 use self::inline::{Row, flatten, wrap};
-use crate::text::{WrapOptions, line_width, str_width, wrap_line, wrap_plain};
+use crate::text::{WrapOptions, line_width, str_width};
 use crate::theme::{Theme, Token};
 use crate::ui::cells::{CellLayout, CellRegion};
 use crate::ui::component::Ctx;
@@ -131,6 +131,7 @@ pub(crate) fn to_layout(rows: Vec<Row>, indent: u16) -> CellLayout {
         spans.extend(pad.clone());
         spans.extend(row.spans);
         layout.lines.push(Line::from(spans));
+        layout.breaks.push(row.row_break);
     }
     layout
 }
@@ -188,15 +189,18 @@ fn block(cx: &Cx<'_>, block: &Block, width: u16, base: Style) -> Vec<Row> {
         Block::Table(table) => table::render(cx, table, width, base),
         Block::Quote { alert, children } => quote(cx, *alert, children, width),
         Block::Rule => vec![Row::plain(
-            "─".repeat(usize::from(width).min(80)),
+            crate::theme::glyphs::set()
+                .rule
+                .repeat(usize::from(width).min(80)),
             theme.style(Token::MdHr),
         )],
         Block::Html(raw) | Block::Latex(raw) => {
-            wrap_plain(raw, base, width, &WrapOptions::default())
+            crate::text::wrap::wrap_plain_with_breaks(raw, base, width, &WrapOptions::default())
                 .into_iter()
-                .map(|line| Row {
+                .map(|(line, row_break)| Row {
                     spans: line.spans,
                     links: Vec::new(),
+                    row_break,
                 })
                 .collect()
         }
@@ -261,6 +265,7 @@ fn diagram_rows(cx: &Cx<'_>, art: &mermaid::Art) -> Vec<Row> {
                 })
                 .collect(),
             links: Vec::new(),
+            ..Row::default()
         })
         .collect()
 }
@@ -277,6 +282,7 @@ fn code_fence(cx: &Cx<'_>, info: Option<&str>, text: &str, width: u16) -> Vec<Ro
                 Span::styled(lang.to_string(), theme.style(Token::MdCodeBlockBorder)),
             ],
             links: Vec::new(),
+            ..Row::default()
         });
     }
     let code_width = usize::from(width)
@@ -291,6 +297,7 @@ fn code_fence(cx: &Cx<'_>, info: Option<&str>, text: &str, width: u16) -> Vec<Ro
             rows.push(Row {
                 spans,
                 links: Vec::new(),
+                ..Row::default()
             });
             continue;
         }
@@ -306,12 +313,15 @@ fn code_fence(cx: &Cx<'_>, info: Option<&str>, text: &str, width: u16) -> Vec<Ro
             )
         };
         let inner = u16::try_from(code_width.saturating_sub(hang).max(1)).unwrap_or(u16::MAX);
-        for part in wrap_line(&body, inner, &WrapOptions::default()) {
+        for (part, row_break) in
+            crate::text::wrap::wrap_line_with_breaks(&body, inner, &WrapOptions::default())
+        {
             let mut spans = prefix.clone();
             spans.extend(part.spans);
             rows.push(Row {
                 spans,
                 links: Vec::new(),
+                row_break,
             });
         }
     }

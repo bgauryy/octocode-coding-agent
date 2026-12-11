@@ -1,0 +1,201 @@
+//! The TUI design system: one owner for state lights, semantic tones, chrome borders, rules, selection styles,
+//! tree guides, separators and empty states.
+//!
+//! Every surface (footer, cells, banner, working row, queue, modals, popups, pointer menus, rich widgets) reads its
+//! state glyphs/colours and shared chrome from here rather than keeping private tables or hardcoded Unicode literals.
+//! Every glyph honours `theme::glyphs::set()` (Unicode vs ASCII locale), and every colour flows through `Theme`.
+
+use std::time::Duration;
+
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::symbols::border;
+use ratatui::text::Span;
+use ratatui::widgets::{Block, Borders};
+
+use crate::protocol::{StatusTone, Tone, UiState};
+use crate::theme::color_mode::ColorMode;
+use crate::theme::effects::{self, LightOptions};
+use crate::theme::{Theme, Token, glyphs};
+
+// ---------------------------------------------------------------------------------------------------------------
+// State lights & semantic tones
+// ---------------------------------------------------------------------------------------------------------------
+
+/// The one semantic colour token for a run state across every surface:
+/// - `Pending` / unknown → `Dim`
+/// - `Running` / `Done` → `Success`
+/// - `Waiting` → `Warning`
+/// - `Failed` / `Stopped` → `Error`
+pub fn state_token(state: &UiState) -> Token {
+    effects::light_token(state)
+}
+
+/// The state light span (`○ ⏺ ◐ ◉ ⊗ ⊘` in Unicode, `o * ? + x #` in ASCII) styled with the shared green ramp /
+/// settle animation (`effects::light_style`).
+pub fn state_light(theme: &Theme, state: &UiState, options: LightOptions) -> Span<'static> {
+    Span::styled(
+        glyphs::light(state),
+        effects::light_style(theme, state, options),
+    )
+}
+
+/// A static (still) state light for non-animated surfaces (trees, lists, legends, static cards).
+pub fn state_light_static(theme: &Theme, state: &UiState) -> Span<'static> {
+    Span::styled(glyphs::light(state), theme.style(state_token(state)))
+}
+
+/// When a state light next needs a frame (`None` when still).
+pub fn state_light_frame_in(state: &UiState, options: LightOptions) -> Option<Duration> {
+    effects::light_frame_in(state, options)
+}
+
+/// Maps a protocol `Tone` to its semantic `Token`, using `fallback` for `Normal`, `None` or unknown tones.
+pub fn tone_token(tone: Option<&Tone>, fallback: Token) -> Token {
+    match tone {
+        Some(Tone::Muted) => Token::Muted,
+        Some(Tone::Success) => Token::Success,
+        Some(Tone::Warning) => Token::Warning,
+        Some(Tone::Error) => Token::Error,
+        Some(Tone::Normal | Tone::Other(_)) | None => fallback,
+    }
+}
+
+/// Maps a footer `StatusTone` to its semantic `Token`.
+pub fn status_tone_token(tone: Option<&StatusTone>) -> Option<Token> {
+    tone.map(|tone| match tone {
+        StatusTone::Accent => Token::Accent,
+        StatusTone::Muted => Token::Muted,
+        StatusTone::Dim => Token::Dim,
+        StatusTone::Success => Token::Success,
+        StatusTone::Warning => Token::Warning,
+        StatusTone::Error => Token::Error,
+        StatusTone::Other(_) => Token::Muted,
+    })
+}
+
+/// Maps a string tone (`"success"`, `"warning"`, `"error"`, `"accent"`, `"muted"`, `"dim"`) to a `Token`.
+pub fn tone_str_token(tone: Option<&str>, fallback: Token) -> Token {
+    match tone {
+        Some("success") => Token::Success,
+        Some("warning") => Token::Warning,
+        Some("error") => Token::Error,
+        Some("accent") => Token::Accent,
+        Some("muted") => Token::Muted,
+        Some("dim") => Token::Dim,
+        _ => fallback,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Shared chrome primitives
+// ---------------------------------------------------------------------------------------------------------------
+
+/// The canonical border glyph set: rounded corners (`╭╮╰╯─│`) in Unicode locales, plain ASCII (`++++-|`) in ASCII.
+pub fn border_symbols() -> border::Set<'static> {
+    border_symbols_for(glyphs::set())
+}
+
+/// Border glyph set for an explicit `GlyphSet` (used by tests and ASCII verification).
+pub fn border_symbols_for(set: &glyphs::GlyphSet) -> border::Set<'static> {
+    border::Set {
+        top_left: set.corner_tl,
+        top_right: set.corner_tr,
+        bottom_left: set.corner_bl,
+        bottom_right: set.corner_br,
+        vertical_left: set.border_v,
+        vertical_right: set.border_v,
+        horizontal_top: set.rule,
+        horizontal_bottom: set.rule,
+    }
+}
+
+/// A framed overlay `Block` (modals, popups, pointer context menu): unified rounded borders and optional bold title.
+pub fn frame_block(theme: &Theme, title: Option<&str>, border_token: Token) -> Block<'static> {
+    let mut block = Block::default()
+        .borders(Borders::ALL)
+        .border_set(border_symbols())
+        .border_style(theme.style(border_token));
+    if let Some(title) = title.filter(|t| !t.is_empty()) {
+        block = block.title(Span::styled(format!(" {title} "), theme.bold(border_token)));
+    }
+    block
+}
+
+/// The standard inline separator (` · ` in Unicode, ` | ` in ASCII) styled with `Token::Dim`.
+pub fn sep(theme: &Theme) -> Span<'static> {
+    Span::styled(glyphs::set().sep, theme.style(Token::Dim))
+}
+
+/// Selected list/menu row background style: uses `Token::SelectedBg` in colour modes, and falls back to
+/// `Modifier::REVERSED` under `NO_COLOR` (or when `SelectedBg` resolves to `Color::Reset`) so the active row is
+/// never invisible.
+pub fn selected_row_style(theme: &Theme) -> Style {
+    let bg = theme.bg(Token::SelectedBg);
+    if theme.mode == ColorMode::NoColor || bg == Color::Reset {
+        Style::default().add_modifier(Modifier::REVERSED)
+    } else {
+        Style::default().bg(bg)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_token_is_consistent_for_all_six_states() {
+        assert_eq!(state_token(&UiState::Pending), Token::Dim);
+        assert_eq!(state_token(&UiState::Running), Token::Success);
+        assert_eq!(state_token(&UiState::Waiting), Token::Warning);
+        assert_eq!(state_token(&UiState::Done), Token::Success);
+        assert_eq!(state_token(&UiState::Failed), Token::Error);
+        assert_eq!(state_token(&UiState::Stopped), Token::Error);
+    }
+
+    #[test]
+    fn selected_row_style_uses_reversed_under_no_color_and_selected_bg_in_color() {
+        let color_theme = Theme::octocode_dark(ColorMode::TrueColor);
+        assert_eq!(
+            selected_row_style(&color_theme).bg,
+            Some(color_theme.bg(Token::SelectedBg))
+        );
+        let no_color = Theme::octocode_dark(ColorMode::NoColor);
+        assert!(
+            selected_row_style(&no_color)
+                .add_modifier
+                .contains(Modifier::REVERSED)
+        );
+    }
+
+    #[test]
+    fn border_symbols_honour_ascii_glyph_set() {
+        let ascii = glyphs::GlyphSet::ascii();
+        let border = border_symbols_for(&ascii);
+        assert_eq!(border.top_left, "+");
+        assert_eq!(border.horizontal_top, "-");
+        assert_eq!(border.vertical_left, "|");
+    }
+
+    #[test]
+    fn state_lights_match_across_design_and_effects() {
+        let theme = Theme::octocode_dark(ColorMode::TrueColor);
+        let opts = LightOptions {
+            now_ms: 0.0,
+            since_ms: None,
+            reduced_motion: true,
+        };
+        for state in [
+            UiState::Pending,
+            UiState::Running,
+            UiState::Waiting,
+            UiState::Done,
+            UiState::Failed,
+            UiState::Stopped,
+        ] {
+            let animated = state_light(&theme, &state, opts);
+            let still = state_light_static(&theme, &state);
+            assert_eq!(animated.content, still.content);
+            assert_eq!(animated.style, still.style);
+        }
+    }
+}

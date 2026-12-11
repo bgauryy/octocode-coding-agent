@@ -1,6 +1,4 @@
 import type { Batch } from "../events/loop/types.ts";
-import { WAKE_TYPE } from "../../core/wake-entry.ts";
-export { WAKE_TYPE } from "../../core/wake-entry.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { FeatureSetup } from "../../core/features/index.ts";
 import { sessionPhaseOf, type SessionPhaseStore } from "../shared/session-phase.ts";
@@ -10,7 +8,7 @@ import type { PayloadEvent as AgentEvent } from "../events/topics.ts";
 import { recordProblem } from "../../core/diagnostics-log.ts";
 import { priorityOfEvents } from "./loop-catalog.ts";
 import { asRegular, type HeldSend, Interrupts } from "./interrupts.ts";
-import { PendingRows } from "./pending-rows.ts";
+import { describeEvent } from "./catalog.ts";
 import { RunWrites } from "./run-writes.ts";
 import { type RoutedHost, sendRouted, sendRoutedMessage } from "./send-routed.ts";
 import { firstWakeLabel, Routed } from "./routed.ts";
@@ -19,17 +17,15 @@ import {
 	type GateRoute,
 	type Held,
 	type Message,
-	type Pending,
 	type SendOptions,
 	type SessionStop,
 	type Sent,
 } from "./gate-types.ts";
 export type { GateRoute, Held } from "./gate-types.ts";
 
-/** What the gate needs of the host; a source that only sends (team mail) has no `appendEntry`, and then no row is drawn. */
+/** What the gate needs of the host. */
 type GateApi = {
-	readonly session: Pick<FeatureSetup["session"], "sendMessage"> &
-		Partial<Pick<FeatureSetup["session"], "appendEntry">>;
+	readonly session: Pick<FeatureSetup["session"], "sendMessage">;
 };
 
 export { itemKey };
@@ -40,8 +36,7 @@ const isPromise = (value: unknown): value is Promise<void> =>
 /**
  * The one path a wake source sends through. A wake goes to the session's event loop, which decides when it is delivered
  * from its coded priority (`loop-catalog.ts`): no source chooses between steering and following up. The gate keeps the
- * source's message and receipt, and adds what each run wrote (so a nudge about that item can be dropped) and one visible
- * row per woken batch. Without a loop (before the session starts, after it ends, or after the loop failed) a send goes
+ * source's message and receipt, and adds what each run wrote (so a nudge about that item can be dropped). Without a loop (before the session starts, after it ends, or after the loop failed) a send goes
  * straight to the session.
  */
 export class WakeGate {
@@ -51,8 +46,6 @@ export class WakeGate {
 	/** Between `agent_settled` and `agent_settle_end`: sends made now are deferred until the settle ends. */
 	private settling = false;
 	private readonly writes = new RunWrites();
-	/** Wake events since the last run segment started, one line per event key. */
-	private readonly rows: PendingRows;
 	private dropped = 0;
 	/** The wakes sent whose turn has not begun, for the session's phase (`shared/session-phase.ts`). */
 	private readonly sent = new Set<Sent>();
@@ -64,10 +57,9 @@ export class WakeGate {
 	/** The stop an urgent send asks for, and the sends held until the stopped run settles. */
 	private readonly interrupts = new Interrupts();
 
-	constructor(api: GateApi, options: { now?: () => number } = {}) {
+	constructor(api: GateApi) {
 		this.api = api;
 		this.phase = sessionPhaseOf(api);
-		this.rows = new PendingRows(options.now ?? Date.now);
 	}
 
 	/** Attaches the event loop that delivers wakes; `undefined` sends them straight to the session. */
@@ -131,8 +123,7 @@ export class WakeGate {
 
 	/**
 	 * Sends `message` like `api.session.sendMessage`. A message that wakes the session (`wakes`: its own turn trigger by default, or
-	 * the batch's when only the batch's last send triggers) is also listed in the next woken batch's row; an event whose key
-	 * the batch already lists is listed once, and a send that fails takes its line back. Returns what `sendMessage` returns;
+	 * the batch's when only the batch's last send triggers) is counted as a wake until a run starts. Returns what `sendMessage` returns;
 	 * a held send resolves or rejects when it is finally sent. Every message goes out under the header of its source
 	 * (`events/source.ts`): `sources` when the sender knows them better than the topic does (verified mail), else each event's.
 	 */
@@ -183,17 +174,9 @@ export class WakeGate {
 		if (this.routed.active && wakes && eventList.length > 0)
 			return this.routeToLoop(eventList, sourceList, sourced, options, onDropped);
 		// No loop is attached (before the session starts, after it ends, or after the loop failed), or the message asks for
-		// no turn: it goes straight to the session. A message that joins the run in progress starts no new run, so no row.
-		const listed = wakes && !this.busy ? eventList.map((event) => this.rows.record(event)) : [];
-		const labels = listed.map((line) => line.label);
-		let sending: void | Promise<void>;
-		try {
-			sending = this.api.session.sendMessage(sourced, options);
-		} catch (error) {
-			this.rows.unlist(listed);
-			throw error;
-		}
-		if (isPromise(sending)) sending.then(undefined, () => this.rows.unlist(listed));
+		// no turn: it goes straight to the session. A message that joins the run in progress starts no new run, so it is not counted.
+		const labels = wakes && !this.busy ? eventList.map((event) => describeEvent(event).label) : [];
+		const sending = this.api.session.sendMessage(sourced, options);
 		this.track(labels, sending);
 		return sending;
 	}
@@ -208,50 +191,43 @@ export class WakeGate {
 		options: SendOptions,
 		onDropped?: (error: unknown) => void,
 	): Promise<void> {
-		const { held, listed } = this.heldFor(events, message, options, onDropped);
+		const held = this.heldFor(events, message, options, onDropped);
 		held.sources = sources;
 		try {
 			const taken = this.routed.take(held, events, sources, priorityOfEvents(events));
 			this.publish();
 			if (!(await taken)) {
-				this.rows.unlist(listed);
 				this.publish();
 				onDropped?.(new Error("Wake event was not accepted by the event loop"));
 			}
 		} catch (error) {
 			this.publish();
-			this.rows.unlist(listed);
 			throw error instanceof Error ? error : new Error(errorMessage(error));
 		}
 	}
 
-	/** The send of a cut-over wake: its row line, and a failed send recorded as a problem (no one awaits it). */
+	/** The send of a cut-over wake: a failed send recorded as a problem (no one awaits it). */
 	private heldFor(
 		events: readonly AgentEvent[],
 		message: Message,
 		options: SendOptions,
 		onDropped?: (error: unknown) => void,
-	): { held: Held; listed: Pending[] } {
-		const listed = events.map((event) => this.rows.record(event));
+	): Held {
 		const lost = (error: unknown) => {
-			this.rows.unlist(listed);
 			onDropped?.(error);
 			recordProblem("event-loop", `a ${events[0].kind} was not delivered: ${errorMessage(error)}`);
 		};
 		return {
-			listed,
-			held: {
-				labels: listed.map((line) => line.label),
-				message,
-				options,
-				done: { resolve: () => undefined, reject: lost },
-			},
+			labels: events.map((event) => describeEvent(event).label),
+			message,
+			options,
+			done: { resolve: () => undefined, reject: lost },
 		};
 	}
 
 	/** A cut-over wake a restarted session finds undelivered: it is held for the loop again, as when it was emitted. */
 	replayed(events: readonly AgentEvent[], message: Message, options: SendOptions): Held {
-		const { held } = this.heldFor(events, message, options);
+		const held = this.heldFor(events, message, options);
 		this.routed.adopt(held);
 		this.publish();
 		return held;
@@ -308,16 +284,14 @@ export class WakeGate {
 		this.publish();
 	}
 
-	/** A run segment starts: it opens a run (resetting what the last one did) and gets the row for the wakes behind it. */
-	segmentStarted(showRow: boolean): void {
+	/** A run segment starts: it opens a run (resetting what the last one did) . */
+	segmentStarted(): void {
 		this.busy = true;
 		this.landed();
 		if (!this.inRun) {
 			this.inRun = true;
 			this.writes.reset();
 		}
-		const lines = this.rows.take();
-		if (showRow && lines.length > 0) this.api.session.appendEntry?.(WAKE_TYPE, { events: lines });
 	}
 
 	/** The run settled; `continues` is true while a queued message starts its next segment. What it did stays readable until the next run. */
@@ -374,7 +348,6 @@ export class WakeGate {
 
 	/** Releases the outgoing session’s indicators. The loop still owns its durable handoff. */
 	dispose(): void {
-		this.rows.clear();
 		this.writes.clear();
 		this.dropped = 0;
 		this.busy = false;

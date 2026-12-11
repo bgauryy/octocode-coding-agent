@@ -54,13 +54,7 @@ pub fn clamp_ratio(ratio: f64) -> f64 {
 }
 
 pub fn tone_token(tone: Option<&Tone>) -> Token {
-    match tone {
-        Some(Tone::Success) => Token::Success,
-        Some(Tone::Warning) => Token::Warning,
-        Some(Tone::Error) => Token::Error,
-        Some(Tone::Muted) => Token::Muted,
-        _ => Token::Accent,
-    }
+    crate::ui::design::tone_token(tone, Token::Accent)
 }
 
 impl GaugeBlock {

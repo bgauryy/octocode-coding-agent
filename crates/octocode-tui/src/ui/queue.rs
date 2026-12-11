@@ -172,7 +172,7 @@ fn area_lines(ctx: &Ctx<'_>, width: u16) -> Vec<Line<'static>> {
     )];
     for (index, (key, label)) in hints.into_iter().enumerate() {
         if index > 0 {
-            spans.push(Span::styled(" · ", theme.style(Token::Dim)));
+            spans.push(crate::ui::design::sep(theme));
         }
         spans.push(Span::styled(key, theme.style(Token::Dim)));
         spans.push(Span::styled(format!(" {label}"), theme.style(Token::Muted)));
@@ -612,7 +612,7 @@ fn queue_items(store: &Store) -> &[QueuedItem] {
 
 fn rule(ctx: &Ctx<'_>, width: usize) -> Line<'static> {
     Line::from(Span::styled(
-        "─".repeat(width.max(1)),
+        crate::theme::glyphs::set().rule.repeat(width.max(1)),
         ctx.theme.style(Token::Border),
     ))
 }
@@ -696,7 +696,7 @@ impl Component for QueueListLayer {
                 Line::from(vec![
                     Span::raw("  "),
                     Span::styled("No queued messages", theme.style(Token::Muted)),
-                    Span::styled(" · ", theme.style(Token::Dim)),
+                    crate::ui::design::sep(theme),
                     Span::styled(cancel.clone(), theme.style(Token::Dim)),
                     Span::styled(" close", theme.style(Token::Muted)),
                 ]),
@@ -745,7 +745,7 @@ impl Component for QueueListLayer {
                     height: 1,
                 };
                 if selected {
-                    buf.set_style(row_rect, theme.style(Token::SelectedBg));
+                    buf.set_style(row_rect, crate::ui::design::selected_row_style(theme));
                 }
                 view.interact.add(
                     Region::new(

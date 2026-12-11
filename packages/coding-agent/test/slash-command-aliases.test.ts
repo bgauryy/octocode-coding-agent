@@ -11,6 +11,7 @@ describe("Claude Code command aliases", () => {
 		["/exit", "quit"],
 		["/config", "settings"],
 		["/configuration", "settings"],
+		["/thinking", "effort"],
 		["/release-notes", "changelog"],
 		["/continue", "resume"],
 		["/doctor", "debug"],
@@ -40,5 +41,9 @@ describe("Claude Code command aliases", () => {
 			expect(SLASH_MENU_ORDER).not.toContain(alias);
 			expect(reserved.has(alias)).toBe(true);
 		}
+	});
+
+	it("lists /models right after /model in the menu", () => {
+		expect(SLASH_MENU_ORDER.indexOf("models")).toBe(SLASH_MENU_ORDER.indexOf("model") + 1);
 	});
 });

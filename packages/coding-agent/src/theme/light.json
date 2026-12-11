@@ -31,7 +31,7 @@
 		"scrollbarThumb": "okhsl(226 7% 54%)",
 		"searchMatchBg": "okhsl(56 22% 91%)",
 		"searchMatchText": "muted",
-		"userMessageBg": "blueBg",
+		"userMessageBg": "okhsl(235 12% 95%)",
 		"userMessageText": "text",
 		"customMessageBg": "okhsl(295 25% 91%)",
 		"customMessageText": "muted",

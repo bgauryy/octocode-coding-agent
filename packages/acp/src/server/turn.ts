@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PromptResponse } from "@agentclientprotocol/sdk";
-import { AcpEventProjector, type CompactionText } from "./events.ts";
+import { AcpEventProjector, type AcpProjectionHost } from "./events.ts";
 
 /** One prompt turn of a session: the client's, or one the worker began on its own (a wake, a queued follow-up). */
 export interface Turn {
@@ -17,7 +17,7 @@ export interface Turn {
 }
 
 /** A turn whose `done` never rejects unobserved: the session settles it, and only a client prompt awaits it. */
-export function createTurn(summaryText: CompactionText): Turn {
+export function createTurn(host: AcpProjectionHost): Turn {
 	const completion = Promise.withResolvers<PromptResponse>();
 	void completion.promise.catch(() => {});
 	return {
@@ -25,7 +25,7 @@ export function createTurn(summaryText: CompactionText): Turn {
 		id: randomUUID(),
 		done: completion.promise,
 		controller: new AbortController(),
-		projector: new AcpEventProjector(summaryText),
+		projector: new AcpEventProjector(host),
 		accepted: false,
 		settled: false,
 		cancelled: false,

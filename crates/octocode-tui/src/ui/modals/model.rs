@@ -576,6 +576,7 @@ mod tests {
             source: StartupModelSource::Project,
             provider: Some("openai".into()),
             id: Some("gpt-5".into()),
+            thinking_level: None,
         });
         let text = shown(&store);
         assert!(
@@ -586,6 +587,7 @@ mod tests {
             source: StartupModelSource::Global,
             provider: Some("anthropic".into()),
             id: None,
+            thinking_level: None,
         });
         let text = shown(&store);
         assert!(

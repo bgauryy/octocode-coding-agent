@@ -225,7 +225,7 @@ export class AcpBackend implements ExternalBackend {
 			controller,
 			protocolCancel: new AbortController(),
 			signal,
-			output: new AcpOutput(this.host.saveOutput),
+			output: new AcpOutput(this.host.saveOutput, this.host.redact),
 			onUpdate: options.onUpdate,
 		};
 		this.active = turn;

@@ -29,7 +29,7 @@ use crate::store::{
     PasteContext, Store,
 };
 use crate::text::str_width;
-use crate::theme::Token;
+use crate::theme::{Token, glyphs};
 use crate::ui::component::{Component, Ctx, KeyOutcome};
 use crate::ui::interact::{Accepts, CursorHint, Region, Target};
 use crate::ui::pointer::PointerEvent;
@@ -122,26 +122,28 @@ fn max_rows(store: &Store) -> usize {
     crate::store::editor::page_rows(store.app.rows)
 }
 
-/// The scroll border: `" ↑ N more "` centred in `─`, shrinking to `"─── ↑ N more "`, then to an ellipsis
-/// (`createScrollBorder`).
+/// The scroll border: `" ↑ N more "` centred in the active rule glyph, shrinking to `"─── ↑ N more "`, then to an
+/// ellipsis (`createScrollBorder`).
 pub fn scroll_border(direction: char, hidden: usize, width: usize) -> String {
+    let set = glyphs::set();
+    let r = set.rule;
     let label = format!(" {direction} {hidden} more ");
     let label_width = str_width(&label);
     if label_width + 2 <= width {
         let left = (width - label_width) / 2;
         return format!(
             "{}{label}{}",
-            "─".repeat(left),
-            "─".repeat(width - left - label_width)
+            r.repeat(left),
+            r.repeat(width - left - label_width)
         );
     }
-    let indicator = format!("─── {direction} {hidden} more ");
+    let indicator = format!("{r}{r}{r} {direction} {hidden} more ");
     let indicator_width = str_width(&indicator);
     if indicator_width <= width {
-        return format!("{indicator}{}", "─".repeat(width - indicator_width));
+        return format!("{indicator}{}", r.repeat(width - indicator_width));
     }
-    let ellipsis = if width == 0 { "" } else { "…" };
-    let room = width - str_width(ellipsis);
+    let ellipsis = if width == 0 { "" } else { set.ellipsis };
+    let room = width.saturating_sub(str_width(ellipsis));
     let mut kept = String::new();
     let mut used = 0;
     for ch in indicator.chars() {
@@ -344,8 +346,15 @@ impl Component for Editor {
             rule_line(ctx, border, inner, None)
         };
         let bottom_y = area.y + area.height - 1;
+        let set = glyphs::set();
+        let (tl, tr, bl, br) = (
+            format!("{}{}", set.corner_tl, set.rule),
+            format!("{}{}", set.rule, set.corner_tr),
+            format!("{}{}", set.corner_bl, set.rule),
+            format!("{}{}", set.rule, set.corner_br),
+        );
         let (top_left, top_right, bottom_left, bottom_right) = if geometry.boxed {
-            ("╭─", "─╮", "╰─", "─╯")
+            (tl.as_str(), tr.as_str(), bl.as_str(), br.as_str())
         } else {
             ("", "", "", "")
         };
@@ -367,8 +376,8 @@ impl Component for Editor {
         for index in 0..usize::from(area.height - 2) {
             let y = first_row + u16::try_from(index).unwrap_or(0);
             if geometry.boxed {
-                buf.set_stringn(area.x, y, "│", 1, border_style);
-                buf.set_stringn(area.x + area.width - 1, y, "│", 1, border_style);
+                buf.set_stringn(area.x, y, set.border_v, 1, border_style);
+                buf.set_stringn(area.x + area.width - 1, y, set.border_v, 1, border_style);
             }
             let Some(row) = rows.get(scroll + index).filter(|_| index < shown) else {
                 continue;

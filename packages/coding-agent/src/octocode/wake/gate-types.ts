@@ -1,5 +1,4 @@
 import type { FeatureContext, FeatureSetup } from "../../core/features/index.ts";
-import type { WakeLine } from "../../core/wake-entry.ts";
 import type { Source } from "../events/source-types.ts";
 import type { Priority } from "../events/loop/types.ts";
 import type { PayloadEvent as AgentEvent } from "../events/topics.ts";
@@ -8,17 +7,6 @@ export type Message = Parameters<FeatureSetup["session"]["sendMessage"]>[0];
 /** What an urgent send needs of the session to stop its run (`FeatureContext`). */
 export type SessionStop = Pick<FeatureContext, "isIdle" | "abort" | "signal">;
 export type SendOptions = NonNullable<Parameters<FeatureSetup["session"]["sendMessage"]>[1]>;
-
-/** Wake events remembered for the next row; older ones are dropped, as are events a run never started for. */
-export const MAX_PENDING = 12;
-export const PENDING_MAX_AGE_MS = 60_000;
-
-/** An event waiting for the next row, with its dedupe key and how many sends still stand behind it. */
-export interface Pending extends WakeLine {
-	key: string;
-	at: number;
-	sends: number;
-}
 
 /**
  * A wake sent and not yet taken up by a run: its labels, and whether its send has settled. A send made while a run is in

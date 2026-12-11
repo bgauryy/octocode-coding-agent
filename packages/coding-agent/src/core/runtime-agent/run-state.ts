@@ -92,9 +92,14 @@ export class RunState {
 	/** The unacked events not yet delivered to the listeners, serially: each step settles, so the chain never rejects. */
 	private eventChain: Promise<void> = Promise.resolve();
 
-	/** Delivers `step` after every event queued before it; `step` must handle its own failure. */
-	enqueueEvent(step: () => Promise<void>): void {
-		this.eventChain = this.eventChain.then(step);
+	/** Delivers `step` after every event queued before it and returns its settlement without poisoning later steps. */
+	enqueueEvent<T = void>(step: () => Promise<T>): Promise<T> {
+		const next = this.eventChain.then(step);
+		this.eventChain = next.then(
+			() => undefined,
+			() => undefined,
+		);
+		return next;
 	}
 
 	/** Resolves once every event queued so far has been delivered. */

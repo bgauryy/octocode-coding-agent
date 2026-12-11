@@ -305,10 +305,3 @@ export function redactSecrets(text: string): string {
 		exact,
 	);
 }
-
-/** Apply the same credential policy to JSON evidence without changing its field names or shape. */
-export function redactData<T>(value: T): T {
-	return JSON.parse(
-		JSON.stringify(value, (_key, entry: unknown) => (typeof entry === "string" ? redactSecrets(entry) : entry)),
-	) as T;
-}

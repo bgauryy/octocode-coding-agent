@@ -66,7 +66,10 @@ export function modelControls(bridge: Bridge, opened: OpenedPicker = {}): SlashP
 		openThinkingPicker: async () => {
 			opened.view = "thinking";
 		},
-		modelChanged: () => bridge.footer.countProviders(bridge.session),
+		modelChanged: () => {
+			bridge.footer.countProviders(bridge.session);
+			bridge.settingsChanged();
+		},
 		render: () => {},
 	};
 	return host;

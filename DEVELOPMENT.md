@@ -50,7 +50,7 @@ Inside the app: `/providers` connects an account, `/model` picks a model, `/help
 | `yarn start research --help` | The research CLI (`@octocodeai/octocode-mcp`; also `octocode-cli` in agent shells, where `octocode` is the agent) |
 | `yarn start native --help`   | The native helper CLI                                                                                             |
 | `yarn run build:offline`     | Builds every workspace after hydration; run `node packages/coding-agent/dist/bundle/cli.js`                       |
-| `yarn run build`             | Refreshes model data, then builds                                                                                 |
+| `yarn run build`             | Hydrates model data if missing or stale, then builds offline                                                      |
 
 ## Verify
 

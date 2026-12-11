@@ -1,10 +1,10 @@
 /**
- * Tests for image processing utilities using Photon.
+ * Tests for image processing utilities on the native addon.
  */
 
 import { describe, expect, it } from "vitest";
-import { convertToPng, loadPngTranscoder } from "../src/utils/image-convert.ts";
-import { formatDimensionNote, resizeImage } from "../src/utils/image-resize.ts";
+import { convertToPng, loadPngTranscoder } from "../src/core/image/image-convert.ts";
+import { formatDimensionNote, resizeImage } from "../src/core/image/image-resize.ts";
 
 // Small 2x2 red PNG image (base64) - generated with ImageMagick
 const TINY_PNG =
@@ -84,7 +84,7 @@ describe("convertToPng", () => {
 
 // octocode-tui uses this transcoder to show non-PNG images on Kitty-protocol terminals.
 it("loadPngTranscoder converts synchronously to oriented PNG data", async () => {
-	const transcoder = (await loadPngTranscoder())!;
+	const transcoder = loadPngTranscoder();
 	const png = Buffer.from(transcoder(jpegWithXmpBeforeOrientation(), "image/jpeg")!, "base64");
 	expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1, 2]);
 	expect(transcoder(Buffer.from("not an image").toString("base64"), "image/jpeg")).toBeNull();

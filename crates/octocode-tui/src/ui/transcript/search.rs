@@ -726,9 +726,10 @@ pub fn render_box(
     styles: BoxStyles,
 ) -> BoxRender {
     let width = usize::from(width.max(1));
+    let set = crate::theme::glyphs::set();
     if width == 1 {
         return BoxRender {
-            lines: ["┌", "│", "└"]
+            lines: [set.corner_tl, set.border_v, set.corner_bl]
                 .into_iter()
                 .map(|row| Line::from(Span::styled(row, styles.base)))
                 .collect(),
@@ -754,15 +755,15 @@ pub fn render_box(
         content.push(Span::styled(result_text, styles.dim));
     }
 
-    let mut previous = format!("↑ {}", key_text(previous_key));
-    let mut next = format!("↓ {}", key_text(next_key));
-    let mut separator = " · ";
+    let mut previous = format!("{} {}", set.arrow_up, key_text(previous_key));
+    let mut next = format!("{} {}", set.arrow_down, key_text(next_key));
+    let mut separator = set.sep;
     let gap = 1usize;
     let available = inner.saturating_sub(gap * 2 + 1);
     let mut controls = str_width(&previous) + str_width(separator) + str_width(&next);
     if controls > available {
-        previous = "↑".to_string();
-        next = "↓".to_string();
+        previous = set.arrow_up.to_string();
+        next = set.arrow_down.to_string();
         separator = " ";
         controls = str_width(&previous) + str_width(separator) + str_width(&next);
     }
@@ -785,12 +786,17 @@ pub fn render_box(
     };
 
     let scope = if inner >= 19 { SCOPE } else { "" };
-    let top = format!("┌{scope}{}┐", "─".repeat(inner - scope.chars().count()));
-    let mut middle = vec![Span::styled("│", styles.base)];
+    let top = format!(
+        "{}{scope}{}{}",
+        set.corner_tl,
+        set.rule.repeat(inner - scope.chars().count()),
+        set.corner_tr
+    );
+    let mut middle = vec![Span::styled(set.border_v, styles.base)];
     middle.extend(content);
-    middle.push(Span::styled("│", styles.base));
+    middle.push(Span::styled(set.border_v, styles.base));
     let mut bottom = vec![Span::styled(
-        format!("└{}", "─".repeat(left_rule)),
+        format!("{}{}", set.corner_bl, set.rule.repeat(left_rule)),
         styles.base,
     )];
     if show {
@@ -808,7 +814,7 @@ pub fn render_box(
         bottom.push(Span::styled(" ", styles.base));
     }
     bottom.push(Span::styled(
-        format!("{}┘", "─".repeat(right_rule)),
+        format!("{}{}", set.rule.repeat(right_rule), set.corner_br),
         styles.base,
     ));
     BoxRender {
@@ -842,6 +848,7 @@ mod tests {
         RowText {
             text: lines.iter().map(|line| (*line).to_string()).collect(),
             opaque: vec![false; lines.len()],
+            ..RowText::default()
         }
     }
 
@@ -1131,7 +1138,7 @@ mod tests {
             styles(),
         );
         let top = text_of(&wide.lines[0]);
-        assert!(top.starts_with("┌ Loaded transcript ─"), "{top}");
+        assert!(top.starts_with("╭ Loaded transcript ─"), "{top}");
         let bottom = text_of(&wide.lines[2]);
         assert!(bottom.contains("↑ Shift+Enter · ↓ Enter"), "{bottom}");
         let (start, end) = wide.buttons.previous.unwrap_or((0, 0));

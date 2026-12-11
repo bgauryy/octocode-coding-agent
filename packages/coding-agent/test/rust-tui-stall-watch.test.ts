@@ -26,7 +26,7 @@ describe("the Rust terminal UI host's stall watch", () => {
 		cleanups.push(env.cleanup);
 		const peer = createPeer();
 		cleanups.push(peer.close);
-		const outcome = runRustTuiMode(env.runtime, { binary: peer.binary, consoleLogFile: join(env.dir, "log") });
+		const outcome = runRustTuiMode(env.runtime, { client: peer.client, consoleLogFile: join(env.dir, "log") });
 		const client = await peer.connected;
 		cleanups.push(() => client.die("SIGKILL"));
 		client.send(helloFrame());

@@ -61,11 +61,19 @@ export function buildSessionOptions(
 	}
 
 	if (!options.model && scopedModels.length > 0 && !hasExistingSession) {
-		// Check if saved default is in scoped models - use it if so, otherwise first scoped model
+		// Check if saved default (model or provider) is in scoped models - use it if so, otherwise first scoped model
 		const savedProvider = settingsManager.getDefaultProvider();
 		const savedModelId = settingsManager.getDefaultModel();
 		const savedModel = savedProvider && savedModelId ? modelRuntime.getModel(savedProvider, savedModelId) : undefined;
-		const savedInScope = savedModel ? scopedModels.find((sm) => modelsAreEqual(sm.model, savedModel)) : undefined;
+		const preferredProviderModelId =
+			savedProvider && !savedModelId ? settingsManager.getProviderModels()[savedProvider] : undefined;
+		const savedInScope = savedModel
+			? scopedModels.find((sm) => modelsAreEqual(sm.model, savedModel))
+			: savedProvider && !savedModelId
+				? ((preferredProviderModelId
+						? scopedModels.find((sm) => sm.model.provider === savedProvider && sm.model.id === preferredProviderModelId)
+						: undefined) ?? scopedModels.find((sm) => sm.model.provider === savedProvider))
+				: undefined;
 
 		if (savedInScope) {
 			options.model = savedInScope.model;

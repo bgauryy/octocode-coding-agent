@@ -589,6 +589,7 @@
   "indexes": [
     "agent_events_agent",
     "agent_events_session",
+    "agent_events_time",
     "agent_events_workspace",
     "agent_runs_agent",
     "agent_runs_item",

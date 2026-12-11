@@ -189,6 +189,11 @@ export function createClientUi(ports: ClientUiPorts): ClientUi {
 					},
 				}
 			: {}),
+		// A notice filed as a warning is listed in the client's warnings summary (`host.meta.warnings`); printing it into
+		// the transcript as well showed every startup warning twice (`SessionUI.notify`).
+		notify: (message, type, warning) => {
+			if (!warning) base.notify(message, type);
+		},
 		// The client draws statuses in its footer (`host.footer.statuses`), not as requests.
 		setStatus: (key, text, tone) => ports.setStatus(key, text, tone),
 		setWorkingMessage: (message) =>

@@ -5,7 +5,7 @@
  * children never inherit it. The first frame must be `hello` within the deadline, at this protocol version.
  */
 
-import { type ChildProcess, spawn } from "node:child_process";
+import { Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import {
 	type ApplicationFrame,
@@ -16,6 +16,7 @@ import {
 	type TerminalHello,
 	type TerminalHostFrame,
 } from "@octocodeai/octocode-contracts";
+import { hostChannelFd } from "./host-channel.ts";
 import { encodeApplicationFrame, isEncodedApplicationFrame } from "../../core/application/service/frames.ts";
 
 /**
@@ -35,10 +36,22 @@ export const MAX_CLIENT_LINE_CHARS = 32 * 1024 * 1024;
 /** The fd the client reads frames from (`--ipc-fd 3`). */
 const IPC_FD = 3;
 
-export interface SpawnClientOptions {
+export interface AdoptClientOptions {
 	/** Defaults to `HELLO_DEADLINE_MS`. */
 	helloDeadlineMs?: number;
-	env?: NodeJS.ProcessEnv;
+	/** The inherited channel; defaults to fd 3. */
+	fd?: number;
+	/** The channel itself, when the caller owns the socket already (tests). */
+	channel?: Duplex;
+}
+
+let adopted: TerminalClient | undefined;
+
+/** The one client of this process: pre-session questions and the session share it. */
+export function hostClient(env: NodeJS.ProcessEnv = process.env): TerminalClient | undefined {
+	const fd = hostChannelFd(env);
+	if (fd === undefined) return undefined;
+	return (adopted ??= adoptClient({ fd }));
 }
 
 export interface TerminalClient {
@@ -56,14 +69,19 @@ export interface TerminalClient {
 	frames: AsyncIterable<TerminalClientFrame>;
 	/** The client's `hello`. Rejects (and the client is killed) on a deadline, a protocol mismatch or an early exit. */
 	hello: Promise<TerminalHello>;
-	/** The client's exit code; `null` when a signal ended it or it never started. */
+	/** Resolves (with `null`: the client's own exit status belongs to its parent) when the channel closes. */
 	exited: Promise<number | null>;
 	/** Whether the channel is closed (the client exited, closed fd 3 or was killed): `signal.aborted`. */
 	readonly closed: boolean;
 	/** Aborts once, when the channel closes: the one lifecycle signal everything the bridge holds follows. */
 	readonly signal: AbortSignal;
-	/** Ends the client and the channel; safe to call more than once. */
+	/** Closes the channel, which ends the client; safe to call more than once. */
 	kill(signal?: NodeJS.Signals): void;
+	/**
+	 * Stops the one consumer of `frames` (a pending read ends) and lets another start; frames that arrive between are
+	 * kept for it. Pre-session questions and the session read the same channel one after the other.
+	 */
+	releaseFrames(): void;
 }
 
 /** `send` after the client has gone. */
@@ -104,6 +122,14 @@ class FrameQueue implements AsyncIterable<TerminalClientFrame> {
 		else waiter.resolve({ value: undefined, done: true });
 	}
 
+	/** Ends the consumer's pending read and lets a new consumer start; the queue itself stays open. */
+	release(): void {
+		this.taken = false;
+		const waiter = this.waiter;
+		this.waiter = undefined;
+		waiter?.resolve({ value: undefined, done: true });
+	}
+
 	[Symbol.asyncIterator](): AsyncIterator<TerminalClientFrame> {
 		if (this.taken) throw new Error("The terminal client's frames have one consumer");
 		this.taken = true;
@@ -139,16 +165,13 @@ const isPeerGone = (error: Error): boolean => {
 };
 
 /**
- * Starts `binary` with `--ipc-fd 3` before `args`, the terminal on stdin, stdout and stderr, and a socketpair end as
- * fd 3. Unix only: Windows has no Rust terminal UI: print mode is the way there.
+ * Adopts the host channel the launcher passed (`OCTOCODE_TERMINAL_HOST_FD`, fd 3): the terminal client is this
+ * process's parent and owns the terminal; this process is its host. Unix only: Windows has no Rust terminal UI: print
+ * mode is the way there.
  */
-export function spawnClient(binary: string, args: readonly string[], options: SpawnClientOptions = {}): TerminalClient {
+export function adoptClient(options: AdoptClientOptions = {}): TerminalClient {
 	if (process.platform === "win32") throw new Error("The Rust terminal client needs a Unix system");
-	const child: ChildProcess = spawn(binary, ["--ipc-fd", String(IPC_FD), ...args], {
-		stdio: ["inherit", "inherit", "inherit", "pipe"],
-		...(options.env ? { env: options.env } : {}),
-	});
-	const channel = child.stdio[IPC_FD] as Duplex | null;
+	const channel: Duplex = options.channel ?? new Socket({ fd: options.fd ?? IPC_FD, readable: true, writable: true });
 	const queue = new FrameQueue();
 	const closing = new AbortController();
 	let greeted = false;
@@ -180,15 +203,13 @@ export function spawnClient(binary: string, args: readonly string[], options: Sp
 		clearTimeout(deadline);
 		for (const resolve of drainWaiters) resolve();
 		drainWaiters.clear();
-		if (channel && !channel.destroyed) channel.destroy();
+		if (!channel.destroyed) channel.destroy();
 		queue.end(error);
+		exitResolve(null);
 		failHello(error ?? new Error("The terminal client closed its channel before hello"));
 	};
 
-	const kill = (signal: NodeJS.Signals = "SIGTERM") => {
-		if (child.exitCode === null && child.signalCode === null && child.pid !== undefined) child.kill(signal);
-		close();
-	};
+	const kill = () => close();
 
 	const deadlineMs = options.helloDeadlineMs ?? HELLO_DEADLINE_MS;
 	const deadline = setTimeout(
@@ -197,7 +218,7 @@ export function spawnClient(binary: string, args: readonly string[], options: Sp
 	);
 
 	const write = (frame: TerminalHostFrame): Promise<void> => {
-		if (closing.signal.aborted || !channel || channel.destroyed) throw new TransportClosedError();
+		if (closing.signal.aborted || channel.destroyed) throw new TransportClosedError();
 		if (channel.write(frameLine(frame))) return Promise.resolve();
 		return new Promise<void>((resolve) => {
 			const done = () => {
@@ -281,19 +302,7 @@ export function spawnClient(binary: string, args: readonly string[], options: Sp
 		else refuse(value, describeTerminalClientFrameError(value) ?? "invalid frame");
 	};
 
-	child.once("error", (error) => {
-		close(error);
-		exitResolve(null);
-	});
-	child.once("exit", (code) => {
-		exitResolve(code);
-		// The channel may still hold the client's last lines: close once it ends, or now if it already has.
-		if (!channel || channel.readableEnded || channel.destroyed) close();
-	});
-
-	if (!channel) {
-		close(new Error("The terminal client has no fd 3"));
-	} else {
+	{
 		// The open line's pieces, joined once its newline arrives: only each new chunk is searched, so a long line (an
 		// image upload) costs one copy instead of one per chunk.
 		let pieces: string[] = [];
@@ -345,5 +354,6 @@ export function spawnClient(binary: string, args: readonly string[], options: Sp
 		},
 		signal: closing.signal,
 		kill,
+		releaseFrames: () => queue.release(),
 	};
 }

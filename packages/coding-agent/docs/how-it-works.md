@@ -144,7 +144,7 @@ One delivery builds one message from its entries:
 - Entries with the same coalescing key (a job's id and start time, a child's report id, an idle-item set) become one line with a count.
 - A batch shows at most 20 lines. Past that, event sources take turns round-robin so one chatty child cannot hide the others; the rest is a count and the range of log numbers that holds them.
 - Your text goes first, then events in arrival order, urgent ones ahead of regular ones.
-- Every woken batch also leaves one dim `woke` row in the transcript (one line per event when expanded). The row is not sent to the model.
+- A woken batch leaves no row in the transcript: the model receives the events as messages.
 - An idle-item nudge is skipped when the run that just ended wrote that item (a note, completion, claim, close or step, or a delegation to it) or when a running background `bash` job names it with its `item`; the turn line counts the skipped nudges (`1 nudge dropped`). Being woken about an item does not skip it, and a skipped item is named after a later run that left it alone.
 
 ### Queued messages

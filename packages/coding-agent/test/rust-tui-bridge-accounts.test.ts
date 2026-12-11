@@ -29,7 +29,7 @@ async function start(options: { noModel?: boolean } = {}) {
 		else process.env[ENV_AGENT_DIR] = previous;
 	});
 	if (options.noModel) Object.defineProperty(env.runtime.session, "model", { get: () => undefined });
-	void runRustTuiMode(env.runtime, { binary: peer.binary, consoleLogFile: join(env.dir, "console.log") });
+	void runRustTuiMode(env.runtime, { client: peer.client, consoleLogFile: join(env.dir, "console.log") });
 	const client = await peer.connected;
 	client.send(helloFrame());
 	await client.wait((frame) => frame.type === "snapshot");

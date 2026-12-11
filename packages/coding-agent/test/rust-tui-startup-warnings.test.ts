@@ -1,9 +1,18 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { TerminalHostFrame } from "@octocodeai/octocode-contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { WarningRegistry } from "../src/core/application/warnings.ts";
+import { getWarningRegistry, resetWarningRegistry, WarningRegistry } from "../src/core/application/warnings.ts";
 import type { CrashRecord } from "../src/core/crash-log.ts";
 import { warningsReply } from "../src/core/slash/warnings.ts";
 import { startupStrip } from "../src/core/startup/strip.ts";
 import { reportSessionStartupWarnings, reportTmuxWarning } from "../src/core/startup/session-warnings.ts";
+import { reportStartupDiagnostics, reportStartupWarnings } from "../src/core/startup/warning-reports.ts";
+import { Bridge } from "../src/modes/rust-tui/bridge.ts";
+import { context as contextSlash } from "../src/modes/rust-tui/slash-reports.ts";
+import { startupNotices } from "../src/modes/rust-tui/surfaces.ts";
+import { createPeer, helloFrame } from "./rust-tui-bridge-peer.ts";
 import { createBridgeRuntime } from "./rust-tui-bridge-runtime.ts";
 
 /**
@@ -14,6 +23,7 @@ import { createBridgeRuntime } from "./rust-tui-bridge-runtime.ts";
 const cleanups: Array<() => unknown> = [];
 afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+	resetWarningRegistry();
 	vi.restoreAllMocks();
 });
 
@@ -116,5 +126,155 @@ describe("/warnings", () => {
 	it("says so when nothing is unresolved and refuses other arguments", () => {
 		expect(warningsReply("", [])).toEqual({ kind: "text", text: "No warnings." });
 		expect(warningsReply("bogus", registry.list())).toEqual({ kind: "usage", text: "Usage: /warnings [text]" });
+	});
+});
+
+describe("rust-tui warning fixes", () => {
+	it("batches startup warnings and diagnostics so listeners fire once per batch", () => {
+		const registry = new WarningRegistry();
+		const seen = vi.fn();
+		registry.onChange(seen);
+		reportStartupWarnings(
+			[
+				{ text: "First warning", details: [] },
+				{ text: "Second warning", details: [] },
+			],
+			[{ text: "1 duplicate skill skipped", details: [] }],
+			registry,
+		);
+		expect(seen).toHaveBeenCalledTimes(1);
+
+		reportStartupDiagnostics(
+			[
+				{ type: "warning", message: "Bad settings 1" },
+				{ type: "error", message: "Bad settings 2" },
+			],
+			() => {},
+			registry,
+		);
+		expect(seen).toHaveBeenCalledTimes(2);
+	});
+
+	it("preserves process-level startup warnings across rebind and re-files session warnings", async () => {
+		resetWarningRegistry();
+		const peer = createPeer();
+		cleanups.push(peer.close);
+		const env = await createBridgeRuntime();
+		cleanups.push(env.cleanup);
+		const bridge = new Bridge(env.runtime, peer.client, helloFrame());
+		await bridge.bind();
+		bridge.greet();
+
+		const registry = getWarningRegistry();
+		registry.report({
+			id: "settings:startup:0",
+			source: "settings",
+			severity: "warning",
+			title: "Bad json",
+			detail: [],
+		});
+		registry.report({ id: "terminal:tmux", source: "terminal", severity: "warning", title: "tmux", detail: [] });
+		registry.report({
+			id: "routing:saved-default",
+			source: "routing",
+			severity: "warning",
+			title: "fallback",
+			detail: [],
+		});
+		registry.report({
+			id: "notice:warning:old",
+			source: "notice",
+			severity: "warning",
+			title: "Old session notice",
+			detail: [],
+		});
+
+		vi.spyOn(env.runtime.session.featureHost, "getCommandDiagnostics").mockReturnValue([
+			{ type: "error", message: "rebound feature problem", path: "/tmp/feature.ts" },
+		]);
+
+		await bridge.rebind();
+
+		const ids = registry.list().map((entry) => entry.id);
+		expect(ids).toContain("settings:startup:0");
+		expect(ids).toContain("terminal:tmux");
+		expect(ids).toContain("routing:saved-default");
+		expect(ids).toContain("features:feature:problems");
+		expect(ids).not.toContain("notice:warning:old");
+	});
+
+	it("records bridge.notice warning/error in WarningRegistry, skips info, and routes /context warnings as warning", async () => {
+		resetWarningRegistry();
+		const peer = createPeer();
+		cleanups.push(peer.close);
+		const env = await createBridgeRuntime();
+		cleanups.push(env.cleanup);
+		const sent: TerminalHostFrame[] = [];
+		vi.spyOn(peer.client, "send").mockImplementation(async (frame) => {
+			sent.push(frame);
+		});
+		const bridge = new Bridge(env.runtime, peer.client, helloFrame());
+
+		bridge.notice("Just FYI", "info");
+		expect(getWarningRegistry().list()).toHaveLength(0);
+
+		bridge.notice("Something broke\nLine 2", "error");
+		bridge.notice("Careful", "warning");
+		const entries = getWarningRegistry().list();
+		expect(entries).toHaveLength(2);
+		expect(entries[0]).toMatchObject({
+			source: "notice",
+			severity: "error",
+			title: "Something broke",
+			detail: ["Line 2"],
+		});
+		expect(entries[1]).toMatchObject({ source: "notice", severity: "warning", title: "Careful", detail: [] });
+
+		const sentCount = sent.length;
+		const outcome = await contextSlash(bridge, "not-a-number");
+		expect(outcome).toEqual({ kind: "ran", command: "context" });
+		const newNotices = sent
+			.slice(sentCount)
+			.filter((frame) => frame.type === "ui.request" && frame.request.method === "notify");
+		expect(newNotices).toHaveLength(1);
+		expect(newNotices[0]).toMatchObject({
+			type: "ui.request",
+			request: { method: "notify", notifyType: "warning", message: expect.stringContaining("Usage: /context") },
+		});
+		expect(
+			getWarningRegistry()
+				.list()
+				.some((entry) => entry.title.includes("Usage: /context")),
+		).toBe(true);
+	});
+
+	it("does not emit duplicate keybinding warning notices in startupNotices", async () => {
+		resetWarningRegistry();
+		const dir = mkdtempSync(join(tmpdir(), "kb-dedup-"));
+		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		writeFileSync(join(dir, "keybindings.json"), "{ invalid json");
+		const prevAgentDir = process.env.OCTOCODE_CODING_AGENT_DIR;
+		process.env.OCTOCODE_CODING_AGENT_DIR = dir;
+		cleanups.push(() => {
+			if (prevAgentDir === undefined) delete process.env.OCTOCODE_CODING_AGENT_DIR;
+			else process.env.OCTOCODE_CODING_AGENT_DIR = prevAgentDir;
+		});
+
+		const peer = createPeer();
+		cleanups.push(peer.close);
+		const env = await createBridgeRuntime();
+		cleanups.push(env.cleanup);
+		const sent: TerminalHostFrame[] = [];
+		vi.spyOn(peer.client, "send").mockImplementation(async (frame) => {
+			sent.push(frame);
+		});
+		const bridge = new Bridge(env.runtime, peer.client, helloFrame());
+
+		startupNotices(bridge);
+		const warningNotices = sent.filter(
+			(frame) =>
+				frame.type === "ui.request" && frame.request.method === "notify" && frame.request.notifyType === "warning",
+		);
+		expect(warningNotices).toHaveLength(0);
 	});
 });

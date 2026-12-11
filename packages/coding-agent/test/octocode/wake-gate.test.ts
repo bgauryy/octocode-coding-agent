@@ -12,11 +12,10 @@ import { describeMembers } from "../../src/octocode/team/member-list.ts";
 import type { Team } from "../../src/octocode/team/session.ts";
 import { turnLineText } from "../../src/octocode/ui/turn-line.ts";
 import type { AgentEvent } from "../../src/octocode/wake/catalog.ts";
-import { WAKE_TYPE, wakeGateOf } from "../../src/octocode/wake/gate.ts";
+import { wakeGateOf } from "../../src/octocode/wake/gate.ts";
 import { registerWake, writtenRefs } from "../../src/octocode/wake/register.ts";
 import { eventWindowMs } from "../../src/octocode/wake/session-signals.ts";
 import { MemoryEventStore } from "../../src/octocode/events/loop/store.ts";
-import { collapsedWakeRow, wakeLines } from "../../src/octocode/ui/wake-row.ts";
 import { sendAgentReport } from "../../src/octocode/subagents/handoff/wake.ts";
 import { carryCustomReceipt, markCustomMessageAdmitted } from "../../src/core/agent-session/custom-receipt.ts";
 import { RUNTIME_DEFAULTS } from "../../src/core/settings-schema/runtime.ts";
@@ -294,14 +293,13 @@ describe("hold window", () => {
 	});
 });
 
-describe("woke row", () => {
+describe("no woke row", () => {
 	const msg = { customType: "octocode-hook-context", content: "hidden", display: false };
 
-	it("draws one row for every wake of a batch before the run's first request, and none for a user prompt", async () => {
+	it("writes no transcript row for the wakes of a batch", async () => {
 		const s = setup();
 		await s.fake.emit("agent_start", {}, s.ctx);
 		await s.fake.emit("agent_settled", { aborted: false }, s.ctx);
-		expect(s.fake.entries).toHaveLength(0);
 		sendAgentReport(
 			s.fake.api,
 			{
@@ -318,34 +316,20 @@ describe("woke row", () => {
 			triggerTurn: true,
 		});
 		await s.fake.emit("agent_start", {}, s.ctx);
-		expect(s.fake.entries).toHaveLength(1);
-		const [entry] = s.fake.entries;
-		expect(entry.customType).toBe(WAKE_TYPE);
-		expect(wakeLines(entry.data)[0]).toMatchObject({
-			kind: "agent.report",
-			from: "child jolly-reef",
-			data: { agent: "jolly-reef", outcome: "done", item: "B526" },
-		});
-		expect(wakeLines(entry.data).map((line) => line.label)).toEqual([
-			"report jolly-reef done (B526)",
-			"job bash-5 exit 0 \u00b7 4s",
-		]);
-		// The next segment of the same run has nothing new to say.
-		await s.fake.emit("agent_start", {}, s.ctx);
-		expect(s.fake.entries).toHaveLength(1);
+		expect(s.fake.entries).toEqual([]);
+		expect(s.fake.sent.length).toBeGreaterThan(0);
 	});
 
-	it("shows a hidden idle-item nudge", async () => {
+	it("writes no row for a hidden idle-item nudge", async () => {
 		const s = setup();
-		const ref = s.hold("orphan");
+		s.hold("orphan");
 		s.runs.running.set("child", undefined);
 		await s.run();
 		await s.fake.emit("agent_start", {}, s.ctx);
-		const [entry] = s.fake.entries;
-		expect(wakeLines(entry.data)[0].label).toBe(`${ref} idle: you hold it, nothing works on it`);
+		expect(s.fake.entries).toEqual([]);
 	});
 
-	it("draws nothing without a terminal, and never lists a message that starts no turn", async () => {
+	it("draws nothing, for a message that starts no turn or one that does", async () => {
 		const s = setup();
 		wakeGateOf(s.fake.api).emit({ kind: "peer.notice", text: "quiet", seq: 1 }, msg, { triggerTurn: false });
 		await s.fake.emit("agent_start", {}, s.ctx);
@@ -354,16 +338,6 @@ describe("woke row", () => {
 		await s.fake.emit("agent_settled", { aborted: false }, s.ctx);
 		await s.fake.emit("agent_start", {}, { ...s.ctx, hasUI: false });
 		expect(s.fake.entries).toHaveLength(0);
-	});
-
-	it("clips the collapsed row to the width with a count of the rest", () => {
-		const lines = ["report a done", "job bash-1 exit 0", "job bash-2 exit 1"].map((label) => ({ kind: "x", label }));
-		expect(collapsedWakeRow(lines, 200)).toBe(
-			"\u26a1 woke \u00b7 report a done \u00b7 job bash-1 exit 0 \u00b7 job bash-2 exit 1",
-		);
-		const narrow = collapsedWakeRow(lines, 45);
-		expect(narrow).toBe("\u26a1 woke \u00b7 report a done \u00b7 +2 more");
-		expect(narrow.length).toBeLessThanOrEqual(45);
 	});
 });
 
@@ -493,7 +467,7 @@ describe("a hold does not delay what a busy run takes", () => {
 	});
 });
 
-describe("woke row lines", () => {
+describe("wake sends", () => {
 	const msg = { customType: "octocode-hook-context", content: "hidden", display: false };
 	const mail = (id: number): AgentEvent => ({
 		kind: "agent.message",
@@ -501,76 +475,6 @@ describe("woke row lines", () => {
 		id,
 		replyRequired: false,
 		interrupt: false,
-	});
-	const lines = (s: ReturnType<typeof setup>) => s.fake.entries.flatMap((entry) => wakeLines(entry.data));
-
-	it("lists an event once when its key was already listed in the batch", async () => {
-		const s = setup();
-		s.gate.emit(mail(7), msg, { triggerTurn: true });
-		s.gate.emit(mail(7), msg, { triggerTurn: true });
-		s.gate.emit(mail(8), msg, { triggerTurn: true });
-		await s.fake.emit("agent_start", {}, s.ctx);
-		expect(lines(s).map((line) => line.label)).toEqual(["message #7 from a", "message #8 from a"]);
-		// The messages themselves are all sent: only the row line is deduplicated.
-		expect(s.fake.sent).toHaveLength(3);
-	});
-
-	it("lists the event again in a later batch", async () => {
-		const s = setup();
-		s.gate.emit(mail(7), msg, { triggerTurn: true });
-		await s.fake.emit("agent_start", {}, s.ctx);
-		await s.fake.emit("agent_settled", { aborted: false }, s.ctx);
-		s.gate.emit(mail(7), msg, { triggerTurn: true });
-		await s.fake.emit("agent_start", {}, s.ctx);
-		expect(lines(s)).toHaveLength(2);
-	});
-
-	it("takes a line back when its send throws, so the next run is not shown as woken by it", async () => {
-		const s = setup();
-		const send = s.fake.api.session.sendMessage;
-		(s.fake.api.session as unknown as { sendMessage: () => never }).sendMessage = () => {
-			throw new Error("not ready");
-		};
-		expect(() => s.gate.emit(mail(1), msg, { triggerTurn: true })).toThrow("not ready");
-		(s.fake.api.session as unknown as { sendMessage: typeof send }).sendMessage = send;
-		await s.fake.emit("agent_start", {}, s.ctx);
-		expect(s.fake.entries).toHaveLength(0);
-	});
-
-	it("takes a line back when its send is rejected, and keeps the line of a duplicate that was accepted", async () => {
-		const s = setup();
-		let reject: (error: Error) => void = () => undefined;
-		(s.fake.api.session as unknown as { sendMessage: () => Promise<void> }).sendMessage = () =>
-			new Promise<void>((_resolve, fail) => {
-				reject = fail;
-			});
-		const failing = s.gate.emit(mail(1), msg, { triggerTurn: true }) as Promise<void>;
-		reject(new Error("nope"));
-		await expect(failing).rejects.toThrow("nope");
-		await s.fake.emit("agent_start", {}, s.ctx);
-		expect(s.fake.entries).toHaveLength(0);
-		await s.fake.emit("agent_settled", { aborted: false }, s.ctx);
-		// Two sends of one event: one fails, the other stands, so the line stays.
-		const first = s.gate.emit(mail(2), msg, { triggerTurn: true }) as Promise<void>;
-		const firstReject = reject;
-		void s.gate.emit(mail(2), msg, { triggerTurn: true });
-		firstReject(new Error("nope"));
-		await expect(first).rejects.toThrow("nope");
-		await s.fake.emit("agent_start", {}, s.ctx);
-		expect(lines(s).map((line) => line.label)).toEqual(["message #2 from a"]);
-	});
-
-	it("takes a line back when a held send fails at release", async () => {
-		vi.useFakeTimers();
-		const s = await active({ runtime: { eventWindowSeconds: 2 } });
-		(s.fake.api.session as unknown as { sendMessage: () => never }).sendMessage = () => {
-			throw new Error("closed");
-		};
-		await s.gate.emit(mail(3), msg, { triggerTurn: true });
-		vi.advanceTimersByTime(2000);
-		expect(s.store.unread().map((event) => event.topic)).toEqual(["agent.message"]);
-		await s.fake.emit("agent_start", {}, s.ctx);
-		expect(s.fake.entries).toHaveLength(0);
 	});
 
 	it("keeps the live loop attached and never calls onDropped when an admitted woken run later errors", async () => {
