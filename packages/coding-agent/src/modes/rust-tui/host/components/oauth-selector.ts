@@ -1,4 +1,3 @@
-import type { ApiKeyAuth, AuthCheck, OAuthAuth } from "@octocodeai/octocode-ai";
 import { Container, type Focusable, ListView, Spacer, TruncatedText, truncateToWidth } from "@octocodeai/octocode-tui";
 import { HintBar, keyText, moveHint, type RankedHint } from "../../../../theme/theme-tui-helpers.ts";
 import { selectedText } from "../../../../theme/gradients.ts";
@@ -6,28 +5,8 @@ import { theme } from "../../../../theme/theme.ts";
 import { DynamicBorder } from "../../../../theme/dynamic-border.ts";
 import { listRows, listTheme, syncEmpty, typeKeepingSelection } from "../../../../theme/list-kit.ts";
 import { plainText } from "../../../../theme/styled-line.ts";
-
-export type AuthSelectorProvider = {
-	detail?: string;
-	id: string;
-	name: string;
-	authType: "oauth" | "api_key";
-	method?: ApiKeyAuth | OAuthAuth;
-	status?: AuthCheck;
-	/**
-	 * Whether the provider's OAuth sign-in is backed by a subscription. `false` labels it as an account;
-	 * unset keeps the "subscription" label.
-	 */
-	subscription?: boolean;
-};
-
-export function formatAuthSelectorProviderType(
-	authType: AuthSelectorProvider["authType"],
-	subscription?: boolean,
-): string {
-	if (authType === "api_key") return "API key";
-	return subscription === false ? "account" : "subscription";
-}
+import { type AuthSelectorProvider, formatAuthSelectorProviderType } from "../auth-provider-type.ts";
+export { type AuthSelectorProvider, formatAuthSelectorProviderType } from "../auth-provider-type.ts";
 
 /** Themed suffix describing whether and how a login option is configured, for example " ✓ configured". */
 function formatAuthSelectorProviderStatus(provider: AuthSelectorProvider): string {

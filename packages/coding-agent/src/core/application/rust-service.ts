@@ -100,14 +100,14 @@ export class RustApplicationService implements LocalApplicationPort<AgentSession
 		if (!addon?.ApplicationProjection) throw new Error("The Rust core addon is missing (yarn build:rust)");
 		this.session = session;
 		this.onDispose = onDispose;
-		this.projection = new addon.ApplicationProjection(session.sessionId, randomUUID(), false);
+		this.projection = new addon.ApplicationProjection(session.sessionId ?? "", randomUUID(), false);
 		this.lane = new ProjectionLane(this.projection, session, () =>
 			this.delivery.run(() => this.safely(() => this.feedStep(emptyStep))),
 		);
 		this.stream = new RustFrameStream(this.projection, (error) => this.publish(contentUnavailableError(error)));
 		this.facts = new SessionFacts(() => this.session, this.state);
 		this.display = projectionDisplay((name) => this.session.getToolRenderers?.(name)?.display);
-		this.state.setState({ sessionId: session.sessionId, model: applicationModel(session) });
+		this.state.setState({ sessionId: session.sessionId ?? "", model: applicationModel(session) });
 		this.stopWarnings = this.warnings.onChange(() => this.announceWarnings());
 	}
 

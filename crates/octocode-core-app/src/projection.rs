@@ -27,6 +27,67 @@ const CAPABILITIES: [&str; 7] = [
     "setThinking",
 ];
 
+/// Pre-extracted metadata for an encoded frame in `Received::frames`, so N-API never re-parses serialized JSON.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrameMeta {
+    /// `event` or `delta` (a `message.delta` eligible for window coalescing).
+    pub kind: &'static str,
+    pub sequence: u64,
+    pub message_id: Option<String>,
+    pub block: Option<u32>,
+    pub delta: Option<String>,
+    pub has_full: bool,
+}
+
+impl FrameMeta {
+    /// Extracts frame metadata directly from the in-memory wired event before JSON serialization.
+    #[must_use]
+    pub fn from_wired_event(sequence: u64, wired: &Value) -> Self {
+        if str_at(wired, "type") == Some("message.delta") {
+            let appends = wired.get("text").is_none()
+                && wired.get("content").is_none()
+                && wired.get("full").is_none();
+            if let Some(message_id) = str_at(wired, "messageId") {
+                if appends
+                    && let Some(block) = wired.get("block").and_then(Value::as_object)
+                    && let Some(index) = block
+                        .get("index")
+                        .and_then(Value::as_u64)
+                        .and_then(|v| u32::try_from(v).ok())
+                    && let Some(delta) = str_at(wired, "delta")
+                {
+                    return Self {
+                        kind: "delta",
+                        sequence,
+                        message_id: Some(message_id.to_owned()),
+                        block: Some(index),
+                        delta: Some(delta.to_owned()),
+                        has_full: block.get("full").is_some_and(|v| !v.is_null()),
+                    };
+                }
+                if wired.get("block").is_none() {
+                    return Self {
+                        kind: "delta",
+                        sequence,
+                        message_id: Some(message_id.to_owned()),
+                        block: None,
+                        delta: None,
+                        has_full: false,
+                    };
+                }
+            }
+        }
+        Self {
+            kind: "event",
+            sequence,
+            message_id: None,
+            block: None,
+            delta: None,
+            has_full: false,
+        }
+    }
+}
+
 /// What one session event produced.
 #[derive(Default)]
 pub struct Received {
@@ -34,6 +95,8 @@ pub struct Received {
     pub events: Vec<Value>,
     /// Encoded frames for every open view.
     pub frames: Vec<String>,
+    /// Parallel metadata for `frames` so hosts avoid re-parsing every encoded JSON frame.
+    pub frame_metas: Vec<FrameMeta>,
 }
 
 /// Event frames kept for reconnecting views: at most 200 within 256 KB of encoded text.
@@ -633,9 +696,11 @@ impl Projection {
         if !self.connected && self.views == 0 {
             return;
         }
+        let meta = FrameMeta::from_wired_event(self.sequence, &wired);
         let line = to_js_json(&self.frame("event", Some(("event", wired))));
         self.replay.push(self.sequence, line.clone());
         out.frames.push(line);
+        out.frame_metas.push(meta);
     }
 
     /// `ApplicationService.publish`: the lifecycle fact, the tool row and the stream, then the listeners.

@@ -1250,7 +1250,7 @@ impl AskLayer {
 
     fn tabs_line(&self, ctx: &Ctx<'_>) -> (Line<'static>, Vec<(u16, u16, usize)>) {
         let theme = ctx.theme;
-        let selected_bg = Style::default().bg(theme.bg(Token::SelectedBg));
+        let selected_bg = crate::ui::design::selected_row_style(theme);
         let mut spans: Vec<Span<'static>> = Vec::new();
         let mut spots = Vec::new();
         let mut column: u16 = 0;

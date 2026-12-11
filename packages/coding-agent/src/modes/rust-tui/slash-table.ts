@@ -14,7 +14,7 @@ import { splitConfigWords, runConfigWords } from "../../configuration/command.ts
 import { formatSessionReport } from "../../octocode/shared/session-report.ts";
 import { findCommand } from "./host/command-menu.ts";
 import { projectDefaultOverrideWarning } from "./host/default-model.ts";
-import { statusReportLine } from "./host/footer-status-report.ts";
+import { statusReportLine } from "./host/status-report-line.ts";
 import { formatResumeCommand } from "./host/helpers.ts";
 import { handleModelCommand, handleThinkingCommand } from "../../core/slash/model.ts";
 import type { Bridge } from "./bridge.ts";

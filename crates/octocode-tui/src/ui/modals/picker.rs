@@ -507,8 +507,9 @@ pub fn draw_rows(
                     .patch_style(ratatui::style::Style::default().add_modifier(Modifier::BOLD));
             }
             if is_selected && spec.fill {
-                buf.set_style(rect, theme.style(Token::SelectedBg));
-                drawn = drawn.patch_style(theme.style(Token::SelectedBg));
+                let selected = crate::ui::design::selected_row_style(theme);
+                buf.set_style(rect, selected);
+                drawn = drawn.patch_style(selected);
             }
             buf.set_line(rect.x, rect.y, &drawn, rect.width);
         }

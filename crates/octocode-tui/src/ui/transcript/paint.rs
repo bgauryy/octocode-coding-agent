@@ -283,9 +283,7 @@ pub(super) fn paint_pill(
         return;
     }
     blank_if_cut(buf, row, body.x, column, text_width, right_edge);
-    let style = Style::default()
-        .bg(ctx.theme.bg(Token::SelectedBg))
-        .fg(ctx.theme.fg(Token::Text));
+    let style = crate::ui::design::selected_row_style(ctx.theme).fg(ctx.theme.fg(Token::Text));
     buf.set_stringn(column, row, &text, usize::from(text_width), style);
     view.interact.add(Region::new(
         Rect {

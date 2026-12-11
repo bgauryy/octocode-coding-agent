@@ -1,34 +1,10 @@
-import { GLYPH, Spacer, ThemedText } from "@octocodeai/octocode-tui";
-import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
+import { Spacer, ThemedText } from "@octocodeai/octocode-tui";
 import { theme } from "../../../theme/theme.ts";
 import type { InteractiveModeHost } from "./host.ts";
+import { statusReportLine } from "./status-report-line.ts";
+export { statusReportLine } from "./status-report-line.ts";
 
 type FooterStatusHost = Pick<InteractiveModeHost, "chatContainer" | "footerDataProvider" | "ui" | "uiStore">;
-
-/** A status key as a reader names it: `octocode-backlog` reads `backlog`; the `octocode-` prefix is the owner's. */
-const statusLabel = (key: string): string =>
-	sanitizeTerminalText(key)
-		.replace(/\s+/g, " ")
-		.trim()
-		.replace(/^octocode-/, "");
-
-/** Leading severity glyphs and variation selectors stripped from alert text before prepending the canonical mark. */
-const LEADING_SEVERITY_GLYPH = /^(?:[⚠✗✓!\uFE0E\uFE0F]+\s*)+/u;
-
-/**
- * One status as a line: the mark and word of its state (`⚠`, `✗`) in its tone, then its label and text. A text that
- * names itself (`⏵⏵ permission: full`) is not labelled again.
- */
-export function statusReportLine(key: string, entry: { text: string; tone?: string }): string {
-	// The word as well as the mark, so the severity survives copying, screen readers and terminals without colour.
-	const mark =
-		entry.tone === "error" ? `${GLYPH.failed} ERROR · ` : entry.tone === "warning" ? `${GLYPH.warning} WARNING · ` : "";
-	const rawText = sanitizeTerminalText(entry.text);
-	const text = mark ? rawText.replace(LEADING_SEVERITY_GLYPH, "") : rawText;
-	const label = statusLabel(key);
-	const named = text.toLowerCase().includes(`${label.toLowerCase()}:`);
-	return `${mark}${named || !label ? "" : `${label}: `}${text}`;
-}
 
 /** Keep complete status details in the transcript when the compact footer cannot show them. */
 export function showFooterStatusReport(host: FooterStatusHost): void {

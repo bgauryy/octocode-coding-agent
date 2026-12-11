@@ -17,7 +17,7 @@ import {
 import { findLeaf } from "../../configuration/settings-leaves.ts";
 import { getAvailableThemesWithPaths, getThemeByName } from "../../theme/theme-loader.ts";
 import { parseAutoThemeSetting } from "../../theme/theme-terminal.ts";
-import { isLiveSetting } from "./host/live-settings.ts";
+import { isLiveSetting } from "./live-setting-keys.ts";
 import type { Bridge } from "./bridge.ts";
 
 type Catalog = TerminalResponseData<"settings.list">;

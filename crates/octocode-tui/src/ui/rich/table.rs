@@ -6,7 +6,6 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
 use serde::Deserialize;
 
 use crate::text::str_width;
@@ -229,7 +228,7 @@ impl TableBlock {
             let highlighted = !is_header && self.selected == Some(data_index);
             let mut style = if is_header { header_style } else { body };
             if highlighted {
-                style = style.patch(Style::default().bg(ctx.theme.bg(Token::SelectedBg)));
+                style = style.patch(crate::ui::design::selected_row_style(ctx.theme));
             }
             for line in 0..height {
                 let row_y = y.saturating_add(line);

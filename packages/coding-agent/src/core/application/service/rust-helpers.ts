@@ -255,10 +255,11 @@ export function syncProjectedSession(options: {
 	onError?: (error: unknown) => void;
 }): unknown {
 	const { session, currentSession, attached, state, facts, projection, display, project, feedStep, onError } = options;
-	if (currentSession !== session.sessionId) {
+	const sessionId = session.sessionId ?? "";
+	if (currentSession !== sessionId) {
 		facts.reset();
 		state.setState({
-			...initialApplicationState(session.sessionId),
+			...initialApplicationState(sessionId),
 			revision: state.getState().revision,
 			model: applicationModel(session),
 		});
@@ -269,7 +270,7 @@ export function syncProjectedSession(options: {
 	const errors: unknown[] = [];
 	const messagesJson = safeMessagesJson(session.messages ?? [], (error) => errors.push(error));
 	feedStep(() =>
-		projection.syncContext(session.sessionId, messagesJson, JSON.stringify(branch), attached, display, project),
+		projection.syncContext(sessionId, messagesJson, JSON.stringify(branch), attached, display, project),
 	);
 	projection.accept(JSON.stringify({ type: "session.model", model: applicationModel(session) }));
 	for (const error of errors) onError?.(error);

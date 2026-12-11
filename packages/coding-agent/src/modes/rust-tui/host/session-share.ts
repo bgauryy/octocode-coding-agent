@@ -9,6 +9,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { getShareViewerUrl } from "../../../config.ts";
 import type { AgentSession } from "../../../core/agent-session.ts";
+import { theme } from "../../../theme/theme.ts";
 import type { StatusText } from "./types.ts";
 
 /** A running upload as the screen shows it. */

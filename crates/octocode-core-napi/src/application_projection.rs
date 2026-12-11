@@ -10,7 +10,7 @@ use napi::bindgen_prelude::{FnArgs, Function, Unknown};
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi_derive::napi;
 use octocode_core_app::assets::AssetStore;
-use octocode_core_app::projection::Projection;
+use octocode_core_app::projection::{FrameMeta, Projection};
 use octocode_core_app::tools::{NoDisplays, ToolDisplays};
 use octocode_core_loop::delta_lane::{self, DeltaLane};
 use serde_json::Value;
@@ -107,6 +107,7 @@ pub struct ApplicationProjection {
 #[derive(Default)]
 struct Pending {
     frames: Vec<String>,
+    frame_metas: Vec<FrameMeta>,
     events: Vec<Value>,
     failure: Option<String>,
     /// The host was told there is something to drain and has not drained since.
@@ -147,6 +148,7 @@ impl DeltaLane for LaneBuffer {
         match result {
             Ok(out) => {
                 pending.frames.extend(out.frames);
+                pending.frame_metas.extend(out.frame_metas);
                 pending.events.extend(out.events);
             }
             // Kept for the host's next drain, which throws it: a delta the projection refuses must not vanish.
@@ -172,11 +174,29 @@ fn unported(error: octocode_core_app::normalize::Unported) -> napi::Error {
     napi::Error::from_reason(format!("unported: {}", error.0))
 }
 
-/// What a step made, as the addon returns it.
+/// What a step made, as the addon returns it. Uses `FrameMeta` collected before serialization to skip JSON re-parsing.
 fn step(out: octocode_core_app::projection::Received, run_id: Option<&str>) -> ProjectionStep {
+    let mut metas = out.frame_metas.into_iter();
+    let frames = out
+        .frames
+        .into_iter()
+        .map(|line| match metas.next() {
+            Some(meta) => ProjectionFrame {
+                line,
+                kind: meta.kind.to_owned(),
+                #[allow(clippy::cast_precision_loss)]
+                sequence: meta.sequence as f64,
+                message_id: meta.message_id,
+                block: meta.block,
+                delta: meta.delta,
+                has_full: meta.has_full,
+            },
+            None => frame_info(line),
+        })
+        .collect();
     ProjectionStep {
         run_id: run_id.map(str::to_owned),
-        frames: out.frames.into_iter().map(frame_info).collect(),
+        frames,
         events: out
             .events
             .iter()
@@ -236,11 +256,12 @@ impl ApplicationProjection {
                 run_id: None,
             });
         };
-        let (frames, events, failure) = {
+        let (frames, frame_metas, events, failure) = {
             let mut pending = lane.pending();
             pending.announced = false;
             (
                 std::mem::take(&mut pending.frames),
+                std::mem::take(&mut pending.frame_metas),
                 std::mem::take(&mut pending.events),
                 pending.failure.take(),
             )
@@ -248,7 +269,11 @@ impl ApplicationProjection {
         if let Some(failure) = failure {
             return Err(napi::Error::from_reason(failure));
         }
-        let out = octocode_core_app::projection::Received { frames, events };
+        let out = octocode_core_app::projection::Received {
+            frames,
+            frame_metas,
+            events,
+        };
         Ok(step(out, self.projection().run_id()))
     }
 

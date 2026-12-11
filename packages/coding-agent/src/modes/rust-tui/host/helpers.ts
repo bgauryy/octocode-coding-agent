@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import { type AutocompleteItem, type EditorComponent, fuzzyFilter } from "@octocodeai/octocode-tui";
 import { APP_NAME } from "../../../config.ts";
 import type { SessionManager } from "../../../core/session-manager.ts";
-import { type AuthSelectorProvider, formatAuthSelectorProviderType } from "./components/oauth-selector.ts";
+import { type AuthSelectorProvider, formatAuthSelectorProviderType } from "./auth-provider-type.ts";
 
 import type { LoginProviderCompletionOption } from "./types.ts";
 
