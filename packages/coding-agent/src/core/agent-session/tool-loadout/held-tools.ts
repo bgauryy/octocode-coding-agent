@@ -5,6 +5,10 @@
  * mid-session too, is callable but declared only at the next span (the prompt's on-demand index line names it
  * meanwhile, and a server's `mcps` block lists its tools). A span ends at a compaction, at a model switch (the
  * new model has no cache to keep), or when the loadout is restored.
+ *
+ * A fork that copied its parent's declarations (`inherit`) keeps every one of them, whatever the transport, for the
+ * span it opened in: the tools its own selection leaves out stay declared and refused, the ones it shares keep the
+ * parent's declaration (they run as this session defines them), and its other tools are added as on any transport.
  */
 
 import { getToolLoadingMode, type ToolLoadingMode } from "@octocodeai/octocode-ai/utils/tool-loading";
@@ -33,6 +37,8 @@ export class HeldTools {
 	private _release = false;
 	/** The declarations the `prepareLoadout` hooks hid at the last change. */
 	private _hidden: ReadonlySet<string> = new Set();
+	/** This span opened on a parent's copied declarations, which stay as they are (`inherit`). */
+	private _inherited = false;
 
 	private readonly host: HeldToolsHost;
 
@@ -46,6 +52,20 @@ export class HeldTools {
 
 	get late(): ReadonlySet<string> {
 		return this._late;
+	}
+
+	/** Declared tools whose declaration stays as the transcript has it: the off tools, and all of them while inherited. */
+	kept(): ReadonlySet<string> {
+		return this._inherited ? new Set([...this.host.declared(), ...this._off]) : this._off;
+	}
+
+	/**
+	 * Keep the transcript's declarations, copied from a parent session, for the span `compaction` and the current model
+	 * name; the next change applies it.
+	 */
+	inherit(compaction: string | undefined): void {
+		this.beginSpan(compaction);
+		this._inherited = true;
 	}
 
 	private mode(): ToolLoadingMode {
@@ -72,6 +92,16 @@ export class HeldTools {
 
 	private change(previous: readonly string[], next: readonly string[]): void {
 		const mode = this.mode();
+		if (this._inherited) {
+			this._release = false;
+			const declared = this.host.declared();
+			const active = new Set(next);
+			this._off.clear();
+			this._late.clear();
+			for (const name of declared) if (!active.has(name)) this._off.add(name);
+			if (mode === "none") for (const name of next) if (!declared.has(name)) this._late.add(name);
+			return;
+		}
 		if (mode === "changes" || this._release) {
 			this._release = false;
 			this.clear();
@@ -107,6 +137,7 @@ export class HeldTools {
 	clear(): void {
 		this._off.clear();
 		this._late.clear();
+		this._inherited = false;
 	}
 
 	private alternatives(name: string, active: readonly string[]): string {

@@ -131,7 +131,7 @@ export function createSessionCollaborators(
 				name,
 			),
 		pendingToolNames: tools.pendingMcpToolNames,
-		heldToolNames: () => tools.held.off,
+		heldToolNames: () => tools.held.kept(),
 		heldToolRefusal: (name) => tools.held.refusal(name, base.session.getActiveToolNames()),
 	});
 	const bash = new SessionBash({ ...base, recordBashResult: seams.recordBashResult });

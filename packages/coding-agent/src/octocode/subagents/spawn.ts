@@ -12,7 +12,7 @@ import { claimRun, planRun, type Run } from "./claim.ts";
 import { defaultSubagentRouter } from "./executor.ts";
 import { runSubagent } from "./process.ts";
 import { buildRouteArgs, childSession } from "./process/session.ts";
-import { forkedContext, writeForkedSession } from "./context-fork.ts";
+import { forkedContext, forkPromptOptions, writeForkedSession } from "./context-fork.ts";
 import { askSpawn } from "./profiles.ts";
 import { spawnStillAllowed } from "./spawn-recheck.ts";
 import { startGate } from "./rate-gate.ts";
@@ -235,7 +235,7 @@ export async function spawnAgent(
 		const begin = async (beginSignal: AbortSignal) => {
 			const cwd = isolated ? await isolation.start(ctx, run.identity, params.workingCopy, beginSignal) : ctx.cwd;
 			beginSignal.throwIfAborted();
-			if (forked) writeForkedSession(session, cwd, sessionId, forked);
+			if (forked) writeForkedSession(session, cwd, sessionId, forked, undefined, forkPromptOptions(ctx.model, run));
 			const worktree = isolation.worktree;
 			const onSpawn = worktree ? (pid: number) => void recordWorktreePid(worktree, pid) : undefined;
 			const archive = parentArchive();

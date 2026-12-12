@@ -22,7 +22,7 @@ import { ModelRuntime } from "../../../src/core/model-runtime.ts";
 import { SessionManager } from "../../../src/core/session-manager.ts";
 import { SettingsManager } from "../../../src/core/settings-manager.ts";
 import { nativeTo, wireRequest, type Wire, type WireCase } from "../../../../ai/test/cache-matrix/wire.ts";
-import { createTestSession } from "../../helpers/session.ts";
+import { type CreateTestSessionOptions, createTestSession } from "../../helpers/session.ts";
 import { createTestResourceLoader } from "../../utilities.ts";
 
 /** One request a session sent: the transcript and the options the runtime resolved for it. */
@@ -89,6 +89,9 @@ export const recordings = (
 ): Recorded[] =>
 	contexts.map((context, index) => ({ context: structuredClone(context), options: { ...options[index] } }));
 
+/** The tool selection a `lightSessions` session opens with; the default tools when absent. */
+type SessionTools = Pick<CreateTestSessionOptions, "tools" | "excludeTools" | "customTools">;
+
 /**
  * A session on the bare scripted provider (no Octocode extension) with two models, `m` and `m2`: prompts, forks, images
  * and model switches, with every request recorded.
@@ -126,7 +129,7 @@ export async function lightSessions() {
 			});
 			return fauxAssistantMessage(text);
 		};
-	async function open(manager: SessionManager, modelId?: string) {
+	async function open(manager: SessionManager, modelId?: string, tools?: SessionTools) {
 		const settingsManager = SettingsManager.inMemory({ retry: { enabled: false } });
 		// Keep almost nothing as recent history, so a short conversation has something to compact.
 		const policy = settingsManager.getCompactionSettings();
@@ -139,6 +142,7 @@ export async function lightSessions() {
 			settingsManager,
 			resourceLoader: createTestResourceLoader(),
 			...(modelId ? { model: faux.getModel(modelId) } : {}),
+			...tools,
 		});
 		onTestFinished(() => session.dispose());
 		return session;
@@ -149,9 +153,10 @@ export async function lightSessions() {
 		text: string,
 		images?: Array<{ type: "image"; data: string; mimeType: string }>,
 		modelId?: string,
+		tools?: SessionTools,
 	) {
 		faux.setResponses([reply(`answer to ${text}`)]);
-		const session = await open(manager, modelId);
+		const session = await open(manager, modelId, tools);
 		await session.prompt(text, images ? { images } : undefined);
 	}
 	/** Compacts `manager`'s history; returns how many requests the summary took, so callers can skip them. */
@@ -171,5 +176,5 @@ export async function lightSessions() {
 		const source = SessionManager.open(parent.getSessionFile()!, sessions, dir);
 		return SessionManager.open(source.createBranchedSession(source.getLeafId()!)!, sessions, dir);
 	};
-	return { recorded, prompt, compact, create, fork, resume, dir };
+	return { recorded, prompt, compact, create, fork, resume, dir, sessions, open, faux, reply };
 }

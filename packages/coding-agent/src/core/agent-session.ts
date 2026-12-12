@@ -37,6 +37,7 @@ import { checkCompaction } from "./agent-session/compaction-check.ts";
 import { installDeltaLane, wantsDeltas } from "./agent-session/delta-lane.ts";
 import { runDefaultCompaction } from "./agent-session/default-compaction.ts";
 import { buildFeatureRuntime, reloadFeatureRuntime } from "./agent-session/feature-host.ts";
+import { keepForkedLoadout } from "./agent-session/tool-loadout/forked-loadout.ts";
 import type { SessionInternals } from "./agent-session/host.ts";
 import { AgentSessionControl } from "./agent-session/session-control.ts";
 import { exportToHtml, getUserMessagesForForking } from "./agent-session/reports.ts";
@@ -126,8 +127,10 @@ export class AgentSession extends AgentSessionControl implements AgentSessionApi
 			activeToolNames: config.initialActiveToolNames,
 			includeAllFeatureTools: true,
 		});
-		if (c.runtime.usesDefaultTools) c.tools.restoreFromTranscript(c.runtime.defaultToolModifiers);
-		else if (config.allowedToolNames) {
+		// A fork that copied its parent's declarations keeps its own selection, never the parent's tools.
+		const forked = keepForkedLoadout(c.tools, this);
+		if (!forked && c.runtime.usesDefaultTools) c.tools.restoreFromTranscript(c.runtime.defaultToolModifiers);
+		else if (!forked && config.allowedToolNames) {
 			// An explicit `--tools` allowlist still restores the loaded tools it and the tool policy permit; the
 			// allowlist's own tools stay active. `--no-tools` sets no allowlist, so it restores nothing.
 			const named = this.getActiveToolNames();

@@ -1,8 +1,9 @@
 import fs from "node:fs";
-import type { Message } from "@octocodeai/octocode-ai";
+import { contentText, type Message } from "@octocodeai/octocode-ai";
 import { convertToLlm } from "../../core/messages.ts";
 import type { ReadonlySessionManager, ReadonlySessionProjection, SessionEntry } from "../../core/session-manager.ts";
 import { createSessionHeader, generateId, getSessionFilePath } from "../../core/session-manager/entries.ts";
+import { inheritedPromptEntry } from "../../core/session-manager/inherited-prompt.ts";
 import { writeNewSessionFile } from "../../core/session-manager/storage.ts";
 import { emptyUsage } from "../shared/util.ts";
 import type { ChildSession } from "./process/session.ts";
@@ -10,8 +11,9 @@ import type { ChildSession } from "./process/session.ts";
 /**
  * The conversation a `context: "fork"` child starts from: what the parent's model sees on its active branch at this
  * moment, in provider shape. Other branches never enter, nor do records the model never sees (display-only messages,
- * `!!` shell output, state entries). The parent's prompt and tools stay with the parent: the child gets its own. Tool
- * calls without a result yet (this very call and its parallel siblings) are removed, so the copy is a valid history.
+ * `!!` shell output, state entries). The parent's system messages (prompt and tool declarations) stay in the copy;
+ * `writeForkedSession` decides whether the child keeps them. Tool calls without a result yet (this very call and its
+ * parallel siblings) are removed, so the copy is a valid history.
  */
 function freezeVisibleBranch(
 	session: Pick<ReadonlySessionManager, "readSessionProjection">,
@@ -19,7 +21,7 @@ function freezeVisibleBranch(
 ): Message[] {
 	const projection = session.readSessionProjection();
 	const messages = forkAt === undefined ? projection.messages : messagesUpTo(projection.entries, forkAt);
-	const visible = convertToLlm(messages).filter((message) => message.role !== "system");
+	const visible = convertToLlm(messages);
 	const answered = new Set<string>();
 	for (const message of visible) if (message.role === "toolResult") answered.add(message.toolCallId);
 	const kept = new Set<string>();
@@ -114,10 +116,41 @@ function chain(messages: readonly Message[], now: number): SessionEntry[] {
 	});
 }
 
+type ModelId = { provider: string; id: string };
+
+/**
+ * The `writeForkedSession` options of a fork whose parent runs on `parent`: it keeps the parent's prompt when the run
+ * is on the same model (`run.model`, else the parent's when no other model routes it), the only one holding that cache.
+ */
+export function forkPromptOptions(
+	parent: ModelId | undefined,
+	run: { model?: ModelId; route: { model?: string } },
+): { inheritPrompt: boolean } {
+	const child = run.model ?? (run.route.model ? undefined : parent);
+	return { inheritPrompt: !!parent && !!child && parent.provider === child.provider && parent.id === child.id };
+}
+
+/**
+ * Whether the copy's system messages can lead the child's context as they are: the copy opens with the parent's prompt
+ * and every system message carries only sections and tool state, which the child's own prompt patches. A forced prompt
+ * (plain text) cannot be patched away, so such a copy drops them.
+ */
+function inheritablePrompt(messages: readonly Message[]): boolean {
+	return (
+		messages[0]?.role === "system" &&
+		messages.every((message) => message.role !== "system" || contentText(message.content).length === 0)
+	);
+}
+
 /**
  * Saves `messages` as the child's own session before it starts: a new id and file in its session folder, which the
  * child opens by that id as it would a resumed conversation. Returns the file; an existing one is an error, never
  * overwritten.
+ *
+ * With `inheritPrompt` (a child on the parent's model), the parent's system messages stay verbatim, so the child's
+ * requests open with the parent's cached tools, prompt and history; a marker closes the copy, and the child declares its
+ * own prompt as an update after it and refuses the inherited tools its selection leaves out
+ * (`core/session-manager/inherited-prompt.ts`). Otherwise the child gets only the conversation and its own prompt.
  */
 export function writeForkedSession(
 	session: ChildSession,
@@ -125,13 +158,20 @@ export function writeForkedSession(
 	parentSessionId: string,
 	messages: readonly Message[],
 	now = Date.now(),
+	options: { inheritPrompt?: boolean } = {},
 ): string {
 	fs.mkdirSync(session.dir, { recursive: true, mode: 0o700 });
 	const timestamp = new Date(now).toISOString();
 	const file = getSessionFilePath(session.dir, timestamp, session.id);
+	const inherit = options.inheritPrompt === true && inheritablePrompt(messages);
+	const entries = chain(inherit ? messages : messages.filter((message) => message.role !== "system"), now);
+	if (inherit) {
+		const ids = new Set(entries.map((entry) => entry.id));
+		entries.push(inheritedPromptEntry(generateId(ids), entries.at(-1)?.id ?? null, new Date(now).toISOString()));
+	}
 	writeNewSessionFile(file, [
 		{ ...createSessionHeader(session.id, timestamp, cwd, undefined), parentSessionId },
-		...chain(messages, now),
+		...entries,
 	]);
 	return file;
 }

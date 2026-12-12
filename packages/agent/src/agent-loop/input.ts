@@ -106,8 +106,8 @@ export async function commitInputBatch(
  * what the model may call. Before each request the difference becomes `toolsAdded` and
  * `toolsRemoved` on a system message. When a pending system message exists, its tool fields
  * are treated as intent and replaced with the delta between the committed transcript and
- * the executable set, so replay always yields exactly `context.tools`, plus the declared tools
- * in `context.pendingToolNames` that are not executable yet. Otherwise a new
+ * the executable set, so replay always yields exactly `context.tools`, except the declared tools
+ * in `context.pendingToolNames`, which keep their declaration (executable or not). Otherwise a new
  * system message is inserted before the first non-system pending message.
  */
 function declareToolChanges(
@@ -131,10 +131,16 @@ function declareToolChanges(
 		getCurrentTools(pending ? [...systems, ...baseline] : systems),
 		context.tools ?? [],
 	);
-	// Pending tools keep their previous declaration until they register or the host drops them.
+	// Pending tools keep their previous declaration until they register or the host drops them: neither removed nor
+	// redefined.
 	const awaiting = context.pendingToolNames?.();
 	const changes = awaiting?.size
-		? { ...delta, toolsRemoved: delta.toolsRemoved.filter((tool) => !awaiting.has(tool.name)) }
+		? {
+				toolsAdded: delta.toolsAdded.filter(
+					(tool) => !awaiting.has(tool.name) || !delta.toolsRemoved.some((removed) => removed.name === tool.name),
+				),
+				toolsRemoved: delta.toolsRemoved.filter((tool) => !awaiting.has(tool.name)),
+			}
 		: delta;
 	const unchanged = changes.toolsAdded.length === 0 && changes.toolsRemoved.length === 0;
 
