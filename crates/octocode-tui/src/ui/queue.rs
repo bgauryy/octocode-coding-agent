@@ -24,7 +24,7 @@ use crate::text::{plural, str_width, truncate_line};
 use crate::theme::{Token, glyphs};
 use crate::ui::component::{Component, Ctx, Hint, KeyOutcome, Layer};
 use crate::ui::footer::parts::plain_row;
-use crate::ui::interact::{Accepts, HoverStyle, Region, Target};
+use crate::ui::interact::{Accepts, Region, Target};
 use crate::ui::modals::list_kit::{
     VimStep, fit_hints, hint, hint_spans, key_text, move_key, vim_step,
 };
@@ -65,15 +65,6 @@ fn first_key(store: &Store, command: &str, fallback: &str) -> String {
         .next()
         .unwrap_or_else(|| fallback.to_string());
     format_key_text(&key, store.keymap.platform())
-}
-
-/// The cursor column of a list row: the cursor mark of the active glyph set, or blank.
-fn cursor_cell(set: &glyphs::GlyphSet, selected: bool) -> String {
-    if selected {
-        format!("{} ", set.cursor)
-    } else {
-        "  ".to_string()
-    }
 }
 
 /// Whether a list key is bound to a command of the list (`claimed` in `queue-list.ts`): the toggle key then gives way.
@@ -601,10 +592,7 @@ impl Component for QueueListLayer {
                     theme.style(Token::Text)
                 };
                 let mut spans = vec![
-                    Span::styled(
-                        cursor_cell(glyphs::set(), selected),
-                        theme.style(Token::Accent),
-                    ),
+                    crate::ui::list_row::cursor(theme, selected),
                     Span::styled(format!("{}.", offset + 1), theme.style(Token::Dim)),
                     Span::raw(" "),
                     Span::styled(row.mode.label(), theme.style(label_token)),
@@ -634,18 +622,17 @@ impl Component for QueueListLayer {
                     height: 1,
                 };
                 if selected {
-                    buf.set_style(row_rect, crate::ui::design::selected_row_style(theme));
+                    crate::ui::list_row::fill_selected(theme, buf, row_rect);
                 }
                 view.interact.add(
-                    Region::new(
+                    crate::ui::list_row::region(
                         row_rect,
                         Target::ListRow {
                             layer: self.id,
                             index: offset,
                         },
                     )
-                    .accepts(Accepts::CLICK | Accepts::HOVER | Accepts::SCROLL)
-                    .hover(HoverStyle::Bg(Token::SelectedBg)),
+                    .accepts(Accepts::CLICK | Accepts::HOVER | Accepts::SCROLL),
                 );
             }
         }
@@ -1476,14 +1463,17 @@ mod tests {
     #[test]
     fn the_ascii_set_replaces_the_queue_marks() {
         assert_eq!(
-            cursor_cell(&glyphs::GlyphSet::ascii(), true),
+            glyphs::with_ascii(|| crate::ui::list_row::cursor_text(true)),
             format!("{} ", glyphs::GlyphSet::ascii().cursor)
         );
         assert_ne!(
             glyphs::GlyphSet::ascii().cursor,
             glyphs::GlyphSet::unicode().cursor
         );
-        assert_eq!(cursor_cell(&glyphs::GlyphSet::ascii(), false), "  ");
+        assert_eq!(
+            glyphs::with_ascii(|| crate::ui::list_row::cursor_text(false)),
+            "  "
+        );
     }
 
     #[test]

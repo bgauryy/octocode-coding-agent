@@ -22,7 +22,7 @@ use crate::store::Store;
 use crate::text::{line_width, spans_width, str_width, truncate_line};
 use crate::theme::{Token, glyphs};
 use crate::ui::component::{Ctx, Hint};
-use crate::ui::interact::{Accepts, HoverStyle, Region, Target};
+use crate::ui::interact::{Accepts, Region, Target};
 use crate::ui::pointer::PointerEvent;
 use crate::ui::{CursorRequest, ViewState};
 
@@ -566,33 +566,24 @@ impl ListState {
             let y = top + u16::try_from(position - self.scroll).unwrap_or(0);
             let selected = position == self.selected;
             let line = row_line(ctx, row, selected, style, position, row_width, column);
-            let cursor = if selected && !style.plain {
-                Span::styled(
-                    format!("{} ", glyphs::set().cursor),
-                    theme.style(Token::Accent),
-                )
-            } else {
-                Span::raw("  ")
-            };
-            let mut spans = vec![cursor];
+            let mut spans = vec![crate::ui::list_row::cursor(
+                theme,
+                selected && !style.plain,
+            )];
             spans.extend(line.spans);
             buf.set_line(area.x, y, &Line::from(spans), area.width);
-            view.interact.add(
-                Region::new(
-                    Rect {
-                        x: area.x,
-                        y,
-                        width: area.width,
-                        height: 1,
-                    },
-                    Target::ListRow {
-                        layer,
-                        index: position,
-                    },
-                )
-                .accepts(Accepts::CLICK | Accepts::DOUBLE | Accepts::HOVER)
-                .hover(HoverStyle::Bg(Token::SelectedBg)),
-            );
+            view.interact.add(crate::ui::list_row::region(
+                Rect {
+                    x: area.x,
+                    y,
+                    width: area.width,
+                    height: 1,
+                },
+                Target::ListRow {
+                    layer,
+                    index: position,
+                },
+            ));
         }
         if windowed && room >= 2 {
             let foot = format!(

@@ -20,10 +20,10 @@ use ratatui::text::{Line, Span};
 use crate::keymap::{KeyContext, cmd};
 use crate::store::{Action, OverlayAction, Store};
 use crate::text::truncate_line;
-use crate::theme::{Token, glyphs};
+use crate::theme::{Token};
 use crate::ui::ViewState;
 use crate::ui::component::{Component, Ctx, Hint, KeyOutcome, Layer};
-use crate::ui::interact::{Accepts, HoverStyle, Region, Target};
+use crate::ui::interact::{Accepts, Region, Target};
 use crate::ui::pointer::PointerEvent;
 
 use super::list_kit::{VimStep, frame, modal_rect, vim_step};
@@ -481,11 +481,7 @@ pub fn draw_rows(
                 break;
             }
             let prefix = match row.item {
-                Some(_) if is_selected && offset == 0 => Span::styled(
-                    format!("{} ", glyphs::set().cursor),
-                    theme.style(Token::Accent),
-                ),
-                Some(_) => Span::raw("  "),
+                Some(_) => crate::ui::list_row::cursor(theme, is_selected && offset == 0),
                 None => Span::raw(" "),
             };
             let mut spans = vec![prefix];
@@ -509,25 +505,20 @@ pub fn draw_rows(
                 );
             }
             if is_selected && spec.fill {
-                let selected = crate::ui::design::selected_row_style(theme);
-                buf.set_style(rect, selected);
-                drawn = drawn.patch_style(selected);
+                crate::ui::list_row::fill_selected(theme, buf, rect);
+                drawn = drawn.patch_style(crate::ui::design::selected_row_style(theme));
             }
             buf.set_line(rect.x, rect.y, &drawn, rect.width);
         }
         if let Some(item) = row.item {
             let visible_lines = row_height.min(height - y);
-            view.interact.add(
-                Region::new(
-                    Rect {
-                        height: u16::try_from(visible_lines).unwrap_or(1),
-                        ..line_rect(y)
-                    },
-                    Target::ListRow { layer, index: item },
-                )
-                .accepts(Accepts::CLICK | Accepts::DOUBLE | Accepts::HOVER)
-                .hover(HoverStyle::Bg(Token::SelectedBg)),
-            );
+            view.interact.add(crate::ui::list_row::region(
+                Rect {
+                    height: u16::try_from(visible_lines).unwrap_or(1),
+                    ..line_rect(y)
+                },
+                Target::ListRow { layer, index: item },
+            ));
             range = Some(range.map_or((item, item), |(low, _)| (low, item)));
             shown_items += 1;
         }
