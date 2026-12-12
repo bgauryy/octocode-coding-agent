@@ -1021,6 +1021,40 @@ mod tests {
     }
 
     #[test]
+    fn stop_feedback_is_plain_sanitized_and_folded_until_expanded() {
+        let store = Store::new();
+        let notes: String = (1..=12).map(|i| format!("note {i}\n")).collect();
+        let text = format!("# not a heading\n\u{1b}]52;c;evil\u{7}two\nthree\n{notes}five");
+        let mut cell = message_cell(json!({
+            "id": "stop", "role": "custom", "customType": "octocode-hook-stop", "complete": true, "text": "Stop hook feedback",
+            "cards": [{ "title": "\u{2691} Stop hook", "meta": ["continuing"],
+                "blocks": [{ "type": "text", "text": text }] }]
+        }));
+        for expanded in [false, true] {
+            cell.toggled = expanded;
+            let body = rows(&lay(&cell, &store, 100)).join("\n");
+            assert!(body.contains("\u{2691} Stop hook"), "{body}");
+            assert!(
+                body.contains("# not a heading") && body.contains("two"),
+                "{body}"
+            );
+            assert!(
+                !body.contains(['\u{1b}', '\u{7}']) && !body.contains("evil"),
+                "{body}"
+            );
+            assert_eq!(body.contains("five"), expanded, "{body}");
+            assert_eq!(
+                body.contains("ctrl+o") && body.contains("expand"),
+                !expanded,
+                "{body}"
+            );
+            if !expanded {
+                assert!(body.contains("+11 lines"), "{body}");
+            }
+        }
+    }
+
+    #[test]
     fn a_card_message_ignores_control_sequences_in_its_text() {
         let store = Store::new();
         let cell = message_cell(json!({

@@ -1,4 +1,4 @@
-import type { SimpleStreamOptions, StreamFunction } from "../types.ts";
+import type { AssistantMessage, SimpleStreamOptions, StreamFunction } from "../types.ts";
 import { AssistantMessageEventStream } from "../utils/event-stream.ts";
 import { getCurrentTools, resolveTranscript } from "../utils/transcript.ts";
 import { failStreamTask } from "./lazy.ts";
@@ -37,9 +37,8 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (m
 		);
 		const strict: { message?: string } = {};
 		const fetch = anthropicStrictFetch(model, normalized, options, strict, mapping.finalizeRequest);
-		for await (const event of streamSdk(model, normalized, { ...options, fetch }, mapping)) {
+		const reportFallback = (output: AssistantMessage) => {
 			if (strict.message) {
-				const output = event.type === "done" ? event.message : event.type === "error" ? event.error : event.partial;
 				appendAssistantMessageDiagnostic(output, {
 					type: "anthropic_strict_tools_fallback",
 					timestamp: Date.now(),
@@ -48,8 +47,25 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (m
 				});
 				strict.message = undefined;
 			}
+		};
+		// Stamp the provider output before any per-event snapshots, including a failure before the first part.
+		for await (const event of streamSdk(
+			model,
+			normalized,
+			{ ...options, fetch },
+			{
+				...mapping,
+				onPart(part, output, stream) {
+					reportFallback(output);
+					return mapping.onPart?.(part, output, stream) ?? false;
+				},
+				finalizeOutput(output) {
+					reportFallback(output);
+					mapping.finalizeOutput?.(output);
+				},
+			},
+		))
 			events.push(event);
-		}
 		events.end();
 	};
 	run().catch((error: unknown) => failStreamTask(events, model, error, requestOptions.signal));

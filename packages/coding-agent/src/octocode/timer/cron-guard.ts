@@ -13,18 +13,22 @@ export interface CronSettings {
 	maxUsd: number;
 }
 
-/**
- * `timer.cron` from the global settings only, as `timer.check.enabled` is: a project file must not start unattended spending.
- * Settings that cannot be read leave cron off and the cap at its default, which costs nothing.
- */
-export function cronSettings(agentDir: string = getAgentDir()): CronSettings {
+/** Only global settings may opt into unattended spending. Unreadable settings leave both features off. */
+function timerSettings(agentDir: string = getAgentDir()) {
 	try {
-		const cron = SettingsManager.create(agentDir, agentDir, { projectTrusted: false }).getSettings().timer?.cron;
-		return { enabled: cron?.enabled === true, maxUsd: cron?.maxUsdPerSession ?? DEFAULT_CRON_MAX_USD };
+		return SettingsManager.create(agentDir, agentDir, { projectTrusted: false }).getSettings().timer;
 	} catch {
-		// Unreadable settings: cron stays off, which spends nothing.
-		return { enabled: false, maxUsd: DEFAULT_CRON_MAX_USD };
+		return undefined;
 	}
+}
+
+export function checkEnabledSetting(agentDir?: string): boolean {
+	return timerSettings(agentDir)?.check?.enabled === true;
+}
+
+export function cronSettings(agentDir?: string): CronSettings {
+	const cron = timerSettings(agentDir)?.cron;
+	return { enabled: cron?.enabled === true, maxUsd: cron?.maxUsdPerSession ?? DEFAULT_CRON_MAX_USD };
 }
 
 /** The cost of the session so far, in USD: every reply and subagent result its entries hold. */

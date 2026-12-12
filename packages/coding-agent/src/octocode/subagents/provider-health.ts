@@ -285,15 +285,16 @@ async function tinyRequest(
 	cwd: string,
 ): Promise<string | undefined> {
 	try {
-		const reply = await EventStream.resultOnly(registry
-			.streamSimple(
+		const reply = await EventStream.resultOnly(
+			registry.streamSimple(
 				model,
 				{
 					messages: [{ role: "user", content: renderPrompt("workflows/credential-check.md"), timestamp: Date.now() }],
 				},
 				// Session-routed providers refuse a request without a session: OpenCode requires `x-opencode-session`.
 				{ maxTokens: 64, signal, sessionId: `credential-check-${randomUUID()}` },
-			));
+			),
+		);
 		captureSpend({ cwd, kind: "provider_check", provider: model.provider, model: model.id, usage: reply.usage });
 		if (reply.stopReason === "error" || reply.stopReason === "aborted")
 			return reply.errorMessage ?? `the request ended: ${reply.stopReason}`;

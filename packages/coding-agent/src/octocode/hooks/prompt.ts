@@ -32,8 +32,9 @@ export function createPromptEvaluator(ctx: Pick<FeatureContext, "cwd" | "model" 
 			messages: [{ role: "user" as const, content: request.prompt, timestamp: Date.now() }],
 		};
 		const send = async () => {
-			const reply = await EventStream.resultOnly(ctx.modelRegistry
-				.streamSimple(model, context, { signal: request.signal, maxTokens: 1024 }));
+			const reply = await EventStream.resultOnly(
+				ctx.modelRegistry.streamSimple(model, context, { signal: request.signal, maxTokens: 1024 }),
+			);
 			captureSpend({
 				cwd: ctx.cwd,
 				kind: "prompt_hook",

@@ -96,7 +96,7 @@ export function createFauxCore(options: RegisterFauxProviderOptions) {
 	};
 
 	const stream: StreamFunction<string, SimpleStreamOptions> = (requestModel, context, streamOptions) => {
-		const outer = createAssistantMessageEventStream();
+		const outer = createAssistantMessageEventStream(streamOptions?.streamDelivery);
 		const step = pendingResponses.shift();
 		state.callCount++;
 
@@ -123,7 +123,7 @@ export function createFauxCore(options: RegisterFauxProviderOptions) {
 						handle,
 						step,
 						context,
-						options: streamOptions,
+						options: { ...streamOptions, streamDelivery: undefined },
 						model: requestModel,
 						pendingFetches: Math.max(0, Math.floor(options.deferred?.pendingFetches ?? 0)),
 						cancelled: false,

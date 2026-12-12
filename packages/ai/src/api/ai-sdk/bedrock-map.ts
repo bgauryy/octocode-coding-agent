@@ -280,6 +280,7 @@ export function bedrockSdkMapping(
 						thinking.redacted = true;
 						thinking.thinkingSignature = redactedSignature();
 						thinking.thinking = REDACTED_THINKING_PLACEHOLDER;
+						stream.invalidateContent();
 					}
 				}
 				const usage = event.metadata?.usage;
@@ -303,6 +304,12 @@ export function bedrockSdkMapping(
 				const meta = part.providerMetadata?.bedrock ?? part.providerMetadata?.amazonBedrock;
 				const block = output.content.findLast((b) => b.type === "thinking");
 				if (block?.type === "thinking") {
+					if (
+						typeof meta?.signature === "string" ||
+						typeof meta?.redactedContent === "string" ||
+						redactedChunks.length > 0
+					)
+						stream.invalidateContent();
 					if (typeof meta?.signature === "string")
 						block.thinkingSignature = (block.thinkingSignature ?? "") + meta.signature;
 					if (typeof meta?.redactedContent === "string" || redactedChunks.length > 0) {

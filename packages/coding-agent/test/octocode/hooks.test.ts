@@ -12,7 +12,7 @@ import type { HookVerdict } from "../../src/octocode/hooks/contracts.ts";
 import * as hookRunner from "../../src/octocode/hooks/runner.ts";
 import { capContext, HOOK_CONTEXT_MAX_BYTES, interpret, runHook } from "../../src/octocode/hooks/runner.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
-import { fakeHost, rendered, theme } from "./fake-host.ts";
+import { fakeHost } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
 import { approveFixtureHooks } from "./guard-helpers.ts";
 import { commandsFor, hookCalls, toolAliases } from "../../src/octocode/hooks/config/calls.ts";
@@ -800,20 +800,17 @@ describe("Stop, Notification and hook timing", () => {
 		}
 	}, 10_000);
 
-	it("draws Stop feedback as a sanitized, collapsible block under a ⚑ header, even with hooks off", () => {
+	it("sends Stop feedback in a plain text card for terminal sanitization and folding, even with hooks off", () => {
 		const { api, renderers } = fakeHost();
 		registerHooks(api, { env: {}, home: tmp() });
 		const render = renderers.get("octocode-hook-stop");
 		const tail = Array.from({ length: 12 }, (_, index) => `note ${index + 1}`).join("\n");
 		const content = `Stop hook feedback:\n# not a heading\n\u001b]52;c;evil\u0007two\nthree\n${tail}\nfive`;
-		const collapsed = rendered(render({ content }, { expanded: false }, theme));
-		expect(collapsed).toMatch(/^\s*⚑ Stop hook/);
-		expect(collapsed).not.toContain("Stop hook feedback:");
-		expect(collapsed).toContain("# not a heading");
-		expect(collapsed).not.toMatch(/\u001b\]52|\u0007/);
-		expect(collapsed).not.toContain("five");
-		expect(collapsed).toMatch(/… \+11 lines \(ctrl\+o to expand\)/);
-		expect(rendered(render({ content }, { expanded: true }, theme))).toContain("five");
+		expect(render({ content })).toEqual({
+			title: "⚑ Stop hook",
+			meta: ["continuing"],
+			blocks: [{ type: "text", text: content.slice("Stop hook feedback:\n".length) }],
+		});
 	});
 
 	it.each(["same output", "stop first", "stop last"])(

@@ -1026,7 +1026,8 @@ fn display_spec<'a>(tool: &Tool, display: &ToolDisplay, open: bool) -> ResultSpe
         failed,
         stopped,
         body: Body::None,
-        max: None,
+        // A Stop hook explains why the agent continued. Keep that feedback visible without opening the card.
+        max: (tool.tool_name == "octocode-hook-stop").then_some(TOOL_PREVIEW_LINES),
         preview: Preview::Head,
         spill,
         open,

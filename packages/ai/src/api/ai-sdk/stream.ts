@@ -88,8 +88,7 @@ export function streamSdk(
 	options: StreamOptions = {},
 	mapping?: SdkMapping,
 ): AssistantMessageEventStream {
-	const delivery = options.streamDelivery;
-	const stream = new AssistantMessageEventStream(delivery);
+	const stream = new AssistantMessageEventStream(options.streamDelivery);
 	const output = createPendingAssistantMessage(model);
 	const release = new AbortController();
 	const completions: CompletionsState = mapping?.completionsState ?? { emptyToolInputs: new Set() };
@@ -167,7 +166,7 @@ export function streamSdk(
 			let started = false;
 			let streamError: unknown;
 			for await (const part of partsOf(result.stream)) {
-				if (delivery?.pending) await delivery.pending;
+				if (stream.pendingDelivery) await stream.pendingDelivery;
 				options.signal?.throwIfAborted();
 				if (mapping?.onPart?.(part, output, stream)) continue;
 				if (part.type === "error") {
@@ -184,7 +183,10 @@ export function streamSdk(
 					output.responseId = part.response.id;
 					output.rawStopReason = part.rawFinishReason;
 					if (part.response.modelId && part.response.modelId !== model.id) output.responseModel = part.response.modelId;
-					if (model.api === "openai-completions") signCompletionsThinking(output, completions, true);
+					if (model.api === "openai-completions") {
+						signCompletionsThinking(output, completions, true);
+						stream.invalidateContent();
+					}
 				}
 				if (part.type === "finish") {
 					const routed = routerMetadataDiagnostic(completions.routerMetadata);

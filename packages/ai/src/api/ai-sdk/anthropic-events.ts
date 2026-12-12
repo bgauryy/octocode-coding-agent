@@ -75,6 +75,8 @@ export function anthropicSdkEvents(
 			block.thinking = (initialBlock.thinking ?? "") + block.thinking;
 			block.thinkingSignature = (initialBlock.signature ?? "") + (block.thinkingSignature ?? "");
 		} else return;
+		if (initialBlock.text || initialBlock.thinking || initialBlock.signature)
+			options.streamDelivery?.invalidateContent();
 		initialBlock = undefined;
 	};
 	let responseModel: string | undefined;

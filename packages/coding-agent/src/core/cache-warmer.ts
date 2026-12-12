@@ -302,14 +302,15 @@ export class CacheWarmer {
 		const sessionId = this.sessionManager.getSessionId();
 		const refreshedAt = Date.now();
 		try {
-			const message = await EventStream.resultOnly(this.models
-				.streamSimple(run.model, run.context, {
+			const message = await EventStream.resultOnly(
+				this.models.streamSimple(run.model, run.context, {
 					...run.options,
 					maxTokens: WARM_OUTPUT_TOKENS,
 					requestPriority: "background",
 					maxRetries: 0,
 					signal: run.controller.signal,
-				}));
+				}),
+			);
 			const succeeded = message.stopReason !== "error" && message.stopReason !== "aborted";
 			const hasUsage = [
 				message.usage.input,

@@ -14,7 +14,13 @@ import {
 	type AgentMessage,
 	type PrepareNextTurnContext,
 } from "@octocodeai/octocode-agent-core";
-import { snapshotAssistant, StreamDelivery, type AssistantMessage, type AssistantMessageEvent, type ToolResultMessage } from "@octocodeai/octocode-ai";
+import {
+	snapshotAssistant,
+	StreamDelivery,
+	type AssistantMessage,
+	type AssistantMessageEvent,
+	type ToolResultMessage,
+} from "@octocodeai/octocode-ai";
 import { type PortCallContext, normalizeAssistant } from "./ports.ts";
 import type { RunState } from "./run-state.ts";
 
@@ -218,44 +224,45 @@ export async function modelStream(
 	context: PortCallContext<"model.stream">,
 	maxPendingUpdates?: number,
 ): Promise<HostReplyPayload<"model.stream">> {
-	const signal = AbortSignal.any([run.signal, context.signal]);
+	const dropped = new AbortController();
+	const signal = AbortSignal.any([run.signal, context.signal, dropped.signal]);
 	run.startRequest();
 	const toolChoice = run.requestUpdate?.toolChoice;
 	const delivery = maxPendingUpdates === undefined ? undefined : new StreamDelivery(maxPendingUpdates, signal);
 	const requestConfig = { ...run.config, ...(toolChoice && { toolChoice }), streamDelivery: delivery };
 	try {
-	const { response, result } = await openAssistantStream(run.context, requestConfig, signal, run.streamFn);
-	let started = false;
-	for await (const event of response) {
-		// The runtime takes this message's text deltas aside when nothing reads them one by one (`DeltaLaneConfig`).
-		const lane = event.type === "start" && run.config.deltaLane?.active() === true;
-		if (signal.aborted) break;
-		const sent = context.chunk(lane ? { ...modelStreamChunk(event), lane: true } : modelStreamChunk(event));
-		if (sent === false) {
-			delivery?.close();
-			break;
+		const { response, result } = await openAssistantStream(run.context, requestConfig, signal, run.streamFn);
+		let started = false;
+		for await (const event of response) {
+			// The runtime takes this message's text deltas aside when nothing reads them one by one (`DeltaLaneConfig`).
+			const lane = event.type === "start" && run.config.deltaLane?.active() === true;
+			if (signal.aborted) break;
+			const sent = context.chunk(lane ? { ...modelStreamChunk(event), lane: true } : modelStreamChunk(event));
+			if (sent === false) {
+				dropped.abort();
+				break;
+			}
+			const captured = delivery?.receive(event);
+			// The runtime echoes every indexed event after start, in order, or reports a skipped prefix.
+			// Include full updates in the window too. Rich output can consist entirely of those.
+			if (event.type === "start") {
+				started = true;
+			} else if (started && "contentIndex" in event) {
+				const entry = { type: event.type, contentIndex: event.contentIndex };
+				run.streamingDeltas.push(
+					isSlim(event) ? { ...entry, message: captured ? event.partial : snapshotAssistant(event.partial) } : entry,
+				);
+				if (maxPendingUpdates !== undefined && run.streamingDeltas.length - run.streamingRead >= maxPendingUpdates)
+					await run.waitForStreamingSpace(signal);
+			}
+			if (signal.aborted || event.type === "done" || event.type === "error") break;
 		}
-		const captured = delivery?.receive(event);
-		// The runtime announces deltas only after `start`, one `message_update` each, in order. Record only chunks
-		// that actually reached the runtime so an aborted/dropped chunk never desyncs `streamingDeltas`.
-		if (event.type === "start") {
-			started = true;
-		} else if (started && isSlim(event)) {
-			run.streamingDeltas.push({
-				type: event.type,
-				contentIndex: event.contentIndex,
-				message: captured ? event.partial : snapshotAssistant(event.partial),
-			});
-			// The runtime echoes a snapshot or reports the lane's skipped snapshots within this window.
-			// Wait after capturing this delta, before reading a provider's next mutable partial.
-			if (maxPendingUpdates !== undefined && run.streamingDeltas.length - run.streamingRead >= maxPendingUpdates)
-				await run.waitForStreamingSpace(signal);
-		}
-		if (event.type === "done" || event.type === "error") break;
-	}
-	const message: AssistantMessage = await result();
-	run.streamed = message;
-	return { message, normalized: normalizeAssistant(message) };
+		const message: AssistantMessage = await result();
+		run.streamed = message;
+		return { message, normalized: normalizeAssistant(message) };
+	} catch (error) {
+		dropped.abort();
+		throw error;
 	} finally {
 		delivery?.close();
 	}

@@ -59,6 +59,7 @@ export function responsesRich(context: TranscriptContext | undefined): NonNullab
 				entry.block.arguments = { [entry.property]: entry.input };
 				if (delta !== undefined)
 					stream.push({ type: "toolcall_delta", contentIndex: entry.index, delta, partial: output });
+				else stream.invalidateContent();
 				if (close)
 					stream.push({ type: "toolcall_end", contentIndex: entry.index, toolCall: entry.block, partial: output });
 				return true;
@@ -73,7 +74,10 @@ export function responsesRich(context: TranscriptContext | undefined): NonNullab
 				);
 				if (block?.type === "text") {
 					const annotations = responseAnnotations(item);
-					if (annotations.length) block.annotations = annotations;
+					if (annotations.length) {
+						block.annotations = annotations;
+						stream.invalidateContent();
+					}
 				}
 			}
 		}
@@ -84,6 +88,7 @@ export function responsesRich(context: TranscriptContext | undefined): NonNullab
 				entry.block.arguments = { [entry.property]: entry.input };
 				if (delta !== undefined)
 					stream.push({ type: "toolcall_delta", contentIndex: entry.index, delta, partial: output });
+				else stream.invalidateContent();
 			}
 			return true;
 		}

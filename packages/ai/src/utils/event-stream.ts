@@ -132,6 +132,16 @@ export class AssistantMessageEventStream extends EventStream<AssistantMessageEve
 		this.delivery = delivery;
 	}
 
+	/** A producer can pause between chunks without imposing any wait on standalone streams. */
+	get pendingDelivery(): Promise<void> | undefined {
+		return this.delivery?.pending;
+	}
+
+	/** A provider changed earlier content without emitting an indexed event for it. */
+	invalidateContent(): void {
+		this.delivery?.invalidateContent();
+	}
+
 	override push(event: AssistantMessageEvent): void {
 		this.#markEvent();
 		if (this.#firstContentAt === undefined && event.type !== "start" && event.type !== "done" && event.type !== "error")
@@ -163,6 +173,6 @@ export class AssistantMessageEventStream extends EventStream<AssistantMessageEve
 	}
 }
 
-export function createAssistantMessageEventStream(): AssistantMessageEventStream {
-	return new AssistantMessageEventStream();
+export function createAssistantMessageEventStream(delivery?: StreamDelivery): AssistantMessageEventStream {
+	return new AssistantMessageEventStream(delivery);
 }

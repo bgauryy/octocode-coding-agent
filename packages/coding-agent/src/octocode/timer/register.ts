@@ -15,8 +15,6 @@ import {
 import { BACKLOG_CHANGE_CHANNEL, type BacklogChange, type BacklogChangeNotice } from "../shared/backlog-change.ts";
 import { backlogDeps } from "./backlog-deps.ts";
 import { peerEnd } from "./peer-end.ts";
-import { getAgentDir } from "../../config.ts";
-import { SettingsManager } from "../../core/settings-manager.ts";
 import { say } from "../shared/commands.ts";
 import { withDialog } from "../shared/locks.ts";
 import { TIMER_TYPE } from "../shared/messages.ts";
@@ -29,7 +27,7 @@ import { CHECK_CAPS, Judge, type SmallModel } from "./judge.ts";
 import { DatabaseFollower } from "../shared/database-follower.ts";
 import { cronCommand, loopCommand } from "./cron-command.ts";
 import { cronOf } from "./cron.ts";
-import { cronOverspend, cronSettings, sessionCostUsd } from "./cron-guard.ts";
+import { checkEnabledSetting, cronOverspend, cronSettings, sessionCostUsd } from "./cron-guard.ts";
 import { wakeDetails, wakeEvent, wakeText } from "./model.ts";
 import { renderPrompt } from "../../core/prompt-template.ts";
 import type { Subcommands } from "../shared/commands.ts";
@@ -39,18 +37,6 @@ import { timerWorkRows } from "./work.ts";
 import { TimerScheduler } from "./scheduler.ts";
 import type { LiveJob } from "./job-poll.ts";
 import { timerTool } from "../native/tools/notify/tool.ts";
-
-/** `timer.check.enabled` from the global settings; unreadable settings keep it off. */
-function checkEnabledSetting(agentDir: string = getAgentDir()): boolean {
-	try {
-		return (
-			SettingsManager.create(agentDir, agentDir, { projectTrusted: false }).getSettings().timer?.check?.enabled === true
-		);
-	} catch {
-		// Unreadable settings: judging stays off, which costs nothing.
-		return false;
-	}
-}
 
 const NO_SMALL_MODEL: SmallModel = {
 	call: async () => ({ error: "no judging model route is configured" }),

@@ -4,6 +4,7 @@ import type { Api, ClassifierApi, ImageApi } from "./types/ids.ts";
 import type { DeferredHandle, TranscriptContext } from "./types/messages.ts";
 import type { ClassifierModel, ImageModel, Model, SamplingParams } from "./types/model.ts";
 import type { AssistantImages, ClassifierContext, ClassifierResult, ImagesContext } from "./types/results.ts";
+import type { StreamDelivery } from "./utils/stream-delivery.ts";
 import type { AssistantMessageEventStream } from "./utils/event-stream.ts";
 
 export type {
@@ -198,7 +199,7 @@ export interface ProviderRequestOptions<TModel = Model<Api>> {
 
 export interface StreamOptions extends ProviderRequestOptions {
 	/** Per-request handoff from a streaming provider to the consuming runtime. Omitted for standalone calls. */
-	streamDelivery?: import("./utils/stream-delivery.ts").StreamDelivery;
+	streamDelivery?: StreamDelivery;
 	/**
 	 * Optional callback invoked after an HTTP response is received and before
 	 * its body stream is consumed.

@@ -1,30 +1,15 @@
-import type {
-	AssistantMessage,
-	AssistantMessageEventStream,
-	TextContent,
-	ThinkingContent,
-	ToolCall,
-} from "../../types.ts";
+import { createAbortError, sleepUnlessAborted } from "../../utils/abort.ts";
+import type { AssistantMessage, AssistantMessageEventStream } from "../../types.ts";
 import { createAbortedMessage, estimateTokens } from "./messages.ts";
 
-function splitStringByTokenSize(text: string, minTokenSize: number, maxTokenSize: number): string[] {
-	const chunks: string[] = [];
-	let index = 0;
-	while (index < text.length) {
+function* splitStringByTokenSize(text: string, minTokenSize: number, maxTokenSize: number): Generator<string> {
+	if (!text) yield "";
+	for (let index = 0; index < text.length;) {
 		const tokenSize = minTokenSize + Math.floor(Math.random() * (maxTokenSize - minTokenSize + 1));
 		const charSize = Math.max(1, tokenSize * 4);
-		chunks.push(text.slice(index, index + charSize));
+		yield text.slice(index, index + charSize);
 		index += charSize;
 	}
-	return chunks.length > 0 ? chunks : [""];
-}
-
-function scheduleChunk(chunk: string, tokensPerSecond: number | undefined): Promise<void> {
-	if (!tokensPerSecond || tokensPerSecond <= 0) {
-		return new Promise((resolve) => queueMicrotask(resolve));
-	}
-	const delayMs = (estimateTokens(chunk) / tokensPerSecond) * 1000;
-	return new Promise((resolve) => setTimeout(resolve, delayMs));
 }
 
 export async function streamWithDeltas(
@@ -36,85 +21,73 @@ export async function streamWithDeltas(
 	signal: AbortSignal | undefined,
 ): Promise<void> {
 	const partial: AssistantMessage = { ...message, content: [], stopReason: "pending" };
-	if (signal?.aborted) {
+	const stopped = () => {
+		if (!signal?.aborted) return false;
 		const aborted = createAbortedMessage(partial);
 		stream.push({ type: "error", reason: "aborted", error: aborted });
 		stream.end(aborted);
-		return;
-	}
-
+		return true;
+	};
+	if (stopped()) return;
 	stream.push({ type: "start", partial: { ...partial } });
 
 	for (let index = 0; index < message.content.length; index++) {
-		if (signal?.aborted) {
-			const aborted = createAbortedMessage(partial);
-			stream.push({ type: "error", reason: "aborted", error: aborted });
-			stream.end(aborted);
-			return;
-		}
-
+		if (stream.pendingDelivery) await stream.pendingDelivery;
+		if (stopped()) return;
 		const block = message.content[index];
-
+		let input: string;
 		if (block.type === "thinking") {
 			partial.content = [...partial.content, { type: "thinking", thinking: "" }];
 			stream.push({ type: "thinking_start", contentIndex: index, partial: { ...partial } });
-			for (const chunk of splitStringByTokenSize(block.thinking, minTokenSize, maxTokenSize)) {
-				await scheduleChunk(chunk, tokensPerSecond);
-				if (signal?.aborted) {
-					const aborted = createAbortedMessage(partial);
-					stream.push({ type: "error", reason: "aborted", error: aborted });
-					stream.end(aborted);
-					return;
-				}
-				(partial.content[index] as ThinkingContent).thinking += chunk;
-				stream.push({ type: "thinking_delta", contentIndex: index, delta: chunk, partial: { ...partial } });
-			}
-			stream.push({
-				type: "thinking_end",
-				contentIndex: index,
-				content: block.thinking,
-				partial: { ...partial },
-			});
-			continue;
-		}
-
-		if (block.type === "text") {
+			input = block.thinking;
+		} else if (block.type === "text") {
 			partial.content = [...partial.content, { type: "text", text: "" }];
 			stream.push({ type: "text_start", contentIndex: index, partial: { ...partial } });
-			for (const chunk of splitStringByTokenSize(block.text, minTokenSize, maxTokenSize)) {
-				await scheduleChunk(chunk, tokensPerSecond);
-				if (signal?.aborted) {
-					const aborted = createAbortedMessage(partial);
-					stream.push({ type: "error", reason: "aborted", error: aborted });
-					stream.end(aborted);
-					return;
-				}
-				(partial.content[index] as TextContent).text += chunk;
-				stream.push({ type: "text_delta", contentIndex: index, delta: chunk, partial: { ...partial } });
-			}
-			stream.push({ type: "text_end", contentIndex: index, content: block.text, partial: { ...partial } });
-			continue;
-		}
-
-		if (block.type !== "toolCall") {
+			input = block.text;
+		} else if (block.type === "toolCall") {
+			partial.content = [...partial.content, { type: "toolCall", id: block.id, name: block.name, arguments: {} }];
+			stream.push({ type: "toolcall_start", contentIndex: index, partial: { ...partial } });
+			input = JSON.stringify(block.arguments);
+		} else {
 			partial.content = [...partial.content, block];
 			stream.push({ type: "content_update", contentIndex: index, partial: { ...partial } });
 			continue;
 		}
-		partial.content = [...partial.content, { type: "toolCall", id: block.id, name: block.name, arguments: {} }];
-		stream.push({ type: "toolcall_start", contentIndex: index, partial: { ...partial } });
-		for (const chunk of splitStringByTokenSize(JSON.stringify(block.arguments), minTokenSize, maxTokenSize)) {
-			await scheduleChunk(chunk, tokensPerSecond);
-			if (signal?.aborted) {
-				const aborted = createAbortedMessage(partial);
-				stream.push({ type: "error", reason: "aborted", error: aborted });
-				stream.end(aborted);
-				return;
-			}
-			stream.push({ type: "toolcall_delta", contentIndex: index, delta: chunk, partial: { ...partial } });
+		const current = partial.content[index];
+		for (const delta of splitStringByTokenSize(input, minTokenSize, maxTokenSize)) {
+			if (stream.pendingDelivery) await stream.pendingDelivery;
+			if (stopped()) return;
+			if (tokensPerSecond && tokensPerSecond > 0) {
+				try {
+					await sleepUnlessAborted((estimateTokens(delta) / tokensPerSecond) * 1000, signal, createAbortError);
+				} catch (error) {
+					if (!stopped()) throw error;
+					return;
+				}
+			} else await new Promise<void>((resolve) => queueMicrotask(resolve));
+			if (stopped()) return;
+			if (current.type === "text") current.text += delta;
+			else if (current.type === "thinking") current.thinking += delta;
+			stream.push({
+				type: block.type === "thinking" ? "thinking_delta" : block.type === "text" ? "text_delta" : "toolcall_delta",
+				contentIndex: index,
+				delta,
+				partial: { ...partial },
+			});
 		}
-		(partial.content[index] as ToolCall).arguments = block.arguments;
-		stream.push({ type: "toolcall_end", contentIndex: index, toolCall: block, partial: { ...partial } });
+		if (stream.pendingDelivery) await stream.pendingDelivery;
+		if (stopped()) return;
+		if (block.type === "toolCall") {
+			if (current.type === "toolCall") current.arguments = block.arguments;
+			stream.push({ type: "toolcall_end", contentIndex: index, toolCall: block, partial: { ...partial } });
+		} else {
+			stream.push({
+				type: block.type === "text" ? "text_end" : "thinking_end",
+				contentIndex: index,
+				content: input,
+				partial: { ...partial },
+			});
+		}
 	}
 
 	if (message.stopReason === "pending") {

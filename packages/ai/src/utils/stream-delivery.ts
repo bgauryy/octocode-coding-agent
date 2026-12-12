@@ -27,10 +27,13 @@ export class StreamDelivery {
 		if (this.closed || !("partial" in event)) return event;
 		const partial = this.blocks.snapshot(event);
 		if (event.type === "start") return { ...event, partial };
-		const update = { ...event, partial };
+		const update =
+			event.type === "toolcall_end" ? { ...event, partial, toolCall: { ...event.toolCall } } : { ...event, partial };
 		this.published.add(partial);
 		if (++this.outstanding >= this.limit && !this.pending) {
-			this.pending = new Promise<void>((resolve) => { this.resume = resolve; });
+			this.pending = new Promise<void>((resolve) => {
+				this.resume = resolve;
+			});
 		}
 		return update;
 	}
@@ -40,6 +43,10 @@ export class StreamDelivery {
 		if (!("partial" in event) || !this.published.delete(event.partial)) return false;
 		if (--this.outstanding < this.limit && this.pending) this.release();
 		return true;
+	}
+
+	invalidateContent(): void {
+		this.blocks.reset();
 	}
 
 	private release(): void {
@@ -70,16 +77,12 @@ export function snapshotAssistant(partial: AssistantMessage): AssistantMessage {
 }
 
 // Content is read by full-message listeners. Delta-only readers and skipped updates never need the array.
-const deferred = new WeakMap<AssistantMessage, () => AssistantContent[]>();
-
 function deferContent(message: AssistantMessage, read: () => AssistantContent[]): AssistantMessage {
-	deferred.set(message, read);
 	Object.defineProperty(message, "content", {
 		configurable: true,
 		enumerable: true,
 		get: read,
 		set(value: AssistantContent[]) {
-			deferred.delete(this);
 			Object.defineProperty(this, "content", { value, configurable: true, enumerable: true, writable: true });
 		},
 	});
@@ -88,63 +91,93 @@ function deferContent(message: AssistantMessage, read: () => AssistantContent[])
 
 /** Preserve the two message envelopes without forcing a full content read on every runtime echo. */
 export function copyAssistantSnapshot(message: AssistantMessage): AssistantMessage {
-	const read = deferred.get(message);
-	if (!read) return { ...message };
+	if (!Object.getOwnPropertyDescriptor(message, "content")?.get) return { ...message };
 	return Object.defineProperties({} as AssistantMessage, Object.getOwnPropertyDescriptors(message));
 }
 
 /**
- * SDK updates name the slot they changed. Keep immutable chunks of slots so a pending snapshot shares the
- * untouched chunks, even for interleaved calls. Only text/thinking/tool deltas and text boundaries use this
- * shortcut. Metadata-only updates, new requests and changes of provider output re-establish the whole baseline.
+ * Each SDK event names the slot it changed. Copy the path to that slot in an immutable tree, sharing
+ * other branches across queued updates. A flat array of pages would still copy a growing table per
+ * delta. Only a listener that reads the full message pays to materialize all its blocks.
  */
-const PAGE = 32;
+const WIDTH = 32;
+type Branch = (Branch | AssistantContent)[];
+
+function update(branch: Branch, span: number, index: number, block: AssistantContent): Branch {
+	const next = branch.slice();
+	const slot = Math.floor(index / span);
+	next[slot] =
+		span === 1 ? copyBlock(block) : update((branch[slot] as Branch) ?? [], span / WIDTH, index % span, block);
+	return next;
+}
+
+function collect(branch: Branch, span: number, content: AssistantContent[]): void {
+	if (span === 1) {
+		for (const block of branch) content.push(copyBlock(block as AssistantContent));
+	} else {
+		for (const child of branch) collect(child as Branch, span / WIDTH, content);
+	}
+}
+
+function readBlocks(root: Branch, span: number): () => AssistantContent[] {
+	let pending = root;
+	let content: AssistantContent[] | undefined;
+	return () => {
+		if (!content) {
+			content = [];
+			collect(pending, span, content);
+			pending = [];
+		}
+		return content;
+	};
+}
+
 class StreamingBlocks {
 	private source?: AssistantContent[];
-	private pages: AssistantContent[][] = [];
+	private root: Branch = [];
+	private span = 1;
 	private length = 0;
 
 	reset(): void {
+		if (!this.source) return;
 		this.source = undefined;
-		this.pages = [];
+		this.root = [];
+		this.span = 1;
 		this.length = 0;
+	}
+
+	private append(index: number, block: AssistantContent): void {
+		if (index === this.span * WIDTH) {
+			this.root = [this.root];
+			this.span *= WIDTH;
+		}
+		this.root = update(this.root, this.span, index, block);
 	}
 
 	snapshot(event: Extract<AssistantMessageEvent, { partial: AssistantMessage }>): AssistantMessage {
 		const partial = event.partial;
 		const source = partial.content;
-		const index = "contentIndex" in event ? event.contentIndex : -1;
-		if (source.length <= 8 || event.type === "start" || event.type === "thinking_start" ||
-			event.type === "thinking_end" || event.type === "toolcall_start" || event.type === "content_update") {
+		if (source.length <= 8 || event.type === "start") {
 			this.reset();
 			return snapshotAssistant(partial);
 		}
-		if (source !== this.source || source.length < this.length || source.length > this.length + 1 ||
-			(source.length > this.length && index !== this.length) || index < 0 || index >= source.length) {
-			this.pages = [];
-			for (let i = 0; i < source.length; i += PAGE) this.pages.push(source.slice(i, i + PAGE).map(copyBlock));
+		const index = event.contentIndex;
+		if (
+			source !== this.source ||
+			source.length < this.length ||
+			source.length > this.length + 1 ||
+			(source.length > this.length && index !== this.length) ||
+			index < 0 ||
+			index >= source.length
+		) {
+			this.reset();
 			this.source = source;
+			for (let i = 0; i < source.length; i++) this.append(i, source[i]);
 		} else {
-			const page = Math.floor(index / PAGE);
-			this.pages = this.pages.slice();
-			const chunk = this.pages[page]?.slice() ?? [];
-			chunk[index % PAGE] = copyBlock(source[index]);
-			this.pages[page] = chunk;
+			this.append(index, source[index]);
 		}
 		this.length = source.length;
 		const message = { ...partial, usage: { ...partial.usage, cost: { ...partial.usage.cost } } };
-		return deferContent(message, readPages(this.pages, this.length));
+		return deferContent(message, readBlocks(this.root, this.span));
 	}
-}
-
-function readPages(pages: AssistantContent[][], length: number): () => AssistantContent[] {
-	let content: AssistantContent[] | undefined;
-	return () => {
-		if (!content) {
-			content = new Array<AssistantContent>(length);
-			for (let i = 0; i < length; i++) content[i] = copyBlock(pages[Math.floor(i / PAGE)][i % PAGE]);
-			pages = [];
-		}
-		return content;
-	};
 }
