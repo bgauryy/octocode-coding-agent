@@ -72,10 +72,7 @@ pub(super) fn numbered_rows<'a>(
             lines: 1,
             col: 0,
             width,
-            target: Target::ListRow {
-                layer: layer,
-                index,
-            },
+            target: Target::ListRow { layer, index },
         });
     }
     content.focus = Some((first + cursor_index, first + cursor_index + 1));

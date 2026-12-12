@@ -24,7 +24,12 @@ const COLOR_OWNERS: &[&str] = &[
 ];
 /// Text modifiers are chosen by `Emphasis`; the SGR decoder and the cell reader name them because they mirror the
 /// terminal wire. `src/theme*` is the token layer. Every other production file under `src/` is scanned.
-const MODIFIER_OWNERS: &[&str] = &["ui/design.rs", "text/ansi.rs", "terminal/inline.rs", "theme"];
+const MODIFIER_OWNERS: &[&str] = &[
+    "ui/design.rs",
+    "text/ansi.rs",
+    "terminal/inline.rs",
+    "theme",
+];
 
 /// Non-ASCII string or char literals outside `GLYPH_OWNERS`.
 const MAX_GLYPH_LITERALS: usize = 115;
@@ -254,7 +259,7 @@ fn literal_counts_only_go_down() {
         "Color:: literals grew: use a Token"
     );
     assert!(
-        t.modifiers.len() <= MAX_MODIFIER_USES,
+        t.modifiers.len() == MAX_MODIFIER_USES,
         "Modifier:: uses grew: use design Emphasis"
     );
     assert!(
