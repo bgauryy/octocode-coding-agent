@@ -5,6 +5,7 @@ import { dirtyAmong } from "../worktrees/merge.ts";
 import { noteMerge } from "./ref-link.ts";
 import { repoRoot } from "./worktree-base.ts";
 import { discardAgent, mergeAgent, reservedChanges, savedChanges } from "./worktree.ts";
+import { keptWorktree, removeKeptWorktree } from "./worktree-finish.ts";
 import { changesInTree } from "./worktree-merge.ts";
 
 /** Other agents working now in this team's checkouts: a merge changes files under them, so the ask names them. */
@@ -127,6 +128,19 @@ export async function mergeChild(
 	return landChild(team, id, ctx, () => Promise.resolve(false), signal);
 }
 
+/** A worktree kept because saving its changes failed has no ref: discarding removes the worktree, after `confirm`. */
+async function discardKept(
+	id: string,
+	cwd: string,
+	confirm: (ref: string, files: string[]) => Promise<boolean>,
+): Promise<MergeResult> {
+	const kept = await keptWorktree(cwd, id);
+	if (!kept) return { ok: false, text: `No isolated changes for ${id} to discard.` };
+	if (!(await confirm(kept.path, kept.files))) return { ok: false, text: `Nothing discarded: ${kept.path} is kept.` };
+	await removeKeptWorktree(cwd, kept.path);
+	return { ok: true, text: `Removed the kept worktree ${kept.path}: its unsaved changes were not merged.` };
+}
+
 /**
  * `coordinate discard`: the agent deletes its own child's saved ref, for work it replaced or abandoned. The work is lost,
  * so the user is asked first, as for any write to the workspace, with the ref and the files it changes.
@@ -169,7 +183,7 @@ export async function discardChild(
 	const working = stillWorking(team, id);
 	if (working) return { ok: false, text: `Not discarded: ${id} is still working, so its saved result may change.` };
 	const saved = await savedChanges(ctx.cwd, id);
-	if (!saved) return { ok: false, text: `No isolated changes for ${id} to discard.` };
+	if (!saved) return discardKept(id, ctx.cwd, confirm);
 	if (!(await confirm(saved.ref, saved.files))) return { ok: false, text: `Nothing discarded: ${saved.ref} is kept.` };
 	const result = await discardAgent(ctx.cwd, id);
 	return result.ok ? { ...result, text: `${result.text}${noteMerge(ctx, saved.ref)}` } : result;

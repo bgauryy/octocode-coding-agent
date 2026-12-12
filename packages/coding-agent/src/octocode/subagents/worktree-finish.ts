@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import {
 	EXCLUDE_WORKSPACE_STATE,
@@ -10,7 +11,7 @@ import {
 } from "../../utils/git-run.ts";
 import { revokeWorktreeGrantWhenReady } from "../trust/grants.ts";
 import { copyIgnoredOutputs, outputsReport } from "./worktree-outputs.ts";
-import { REF_PREFIX, type Worktree, type WorktreeResult } from "./worktree-base.ts";
+import { ID_PATTERN, REF_PREFIX, repoRoot, type Worktree, type WorktreeResult, worktreesDir } from "./worktree-base.ts";
 import {
 	PLAIN_DIFF,
 	recoverWorktreeBase,
@@ -141,6 +142,32 @@ async function removeWorktree(worktree: Pick<Worktree, "repo" | "path">): Promis
 	}
 	fs.rmSync(`${worktree.path}.json`, { force: true });
 	await revokeWorktreeGrantWhenReady(worktree.path);
+}
+
+/**
+ * A finished child's worktree that `finishWorktree` kept because saving failed, with the files changed in it, or undefined.
+ * It has no saved ref, so only removing the worktree ends it (`removeKeptWorktree`).
+ */
+export async function keptWorktree(
+	cwd: string,
+	agentId: string,
+): Promise<{ path: string; files: string[] } | undefined> {
+	if (!ID_PATTERN.test(agentId)) return undefined;
+	const dir = path.join(worktreesDir(cwd), agentId);
+	if (!fs.existsSync(dir)) return undefined;
+	const status = (await gitQuiet(dir, ["status", "--porcelain", "--", ...EXCLUDE_WORKSPACE_STATE])) ?? "";
+	return {
+		path: dir,
+		files: status
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => line.slice(3)),
+	};
+}
+
+/** Removes a kept worktree (`keptWorktree`) and its owner record; its unsaved changes are lost. */
+export async function removeKeptWorktree(cwd: string, dir: string): Promise<void> {
+	await removeWorktree({ repo: repoRoot(cwd), path: dir });
 }
 
 /** The lines appended to an isolated subagent's report. */

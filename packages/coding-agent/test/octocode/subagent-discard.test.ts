@@ -52,6 +52,30 @@ describe("discarding an unmerged result", () => {
 		expect(fs.existsSync(path.join(dir, "child.txt"))).toBe(false);
 	});
 
+	it("removes a worktree kept because its save failed, after confirming", async () => {
+		const dir = repository();
+		const home = tmp();
+		const before = process.env.OCTOCODE_HOME;
+		process.env.OCTOCODE_HOME = home;
+		try {
+			const { worktreesDir } = await import("../../src/octocode/subagents/worktree-base.ts");
+			const kept = path.join(worktreesDir(dir, home), "kept-1");
+			fs.mkdirSync(path.dirname(kept), { recursive: true });
+			git(dir, "worktree", "add", "-q", "--detach", kept);
+			fs.writeFileSync(path.join(kept, "draft.txt"), "unsaved\n");
+			const refuse = vi.fn(async () => false);
+			expect(await discardChild(team, "kept-1", fakeCtx({ cwd: dir }), refuse)).toMatchObject({ ok: false });
+			expect(refuse).toHaveBeenCalledWith(kept, ["draft.txt"]);
+			expect(fs.existsSync(kept)).toBe(true);
+			expect(await discardChild(team, "kept-1", fakeCtx({ cwd: dir }), async () => true)).toMatchObject({ ok: true });
+			expect(fs.existsSync(kept)).toBe(false);
+			expect(git(dir, "worktree", "list")).not.toContain("kept-1");
+		} finally {
+			if (before === undefined) delete process.env.OCTOCODE_HOME;
+			else process.env.OCTOCODE_HOME = before;
+		}
+	});
+
 	it("says so when nothing is saved", async () => {
 		const dir = repository();
 		const confirm = vi.fn(async () => true);
