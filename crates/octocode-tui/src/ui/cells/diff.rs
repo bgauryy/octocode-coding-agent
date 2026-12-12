@@ -569,7 +569,9 @@ fn changed_line(
     match tints {
         Some(tints) => {
             let line_bg = Style::default().bg(tints.line(added));
-            let word_bg = Style::default().bg(tints.word(added));
+            let word_bg = Style::default()
+                .bg(tints.word(added))
+                .emphasize(crate::ui::design::Emphasis::Strong);
             if str_width(&row.content) == 0 {
                 // A line of only whitespace still shows as changed.
                 spans.push(Span::styled(" ", line_bg));
@@ -850,6 +852,20 @@ mod tests {
                 .map(|span| span.content.as_ref())
                 .collect();
             assert!(word.contains("new_name"), "{word}");
+            let strong: String = tinted
+                .spans
+                .iter()
+                .filter(|span| {
+                    span.style
+                        .add_modifier
+                        .contains(Emphasis::Strong.modifier())
+                })
+                .map(|span| span.content.as_ref())
+                .collect();
+            assert!(
+                strong.contains("new_name") && !strong.contains("let"),
+                "{strong}"
+            );
         });
     }
 
