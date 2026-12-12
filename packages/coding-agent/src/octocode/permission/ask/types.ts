@@ -39,8 +39,8 @@ export interface ActionEvent {
 	mode: PermissionMode;
 }
 
-/** A dialog's answer: once, this exact call for the session, every call of its kind for the session, deny (this call, or every later one the grant would match: `deny_session`); undefined when dismissed. */
-export type Answer = "once" | "session" | "kind" | "deny" | "deny_session" | { deny: string } | undefined;
+/** A dialog's answer: once, this exact call for the session, every call of its kind for the session, the session's mode widened to `full` (`all`), deny (this call, or every later one the grant would match: `deny_session`); undefined when dismissed. */
+export type Answer = "once" | "session" | "kind" | "all" | "deny" | "deny_session" | { deny: string } | undefined;
 
 /** Where an ask is shown: the parts of a context a dialog needs. */
 export type Asker = Pick<FeatureContext, "hasUI" | "ui"> &

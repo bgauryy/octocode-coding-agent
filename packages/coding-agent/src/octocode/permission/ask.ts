@@ -29,7 +29,7 @@ import { type CheckHost, checkPermission, selectedFileQueries } from "./ask/chec
 import { TurnCap } from "./ask/cap.ts";
 import { clearActionGrants } from "./ask/grants.ts";
 import { modeSummary, revertedNotice, selectAnswer, unaskedRunLine } from "./ask/text.ts";
-import { PermissionTrail } from "./ask/trail.ts";
+import { type PaintContext, PermissionTrail } from "./ask/trail.ts";
 import { sendModeNotice } from "./ask/mode-notice.ts";
 import type {
 	ActionEvent,
@@ -159,6 +159,9 @@ export class Permission {
 			...(options.cardBudgetMs === undefined ? {} : { cardBudgetMs: options.cardBudgetMs }),
 			relay: this.#relay,
 			isSubagent: this.#isSubagent,
+			// A subagent never widens itself (its parent's spawn sets its mode); a turn cap would keep judging below `full`.
+			widenable: () => !this.#isSubagent && this.turnCap.active === undefined,
+			widen: (ctx) => this.setMode("full", ctx),
 			select: (ctx, request) => this.#select(ctx, request),
 			replacementSourceDecision: (invocation, cwd, indices) => this.replacementSourceDecision(invocation, cwd, indices),
 			decided: (request, verdict, note, snapshot) => this.#trail.decided(request, verdict, note, snapshot),
@@ -236,8 +239,8 @@ export class Permission {
 		return true;
 	}
 
-	/** Changes the mode at once, without `confirmStop` (`chooseMode` is the user's path). */
-	setMode(mode: PermissionMode, ctx: FeatureContext): void {
+	/** Changes the mode at once, without `confirmStop` (`chooseMode` is the user's path; a dialog's "Allow all for this session" widens here too). */
+	setMode(mode: PermissionMode, ctx: PaintContext): void {
 		if (mode === this.#mode) {
 			this.paint(ctx);
 			return;
@@ -365,12 +368,13 @@ export class Permission {
 	}
 
 	/** Paints the footer chip (Octocode keeps the plain text over RPC). */
-	paint(ctx: Pick<FeatureContext, "hasUI" | "ui" | "mode">): undefined {
+	paint(ctx: PaintContext): undefined {
 		return this.#trail.paint(ctx);
 	}
 
-	/** The default dialog: allow once, allow exactly this for the session (when it can be named), deny, deny with a note. */
-	readonly #select: Dialog = async (ctx, request) => selectAnswer(ctx, request, this.mode, this.#relay, this.#nonce);
+	/** The default dialog: allow once, allow exactly this or its kind for the session, allow all, deny, deny with a note. */
+	readonly #select: Dialog = async (ctx, request) =>
+		selectAnswer(ctx, request, this.mode, this.#relay, this.#nonce, this.#host.widenable());
 
 	/** Whether the user already allowed every class of a subagent's prompt here (mode, or a kind a child may inherit) and no reason asks: the parent answers it itself. */
 	allows(classes: readonly ActionClass[], reasons: readonly AskReason[]): boolean {

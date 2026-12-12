@@ -101,6 +101,22 @@ pub fn full_snapshot() -> Value {
 }
 
 #[test]
+fn decodes_every_approval_role() {
+    for (wire, role) in [
+        ("allow_once", OptionRole::AllowOnce),
+        ("allow_session", OptionRole::AllowSession),
+        ("allow_kind", OptionRole::AllowKind),
+        ("allow_all", OptionRole::AllowAll),
+        ("deny", OptionRole::Deny),
+        ("deny_session", OptionRole::DenySession),
+        ("deny_note", OptionRole::DenyNote),
+    ] {
+        assert_eq!(OptionRole::parse(wire), role);
+        assert_eq!(role.as_str(), wire);
+    }
+}
+
+#[test]
 fn decodes_a_full_snapshot() {
     let frame = decode(full_snapshot());
     let Ok(HostFrame::Snapshot(frame)) = frame else {

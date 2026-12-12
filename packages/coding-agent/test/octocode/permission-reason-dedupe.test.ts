@@ -34,6 +34,8 @@ async function askFor(command: string) {
 		snapshotMs: undefined,
 		relay: false,
 		isSubagent: false,
+		widenable: () => false,
+		widen: () => undefined,
 		select: async (_ctx, request) => {
 			shown.push(request);
 			return "once";

@@ -69,6 +69,7 @@ describe("allow a whole kind of action for the session", () => {
 			"Allow once",
 			"Allow `npm test` for this session",
 			"Allow all shell commands for this session",
+			"Allow all for this session",
 			"Deny",
 			"Deny and tell the agent why…",
 		]);
