@@ -102,8 +102,11 @@ export class SessionCompaction {
 		const customInstructions = validateCompactionInstructions(options?.customInstructions);
 		// The agent's own request (its `compact` tool, at a task boundary) runs the plan made ahead of the threshold, whose
 		// summary is ready or being written: taken out before the abort, which drops plans, and ended once this is done.
+		// An unfocused `/compact` runs it too: the summary is of the same conversation either way.
 		const held =
-			options?.requestedBy === "agent" || options?.requestedBy === "item" ? this._prewarm.detach() : undefined;
+			options?.requestedBy === "agent" || options?.requestedBy === "item" || !customInstructions
+				? this._prewarm.detach()
+				: undefined;
 		try {
 			return await this._compactManually(customInstructions, options?.requestedBy, held);
 		} finally {
@@ -291,10 +294,15 @@ export class SessionCompaction {
 			const pathEntries = session.sessionManager.getBranch();
 			// The plan made ahead of the threshold, when it still holds: its summary is ready or already being written.
 			const forced = this.host.forcedSystemPrompt();
-			const planned =
-				reason === "threshold"
-					? this._prewarm.take(pathEntries, session.sessionManager.getSessionId(), model, settings, forced, effThinking)
-					: undefined;
+			// An overflow takes it too: the fit then keeps its cut when the kept part still fits, and moves it when not.
+			const planned = this._prewarm.take(
+				pathEntries,
+				session.sessionManager.getSessionId(),
+				model,
+				settings,
+				forced,
+				effThinking,
+			);
 			if (!planned) this._prewarm.drop();
 			const preparation = planned ?? prepareCompaction(pathEntries, settings);
 			if (!preparation) {

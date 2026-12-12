@@ -313,7 +313,7 @@ Long retention (`instructionCacheRetention`, long by default, and `cacheRetentio
 
 ## Warming and measurements
 
-`cacheWarming` is `off`, `streaming` (refresh while the agent is active) or `idle` (default; also after it settles). It is a global setting: project settings cannot enable paid warming.
+`cacheWarming` is `off`, `streaming` (refresh while the agent is active) or `idle` (default; also after it settles). It is a global setting: project settings cannot enable paid warming. Warming only runs where the request sets the cache lifetime (Anthropic-style markers, OpenAI explicit breakpoints); providers that keep entries on their own (key routing, implicit caching) get none unless the model declares a `promptCache` lifetime.
 
 ```json
 { "cacheWarming": "idle", "cacheRetention": "long" }
