@@ -1782,6 +1782,7 @@ version = "1.3.0"
 dependencies = [
  "ignore",
  "image",
+ "libc",
  "napi",
  "napi-build",
  "napi-derive",

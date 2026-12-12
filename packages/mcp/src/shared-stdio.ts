@@ -3,7 +3,7 @@
  * owns an `McpServerConnection` and hands each session an independent `SharedStdioLease`.
  */
 
-import { isDeepStrictEqual } from "node:util";
+import { raceWithAbortSignal } from "@octocodeai/octocode-ai/utils/abort";
 import type { CallToolResult, McpClient, McpRequestOptions, Tool as McpTool } from "./client/index.ts";
 import type { OAuthChallenge } from "./client/oauth/index.ts";
 import type { McpServerEntry } from "./config.ts";
@@ -14,22 +14,12 @@ import type { McpOAuthCredentialStore, McpOAuthSettings } from "./oauth.ts";
 import type { McpServerConnection } from "./runtime.ts";
 import { callWhileDownError, unavailableError, usesOAuth } from "./runtime/auth.ts";
 import type { ServerState } from "./runtime/client.ts";
-import type { McpTransportFactory } from "./runtime/transport.ts";
+import { sameKey, sharedStdioKey, type SharedStdioKey } from "./shared-stdio-key.ts";
 import type { McpServer } from "./server.ts";
 import type { McpFeatureState } from "./state.ts";
 
 /** Public contract of `McpServerConnection` that every shared lease implements. */
 type PublicMcpServerConnection = Pick<McpServerConnection, keyof McpServerConnection>;
-
-interface SharedStdioKey {
-	entry: McpServerEntry;
-	preparedLaunch: McpServerEntry;
-	cwd: string;
-	trusted: boolean;
-	credentials: McpOAuthCredentialStore | undefined;
-	createTransport: McpTransportFactory | undefined;
-	logPath: string | undefined;
-}
 
 interface LeaseCallbacks {
 	prepareLaunch: (entry: McpServerEntry, cwd: string) => McpServerEntry;
@@ -38,18 +28,14 @@ interface LeaseCallbacks {
 	onChange?: (connection: McpServerConnection) => void;
 }
 
-export interface AcquireSharedStdioOptions {
+export interface AcquireSharedStdioOptions extends LeaseCallbacks {
 	state: McpFeatureState;
 	server: McpServer;
 	preparedLaunch: McpServerEntry;
-	prepareLaunch: (entry: McpServerEntry, cwd: string) => McpServerEntry;
 	createServerConnection: (options: McpConnectionOptions) => McpServerConnection;
 	credentials: McpOAuthCredentialStore;
 	providerToken?: (provider: string) => Promise<string | undefined>;
 	log?: McpServerLog;
-	onLaunch?: (connection: McpServerConnection, launched: McpServerEntry) => void;
-	onTools: (connection: McpServerConnection) => void;
-	onChange?: (connection: McpServerConnection) => void;
 }
 
 /** True when `server` uses stateless stdio without OAuth or session-owned `preset.dispose`. */
@@ -62,18 +48,6 @@ export function isShareableStdio(state: McpFeatureState, server: McpServer, prep
 	);
 }
 
-function sameKey(a: SharedStdioKey, b: SharedStdioKey): boolean {
-	return (
-		a.cwd === b.cwd &&
-		a.trusted === b.trusted &&
-		a.credentials === b.credentials &&
-		a.createTransport === b.createTransport &&
-		a.logPath === b.logPath &&
-		isDeepStrictEqual(a.entry, b.entry) &&
-		isDeepStrictEqual(a.preparedLaunch, b.preparedLaunch)
-	);
-}
-
 const hubsByName = new Map<string, SharedStdioHub[]>();
 
 class SharedStdioLease implements PublicMcpServerConnection {
@@ -82,6 +56,7 @@ class SharedStdioLease implements PublicMcpServerConnection {
 	private readonly hub: SharedStdioHub;
 	private readonly callbacks: LeaseCallbacks;
 	private stopped = false;
+	private lifetime = new AbortController();
 	private closed = false;
 	private closing: Promise<void> | undefined;
 	private notifiedCatalog = false;
@@ -143,29 +118,35 @@ class SharedStdioLease implements PublicMcpServerConnection {
 	getClient(): Promise<McpClient> {
 		const unavailable = unavailableError(this.entry, { stopped: this.stopped, closed: this.closed });
 		if (unavailable) return Promise.reject(unavailable);
-		const finish = (client: McpClient) => {
-			if (!this.closed && !this.stopped && !this.notifiedCatalog && this.hub.connection.state === "connected") {
+		const { signal } = this.lifetime;
+		const connect = () => {
+			signal.throwIfAborted();
+			return detachCallContext(() => this.hub.connection.getClient());
+		};
+		const restart = this.hub.ensureUnstopped();
+		return raceWithAbortSignal(restart ? restart.then(connect) : connect(), signal).then((client) => {
+			signal.throwIfAborted();
+			if (!this.notifiedCatalog && this.hub.connection.state === "connected") {
 				this.notifyTools();
 				this.notifyChange();
 			}
 			return client;
-		};
-		if (this.hub.connection.isStopped) {
-			return this.hub
-				.ensureUnstopped()
-				.then(() => detachCallContext(() => this.hub.connection.getClient()))
-				.then(finish);
-		}
-		return detachCallContext(() => this.hub.connection.getClient()).then(finish);
+		});
 	}
 
 	callTool(name: string, args: Record<string, unknown>, options: McpRequestOptions): Promise<CallToolResult> {
 		const unavailable = unavailableError(this.entry, { stopped: this.stopped, closed: this.closed });
 		if (unavailable) return Promise.reject(unavailable);
 		const active = callContext(this);
-		const run = () => this.hub.connection.callTool(name, args, options);
-		const invoke = () => (active ? withCallContext(this.hub.connection, active.ctx, run) : run());
-		return this.hub.connection.isStopped ? this.hub.ensureUnstopped().then(invoke) : invoke();
+		const signal = options.signal ? AbortSignal.any([options.signal, this.lifetime.signal]) : this.lifetime.signal;
+		if (signal.aborted) return Promise.reject(signal.reason);
+		const run = () => this.hub.connection.callTool(name, args, { ...options, signal });
+		const invoke = () => {
+			signal.throwIfAborted();
+			return active ? withCallContext(this.hub.connection, active.ctx, run) : run();
+		};
+		const restart = this.hub.ensureUnstopped();
+		return restart ? raceWithAbortSignal(restart, signal).then(invoke) : invoke();
 	}
 
 	rejectWhileDown(): Error | undefined {
@@ -182,7 +163,7 @@ class SharedStdioLease implements PublicMcpServerConnection {
 	}
 
 	abortOpening(): void {
-		if (!this.inactive && this.hub.activeLeaseCount === 1) this.hub.connection.abortOpening();
+		if (!this.inactive && this.hub.activeHealthyLeaseCount === 1) this.hub.abortOpening();
 	}
 
 	async reconnect(): Promise<void> {
@@ -191,6 +172,7 @@ class SharedStdioLease implements PublicMcpServerConnection {
 			return;
 		}
 		const wasStopped = this.stopped;
+		if (wasStopped) this.lifetime = new AbortController();
 		this.stopped = false;
 		if (this.hub.connection.state === "connected" && (wasStopped || this.hub.activeHealthyLeaseCount > 1)) {
 			this.notifyTools();
@@ -207,6 +189,7 @@ class SharedStdioLease implements PublicMcpServerConnection {
 	async stop(): Promise<void> {
 		if (this.inactive) return;
 		this.stopped = true;
+		this.lifetime.abort();
 		this.notifiedCatalog = false;
 		if (this.hub.activeHealthyLeaseCount === 0) await this.hub.stopUnderlying();
 		this.callbacks.onTools(this.asConnection());
@@ -218,6 +201,7 @@ class SharedStdioLease implements PublicMcpServerConnection {
 	async close(): Promise<void> {
 		if (this.closing) return this.closing;
 		this.closed = true;
+		this.lifetime.abort();
 		this.notifiedCatalog = false;
 		this.callbacks.onTools(this.asConnection());
 		this.callbacks.onChange?.(this.asConnection());
@@ -247,6 +231,7 @@ class SharedStdioHub {
 	private readonly leases = new Set<SharedStdioLease>();
 	private lastLaunched: McpServerEntry;
 	private opChain: Promise<void> = Promise.resolve();
+	private restart: Promise<void> | undefined;
 	closed = false;
 
 	constructor(key: SharedStdioKey, options: AcquireSharedStdioOptions) {
@@ -285,10 +270,6 @@ class SharedStdioHub {
 		return Array.from(this.leases);
 	}
 
-	get activeLeaseCount(): number {
-		return this.leases.size;
-	}
-
 	get activeHealthyLeaseCount(): number {
 		let count = 0;
 		for (const lease of this.leases) {
@@ -310,24 +291,36 @@ class SharedStdioHub {
 		return next;
 	}
 
+	abortOpening(): void {
+		this.restart = undefined;
+		this.connection.abortOpening();
+	}
+
 	reconnectUnderlying(): Promise<void> {
 		if (this.closed) return Promise.resolve();
+		if (this.restart) return this.restart;
 		this.connection.abortOpening();
-		return this.serialize(() =>
-			this.closed ? Promise.resolve() : detachCallContext(() => this.connection.reconnect()),
-		);
+		// All leases join one restart. A stop can supersede it before the queue runs.
+		const restart: Promise<void> = this.serialize(async () => {
+			if (this.closed || this.restart !== restart) return;
+			await detachCallContext(() => this.connection.reconnect());
+		}).finally(() => {
+			if (this.restart === restart) this.restart = undefined;
+		});
+		this.restart = restart;
+		return restart;
 	}
 
 	stopUnderlying(): Promise<void> {
 		if (this.closed || this.activeHealthyLeaseCount > 0) return Promise.resolve();
-		this.connection.abortOpening();
+		this.abortOpening();
 		return this.serialize(() =>
 			!this.closed && this.activeHealthyLeaseCount === 0 ? this.connection.stop() : Promise.resolve(),
 		);
 	}
 
-	ensureUnstopped(): Promise<void> {
-		return this.connection.isStopped ? this.reconnectUnderlying() : Promise.resolve();
+	ensureUnstopped(): Promise<void> | undefined {
+		return this.restart ?? (this.connection.isStopped ? this.reconnectUnderlying() : undefined);
 	}
 
 	acquire(entry: McpServerEntry, callbacks: LeaseCallbacks): McpServerConnection {
@@ -341,9 +334,7 @@ class SharedStdioHub {
 		this.leases.delete(lease);
 		if (this.closed) return Promise.resolve();
 		if (this.leases.size > 0) {
-			return this.activeHealthyLeaseCount === 0 && !this.connection.isStopped
-				? this.stopUnderlying()
-				: Promise.resolve();
+			return this.restart || !this.connection.isStopped ? this.stopUnderlying() : Promise.resolve();
 		}
 		this.closed = true;
 		evictHub(this);
@@ -367,15 +358,7 @@ function evictHub(hub: SharedStdioHub): void {
  */
 export function acquireSharedStdio(options: AcquireSharedStdioOptions): McpServerConnection {
 	const { state, server, preparedLaunch } = options;
-	const key: SharedStdioKey = {
-		entry: structuredClone(server.entry),
-		preparedLaunch: structuredClone(preparedLaunch),
-		cwd: state.sessionCwd,
-		trusted: state.projectTrusted,
-		credentials: state.options.credentials,
-		createTransport: state.options.createTransport,
-		logPath: state.options.logPath,
-	};
+	const key = sharedStdioKey(state, server.entry, preparedLaunch);
 	const bucket = hubsByName.get(server.entry.name) ?? [];
 	let hub = bucket.find((candidate) => !candidate.closed && sameKey(candidate.key, key));
 	if (!hub) {

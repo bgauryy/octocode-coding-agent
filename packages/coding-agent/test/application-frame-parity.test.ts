@@ -604,7 +604,7 @@ describe("application projection parity corpus", () => {
 				expect(recorded[name].resumed?.length, `${name} resumed`).toBeGreaterThan(0);
 			}
 			if (corpus[name].joined) {
-				expect(foldFrames(recorded[name].joined!), `${name} joined snapshot`).toEqual(foldFrames(corpus[name].joined!));
+				expect(foldFrames(recorded[name].joined!), `${name} joined snapshot`).toEqual(foldFrames(corpus[name].joined));
 			}
 		}
 		// Every scenario streams: views get deltas, not only whole messages.

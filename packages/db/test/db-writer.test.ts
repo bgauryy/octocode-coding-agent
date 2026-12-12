@@ -1,3 +1,4 @@
+import type { Worker } from "node:worker_threads";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -490,4 +491,20 @@ it("releases startup deadlines across repeated writer closes before readiness", 
 	} finally {
 		vi.useRealTimers();
 	}
+});
+
+it("waits for a closing worker even when close already rejected its pending work", async () => {
+	const instance = writer(new URL("data:text/javascript,setInterval(() => {}, 1000)"));
+	const fixture = sessionFile("stopping", 0);
+	const result = instance.submit(save("stopping", fixture.file, fixture.stamp, [])).catch((error: unknown) => error);
+	const thread = (instance as unknown as { worker: Worker }).worker;
+	let exited = false;
+	thread.once("exit", () => {
+		exited = true;
+	});
+	instance.close();
+	await instance.closeAndWait();
+	expect(exited).toBe(true);
+	expect(await result).toBeInstanceOf(DbWriterUnavailableError);
+	await instance.closeAndWait();
 });

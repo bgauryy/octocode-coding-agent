@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { listenLoopback } from "./e2e-mocks.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import { fixture } from "./permission-session-fixture.ts";
 afterEach(() => vi.unstubAllEnvs());
@@ -173,9 +173,9 @@ it.each(["claude", "codex"] as const)(
 			res.writeHead(200, { "content-type": "text/plain" });
 			res.end("LOCAL_NETWORK_PERMISSION_EVIDENCE");
 		});
-		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const fixturePort = await listenLoopback(server);
 		try {
-			const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/safe`;
+			const url = `http://127.0.0.1:${fixturePort}/safe`;
 			await f.run("web", { url });
 			const result = f.session.messages.findLast((m) => m.role === "toolResult");
 			expect(result, JSON.stringify(result)).toMatchObject({ isError: false });

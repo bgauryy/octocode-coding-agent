@@ -78,3 +78,18 @@ it.skipIf(process.platform === "win32")("coalesces hurry reads while a slow ps i
 	await vi.advanceTimersByTimeAsync(0);
 	await stopping;
 });
+
+it.skipIf(process.platform === "win32")(
+	"shares the terminal snapshot across stop callers and never scans after stop",
+	async () => {
+		const poller = pollDescendants(process.pid);
+		await vi.advanceTimersByTimeAsync(1);
+		const first = poller.stop();
+		const second = poller.stop();
+		await Promise.all([first, second]);
+		await vi.advanceTimersByTimeAsync(3000);
+		await poller.snapshot();
+		await poller.stop();
+		expect(ps.spawns).toBe(2);
+	},
+);

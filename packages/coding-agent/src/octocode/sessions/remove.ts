@@ -5,7 +5,7 @@ import { workspaces } from "../../../../db/src/api.ts";
 import { readWorkspaceIdentity } from "../../storage/workspace.ts";
 import { AGENT_DIR, AGENT_FOLDERS } from "../../storage/agent-layout.ts";
 import { deleteSessionFile } from "../../core/session-manager/delete-file.ts";
-import { isPaidSummaryOf } from "../../core/session-manager/sidecars.ts";
+import { indexSidecars } from "../../core/session-manager/sidecars.ts";
 import { globalPaths, sessionDirName } from "../shared/home.ts";
 import type { SessionIndex } from "./store.ts";
 import { strictlyInside } from "./sweep-fs.ts";
@@ -61,22 +61,22 @@ function sessionFolders(index: SessionIndex, target: RemovalTarget, env: NodeJS.
 	});
 }
 
-/**
- * The files beside a transcript that hold its content: saved checkpoints (`<file>.checkpoint-<id>.md`), a paid compaction summary kept for a resume (`<file>.paid-summary.json`) and backups taken
- * before a migration or repair (`<file>.bak`, `<file>.<n>.bak`). A backup is a whole transcript, and retention only ever
- * sees `.jsonl` files, so these go when their session goes or nothing ever removes them.
- */
-async function transcriptSiblings(file: string): Promise<string[]> {
-	const base = path.basename(file);
-	const names = await fs.promises.readdir(path.dirname(file)).catch(() => [] as string[]);
-	return names
-		.filter(
-			(name) =>
-				name.startsWith(`${base}.checkpoint-`) ||
-				isPaidSummaryOf(file, name) ||
-				(name.startsWith(`${base}.`) && name.endsWith(".bak")),
-		)
-		.map((name) => path.join(path.dirname(file), name));
+/** Index the directory once per batch, before unlinking any of its transcripts. */
+async function transcriptSiblings(file: string, directories: Map<string, Map<string, string[]>>): Promise<string[]> {
+	const dir = path.dirname(file);
+	let byFile = directories.get(dir);
+	if (!byFile) {
+		let names: string[];
+		try {
+			names = await fs.promises.readdir(dir);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			names = [];
+		}
+		byFile = indexSidecars(dir, names);
+		directories.set(dir, byFile);
+	}
+	return byFile.get(path.basename(file)) ?? [];
 }
 
 /**
@@ -88,10 +88,21 @@ async function transcriptSiblings(file: string): Promise<string[]> {
 export async function removeSessions(
 	index: SessionIndex,
 	targets: readonly RemovalTarget[],
-	options: { current?: string; trash?: boolean; env?: NodeJS.ProcessEnv } = {},
+	options: {
+		current?: string;
+		trash?: boolean;
+		env?: NodeJS.ProcessEnv;
+		/** Retention checks the planned paths and handles only the folders it listed. */
+		sweep?: {
+			prepare: (id: string, siblings: readonly string[]) => Promise<boolean>;
+			canRemoveSibling: (id: string, file: string) => Promise<boolean>;
+			canRemove: (id: string) => boolean;
+		};
+	} = {},
 ): Promise<RemovalResult> {
 	const env = options.env ?? process.env;
 	const result: RemovalResult = { removed: [], refused: [], failed: [] };
+	const directories = new Map<string, Map<string, string[]>>();
 	for (const target of targets) {
 		if (target.id === options.current) {
 			result.refused.push({ id: target.id, reason: "current" });
@@ -101,9 +112,12 @@ export async function removeSessions(
 			result.refused.push({ id: target.id, reason: "running" });
 			continue;
 		}
+
 		let step = target.id;
 		try {
-			const folders = sessionFolders(index, target, env);
+			const siblings = target.file ? await transcriptSiblings(target.file, directories) : [];
+			if (options.sweep && !(await options.sweep.prepare(target.id, siblings))) continue;
+			const folders = options.sweep ? [] : sessionFolders(index, target, env);
 			for (const folder of folders) {
 				step = folder;
 				await fs.promises.rm(folder, { recursive: true, force: true });
@@ -114,7 +128,8 @@ export async function removeSessions(
 					const deleted = await deleteSessionFile(target.file);
 					if (!deleted.ok) throw new Error(deleted.error ?? "could not delete the session file");
 				} else await fs.promises.rm(target.file, { force: true });
-				for (const sibling of await transcriptSiblings(target.file)) {
+				for (const sibling of siblings) {
+					if (options.sweep && !(await options.sweep.canRemoveSibling(target.id, sibling))) break;
 					step = sibling;
 					await fs.promises.rm(sibling, { force: true });
 				}
@@ -126,7 +141,9 @@ export async function removeSessions(
 	}
 	if (result.removed.length > 0) {
 		try {
-			index.erase(result.removed);
+			// A session can resume while an unlink is pending, even after the last target.
+			if (options.sweep) result.removed = result.removed.filter(options.sweep.canRemove);
+			if (result.removed.length) index.erase(result.removed);
 		} catch (error) {
 			for (const id of result.removed) result.failed.push({ id, path: "agent database", error: errorMessage(error) });
 			result.removed = [];

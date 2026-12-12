@@ -1,8 +1,8 @@
 import path from "node:path";
 import { fauxAssistantMessage } from "@octocodeai/octocode-ai";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadRustCoreNapi } from "../../src/core/rust-core/napi-bridge.ts";
-import { processRuntime } from "../../src/core/rust-core/shared-runtime.ts";
+import { processRuntime, SharedRuntime } from "../../src/core/rust-core/shared-runtime.ts";
 import {
 	machineShellConcurrency,
 	maxPoolSubagents,
@@ -25,6 +25,50 @@ afterEach(async () => {
 });
 
 describe.runIf(hostRuns)("the one limit of hosted runs", () => {
+	it("closing a shared executor cancels its active child and leaves the parent runtime running", async () => {
+		const child = await prepareChild("lean", "lean");
+		prepared.push(child);
+		const { faux, feature } = fauxModel();
+		const runtime = new SharedRuntime(() => ({ maxConcurrency: 1, shellConcurrency: 1 }));
+		const release = runtime.acquire();
+		const pool = new RustPoolExecutor({ runtime, runHostParent: () => hostParentOf(child, feature) });
+		pools.push(pool);
+		setCurrentSession("parent-session-example", child.fx.cwd);
+		const end = Promise.withResolvers<void>();
+		const started = Promise.withResolvers<AbortSignal>();
+		faux.setResponses([
+			async (_context, options) => {
+				const signal = options?.signal;
+				if (!signal) throw new Error("Missing child cancellation signal");
+				started.resolve(signal);
+				signal.addEventListener("abort", () => end.resolve(), { once: true });
+				await end.promise;
+				return fauxAssistantMessage("Done: late");
+			},
+		]);
+		const outcome = pool.execute(childRunOf(child));
+		const finished = Promise.allSettled([outcome]);
+		try {
+			const signal = await Promise.race([
+				started.promise,
+				outcome.then(() => {
+					throw new Error("Child finished before provider start");
+				}),
+			]);
+			const handle = runtime.handle;
+			await pool.close();
+			await end.promise;
+			expect(signal.aborted).toBe(true);
+			await expect(outcome).rejects.toThrow(/cancelled/i);
+			expect(runtime.handle).toBe(handle);
+			await expect.poll(() => pool.runtime()).toMatchObject({ running: 0, active: 0 });
+		} finally {
+			end.resolve();
+			await finished;
+			release();
+		}
+	}, 30_000);
+
 	it("30 children started at once with the limit at 10 never have more than 10 running, and all 30 finish", async () => {
 		const { faux, feature } = fauxModel();
 		const children: Array<{ prepared: PreparedChild; run: ChildRun }> = [];
@@ -41,26 +85,39 @@ describe.runIf(hostRuns)("the one limit of hosted runs", () => {
 		});
 		pools.push(pool);
 		setCurrentSession("parent-session-example", children[0].prepared.fx.cwd);
-		// Each model request holds its run for a moment, so runs overlap, and reads the runtime's own count.
+		// Host startup is bounded separately. Hold the first requests until the Rust queue is
+		// occupied, even on machines where preparing the next host takes longer than a reply.
+		const release = Promise.withResolvers<void>();
 		let highest = 0;
-		let queuedSeen = 0;
 		faux.setResponses(
 			Array.from({ length: 30 }, () => async () => {
-				const counts = pool.runtime();
-				highest = Math.max(highest, counts?.running ?? 0);
-				queuedSeen = Math.max(queuedSeen, (counts?.active ?? 0) - (counts?.running ?? 0));
-				await new Promise((resolve) => setTimeout(resolve, 40));
+				highest = Math.max(highest, pool.runtime()?.running ?? 0);
+				await release.promise;
 				return fauxAssistantMessage("Done: finished");
 			}),
 		);
-		const outcomes = await Promise.all(children.map((child) => pool.execute(child.run)));
+		const runs = children.map((child) => pool.execute(child.run));
+		const finished = Promise.allSettled(runs);
+		try {
+			await vi.waitFor(
+				() => {
+					const counts = pool.runtime();
+					expect(counts?.running).toBe(10);
+					expect(counts?.active).toBeGreaterThan(10);
+				},
+				{ timeout: 60_000 },
+			);
+		} finally {
+			release.resolve();
+			await finished;
+		}
+		const outcomes = await Promise.all(runs);
 		expect(outcomes).toHaveLength(30);
 		expect(outcomes.every((outcome) => outcome.error === undefined && outcome.text.includes("finished"))).toBe(true);
 		// The runtime started with the limit, and never ran more at once; the rest waited in it.
 		expect(pool.runtime()?.maxConcurrency).toBe(10);
 		expect(highest).toBeGreaterThan(1);
 		expect(highest).toBeLessThanOrEqual(10);
-		expect(queuedSeen).toBeGreaterThan(0);
 		expect(pool.runtime()).toMatchObject({ running: 0, active: 0 });
 	}, 300_000);
 

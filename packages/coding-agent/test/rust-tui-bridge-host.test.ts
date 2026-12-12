@@ -279,6 +279,7 @@ describe("the bridge's host frames", () => {
 
 describe("the host's own theme", () => {
 	it("follows the terminal's colours, so host-drawn messages are drawn in the theme the client shows", async () => {
+		plainTerminal();
 		const palette = Array.from({ length: 16 }, (_, index) => `#${(index * 16).toString(16).padStart(2, "0")}3050`);
 		const reported = { foreground: "#d8d8d8", background: "#102030", palette };
 		const { client, outcome } = await start();

@@ -25,6 +25,7 @@ export const toTask = (row: TaskRow): BacklogTask => ({
 			: { kind: "item", ref: refText(row.item_seq) },
 	...(row.assignee ? { assignee: row.assignee } : {}),
 	result: row.result,
+	...(row.callbacks ? { callbacks: JSON.parse(row.callbacks) } : {}),
 	createdAt: row.created_at,
 	updatedAt: row.updated_at,
 	...(row.done_at ? { doneAt: row.done_at } : {}),

@@ -138,7 +138,8 @@ export function completeCli(words: string[], cwd = process.cwd()): string[] {
 	if (command && commands[command]) {
 		if (words.length === 2 && !prefix.startsWith("-")) return filter(commands[command]);
 		const flags = ["--help", "-h"];
-		if (command === "models" && action === "discover") flags.push("--provider", "--offline", "--json");
+		if (command === "models" && (action === "discover" || action === "list"))
+			flags.push("--provider", action === "list" ? "--catalog" : "--offline", "--json");
 		if (command === "auth")
 			flags.push(
 				"--provider",

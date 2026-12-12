@@ -160,6 +160,8 @@ export async function waitForServers(
 	waiting: readonly McpServer[],
 	stop: AbortSignal | undefined,
 ): Promise<McpServer[]> {
+	// A session can close while a caller with its own signal waits for discovery.
+	const signal = stop ? AbortSignal.any([state.session.signal, stop]) : state.session.signal;
 	const settled = new Set<Promise<void>>();
 	const stillPending = (attempts: { server: McpServer; ready: Promise<void> }[]) =>
 		attempts.flatMap(({ server, ready }) => (settled.has(ready) || !isLive(state, server) ? [] : [server]));
@@ -167,20 +169,20 @@ export async function waitForServers(
 		const ready = waiting.flatMap((server) =>
 			isLive(state, server) && server.ready ? [{ server, ready: server.ready }] : [],
 		);
-		if (ready.length === 0 || stop?.aborted) return stillPending(ready);
+		if (ready.length === 0 || signal.aborted) return stillPending(ready);
 		for (const { ready: attempt } of ready) void attempt.then(() => settled.add(attempt));
 		let onAbort: (() => void) | undefined;
 		await Promise.race([
 			Promise.all(ready.map((attempt) => attempt.ready)),
 			new Promise<void>((resolve) => {
 				onAbort = () => resolve();
-				stop?.addEventListener("abort", onAbort, { once: true });
+				signal.addEventListener("abort", onAbort, { once: true });
 			}),
 		]);
-		if (onAbort) stop?.removeEventListener("abort", onAbort);
+		if (onAbort) signal.removeEventListener("abort", onAbort);
 		// Done when aborted, or when no attempt was replaced by a newer one while waiting.
 		if (
-			stop?.aborted ||
+			signal.aborted ||
 			ready.every((attempt) => !isLive(state, attempt.server) || attempt.ready === attempt.server.ready)
 		)
 			return stillPending(ready);

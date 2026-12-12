@@ -15,6 +15,7 @@
 pub mod accessibility;
 pub mod banner;
 pub mod cells;
+mod command_menu;
 pub mod component;
 pub mod design;
 pub mod editor;
@@ -90,6 +91,7 @@ struct WidgetRowsCache {
     key: Option<(u64, u16, Style)>,
     above: Arc<Vec<OwnedRow>>,
     below: Arc<Vec<OwnedRow>>,
+    has_roster: bool,
 }
 
 impl WidgetRowsCache {
@@ -113,6 +115,7 @@ impl WidgetRowsCache {
                 WidgetPlacement::BelowEditor,
                 width,
             ));
+            self.has_roster = self.below.iter().any(is_roster_row);
             self.key = Some(key);
         }
         (Arc::clone(&self.above), Arc::clone(&self.below))
@@ -143,11 +146,12 @@ pub struct DrawReport {
 
 /// Lines a lines widget shows (`MAX_WIDGET_LINES`); a longer one ends in `... (widget truncated)`.
 const MAX_WIDGET_LINES: usize = 16;
+const AGENTS_PANEL: &str = "octocode-agents";
 
 /// One widget line as Node's `Text(line, 1, 0)` draws it: its SGR colours kept and every other control sequence
 /// removed, tabs as three spaces, wrapped with one column of padding on each side (`fitHorizontalPadding`). A blank
 /// line takes no row.
-fn widget_text_rows(text: &str, base: Style, width: u16) -> Vec<Line<'static>> {
+fn widget_text_rows(text: &str, base: Style, width: u16, compact: bool) -> Vec<Line<'static>> {
     let text = text.replace('\t', "   ");
     if text.trim().is_empty() {
         return Vec::new();
@@ -168,6 +172,15 @@ fn widget_text_rows(text: &str, base: Style, width: u16) -> Vec<Line<'static>> {
         });
     let padding = (width.saturating_sub(1) / 2).min(1);
     let content = width.saturating_sub(padding * 2).max(1);
+    // The host already lays out the roster at the terminal width. A stale
+    // width during a resize must not multiply one clickable row into dozens.
+    if compact {
+        let mut row = crate::text::truncate_line(&lines[0], usize::from(content));
+        if padding > 0 {
+            row.spans.insert(0, Span::raw(" "));
+        }
+        return vec![row];
+    }
     let options = WrapOptions::indent(Span::raw(" ".repeat(usize::from(padding))));
     lines
         .iter()
@@ -211,26 +224,70 @@ fn widget_rows_owned(
         for (index, line) in widget.lines.iter().take(MAX_WIDGET_LINES).enumerate() {
             let owner = Some((key.to_string(), index));
             rows.extend(
-                widget_text_rows(line, Style::default(), width)
+                widget_text_rows(line, Style::default(), width, key == AGENTS_PANEL)
                     .into_iter()
                     .map(|row| (row, owner.clone())),
             );
         }
         if widget.lines.len() > MAX_WIDGET_LINES {
             rows.extend(
-                widget_text_rows("... (widget truncated)", theme.style(Token::Muted), width)
-                    .into_iter()
-                    .map(|row| (row, None)),
+                widget_text_rows(
+                    if key == AGENTS_PANEL {
+                        "/agents for all agents"
+                    } else {
+                        "... (widget truncated)"
+                    },
+                    theme.style(Token::Muted),
+                    width,
+                    key == AGENTS_PANEL,
+                )
+                .into_iter()
+                .map(|row| (row, None)),
             );
         }
     }
     rows
 }
 
+fn is_roster_row((_, owner): &OwnedRow) -> bool {
+    owner.as_ref().is_some_and(|(key, _)| key == AGENTS_PANEL)
+}
+
 /// Draws widget rows and makes each row that shows a widget line clickable: a click reaches the widget's component
 /// (the agents panel opens an agent's detail).
-fn render_widget_rows(rows: &[OwnedRow], area: Rect, buf: &mut Buffer, view: &mut ViewState) {
+fn render_widget_rows(
+    rows: &[OwnedRow],
+    area: Rect,
+    buf: &mut Buffer,
+    view: &mut ViewState,
+    theme: &Theme,
+) {
+    if area.is_empty() {
+        return;
+    }
+    let clipped = rows.len() > usize::from(area.height);
     for (y, (line, owner)) in (area.top()..area.bottom()).zip(rows) {
+        if clipped && y + 1 == area.bottom() {
+            let hidden = &rows[usize::from(area.height) - 1..];
+            let agents = hidden.iter().any(is_roster_row);
+            let label = if agents {
+                " /agents for all agents".to_string()
+            } else {
+                format!(
+                    " {} +{} rows",
+                    crate::theme::glyphs::set().ellipsis,
+                    hidden.len()
+                )
+            };
+            buf.set_stringn(
+                area.x,
+                y,
+                label,
+                usize::from(area.width),
+                theme.style(Token::Muted),
+            );
+            break;
+        }
         buf.set_line(area.x, y, line, area.width);
         if let Some((key, index)) = owner {
             view.interact.add(
@@ -320,15 +377,40 @@ pub fn render_root(
     let (above_len, below_len) = (above_owned.len(), below_owned.len());
 
     let mut rest = area;
-    let footer_area = take_bottom(&mut rest, footer.desired_height(&ctx, width));
-    let below_area = take_bottom(&mut rest, u16::try_from(below_len).unwrap_or(u16::MAX));
-    // The completion list draws itself under the editor box; its rows are kept free here.
-    take_bottom(&mut rest, view.popup.height(store));
-    let editor_area = take_bottom(&mut rest, editor.desired_height(&ctx, width));
-    // Node's chrome: the queued messages, the status, then the widgets right above the editor.
-    let above_area = take_bottom(&mut rest, u16::try_from(above_len).unwrap_or(u16::MAX));
-    let working_area = take_bottom(&mut rest, working.desired_height(&ctx, width));
-    let queue_area = take_bottom(&mut rest, queue.desired_height(&ctx, width));
+    let editor_rows = editor.desired_height(&ctx, width);
+    let popup_rows = view.popup.height(store);
+    let working_rows = working.desired_height(&ctx, width);
+    let queue_rows = queue.desired_height(&ctx, width);
+    // Keep the input reachable on short terminals even with a full roster and completion list.
+    let footer_rows = footer
+        .desired_height(&ctx, width)
+        .min(rest.height.saturating_sub(editor_rows.min(3)));
+    let footer_area = take_bottom(&mut rest, footer_rows);
+    let budget = design::panel_budget(
+        rest.height,
+        editor_rows,
+        popup_rows,
+        working_rows,
+        queue_rows,
+    );
+    let below_limit = if view.widget_cache.has_roster {
+        budget.min(area.height / 3)
+    } else {
+        budget
+    };
+    let below_rows = u16::try_from(below_len)
+        .unwrap_or(u16::MAX)
+        .min(below_limit);
+    let above_rows = u16::try_from(above_len)
+        .unwrap_or(u16::MAX)
+        .min(budget - below_rows);
+    let below_area = take_bottom(&mut rest, below_rows);
+    let popup_room = rest.height.saturating_sub(editor_rows);
+    take_bottom(&mut rest, popup_rows.min(popup_room));
+    let editor_area = take_bottom(&mut rest, editor_rows);
+    let above_area = take_bottom(&mut rest, above_rows);
+    let working_area = take_bottom(&mut rest, working_rows);
+    let queue_area = take_bottom(&mut rest, queue_rows);
     // Regular mode: the live transcript takes only its own rows, right above the chrome.
     let main_area = if view.inline.is_some() {
         let body = if store.session.meta.settings.interaction.scrollbar == "always" && width > 1 {
@@ -347,11 +429,11 @@ pub fn render_root(
     };
 
     transcript::Transcript.render(&ctx, main_area, buf, view);
-    render_widget_rows(&above_owned, above_area, buf, view);
+    render_widget_rows(&above_owned, above_area, buf, view, theme);
     queue.render(&ctx, queue_area, buf, view);
     working.render(&ctx, working_area, buf, view);
     editor.render(&ctx, editor_area, buf, view);
-    render_widget_rows(&below_owned, below_area, buf, view);
+    render_widget_rows(&below_owned, below_area, buf, view, theme);
     footer.render(&ctx, footer_area, buf, view);
 
     view.interact.set_z(10);

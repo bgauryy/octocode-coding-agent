@@ -229,13 +229,12 @@ export async function sendCustomMessage<T = unknown>(
 		host.inputs.addNextTurnMessage(appMessage);
 		markCustomMessageAdmitted(appMessage);
 	} else if (holding && options?.triggerTurn !== false) {
-		host.inputs.noteQueuedCustomMessage(appMessage);
 		if (options?.deliverAs === "followUp") {
 			session.agent.followUp(appMessage, { together: options.together });
 		} else {
 			session.agent.steer(appMessage);
-			host.inputs.noteSteeredCustomMessage(appMessage);
 		}
+		host.inputs.noteQueuedCustomMessage(appMessage, options?.deliverAs !== "followUp");
 		markCustomMessageAdmitted(appMessage);
 	} else if (options?.triggerTurn) {
 		if (run.isEmittingAgentSettled) {
@@ -255,7 +254,6 @@ export async function sendCustomMessage<T = unknown>(
 		markCustomMessageAdmitted(appMessage);
 	} else {
 		host.inputs.appendCustomMessage(appMessage);
-		markCustomMessageAdmitted(appMessage);
 	}
 }
 

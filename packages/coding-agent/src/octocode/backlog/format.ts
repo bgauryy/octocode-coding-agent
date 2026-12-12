@@ -255,7 +255,8 @@ export function itemDetail(
 export function boardText(store: BacklogStore, self?: string): string {
 	const { items } = store.list({ states: STATES });
 	const closed = store.counts().closed;
-	const open = store.tasks.list({ states: ["todo", "ongoing"] });
+	const open = store.tasks.list({ unfinished: true });
+	const byItem = Map.groupBy(open, (task) => (task.owner.kind === "item" ? task.owner.ref : undefined));
 	const own = open.filter((task) => task.owner.kind === "session" && task.owner.id === self);
 	if (items.length === 0 && own.length === 0 && closed === 0)
 		return "The backlog is empty. Add an item: /backlog add <title>";
@@ -271,9 +272,7 @@ export function boardText(store: BacklogStore, self?: string): string {
 					`${STATE_TITLE[state]} (${rows.length})`,
 					...rows.flatMap((item) => [
 						`  ${itemLine(item, self)}${derived(item)}`,
-						...open
-							.filter((task) => task.owner.kind === "item" && task.owner.ref === item.ref)
-							.map((task) => `    ${taskLine(task, { owner: false })}`),
+						...(byItem.get(item.ref) ?? []).map((task) => `    ${taskLine(task, { owner: false })}`),
 					]),
 				];
 	});
@@ -291,14 +290,7 @@ export function openTaskCount(store: BacklogStore, self: string): number {
 
 /** This session's checklist progress: its session tasks and the tasks of ongoing items it holds. */
 export function sessionTaskTally(store: BacklogStore, self: string): TaskTally {
-	const { items, sessions } = store.tasks.counts();
-	const total: TaskTally = { todo: 0, ongoing: 0, done: 0, dropped: 0 };
-	const held = store.list({ states: ["ongoing"], assignees: [self] }).items;
-	for (const tally of [sessions[self], ...held.map((item) => items[item.ref])]) {
-		if (!tally) continue;
-		for (const state of ["todo", "ongoing", "done", "dropped"] as const) total[state] += tally[state];
-	}
-	return total;
+	return store.tasks.counts(self).total;
 }
 
 /** Keep the web workspace discoverable even when there are no open items; append the open backlog counts (closed items stay in `/backlog`). */

@@ -97,7 +97,7 @@ export function runCommandHook(
 		let stopping: Promise<void> | undefined;
 		const stop = () => {
 			if (stopping || settled) return;
-			stopping = stopTree(child.pid, KILL_GRACE_MS);
+			stopping = stopTree(child.pid, KILL_GRACE_MS, [], child);
 			void stopping.then(() => finish(null));
 			child.unref();
 		};

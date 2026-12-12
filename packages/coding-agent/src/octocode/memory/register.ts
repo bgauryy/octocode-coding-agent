@@ -2,7 +2,7 @@ import type { BeforeAgentStartEvent, FeatureSetup, FeatureContext } from "../../
 import type { Permission } from "../permission/ask.ts";
 import { notify, type Subcommands } from "../shared/commands.ts";
 import { envFlag, MEMORY_AUTO_ENV } from "@octocodeai/octocode-common/env";
-import { activeItemGoal } from "./active-goal.ts";
+import { activeRecallGoal } from "./active-goal.ts";
 import { registerMemoryCommand } from "./command.ts";
 import { storeUnavailable } from "./errors.ts";
 import type { SmallModel } from "./file/passes.ts";
@@ -44,7 +44,7 @@ function agentStartQuery(event: BeforeAgentStartEvent, goal: string | undefined)
  * Durable memories: the MEMORY.md files in the `memory` prompt section (`file/section.ts`) and the passes that keep them
  * (`file/reflect.ts`), the `memory` tool, which
  * also writes a workspace or global note's line to its file, automatic recall of relevant notes from the database when
- * a task starts (the span's first prompt) and of unseen pinned notes before later ones (hidden from the transcript; `memory.recall` says for which sessions; a subagent's pins
+ * a task starts and of unseen pinned notes before later ones (hidden from the transcript; `memory.recall` says for which sessions; a subagent's pins
  * are its pinned preferences), and `/memory`. A session only starts in a trusted folder, so project memories are always
  * eligible. The user sees which memories were recalled; the notice does not reach the model. `goal` is a subagent's
  * goal (`OCTOCODE_AGENT_GOAL`), its recall query.
@@ -91,7 +91,7 @@ export function registerMemory(
 	const section = registerMemorySection(api, { isSubagent: options.isSubagent, env, store: storeFor });
 
 	/** Memories' recall, with the session's notes the model cannot see in front; either alone makes a message. */
-	const hiddenMessage = (injection: Injection | undefined) =>
+	const hiddenMessage = (injection: Injection | undefined, recallKey?: string) =>
 		injection && {
 			message: {
 				customType: MEMORY_MESSAGE_TYPE,
@@ -100,6 +100,7 @@ export function registerMemory(
 				// Counted as used once the message is committed (`message_end`), not when it is offered: a prompt that never runs
 				// does not use its memories.
 				details: {
+					...(injection.matched && recallKey ? { recallKey } : {}),
 					ids: injection.ids,
 					updated: injection.updated,
 					titles: injection.titles,
@@ -128,16 +129,15 @@ export function registerMemory(
 			if (!recallOn()) return lone();
 			const store = storeFor(ctx);
 			const earlier = sessionInjections(ctx.sessionManager);
-			// The span's first injection searches the active item's goal only for a prompt that names nothing (a bare "continue").
-			const first = earlier.injected.size === 0 && !earlier.headerInContext;
-			const itemGoal = withActiveGoal && first && query ? activeItemGoal(ctx, options) : undefined;
-			// Automatic recall happens when a task starts: later prompts of the span get the unseen pinned memories only, and
-			// the model asks for more with the `memory` tool.
+			// Only a committed search hit consumes task recall. A wake, pin, save or session note never does.
+			const active = withActiveGoal && query ? activeRecallGoal(ctx, options) : undefined;
+			const key = active?.key ?? "prompt";
+			const first = earlier.recallKey !== key;
 			const injection = selectInjection(store, {
 				query: first ? query : "",
-				...(itemGoal ? { goal: itemGoal } : {}),
+				...(first && active ? { goal: active.goal } : {}),
 				scope: "all",
-				// A note whose title is a MEMORY.md line in the prompt is already in context.
+				// A title-only note already present in MEMORY.md needs no additional injection.
 				seen: new Set([...unchangedIds(store, earlier.injected), ...fileMemberIds(store, section.lineKeys())]),
 				headerInContext: earlier.headerInContext,
 				topK: options.isSubagent ? SUBAGENT_TOP_K : TOP_K,
@@ -149,7 +149,7 @@ export function registerMemory(
 				...(lead.lines.length > 0 ? { lead } : {}),
 			});
 			failedSession = undefined;
-			return hiddenMessage(injection);
+			return hiddenMessage(injection, key);
 		} catch (error) {
 			if (!storeUnavailable(error)) throw error;
 			const session = ctx.sessionManager.getSessionId();
@@ -186,7 +186,7 @@ export function registerMemory(
 		const { message } = event;
 		if (message.role !== "custom" || message.customType !== MEMORY_MESSAGE_TYPE) return;
 		const details = message.details as
-			| { ids?: unknown; titles?: unknown; scopes?: unknown; fromGoal?: unknown }
+			| { ids?: unknown; titles?: unknown; scopes?: unknown; fromGoal?: unknown; recallKey?: unknown }
 			| undefined;
 		const ids = details?.ids;
 		if (!Array.isArray(ids)) return;
@@ -198,7 +198,9 @@ export function registerMemory(
 					used,
 					recalledMemories({ ids: used, titles: details?.titles, scopes: details?.scopes }),
 					process.stdout.columns,
-					details?.fromGoal === true,
+					details?.fromGoal === true && typeof details.recallKey === "string" && details.recallKey.startsWith("T")
+						? "step"
+						: details?.fromGoal === true,
 				),
 				"info",
 			);

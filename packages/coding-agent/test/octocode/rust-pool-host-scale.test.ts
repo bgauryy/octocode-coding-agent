@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadSessionFile } from "../../src/core/session-manager/file-reader.ts";
 import { RustPoolExecutor } from "../../src/octocode/subagents/pool/rust-pool.ts";
 import type { ChildRun } from "../../src/octocode/subagents/process/run-phase.ts";
-import { childSession, childSessionFile } from "../../src/octocode/subagents/process/session.ts";
+import { buildAgentArgs, childSession, childSessionFile } from "../../src/octocode/subagents/process/session.ts";
 import { setCurrentSession } from "../../src/storage/runtime-paths.ts";
 import { prepareChild, type PreparedChild } from "./agent-context/capture.ts";
 import { childRunOf, fauxModel, hostParentOf } from "./run-host/harness.ts";
@@ -41,19 +41,30 @@ afterEach(async () => {
 });
 
 describe.runIf(hostRuns)("many host-backed runs in one process", () => {
-	it.each([1, 20, 100])(
-		"%i children started at once all run in this process, each with its own session file",
-		async (count) => {
+	it.each([
+		{ count: 1, limit: 64 },
+		{ count: 20, limit: 64 },
+		{ count: 100, limit: 64 },
+		{ count: 100, limit: 100 },
+		{ count: 100, limit: 10, cancel: true },
+	])(
+		"$count children submitted together with limit $limit drain fully",
+		async ({ count, limit, cancel = false }) => {
 			const { faux, feature } = fauxModel();
 			const children: Array<{ prepared: PreparedChild; run: ChildRun }> = [];
 			for (let n = 0; n < count; n++) {
 				const one = await prepareChild("lean", "lean");
 				prepared.push(one);
-				children.push({ prepared: one, run: childRunOf(one) });
+				// The shared database keys transcripts by session id, even across different folders.
+				const run = childRunOf(one, { identity: { sessionId: `scale-${n}` } });
+				run.args = buildAgentArgs(one.profile, "faux/faux-1", childSession(run.identity), []);
+				run.task = `Work in ${run.cwd}.\n${run.task}`;
+				children.push({ prepared: one, run });
 			}
 			const owners = new WeakMap<ChildRun, PreparedChild>();
 			for (const child of children) owners.set(child.run, child.prepared);
 			const pool = new RustPoolExecutor({
+				env: limit === 64 ? {} : { OCTOCODE_MAX_POOL_SUBAGENTS: String(limit) },
 				runHostParent: (run) => hostParentOf(owners.get(run)!, feature),
 			});
 			pools.push(pool);
@@ -61,8 +72,28 @@ describe.runIf(hostRuns)("many host-backed runs in one process", () => {
 			setCurrentSession("parent-session-example", children[0].prepared.fx.cwd);
 			// Each reply reads its own context, so the queue serves the children in any order.
 			const reply = (name: string) => callThenSay([{ name: "file", input: writeInput(name, "mine\n") }], "finished");
+			const release = Promise.withResolvers<void>();
+			const target = Math.min(count, limit);
+			let pending = 0,
+				peak = 0,
+				calls = 0;
 			faux.setResponses(
-				Array.from({ length: count * 2 }, () => (context) => {
+				Array.from({ length: count * 2 }, () => async (context, options) => {
+					calls++;
+					peak = Math.max(peak, ++pending);
+					if (cancel && options?.signal && !options.signal.aborted) {
+						const signal = options.signal;
+						const aborted = Promise.withResolvers<void>();
+						const onAbort = () => aborted.resolve();
+						signal.addEventListener("abort", onAbort, { once: true });
+						try {
+							await Promise.race([aborted.promise, release.promise]);
+						} finally {
+							signal.removeEventListener("abort", onAbort);
+						}
+					} else if (!cancel) await release.promise;
+					pending--;
+					if (cancel) return fauxAssistantMessage("late");
 					// The file each child writes is named by its own task folder: the context carries its cwd in the task text.
 					return reply(path.join(findCwd(context), "mine.txt"))(context);
 				}),
@@ -73,7 +104,60 @@ describe.runIf(hostRuns)("many host-backed runs in one process", () => {
 			expect(spawned.calls.length).toBe(before + 1);
 			const pids = new Set<number>();
 			for (const child of children) child.run.onSpawn = (pid) => pids.add(pid);
-			const outcomes = await Promise.all(children.map((child) => pool.execute(child.run)));
+			const controllers = cancel ? children.map(() => new AbortController()) : [];
+			if (cancel)
+				children.forEach(({ run }, index) => {
+					run.signal = controllers[index].signal;
+				});
+			const start = performance.now();
+			const runs = children.map((child) => pool.execute(child.run));
+			const settled = Promise.allSettled(runs);
+			try {
+				await vi.waitFor(
+					() => {
+						expect(pending).toBe(target);
+						expect(pool.runtime()).toMatchObject({ running: target, active: count });
+					},
+					{ timeout: 120_000 },
+				);
+				console.info("Saturated pool", {
+					count,
+					peak,
+					...pool.runtime(),
+					ms: Math.round(performance.now() - start),
+					rssMiB: Math.round(process.memoryUsage.rss() / 1048576),
+				});
+				if (cancel) {
+					for (const controller of controllers) controller.abort();
+					await vi.waitFor(() => expect(pool.runtime()).toMatchObject({ running: 0, active: 0 }), { timeout: 30000 });
+				}
+			} finally {
+				release.resolve();
+				await settled;
+			}
+			if (cancel) {
+				const results = await settled;
+				expect(
+					results.filter((result) => result.status === "rejected" && /cancelled/i.test(String(result.reason))),
+				).toHaveLength(count);
+				expect(calls).toBe(target);
+				console.info("Cancelled pool", { count, calls, ...pool.runtime() });
+				expect(pending).toBe(0);
+				expect(pool.runtime()).toMatchObject({ running: 0, active: 0 });
+				return;
+			}
+			const outcomes = await Promise.all(runs);
+			console.info("Drained pool", {
+				count,
+				peak,
+				calls,
+				...pool.runtime(),
+				ms: Math.round(performance.now() - start),
+				rssMiB: Math.round(process.memoryUsage.rss() / 1048576),
+			});
+			expect(peak).toBe(target);
+			expect(calls).toBe(count * 2);
+			expect(pool.runtime()).toMatchObject({ running: 0, active: 0 });
 			// All of them share the one runtime of this process: no pool process of its own.
 			expect([...pids]).toEqual([process.pid]);
 
@@ -173,6 +257,34 @@ describe.runIf(hostRuns)("a host-backed run's lifecycle", () => {
 		const ids = sessionLines(file).flatMap((line) => (typeof line.id === "string" ? [line.id] : []));
 		expect(new Set(ids).size).toBe(ids.length);
 	}, 120_000);
+
+	it("closing during a burst releases every queued start without creating a replacement pool", async () => {
+		const child = await prepareChild("lean", "lean");
+		prepared.push(child);
+		const { feature } = fauxModel();
+		const entered = Promise.withResolvers<void>();
+		const resume = Promise.withResolvers<void>();
+		const parent = vi.fn(async () => {
+			entered.resolve();
+			await resume.promise;
+			return hostParentOf(child, feature);
+		});
+		const pool = new RustPoolExecutor({ runHostParent: parent });
+		pools.push(pool);
+		const exited = vi.fn();
+		const onSpawn = vi.fn();
+		const results = Promise.allSettled(
+			Array.from({ length: 100 }, () => pool.execute({ ...childRunOf(child), exited, onSpawn })),
+		);
+		await entered.promise;
+		await pool.close();
+		resume.resolve();
+		expect((await results).every((result) => result.status === "rejected")).toBe(true);
+		expect(parent.mock.calls.length).toBeLessThan(100);
+		expect(exited).toHaveBeenCalledTimes(100);
+		expect(onSpawn).not.toHaveBeenCalled();
+		expect(pool.runtime()).toBeUndefined();
+	}, 30_000);
 
 	it("a pooled run does not apply the launcher's start gate, and still releases its start slot once", async () => {
 		const child = await pooledChild("implementer");

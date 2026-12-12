@@ -709,3 +709,38 @@ fn hints_follow_the_node_order_and_drop_the_move_keys_first() {
         "{text}"
     );
 }
+
+#[test]
+fn threaded_resume_keeps_sessions_with_cyclic_parent_metadata_reachable() {
+    let mut store = store(&[]);
+    store.overlay.data.sessions = Some(vec![
+        info("a", None, "one", NOW, Some("b")),
+        info("b", None, "two", NOW, Some("a")),
+        info("child", None, "three", NOW, Some("a")),
+        info("root", None, "ordinary", NOW, None),
+    ]);
+    let mut layer = layer(&store);
+    layer.sort = Sort::Threaded;
+    assert_eq!(layer.paths(&store), ["root", "a", "b", "child"]);
+    assert_eq!(layer.path_at(&store, 3).as_deref(), Some("child"));
+}
+
+#[test]
+fn deep_resume_chains_keep_only_visible_ancestors() {
+    let mut store = store(&[]);
+    store.overlay.data.sessions = Some(
+        (0usize..4096)
+            .map(|i| {
+                let parent = i.checked_sub(1).map(|p| p.to_string());
+                info(&i.to_string(), None, "fork", NOW, parent.as_deref())
+            })
+            .collect(),
+    );
+    let mut layer = layer(&store);
+    layer.sort = Sort::Threaded;
+    let order = layer.ordered(&store, 3).unwrap();
+    assert_eq!(order.nodes.len(), 4096);
+    assert!(order.nodes.iter().all(|node| node.ancestors.len() <= 3));
+    assert_eq!(tree_prefix(order.nodes.last().unwrap()), "…          └─ ");
+    assert_eq!(layer.path_at(&store, 4095).as_deref(), Some("4095"));
+}

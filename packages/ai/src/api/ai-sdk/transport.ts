@@ -225,6 +225,7 @@ export function observeSdkResponse(
 	if (!response.ok || !response.body) return response;
 	state.streamStarted = true;
 	const body = response.body;
+	const encoder = new TextEncoder();
 	const idleMs = resolveStreamIdleTimeoutMs(options.streamIdleTimeoutMs);
 	const url = response.url || model.baseUrl;
 	const iterator = (async function* () {
@@ -266,7 +267,7 @@ export function observeSdkResponse(
 					throw new Error(`${code ? `${code}: ` : ""}${message ?? "Response failed"}`);
 				}
 			}
-			yield new TextEncoder().encode(`data: ${JSON.stringify(normalized)}\n\n`);
+			yield encoder.encode(`data: ${JSON.stringify(normalized)}\n\n`);
 		}
 	})();
 	return new Response(

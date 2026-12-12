@@ -306,7 +306,7 @@ async function notification(bridge: Bridge, frame: Exclude<TerminalClientFrame, 
 			bridge.refreshTheme();
 			break;
 		case "resync":
-			bridge.resync();
+			await bridge.resync();
 			break;
 		case "terminal.size":
 			bridge.setSize(frame.columns, frame.rows);

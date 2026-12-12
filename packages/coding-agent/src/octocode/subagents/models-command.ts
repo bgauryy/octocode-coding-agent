@@ -75,11 +75,15 @@ export const priceText = (cost: { input: number; output: number } | undefined): 
 export const priceRank = (cost: { input: number; output: number } | undefined): number =>
 	cost ? 3 * cost.input + cost.output : Infinity;
 
+export function modelEfforts(model: ModelRef) {
+	return getSupportedThinkingLevels(model as Parameters<typeof getSupportedThinkingLevels>[0]);
+}
+
 /** ` · thinking …` with the levels `clampThinkingLevel` would accept, or "" for a model without reasoning. */
 function thinkingLevelsText(model: ModelRef): string {
 	// The registry's model carries `reasoning` and `thinkingLevelMap`; `ModelRef` names only what routing reads.
 	if (!model.reasoning) return "";
-	const levels = getSupportedThinkingLevels(model as Parameters<typeof getSupportedThinkingLevels>[0]).join("/");
+	const levels = modelEfforts(model).join("/");
 	return ` · thinking ${levels || "provider-managed"}`;
 }
 

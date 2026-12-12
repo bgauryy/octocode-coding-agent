@@ -1,14 +1,10 @@
-import path from "node:path";
+import { historyRoots } from "../history-roots.ts";
 import { setImmediate as yieldTurn } from "node:timers/promises";
-import { PARENT_SESSION_ENV, TEAM_WORKSPACE_ENV } from "@octocodeai/octocode-common/env";
 import { recallVectors, type TranscriptCommand, writerErrorKind } from "../../../../../db/src/api.ts";
 import { sharedAgentDb, sharedTranscriptWriter } from "../../../storage/database.ts";
 import { agentDbPath, transcriptDbPath } from "../../../storage/state-paths.ts";
-import { registeredWorkspace, workspaceDb } from "../../../storage/workspace-database.ts";
-import { sessionsRoot } from "../../shared/home.ts";
-import { archiveFolder, sessionLineage } from "../archive.ts";
+import { workspaceDb } from "../../../storage/workspace-database.ts";
 import { collectVectorsInWorker } from "../index/client.ts";
-import type { CollectVectorsInput } from "./collect-worker.ts";
 import { type DocSource, docSources, hashOf, MAX_DOCS, type VectorDoc } from "./doc.ts";
 import { abortable, activeEmbedder, embedderFailed, embedderWorked, type Embedder } from "./embedder.ts";
 import { vectorSettings } from "./settings.ts";
@@ -31,31 +27,6 @@ export interface BackfillOptions {
 	maxDocs?: number;
 	/** Stores beyond the history's (memories, backlog items) and how to list them. */
 	sources?: readonly DocSource[];
-}
-
-function buildOwnFolders(workspaceId: string, env: NodeJS.ProcessEnv = process.env): CollectVectorsInput["ownFolders"] {
-	const seen = new Set<string>();
-	const folders: CollectVectorsInput["ownFolders"] = [];
-	const add = (folder: string, relation: CollectVectorsInput["ownFolders"][number]["relation"]) => {
-		const id = path.basename(path.dirname(folder));
-		if (!id || seen.has(id)) return;
-		seen.add(id);
-		const parentRoot = relation === "parent session" ? env[TEAM_WORKSPACE_ENV] : undefined;
-		const ownerId = parentRoot && path.isAbsolute(parentRoot) ? registeredWorkspace(parentRoot).id : workspaceId;
-		folders.push({ folder, relation, workspaceId: ownerId });
-	};
-	const byId = (id: string | undefined, relation: CollectVectorsInput["ownFolders"][number]["relation"]) => {
-		if (!id) return;
-		try {
-			add(archiveFolder(id, env), relation);
-		} catch {
-			// An id that cannot name a folder has no history.
-		}
-	};
-	add(archiveFolder(undefined, env), "this session");
-	for (const id of sessionLineage()) byId(id, "forked from");
-	byId(env[PARENT_SESSION_ENV]?.trim(), "parent session");
-	return folders;
 }
 
 async function runMirrorWrite(command: TranscriptCommand, fallback: () => void): Promise<void> {
@@ -117,11 +88,10 @@ export async function backfillVectors(cwd: string, options: BackfillOptions = {}
 	const historyBatch = await collectVectorsInWorker(
 		{
 			mirrorFile: transcriptDbPath(agentDbPath()),
-			workspaceId: workspace,
+
 			model: embedder.model,
 			maxDocs: Number.isFinite(budget) ? budget : MAX_DOCS * 3,
-			sessionsRoot: sessionsRoot(),
-			ownFolders: buildOwnFolders(workspace),
+			...historyRoots(workspace),
 		},
 		options.signal,
 	);

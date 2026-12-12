@@ -46,7 +46,31 @@ const ITEM = {
 	},
 	note: text("appended note; a reopen needs one"),
 	size: { type: "string", enum: [...PLAN_SIZES], description: "quick: small, one done, no claim" },
-	steps: list("step goals, in order; edit appends"),
+	steps: {
+		type: "array",
+		items: {
+			anyOf: [
+				text("step goal"),
+				{
+					type: "object",
+					required: ["goal"],
+					additionalProperties: false,
+					properties: {
+						goal: text("step goal"),
+						callbacks: {
+							type: "object",
+							additionalProperties: false,
+							properties: {
+								before: list("prompts before work, in order"),
+								after: list("prompts after done, in order"),
+							},
+						},
+					},
+				},
+			],
+		},
+		description: "goals or {goal, callbacks:{before?,after?}}; edit appends",
+	},
 };
 
 /** The item fields by name, for a call that writes one beside `items` or sends one as a list filter. */

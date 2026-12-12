@@ -1,5 +1,6 @@
+import { callbackStatus } from "./task-callback-view.ts";
 import { type RowColumn, fitRows } from "@octocodeai/octocode-tui";
-import type { BacklogTask } from "@octocodeai/octocode-contracts/backlogs";
+import { type BacklogTask, taskProgressState } from "@octocodeai/octocode-contracts/backlogs";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import type { BoardRow } from "./board-model.ts";
 import { epicItems } from "./board-model.ts";
@@ -42,12 +43,13 @@ const ITEM_COLUMNS: readonly RowColumn[] = [
 	{ priority: 30, max: 14 },
 ];
 
-/** Task rows: state, ref, goal (flexible), result. */
+/** Task rows: state, ref, goal (flexible), result, callback progress. */
 const TASK_COLUMNS: readonly RowColumn[] = [
 	{ priority: 100 },
 	{ priority: 100 },
 	{ priority: 95, flex: true },
 	{ priority: 50, max: 40 },
+	{ priority: 90, max: 30 },
 ];
 
 /** The blockers, open-review and stale marks of an item as one warning cell; empty when there are none. */
@@ -131,13 +133,15 @@ function itemCells(row: ItemRow, items: readonly Item[], self: string, theme: Bo
 }
 
 function taskCells(task: BacklogTask, theme: BoardTheme): string[] {
-	const done = task.state === "done" || task.state === "dropped";
+	const state = taskProgressState(task);
+	const done = state === "done" || state === "dropped";
 	const goal = sanitizeTerminalText(task.goal);
 	return [
-		theme.fg(TASK_COLOR[task.state], TASK_GLYPH[task.state]),
+		theme.fg(TASK_COLOR[state], TASK_GLYPH[state]),
 		theme.fg("dim", task.ref),
 		done ? theme.fg("dim", goal) : goal,
 		task.result ? theme.fg("dim", `\u2014 ${sanitizeTerminalText(task.result)}`) : "",
+		callbackStatus(task),
 	];
 }
 

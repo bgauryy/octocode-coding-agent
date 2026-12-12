@@ -91,7 +91,7 @@ Rules enforced in the store:
 - **Claim.** `claim` moves the item to `ongoing` for the caller. It is refused while another _live_ session holds it; there is no steal. Others may only add a note.
 - **Release.** Moving an `ongoing` item to `todo` or `backlog` clears the claim. A session that ends gracefully returns its own ongoing items to `todo` (except those a child run is working on); resuming that session restores the ones nobody touched since.
 - **Reopen.** From `done` or `closed` back to an open state needs a note. A closed item must be reopened (state `todo`, with a note) before it can be completed.
-- **Done.** Needs a completion (below). Refused while the item has open steps or this session still holds resources made for it ([the `done` check](#the-done-check-and-the-state-change-line)), or while an isolated child's saved change for it is unmerged. `close` is never held by these: it ends dropped work.
+- **Done.** Needs a completion (below). Refused while the item has open steps or this session still holds resources made for it ([the `done` check](#the-done-check-and-the-state-change-line)), or while an isolated child's saved change for it is unmerged. Finish or drop the open steps before closing an item.
 - **Epics.** An epic with items takes its state from them (no items keeps the stored state; all done is `done`; any ongoing is `ongoing`; any todo is `todo`; else `backlog`), so moving it directly is refused. Finish it with `backlog done` once its items are done or closed; with no completion given, the record names its items.
 - **Subagents** update only the item their task names (see [children](#children-notifications-and-the-board)), add notes, never finish or close an item and never set `parentId` or `dependsOn`.
 
@@ -135,7 +135,7 @@ The `backlog` tool's `done` runs Octocode's own check first, in the process that
 | A reservation covering the item's paths                                                                                 | `coordinate` action `unlock`                                 |
 | An isolated worktree made for the item                                                                                  | `coordinate` action `merge`, or the user's `/agents discard` |
 
-`close` as `obsolete`, `duplicate` or `wont_do` is never blocked: it ends an item whose work is dropped. Each process checks only its own resources: a child marking its own item done is not held by its parent's children, jobs or reservations, and the paths its parent reserved for it do not count (the parent releases them when the run ends). Changes from the web board, `/backlog` or another process are not checked.
+Closing an item as `obsolete`, `duplicate` or `wont_do` requires its steps to be finished or dropped. The resource checks for marking an item done do not apply to this action. Each process checks only its own resources: a child marking its own item done is not held by its parent's children, jobs or reservations, and the paths its parent reserved for it do not count (the parent releases them when the run ends). Changes from the web board, `/backlog` or another process are not checked.
 
 State changes (claim, release, done, close, reopen, a state edit), from the tool, the web board or `/backlog`, add nothing to the transcript; the board and the backlog tool show the current state.
 
@@ -272,3 +272,35 @@ Settings are global (a project file cannot set them): `retention.days` (30; outp
 ### Resume
 
 `octocode --continue` opens the latest session of the folder; `/resume` or `octocode --resume` picks one; `octocode --resume <id>` opens a specific session. `/resume B346` lists sessions that held or hold that backlog item (`/resume all B346` searches every repository). Resuming reads the JSONL file; if the database is unavailable after a write, Octocode reports the pending mirror and retries on the next open or write. A resumed session restores the backlog claims its exit released, if nobody touched them since. See [how-to](how-to.md#resume-a-session-or-find-the-one-that-worked-on-a-backlog-item).
+
+### Task callback prompts
+
+A step can carry ordered prompts before and after its work. Store them on the step when planning:
+
+```json
+{
+	"op": "add",
+	"items": [
+		{
+			"title": "Update parsing",
+			"goal": "The parser accepts the new format",
+			"why": "Support the requested input",
+			"steps": [
+				{
+					"goal": "Implement and verify parsing",
+					"callbacks": {
+						"before": ["Read the format specification"],
+						"after": ["Run the parser checks", "Review the resulting diff"]
+					}
+				}
+			]
+		}
+	]
+}
+```
+
+The owning agent starts the step with `backlog` using `op: "step"`, its task ID and `stage: "start"`. It executes each returned prompt and acknowledges it with `callback: {phase, index}`, `note` containing the result and checks, and the task version it read. It reports the work with `stage: "done"` (the default), then executes the after prompts in order. These prompts run in the existing session, with its tools and permissions.
+
+Reading a task by its `T` ID shows the next unfinished prompt and its version. The board shows completed and total prompts for each phase. After you report the work, the task stores its result as `done` and still counts as in progress until you acknowledge its last prompt. Receipts stay with the task through restarts and handoffs. An item cannot close while a task has an unfinished callback. Callback acknowledgements record reported execution; after an interruption, check any external effect before resuming an unacknowledged prompt. Dropping a task stops its prompts; reopening it clears its receipts for another attempt. Configure or replace the prompt lists while the task is unstarted and todo.
+
+These step prompts are separate from the `TaskCompleted` user hook, which checks the backlog tool before it completes or closes an item.

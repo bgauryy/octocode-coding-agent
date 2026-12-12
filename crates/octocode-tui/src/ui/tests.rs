@@ -17,6 +17,9 @@ use crate::protocol::{ClientFrame, CommandBody, Reply, decode_host_line};
 use crate::store::{Action, CellId, Effect, OverlayKind, Store, reduce};
 use crate::ui::interact::{Accepts, Target};
 
+#[path = "tests/visual_capture.rs"]
+mod visual_capture;
+
 fn demo_store() -> Store {
     let mut store = Store::new();
     store.app.demo = true;
@@ -751,4 +754,31 @@ fn a_click_beside_the_widget_sends_nothing() {
             .iter()
             .any(|effect| matches!(effect, Effect::Send(ClientFrame::WidgetClick { .. })))
     );
+}
+
+#[test]
+fn a_large_roster_leaves_room_for_input_and_preserves_original_click_targets() {
+    let mut harness = Harness::new(demo_store(), 36, 14);
+    let entries: Vec<_> = (0..100)
+        .map(|n| format!("agent-{n:02} {}", "wide 名 ".repeat(40)))
+        .collect();
+    let refs: Vec<_> = entries.iter().map(String::as_str).collect();
+    set_widget(&mut harness, "octocode-agents", &refs, "belowEditor");
+    harness.draw();
+    let cursor = harness.view.cursor.expect("input stays visible");
+    let first = row_of(&harness, "agent-00").expect("first agent");
+    let next = row_of(&harness, "agent-01").expect("second agent");
+    assert!(cursor.position.y < first);
+    assert_eq!(first + 1, next);
+    let more = row_of(&harness, "/agents").expect("route to full roster");
+    harness.effects.clear();
+    harness.click(Position::new(4, more));
+    assert!(
+        !harness
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Send(ClientFrame::WidgetClick { .. })))
+    );
+    harness.click(Position::new(4, next));
+    assert!(harness.effects.iter().any(|e|matches!(e, Effect::Send(ClientFrame::WidgetClick{key,line:1}) if key=="octocode-agents")));
 }

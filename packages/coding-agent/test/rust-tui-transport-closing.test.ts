@@ -1,4 +1,4 @@
-import { Duplex } from "node:stream";
+import { Duplex, PassThrough } from "node:stream";
 import { TERMINAL_BRIDGE_PROTOCOL_VERSION, TERMINAL_CLIENT_NAME } from "@octocodeai/octocode-contracts";
 import { describe, expect, it, vi } from "vitest";
 import { adoptClient } from "../src/modes/rust-tui/transport.ts";
@@ -40,4 +40,18 @@ describe("the terminal client transport while its channel goes away", () => {
 		await vi.waitFor(() => expect(client.closed).toBe(true));
 		expect(written).toHaveLength(1);
 	});
+});
+
+it("drains a clean EOF across multiple frame budgets including an unterminated last line", async () => {
+	const channel = new PassThrough();
+	const client = adoptClient({ channel });
+	const hello = { type: "hello", protocol: TERMINAL_BRIDGE_PROTOCOL_VERSION, client: TERMINAL_CLIENT_NAME };
+	const burst = Array.from({ length: 2048 }, (_, i) => ({ type: "resync", reason: `r${i}` }));
+	channel.end([hello, ...burst].map((item) => JSON.stringify(item)).join("\n"));
+	await client.hello;
+	await new Promise<void>((resolve) => setImmediate(resolve));
+	const frames = [];
+	for await (const frame of client.frames) frames.push(frame);
+	expect(frames).toEqual(burst);
+	await client.exited;
 });

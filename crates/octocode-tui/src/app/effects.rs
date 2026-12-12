@@ -3,6 +3,7 @@
 //! progress, bell, notifications, mouse modes, quit) are performed by the event loop in `app.rs`, which owns the
 //! terminal.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -15,6 +16,9 @@ use crate::store::{Action, Effect};
 pub struct EffectRunner {
     /// Frames to the host (socket or demo); `None` when disconnected.
     pub host: Option<mpsc::Sender<ClientFrame>>,
+    // A burst can fill the writer channel while the UI handles a batch. Reserve space in
+    // select! instead of blocking input, spawning a task per frame or dropping user intents.
+    pending: VecDeque<ClientFrame>,
     pub actions: mpsc::Sender<Action>,
     /// Set when the runner goes away (the client is quitting): a running file walk stops instead of holding the exit.
     cancel: Arc<AtomicBool>,
@@ -30,12 +34,28 @@ impl EffectRunner {
     pub fn new(host: Option<mpsc::Sender<ClientFrame>>, actions: mpsc::Sender<Action>) -> Self {
         Self {
             host,
+            pending: VecDeque::new(),
             actions,
             cancel: Arc::new(AtomicBool::new(false)),
         }
     }
 
-    /// Performs `effect`; returns it back when it needs the terminal.
+    /// Cancel-safe: the oldest frame stays queued until we hold a writer slot.
+    pub async fn flush_one(&mut self) -> Result<(), &'static str> {
+        let Some(host) = self.host.as_ref().filter(|_| !self.pending.is_empty()) else {
+            return std::future::pending().await;
+        };
+        let Ok(permit) = host.reserve().await else {
+            self.pending.clear();
+            return Err("the host stopped reading");
+        };
+        if let Some(frame) = self.pending.pop_front() {
+            permit.send(frame);
+        }
+        Ok(())
+    }
+
+    /// Performs `effect`; returns terminal effects and any send that cannot be queued.
     pub fn run(&mut self, effect: Effect) -> Option<Effect> {
         if effect.needs_terminal() || matches!(effect, Effect::CopyToClipboard(_)) {
             return Some(effect);
@@ -43,12 +63,27 @@ impl EffectRunner {
         match effect {
             Effect::Send(frame) => {
                 if let Some(host) = &self.host {
-                    match host.try_send(frame) {
-                        Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => {}
-                        Err(mpsc::error::TrySendError::Closed(_)) => {
-                            self.host = None;
+                    let frame = if self.pending.is_empty() {
+                        match host.try_send(frame) {
+                            Ok(()) => return None,
+                            Err(mpsc::error::TrySendError::Full(frame)) => frame,
+                            Err(mpsc::error::TrySendError::Closed(frame)) => {
+                                return Some(Effect::Send(frame));
+                            }
+                        }
+                    } else {
+                        frame
+                    };
+                    if self.pending.len() >= host.max_capacity() {
+                        // Capacity may have returned during this batch, before select! runs again.
+                        let Ok(permit) = host.try_reserve() else {
+                            return Some(Effect::Send(frame));
+                        };
+                        if let Some(oldest) = self.pending.pop_front() {
+                            permit.send(oldest);
                         }
                     }
+                    self.pending.push_back(frame);
                 }
             }
             Effect::IndexFiles { root } => {
@@ -90,6 +125,59 @@ impl EffectRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_full_host_channel_keeps_the_submission_in_order_across_cancelled_waits() {
+        use crate::store::{EditorAction, Store, SubmitKind, reduce};
+        let (actions, _rx) = mpsc::channel(1);
+        let (host, mut reader) = mpsc::channel(2);
+        let mut runner = EffectRunner::new(Some(host), actions);
+        let mut store = Store::new();
+        for _ in 0..2 {
+            assert!(
+                runner
+                    .run(Effect::Send(ClientFrame::KeypressActivity))
+                    .is_none()
+            );
+        }
+        reduce(
+            &mut store,
+            Action::Editor(EditorAction::SetText("hello".into())),
+        );
+        for effect in reduce(&mut store, Action::Submit(SubmitKind::Default)) {
+            assert!(runner.run(effect).is_none());
+        }
+        tokio::select! {
+            biased;
+            _ = runner.flush_one() => panic!("no writer slot yet"),
+            () = std::future::ready(()) => {}
+        }
+        assert!(
+            runner
+                .run(Effect::Send(ClientFrame::KeypressActivity))
+                .is_none()
+        );
+        assert!(
+            runner
+                .run(Effect::Send(ClientFrame::KeypressActivity))
+                .is_some()
+        );
+        reader.recv().await.unwrap();
+        runner.flush_one().await.unwrap();
+        assert!(matches!(
+            reader.recv().await,
+            Some(ClientFrame::KeypressActivity)
+        ));
+        runner.flush_one().await.unwrap();
+        assert!(
+            matches!(reader.recv().await, Some(ClientFrame::Submit { text, .. }) if text == "hello")
+        );
+        assert!(matches!(
+            reader.recv().await,
+            Some(ClientFrame::KeypressActivity)
+        ));
+        assert!(reader.try_recv().is_err());
+    }
 
     #[test]
     fn dropping_the_runner_cancels_a_running_walk() {

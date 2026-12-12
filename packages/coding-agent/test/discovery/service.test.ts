@@ -29,6 +29,31 @@ const loadedPaths = (items: ConfigItem[]): string[] =>
 		.sort(byText);
 
 describe("ConfigDiscovery agrees with the resource loader", () => {
+	it("isolates overlapping reloads while nested calls share their own snapshot", async () => {
+		const query = input(true);
+		const list = () => loadedPaths(configDiscovery.discover("context", query));
+		let generation: number | undefined;
+		const resume = Promise.withResolvers<void>();
+		const earlier = configDiscovery.pass(async () => {
+			const before = list();
+			generation = configDiscovery.generation;
+			await resume.promise;
+			const nested = await configDiscovery.pass(async () => list());
+			return { before, nested };
+		});
+		try {
+			expect(generation).toBeDefined();
+			expect(configDiscovery.generation).not.toBe(generation);
+			const file = write(join(sandbox.agentDir, "AGENTS.md"), "new rules");
+			expect(await configDiscovery.pass(async () => list())).toContain(file);
+			expect(list()).toContain(file);
+		} finally {
+			resume.resolve();
+			const { before, nested } = await earlier;
+			expect(nested).toEqual(before);
+		}
+	});
+
 	it("lists the skills, prompts and themes the loader loads, with provenance", async () => {
 		const global = skillFile(join(sandbox.agentDir, "skills"), "global-skill");
 		const agents = skillFile(join(sandbox.home, ".agents", "skills"), "agents-skill");

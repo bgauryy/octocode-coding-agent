@@ -15,6 +15,7 @@ import type { SessionInternals } from "./host.ts";
 import { lengthStopNearWindow } from "./compaction-check.ts";
 import {
 	lengthContinuationMessage,
+	MAX_LENGTH_CONTINUATIONS,
 	MAX_TRUNCATED_TOOL_TURNS,
 	nextTruncatedToolTurns,
 	TRUNCATED_TOOL_TURNS_MESSAGE,
@@ -193,19 +194,24 @@ export class SessionBoundaries {
 			const featureContinue = await this.dispatchTurnEnd(turn.message, turn.toolResults);
 			const previousDecision = await previousFinishTurn?.(turn, signal);
 			if (run.featureRunAbortRequested) return { action: "end" };
-			if (previousDecision?.action === "end") return previousDecision;
-			if (previousDecision?.action === "continue") return previousDecision;
-			if (featureContinue) return { action: "continue" };
-			if (signal?.aborted || run.agentRunAbortRequested) return undefined;
+			if (signal?.aborted || run.agentRunAbortRequested)
+				return previousDecision?.action === "end" ? previousDecision : undefined;
 			run.truncatedToolTurns = nextTruncatedToolTurns(turn.message, run.truncatedToolTurns);
-			if (run.truncatedToolTurns >= MAX_TRUNCATED_TOOL_TURNS) {
-				run.outcome.errorMessage = TRUNCATED_TOOL_TURNS_MESSAGE;
+			// Apply the limit before honoring a continuation from either feature boundary.
+			if (turn.message.stopReason !== "length") run.lengthContinuations = 0;
+			const textCut = turn.message.stopReason === "length" && !run.truncatedToolTurns;
+			const toolsStopped = run.truncatedToolTurns >= MAX_TRUNCATED_TOOL_TURNS;
+			if (toolsStopped || (textCut && run.lengthContinuations >= MAX_LENGTH_CONTINUATIONS)) {
+				// End the session loop as well as this low-level run. Queued input gets a fresh run.
+				run.inputTerminated = true;
+				if (toolsStopped) run.outcome.errorMessage = TRUNCATED_TOOL_TURNS_MESSAGE;
 				return { action: "end" };
 			}
-			if (turn.message.stopReason !== "length") {
-				run.lengthContinuations = 0;
-				return undefined;
-			}
+			const used = run.lengthContinuations;
+			if (textCut) run.lengthContinuations++;
+			if (previousDecision) return previousDecision;
+			if (featureContinue) return { action: "continue" };
+			if (!textCut) return undefined;
 			const model = session.agent.state.model;
 			const nearWindow =
 				model && model.contextWindow > 0
@@ -220,12 +226,11 @@ export class SessionBoundaries {
 							),
 						)
 					: true;
-			const continuation = lengthContinuationMessage(turn.message, run.lengthContinuations, model?.maxTokens ?? 0, {
+			const continuation = lengthContinuationMessage(turn.message, used, model?.maxTokens ?? 0, {
 				nearWindow,
 				hasPendingSteering: session.agent.hasQueuedMessages(),
 			});
 			if (!continuation) return undefined;
-			run.lengthContinuations++;
 			return { action: "continue", messages: [continuation] };
 		};
 	}

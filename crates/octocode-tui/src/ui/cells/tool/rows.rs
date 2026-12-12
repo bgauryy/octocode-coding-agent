@@ -35,7 +35,11 @@ pub(super) fn subject_rows(
         })
         .collect();
     if folded {
-        let more = format!("… +{} more", subjects.len() - COLLAPSED_SUB_LINES);
+        let more = format!(
+            "{} +{} more",
+            glyphs::set().ellipsis,
+            subjects.len() - COLLAPSED_SUB_LINES
+        );
         let text = join_hint(&more, &tools_expand(ctx, "expand"));
         rows.push(truncate_line(
             &Line::from(vec![

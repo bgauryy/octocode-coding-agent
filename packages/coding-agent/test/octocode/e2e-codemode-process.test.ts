@@ -23,7 +23,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
 	await killEverything();
-	await endpoint.close();
+	await endpoint?.close();
 });
 
 const results = (steps: readonly Step[]) =>

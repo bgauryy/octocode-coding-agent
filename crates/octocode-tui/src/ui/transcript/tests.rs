@@ -1,4 +1,5 @@
 use super::*;
+mod performance;
 use crate::store::transcript::{Notice, NoticeLevel};
 use crate::store::{CellBody, Effect, reduce};
 use crate::theme::Theme;
@@ -1980,4 +1981,51 @@ fn point_at_maps_screen_rows_to_cells_and_clamps_outside() {
     assert_eq!(below.map(|p| p.cell), Some(CellId::Local(10)));
     let above = rig.view.transcript.point_at(Position { x: 3, y: 0 }, true);
     assert!(above.is_some());
+}
+
+#[test]
+#[ignore = "measurement, run explicitly"]
+fn cold_frames_on_a_long_transcript() {
+    let mut rig = Rig::new(20_000);
+    rig.view.transcript.measure_budget = MeasureBudget {
+        frame: Duration::ZERO,
+        floor: Duration::ZERO,
+    };
+    rig.draw(80, 24);
+    let mut times = Vec::new();
+    for _ in 0..50 {
+        let start = Instant::now();
+        std::hint::black_box(rig.draw(80, 24));
+        times.push(start.elapsed());
+    }
+    times.sort_unstable();
+    eprintln!(
+        "20k cells, cold frames median {:?}, p90 {:?}",
+        times[25], times[44]
+    );
+}
+
+#[test]
+fn background_measurement_preserves_nearest_first_order_including_ties() {
+    for count in 0usize..32 {
+        let rig = Rig::new(count);
+        let order: Vec<_> = (0..count).collect();
+        let cells = VisibleCells {
+            all: rig.store.transcript.cells(),
+            order: &order,
+        };
+        let ctx = Ctx::new(&rig.store, &rig.theme, rig.now, 0.0);
+        for top in 0..=count {
+            let mut expected: Vec<_> = (0..count).collect();
+            expected.sort_by_key(|index| index.abs_diff(top));
+            let mut heights =
+                measurement::Heights::new(cells, &rig.view.transcript.cache, &ctx, 80, 0);
+            let mut visited = Vec::new();
+            while let Some(index) = heights.next_unknown(top) {
+                visited.push(index);
+                heights.record(index, 1);
+            }
+            assert_eq!(visited, expected);
+        }
+    }
 }

@@ -32,13 +32,20 @@ export async function descendantRows(
 	if (native) return native;
 	const table = await readProcessTable({ fresh: options.fresh ?? true });
 	if (!table) return [];
+	const found = new Map<number, ProcessRow>();
 	const children = new Map<number, ProcessRow[]>();
 	for (const row of table.rows.values()) {
+		// An exited group leader can leave running members reparented to init. Capture their
+		// identities before TERM so that escalation can still verify the original group.
+		if (includeRoot && !table.rows.has(pid) && row.pgid === pid && !row.stat.startsWith("Z")) {
+			found.set(row.pid, row);
+		}
 		if (!row.pid || !row.ppid) continue;
-		children.set(row.ppid, [...(children.get(row.ppid) ?? []), row]);
+		const siblings = children.get(row.ppid);
+		if (siblings) siblings.push(row);
+		else children.set(row.ppid, [row]);
 	}
-	const found = new Map<number, ProcessRow>();
-	for (let queue = [pid]; queue.length > 0;) {
+	for (let queue = [pid, ...found.keys()]; queue.length > 0;) {
 		const next = queue
 			.flatMap((each) => children.get(each) ?? [])
 			.filter((row) => !found.has(row.pid) && row.pid !== pid);

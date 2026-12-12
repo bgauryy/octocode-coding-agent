@@ -4,7 +4,7 @@ import { notify } from "../shared/commands.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { CheckIn, type CheckInConfig } from "../monitor/attention/check-in.ts";
 import type { Attention } from "../monitor/ledger.ts";
-import { Inbox } from "./inbox.ts";
+import { type Handoff, Inbox } from "./inbox.ts";
 import { type Mail, mailIds } from "./mail.ts";
 import type { Message, RecipientKind } from "./model.ts";
 import { EXTERNAL_SENDER } from "../shared/messages.ts";
@@ -156,8 +156,17 @@ export class Delivery {
 		// The model is called now, so a question from the coordinator that ended a wait is in front of it.
 		this.mail.modelCalled();
 		const me = this.inbox.awaitingContext ? this.host.id() : undefined;
-		const ids = me && db ? messages.flatMap((message) => mailIds(message, me)) : [];
-		if (!me || !db || ids.length === 0) return;
+		if (!me || !db) return;
+		// Context includes the whole conversation. Stop at the newest batch
+		// containing every outstanding id, ignoring duplicates and prior turns.
+		const found = new Set<number>();
+		for (let i = messages.length - 1; i >= 0 && found.size < this.inbox.awaitingCount; i--) {
+			for (const id of mailIds(messages[i], me)) {
+				if (this.inbox.isUnseen(id)) found.add(id);
+			}
+		}
+		if (!found.size) return;
+		const ids = [...found];
 		// The model has these messages now, even if database acknowledgement must wait for the next tick.
 		for (const id of ids) this.mail.forgetForUser(id, me);
 		try {
@@ -198,7 +207,7 @@ export class Delivery {
 					id,
 					(batch, onRejected) => {
 						const handed = this.handOver(db, id, batch, onRejected);
-						if (handed && batch.some((message) => message.wake)) woke = true;
+						if (handed === true && batch.some((message) => message.wake)) woke = true;
 						return handed;
 					},
 					true,
@@ -251,24 +260,28 @@ export class Delivery {
 	 * An idle agent whose batch is woken only by peers' messages waits while `WakePace` does not allow another peer-started turn:
 	 * refusing keeps the mail in the inbox, which offers it again on the next tick together with whatever arrived meanwhile.
 	 */
-	private handOver(db: TeamStore, me: string, batch: Message[], onRejected: () => void, unpaced = false): boolean {
+	private handOver(db: TeamStore, me: string, batch: Message[], onRejected: () => void): Handoff {
 		// Handed or refused, the inbox has more to do on the next tick (the rest of a backlog, or this batch again).
 		this.pending = true;
 		const ctx = this.host.ctx();
 		const idle = ctx?.isIdle() === true;
 		const waking = batch.filter((message) => message.wake);
-		const paced = idle && !unpaced ? waking.filter((message) => this.paced(db, me, message)) : [];
+		const paced = idle ? waking.filter((message) => this.paced(db, me, message)) : [];
 		const pacedSenders = [...new Set(paced.map((message) => message.from))];
-		if (paced.length > 0 && paced.length === waking.length && !this.pace.allows(pacedSenders)) return false;
+		if (paced.length > 0 && paced.length === waking.length && !this.pace.allows(pacedSenders)) return "paced";
 		// Octocode can refuse the handoff after accepting the call (no model, a turn it cannot start): that turn never ran.
 		let counted: number | undefined;
+		let refused = false;
 		const rejected = () => {
-			if (counted !== undefined) this.pace.undo(counted);
+			if (refused) return;
+			refused = true;
+			// The send promise can fail after the model already ran. Only refund a turn it never saw.
+			if (counted !== undefined && waking.every((message) => this.inbox.isUnseen(message.id))) this.pace.undo(counted);
 			onRejected();
 			this.pending = true;
 		};
 		const handed = this.mail.deliver(batch, this.host.parentId(), ctx, rejected);
-		if (handed && idle && waking.length > 0) {
+		if (handed && !refused && idle && waking.length > 0) {
 			this.wakeHandedAt ??= Date.now();
 			if (paced.length > 0) counted = this.pace.record(pacedSenders);
 		}

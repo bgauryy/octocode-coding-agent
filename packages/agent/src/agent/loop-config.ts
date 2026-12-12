@@ -36,6 +36,7 @@ type AgentLoopHost = Pick<
 	deltaLane?: AgentLoopConfig["deltaLane"];
 	/** Active abort signal for the current run, if any. */
 	readonly signal: AbortSignal | undefined;
+	onInputRestored?: AgentLoopConfig["restoreQueuedMessages"];
 };
 
 const sameTools = (
@@ -89,6 +90,7 @@ export function createAgentLoopConfig(
 		},
 		restoreQueuedMessages: (kind, messages) => {
 			(kind === "steer" ? steeringQueue : followUpQueue).prepend(messages);
+			agent.onInputRestored?.(kind, messages);
 		},
 		prepareNextTurn: async (context) => {
 			const update = await agent.prepareNextTurnWithContext?.(context, agent.signal);

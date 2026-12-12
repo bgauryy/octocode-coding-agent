@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { Worker } from "node:worker_threads";
 import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -102,7 +103,7 @@ describe("beginImmediate", () => {
 		db.exec("ROLLBACK");
 		agents.setBusyTimeout(db, 25);
 		beginImmediate(db);
-		expect(timeout(db)).toBe(25);
+		expect(timeout(db)).toBe(MAIN_THREAD_WAIT_MS);
 		db.exec("ROLLBACK");
 	});
 
@@ -125,7 +126,7 @@ describe("beginImmediate", () => {
 		db.exec("ROLLBACK");
 	});
 
-	it("takes a lock released mid-wait within milliseconds, not at SQLite's next backoff step", async () => {
+	it("takes a lock through asynchronous admission within milliseconds of its release", async () => {
 		const agent = agentDb();
 		// SQLite's own handler tries at 0, 1, 3, 8, 18, 33, 53, 78, 103, 128, 178, 228, 328, 428 … ms of its wait, its sleeps
 		// overshooting under load: a release 100+ ms in is seen up to tens of ms late there. Three releases at other
@@ -135,7 +136,7 @@ describe("beginImmediate", () => {
 			const lock = await holdLock(10_000);
 			lock.release(after);
 			let acquired = 0;
-			agent.transaction(() => {
+			await transactionWhenReady(agent, () => {
 				acquired = Date.now();
 			});
 			lags.push(acquired - (await lock.released()));
@@ -145,7 +146,7 @@ describe("beginImmediate", () => {
 		expect(timeout(agent.db)).toBe(MAIN_THREAD_WAIT_MS);
 	});
 
-	it("fails with the same SQLITE_BUSY as SQLite's own wait once a lock outlasts the budget", async () => {
+	it("fails with the same SQLITE_BUSY without waiting on the main thread", async () => {
 		await holdLock(10_000);
 		const db = connection(200);
 		const today = failure(() => db.exec("BEGIN IMMEDIATE"));
@@ -153,19 +154,17 @@ describe("beginImmediate", () => {
 		expect(isBusy(now.error)).toBe(true);
 		expect((now.error as { errcode: number }).errcode).toBe((today.error as { errcode: number }).errcode);
 		expect((now.error as Error).message).toBe((today.error as Error).message);
-		expect(now.ms).toBeGreaterThanOrEqual(195);
-		expect(now.ms).toBeLessThan(2000);
+		expect(now.ms).toBeLessThan(100);
 		expect(db.isTransaction).toBe(false);
 		expect(timeout(db)).toBe(200);
 	});
 
-	it("stops blocking the main thread after MAIN_THREAD_WAIT_MS though the connection's budget is longer", async () => {
+	it("does not block the main thread though the requested connection budget is longer", async () => {
 		const agent = agentDb();
 		await holdLock(10_000);
 		const { error, ms } = failure(() => agent.transaction(() => undefined));
 		expect(isBusy(error)).toBe(true);
-		expect(ms).toBeGreaterThanOrEqual(MAIN_THREAD_WAIT_MS - 5);
-		expect(ms).toBeLessThan(MAIN_THREAD_WAIT_MS + 400);
+		expect(ms).toBeLessThan(100);
 		expect(timeout(agent.db)).toBe(MAIN_THREAD_WAIT_MS);
 		expect(agent.db.isTransaction).toBe(false);
 	});
@@ -229,5 +228,20 @@ describe("beginImmediate", () => {
 		);
 		expect(result).toBe(true);
 		expect(agent.db.isTransaction).toBe(false);
+	});
+
+	it("keeps the configured busy wait on a worker rather than disabling it for every thread", async () => {
+		const worker = new Worker(new URL("./fixtures/begin-wait.mts", import.meta.url), { workerData: { file } });
+		try {
+			const result = await new Promise<{ configured: number; busy: boolean; waited: number }>((resolve, reject) => {
+				worker.once("message", resolve);
+				worker.once("error", reject);
+			});
+			expect(result.configured).toBe(50);
+			expect(result.busy).toBe(true);
+			expect(result.waited).toBeGreaterThanOrEqual(45);
+		} finally {
+			await worker.terminate();
+		}
 	});
 });

@@ -36,6 +36,18 @@ const recall = (store: MemoryStore, query: string, extra: { goal?: string; pinne
 	selectInjection(store, { query, scope: "all", seen: new Set(), topK: 5, pinned: false, ...extra });
 
 describe("recall gate", () => {
+	it("keeps matching pins within the pinned budget even when they qualify by title", () => {
+		withStore((store) => {
+			for (const [i, title] of ["Parquet exporter", "Balance transaction", "Hearth fires"].entries())
+				store.set({ title, body: (title + " ").repeat(48), author: "user", pinned: true }, 1000 + i);
+			const pins = recall(store, "", { pinned: true });
+			expect(pins?.ids).toHaveLength(1);
+			const held = { id: 1, title: "Parquet exporter" };
+			expect(pins?.ids).not.toContain(held.id);
+			expect(recall(store, held.title, { pinned: true })?.ids).toEqual(pins?.ids);
+		});
+	});
+
 	it("1. recalls nothing for a vague prompt whose words are common in the corpus", () => {
 		withStore((store) => {
 			seedCommon(store, ["build", "packages"]);
@@ -167,6 +179,10 @@ describe("recall gate", () => {
 				["db/x.ts:1-3"],
 			).memory;
 			store.finalizeSources(anchored);
+			store.set({ title: "Triage overdraft failures in the ledger", author: "agent" });
+			const byStep = recall(store, "continue", { goal: "inspect db/x.ts" });
+			expect(byStep?.ids).toEqual([anchored.id]);
+			expect(byStep?.fromGoal).toBe(true);
 			const injection = recall(store, "continue db/x.ts", { goal: "Triage overdraft failures in the ledger" });
 			expect(injection?.ids).toEqual([anchored.id]);
 			expect(injection?.fromGoal).not.toBe(true);

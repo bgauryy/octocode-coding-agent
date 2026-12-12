@@ -1,3 +1,4 @@
+import { TASK_AUDITS } from "./schema-task-audits.ts";
 import type { DatabaseSync } from "node:sqlite";
 import * as schemaVersion from "./queries/schema-version.ts";
 import { BACKLOG_FTS_SCHEMA } from "./schema-backlog-fts.ts";
@@ -165,8 +166,15 @@ export const baseVersion = (kind: FileKind): number => kind.optionalStep?.from ?
  */
 /** Adds the file kind's `addedColumns` a file lacks, at the end of their tables. */
 function addMissingColumns(db: DatabaseSync, kind: FileKind): void {
-	for (const { table, column, definition } of missingColumns(db, kind.addedColumns ?? []))
+	for (const { table, column, definition } of missingColumns(db, kind.addedColumns ?? [])) {
 		addColumn(db, table, column, definition);
+		if (table === "backlog_tasks" && column === "callbacks") {
+			db.exec(
+				"DROP TRIGGER backlog_tasks_audit_insert; DROP TRIGGER backlog_tasks_audit_update; DROP TRIGGER backlog_tasks_audit_delete;",
+			);
+			db.exec(TASK_AUDITS);
+		}
+	}
 }
 
 /** Adds the additive `messages` and `agent_events` indexes to an existing file of this version that predates them. */

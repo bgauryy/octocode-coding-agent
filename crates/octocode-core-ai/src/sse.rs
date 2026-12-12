@@ -117,12 +117,21 @@ impl SseDecoder {
                 self.failed = true;
                 return Err(SseBufferExceeded { limit: self.limit });
             }
-            self.line.extend_from_slice(head);
-            let Some(terminator) = terminator else { break };
+            let Some(terminator) = terminator else {
+                self.line.extend_from_slice(head);
+                break;
+            };
             rest = &rest[head.len() + 1..];
             self.after_cr = terminator == b'\r';
-            let line = std::mem::take(&mut self.line);
-            if let Some(event) = self.read_line(&line) {
+            // Borrow complete lines directly. Only join bytes when a line spans chunks.
+            let event = if self.line.is_empty() {
+                self.read_line(head)
+            } else {
+                let mut line = std::mem::take(&mut self.line);
+                line.extend_from_slice(head);
+                self.read_line(&line)
+            };
+            if let Some(event) = event {
                 events.push(event);
             }
             if self.held() > self.limit {
@@ -177,14 +186,10 @@ impl SseDecoder {
                 self.data.push('\n');
                 self.has_data = true;
             }
-            "id" => {
-                if !value.contains('\0') {
-                    self.id = Some(value.to_owned());
-                }
-            }
-            "retry" => {
-                if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
-                    self.retry = value.parse().ok();
+            "id" if !value.contains('\0') => self.id = Some(value.to_owned()),
+            "retry" if value.bytes().all(|b| b.is_ascii_digit()) => {
+                if let Ok(delay) = value.parse() {
+                    self.retry = Some(delay);
                 }
             }
             _ => {}
@@ -274,6 +279,14 @@ mod tests {
         assert_eq!(events[0].retry, Some(1500));
         assert_eq!(events[1].id, None);
         assert_eq!(events[1].retry, None);
+    }
+
+    #[test]
+    fn an_overflowing_retry_does_not_erase_the_last_valid_delay() {
+        let text = "retry: 500\nretry: 18446744073709551616\nretry:\ndata: ok\n\n";
+        for split in 0..=text.len() {
+            assert_eq!(decode_split(text, split)[0].retry, Some(500));
+        }
     }
 
     #[test]

@@ -307,7 +307,8 @@ export class Lingering {
 		const slotLane = runs.slots.lane(
 			defaultSubagentRouter().willDispatchToPool(last.profile, { apps: last.identity.desktopApps, relay: ctx.hasUI }),
 		);
-		if (!slotLane.tryTake()) throw new Error(subagentLimitError(runs.running.keys(), runs.limits.maxSubagents));
+		if (!slotLane.tryTake())
+			throw new Error(subagentLimitError(runs.running.keys(), slotLane.capacity, slotLane !== runs.slots));
 		this.resuming.add(id);
 		let run: Run | undefined;
 		let retaken = "";

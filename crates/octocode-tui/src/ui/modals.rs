@@ -4,6 +4,7 @@
 
 pub mod approval;
 pub mod ask;
+mod choice_rows;
 pub mod commands;
 pub mod dialogs;
 pub mod fork;

@@ -119,6 +119,11 @@ export class SessionIndex {
 		return [this.agent, ...this.workspaceFiles()];
 	}
 
+	/** Borrow all workspace connections for synchronous work, closing newly opened ones afterwards. */
+	withAllFiles<T>(fn: (files: readonly AgentDb[]) => T): T {
+		return this.withFiles(true, undefined, fn);
+	}
+
 	private withFiles<T>(all: boolean, cwd: string | undefined, fn: (files: readonly AgentDb[]) => T): T {
 		if (this.customWorkspaceFiles) return fn(this.files(all, cwd));
 		if (!all) {
@@ -271,24 +276,23 @@ export class SessionIndex {
 	/** Removes everything the database holds for the given sessions, mirror included (`sessions.erase`). */
 	erase(ids: readonly string[]): void {
 		sessions.erase(this.agent.db, this.agent.mirror.db, ids);
-		const keep = this.customWorkspaceFiles ? undefined : openWorkspacePaths(this.agent);
-		const current = this.current();
-		if (keep && current !== this.agent) keep.add(current.file);
-		try {
-			for (const file of this.workspaceFiles()) sessions.eraseRows(file.db, ids);
-		} finally {
-			if (keep) closeIdleWorkspaceFiles(0, Date.now() + 1, keep);
-		}
+		this.withAllFiles((files) => {
+			for (const file of files) if (file !== this.agent) sessions.eraseRows(file.db, ids);
+		});
 	}
 
 	/** Session dirs other than Octocode's default that a session ran from (meta `session_dirs`): the sweep lists their sessions too. */
 	sessionDirs(): string[] {
+		const raw = meta.read(this.agent.db, SESSION_DIRS_KEY) ?? "[]";
+		let dirs: unknown;
 		try {
-			const dirs: unknown = JSON.parse(meta.read(this.agent.db, SESSION_DIRS_KEY) ?? "[]");
-			return Array.isArray(dirs) ? dirs.filter((dir): dir is string => typeof dir === "string") : [];
-		} catch {
-			return [];
+			dirs = JSON.parse(raw);
+		} catch (cause) {
+			throw new Error("Invalid session_dirs JSON", { cause });
 		}
+		if (!Array.isArray(dirs) || !dirs.every((dir): dir is string => typeof dir === "string" && dir.length > 0))
+			throw new Error("Invalid session_dirs directory list");
+		return dirs;
 	}
 
 	addSessionDir(dir: string): void {

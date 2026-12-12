@@ -17,6 +17,46 @@ use crate::theme::color_mode::ColorMode;
 use crate::theme::effects::{self, LightOptions};
 use crate::theme::{Theme, Token, glyphs};
 
+/// Shared by messages, reports, tools and their animation-only updates. Shrink
+/// both margins together before the last printable column disappears.
+pub fn output_pad(ctx: &super::component::Ctx<'_>, width: u16) -> u16 {
+    ctx.store
+        .session
+        .meta
+        .settings
+        .output_pad
+        .min(width.saturating_sub(1) / 2)
+}
+
+/// A state mark inside a checklist, distinct from the animated light of its parent card.
+pub fn item_mark(theme: &Theme, state: &UiState) -> Span<'static> {
+    Span::styled(
+        format!("{} ", glyphs::state_glyph(state)),
+        theme.style(effects::state_token(state)),
+    )
+}
+
+/// Completion stays readable without colour. User-authored Markdown preserves its literal boxes.
+pub fn checkbox(checked: bool) -> &'static str {
+    let set = glyphs::set();
+    if checked {
+        set.checkbox_done
+    } else {
+        set.checkbox_todo
+    }
+}
+
+/// Reserve room for editing and recent output before placing optional panels.
+/// Additional status and completion rows can use the remaining space.
+pub fn panel_budget(available: u16, editor: u16, popup: u16, working: u16, queue: u16) -> u16 {
+    let reserved = editor
+        .saturating_add(popup)
+        .saturating_add(working)
+        .saturating_add(queue);
+    let free = available.saturating_sub(reserved);
+    free.saturating_sub(1)
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // State lights & semantic tones
 // ---------------------------------------------------------------------------------------------------------------

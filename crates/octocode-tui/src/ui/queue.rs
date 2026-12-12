@@ -1,8 +1,8 @@
 //! Queued messages above the editor (steering and follow-ups), and the queue list dialog.
 //!
 //! `QueueArea` is the pending-messages area (`bind-queue.ts`): a
-//! summary, the first 3 previews, `… N more queued` and a hint row, drawn from the live `queue.changed` previews.
-//! `QueueListLayer` is the list (`queue-list.ts`): `get_queue` supplies ids; edit holds the message through
+//! summary, the first 3 previews, `… N more queued` and a hint row, drawn from `host.queue`.
+//! `QueueListLayer` is the list (`queue-list.ts`): the same snapshot supplies ids; edit holds the message through
 //! `holdQueuedInput` / `releaseQueuedInput`, remove and move use `remove_queued` and `move_queued`. The editor binds Up
 //! on an empty editor to `open_list` and Alt+Up to `restore_last`; both return an `Action` for its key outcome.
 
@@ -13,13 +13,14 @@ use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Widget};
 use serde_json::{Value, json};
-use unicode_segmentation::UnicodeSegmentation;
 
 use crate::keymap::{KeyContext, cmd, format_key_text};
 use crate::protocol::{InvokeOp, QueueDirection, RpcCommand};
+use crate::store::editor::buffer::{TextBuffer, locate};
+use crate::store::queue::PREVIEWS;
 use crate::store::status::{QueueAction, QueueMode, QueuedItem};
-use crate::store::{Action, Outgoing, OverlayAction, Store};
-use crate::text::{grapheme_width, plural, truncate_line};
+use crate::store::{Action, Outgoing, OverlayAction, OverlayKind, Store};
+use crate::text::{plural, str_width, truncate_line};
 use crate::theme::{Token, glyphs};
 use crate::ui::component::{Component, Ctx, Hint, KeyOutcome, Layer};
 use crate::ui::footer::parts::plain_row;
@@ -30,22 +31,12 @@ use crate::ui::modals::list_kit::{
 use crate::ui::pointer::PointerEvent;
 use crate::ui::{CursorRequest, ViewState};
 
-/// Previews shown above the editor.
-pub const PREVIEWS: usize = 3;
 /// Rows of the list shown at once; the window follows the selection.
 const MAX_VISIBLE: usize = 8;
 /// Rows of the inline editor shown at once.
 const EDIT_ROWS: usize = 6;
 /// The width under which the list title and counts shorten.
 const NARROW: u16 = 48;
-
-/// A queued message as the list shows it.
-#[derive(Debug, Clone, PartialEq)]
-struct Row {
-    mode: QueueMode,
-    text: String,
-    notes: Vec<String>,
-}
 
 /// One line of a queued message (`oneLine`): terminal controls removed, each run of line breaks and tabs one space.
 fn one_line(text: &str) -> String {
@@ -63,27 +54,6 @@ fn one_line(text: &str) -> String {
         }
     }
     plain_row(&collapsed)
-}
-
-/// The list's rows: the queue `host.queue` published.
-fn rows(store: &Store) -> Vec<Row> {
-    queue_items(store)
-        .iter()
-        .map(|item| {
-            let mut notes = Vec::new();
-            if item.image_count > 0 {
-                notes.push(plural(item.image_count, "attachment"));
-            }
-            if item.is_feature() {
-                notes.push("feature".to_string());
-            }
-            Row {
-                mode: item.mode,
-                text: item.text.clone(),
-                notes,
-            }
-        })
-        .collect()
 }
 
 /// The first key of a command as a hint prints it (`formatKeyText(getKeys(command)[0] ?? fallback)`).
@@ -191,11 +161,22 @@ fn area_lines(ctx: &Ctx<'_>, width: u16) -> Vec<Line<'static>> {
 pub struct QueueArea;
 
 impl Component for QueueArea {
-    fn desired_height(&self, ctx: &Ctx<'_>, width: u16) -> u16 {
-        u16::try_from(area_lines(ctx, width).len()).unwrap_or(0)
+    fn desired_height(&self, ctx: &Ctx<'_>, _width: u16) -> u16 {
+        let total = ctx.store.status.queue_view.total();
+        // The list replaces the previews. Leaving them underneath shows a second,
+        // partly covered copy of the same messages above a short list.
+        if total == 0 || ctx.store.overlay.is_open(&OverlayKind::QueueList) {
+            return 0;
+        }
+        // Spacer, summary, previews, optional overflow and hints.
+        u16::try_from(3 + total.min(PREVIEWS) + usize::from(total > PREVIEWS)).unwrap_or(0)
     }
 
     fn render(&self, ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, view: &mut ViewState) {
+        if area.height == 0 || area.width == 0 || ctx.store.overlay.is_open(&OverlayKind::QueueList)
+        {
+            return;
+        }
         let lines = area_lines(ctx, area.width);
         let shown = ctx.store.status.queue_view.total().min(PREVIEWS);
         for (index, line) in lines.iter().enumerate().take(usize::from(area.height)) {
@@ -236,135 +217,13 @@ pub fn restore_last() -> Action {
 // The inline editor
 // ---------------------------------------------------------------------------------------------------------------
 
-/// A small multi-line text buffer for editing one queued message.
-#[derive(Debug, Clone, PartialEq, Default)]
-struct TextEdit {
-    graphemes: Vec<String>,
-    cursor: usize,
-}
-
-impl TextEdit {
-    fn new(text: &str) -> Self {
-        let graphemes: Vec<String> = text.graphemes(true).map(str::to_string).collect();
-        let cursor = graphemes.len();
-        Self { graphemes, cursor }
-    }
-
-    fn text(&self) -> String {
-        self.graphemes.concat()
-    }
-
-    fn insert(&mut self, text: &str) {
-        for grapheme in text.replace("\r\n", "\n").graphemes(true) {
-            self.graphemes.insert(self.cursor, grapheme.to_string());
-            self.cursor += 1;
-        }
-    }
-
-    fn backspace(&mut self) {
-        if self.cursor > 0 {
-            self.cursor -= 1;
-            self.graphemes.remove(self.cursor);
-        }
-    }
-
-    fn delete(&mut self) {
-        if self.cursor < self.graphemes.len() {
-            self.graphemes.remove(self.cursor);
-        }
-    }
-
-    fn line_start(&self) -> usize {
-        self.graphemes[..self.cursor]
-            .iter()
-            .rposition(|grapheme| grapheme == "\n")
-            .map_or(0, |index| index + 1)
-    }
-
-    fn line_end(&self) -> usize {
-        self.graphemes[self.cursor..]
-            .iter()
-            .position(|grapheme| grapheme == "\n")
-            .map_or(self.graphemes.len(), |index| self.cursor + index)
-    }
-
-    fn up(&mut self) {
-        let start = self.line_start();
-        if start == 0 {
-            self.cursor = 0;
-            return;
-        }
-        let column = self.cursor - start;
-        let previous_end = start - 1;
-        let previous_start = self.graphemes[..previous_end]
-            .iter()
-            .rposition(|grapheme| grapheme == "\n")
-            .map_or(0, |index| index + 1);
-        self.cursor = (previous_start + column).min(previous_end);
-    }
-
-    fn down(&mut self) {
-        let end = self.line_end();
-        if end >= self.graphemes.len() {
-            self.cursor = self.graphemes.len();
-            return;
-        }
-        let column = self.cursor - self.line_start();
-        let next_start = end + 1;
-        let next_end = self.graphemes[next_start..]
-            .iter()
-            .position(|grapheme| grapheme == "\n")
-            .map_or(self.graphemes.len(), |index| next_start + index);
-        self.cursor = (next_start + column).min(next_end);
-    }
-
-    /// Hard-wrapped rows of `width` cells and the cursor's `(row, column)`.
-    fn wrapped(&self, width: usize) -> (Vec<String>, (usize, usize)) {
-        let width = width.max(1);
-        let mut rows = vec![String::new()];
-        let mut used = 0usize;
-        let mut cursor = (0usize, 0usize);
-        for (index, grapheme) in self.graphemes.iter().enumerate() {
-            if index == self.cursor {
-                cursor = (rows.len() - 1, used);
-            }
-            if grapheme == "\n" {
-                rows.push(String::new());
-                used = 0;
-                continue;
-            }
-            let cells = grapheme_width(grapheme);
-            if used + cells > width && used > 0 {
-                rows.push(String::new());
-                used = 0;
-                if index == self.cursor {
-                    cursor = (rows.len() - 1, 0);
-                }
-            }
-            if let Some(row) = rows.last_mut() {
-                row.push_str(grapheme);
-            }
-            used += cells;
-        }
-        if self.cursor >= self.graphemes.len() {
-            if used >= width {
-                rows.push(String::new());
-                cursor = (rows.len() - 1, 0);
-            } else {
-                cursor = (rows.len() - 1, used);
-            }
-        }
-        (rows, cursor)
-    }
-}
-
 /// The message being edited.
 #[derive(Debug, Clone, PartialEq)]
 struct Editing {
     id: String,
     number: usize,
     mode: QueueMode,
-    edit: TextEdit,
+    edit: TextBuffer,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -451,7 +310,7 @@ impl QueueListLayer {
     }
 
     fn move_cursor(&mut self, store: &Store, delta: isize) {
-        let count = rows(store).len();
+        let count = queue_items(store).len();
         if count == 0 {
             return;
         }
@@ -479,7 +338,7 @@ impl QueueListLayer {
         }))
     }
 
-    fn handle_edit_key(&mut self, key: &KeyEvent) -> KeyOutcome {
+    fn handle_edit_key(&mut self, key: &KeyEvent, width: usize) -> KeyOutcome {
         let Some(editing) = self.editing.as_mut() else {
             return KeyOutcome::consumed();
         };
@@ -488,30 +347,40 @@ impl QueueListLayer {
             .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT);
         match key.code {
             KeyCode::Esc => return self.finish_edit(None),
-            KeyCode::Enter if shifted => editing.edit.insert("\n"),
+            KeyCode::Enter if shifted => editing.edit.insert_char('\n'),
             KeyCode::Enter => {
-                let text = editing.edit.text();
+                let text = editing.edit.take();
                 return self.finish_edit(Some(text));
             }
-            KeyCode::Backspace => editing.edit.backspace(),
-            KeyCode::Delete => editing.edit.delete(),
-            KeyCode::Left => editing.edit.cursor = editing.edit.cursor.saturating_sub(1),
-            KeyCode::Right => {
-                editing.edit.cursor = (editing.edit.cursor + 1).min(editing.edit.graphemes.len());
+            KeyCode::Backspace => {
+                editing.edit.backspace();
             }
-            KeyCode::Home => editing.edit.cursor = editing.edit.line_start(),
-            KeyCode::End => editing.edit.cursor = editing.edit.line_end(),
-            KeyCode::Up => editing.edit.up(),
-            KeyCode::Down => editing.edit.down(),
+            KeyCode::Delete => {
+                editing.edit.delete();
+            }
+            KeyCode::Left => editing.edit.move_left(),
+            KeyCode::Right => editing.edit.move_right(),
+            KeyCode::Home => editing.edit.move_home(),
+            KeyCode::End => editing.edit.move_end(),
+            KeyCode::Up => {
+                if !editing.edit.move_vertical(-1, width) {
+                    editing.edit.move_home();
+                }
+            }
+            KeyCode::Down => {
+                if !editing.edit.move_vertical(1, width) {
+                    editing.edit.move_end();
+                }
+            }
             KeyCode::Char('j') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                editing.edit.insert("\n");
+                editing.edit.insert_char('\n');
             }
             KeyCode::Char(ch)
                 if !key
                     .modifiers
                     .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
             {
-                editing.edit.insert(&ch.to_string());
+                editing.edit.insert_char(ch);
             }
             _ => {}
         }
@@ -529,8 +398,13 @@ impl QueueListLayer {
     ) {
         let theme = ctx.theme;
         let width = usize::from(rect.width);
-        let inner = width.saturating_sub(2);
-        let (wrapped, (cursor_row, cursor_col)) = editing.edit.wrapped(inner);
+        let inner = width.saturating_sub(2).max(1);
+        let edit = &editing.edit;
+        let wrapped = edit.visual_lines(inner);
+        let cursor_row = locate(&wrapped, edit.cursor());
+        let cursor_col = wrapped.get(cursor_row).map_or(0, |row| {
+            str_width(&edit.text()[row.start..edit.cursor().clamp(row.start, row.end)])
+        });
         let (visible, spare) = body_rows(usize::from(rect.height), EDIT_ROWS, 5);
         let (hints_row, title_row, note_row, bottom_rule, top_rule) =
             (spare >= 1, spare >= 2, spare >= 3, spare >= 4, spare >= 5);
@@ -568,7 +442,9 @@ impl QueueListLayer {
         }
         let start = (cursor_row + 1).saturating_sub(visible);
         for index in start..start + visible {
-            let text = wrapped.get(index).cloned().unwrap_or_default();
+            let text = wrapped.get(index).map_or_else(String::new, |row| {
+                plain_row(&edit.text()[row.start..row.end].replace('\t', " "))
+            });
             let Some(y) = out.put(
                 buf,
                 Line::from(vec![
@@ -607,7 +483,7 @@ impl QueueListLayer {
 
 /// The queue with ids, as `host.queue` last published it.
 fn queue_items(store: &Store) -> &[QueuedItem] {
-    &store.status.queue_view.items
+    store.status.queue_view.items()
 }
 
 fn rule(ctx: &Ctx<'_>, width: usize) -> Line<'static> {
@@ -619,7 +495,12 @@ fn rule(ctx: &Ctx<'_>, width: usize) -> Line<'static> {
 
 impl Component for QueueListLayer {
     fn desired_height(&self, ctx: &Ctx<'_>, _width: u16) -> u16 {
-        u16::try_from(rows(ctx.store).len().clamp(1, MAX_VISIBLE) + 4).unwrap_or(12)
+        let rows = if self.editing.is_some() {
+            EDIT_ROWS + 5
+        } else {
+            queue_items(ctx.store).len().clamp(1, MAX_VISIBLE) + 4
+        };
+        u16::try_from(rows).unwrap_or(u16::MAX)
     }
 
     fn render(&self, ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, view: &mut ViewState) {
@@ -627,17 +508,12 @@ impl Component for QueueListLayer {
             return;
         }
         let theme = ctx.theme;
-        let all = rows(ctx.store);
+        let all = queue_items(ctx.store);
         let list_rows = all.len().clamp(1, MAX_VISIBLE);
-        let wanted = if self.editing.is_some() {
-            EDIT_ROWS + 5
-        } else {
-            list_rows + 4
-        };
-        // The list takes the editor's place: it sits above the footer and over the editor and the working row.
+        // The list takes the editor's place above the footer.
         let bottom = area.bottom().saturating_sub(view.footer.rows);
-        let height = u16::try_from(wanted)
-            .unwrap_or(area.height)
+        let height = self
+            .desired_height(ctx, area.width)
             .min(bottom.saturating_sub(area.y));
         if height == 0 {
             return;
@@ -658,10 +534,7 @@ impl Component for QueueListLayer {
         let (hints_row, title_row, bottom_rule, top_rule) =
             (spare >= 1, spare >= 2, spare >= 3, spare >= 4);
         let narrow = rect.width < NARROW;
-        let steering = all
-            .iter()
-            .filter(|row| row.mode == QueueMode::Steer)
-            .count();
+        let steering = ctx.store.status.queue_view.next_turn();
         let after = all.len() - steering;
         let mut out = Rows::new(rect);
         if top_rule {
@@ -729,9 +602,16 @@ impl Component for QueueListLayer {
                     Span::raw("  "),
                     Span::styled(one_line(&row.text).trim().to_string(), text_style),
                 ];
-                if !row.notes.is_empty() {
+                let mut notes = Vec::new();
+                if row.image_count > 0 {
+                    notes.push(plural(row.image_count, "attachment"));
+                }
+                if row.is_feature() {
+                    notes.push("feature".to_string());
+                }
+                if !notes.is_empty() {
                     spans.push(Span::styled(
-                        format!(" ({})", row.notes.join(", ")),
+                        format!(" ({})", notes.join(", ")),
                         theme.style(Token::Dim),
                     ));
                 }
@@ -808,7 +688,7 @@ impl Component for QueueListLayer {
 impl Layer for QueueListLayer {
     fn handle_key(&mut self, key: &KeyEvent, store: &Store) -> KeyOutcome {
         if self.editing.is_some() {
-            return self.handle_edit_key(key);
+            return self.handle_edit_key(key, usize::from(store.app.cols.saturating_sub(2)).max(1));
         }
         let id = self.id;
         let close = move || KeyOutcome::action(Action::Overlay(OverlayAction::Close(id)));
@@ -868,7 +748,7 @@ impl Layer for QueueListLayer {
                 target: Target::ListRow { layer, index },
                 ..
             } if *layer == self.id => {
-                self.selected = (*index).min(rows(store).len().saturating_sub(1));
+                self.selected = (*index).min(queue_items(store).len().saturating_sub(1));
                 self.remember(store);
             }
             // The wheel moves the cursor one row.
@@ -882,7 +762,11 @@ impl Layer for QueueListLayer {
 
     fn handle_paste(&mut self, text: &str, _store: &Store) -> KeyOutcome {
         if let Some(editing) = self.editing.as_mut() {
-            editing.edit.insert(text);
+            let cursor = editing.edit.cursor();
+            let text = text.replace("\r\n", "\n");
+            editing
+                .edit
+                .splice(cursor..cursor, &text, cursor + text.len());
         }
         KeyOutcome::consumed()
     }
@@ -893,11 +777,14 @@ impl Layer for QueueListLayer {
             match (&self.pending_edit, store.status.held.as_ref()) {
                 // The host held the message this list asked for: edit it.
                 (Some((id, number)), Some(held)) if &held.id == id => {
+                    // Preserve the host's original bytes, including tabs, on save.
+                    let mut edit = TextBuffer::default();
+                    edit.restore(held.text.clone(), held.text.len());
                     self.editing = Some(Editing {
                         id: id.clone(),
                         number: *number,
                         mode: held.mode,
-                        edit: TextEdit::new(&held.text),
+                        edit,
                     });
                     self.pending_edit = None;
                 }
@@ -913,6 +800,10 @@ impl Layer for QueueListLayer {
             if store.status.list_focus_last == Some(self.id) {
                 self.selected = items.len() - 1;
             }
+        } else if self.selected_id.is_some()
+            && self.selected_id.as_ref() == items.get(self.selected).map(|item| &item.id)
+        {
+            return;
         } else if let Some(found) = self
             .selected_id
             .as_ref()
@@ -975,7 +866,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::store::OverlayKind;
     use crate::text::line_width as width_of;
     use crate::theme::{ColorMode, Theme};
 
@@ -1085,6 +975,23 @@ mod tests {
     }
 
     #[test]
+    fn area_height_matches_drawn_rows_across_preview_limit() {
+        let theme = Theme::octocode_dark(ColorMode::TrueColor);
+        for count in 0..=PREVIEWS + 1 {
+            let mut store = Store::new();
+            store.status.queue_view =
+                crate::store::queue::QueueView::of_texts(&vec!["x"; count], &[]);
+            let ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
+            for width in [0, 1, 80] {
+                assert_eq!(
+                    usize::from(QueueArea.desired_height(&ctx, width)),
+                    area_lines(&ctx, width).len()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn an_empty_queue_takes_no_rows() {
         let theme = Theme::octocode_dark(ColorMode::TrueColor);
         let store = Store::new();
@@ -1183,7 +1090,11 @@ mod tests {
             .map(|item| item.id.as_str())
             .collect();
         assert_eq!(ids, ["1", "2", "3", "4"]);
-        assert!(rows(&store).iter().all(|row| row.text != "from the event"));
+        assert!(
+            queue_items(&store)
+                .iter()
+                .all(|row| row.text != "from the event")
+        );
         let mut layer = QueueListLayer::new(1);
         layer.sync(&store);
         let removal = sends(&layer.handle_key(&key(KeyCode::Char('d')), &store));
@@ -1262,7 +1173,7 @@ mod tests {
                             id: "1".to_string(),
                             number: 1,
                             mode: QueueMode::Steer,
-                            edit: TextEdit::new("one\ntwo\nthree\nfour\nfive\nsix\nseven"),
+                            edit: TextBuffer::new("one\ntwo\nthree\nfour\nfive\nsix\nseven"),
                         });
                     }
                     layer.render(&ctx, area, &mut buf, &mut view);
@@ -1644,6 +1555,31 @@ mod tests {
     }
 
     #[test]
+    fn editing_uses_visual_rows_and_deletes_a_combining_sequence_as_one() {
+        let store = store_with(sample());
+        let mut layer = QueueListLayer::new(5);
+        layer.editing = Some(Editing {
+            id: "1".to_string(),
+            number: 1,
+            mode: QueueMode::Steer,
+            edit: TextBuffer::new("abcdef"),
+        });
+        let mut store = store;
+        store.app.cols = 6;
+        for code in [
+            KeyCode::Up,
+            KeyCode::Char('e'),
+            KeyCode::Char('\u{301}'),
+            KeyCode::Backspace,
+        ] {
+            layer.handle_key(&key(code), &store);
+        }
+        let edit = &layer.editing.as_ref().expect("still held").edit;
+        assert_eq!(edit.text(), "abcdef");
+        assert_eq!(edit.cursor(), 2);
+    }
+
+    #[test]
     fn the_edit_view_draws_the_text_and_places_the_cursor() {
         let theme = Theme::octocode_dark(ColorMode::TrueColor);
         let store = store_with(sample());
@@ -1652,10 +1588,14 @@ mod tests {
             id: "1".to_string(),
             number: 1,
             mode: QueueMode::Steer,
-            edit: TextEdit::new("日本語 text\nsecond"),
+            edit: TextBuffer::new("日本語 text\nsecond"),
         });
         for width in [24u16, 60] {
             let ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
+            assert_eq!(
+                usize::from(layer.desired_height(&ctx, width)),
+                EDIT_ROWS + 5
+            );
             let area = Rect::new(0, 0, width, 20);
             let mut buf = Buffer::empty(area);
             let mut view = ViewState::new();

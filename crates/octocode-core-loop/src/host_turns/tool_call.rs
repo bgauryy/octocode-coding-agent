@@ -1,7 +1,7 @@
 //! One tool call of a host-backed run: `tool.prepare` decides how it runs, `tool.execute` runs it. After a cancel a tool
 //! keeps its grace period and is then abandoned (`tool-abort` in `octocode_core_ai::policy::tool_abort`).
 
-use super::messages::{error_result, result_event_value, text_of};
+use super::messages::{error_result, progress_text, result_event_value};
 use super::{Ctx, Flow};
 use crate::host_ports::{CallEvent, KIND_CANCELLED};
 use octocode_core_ai::cancellation::Cancellation;
@@ -11,7 +11,6 @@ use octocode_core_contracts::host::{
     HostPort, HostToolResult, NormalizedToolCall, ToolExecuteRequest, ToolPrepareReply,
     ToolPrepareRequest, ToolRun,
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::time::Instant;
@@ -55,7 +54,8 @@ pub(crate) struct Timing {
 /// How one call of a message ended.
 #[derive(Clone, Debug)]
 pub(crate) struct Outcome {
-    pub call: NormalizedToolCall,
+    pub call_id: String,
+    pub name: String,
     /// The result is the host's `tool.execute` reply: the host holds it and need not be sent it back.
     pub from_host: bool,
     pub result: HostToolResult,
@@ -67,7 +67,8 @@ pub(crate) struct Outcome {
 impl Outcome {
     pub(crate) fn error(call: &NormalizedToolCall, text: impl Into<String>) -> Self {
         Self {
-            call: call.clone(),
+            call_id: call.id.clone(),
+            name: call.name.clone(),
             from_host: false,
             result: error_result(text),
             is_error: true,
@@ -111,15 +112,16 @@ pub(crate) async fn prepare(
     if abort.is_set() {
         return aborted();
     }
-    let request = match serde_json::to_value(ToolPrepareRequest {
+    let mut request = match serde_json::to_value(ToolPrepareRequest {
         tool_call_id: call.id.clone(),
         name: call.name.clone(),
-        input: call.arguments.clone(),
+        input: Value::Null,
         early,
     }) {
         Ok(request) => request,
         Err(err) => return immediate_error(call, err.to_string()),
     };
+    request["input"] = call.arguments.clone();
     let mut open = match ctx.ports.open(&ctx.run_id, HostPort::ToolPrepare, request) {
         Ok(open) => open,
         Err(err) => return immediate_error(call, err.message),
@@ -159,7 +161,8 @@ pub(crate) async fn prepare(
         }
         return Prepared::Immediate {
             outcome: Box::new(Outcome {
-                call: call.clone(),
+                call_id: call.id.clone(),
+                name: call.name.clone(),
                 from_host: false,
                 result,
                 is_error: true,
@@ -246,21 +249,19 @@ impl UpdateGate {
 }
 
 async fn send_update(ctx: &Ctx<'_>, call: &NormalizedToolCall, partial: Value) -> Flow<()> {
-    let output = HostToolResult::deserialize(&partial)
-        .map_or_else(|_| partial.to_string(), |result| text_of(&result));
+    let output = progress_text(&partial);
     ctx.events.typed(AgentLoopEvent::ToolExecutionUpdate {
         tool_call_id: call.id.clone(),
         output,
     });
-    ctx.events
-        .emit(json!({
-            "type": "tool_execution_update",
-            "toolCallId": call.id,
-            "toolName": call.name,
-            "args": call.arguments,
-            "partialResult": partial,
-        }))
-        .await
+    let mut event = json!({
+        "type": "tool_execution_update",
+        "toolCallId": call.id,
+        "toolName": call.name,
+        "args": call.arguments,
+    });
+    event["partialResult"] = partial;
+    ctx.events.emit(event).await
 }
 
 /// Runs a prepared call through `tool.execute`. A cancel tells the host to abort the call; the tool then has `grace` to
@@ -288,22 +289,24 @@ pub(crate) async fn execute(
     let started = Instant::now();
     let elapsed = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let failed = |text: String| Outcome {
-        call: call.clone(),
+        call_id: call.id.clone(),
+        name: call.name.clone(),
         from_host: false,
         result: error_result(text),
         is_error: true,
         duration_ms: Some(elapsed()),
         timing: Timing::default(),
     };
-    let request = match serde_json::to_value(ToolExecuteRequest {
+    let mut request = match serde_json::to_value(ToolExecuteRequest {
         tool_call_id: call.id.clone(),
         name: call.name.clone(),
-        input,
+        input: Value::Null,
         early: Some(early),
     }) {
         Ok(request) => request,
         Err(err) => return failed(format!("tool.execute request failed: {err}")),
     };
+    request["input"] = input;
     let mut open = match ctx.ports.open(&ctx.run_id, HostPort::ToolExecute, request) {
         Ok(open) => open,
         Err(err) => return failed(err.message),
@@ -318,10 +321,6 @@ pub(crate) async fn execute(
         };
         tokio::select! {
             biased;
-            event = open.next() => match event {
-                CallEvent::Chunk(partial) => updates.deliver(ctx, call, partial).await,
-                CallEvent::Reply(reply) => break reply,
-            },
             () = abort.fired(), if deadline.is_none() => {
                 open.abort();
                 deadline = Some(Instant::now() + grace);
@@ -329,7 +328,8 @@ pub(crate) async fn execute(
             () = grace_over => {
                 // Dropping the call forgets its late reply, updates and errors.
                 return Outcome {
-                    call: call.clone(),
+                    call_id: call.id.clone(),
+            name: call.name.clone(),
                     from_host: false,
                     result: error_result(ABANDONED_TEXT),
                     is_error: true,
@@ -337,12 +337,17 @@ pub(crate) async fn execute(
                     timing: Timing::default(),
                 };
             }
+            event = open.next() => match event {
+                CallEvent::Chunk(partial) => updates.deliver(ctx, call, partial).await,
+                CallEvent::Reply(reply) => break reply,
+            },
         }
     };
     match reply {
         Ok(payload) => match serde_json::from_value::<HostToolResult>(payload) {
             Ok(result) => Outcome {
-                call: call.clone(),
+                call_id: call.id.clone(),
+                name: call.name.clone(),
                 from_host: true,
                 is_error: result.is_error,
                 result,
@@ -362,8 +367,8 @@ pub(crate) async fn execute(
 pub(crate) fn end_event(outcome: &Outcome) -> Value {
     let mut event = json!({
         "type": "tool_execution_end",
-        "toolCallId": outcome.call.id,
-        "toolName": outcome.call.name,
+        "toolCallId": outcome.call_id,
+        "toolName": outcome.name,
         "isError": outcome.is_error,
     });
     // A result the host made is the host's own object: only the runtime's results are sent.

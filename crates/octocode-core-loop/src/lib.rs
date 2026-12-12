@@ -19,6 +19,8 @@ mod host_turns;
 pub mod pool;
 pub mod queues;
 pub mod session_loop;
+pub mod task_callbacks;
+pub mod team_route;
 pub mod watch_filter;
 
 #[cfg(test)]

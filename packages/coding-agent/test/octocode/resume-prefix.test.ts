@@ -40,6 +40,8 @@ async function promptOnce(fx: Fixture, manager: SessionManager, text: string): P
 	}
 }
 
+const fixedTime = new Date(1_700_000_000_000);
+
 async function resumeAfter(change: (fx: Fixture) => void) {
 	const fx = fixture();
 	fixtures.push(fx);
@@ -47,6 +49,7 @@ async function resumeAfter(change: (fx: Fixture) => void) {
 		const sessionDir = path.join(fx.root, "sessions");
 		const manager = SessionManager.create(fx.cwd, sessionDir);
 		const file = manager.getSessionFile()!;
+		fs.utimesSync(path.join(fx.cwd, "AGENTS.md"), fixedTime, fixedTime);
 		const before = await promptOnce(fx, manager, "first");
 		change(fx);
 		// A new process opens the file: nothing of the first session object survives.
@@ -68,6 +71,20 @@ describe("a session resumed from disk", () => {
 		expect(tailText(tail)).toContain("answer to first");
 		expect(tailText(tail)).toContain("second");
 		expect(tail.some((message) => message.role === "system")).toBe(false);
+	}, 120_000);
+
+	it("keeps the warm prefix and delivers one same-size edit with a preserved mtime", async () => {
+		const { before, extendsPrefix, tail } = await resumeAfter((fx) => {
+			const file = path.join(fx.cwd, "AGENTS.md");
+			const text = fs.readFileSync(file, "utf8");
+			fs.writeFileSync(file, text.replace("yarn test", "yarn lint"));
+			fs.utimesSync(file, fixedTime, fixedTime);
+		});
+		expect(extendsPrefix).toBe(true);
+		expect(tailText(before.messages)).toContain("yarn test");
+		const updates = tail.filter((message) => message.role === "system");
+		expect(updates).toHaveLength(1);
+		expect(tailText(updates)).toContain("yarn lint");
 	}, 120_000);
 
 	it("appends an AGENTS.md edited while it was closed after the history, as a project_context update", async () => {

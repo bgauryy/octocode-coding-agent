@@ -167,7 +167,14 @@ export class FeatureSetLoader {
 		for (const feature of this.config.builtinFeatures) {
 			if (!disabledFeatures.has(feature.id)) await register(feature);
 		}
-		if (this.config.nativeFeature) await register(this.config.nativeFeature);
+		const native = this.config.nativeFeature;
+		if (native) {
+			const maxPoolAtLoad = this.config.settingsManager.getSettings().subagents?.maxPool;
+			await register({
+				...native,
+				register: (api) => native.register({ ...api, settings: { ...api.settings, maxPoolAtLoad } }),
+			});
+		}
 		for (const feature of this.config.injected) await register(feature);
 		const pluginMcp = loadConfiguredPluginMcp(effectivePlugins(this.config.settingsManager.getSettings(), cwd), cwd);
 		for (const error of pluginMcp.errors) result.errors.push({ path: "settings.plugins", error });

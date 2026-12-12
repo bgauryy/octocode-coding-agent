@@ -7,6 +7,8 @@ import { itemDetail } from "./format.ts";
 import { detailMetrics } from "./metrics.ts";
 import { MAX_LIST_LIMIT } from "./tool-list.ts";
 import type { BacklogAudit } from "@octocodeai/octocode-contracts/snapshot";
+import { taskLine } from "./task-format.ts";
+import { callbackNext, lastReceipt } from "./task-callback-view.ts";
 
 /** Notes a `get` shows without `limit`: the latest progress; older ones page in on request. */
 const DEFAULT_NOTES = 3;
@@ -27,6 +29,11 @@ export interface GetParams {
  */
 export function getResult(backlog: Backlog, params: GetParams, audits?: BacklogAudit[]): ReturnType<typeof textResult> {
 	const { store, actor } = backlog;
+	if (/^\s*T\d{1,9}\s*$/i.test(params.id)) {
+		const task = store.tasks.get(params.id);
+		if (!task) throw new Error(`No task ${visibleControls(params.id)}.`);
+		return textResult(`${taskLine(task)} · v${task.version}${lastReceipt(task)}${callbackNext(task)}`, { task });
+	}
 	const item = store.get(params.id);
 	if (!item) throw new Error(`No backlog item ${visibleControls(params.id)}.`);
 	const offset = Math.max(0, Math.floor(params.offset ?? 0));

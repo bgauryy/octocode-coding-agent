@@ -1,3 +1,4 @@
+import { EventStream } from "@octocodeai/octocode-ai";
 import { renderPrompt } from "../../core/prompt-template.ts";
 import type { FeatureContext } from "../../core/features/index.ts";
 import { captureSpend } from "../../core/spend-capture.ts";
@@ -31,9 +32,8 @@ export function createPromptEvaluator(ctx: Pick<FeatureContext, "cwd" | "model" 
 			messages: [{ role: "user" as const, content: request.prompt, timestamp: Date.now() }],
 		};
 		const send = async () => {
-			const reply = await ctx.modelRegistry
-				.streamSimple(model, context, { signal: request.signal, maxTokens: 1024 })
-				.result();
+			const reply = await EventStream.resultOnly(ctx.modelRegistry
+				.streamSimple(model, context, { signal: request.signal, maxTokens: 1024 }));
 			captureSpend({
 				cwd: ctx.cwd,
 				kind: "prompt_hook",

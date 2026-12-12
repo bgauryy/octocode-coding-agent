@@ -214,6 +214,7 @@ fn a_reply_states_a_payload_or_an_error_and_a_silent_port_takes_no_chunk() {
     assert!(HostChunkBody::decode(HostPort::ToolPrepare, json!({})).is_err());
     assert!(HostChunkBody::decode(HostPort::Event, json!({})).is_err());
     assert!(HostRequest::decode(HostPort::ModelStream, json!({})).is_ok());
+    assert!(HostRequest::decode(HostPort::ModelStream, json!({"maxPendingUpdates": 0})).is_err());
     assert!(HostRequest::decode(HostPort::ModelStream, json!({"systemPrompt": ""})).is_err());
 }
 

@@ -40,8 +40,9 @@ describe("providerCooldowns", () => {
 				provider: "anthropic",
 				cooldown: { until: 7_000, pauseMs: 2_000 },
 			});
+			expect(providerCooldowns.read(agent.db, "anthropic")).toEqual({ until: 7_000, pauseMs: 2_000 });
 		} finally {
-			writer.close();
+			await writer.closeAndWait();
 		}
 		expect(providerCooldowns.read(agent.db, "anthropic")).toEqual({ until: 7_000, pauseMs: 2_000 });
 	});

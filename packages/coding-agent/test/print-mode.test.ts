@@ -111,6 +111,18 @@ afterEach(() => {
 });
 
 describe("runPrintMode", () => {
+	it("removes the output error listener even if disposal fails", async () => {
+		const before = process.stdout.listenerCount("error");
+		const runtimeHost = createRuntimeHost(createAssistantMessage({ text: "" }));
+		runtimeHost.dispose.mockRejectedValueOnce(new Error("dispose failed"));
+		await expect(
+			runPrintMode(runtimeHost as unknown as Parameters<typeof runPrintMode>[0], {
+				mode: "text",
+				initialMessage: "go",
+			}),
+		).rejects.toThrow("dispose failed");
+		expect(process.stdout.listenerCount("error")).toBe(before);
+	});
 	it("writes one stderr line for each retry wait in text mode, and none in json mode", async () => {
 		const error = vi.spyOn(console, "error").mockImplementation(() => {});
 		const retry = {

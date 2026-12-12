@@ -1,3 +1,4 @@
+import { createJsonEventLines, toJsonEvent } from "../src/modes/json-event.ts";
 import { describe, expect, it } from "vitest";
 import { createEventLines } from "../src/modes/event-lines.ts";
 
@@ -72,4 +73,31 @@ describe("the JSON lines of wire events", () => {
 		// turn_end writes the very string message_end wrote.
 		expect(lines({ type: "turn_end", message: large, toolResults: [small] })[1]).toBe(pieces[1]);
 	});
+});
+
+it("reuses the trace-free final message in JSON and RPC, never a mutable message_start", () => {
+	const lines = createJsonEventLines();
+	const { message, reads } = counted("y".repeat(80_000));
+	message.requestTrace = { layers: ["private"] };
+	lines({ type: "message_start", message } as never);
+	message.stopReason = "toolUse";
+	const events = run(message).slice(2);
+	const output = events.map((event) => lines(event as never).join(""));
+	expect(reads.count).toBe(2);
+	expect(output).toEqual(events.map((event) => JSON.stringify(toJsonEvent(event as never)) + "\n"));
+	expect(output.every((line) => !line.includes("requestTrace"))).toBe(true);
+	message.stopReason = "stop";
+	expect(JSON.parse(lines({ type: "turn_end", message, toolResults: [] } as never).join("")).message.stopReason).toBe(
+		"stop",
+	);
+});
+
+it("writes repeated identities in wire order, including tool results before the message", () => {
+	const lines = createEventLines();
+	const a = counted("a".repeat(70_000)).message;
+	const b = counted("b".repeat(70_000)).message;
+	lines({ type: "message_end", message: a });
+	lines({ type: "message_end", message: b });
+	const event = { type: "turn_end", toolResults: [b, a, b], message: a };
+	expect(lines(event).join("")).toEqual(JSON.stringify(event) + "\n");
 });

@@ -1,3 +1,4 @@
+import { isOfflineModeEnabled } from "../../../utils/env-flag.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { EmbedKind } from "./embedder.ts";
 import { traitsOf } from "./models.ts";
@@ -13,7 +14,7 @@ import { platformLabel, UNSUPPORTED } from "./status.ts";
 
 interface Transformers {
 	env: { cacheDir: string };
-	pipeline(task: string, model: string, options: { dtype: string }): Promise<unknown>;
+	pipeline(task: string, model: string, options: { dtype: string; local_files_only: boolean }): Promise<unknown>;
 }
 
 type Extractor = (
@@ -37,7 +38,10 @@ function load(model: string, cacheDir: string, loadRuntime: () => Promise<Transf
 				throw new Error(`${UNSUPPORTED}${platformLabel()} (${errorMessage(error)})`, { cause: error });
 			}
 			runtime.env.cacheDir = cacheDir;
-			return (await runtime.pipeline("feature-extraction", model, { dtype: "q8" })) as Extractor;
+			return (await runtime.pipeline("feature-extraction", model, {
+				dtype: "q8",
+				local_files_only: isOfflineModeEnabled(),
+			})) as Extractor;
 		})();
 		// A failed load is retried by the next request, not remembered.
 		held.catch(() => loaded.delete(key));

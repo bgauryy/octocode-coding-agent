@@ -4,7 +4,7 @@ import { webLauncher } from "../browser/launcher.ts";
 import { STATUS } from "../shared/status.ts";
 import { sessionEnded } from "../shared/session-ended.ts";
 import { DatabaseFollower } from "../shared/database-follower.ts";
-import { type AgentDb, backlog as backlogQueries, dbStamp, isBusy } from "../../../../db/src/api.ts";
+import { type AgentDb, dbStamp, isBusy } from "../../../../db/src/api.ts";
 import { sharedAgentDb } from "../../storage/database.ts";
 import { backlogCommand } from "./command.ts";
 import { registerBacklogDigest } from "./digest.ts";
@@ -83,9 +83,7 @@ export function registerBacklog(api: FeatureSetup, options: RegisterBacklogOptio
 		if (!ctx.hasUI || options.isSubagent) return;
 		try {
 			const backlog = openBacklog(ctx, backlogOptions);
-			const audit = Number(
-				backlogQueries.auditRows(backlog.store.agent.db, backlog.store.repo, undefined, undefined, 1)[0]?.id ?? 0,
-			);
+			const audit = Number(backlog.store.backlogRevision);
 			if (changedOnly && audit === lastAudit) return;
 			lastAudit = audit;
 			refreshItemTitles(backlog.store);

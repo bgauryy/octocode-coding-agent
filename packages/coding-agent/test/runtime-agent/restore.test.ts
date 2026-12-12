@@ -1,5 +1,6 @@
 import { type AgentEvent, type AgentMessage, type AgentTool, type StreamFn } from "@octocodeai/octocode-agent-core";
 import { type AssistantMessage, createAssistantMessageEventStream, type Model } from "@octocodeai/octocode-ai";
+import { restoreUnreadInput } from "../../src/core/runtime-agent/restore.ts";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
 import { type AgentRuntime, RuntimeAgent } from "../../src/core/runtime-agent/index.ts";
@@ -191,4 +192,62 @@ describe("RuntimeAgent input the run never committed", () => {
 		await agent.prompt("go");
 		expect(agent.take()).toEqual({ steering: [], followUps: [] });
 	});
+});
+
+it("pairs each reordered echo once, keeping repeated inputs even with equal timestamps", () => {
+	const held = Array.from({ length: 4000 }, (_, i) => ({
+		role: "user",
+		content: "msg" + i,
+		timestamp: Math.floor(i / 2),
+	}));
+	const extra = { ...held[0], content: "extra" };
+	const repeated = { ...held[0] };
+	let restored: AgentMessage[] = [];
+	restoreUnreadInput({
+		config: {
+			restoreQueuedMessages: (_kind: string, messages: AgentMessage[]) => {
+				restored = messages;
+			},
+		},
+		pending: { kind: "steer", messages: held },
+		unreadSteering: [extra, ...copy(held).reverse(), repeated],
+		unreadFollowUps: [],
+	} as never);
+	expect(restored).toHaveLength(held.length + 2);
+	expect(restored[0]).toBe(held[0]);
+	expect(restored.at(-2)).toBe(extra);
+	expect(restored.at(-1)).toBe(repeated);
+});
+
+it("avoids scanning a whole batch when prompts share a timestamp and compares attachments within a prompt", () => {
+	let reads = 0;
+	const held = Array.from({ length: 1000 }, (_, i) => ({
+		role: "user",
+		timestamp: 0,
+		get content() {
+			reads++;
+			return [
+				{ type: "text", text: "msg" + i },
+				{ type: "image", data: "one", mimeType: "image/png" },
+			];
+		},
+	}));
+	const extra = copy(held[0]);
+	extra.content[1].data = "two";
+	const unread = [extra, ...copy(held).reverse()];
+	reads = 0;
+	let restored: AgentMessage[] = [];
+	restoreUnreadInput({
+		config: {
+			restoreQueuedMessages: (_kind: string, messages: AgentMessage[]) => {
+				restored = messages;
+			},
+		},
+		pending: { kind: "steer", messages: held },
+		unreadSteering: unread,
+		unreadFollowUps: [],
+	} as never);
+	expect(reads).toBeLessThan(held.length * 10);
+	expect(restored).toHaveLength(held.length + 1);
+	expect(restored.at(-1)).toBe(extra);
 });

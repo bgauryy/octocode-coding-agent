@@ -1,4 +1,6 @@
-import { getFileRevision } from "@octocodeai/octocode-common/paths";
+import { join, resolve } from "node:path";
+import { getModelsPath, providerFallbackDirs } from "../../config.ts";
+import { getFileRevision, normalizePath } from "@octocodeai/octocode-common/paths";
 import { watchFileChanges } from "@octocodeai/octocode-common/watch-file";
 import type { ModelsProject } from "../model-config/project.ts";
 import { projectModelsPaths } from "../model-config/project.ts";
@@ -22,8 +24,11 @@ export interface LiveReloadOptions {
 
 /** The models.json files a runtime follows: its own, and the project's (Pi's too while that source is on). */
 export function followedModelsFiles(modelsPath: string | undefined, project: ModelsProject | undefined): string[] {
-	const projectFiles = project ? projectModelsPaths(project.cwd, providerSourceGate.isEnabled("pi")) : [];
-	return modelsPath ? [modelsPath, ...projectFiles] : projectFiles;
+	if (!modelsPath) return [];
+	if (resolve(normalizePath(modelsPath)) !== resolve(getModelsPath())) return [modelsPath];
+	const dirs = providerSourceGate.isEnabled("pi") ? providerFallbackDirs() : [];
+	const projectFiles = project ? projectModelsPaths(project.cwd, dirs.length > 0) : [];
+	return [...new Set([modelsPath, ...projectFiles, ...dirs.map((dir) => join(dir, "models.json"))])];
 }
 
 /**
@@ -33,6 +38,7 @@ export function followedModelsFiles(modelsPath: string | undefined, project: Mod
  */
 export class RuntimeLiveReload {
 	private readonly options: LiveReloadOptions;
+	private piEnabled?: boolean;
 	private readonly stops: Array<() => void> = [];
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private running = false;
@@ -41,8 +47,16 @@ export class RuntimeLiveReload {
 
 	constructor(options: LiveReloadOptions) {
 		this.options = options;
-		this.stops.push(options.credentials.watch(() => this.schedule()));
-		for (const file of followedModelsFiles(options.modelsPath, options.project)) this.follow(file);
+		this.syncSources();
+	}
+	/** An interactive source toggle changes both the model files and credential stores in use. */
+	syncSources(): void {
+		const enabled = providerSourceGate.isEnabled("pi");
+		if (this.disposed || enabled === this.piEnabled) return;
+		this.piEnabled = enabled;
+		for (const stop of this.stops.splice(0)) stop();
+		this.stops.push(this.options.credentials.watch(() => this.schedule()));
+		for (const file of followedModelsFiles(this.options.modelsPath, this.options.project)) this.follow(file);
 	}
 
 	/** Schedules a reload when `file`'s revision changes. */

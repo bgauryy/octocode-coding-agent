@@ -18,7 +18,7 @@ import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { formatDuration } from "../shared/format.ts";
 import { shortPath } from "../../utils/display-path.ts";
 import { privateDir, sessionOutputDir } from "../shared/home.ts";
-import { groupAlive, killTree, processStartTime, reapWithParent, stopTree } from "../shared/process.ts";
+import { groupAlive, KILL_GRACE_MS, killTree, processStartTime, reapWithParent, stopTree } from "../shared/process.ts";
 import { RotatingLog } from "../shared/rotating-log.ts";
 import { shellGroupRegistration } from "../shared/shell-groups.ts";
 import { firstLine, wholeSeconds } from "../shared/util.ts";
@@ -52,6 +52,7 @@ export type HeldJob = JoinedJob;
 /** Background shell jobs of one session: each runs in its own process group with output going to a log file. */
 export class BashJobs {
 	readonly jobs = new Map<string, BashJob>();
+	private readonly children = new WeakMap<BashJob, ChildProcess>();
 	/** Running jobs of other sessions this session joined, whose end it hears of; keyed by session and job. */
 	readonly joined = new Map<string, JoinedJob>();
 	private next = 0;
@@ -196,7 +197,7 @@ export class BashJobs {
 			output = new RotatingLog(log, maxLogBytes);
 		} catch (error) {
 			// The shell already runs. A storage failure must not leave an unregistered tree or open pipes behind.
-			killTree(pid);
+			killTree(pid, KILL_GRACE_MS, child);
 			child.once("error", () => undefined);
 			for (const pipe of [child.stdin, child.stdout, child.stderr]) pipe?.destroy();
 			child.unref();
@@ -281,6 +282,7 @@ export class BashJobs {
 			timer.unref();
 		}
 		this.jobs.set(id, job);
+		this.children.set(job, child);
 		// A crash or `process.exit` that skips the session's shutdown still kills the job's group; a graceful shutdown
 		// stops it first (`stopAll`), so a signal spares it.
 		const grouped = leadsProcessGroup();
@@ -288,6 +290,7 @@ export class BashJobs {
 		void done.then((exit) => {
 			if (grouped) untrackDetachedChildPid(pid);
 			this.jobs.delete(id);
+			this.children.delete(job);
 			try {
 				fs.rmSync(record, { force: true });
 			} catch {
@@ -304,7 +307,7 @@ export class BashJobs {
 		if (!job) return false;
 		if (job.exited) return true;
 		job.stopped ??= reason;
-		killTree(job.pid);
+		killTree(job.pid, KILL_GRACE_MS, this.children.get(job));
 		return true;
 	}
 
@@ -322,7 +325,7 @@ export class BashJobs {
 	async stopAll(reason: NonNullable<BashJob["stopped"]>): Promise<void> {
 		const jobs = this.running();
 		for (const job of jobs) job.stopped ??= reason;
-		await Promise.all(jobs.map((job) => stopTree(job.pid)));
+		await Promise.all(jobs.map((job) => stopTree(job.pid, KILL_GRACE_MS, [], this.children.get(job))));
 	}
 
 	/**

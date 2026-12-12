@@ -109,6 +109,12 @@ export class HostPortRegistry {
 		this.#defaultRuns.end(runId);
 	}
 
+	/** The owning run ended. No further cancellation frames can reach these services. */
+	abortAll(reason: Error): void {
+		for (const controller of this.#calls.values()) controller.abort(reason);
+		this.#calls.clear();
+	}
+
 	/** Calls still running on the host. */
 	get activeCalls(): number {
 		return this.#calls.size;

@@ -163,6 +163,7 @@ describe("notices that are also warnings in the Rust UI", () => {
 			source: "security",
 			severity: "warning",
 			title: "3 items are off until checked",
+			detail: [],
 		});
 		expect(notices(frames)).toEqual([]);
 	});

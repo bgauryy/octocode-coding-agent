@@ -49,6 +49,8 @@ Every flag has one long name; the only short forms are `-p -c -r -n -t -h -v`. A
 
 ### Model
 
+Run `octocode models list --catalog --json` for an [offline inventory](models.md#list-models-by-size) with connection configuration, estimated sizes, supported effort levels and token limits. Omit `--catalog` for a compact list of configured models.
+
 | Flag                                  | Does                                                                                                                                                                                                                   |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--model <pattern>`                   | Model pattern or id: `provider/id`, optional `:<thinking>` suffix (`anthropic/sonnet:high`); a bare name several connected providers serve is refused, naming them                                                     |
@@ -138,6 +140,6 @@ flowchart TD
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--no-stdin`        | Do not read piped stdin                                                                                                                            |
 | `--no-dialogs`      | RPC: nobody answers dialogs; asks are refused as in a text run ([RPC](rpc.md#protocol))                                                            |
-| `--rpc-panels`      | RPC: the client draws `ui.custom` panels (`panel` requests) and sends their keys and size; without it custom UIs return nothing |
+| `--rpc-panels`      | RPC: the client draws `ui.custom` panels (`panel` requests) and sends their keys and size; without it custom UIs return nothing                    |
 | `--rpc-ask`         | RPC: the client answers `ask` requests (typed question batches) instead of `select`, `confirm` and `input` dialogs; a subagent always runs with it |
 | `--rpc-lean-events` | RPC: each message and tool result is sent whole once; later events refer to it ([RPC](rpc.md#protocol)); a subagent always runs with it            |

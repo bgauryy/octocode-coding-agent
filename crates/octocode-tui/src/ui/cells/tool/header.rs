@@ -104,11 +104,12 @@ pub(super) fn args_summary(args: Option<&Value>) -> String {
         .filter(|(key, value)| !PURPOSE_KEYS.contains(&key.as_str()) && !is_empty_value(value))
         .collect();
     if let Some(Value::Array(queries)) = map.get("queries") {
-        let mut targets: Vec<String> = Vec::new();
+        let mut targets = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for query in queries {
             if let Value::Object(query) = query {
                 let target = query_target(query);
-                if !target.is_empty() && !targets.contains(&target) {
+                if !target.is_empty() && seen.insert(target.clone()) {
                     targets.push(target);
                 }
             }
@@ -117,11 +118,8 @@ pub(super) fn args_summary(args: Option<&Value>) -> String {
             return targets.join(", ");
         }
     }
-    let kept: serde_json::Map<String, Value> = entries
-        .iter()
-        .map(|(key, value)| ((*key).clone(), (*value).clone()))
-        .collect();
-    let target = query_target(&kept);
+    // query_target reads only known target keys, never purpose or payload fields.
+    let target = query_target(map);
     if !target.is_empty() {
         return target;
     }
@@ -162,18 +160,77 @@ pub(super) fn edit_target(args: Option<&Value>) -> String {
     }
 }
 
+/// Keep the surface visible even when there is no room for metadata. The
+/// application hint describes the action without serializing an entire plan,
+/// typed text, clipboard payload or screenshot into the title.
+pub(super) fn automation(name: &str) -> Option<(&'static str, &str)> {
+    name.strip_prefix("mcp__browser__")
+        .map(|op| ("Browser", op))
+        .or_else(|| {
+            name.strip_prefix("mcp__desktop__")
+                .map(|op| ("Desktop", op))
+        })
+        .filter(|(_, op)| !op.is_empty())
+}
+
 pub(super) fn header_content(tool: &Tool, open: bool) -> Header {
     let limit = if open {
         SUMMARY_CHARS_EXPANDED
     } else {
         SUMMARY_CHARS
     };
+    if let Some((surface, op)) = automation(&tool.tool_name) {
+        let hint = tool
+            .hint
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                tool.data
+                    .arguments
+                    .as_ref()
+                    .map(octocode_core_app::tools::tool_hint)
+            })
+            .filter(|hint| !hint.is_empty())
+            .or_else(|| {
+                let args = tool.data.arguments.as_ref()?;
+                if surface == "Desktop" && op == "launch_app" {
+                    args.get("name")
+                        .or_else(|| args.get("bundle_id"))
+                        .and_then(Value::as_str)
+                        .map(|name| clip(name, 60))
+                } else {
+                    args.get("pid")
+                        .and_then(Value::as_u64)
+                        .map(|pid| format!("pid {pid}"))
+                }
+            })
+            .unwrap_or_default();
+        let meta = tool.data.display.as_ref().map(|display| {
+            display
+                .meta
+                .iter()
+                .filter(|part| !part.eq_ignore_ascii_case(surface))
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(glyphs::set().sep)
+        });
+        return Header {
+            title: clip(&format!("{surface}/{op}"), 60),
+            summary: clip(&hint, limit),
+            meta: meta.filter(|s| !s.is_empty()).map(|s| clip(&s, 60)),
+        };
+    }
     match tool.data.display.as_ref() {
         Some(display) => Header {
             title: clip(&display.title, 60),
             summary: clip(display.summary.as_deref().unwrap_or(""), limit),
-            meta: (!display.meta.is_empty())
-                .then(|| clip(&sanitize_terminal_text(&display.meta.join(" · ")), 60)),
+            meta: (!display.meta.is_empty()).then(|| {
+                clip(
+                    &sanitize_terminal_text(&display.meta.join(glyphs::set().sep)),
+                    60,
+                )
+            }),
         },
         None if tool.tool_name == "edit" => Header {
             title: "Edit".to_string(),
@@ -301,14 +358,14 @@ pub(super) fn header_parts(
     ];
     let meta = header.meta.map(|meta| {
         Span::styled(
-            format!("{}{meta}", glyphs::SEPARATOR),
+            format!("{}{meta}", glyphs::set().sep),
             theme.style(Token::Dim),
         )
     });
     let times = time_parts(tool, ctx);
     let right = (!times.is_empty()).then(|| {
         Span::styled(
-            format!("{}{}", glyphs::SEPARATOR, times.join(glyphs::SEPARATOR)),
+            format!("{}{}", glyphs::set().sep, times.join(glyphs::set().sep)),
             theme.style(Token::Dim),
         )
     });

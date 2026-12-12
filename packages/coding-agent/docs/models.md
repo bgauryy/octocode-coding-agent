@@ -81,9 +81,21 @@ When the provider refuses a specific model for your account or endpoint, Octocod
 
 ### List models by size
 
+Use these offline commands to compare what is configured with what Octocode knows about.
+
+```bash
+octocode models list --json
+octocode models list --catalog --json
+octocode models list --catalog --provider openai
+```
+
+By default, `models list` lists configured providers. Naming a provider shows its local models even before sign-in. Add `--catalog` to include all registered chat providers with models and show each model’s API, estimated size, supported effort levels, context window and maximum output. The JSON field `configured` reflects local provider configuration. Check `hidden` and `providerDisabled` before choosing a model. A provider can still refuse a request. Use [provider checks](providers.md) for credentials and `models discover` for vendor listings.
+
+An empty `effort` array means the provider manages thinking. A model with only `off` has no selectable reasoning level above off. Size estimates describe the model family and token limits. They do not measure parameter counts, cost or reasoning effort.
+
 Run `octocode --list-models` to see configured models grouped by provider and ordered from small to large. The size class is an estimate from the model name and token limits. The context and max-output columns give the catalog’s actual token limits. Filter the same list with `octocode --provider amazon-bedrock --list-models kimi` or `octocode --model-size small`.
 
-The lead agent’s `models` tool accepts the same `size` filter. Combine it with `provider` or `ability` to narrow the results. For a large inventory, follow the returned `offset` using the same filters. Request `routes: true` to see which model each task purpose or agent profile would use. Hidden models, disabled providers and credentials confined to the parent session are excluded from child routes. Use the exact `provider/id` when starting a task. Consult the output limit for long responses and the context window for large inputs.
+The lead agent’s `models` tool accepts the same `size` filter. Combine it with `provider`, `ability` and `effort` to narrow the results. For example, `{"size":"small","effort":"high","ability":"tools"}` finds small models that support tools and accept high effort directly. Add `"scope":"catalog"` to include unconnected providers. The first page of a large cross-provider result shows counts for all matching providers. For a large inventory, follow the returned `offset` using the same filters. Request `routes: true` to see which model each task purpose or agent profile would use. Hidden models, disabled providers and credentials confined to the parent session are excluded from child routes. Use the exact `provider/id` when starting a task. Consult the output limit for long responses and the context window for large inputs.
 
 ### Save a startup default
 
@@ -165,6 +177,12 @@ Providers Octocode builds in (OpenRouter, Together, Fireworks, Groq, Cerebras, D
 
 The file is written atomically with private permissions (owner read and write only). A `models.json` with `//` comments is left unchanged, since a rewrite would drop them: the error shows the entry to paste. The models.dev listing is read from Octocode's cached copy (refreshed at most once a day; `OCTOCODE_MODELS_DEV=0` turns it off) and may not list every model a host serves. Edit the entry in `models.json` afterwards to change anything; opening `/model` reloads it.
 
+## Use a Pi models file
+
+Leave your existing `~/.pi/agent/models.json` or `~/.octocode/agent/models.json` in place. Octocode reads custom providers automatically with the default home and Pi source enabled. It leaves inherited files unchanged. You can also use the same JSON in a trusted workspace at `.octocode/agent/models.json`. See [provider folders](configuration.md#provider-folders) for precedence.
+
+Run `octocode --list-models` to check the source, then open `/model` and press **Ctrl+S** to save a default. Use `/providers` for subscription sign-in. A provider's account determines which models a subscription can use. If a Pi file redirects an official provider, give the gateway its own provider ID and credentials or set the official host in `/providers`. Inherited credential commands are skipped.
+
 ## Configure a compatible endpoint
 
 A session identifies a model by provider ID and model ID. For a custom model, Octocode resolves `api` and `baseUrl` independently. A value on the model takes precedence over the provider entry, followed by the catalog default when available. The resolved API selects the request format. On Chat Completions, the provider, endpoint and model ID determine the compatibility defaults. Explicit `compat` values on the model take precedence over provider settings. This lets a single gateway serve models with different tool formats.
@@ -195,6 +213,31 @@ The dummy key makes the model available; Ollama ignores it. `apiKey` and header 
 | Describe verified request differences             | `compat` (never enable it just because an endpoint claims OpenAI or Anthropic compatibility)                                                                                                                                                                                                  |
 
 For editor validation, point `$schema` at `schemas/models.schema.json` in the installed package. User code extensions cannot register providers; use `models.json`.
+
+### Compact provider definitions
+
+Octocode also accepts `host` for the full API root and a list of model IDs. You can mix IDs and model objects, or use an object keyed by model ID. Choose the API your server implements and include any version path in the host.
+
+```json
+{
+	"providers": {
+		"office": {
+			"host": "https://gateway.example/v1",
+			"api": "openai-completions",
+			"apiKey": "$OFFICE_KEY",
+			"models": ["vendor/small", { "id": "vendor/large", "contextWindow": 128000 }]
+		},
+		"local": {
+			"host": "http://localhost:11434/v1",
+			"api": "openai-completions",
+			"apiKey": "no-key",
+			"models": { "qwen2.5-coder:7b": { "contextWindow": 32768 } }
+		}
+	}
+}
+```
+
+Use `no-key` only with a server that ignores the key. A model can override the provider's `api` and `baseUrl`. A provider with conflicting `host` and `baseUrl` values fails validation. These compact forms are Octocode extensions. For files shared with Pi, use `baseUrl` and an array of model objects.
 
 ### Use a vendor's models through a gateway
 

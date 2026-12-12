@@ -10,7 +10,7 @@ use ratatui::text::{Line, Span};
 use crate::protocol::{ContentBlock, Message};
 use crate::store::Cell;
 use crate::theme::{SurfaceFill, Token, glyphs};
-use crate::ui::cells::notice::{blank, fill_row, pad_of, sanitize, spaces};
+use crate::ui::cells::notice::{blank, fill_row, sanitize, spaces};
 use crate::ui::cells::summary::{parse_skill_block, skill_layout};
 use crate::ui::cells::{CellLayout, assistant};
 use crate::ui::component::Ctx;
@@ -18,12 +18,12 @@ use crate::ui::markdown;
 
 /// One drawn piece of a user message, in content order.
 enum Piece<'a> {
-    Text(String),
+    Text(&'a str),
     Attachment(&'a ContentBlock),
 }
 
 /// The message's pieces: each text block (its fetched full text when it arrived), each attachment; else `text`.
-fn pieces<'a>(message: &'a Message, ctx: &Ctx<'_>) -> Vec<Piece<'a>> {
+fn pieces<'a>(message: &'a Message, ctx: &'a Ctx<'_>) -> Vec<Piece<'a>> {
     match &message.content {
         Some(content) if !content.is_empty() => content
             .iter()
@@ -37,7 +37,7 @@ fn pieces<'a>(message: &'a Message, ctx: &Ctx<'_>) -> Vec<Piece<'a>> {
                 other => Some(Piece::Attachment(other)),
             })
             .collect(),
-        _ => vec![Piece::Text(message.text.clone())],
+        _ => vec![Piece::Text(&message.text)],
     }
 }
 
@@ -45,7 +45,7 @@ fn pieces<'a>(message: &'a Message, ctx: &Ctx<'_>) -> Vec<Piece<'a>> {
 /// Every row is filled to `width`, so the user surface spans the row.
 fn user_box(text: &str, ctx: &Ctx<'_>, width: u16) -> CellLayout {
     let theme = ctx.theme;
-    let pad = pad_of(ctx);
+    let pad = crate::ui::design::output_pad(ctx, width);
     let surface = theme.surface_fill(
         SurfaceFill::User,
         ctx.store.session.meta.settings.surface_fills,
@@ -124,19 +124,12 @@ fn user_box(text: &str, ctx: &Ctx<'_>, width: u16) -> CellLayout {
 pub fn layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16) -> CellLayout {
     let pieces = pieces(message, ctx);
     let only_text = pieces.iter().all(|piece| matches!(piece, Piece::Text(_)));
-    let joined: String = pieces
-        .iter()
-        .filter_map(|piece| match piece {
-            Piece::Text(text) => Some(text.as_str()),
-            Piece::Attachment(_) => None,
-        })
-        .collect();
     // `if (!message.content?.length && !text) return;`
     let has_content = message
         .content
         .as_ref()
         .is_some_and(|content| !content.is_empty());
-    if !has_content && joined.is_empty() {
+    if !has_content && message.text.is_empty() {
         return CellLayout::default();
     }
     // `Spacer(1)` before the row when the transcript already has rows.
@@ -152,9 +145,24 @@ pub fn layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16) -> Cell
     }
 
     // A skill invocation (text blocks only): the skill block, then the rest of the message as a normal user row.
-    let skill = only_text
-        .then(|| parse_skill_block(&sanitize(&joined)))
-        .flatten();
+    let single = match pieces.as_slice() {
+        [Piece::Text(text)] => Some(sanitize(text)),
+        _ => None,
+    };
+    let skill = if let Some(text) = &single {
+        parse_skill_block(text)
+    } else if only_text {
+        let joined: String = pieces
+            .iter()
+            .filter_map(|piece| match piece {
+                Piece::Text(text) => Some(*text),
+                Piece::Attachment(_) => None,
+            })
+            .collect();
+        parse_skill_block(&sanitize(&joined))
+    } else {
+        None
+    };
     if let Some(skill) = skill {
         layout.append(skill_layout(cell, &skill, ctx, width));
         if let Some(rest) = skill.user_message {
@@ -164,6 +172,10 @@ pub fn layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16) -> Cell
         return layout;
     }
 
+    if let Some(text) = single {
+        layout.append(user_box(&text, ctx, width));
+        return layout;
+    }
     for piece in &pieces {
         match piece {
             Piece::Text(text) => {

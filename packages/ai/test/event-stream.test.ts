@@ -3,6 +3,19 @@ import type { AssistantMessage } from "../src/types.ts";
 import { AssistantMessageEventStream, EventStream } from "../src/utils/event-stream.ts";
 
 describe("EventStream", () => {
+	it("releases buffered events and skips further buffering for result-only completions", async () => {
+		const stream = new EventStream<number>(
+			(event) => event === 3,
+			(event) => event,
+		);
+		stream.push(1);
+		const result = EventStream.resultOnly(stream);
+		stream.push(2);
+		stream.push(3);
+		expect(await result).toBe(3);
+		expect(await stream[Symbol.asyncIterator]().next()).toEqual({ value: undefined, done: true });
+	});
+
 	it("drains buffered events in order and ignores events pushed after completion", async () => {
 		const stream = new EventStream<number, number>(
 			(event) => event === 3,

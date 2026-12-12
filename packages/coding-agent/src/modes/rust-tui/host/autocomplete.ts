@@ -7,7 +7,7 @@ import { type AutocompleteProvider, CombinedAutocompleteProvider } from "@octoco
 import { menuCommands } from "./command-menu.ts";
 import type { InteractiveModeHost } from "./host.ts";
 import { selectFdPath } from "./state/input-slice.ts";
-export { getAutocompleteSourceTag, getSlashCommands, type SlashCommandSource } from "./slash-completions.ts";
+export { getSlashCommands } from "./slash-completions.ts";
 
 /** Interactive-mode members used by the slash-command autocomplete. */
 type AutocompleteHost = Pick<

@@ -25,9 +25,28 @@ import {
  * gate ignores a trusted subtree that contains the home folder, and tests trust the temporary directory.
  */
 export default async function setup(): Promise<() => Promise<void>> {
+	return prepareRun(false);
+}
+
+/** Source checks do not launch services. They can run on builders that forbid spawning ps. */
+export function setupSourceChecks(): Promise<() => Promise<void>> {
+	return prepareRun(true);
+}
+
+async function prepareRun(sourceOnly: boolean): Promise<() => Promise<void>> {
 	const parent = tmpdir();
-	await sweepStaleRunDirs(parent);
-	sweepStaleTmuxSockets();
+	let scan = true;
+	try {
+		await sweepStaleRunDirs(parent);
+	} catch (error) {
+		const { code, syscall } = error as NodeJS.ErrnoException;
+		if (!sourceOnly || (code !== "EPERM" && code !== "EACCES") || !["spawn", "spawn ps"].includes(syscall ?? ""))
+			throw error;
+		// No evidence of process ownership. Leave other runs' folders and sockets alone.
+		scan = false;
+		process.stderr.write("Source checks: ps unavailable, cleaning only this run's temporary directories.\n");
+	}
+	if (scan) sweepStaleTmuxSockets();
 	const dir = makeRunDir(parent);
 	const userHome = makeRunDir(parent);
 	isolateHome(process.env, () => userHome);
@@ -40,10 +59,12 @@ export default async function setup(): Promise<() => Promise<void>> {
 	// No process of the run opens a browser window on this machine (`OPEN_BROWSER_ENV`, `browser/app-window.ts`).
 	process.env.OCTOCODE_OPEN_BROWSER = "0";
 	return async () => {
-		const { daemons, others } = await stopRunProcesses(`${GUARD_FILE_ENV}=${guardFile}`);
+		const { daemons, others } = scan
+			? await stopRunProcesses(`${GUARD_FILE_ENV}=${guardFile}`)
+			: { daemons: [], others: [] };
 		const opened = guardRecords(guardFile);
 		for (const each of [dir, userHome]) rmSync(each, { recursive: true, force: true, maxRetries: 3 });
-		sweepStaleTmuxSockets();
+		if (scan) sweepStaleTmuxSockets();
 		if (others.length > 0)
 			process.stderr.write(
 				[

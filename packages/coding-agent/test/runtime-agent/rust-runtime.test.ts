@@ -70,6 +70,23 @@ function agentOn(streamFn: StreamFn, tools: AgentTool<any>[] = []) {
 }
 
 describe.skipIf(!runtime)("RuntimeAgent on the Rust runtime", () => {
+	it("drains several full windows of deltas through the addon in order", async () => {
+		const { agent, events } = agentOn(() => {
+			const stream = createAssistantMessageEventStream();
+			const partial = assistant([{ type: "text", text: "" }], "stop");
+			stream.push({ type: "start", partial });
+			for (let i = 0; i < 513; i++) stream.push({ type: "text_delta", contentIndex: 0, delta: String(i), partial });
+			stream.push({ type: "done", reason: "stop", message: assistant([{ type: "text", text: "done" }], "stop") });
+			return stream;
+		});
+		await agent.prompt("go");
+		const deltas = events.flatMap((event) =>
+			event.type === "message_update" && event.assistantMessageEvent.type === "text_delta"
+				? [event.assistantMessageEvent.delta]
+				: [],
+		);
+		expect(deltas).toEqual(Array.from({ length: 513 }, (_, i) => String(i)));
+	});
 	it("runs a prompt with a tool call: the runtime sequences it and the host's tool runs once", async () => {
 		const executed: string[] = [];
 		const tool: AgentTool<typeof schema, undefined> = {

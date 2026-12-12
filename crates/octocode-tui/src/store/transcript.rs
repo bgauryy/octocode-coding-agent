@@ -276,7 +276,7 @@ pub enum PendingCopy {
     Default,
 }
 
-/// The most content changes a slice logs before it asks views to rebuild instead.
+/// The number of changes a view may lag before it has to rebuild.
 const MAX_CONTENT_LOG: usize = 256;
 /// Bounds in-flight copy feedback items if clipboard completion is stalled or dropped.
 const MAX_PENDING_COPIES: usize = 32;
@@ -481,9 +481,12 @@ impl TranscriptSlice {
 
     /// The content changes logged after `since` (a previous `content_seq`): the new sequence number and the indices of
     /// the cells changed, oldest first. `None` when the log no longer reaches back to `since` (a structural change
-    /// cleared it): the caller rebuilds.
+    /// cleared it or this view fell behind): the caller rebuilds.
     pub fn content_changes(&self, since: u64) -> Option<(u64, &[usize])> {
         let missed = usize::try_from(self.content_seq.checked_sub(since)?).ok()?;
+        if missed > MAX_CONTENT_LOG {
+            return None;
+        }
         let from = self.content_log.len().checked_sub(missed)?;
         Some((self.content_seq, &self.content_log[from..]))
     }
@@ -496,9 +499,9 @@ impl TranscriptSlice {
 
     /// Cell `index` changed content only (its height may move, its place and gaps do not).
     fn log_content(&mut self, index: usize) {
-        if self.content_log.len() >= MAX_CONTENT_LOG {
-            self.restructure();
-            return;
+        // Keep a contiguous sliding window. Compact in batches without invalidating live views.
+        if self.content_log.len() == MAX_CONTENT_LOG * 2 {
+            self.content_log.drain(..MAX_CONTENT_LOG);
         }
         self.content_log.push(index);
         self.content_seq += 1;
@@ -1183,11 +1186,9 @@ pub fn reduce(store: &mut Store, action: TranscriptAction) -> Vec<Effect> {
                 if transcript.pending_copies.len() >= MAX_PENDING_COPIES {
                     transcript.pending_copies.pop_front();
                 }
-                transcript
-                    .pending_copies
-                    .push_back(PendingCopy::Flash(crate::store::copy_text::copied_amount(
-                        &text,
-                    )));
+                transcript.pending_copies.push_back(PendingCopy::Flash(
+                    crate::store::copy_text::copied_amount(&text),
+                ));
                 return vec![Effect::CopyToClipboard(text)];
             }
         }
@@ -1446,6 +1447,27 @@ mod tests {
         slice.upsert(b.clone(), key, reply("b", "longer text now"));
         assert_eq!(slice.structure(), structure);
         assert_eq!(slice.content_changes(seq).unwrap().1, &[1]);
+    }
+
+    #[test]
+    fn fresh_views_keep_the_last_full_window_across_log_compaction() {
+        let (mut slice, a, b) = two_replies();
+        let structure = slice.structure();
+        for _ in 0..2 * MAX_CONTENT_LOG {
+            slice.update(&a, |_| ());
+        }
+        slice.update(&b, |_| ());
+        let since = slice.content_seq() - MAX_CONTENT_LOG as u64;
+        let (_, changed) = slice.content_changes(since).unwrap();
+        assert_eq!(changed.len(), MAX_CONTENT_LOG);
+        assert_eq!(changed.last(), Some(&1));
+        assert!(
+            changed[..MAX_CONTENT_LOG - 1]
+                .iter()
+                .all(|&index| index == 0)
+        );
+        assert!(slice.content_changes(since - 1).is_none());
+        assert_eq!(slice.structure(), structure);
     }
 
     #[test]

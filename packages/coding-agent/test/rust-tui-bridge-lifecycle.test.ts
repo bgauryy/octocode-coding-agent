@@ -7,8 +7,7 @@ import { getThemesDir } from "../src/config.ts";
 import type { FeatureSetup } from "../src/core/features/index.ts";
 import { Bridge } from "../src/modes/rust-tui/bridge.ts";
 import { type RustTuiOptions, type RustTuiOutcome, runRustTuiMode } from "../src/modes/rust-tui/index.ts";
-import { type TerminalClient, TransportClosedError } from "../src/modes/rust-tui/transport.ts";
-import type { AdoptClientOptions } from "../src/modes/rust-tui/transport.ts";
+import { type TerminalClient, type AdoptClientOptions, TransportClosedError } from "../src/modes/rust-tui/transport.ts";
 import { createPeer, helloFrame, lastQueue, type PeerClient } from "./rust-tui-bridge-peer.ts";
 import { createBridgeRuntime, fauxChange, fauxReply } from "./rust-tui-bridge-runtime.ts";
 

@@ -33,47 +33,54 @@ export interface DescendantPoller {
  */
 export function pollDescendants(pid: number | undefined, intervalMs = DESCENDANT_POLL_MS): DescendantPoller {
 	const seen = new Map<string, ProcessRow>();
-	let reading: Promise<void> = Promise.resolve();
+	let reading: Promise<void> | undefined;
 	let stopped = false;
 	const readOnce = async (fresh: boolean): Promise<void> => {
 		const rows = await descendantRows(pid, false, { fresh }).catch((): ProcessRow[] => []);
 		for (const row of rows) seen.set(`${row.pid}:${row.started ?? ""}`, row);
 	};
-	const read = (fresh: boolean): Promise<void> => {
-		reading = reading.then(() => readOnce(fresh));
-		return reading;
+	// Periodic ticks never queue behind a slow scan. Explicit snapshots require a fresh read after the request.
+	const read = (fresh: boolean) => {
+		const next = (reading ?? Promise.resolve())
+			.then(() => readOnce(fresh))
+			.finally(() => {
+				if (reading === next) reading = undefined;
+			});
+		reading = next;
+		return next;
 	};
 	void read(false);
 	const stopTimer = sharedClock.subscribe(
 		() => {
-			if (!stopped) void read(false);
+			if (!stopped && !reading) void read(false);
 		},
 		{ everyMs: intervalMs },
 	);
 	let stopHurry: (() => void) | undefined;
-	let hurryReading = false;
-	const readHurry = () => {
-		if (stopped || hurryReading) return;
-		hurryReading = true;
-		void read(true).finally(() => {
-			hurryReading = false;
-		});
+	const snapshot = async () => {
+		await (stopped ? reading : read(true));
+		return [...seen.values()];
 	};
 	return {
 		hurry() {
 			if (stopped || stopHurry) return;
-			stopHurry = sharedClock.subscribe(readHurry, { everyMs: HURRY_POLL_MS });
-		},
-		async snapshot() {
-			await read(true);
-			return [...seen.values()];
-		},
-		async stop() {
-			stopped = true;
 			stopTimer();
-			stopHurry?.();
-			await read(true);
-			return [...seen.values()];
+			stopHurry = sharedClock.subscribe(
+				() => {
+					if (!stopped && !reading) void read(true);
+				},
+				{ everyMs: HURRY_POLL_MS },
+			);
+		},
+		snapshot,
+		stop() {
+			if (!stopped) {
+				stopped = true;
+				stopTimer();
+				stopHurry?.();
+				void read(true);
+			}
+			return snapshot();
 		},
 	};
 }

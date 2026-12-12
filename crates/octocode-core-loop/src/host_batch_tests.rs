@@ -457,7 +457,7 @@ async fn early_start_only_covers_the_prefix_before_a_call_the_host_will_not_star
 }
 
 #[tokio::test]
-async fn early_runs_the_batch_never_reaches_are_aborted_and_discarded_once_when_call_zero_halts() {
+async fn a_halt_prevents_later_early_preparations_and_execution() {
     let mut script = streaming_calls(&["a", "b", "c"], "toolUse");
     script.prepare = Box::new(|call| {
         prepare_reply(
@@ -473,6 +473,30 @@ async fn early_runs_the_batch_never_reaches_are_aborted_and_discarded_once_when_
     script.execute = Box::new(|_| vec![Act::Silent]);
     let mut sim = Sim::new(script);
     sim.run(early_turns()).await;
+    assert!(!sim.tl.has("prepare:b:early"));
+    assert!(sim.tl.calls_of(HostPort::ToolExecute).is_empty());
+    assert_eq!(sim.tl.count("ev:tool_call_discarded:b"), 0);
+    assert_eq!(sim.tl.count("ev:tool_call_discarded:a"), 0);
+    assert!(!sim.tl.has("exec:b") && !sim.tl.has("exec:c"));
+    let results = finish_results(&sim, 0);
+    assert_eq!(result_text(&results[1]), "Operation aborted");
+    assert_eq!(result_text(&results[2]), "Operation aborted");
+    assert!(sim.tl.has("ev:agent_end"));
+}
+
+#[tokio::test]
+async fn cancellation_discards_unconsumed_early_runs_exactly_once() {
+    let mut script = streaming_calls(&["a", "b", "c"], "toolUse");
+    script.execute = Box::new(|_| vec![Act::Silent]);
+    let mut sim = Sim::new(script);
+    let cancel = sim.cancel.clone();
+    sim.script_mut().event = Box::new(move |call| {
+        if call.payload["event"]["type"] == "tool_execution_start" {
+            cancel.cancel();
+        }
+        vec![Act::Reply(json!({}))]
+    });
+    sim.run(early_turns()).await;
     assert!(sim.tl.has("exec:b:early"));
     assert!(
         sim.tl.has("cancel:exec:b:early"),
@@ -483,7 +507,8 @@ async fn early_runs_the_batch_never_reaches_are_aborted_and_discarded_once_when_
         1,
         "and reported discarded once"
     );
-    assert_eq!(sim.tl.count("ev:tool_call_discarded:a"), 0);
+    assert!(sim.tl.has("cancel:exec:a:early"));
+    assert_eq!(sim.tl.count("ev:tool_call_discarded:a"), 1);
     assert!(!sim.tl.has("exec:b") && !sim.tl.has("exec:c"));
     let results = finish_results(&sim, 0);
     assert_eq!(result_text(&results[1]), "Operation aborted");

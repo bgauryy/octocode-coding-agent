@@ -89,7 +89,8 @@ impl TraceIndex {
     pub fn encode(&self, trace: &Value) -> Option<Value> {
         let object = trace.as_object()?;
         let layers = layers_of(trace)?;
-        if is_trace_delta(trace) {
+        // Even one reserved field would overwrite the generated delta reference.
+        if object.contains_key("base") || object.contains_key("keep") {
             return None;
         }
         let (id, keep) = self.best_base(layers)?;
@@ -113,5 +114,26 @@ impl TraceIndex {
         }
         delta.insert("layers".to_owned(), Value::Array(layers[keep..].to_vec()));
         Some(Value::Object(delta))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reserved_metadata_never_overwrites_a_delta_reference() {
+        let mut index = TraceIndex::default();
+        let trace = json!({"layers": [{"kind": "user"}]});
+        index.add("original", &trace);
+        assert_eq!(
+            index.encode(&trace),
+            Some(json!({"base":"original", "keep":1,"layers":[]}))
+        );
+        for field in ["base", "keep"] {
+            let mut extended = trace.clone();
+            extended[field] = json!("metadata");
+            assert_eq!(index.encode(&extended), None);
+        }
     }
 }

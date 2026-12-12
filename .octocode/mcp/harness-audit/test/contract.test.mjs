@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod/v4";
 import { measureContract } from "../src/contract.mjs";
 
 const helperUrl = process.env.HARNESS_AUDIT_SURFACE_HELPER
@@ -50,6 +53,40 @@ test("accepts both capture handshakes and preserves exact helper measurements", 
 	const modern = { handshake: "discover", discover: original.initialize, toolsList: original.toolsList };
 	assert.deepEqual(measureContract(modern, sizeCapture).measurements, result.measurements);
 	assert.equal(measureContract({ ...original, handshake: "initialize" }, sizeCapture).status, "pass");
+});
+
+test("measures a tools/list page produced by the pinned SDK without executing the tool", async () => {
+	const server = new McpServer({ name: "fixture", version: "1" }, { instructions: "Inspect one value." });
+	const client = new Client({ name: "capture", version: "1" });
+	const [local, remote] = InMemoryTransport.createLinkedPair();
+	const fields = z.object({ value: z.string().describe("The value to inspect.") }).strict();
+	let calls = 0;
+	server.registerTool(
+		"inspect",
+		{
+			description: tool().description,
+			inputSchema: fields,
+			outputSchema: fields,
+			annotations: tool().annotations,
+		},
+		() => {
+			calls++;
+			return { content: [], structuredContent: { value: "unused" } };
+		},
+	);
+	try {
+		await server.connect(remote);
+		await client.connect(local);
+		const page = await client.listTools();
+		const captured = { initialize: { instructions: client.getInstructions() }, toolsList: [{ result: page }] };
+		const report = measureContract(captured, sizeCapture);
+		assert.equal(report.status, "pass");
+		assert.equal(report.measurements.tools, 1);
+		assert.deepEqual(report.measurements, sizeCapture({ capture: captured, tools: page.tools }).totals);
+		assert.equal(calls, 0);
+	} finally {
+		await Promise.all([client.close(), server.close()]);
+	}
 });
 
 test("rejects malformed capture envelopes with stable, data-free errors", () => {

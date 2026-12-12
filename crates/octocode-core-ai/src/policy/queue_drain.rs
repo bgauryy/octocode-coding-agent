@@ -7,8 +7,23 @@ use octocode_core_contracts::messages::QueueDrainMode;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum QueueDrainFacts {
+    Compact(CompactFacts),
+    Flags(FlagFacts),
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct QueueDrainFacts {
+pub struct CompactFacts {
+    pub mode: QueueDrainMode,
+    pub length: usize,
+    pub leading_together: usize,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FlagFacts {
     pub mode: QueueDrainMode,
     /// For each queued message, in order, whether it was queued to drain with the next one.
     pub together: Vec<bool>,
@@ -21,22 +36,26 @@ pub struct QueueDrainPlan {
 
 /// The number of messages, from the front, the next drain takes.
 #[must_use]
-pub fn drain_count(mode: QueueDrainMode, together: &[bool]) -> usize {
+pub fn drain_count(mode: QueueDrainMode, length: usize, leading_together: usize) -> usize {
     match mode {
-        QueueDrainMode::All => together.len(),
-        QueueDrainMode::One => match together.first() {
-            None => 0,
-            Some(false) => 1,
-            Some(true) => together
-                .iter()
-                .position(|joined| !joined)
-                .unwrap_or(together.len()),
-        },
+        QueueDrainMode::All => length,
+        QueueDrainMode::One => leading_together.max(1).min(length),
     }
 }
 
 pub fn plan_drain(facts: &QueueDrainFacts) -> Result<QueueDrainPlan, String> {
+    let (mode, length, leading_together) = match facts {
+        QueueDrainFacts::Compact(facts) => (facts.mode, facts.length, facts.leading_together),
+        QueueDrainFacts::Flags(facts) => (
+            facts.mode,
+            facts.together.len(),
+            facts.together.iter().take_while(|flag| **flag).count(),
+        ),
+    };
+    if leading_together > length {
+        return Err("leadingTogether exceeds queue length".into());
+    }
     Ok(QueueDrainPlan {
-        count: drain_count(facts.mode, &facts.together),
+        count: drain_count(mode, length, leading_together),
     })
 }

@@ -1,3 +1,5 @@
+import { unfinishedTask, callbackStatus } from "../backlog/task-callback-view.ts";
+import { toTask } from "../backlog/tasks/rows.ts";
 import type { FeatureContext } from "../../core/features/index.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { openBacklogWhenReady } from "../backlog/context.ts";
@@ -17,15 +19,17 @@ export function isolatedChildSteps(cwd: string, agent: string): string {
 		const workspace = readWorkspaceIdentity(cwd);
 		const agentDb = workspace && registeredWorkspaceDb(workspace.id)?.agent;
 		if (!workspace || !agentDb) return "";
-		const open = tasks.listTasks(agentDb.db, {
-			repo: workspace.id,
-			sessionId: agent,
-			states: ["todo", "ongoing"],
-		});
+		const open = tasks
+			.listTasks(agentDb.db, {
+				repo: workspace.id,
+				sessionId: agent,
+			})
+			.filter((row) => unfinishedTask(toTask(row)));
 		if (!open.length) return "";
 		const shown = open.slice(0, 20).map((step) => {
 			const goal = visibleControls(redactSecrets(step.goal.replace(/\s+/g, " ").trim()));
-			return `- T${step.seq}: ${cutText(goal, 200, { chars: true })}`;
+			const callbacks = callbackStatus(toTask(step));
+			return `- T${step.seq}: ${cutText(goal, 200, { chars: true })}${callbacks ? ` · callbacks: ${callbacks}` : ""}`;
 		});
 		return `\nOpen steps remain in isolated workspace ${workspace.id}; they were not transferred to the coordinator. Recreate them there if needed:\n${shown.join("\n")}${open.length > shown.length ? `\n...and ${open.length - shown.length} more.` : ""}`;
 	} catch {

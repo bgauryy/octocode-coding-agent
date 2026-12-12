@@ -101,15 +101,24 @@ export class EarlyDriver {
 		const link = () => controller.abort(parent.reason);
 		if (parent.aborted) link();
 		else parent.addEventListener("abort", link, { once: true });
-		// Every call is sent at once; the host serializes early preparation and withdraws calls behind a failed one.
-		const prep: EarlyRun["prep"] = this.sequencer.prepare(toolCall, true, controller.signal).then((reply) => {
-			if (reply.mayStartEarly !== true) {
-				// A refusal of the gate or a deferral closes early starts; a blocked call is just not started.
-				if (reply.run !== "blocked") this.closed = true;
-				return { kind: "skipped" as const, reply };
+		// Mirror the Rust preparation chain. Only preparations serialize, executions may overlap.
+		const previous = this.runs.at(-1)?.prep;
+		const prep: EarlyRun["prep"] = (async () => {
+			if (previous) {
+				const prior = await previous;
+				if (controller.signal.aborted || prior.kind === "skipped" || prior.reply.halt) {
+					return { kind: "skipped", reply: prior.reply };
+				}
 			}
-			return { kind: reply.run === "blocked" ? ("blocked" as const) : ("prepared" as const), reply };
-		});
+			const reply = await this.sequencer.prepare(toolCall, true, controller.signal);
+			if (reply.halt) this.closed = true;
+			if (reply.run === "blocked") return { kind: "blocked", reply };
+			if (reply.mayStartEarly !== true || reply.run !== "shared") {
+				this.closed = true;
+				return { kind: "skipped", reply };
+			}
+			return { kind: "prepared", reply };
+		})();
 		const exec = prep
 			.then((prepared) =>
 				prepared.kind === "prepared" ? this.sequencer.execute(toolCall, true, controller.signal) : undefined,

@@ -47,12 +47,15 @@ export interface ParsedMarkdown {
 export function parseMarkdown(source: string): ParsedMarkdown {
 	const tokens = marked.lexer(source, { async: false, gfm: true });
 	const highlights: Record<string, string> = {};
-	marked.walkTokens(tokens, (token: Token) => {
+	// This visitor is synchronous. Repeated fences share their highlighted HTML.
+	void marked.walkTokens(tokens, (token: Token): void => {
 		if (token.type !== "code") return;
 		const language = /^[\w+-]+/.exec(token.lang ?? "")?.[0];
-		if (!language) return;
+		if (!language || token.text.length > MAX_HIGHLIGHT_CHARS + 1) return;
+		const key = highlightKey(language, token.text);
+		if (highlights[key] !== undefined) return;
 		const highlighted = highlightCode(token.text, language);
-		if (highlighted !== undefined) highlights[highlightKey(language, token.text)] = highlighted;
+		if (highlighted !== undefined) highlights[key] = highlighted;
 	});
 	return { html: marked.parser(tokens, { async: false, gfm: true }), highlights };
 }

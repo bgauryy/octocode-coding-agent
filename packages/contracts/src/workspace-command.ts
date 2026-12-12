@@ -28,11 +28,20 @@ const Session = Type.String({ minLength: 1, maxLength: 128 });
  * with the store's one-line error. The host applies them as the human and stays the authority for the depth rules and
  * for who may edit; the page only offers the controls.
  */
+const TaskCallbacks = Type.Object(
+	{
+		before: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 16384 }), { maxItems: 32 })),
+		after: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 16384 }), { maxItems: 32 })),
+	},
+	{ additionalProperties: false },
+);
+
 export const BacklogCommandSchema = Type.Union([
 	/** A new step under an item (`item`) or a session (`session`); with neither, the host's own session owns it. */
 	Type.Object(
 		{
 			command: Type.Literal("task.add"),
+			callbacks: Type.Optional(TaskCallbacks),
 			goal: Type.String({ maxLength: 500 }),
 			reason: Type.Optional(Type.String({ maxLength: 2000 })),
 			item: Type.Optional(Ref("B")),
@@ -44,6 +53,13 @@ export const BacklogCommandSchema = Type.Union([
 	Type.Object(
 		{
 			command: Type.Literal("task.update"),
+			callbacks: Type.Optional(TaskCallbacks),
+			callback: Type.Optional(
+				Type.Object(
+					{ phase: StringEnum(["before", "after"] as const), index: Type.Integer({ minimum: 0 }) },
+					{ additionalProperties: false },
+				),
+			),
 			task: Ref("T"),
 			version: Version,
 			goal: Type.Optional(Type.String({ maxLength: 500 })),

@@ -30,6 +30,18 @@ function model<T extends Api>(api: T, fields: Partial<Model<T>>): Model<T> {
 }
 
 describe("profile detection without a declared profile", () => {
+	it("rechecks the scope, endpoint, provider and explicit profile between adjacent models", () => {
+		const endpoint = { provider: "openai", baseUrl: "https://proxy.example/v1" };
+		expect(resolveProviderProfile(endpoint)).toBe("openai");
+		expect(resolveProviderProfile(endpoint, "host")).toBeUndefined();
+		endpoint.provider = "custom";
+		expect(resolveProviderProfile(endpoint)).toBeUndefined();
+		endpoint.baseUrl = "https://openrouter.ai/api/v1";
+		expect(resolveProviderProfile(endpoint)).toBe("openrouter");
+		expect(resolveProviderProfile({ ...endpoint, profile: "openai" })).toBe("openai");
+		expect(resolveProviderProfile(endpoint)).toBe("openrouter");
+	});
+
 	it.each([
 		["openrouter", "https://x.example/v1", "openrouter"],
 		["custom", "https://openrouter.ai/api/v1", "openrouter"],

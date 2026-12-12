@@ -3,6 +3,7 @@
 //! (`agent-loop/assistant-stream.ts`), awaited one at a time. The same chunks feed early start.
 
 use super::early::EarlyRuns;
+use super::events::UNACKED_LIMIT;
 use super::messages::aborted_assistant;
 use super::{Ctx, Flow, RunFailure};
 use crate::host_ports::{CallEvent, KIND_CANCELLED, delta_of_chunk};
@@ -29,7 +30,7 @@ pub(crate) struct Streamed {
 /// The reply a provider gives a request whose run was cancelled before it was sent, made without sending one.
 pub(crate) async fn aborted_response(ctx: &Ctx<'_>) -> Flow<Streamed> {
     let message = aborted_assistant(&ctx.model, ctx.thinking.as_deref());
-    announce(ctx, &message, false).await?;
+    ctx.events.announce(message, false).await?;
     Ok(Streamed {
         normalized: aborted_normalized(),
     })
@@ -52,18 +53,6 @@ fn aborted_normalized() -> NormalizedMessage {
     }
 }
 
-/// `message_start` (unless the stream already sent it) and `message_end` for a message that was not streamed.
-async fn announce(ctx: &Ctx<'_>, message: &Value, started: bool) -> Flow<()> {
-    if !started {
-        ctx.events
-            .emit(json!({ "type": "message_start", "message": message }))
-            .await?;
-    }
-    ctx.events
-        .emit(json!({ "type": "message_end", "message": message }))
-        .await
-}
-
 /// Streams the assistant message. A cancel tells the host to abort the request; the message that ends the turn is the
 /// provider's aborted reply.
 ///
@@ -75,8 +64,10 @@ pub(crate) async fn stream_assistant(
     turn: u32,
 ) -> Flow<Streamed> {
     // The host builds the request from its own context.
-    let request = serde_json::to_value(ModelStreamRequest {})
-        .map_err(|err| RunFailure(format!("model.stream request is not JSON: {err}")))?;
+    let request = serde_json::to_value(ModelStreamRequest {
+        max_pending_updates: std::num::NonZeroU32::new(SNAPSHOT_WINDOW),
+    })
+    .map_err(|err| RunFailure(format!("model.stream request is not JSON: {err}")))?;
     // Only a run the host told to wait for its siblings' cache entry waits, and only before its first request.
     let mut leader = match &ctx.stagger {
         Some(stagger) if turn == 1 => {
@@ -121,8 +112,6 @@ pub(crate) async fn stream_assistant(
         };
         let event = tokio::select! {
             biased;
-            event = open.next() => event,
-            () = early.drive(), if early.busy() => continue,
             () = ctx.cancel.cancelled(), if deadline.is_none() => {
                 open.abort();
                 deadline = Some(Instant::now() + ABORT_REPLY_WAIT);
@@ -131,11 +120,15 @@ pub(crate) async fn stream_assistant(
             () = reply_overdue => {
                 return cut_stream(ctx, partial, started).await;
             }
+            // A continuous stream must not starve cancellation or a runnable
+            // early tool. drive polls pending tools and yields at their next wait.
+            () = early.drive(), if early.busy() => continue,
+            event = open.next() => event,
         };
         match event {
-            CallEvent::Chunk(chunk) => {
+            CallEvent::Chunk(mut chunk) => {
                 // First response bytes: the provider's cache prefix is warm for the waiting siblings.
-                if let Some(permit) = leader.as_mut() {
+                if let Some(mut permit) = leader.take() {
                     permit.mark_warm();
                 }
                 if !responded {
@@ -151,8 +144,6 @@ pub(crate) async fn stream_assistant(
                 early.observe(event);
                 match event.get("type").and_then(Value::as_str) {
                     Some("start") => {
-                        let message = event.get("partial").cloned().unwrap_or(Value::Null);
-                        partial = Some(message.clone());
                         started = true;
                         lane_message = chunk.get("lane") == Some(&Value::Bool(true));
                         if lane_message && ctx.lane.is_none() {
@@ -160,9 +151,12 @@ pub(crate) async fn stream_assistant(
                                 "the host took a message's deltas through a lane the runtime does not hold".to_owned(),
                             ));
                         }
-                        ctx.events
-                            .emit(json!({ "type": "message_start", "message": message }))
-                            .await?;
+                        let message = chunk["event"]
+                            .get_mut("partial")
+                            .map(Value::take)
+                            .unwrap_or(Value::Null);
+                        partial = Some(message.clone());
+                        ctx.events.start_message(message).await?;
                     }
                     Some(
                         "text_start" | "text_delta" | "text_end" | "thinking_start"
@@ -178,12 +172,18 @@ pub(crate) async fn stream_assistant(
                             (None, Some(kept)) => apply_delta(kept, event),
                             (None, None) => {}
                         }
-                        if lane_message && lane_due(&mut crossed, event) && feed_lane(ctx, event) {
+                        // Report skipped snapshots before the host fills its window, even on a burst
+                        // of blank deltas with no timer crossing. Otherwise each side waits for the other.
+                        if lane_message
+                            && lane_skipped < u64::from(SNAPSHOT_WINDOW - 1)
+                            && lane_due(&mut crossed, event)
+                            && feed_lane(ctx, event)
+                        {
                             lane_skipped += 1;
                             continue;
                         }
-                        let mut update =
-                            json!({ "type": "message_update", "assistantMessageEvent": event });
+                        let mut update = json!({ "type": "message_update" });
+                        update["assistantMessageEvent"] = chunk["event"].take();
                         if lane_skipped > 0 {
                             update["laneSkipped"] = json!(std::mem::take(&mut lane_skipped));
                         }
@@ -199,7 +199,7 @@ pub(crate) async fn stream_assistant(
             CallEvent::Reply(Ok(payload)) => {
                 let reply: ModelStreamReply = serde_json::from_value(payload)
                     .map_err(|err| RunFailure(format!("model.stream reply is malformed: {err}")))?;
-                announce(ctx, &reply.message, started).await?;
+                ctx.events.announce(reply.message, started).await?;
                 return Ok(Streamed {
                     normalized: reply.normalized,
                 });
@@ -213,6 +213,9 @@ pub(crate) async fn stream_assistant(
         }
     }
 }
+
+/// Allow a second batch to be in flight while the host processes an acknowledgement.
+const SNAPSHOT_WINDOW: u32 = (UNACKED_LIMIT * 2) as u32;
 
 /// How often a delta of a lane message crosses as an event anyway: the host's model-wait watch counts the request's
 /// silence from the events it hears, and its replay guard marks an attempt that showed text by the first text delta.
@@ -323,7 +326,7 @@ async fn cut_stream(ctx: &Ctx<'_>, partial: Option<Value>, started: bool) -> Flo
         }
         _ => aborted_assistant(&ctx.model, ctx.thinking.as_deref()),
     };
-    announce(ctx, &message, started).await?;
+    ctx.events.announce(message, started).await?;
     Ok(Streamed {
         normalized: aborted_normalized(),
     })

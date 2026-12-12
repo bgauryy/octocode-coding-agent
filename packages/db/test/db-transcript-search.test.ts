@@ -58,6 +58,22 @@ const search = (text: string, sessions: string[], db = agent.mirror.db) =>
 const sessionsOf = (found: ReturnType<typeof search>) => [...new Set(found.hits.map((hit) => hit.sessionId))];
 
 describe("transcript index at write time", () => {
+	it("pages by the stored position even across filtered tool results and metadata", () => {
+		const db = agent.mirror.db;
+		const first = user("hello"),
+			tool = result("read", "contents"),
+			metadata = line("custom", {}),
+			last = call("read", {});
+		seed("pages", [first, tool, metadata, last]);
+		expect(transcripts.entriesPage(db, "pages", 0, 2)).toEqual([
+			{ position: 1, data: tool.json },
+			{ position: 2, data: metadata.json },
+		]);
+		expect(transcripts.userAssistantEntriesPage(db, "pages", -1, 1)).toEqual([{ position: 0, data: first.json }]);
+		expect(transcripts.userAssistantEntriesPage(db, "pages", 0, 1)).toEqual([{ position: 3, data: last.json }]);
+		expect(transcripts.userAssistantEntriesPage(db, "pages", 3)).toEqual([]);
+	});
+
 	it("finds an entry in the same transaction that wrote it, with nothing left to backfill", () => {
 		seed("s1", [user("please fix the flaky reconnect backoff")]);
 		const rows = agent.mirror.db.prepare("SELECT count(*) AS n FROM transcript_fts").get() as { n: number };

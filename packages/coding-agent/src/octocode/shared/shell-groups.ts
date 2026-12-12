@@ -1,7 +1,15 @@
 import fs from "node:fs";
 import { PRIVATE_FILE_MODE } from "@octocodeai/octocode-common/file-mode";
 import { validPid } from "../../utils/process-id.ts";
-import { groupAlive, groupStartTimes, processMatch, processStartTime, signalTree, stopTree } from "./process.ts";
+import {
+	groupAlive,
+	groupStartTimes,
+	processAlive,
+	processMatch,
+	processStartTime,
+	signalTree,
+	stopTree,
+} from "./process.ts";
 
 /**
  * The shell process groups a subagent starts, for its parent. Each `bash` command (foreground or background) runs as the
@@ -63,12 +71,12 @@ function readGroups(file: string): ShellGroup[] {
 async function stillTheChilds(group: ShellGroup): Promise<boolean> {
 	const match = await processMatch(group.pid, group.started);
 	if (match === "same") return true;
-	if (match === "unknown" || !groupAlive(group.pid)) return false;
+	if (match === "unknown" || processAlive(group.pid) || !groupAlive(group.pid)) return false;
 	const members = await groupStartTimes(group.pid);
 	return (
 		members !== undefined &&
 		members.length > 0 &&
-		members.every((member) => Number(member.started) >= Number(group.started))
+		members.every((member) => member.pid !== group.pid && Number(member.started) >= Number(group.started))
 	);
 }
 

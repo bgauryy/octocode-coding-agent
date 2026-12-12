@@ -1,31 +1,33 @@
+import { sha256 } from "@octocodeai/octocode-common/atomic-file";
+import { backlog } from "../../../../db/src/api.ts";
 import type { FeatureContext } from "../../core/features/index.ts";
 import { BACKLOG_ITEM_ENV, PARENT_SESSION_ENV } from "@octocodeai/octocode-common/env";
 import { openBacklog } from "../backlog/context.ts";
 import { storeUnavailable } from "./errors.ts";
 
-/**
- * The goal of the backlog item this session works on: the one it holds (`ongoing`, assigned to it), or the item a
- * subagent was delegated. Read through the backlog store, never SQL. Undefined with no active item: a subagent never
- * claims, so one without a delegated item and the parent that issued it has none. A board that cannot be read now
- * (`storeUnavailable`) never blocks recall; any other error propagates.
+/** Match the current footer step, then the resume brief's highest priority held item.
+ * A delegated child can only use its parent's still-active assignment.
+ * Keep a fingerprint in the branch so edits to the goal reopen recall without persisting the goal text.
  */
-export function activeItemGoal(
+export function activeRecallGoal(
 	ctx: Pick<FeatureContext, "cwd" | "sessionManager">,
 	options: { isSubagent: boolean; env?: NodeJS.ProcessEnv },
-): string | undefined {
+): { key: string; goal: string } | undefined {
 	const env = options.env ?? process.env;
-	if (options.isSubagent && !(env[BACKLOG_ITEM_ENV] && env[PARENT_SESSION_ENV])) return undefined;
+	const delegated = env[BACKLOG_ITEM_ENV];
+	const parent = env[PARENT_SESSION_ENV];
+	if (options.isSubagent && !(delegated && parent)) return undefined;
+	const identify = (ref: string, goal: string) => ({ key: `${ref}:${sha256(goal)}`, goal });
 	try {
 		const { store, session } = openBacklog(ctx, { isSubagent: options.isSubagent, env });
-		const items = options.isSubagent
-			? [store.get(env[BACKLOG_ITEM_ENV]!)]
-			: store.list({ states: ["ongoing"], assignees: [session] }).items;
-		return (
-			items
-				.map((item) => item?.goal.trim())
-				.filter(Boolean)
-				.join(" ") || undefined
-		);
+		if (options.isSubagent) {
+			const item = store.get(delegated!);
+			return item?.state === "ongoing" && item.assignee === parent ? identify(item.ref, item.goal) : undefined;
+		}
+		const [step] = store.tasks.tracked(session, true);
+		if (step) return identify(step.ref, step.goal);
+		const [item] = backlog.ongoingItems(store.agent.db, store.repo, session);
+		return item ? identify(`B${item.seq}`, item.goal) : undefined;
 	} catch (error) {
 		if (storeUnavailable(error)) return undefined;
 		throw error;

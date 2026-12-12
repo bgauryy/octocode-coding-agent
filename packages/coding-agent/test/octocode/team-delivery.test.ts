@@ -101,6 +101,27 @@ describe("message wake rule", () => {
 });
 
 describe("broadcast scope", () => {
+	it("walks a reversed deep tree once, retaining a missing root and isolating unrelated cycles", () => {
+		let reads = 0;
+		const members: Member[] = Array.from({ length: 1024 }, (_, index) => {
+			const i = 1024 - index;
+			return {
+				...row(String(i)),
+				get parentId() {
+					reads++;
+					return String(i - 1);
+				},
+			};
+		});
+		members.push(row("a", { parentId: "b" }), row("b", { parentId: "a" }));
+		const tree = sessionTree(members, "1024");
+		expect(tree.size).toBe(1025);
+		expect(tree.has("0")).toBe(true);
+		expect(tree.has("a")).toBe(false);
+		expect(reads).toBeLessThanOrEqual(5 * members.length);
+		expect(sessionTree(members, "a")).toEqual(new Set(["a", "b"]));
+	});
+
 	it("reaches the sender's session tree only, never another session in the same repository", () => {
 		const members = [
 			row("main-aaaaaa"),
@@ -116,7 +137,14 @@ describe("broadcast scope", () => {
 		]);
 		const ids = (result: Member[] | string) =>
 			typeof result === "string" ? result : result.map((member) => member.id).sort();
-		expect(ids(resolveTarget(members, "reviewer-cccccc", "all"))).toEqual(["main-aaaaaa", "researcher-bbbbbb"]);
+		// An agent broadcasts only along its communication edges, even when its parent is inferred.
+		expect(ids(resolveTarget(members, "reviewer-cccccc", "all"))).toEqual(["researcher-bbbbbb"]);
+		expect(ids(resolveTarget(members, "researcher-bbbbbb", "all"))).toEqual(["main-aaaaaa", "reviewer-cccccc"]);
+		expect(ids(resolveTarget(members, USER_SENDER, "all", undefined, "main-aaaaaa"))).toEqual([
+			"main-aaaaaa",
+			"researcher-bbbbbb",
+			"reviewer-cccccc",
+		]);
 		// The user's broadcast is scoped to the session it was typed in.
 		expect(ids(resolveTarget(members, USER_SENDER, "all", undefined, "main-zzzzzz"))).toEqual([
 			"general-yyyyyy",

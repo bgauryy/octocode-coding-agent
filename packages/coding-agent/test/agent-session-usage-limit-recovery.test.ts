@@ -181,6 +181,18 @@ describe("AgentSession usage-limit recovery (F4)", () => {
 			expect(created.session.lastRunOutcome?.status).toBe("completed");
 		});
 
+		it("does not renew the unattended wait budget on every rolling reset", async () => {
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+			const limit = LIMIT.replace('"resets_in_seconds":3600', '"resets_in_seconds":60');
+			const created = await createSession({ failures: 2, limit, retry: { maxUsageWaitMs: 120_000 } });
+			const running = created.session.prompt("Test");
+			for (let step = 0; step < 300 && created.calls.length < 3; step++) await vi.advanceTimersByTimeAsync(1000);
+			await running;
+			expect(created.calls).toHaveLength(2);
+			expect(created.session.lastRunOutcome?.status).toBe("failed");
+			expect(created.session.lastRunOutcome?.errorMessage).toContain("retry.maxUsageWaitMs");
+		});
+
 		it("fails when the reset is later than retry.maxUsageWaitMs", async () => {
 			const created = await createSession({ retry: { maxUsageWaitMs: 60_000 } });
 			await created.session.prompt("Test");

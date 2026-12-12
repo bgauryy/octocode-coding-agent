@@ -2,6 +2,8 @@
 
 Find a feature, then follow its link. User reference: [documentation index](../packages/coding-agent/docs/index.md). This folder holds cross-package designs; [configuration](../packages/coding-agent/docs/configuration.md) owns settings and precedence. Toggle any feature in [`/settings`](../packages/coding-agent/docs/configuration.md#changing-configuration).
 
+[Follow a turn from input to resume](RUNTIME_FLOWS.md) to trace a request, check tool results and reconcile local records.
+
 ```mermaid
 flowchart TD
   T["Terminal or /web"] --> A["Application host"]

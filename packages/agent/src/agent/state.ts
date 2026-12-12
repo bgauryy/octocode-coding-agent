@@ -94,7 +94,10 @@ export function createMutableAgentState(initialState?: AgentInitialState): Mutab
 }
 
 export class PendingMessageQueue {
-	private messages: AgentMessage[] = [];
+	private messages: (AgentMessage | undefined)[] = [];
+	private head = 0;
+	/** Membership checks prune queued custom messages; scanning the ordered queue made that prune quadratic. */
+	private readonly members = new Map<AgentMessage, number>();
 	/** Messages that drain with the next queued message in this set, whatever the mode. */
 	private readonly together = new WeakSet<AgentMessage>();
 	public mode: QueueMode;
@@ -106,58 +109,99 @@ export class PendingMessageQueue {
 	enqueue(message: AgentMessage, options?: { together?: boolean }): void {
 		if (options?.together) this.together.add(message);
 		this.messages.push(message);
+		this.remember(message);
 	}
 
 	hasItems(): boolean {
-		return this.messages.length > 0;
+		return this.head < this.messages.length;
 	}
 
 	/** What the next drain takes: the Rust `queue-drain` decision (`crates/octocode-core-ai/src/policy/queue_drain.rs`). */
 	peek(): AgentMessage[] {
-		if (this.messages.length === 0) return [];
-		const together = this.messages.map((message) => this.together.has(message));
-		const { count } = planModel("queue-drain", { mode: this.mode, together });
-		return this.messages.slice(0, count);
+		const length = this.messages.length - this.head;
+		if (!length) return [];
+		let leadingTogether = 0;
+		while (leadingTogether < length && this.together.has(this.messages[this.head + leadingTogether]!))
+			leadingTogether++;
+		const { count } = planModel("queue-drain", { mode: this.mode, length, leadingTogether });
+		// Only consumed slots are undefined; active entries stay contiguous through every edit.
+		return this.messages.slice(this.head, this.head + count) as AgentMessage[];
 	}
 
 	drain(): AgentMessage[] {
 		const drained = this.peek();
-		this.messages = this.messages.slice(drained.length);
+		for (const message of drained) {
+			this.messages[this.head++] = undefined;
+			this.forget(message);
+		}
+		this.compact();
 		return drained;
 	}
 
 	prepend(messages: readonly AgentMessage[]): void {
-		if (messages.length > 0) this.messages.unshift(...messages);
+		for (const message of messages) this.remember(message);
+		if (messages.length <= this.head) {
+			this.head -= messages.length;
+			for (let n = 0; n < messages.length; n++) this.messages[this.head + n] = messages[n];
+		} else {
+			this.messages = [...messages, ...this.messages.slice(this.head)];
+			this.head = 0;
+		}
 	}
 
 	clear(): void {
 		this.messages = [];
+		this.head = 0;
+		this.members.clear();
 	}
 
 	contains(message: AgentMessage): boolean {
-		return this.messages.includes(message);
+		return this.members.has(message);
 	}
 
 	remove(message: AgentMessage): boolean {
-		const index = this.messages.indexOf(message);
+		const index = this.messages.indexOf(message, this.head);
 		if (index < 0) return false;
-		this.messages.splice(index, 1);
+		this.forget(message);
+		if (index === this.head) {
+			this.messages[this.head++] = undefined;
+			this.compact();
+		} else this.messages.splice(index, 1);
 		return true;
 	}
 
 	/** Insert before `before` when it is queued here, else at the end. */
 	insert(message: AgentMessage, before?: AgentMessage): void {
-		const index = before ? this.messages.indexOf(before) : -1;
+		const index = before ? this.messages.indexOf(before, this.head) : -1;
 		if (index < 0) this.messages.push(message);
 		else this.messages.splice(index, 0, message);
+		this.remember(message);
 	}
 
 	swap(first: AgentMessage, second: AgentMessage): boolean {
-		const a = this.messages.indexOf(first);
-		const b = this.messages.indexOf(second);
+		const a = this.messages.indexOf(first, this.head);
+		const b = this.messages.indexOf(second, this.head);
 		if (a < 0 || b < 0) return false;
 		[this.messages[a], this.messages[b]] = [this.messages[b], this.messages[a]];
 		return true;
+	}
+
+	/** Release consumed bodies immediately; copy survivors only after at least half the backing array was consumed. */
+	private compact(): void {
+		if (this.head === this.messages.length) this.clear();
+		else if (this.head >= 1024 && this.head * 2 >= this.messages.length) {
+			this.messages = this.messages.slice(this.head);
+			this.head = 0;
+		}
+	}
+
+	private remember(message: AgentMessage): void {
+		this.members.set(message, (this.members.get(message) ?? 0) + 1);
+	}
+	private forget(message: AgentMessage): void {
+		const count = this.members.get(message)!;
+		if (count === 1) this.members.delete(message);
+		else this.members.set(message, count - 1);
 	}
 }
 

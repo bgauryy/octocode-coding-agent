@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { isConfigValueConfigured } from "../config-value.ts";
 import { ModelConfig } from "../model-config.ts";
-import { projectModelsPaths } from "../model-config/project.ts";
+import { projectModelSources } from "../model-config/project.ts";
 
 /** One models.json file with the providers it defines. */
 export interface CustomModelsFile {
@@ -56,7 +56,7 @@ export async function customModelsFiles(
 	env: NodeJS.ProcessEnv = process.env,
 ): Promise<CustomModelsFile[]> {
 	const { project } = locations;
-	const projectFiles = project ? projectModelsPaths(project.cwd, piEnabled) : [];
+	const projectFiles = project ? projectModelSources(project.cwd, piEnabled) : [];
 	type Entry = Pick<CustomModelsFile, "origin" | "scope" | "trusted" | "path"> & { load: boolean };
 	const projectEntry = (path: string, origin: Entry["origin"]): Entry => ({
 		origin,
@@ -66,7 +66,9 @@ export async function customModelsFiles(
 		load: project?.trusted === true && (origin === "Octocode" || piEnabled),
 	});
 	const lists: Entry[] = [
-		...(projectFiles[0] ? [projectEntry(projectFiles[0], "Octocode")] : []),
+		...projectFiles
+			.filter((f) => f.origin === "Octocode" && (f === projectFiles[0] || existsSync(f.path)))
+			.map((f) => projectEntry(f.path, f.origin)),
 		...(locations.ownDir
 			? [
 					{
@@ -78,7 +80,7 @@ export async function customModelsFiles(
 					},
 				]
 			: []),
-		...(projectFiles[1] ? [projectEntry(projectFiles[1], "Pi")] : []),
+		...projectFiles.filter((f) => f.origin === "Pi").map((f) => projectEntry(f.path, f.origin)),
 		...locations.piDirs.map((dir) => ({
 			origin: "Pi" as const,
 			scope: "global" as const,
@@ -94,7 +96,7 @@ export async function customModelsFiles(
 			let defines: string[] = [];
 			let keyed: string[] = [];
 			let unset: string[] = [];
-			const details: CustomModelsFile["details"] = {};
+			const details: CustomModelsFile["details"] = Object.create(null);
 			let unreadable = false;
 			if (exists && load) {
 				const config = await ModelConfig.loadFile(path, { fallback: origin === "Pi" });

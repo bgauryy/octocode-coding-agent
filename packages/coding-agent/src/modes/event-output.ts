@@ -12,22 +12,28 @@ interface OutputEvent {
  * reader would otherwise queue every snapshot of a noisy command in memory for as long as it runs.
  */
 export function createEventOutput<E extends OutputEvent>(write: (event: E) => void): (event: E) => void {
-	const latest = new Map<string, E>();
+	let latest = new Map<string, E>();
 	let draining = false;
 	const flush = () => {
-		for (const event of latest.values()) write(event);
-		latest.clear();
+		if (!latest.size) return;
+		const batch = latest;
+		latest = new Map();
+		for (const event of batch.values()) write(event);
 	};
 	const drainLater = () => {
 		if (draining) return;
 		draining = true;
-		void waitForRawStdoutBackpressure()
-			.then(flush, () => {
-				// The write failure itself goes to whoever handles stdout failures; there is no reader to flush to.
-			})
-			.finally(() => {
+		void waitForRawStdoutBackpressure().then(
+			() => {
+				// A write during the flush can immediately start another drain.
 				draining = false;
-			});
+				flush();
+			},
+			() => {
+				draining = false;
+				latest.clear();
+			},
+		);
 	};
 	return (event) => {
 		if (event.type === "tool_execution_update" && event.toolCallId !== undefined && isRawStdoutWritePending()) {

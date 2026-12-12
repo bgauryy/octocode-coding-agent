@@ -120,7 +120,7 @@ function scoped(scope: EventScope): { sql: string; values: string[] } {
 				UNION SELECT COALESCE(lease_workspace_id, workspace_id) FROM agents WHERE team = ?)`,
 			values: [scope.team, scope.team],
 		};
-	return { sql: `workspace_id IN (${scope.workspaces.map(() => "?").join(", ")})`, values: [...scope.workspaces] };
+	return { sql: "workspace_id IN (SELECT value FROM json_each(?))", values: [JSON.stringify(scope.workspaces)] };
 }
 
 /**
@@ -140,9 +140,9 @@ export function silences(
 	return (
 		db
 			.prepare(
-				`SELECT * FROM agent_events WHERE type = 'update' AND name IN (${names.map(() => "?").join(", ")}) AND ${where.sql} AND time >= ? AND json_extract(data, '$.detail') = 'silent' ORDER BY seq DESC LIMIT ?`,
+				`SELECT * FROM agent_events WHERE type = 'update' AND name IN (SELECT value FROM json_each(?)) AND ${where.sql} AND time >= ? AND json_extract(data, '$.detail') = 'silent' ORDER BY seq DESC LIMIT ?`,
 			)
-			.all(...names, ...where.values, new Date(since).toISOString(), limit) as Row[]
+			.all(JSON.stringify(names), ...where.values, new Date(since).toISOString(), limit) as Row[]
 	).map(decode);
 }
 
@@ -209,14 +209,13 @@ export function lastDeletes(db: DatabaseSync, names: readonly string[]): EventRo
 	if (names.length === 0) return [];
 	const rows = db
 		.prepare(
-			`SELECT * FROM agent_events WHERE workspace_id IN (SELECT id FROM workspaces)
-			 AND name IN (${names.map(() => "?").join(", ")}) AND type = 'delete' ORDER BY seq DESC`,
+			`SELECT * FROM agent_events WHERE seq IN (
+				SELECT MAX(seq) FROM agent_events WHERE workspace_id IN (SELECT id FROM workspaces)
+				AND name IN (SELECT value FROM json_each(?)) AND type = 'delete' GROUP BY name
+			) ORDER BY seq DESC`,
 		)
-		.all(...names) as Row[];
-	const latest = new Map<string, EventRow>();
-	for (const event of rows.map(decode))
-		if (event.name !== null && !latest.has(event.name)) latest.set(event.name, event);
-	return [...latest.values()];
+		.all(JSON.stringify(names)) as Row[];
+	return rows.map(decode);
 }
 
 export function member(db: DatabaseSync, id: string): Row | undefined {

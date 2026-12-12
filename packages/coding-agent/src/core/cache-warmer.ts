@@ -1,4 +1,4 @@
-import { resolveModelCapabilities } from "@octocodeai/octocode-ai";
+import { EventStream, resolveModelCapabilities } from "@octocodeai/octocode-ai";
 import {
 	effectiveOutputTokens,
 	resolveCacheRetention,
@@ -11,7 +11,6 @@ import {
 	getPromptCacheLifetime,
 	isCacheWarmingRefreshable,
 	isReplayable,
-	lastPromptTokens,
 	idleWarmingLimitMs,
 	streamingWarmingLimitMs,
 } from "./cache-warmer/economics.ts";
@@ -25,7 +24,8 @@ import type {
 	CacheWarmRequest,
 } from "./cache-warmer/types.ts";
 import type { ModelRuntime } from "./model-runtime.ts";
-import type { SessionManager, UsageEntry } from "./session-manager.ts";
+import { finishedReplyAt, lastPromptTokens, type WarmerSession } from "./cache-warmer/session.ts";
+import type { UsageEntry } from "./session-manager.ts";
 import type { CacheWarmingMode } from "./settings-manager.ts";
 
 export {
@@ -75,7 +75,7 @@ export class CacheWarmer {
 	private run?: ActiveRun;
 	private inactive: CacheWarmingStatus;
 	private readonly models: WarmerModels;
-	private readonly sessionManager: Pick<SessionManager, "captureUsageWriter" | "getSessionId" | "getBranch">;
+	private readonly sessionManager: WarmerSession;
 	private readonly getMode: () => CacheWarmingMode;
 	/** Lets features override `event.action`; failures fall back to Octocode's decision. */
 	private readonly decide: (event: CacheWarmingDecisionEvent) => Promise<CacheWarmingAction>;
@@ -88,7 +88,7 @@ export class CacheWarmer {
 
 	constructor(
 		models: WarmerModels,
-		sessionManager: Pick<SessionManager, "captureUsageWriter" | "getSessionId" | "getBranch">,
+		sessionManager: WarmerSession,
 		getMode: () => CacheWarmingMode,
 		decide: (event: CacheWarmingDecisionEvent) => Promise<CacheWarmingAction> = async (event) => event.action,
 		idle: CacheWarmerIdleOptions = {},
@@ -149,6 +149,8 @@ export class CacheWarmer {
 		}
 		const options = {
 			...request.options,
+			// A later refresh has no streaming consumer and must never reuse its flow control.
+			streamDelivery: undefined,
 			cacheRetention: resolveCacheRetention(request.options.cacheRetention, request.options.env),
 			instructionCacheRetention: resolveInstructionCacheRetention(request.options),
 		};
@@ -188,7 +190,7 @@ export class CacheWarmer {
 	}
 
 	onAgentSettled(): void {
-		this.finishedAt = finishedReplyAt(this.sessionManager.getBranch());
+		if (this.recordGaps) this.finishedAt = finishedReplyAt(this.sessionManager);
 		const run = this.run;
 		if (!run) return;
 		if (this.getMode() === "streaming") {
@@ -300,15 +302,14 @@ export class CacheWarmer {
 		const sessionId = this.sessionManager.getSessionId();
 		const refreshedAt = Date.now();
 		try {
-			const message = await this.models
+			const message = await EventStream.resultOnly(this.models
 				.streamSimple(run.model, run.context, {
 					...run.options,
 					maxTokens: WARM_OUTPUT_TOKENS,
 					requestPriority: "background",
 					maxRetries: 0,
 					signal: run.controller.signal,
-				})
-				.result();
+				}));
 			const succeeded = message.stopReason !== "error" && message.stopReason !== "aborted";
 			const hasUsage = [
 				message.usage.input,
@@ -378,22 +379,9 @@ export class CacheWarmer {
 	private evaluate(run: ActiveRun): CacheWarmingDecision {
 		return warmingDecision(
 			run,
-			lastPromptTokens(this.sessionManager.getBranch()),
+			lastPromptTokens(this.sessionManager),
 			run.warmOutputTokens ?? effectiveOutputTokens(run.model, WARM_OUTPUT_TOKENS, run.options.apiKey),
 			run.phase === "idle" ? this.idle.probability(Date.now() - run.startedAt, run.ttlMs) : 1,
 		);
 	}
-}
-
-/**
- * When the branch's last reply finished its run (`stopReason: "stop"`), the start of an idle gap as
- * `octocode/compaction/cache.ts` counts it; undefined when the run ended otherwise (aborted, failed).
- */
-function finishedReplyAt(entries: ReturnType<SessionManager["getBranch"]>): number | undefined {
-	for (let index = entries.length - 1; index >= 0; index--) {
-		const entry = entries[index];
-		if (entry.type !== "message" || entry.message.role !== "assistant") continue;
-		return entry.message.stopReason === "stop" ? entry.message.timestamp : undefined;
-	}
-	return undefined;
 }

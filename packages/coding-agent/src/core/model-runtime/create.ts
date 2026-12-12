@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { getFileRevision } from "@octocodeai/octocode-common/paths";
 import { dirname, join } from "node:path";
 import {
 	InMemoryModelsStore,
@@ -98,20 +98,24 @@ export function createDefaultCredentialStore(
 	});
 }
 
-/** Whether Octocode's own models.json (that file alone) sets `apiKey` for a provider; re-read when the file changes. */
+/** Whether Octocode's own models.json (that file alone) sets a credential source for a provider; re-read when the file changes. */
 function ownKeyedProviders(modelsPath: string): (providerId: string) => Promise<boolean> {
 	let cached: { stamp: string; keyed: Promise<ReadonlySet<string>> } | undefined;
 	return async (providerId) => {
-		let stamp: string;
-		try {
-			const stat = statSync(modelsPath);
-			stamp = `${stat.mtimeMs}:${stat.size}`;
-		} catch {
+		const stamp = getFileRevision(modelsPath);
+		if (!stamp) {
+			cached = undefined;
 			return false;
 		}
 		if (cached?.stamp !== stamp) {
 			const keyed = ModelConfig.loadFile(modelsPath).then(
-				(config) => new Set(config.getProviderIds().filter((id) => config.getProvider(id)?.apiKey !== undefined)),
+				(config) =>
+					new Set(
+						config.getProviderIds().filter((id) => {
+							const provider = config.getProvider(id);
+							return provider?.apiKey !== undefined || provider?.auth !== undefined || provider?.env !== undefined;
+						}),
+					),
 			);
 			cached = { stamp, keyed };
 		}

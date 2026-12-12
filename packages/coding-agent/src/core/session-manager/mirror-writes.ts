@@ -14,7 +14,7 @@ import { sharedAgentDb, sharedTranscriptWriter } from "../../storage/database.ts
 import { readWorkspaceIdentity, workspaceIdentity } from "../../storage/workspace.ts";
 import { workspaceGit } from "../../utils/git-repository.ts";
 import { encodeSessionLines, SessionCodec } from "./codec.ts";
-import { recordLines } from "./mirror-lines.ts";
+import { fileRecords, row } from "./mirror-lines.ts";
 import type { SessionState } from "./state.ts";
 import { READER_LOCK_WAIT_MS, withSessionFileLock } from "./shared-file.ts";
 
@@ -127,16 +127,6 @@ let sequence = 0;
 export function track(operation: Promise<void>): void {
 	inflight.add(operation);
 	void operation.finally(() => inflight.delete(operation));
-}
-
-/** A record as the file holds it: `json` is the line without its newline. */
-export function row(record: { id?: unknown; parentId?: unknown; type?: unknown }, json: string): MirrorRecord {
-	return {
-		id: String(record.id),
-		parentId: typeof record.parentId === "string" ? record.parentId : null,
-		type: String(record.type),
-		json,
-	};
 }
 
 /** Appends of one transcript not sent yet: a chain whose every append started where the one before it ended. */
@@ -272,16 +262,6 @@ export function sendContinuation(
 ): void {
 	send(t, origin, command, true);
 	t.continued = sequence;
-}
-
-/**
- * The records of a session file's bytes, each with the line that holds it, as `loadEntriesFromFile` reads them: blank,
- * malformed and `null` lines are skipped, and a file whose first record is not a session header has none.
- */
-function fileRecords(bytes: Buffer): { records: unknown[]; lines: string[] } {
-	const { records, lines } = recordLines(bytes);
-	const header = records[0] as { type?: unknown; id?: unknown } | undefined;
-	return header?.type === "session" && typeof header.id === "string" ? { records, lines } : { records: [], lines: [] };
 }
 
 /**

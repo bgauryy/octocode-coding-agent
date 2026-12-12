@@ -6,7 +6,7 @@ import { streamSimple } from "@octocodeai/octocode-ai/compat";
 import { CHARS_PER_TOKEN } from "@octocodeai/octocode-ai/utils/estimate";
 import type { AgentSessionApi } from "./api.ts";
 import { completeSummarization, serializeMessages } from "../compaction/index.ts";
-import { createSessionUsageRecorder } from "../usage-totals.ts";
+import { createSessionUsageRecorder, recordStreamUsage } from "../usage-totals.ts";
 import { getSummarizationRequestAuth } from "./request-auth.ts";
 import {
 	buildSideQuestionPrompt,
@@ -131,13 +131,7 @@ export class SideQuestions {
 				},
 				async (model, context, options) => {
 					const stream = await streamFn(model, context, options);
-					const result = stream.result.bind(stream);
-					stream.result = async () => {
-						const message = await result();
-						record(message);
-						return message;
-					};
-					return stream;
+					return recordStreamUsage(stream, record);
 				},
 				this.session.settingsManager.getRetrySettings(),
 			);

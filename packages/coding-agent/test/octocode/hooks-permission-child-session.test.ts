@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { listenLoopback } from "./e2e-mocks.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { runSubagent } from "../../src/octocode/subagents/process.ts";
@@ -93,8 +93,8 @@ async function fixture(
 			`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 0, model: "fixture", choices: [{ index: 0, ...choice }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })}\n\ndata: [DONE]\n\n`,
 		);
 	});
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	const fixturePort = await listenLoopback(server);
+	const origin = `http://127.0.0.1:${fixturePort}`;
 	fs.writeFileSync(
 		path.join(agentDir, "models.json"),
 		JSON.stringify({

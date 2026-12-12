@@ -191,7 +191,7 @@ export type CommitInput = (messages: AgentMessage[], signal?: AbortSignal) => Pr
 export type PrepareInput = (
 	batch: InputBatch,
 	signal: AbortSignal | undefined,
-	commit: CommitInput,
+	commit: CommitInput & { discard(message: AgentMessage): void; isSettled(message: AgentMessage): boolean },
 ) => { messages: AgentMessage[]; stop?: boolean } | Promise<{ messages: AgentMessage[]; stop?: boolean }>;
 
 export interface AgentLoopConfig extends SimpleStreamOptions {

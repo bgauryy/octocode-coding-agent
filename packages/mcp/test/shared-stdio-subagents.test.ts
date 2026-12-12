@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it } from "vitest";
-import { LATEST_PROTOCOL_VERSION } from "../src/client/index.ts";
+import { LATEST_PROTOCOL_VERSION, McpAbortError } from "../src/client/index.ts";
 import { createInMemoryTransportPair } from "../src/client/testing/index.ts";
 import type { McpServerEntry } from "../src/config.ts";
 import { callContext, detachCallContext, withCallContext } from "../src/elicitation-context.ts";
@@ -23,6 +23,7 @@ interface FakeLaunch {
 
 function createFakeLauncher() {
 	const launches: FakeLaunch[] = [];
+	const received = Promise.withResolvers<void>();
 	const createTransport: McpTransportFactory = (entry, cwd) => {
 		const pair = createInMemoryTransportPair();
 		const launch: FakeLaunch = { entry, cwd, closed: false };
@@ -63,6 +64,10 @@ function createFakeLauncher() {
 			if (message.method === "tools/call") {
 				const params = (message.params ?? {}) as { name?: string; arguments?: { tag?: string } };
 				const tag = params.arguments?.tag ?? "none";
+				if (tag === "pending") {
+					received.resolve();
+					return;
+				}
 				// Small staggered delay to ensure concurrent JSON-RPC calls overlap in flight.
 				setTimeout(() => {
 					void pair.server.send({
@@ -78,6 +83,7 @@ function createFakeLauncher() {
 	};
 	return {
 		launches,
+		received: received.promise,
 		get transportCount() {
 			return launches.length;
 		},
@@ -201,6 +207,92 @@ describe("Shared stateless stdio MCP servers across in-process subagents", () =>
 		await main.close();
 		expect(launcher.closedCount).toBe(1);
 		expect(sharedStdioHubCount()).toBe(0);
+	});
+
+	it.each(["stop", "close"] as const)("cancels only the departing lease's pending requests on %s", async (action) => {
+		const { launcher, createSession } = createProcessEnv();
+		const main = createSession();
+		await main.start();
+		await main.prompt();
+		const scope = createMcpSessionScope();
+		const sub = scope.run(() => createSession());
+		await scope.run(async () => {
+			await sub.start();
+			await sub.prompt();
+		});
+		const conn = sub.state.findServer("shared_srv")!.connection!;
+		const pending = conn.callTool("echo", { tag: "pending" }, { timeoutMs: 1000 }).catch((err: Error) => err);
+		await launcher.received;
+		const sibling = main.state.findServer("shared_srv")!.connection!.callTool("echo", { tag: "main" }, {});
+		await conn[action]();
+		expect(await pending).toBeInstanceOf(McpAbortError);
+		expect((await sibling).content[0]).toMatchObject({ text: "reply:main" });
+		expect(launcher.closedCount).toBe(0);
+		if (action === "stop") {
+			await conn.reconnect();
+			expect((await conn.callTool("echo", { tag: "again" }, {})).content[0]).toMatchObject({ text: "reply:again" });
+		}
+	});
+
+	it("shares a single restart across concurrent agents and client waits", async () => {
+		const { launcher, createSession } = createProcessEnv();
+		const main = createSession();
+		await main.start();
+		await main.prompt();
+		const scope = createMcpSessionScope();
+		const sub = scope.run(() => createSession());
+		await scope.run(async () => {
+			await sub.start();
+			await sub.prompt();
+		});
+		const a = main.state.findServer("shared_srv")!.connection!;
+		const b = sub.state.findServer("shared_srv")!.connection!;
+		await Promise.all([a.stop(), b.stop()]);
+		const restart = Promise.all([a.reconnect(), b.reconnect()]);
+		const clients = await Promise.all(Array.from({ length: 100 }, (_, i) => (i % 2 ? a : b).getClient()));
+		await restart;
+		expect(launcher.transportCount).toBe(2);
+		expect(new Set(clients).size).toBe(1);
+		expect(clients[0].connectionState).toBe("connected");
+
+		// A stopped sibling still holds a lease, but no one needs a new server.
+		await Promise.all([a.stop(), b.stop()]);
+		await Promise.all([a.reconnect(), a.close()]);
+		expect(launcher.transportCount).toBe(2);
+		expect(launcher.closedCount).toBe(2);
+	});
+
+	it("does not launch a queued restart after the last agent stops", async () => {
+		const { launcher, createSession } = createProcessEnv();
+		const main = createSession();
+		await main.start();
+		await main.prompt();
+		const conn = main.state.findServer("shared_srv")!.connection!;
+		await Promise.allSettled([conn.reconnect(), conn.stop()]);
+		expect(launcher.transportCount).toBe(1);
+		expect(conn.isStopped).toBe(true);
+		expect(launcher.closedCount).toBe(1);
+	});
+
+	it("stopping while the previous transport closes prevents a replacement opening", async () => {
+		const { launcher, createSession } = createProcessEnv();
+		const main = createSession();
+		await main.start();
+		await main.prompt();
+		const conn = main.state.findServer("shared_srv")!.connection!;
+		const first = await conn.getClient();
+		let stopping: Promise<void> | undefined;
+		first.onClose(() => {
+			stopping = conn.stop();
+		});
+		await expect(conn.reconnect()).rejects.toMatchObject({ name: "AbortError" });
+		expect(stopping).toBeDefined();
+		await stopping;
+		expect(launcher.transportCount).toBe(1);
+		expect(conn.isStopped).toBe(true);
+		await conn.reconnect();
+		expect(launcher.transportCount).toBe(2);
+		expect(conn.state).toBe("connected");
 	});
 
 	it("does NOT share transports when cwd, projectTrusted, or preset.dispose differs", async () => {

@@ -181,6 +181,56 @@ describe("change notices for held paths", () => {
 		expect([explained.quiet, related.quiet, unexplained.quiet]).toEqual([[true], [true], [false]]);
 	});
 
+	it("keeps live ownership when a hundred writes are running and newer writes finish first", () => {
+		const { notices, told } = session([{ path: "src/a.ts" }]);
+		const first = notices.writeStarted([path.join(root, "src/a.ts")]);
+		const others = Array.from({ length: 99 }, () => notices.writeStarted([path.join(root, "src/b.ts")]));
+		for (const finish of others) finish();
+		append("src/a.ts", "mine");
+		first();
+		notices.flush();
+		expect(told).toEqual([]);
+	});
+
+	it("reports an outside change when a buffered own edit was followed by a silent write", () => {
+		const file = path.join(root, "src/a.ts");
+		let clock = Date.now();
+		const { notices, told } = session([{ path: "src/a.ts" }], [], { now: () => clock });
+		const finish = notices.writeStarted([file]);
+		fs.appendFileSync(file, "mine");
+		fakes[0].onEvents([{ file, exists: true, at: clock }]);
+		finish();
+		clock += 5000;
+		fs.appendFileSync(file, "theirs");
+		fs.utimesSync(file, clock / 1000, clock / 1000);
+		notices.flush();
+		expect(told).toHaveLength(1);
+		expect(notices.flush()).toBeUndefined();
+	});
+
+	it("classifies a reserved file created during a watcher outage on the first scan", () => {
+		const { notices } = session([{ path: "src/new.ts" }]);
+		fs.writeFileSync(path.join(root, "src/new.ts"), "created");
+		notices.refresh();
+		expect(notices.flush()?.notices).toMatchObject([{ path: "src/new.ts", kind: "created" }]);
+	});
+
+	it("reports a silent sibling deletion once and retires its scan entry", () => {
+		const { notices } = session([{ path: "src/a.ts" }]);
+		const file = path.join(root, "src/c.ts");
+		fs.unlinkSync(file);
+		notices.refresh();
+		expect(notices.flush()?.related).toMatchObject([{ path: "src/c.ts", kind: "removed" }]);
+		notices.refresh();
+		const stat = vi.spyOn(fs, "statSync");
+		try {
+			notices.flush();
+			expect(stat.mock.calls.some(([name]) => name === file)).toBe(false);
+		} finally {
+			stat.mockRestore();
+		}
+	});
+
 	it("never tells the session's own write", async () => {
 		const { notices, told } = session([{ path: "src/a.ts" }]);
 		const ended = notices.writeStarted([path.join(root, "src/a.ts")]);
@@ -303,6 +353,82 @@ describe("change notices for held paths", () => {
 			expect(text).not.toContain("B2");
 			expect(text).not.toMatch(/src\/c\.ts \(B/);
 		});
+	});
+
+	it("drops buffered events and queued hooks after a release", async () => {
+		const held = [{ path: "src/a.ts" }];
+		const { notices, told, hooks } = session(held);
+		append("src/a.ts", "x");
+		held.pop();
+		notices.refresh();
+		notices.flush();
+		expect(told).toEqual([]);
+		held.push({ path: "src/a.ts" });
+		notices.refresh();
+		append("src/a.ts", "y");
+		notices.flush();
+		expect(told).toHaveLength(1);
+		held.pop();
+		notices.refresh();
+		await notices.idle();
+		expect(hooks).toEqual([]);
+	});
+
+	it("does not run a queued hook or keep an old write window after session shutdown", async () => {
+		const { notices, hooks, told } = session([{ path: "src/a.ts" }]);
+		append("src/a.ts", "first");
+		notices.flush();
+		notices.stop();
+		notices.refresh();
+		append("src/a.ts", "second");
+		notices.flush();
+		await notices.idle();
+		expect(told).toHaveLength(2);
+		expect(hooks).toHaveLength(1);
+	});
+
+	it("keeps only changes to paths still held after a partial release", () => {
+		const held = [{ path: "src/a.ts" }, { path: "src/c.ts" }];
+		const { notices, told } = session(held, [], { related: () => false });
+		append("src/a.ts", "a");
+		append("src/c.ts", "c");
+		held.pop();
+		notices.refresh();
+		notices.flush();
+		expect(told.join(" ")).toContain("src/a.ts");
+		expect(told.join(" ")).not.toContain("src/c.ts");
+	});
+
+	it("releases an idle watcher and ignores queued events after the same file is reacquired", () => {
+		const held: HeldPath[] = [];
+		const { notices, told } = session(held);
+		expect(fakes).toHaveLength(0);
+		held.push({ path: "src/a.ts" });
+		notices.refresh();
+		held.pop();
+		notices.refresh();
+		expect(fakes[0].stopped).toBe(true);
+		held.push({ path: "src/a.ts" });
+		notices.refresh();
+		const event = { file: path.join(root, "src/a.ts"), at: Date.now(), exists: true };
+		fakes[0].onEvents([event]);
+		expect(notices.flush()).toBeUndefined();
+		fakes[1].onEvents([event]);
+		notices.flush();
+		expect(told).toHaveLength(1);
+	});
+
+	it("reopens the native filter and discards buffered changes when the workspace changes", () => {
+		let workspace = root;
+		const { notices, told } = session([{ path: "src/a.ts" }], [], { workspace: () => workspace });
+		append("src/a.ts", "// old workspace\n");
+		workspace = path.join(root, "next");
+		fs.mkdirSync(path.join(workspace, "src"), { recursive: true });
+		notices.refresh();
+		expect(fakes[0].stopped).toBe(true);
+		expect(fakes[1].held).toEqual([path.join(workspace, "src/a.ts")]);
+		expect(notices.flush()).toBeUndefined();
+		expect(told).toEqual([]);
 	});
 
 	it("watches each folder once however often the session refreshes, and stops with it", () => {

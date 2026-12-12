@@ -50,6 +50,8 @@ export interface SdkMapping {
 	/** Builds the SDK model itself, for Node-only providers kept out of the shared (browser-visible) factory. */
 	model?: (fetch: typeof globalThis.fetch) => LanguageModel;
 	onPart?: (part: TextStreamPart<ToolSet>, output: AssistantMessage, stream: AssistantMessageEventStream) => boolean;
+	/** Commit any delayed preview data before publishing a final or interrupted message. */
+	finalizeOutput?: (output: AssistantMessage) => void;
 }
 
 /**
@@ -86,12 +88,19 @@ export function streamSdk(
 	options: StreamOptions = {},
 	mapping?: SdkMapping,
 ): AssistantMessageEventStream {
-	const stream = new AssistantMessageEventStream();
+	const delivery = options.streamDelivery;
+	const stream = new AssistantMessageEventStream(delivery);
 	const output = createPendingAssistantMessage(model);
 	const release = new AbortController();
 	const completions: CompletionsState = mapping?.completionsState ?? { emptyToolInputs: new Set() };
 	const signal = combineAbortSignals([options.signal, release.signal]);
 	const run = async () => {
+		let finalized = false;
+		const finalizeOutput = () => {
+			if (finalized) return;
+			finalized = true;
+			mapping?.finalizeOutput?.(output);
+		};
 		try {
 			options.signal?.throwIfAborted();
 			const fetch: typeof globalThis.fetch = async (input, sdkInit) => {
@@ -158,6 +167,8 @@ export function streamSdk(
 			let started = false;
 			let streamError: unknown;
 			for await (const part of partsOf(result.stream)) {
+				if (delivery?.pending) await delivery.pending;
+				options.signal?.throwIfAborted();
 				if (mapping?.onPart?.(part, output, stream)) continue;
 				if (part.type === "error") {
 					streamError ??= part.error;
@@ -213,8 +224,10 @@ export function streamSdk(
 			if (streamError)
 				throw streamError instanceof Error ? streamError : new Error(normalizeProviderError(streamError).message);
 			assertStreamCompleted(output, options.signal, "AI SDK");
+			finalizeOutput();
 			stream.push({ type: "done", reason: output.stopReason, message: output });
 		} catch (caught) {
+			finalizeOutput();
 			const error = completions.error ?? caught;
 			// A reply cut short keeps the reasoning_details read so far, for its replay.
 			if (model.api === "openai-completions") signCompletionsThinking(output, completions, false);

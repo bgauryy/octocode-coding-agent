@@ -10,6 +10,7 @@ import { renderPrompt } from "../prompt-template.ts";
  * below so a change to the format is a change to its reader.
  */
 
+export const EVIDENCE_HEADING = "## Recent tool evidence";
 export const USER_HEADING = "## User Messages (verbatim, oldest first)";
 export const RECOVERY_HEADING = "## Recovery";
 
@@ -37,9 +38,17 @@ interface SplitSummary {
 const FILE_LIST_BLOCKS = /\n\n<(read-files|modified-files)>\n[\s\S]*?\n<\/\1>/g;
 
 /** Splits a summary Octocode wrote; any other summary is all body. The body never keeps code-appended file lists. */
-export function splitSummary(summary: string): SplitSummary {
+export function splitSummary(summary: string, showEvidence = false): SplitSummary {
 	const recovered = summary.replace(new RegExp(`\\n\\n${RECOVERY_HEADING}\\n(?:- [^\\n]*(?:\\n|$))+$`), "");
-	const modelPart = (text: string) => withoutSavedResults(text).replace(FILE_LIST_BLOCKS, "");
+	const modelPart = (text: string) => {
+		// The evidence is freshly derived for each cut. Keep it visible to readers without feeding it back into the next rewrite.
+		const marker = "\n\n" + EVIDENCE_HEADING + "\n";
+		const at = text.lastIndexOf(marker);
+		const appended =
+			at >= 0 && /^\d+ of \d+ calls in call order\.[^\n]*(?:\n- [^\n]+)+$/.test(text.slice(at + marker.length));
+		const body = withoutSavedResults(appended ? text.slice(0, at) : text).replace(FILE_LIST_BLOCKS, "");
+		return showEvidence && appended ? body + text.slice(at) : body;
+	};
 	const at = Math.max(recovered.lastIndexOf(`\n\n${USER_HEADING}\n`), recovered.lastIndexOf("\n\n## User Messages\n"));
 	if (at < 0) return { body: modelPart(recovered), messages: [], omitted: 0 };
 	const section = recovered.slice(at);
@@ -87,7 +96,7 @@ const [REFERENCE_BEFORE, REFERENCE_AFTER = ""] = checkpointReference("\u0000").s
 const CHECKPOINT = new RegExp(`${escapeRegExp(REFERENCE_BEFORE)}(.+?)${escapeRegExp(REFERENCE_AFTER.slice(0, 10))}`);
 
 export function viewSummary(summary: string): SummaryView {
-	const { body, messages, omitted } = splitSummary(summary);
+	const { body, messages, omitted } = splitSummary(summary, true);
 	const archive = ARCHIVE.exec(summary);
 	const checkpointFile = CHECKPOINT.exec(summary)?.[1];
 	const transcript = TRANSCRIPT.exec(summary)?.[1];

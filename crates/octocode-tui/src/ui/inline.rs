@@ -216,20 +216,21 @@ pub fn live_rows(ctx: &Ctx<'_>, view: &mut ViewState, width: u16) -> u16 {
         usize::from(banner::Banner.desired_height(ctx, width))
     };
     let all_cells = ctx.store.transcript.cells();
-    let live: Vec<&Cell> = inline
+    let mut live = inline
         .live_indices
         .iter()
         .map(|&index| &all_cells[index])
-        .collect();
-    let gaps = cells::gaps(&live);
+        .peekable();
+    let lead = live.peek().is_some_and(|first| inline.leads(first));
     let mut rows = 0usize;
-    let mut drawn = 0usize;
-    for (index, cell) in live.iter().enumerate() {
+    while let Some(cell) = live.next() {
         let height = view.transcript.cache.height(cell, ctx, width);
-        rows += height + usize::from(index + 1 < live.len() && height > 0 && gaps[index]);
-        drawn += usize::from(height > 0);
+        rows += height
+            + usize::from(
+                height > 0 && live.peek().is_some_and(|next| cells::gap_after(cell, next)),
+            );
     }
-    let lead = usize::from(drawn > 0 && live.first().is_some_and(|first| inline.leads(first)));
+    let lead = usize::from(rows > 0 && lead);
     view.inline = Some(inline);
     u16::try_from(banner_rows + lead + rows).unwrap_or(u16::MAX)
 }

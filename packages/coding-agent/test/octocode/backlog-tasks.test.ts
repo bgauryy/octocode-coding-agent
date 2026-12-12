@@ -1,3 +1,4 @@
+import { openTasksBrief } from "../../src/octocode/sessions/brief.ts";
 import { fixtureBacklog } from "./backlog-fixture.ts";
 import fs from "node:fs";
 import os from "node:os";
@@ -77,6 +78,73 @@ describe("task lifecycle", () => {
 		expect(store.tasks.list({ item: item.ref }).map((task) => task.ref)).toEqual(["T1", "T2"]);
 		expect(store.tasks.list({ item: item.ref, states: ["done"] })).toEqual([]);
 		expect(store.tasks.counts().items[item.ref]).toEqual({ todo: 2, ongoing: 0, done: 0, dropped: 0 });
+	});
+
+	it("holds the one active step through final verification, including a direct report from todo", () => {
+		const item = claimed();
+		const start = () => store.tasks.add({ item: item.ref, goal: "Next", state: "ongoing" }, agent);
+		const task = store.tasks.add({ item: item.ref, goal: "Ship", callbacks: { after: ["Check launch"] } }, agent);
+		const reported = store.tasks.update(task.ref, { state: "done", result: "Shipped" }, agent);
+		expect(() => start()).toThrow(/T1.*callback/);
+		expect(reported.assignee).toBe(agent.id);
+		expect(() => store.update(item.ref, { state: "done", completion: result() }, agent)).toThrow(/pending callback/);
+		store.tasks.update(
+			task.ref,
+			{ callback: { phase: "after", index: 0 }, result: "Running", version: reported.version },
+			agent,
+		);
+		expect(start().state).toBe("ongoing");
+	});
+
+	it("refuses to enter the after queue if another task already occupies the slot", () => {
+		const item = claimed();
+		store.tasks.add({ item: item.ref, goal: "Current", state: "ongoing" }, agent);
+		const task = store.tasks.add({ item: item.ref, goal: "Next", callbacks: { after: ["Review"] } }, agent);
+		expect(() => store.tasks.update(task.ref, { state: "done", result: "Finished" }, agent)).toThrow(/T1/);
+		expect(store.tasks.get(task.ref)).toEqual(task);
+	});
+
+	it("keeps an unfinished after queue with its owner when a transfer would collide", () => {
+		const item = claimed();
+		const task = store.tasks.add({ goal: "Review", state: "ongoing", callbacks: { after: ["Check"] } }, agent);
+		const pending = store.tasks.update(task.ref, { state: "done", result: "Reviewed" }, agent);
+		const busy = store.tasks.add({ item: item.ref, goal: "In progress", state: "ongoing" }, agent);
+		const transfer = () => store.tasks.reparent(task.ref, { item: item.ref }, agent, pending.version);
+		expect(transfer).toThrow(new RegExp(busy.ref));
+		expect(store.tasks.get(task.ref)).toEqual(pending);
+		store.tasks.update(busy.ref, { state: "dropped" }, agent);
+		expect(transfer().callbacks).toEqual(pending.callbacks);
+	});
+
+	it("does not reactivate cancelled callbacks under a finished item", () => {
+		const item = claimed();
+		const task = store.tasks.add({ item: item.ref, goal: "Review", callbacks: { after: ["Check"] } }, agent);
+		store.tasks.update(task.ref, { state: "dropped", result: "Cancelled" }, agent);
+		store.update(item.ref, { state: "done", completion: result() }, agent);
+		expect(() => store.tasks.update(task.ref, { state: "done" }, user)).toThrow(/reopen/i);
+		expect(store.tasks.list({ item: item.ref, unfinished: true })).toEqual([]);
+	});
+
+	it.each(["done", "dropped"] as const)("reopening a %s task clears the previous attempt's result", (state) => {
+		const task = store.tasks.add({ goal: "Verify", callbacks: { after: ["Check"] } }, agent);
+		store.tasks.update(task.ref, { state, result: "Old outcome" }, agent);
+		const retried = store.tasks.update(task.ref, { state: "ongoing" }, agent);
+		expect(retried.result).toBe("");
+		expect(retried.doneAt).toBeUndefined();
+		expect(store.audit(task.ref).some((row) => JSON.stringify(row.after).includes("Old outcome"))).toBe(true);
+	});
+
+	it("keeps pending receipts ahead of queued tasks and long titles in the bounded restart brief", () => {
+		for (let i = 0; i < 9; i++) store.tasks.add({ goal: `Later ${i}` }, agent);
+		const task = store.tasks.add({ goal: "Confirm ".repeat(35), callbacks: { after: ["Verify the release"] } }, agent);
+		const pending = store.tasks.update(task.ref, { state: "done", result: "Released" }, agent);
+		const lines = openTasksBrief(db, "repo", agent.id);
+		expect(lines[1]).toContain(pending.ref);
+		expect(lines[1]).toContain("after 0/1");
+		expect(lines[1]).toContain(`v${pending.version}`);
+		expect(lines[1].length).toBeLessThanOrEqual(162);
+		expect(lines.join("\n")).not.toContain("Verify the release");
+		expect(lines.at(-1)).toBe("- 2 more");
 	});
 
 	it("reorders with move, reparents between items and keeps neighbours' versions", () => {

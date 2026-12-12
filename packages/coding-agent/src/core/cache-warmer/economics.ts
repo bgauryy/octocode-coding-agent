@@ -24,7 +24,6 @@ import { isResponsesApi } from "@octocodeai/octocode-ai/utils/provider-host";
 import { getToolLoadingMode } from "@octocodeai/octocode-ai/utils/tool-loading";
 import { instructionCacheBoundaryOption } from "../model-runtime/instruction-boundary.ts";
 import type { RuntimeSimpleStreamOptions } from "../model-runtime/requests.ts";
-import type { SessionEntry } from "../session-manager.ts";
 
 /** The shortest streaming horizon after the real request that started a run (`streamingWarmingLimitMs`). */
 const MAX_WARMING_AGE_MS = 60 * 60_000;
@@ -189,18 +188,6 @@ export function estimateInstructionPrefixTokens(
  */
 export function isReplayable(model: Model<Api>, options: SimpleStreamOptions | undefined): boolean {
 	return !options?.reasoning || replaysWithReasoningUnchanged(model);
-}
-
-/** Reported reusable prefix and uncached tail of the latest real request. */
-export function lastPromptTokens(entries: SessionEntry[]): { cached: number; input: number } {
-	for (let index = entries.length - 1; index >= 0; index--) {
-		const entry = entries[index];
-		if (entry.type === "message" && entry.message.role === "assistant") {
-			const usage = entry.message.usage;
-			return { cached: usage.cacheRead + usage.cacheWrite, input: usage.input };
-		}
-	}
-	return { cached: 0, input: 0 };
 }
 
 type CostTokens = Partial<

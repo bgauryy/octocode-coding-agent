@@ -1,0 +1,3 @@
+{"state":"todo","nextState":"ongoing","callbacks":{"before":[{"prompt":"Read the specification"}],"after":[]}}
+{"state":"done","nextState":"done","callbacks":{"before":[{"prompt":"Read","completed":{"result":"Checked","by":"lead","at":1000}}],"after":[{"prompt":"Verify"}]},"ack":{"phase":"after","index":0,"result":"Checked","by":"lead","at":1000}}
+{"state":"todo","nextState":"todo","callbacks":{"before":[],"after":[]},"configure":{"before":[],"after":[{"prompt":"Review"}]}}

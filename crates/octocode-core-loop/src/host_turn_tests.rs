@@ -1275,6 +1275,50 @@ async fn a_message_taken_through_the_lane_sends_its_deltas_there_and_the_host_he
 }
 
 #[tokio::test]
+async fn a_burst_of_blank_lane_deltas_releases_the_hosts_snapshot_window() {
+    let log = Arc::new(RecordingLane::default());
+    crate::delta_lane::register("lane-window", log.clone());
+    let mut sim = Sim::new(Script {
+        model: Box::new(move |_, _| {
+            let partial = json!({ "role": "assistant", "content": [] });
+            let mut acts = vec![Act::Chunk(
+                json!({"event":{"type":"start","partial":partial},"lane":true}),
+            )];
+            acts.extend(
+                (0..300).map(|_| chunk(json!({"type":"text_delta","contentIndex":0,"delta":" "}))),
+            );
+            acts.push(Act::Reply(model_reply("done", &[], "stop")));
+            acts
+        }),
+        ..Script::default()
+    });
+    sim.run(lane_turns("lane-window")).await;
+    crate::delta_lane::unregister("lane-window");
+    let window = sim.tl.calls_of(HostPort::ModelStream)[0].payload["maxPendingUpdates"]
+        .as_u64()
+        .unwrap();
+    let mut consumed = 0;
+    for call in sim.tl.calls_of(HostPort::Event) {
+        let event = &call.payload["event"];
+        if event["type"] == "message_update" {
+            let count = 1 + event["laneSkipped"].as_u64().unwrap_or_default();
+            assert!(count <= window);
+            assert_eq!(call.payload["ack"], true);
+            consumed += count;
+        }
+    }
+    assert!(300 - consumed < window);
+    let sent = log
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|line| line.starts_with("text_delta"))
+        .count();
+    assert_eq!(sent + updates(&sim).len(), 300);
+}
+
+#[tokio::test]
 async fn a_message_not_asking_for_the_lane_sends_every_delta_to_the_host() {
     let log = Arc::new(RecordingLane::default());
     crate::delta_lane::register("lane-b", log.clone());

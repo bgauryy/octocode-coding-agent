@@ -37,6 +37,10 @@ export interface SessionRunState {
 	 * retry is routed with it as `failed`, since the context no longer contains it.
 	 */
 	failedResponse: AssistantMessage | undefined;
+	/** Failed targets in the current automatic fallback chain, independent of the shared cooldown. */
+	readonly failedTargets: Set<string>;
+	/** Unattended usage waits in one run share the same deadline. */
+	usageWaitDeadline?: number;
 	overflowRecoveryAttempted: boolean;
 	/**
 	 * Why the latest automatic compaction could not fit anything it keeps into the model's window; a request over the
@@ -50,7 +54,7 @@ export interface SessionRunState {
 	compactionCancelledAt: string | undefined;
 	/** Responses cut off at the output limit that the session recovered by compacting and retrying. */
 	lengthRecoveries: number;
-	/** Replies cut off at the output limit this run asked the model to continue; reset when a run starts. */
+	/** Text replies cut off since the last complete response or fresh input, across continuation hooks. */
 	lengthContinuations: number;
 	modelAccessGeneration?: number;
 	/** Consecutive turns whose tool calls were cut off at the output limit. */
@@ -74,6 +78,16 @@ export interface SessionRunState {
 	readonly settledWork: Set<Promise<void>>;
 }
 
+/** A low-level agent continuation is still part of the same session run. */
+export function beginRun(run: SessionRunState): void {
+	run.outcome = createRunOutcome();
+	run.lastAssistantMessage = undefined;
+	run.failedTargets.clear();
+	run.usageWaitDeadline = undefined;
+	run.truncatedToolTurns = 0;
+	run.lengthContinuations = 0;
+}
+
 export function createRunState(): SessionRunState {
 	return {
 		active: false,
@@ -82,6 +96,7 @@ export function createRunState(): SessionRunState {
 		featureRunAbortRequested: false,
 		inputTerminated: false,
 		failedResponse: undefined,
+		failedTargets: new Set(),
 		overflowRecoveryAttempted: false,
 		windowUnfit: undefined,
 		compactionCancelledAt: undefined,

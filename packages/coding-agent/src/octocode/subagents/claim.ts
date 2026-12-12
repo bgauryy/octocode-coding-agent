@@ -3,7 +3,7 @@ import { configuredSubagentModels, planToMeteredAllowed } from "./configured-mod
 import type { AgentEnd } from "../team/panel/state.ts";
 import { randomUUID } from "node:crypto";
 import type { Api, Model } from "@octocodeai/octocode-ai";
-import { MAX_SUBAGENTS_ENV, type SwarmLimits } from "./concurrency.ts";
+import { MAX_POOL_SUBAGENTS_ENV, MAX_SUBAGENTS_ENV, type SwarmLimits } from "./concurrency.ts";
 export {
 	MAX_SUBAGENTS_ENV,
 	machineSubagents,
@@ -79,7 +79,9 @@ export function reachableSeconds(
 }
 
 /** The refusal for a resume while every slot is taken (a message is answered now; it does not wait for a slot). */
-export function subagentLimitError(active: Iterable<string>, limit: number): string {
+export function subagentLimitError(active: Iterable<string>, limit: number, pooled = false): string {
+	if (pooled)
+		return `No pooled slot is available for an immediate resume. The pooled limit is ${limit} (subagents.maxPool, overridden by ${MAX_POOL_SUBAGENTS_ENV}). Retry after a child finishes.`;
 	const ids = [...active];
 	return `${ids.length} subagents are already running${ids.length ? ` (${ids.join(", ")})` : ""}; the limit is ${limit}. Wait for one to finish (background answers arrive as messages), pass the work to a running subagent with \`sendMessage\`, or do it yourself. The limit is set by ${MAX_SUBAGENTS_ENV}.`;
 }

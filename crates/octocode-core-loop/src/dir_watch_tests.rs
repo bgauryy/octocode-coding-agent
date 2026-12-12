@@ -40,3 +40,49 @@ fn real_events_pass_the_filter_and_arrive_settled() {
     assert!(seen.iter().any(|p| p.ends_with("real.ts")), "{seen:?}");
     assert!(!seen.iter().any(|p| p.ends_with(".!1!real.ts")), "{seen:?}");
 }
+
+#[test]
+fn a_stuck_registration_bounds_the_whole_refresh_and_rejects_late_success() {
+    let (commands, inbox) = mpsc::channel();
+    let watcher = DirWatcher {
+        commands,
+        registering: Default::default(),
+        thread: Default::default(),
+    };
+    assert!(
+        watcher
+            .watch_with_timeout("first".into(), true, Duration::ZERO)
+            .is_err()
+    );
+    assert!(watcher.watch("second".into(), true).is_err());
+    let super::Command::Watch(_, _, reply) = inbox.try_recv().unwrap() else {
+        panic!("missing registration");
+    };
+    assert!(inbox.try_recv().is_err());
+    assert!(matches!(reply.send(Ok(())), Err(mpsc::SendError(Ok(())))));
+}
+
+#[test]
+fn only_acknowledged_successes_keep_the_native_registration() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    for failed in [false, true] {
+        for timed_out in [false, true] {
+            let busy = AtomicBool::new(true);
+            let (reply, answer) = mpsc::sync_channel(1);
+            let answer = (!timed_out).then_some(answer);
+            let result = if failed {
+                Err("stream failed".to_owned())
+            } else {
+                Ok(())
+            };
+            let mut undone = false;
+            super::finish_watch(result.clone(), &busy, reply, || undone = true);
+            assert_eq!(undone, failed || timed_out);
+            assert!(!busy.load(Ordering::Acquire));
+            if let Some(answer) = answer {
+                assert_eq!(answer.try_recv().unwrap(), result);
+            }
+        }
+    }
+}

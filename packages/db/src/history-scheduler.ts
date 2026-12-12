@@ -1,13 +1,13 @@
 import { DAY_MS, HOUR_MS } from "../../common/src/time.ts";
 import type { AgentDb } from "./db.ts";
 import { DEFAULT_HISTORY_WINDOWS, type HistoryWindows } from "./history-archive.ts";
-import { sharedDbWriter } from "./writer/client.ts";
+import { sharedDbWriter } from "./writer/shared.ts";
 
 /** Next housekeeping time and at most one admitted pass per database in this process. */
 const due = new Map<string, number>();
-const running = new Set<string>();
-/** Admitted passes not yet settled, which `historyArchivesSettled` waits for. */
-const passes = new Set<Promise<void>>();
+let nextSweep = 0;
+/** A waiter can detach on timeout even when an admitted pass remains blocked. */
+const running = new Map<string, Set<() => void>>();
 
 /**
  * Schedules at most one daily history pass on the database's bounded writer. Compression, archive reads and SQLite
@@ -27,9 +27,15 @@ export function scheduleHistoryArchive(
 	}
 	const file = target.file;
 	const at = now();
+	// A long-lived host may visit thousands of workspaces it never reopens.
+	if (at >= nextSweep) {
+		nextSweep = at + HOUR_MS;
+		for (const [path, deadline] of due) if (deadline <= at) due.delete(path);
+	}
 	if (running.has(file) || (due.get(file) ?? 0) > at) return;
 	due.set(file, at + DAY_MS);
-	running.add(file);
+	const waiters = new Set<() => void>();
+	running.set(file, waiters);
 	const run = async () => {
 		try {
 			if (!target.db.isOpen) {
@@ -52,13 +58,11 @@ export function scheduleHistoryArchive(
 			due.set(file, now() + HOUR_MS);
 		} finally {
 			running.delete(file);
+			for (const done of waiters) done();
+			waiters.clear();
 		}
 	};
-	const pass = new Promise<void>((resolve) => {
-		setImmediate(() => void run().finally(resolve)).unref();
-	});
-	passes.add(pass);
-	void pass.finally(() => passes.delete(pass));
+	setImmediate(() => void run()).unref();
 }
 
 /**
@@ -67,17 +71,21 @@ export function scheduleHistoryArchive(
  * running at the bound goes on in the writer; an interrupted one leaves its rows in place for a later pass.
  */
 export async function historyArchivesSettled(timeoutMs: number): Promise<boolean> {
-	if (passes.size === 0) return true;
-	let timer: NodeJS.Timeout | undefined;
-	try {
-		return await Promise.race([
-			Promise.allSettled(passes).then(() => true),
-			// Not unref'd: whoever awaits this keeps the process for its bound, as the unref'd worker alone would not.
-			new Promise<boolean>((resolve) => {
-				timer = setTimeout(() => resolve(false), timeoutMs);
-			}),
-		]);
-	} finally {
-		clearTimeout(timer);
-	}
+	const admitted = [...running.values()];
+	if (!admitted.length) return true;
+	return new Promise<boolean>((resolve) => {
+		let pending = admitted.length;
+		const done = () => {
+			if (--pending === 0) {
+				clearTimeout(timer);
+				resolve(true);
+			}
+		};
+		// Keep the process alive for the caller's bound, even though the worker is unref'd.
+		const timer = setTimeout(() => {
+			for (const waiters of admitted) waiters.delete(done);
+			resolve(false);
+		}, timeoutMs);
+		for (const waiters of admitted) waiters.add(done);
+	});
 }

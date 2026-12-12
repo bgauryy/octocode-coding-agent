@@ -25,6 +25,8 @@ describe("CLI value completion", () => {
 		expect(completeCli(["mcp", "exposure", "server", ""])).toEqual(["direct", "deferred", "onDemand", "hidden"]);
 		expect(completeCli(["auth", ""])).toContain("check");
 		expect(completeCli(["models", ""])).toContain("discover");
+		expect(completeCli(["models", "list", "--ca"])).toEqual(["--catalog"]);
+		expect(completeCli(["models", "discover", "--ca"])).toEqual([]);
 		expect(completeCli(["--api-key", ""])).toEqual([]);
 		expect(completeCli(["--", "--"])).toEqual([]);
 		expect(completeCli(["--mode", "text", "--th"])).toEqual(["--thinking", "--theme"]);

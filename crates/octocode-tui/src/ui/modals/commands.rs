@@ -10,82 +10,15 @@
 use ratatui::text::{Line, Span};
 
 use crate::keymap::cmd;
-use crate::protocol::{CommandEntry, CommandSource};
 use crate::store::{Action, EditorAction, Store};
 use crate::text::{fuzzy, str_width};
 use crate::theme::Token;
+use crate::ui::command_menu::{is_skill, menu_commands};
 use crate::ui::component::{Ctx, Hint};
 
-use super::picker::{Entry, PickSource, hint, key_text, move_hint, plain, stamp_of};
+use super::picker::{Entry, PickSource, hint, key_text, move_hint, stamp_of};
 
 pub struct CommandsSource;
-
-fn is_skill(entry: &CommandEntry) -> bool {
-    entry.source == CommandSource::Skill || entry.name.starts_with("skill:")
-}
-
-/// `(entry index, label, description)` for each row, in menu order.
-fn menu(store: &Store) -> Vec<(usize, String, String)> {
-    let catalog = &store.session.commands;
-    let alias_names: Vec<&str> = catalog
-        .iter()
-        .flat_map(|entry| entry.aliases.iter().map(String::as_str))
-        .collect();
-    let mut rows: Vec<(usize, String, String, bool)> = catalog
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| is_skill(entry) || !alias_names.contains(&entry.name.as_str()))
-        .map(|(index, entry)| {
-            let mut description = plain(&entry.description);
-            if let Some(tag) = entry.source_tag.as_deref().filter(|tag| !tag.is_empty()) {
-                description = if description.is_empty() {
-                    format!("[{tag}]")
-                } else {
-                    format!("[{tag}] {description}")
-                };
-            }
-            if !entry.aliases.is_empty() && !is_skill(entry) {
-                let also = format!(
-                    "also {}",
-                    entry
-                        .aliases
-                        .iter()
-                        .map(|alias| format!("/{alias}"))
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                );
-                description = if description.is_empty() {
-                    also
-                } else {
-                    format!("{description} · {also}")
-                };
-            }
-            // `CommandSelectorComponent`: the argument hint after the description.
-            if let Some(argument) = entry
-                .argument_hint
-                .as_deref()
-                .map(plain)
-                .filter(|hint| !hint.is_empty())
-            {
-                description = if description.is_empty() {
-                    argument
-                } else {
-                    format!("{description} · {argument}")
-                };
-            }
-            (
-                index,
-                format!("/{}", plain(&entry.name)),
-                description,
-                is_skill(entry),
-            )
-        })
-        .collect();
-    rows.sort_by_key(|row| row.3);
-    rows.into_iter()
-        .map(|(index, label, description, _)| (index, label, description))
-        .collect()
-}
 
 impl PickSource for CommandsSource {
     fn title(&self, _store: &Store) -> String {
@@ -93,21 +26,19 @@ impl PickSource for CommandsSource {
     }
 
     fn entries(&self, ctx: &Ctx<'_>, query: &str) -> Option<Vec<Entry>> {
-        let rows = menu(ctx.store);
+        let rows = menu_commands(ctx.store);
         let order: Vec<usize> = if query.is_empty() {
             (0..rows.len()).collect()
         } else {
             let texts: Vec<String> = rows
                 .iter()
-                .map(|(index, label, description)| {
-                    let aliases = ctx
-                        .store
-                        .session
-                        .commands
-                        .get(*index)
-                        .map(|entry| entry.aliases.join(" "))
-                        .unwrap_or_default();
-                    format!("{label} {aliases} {description}")
+                .map(|row| {
+                    format!(
+                        "/{} {} {}",
+                        row.label.trim(),
+                        row.aliases.join(" "),
+                        row.detail
+                    )
                 })
                 .collect();
             fuzzy::rank(&texts, query.trim_start_matches('/'), usize::MAX, false)
@@ -117,7 +48,7 @@ impl PickSource for CommandsSource {
         };
         let column = order
             .iter()
-            .map(|position| str_width(&rows[*position].1))
+            .map(|position| 1 + str_width(rows[*position].label.trim()))
             .max()
             .unwrap_or(0)
             .clamp(12, 36);
@@ -125,9 +56,11 @@ impl PickSource for CommandsSource {
             order
                 .into_iter()
                 .map(|position| {
-                    let (index, label, description) = &rows[position];
-                    let pad = column.saturating_sub(str_width(label)) + 1;
-                    let mut spans = vec![Span::styled(label.clone(), ctx.theme.style(Token::Text))];
+                    let row = &rows[position];
+                    let label = format!("/{}", row.label.trim());
+                    let description = &row.detail;
+                    let pad = column.saturating_sub(str_width(&label)) + 1;
+                    let mut spans = vec![Span::styled(label, ctx.theme.style(Token::Text))];
                     if !description.is_empty() {
                         spans.push(Span::raw(" ".repeat(pad)));
                         spans.push(Span::styled(
@@ -135,7 +68,7 @@ impl PickSource for CommandsSource {
                             ctx.theme.style(Token::Muted),
                         ));
                     }
-                    Entry::new(*index, Line::from(spans)).label(0)
+                    Entry::new(row.index, Line::from(spans)).label(0)
                 })
                 .collect(),
         )
@@ -146,7 +79,8 @@ impl PickSource for CommandsSource {
             (
                 entry.name.as_str(),
                 entry.description.as_str(),
-                entry.aliases.join(" "),
+                &entry.aliases,
+                is_skill(entry),
                 entry.argument_hint.as_deref(),
                 entry.source_tag.as_deref(),
             )
@@ -196,6 +130,7 @@ mod tests {
     use super::super::picker::PickerLayer;
     use super::super::picker::testing::{draw, key, screen};
     use super::*;
+    use crate::protocol::{CommandEntry, CommandSource};
     use crate::ui::component::{KeyOutcome, Layer};
 
     fn command(name: &str, description: &str, aliases: &[&str]) -> CommandEntry {
@@ -264,6 +199,32 @@ mod tests {
         assert_eq!(
             actions[0],
             Action::Editor(EditorAction::SetText("/deploy ".to_string()))
+        );
+    }
+
+    #[test]
+    fn changing_only_the_source_refreshes_skill_order_and_preserves_host_indices() {
+        let mut store = store();
+        let stamp = CommandsSource.stamp(&store);
+        store.session.commands[0].source = CommandSource::Skill;
+        assert_ne!(stamp, CommandsSource.stamp(&store));
+        let rows = menu_commands(&store);
+        assert_eq!(
+            rows.iter().map(|row| row.index).collect::<Vec<_>>(),
+            vec![2, 3, 0]
+        );
+        assert_eq!(rows[2].detail, "Resume a session");
+    }
+
+    #[test]
+    fn tags_and_aliases_are_single_line_and_inert() {
+        let mut store = Store::new();
+        let mut entry = command("show", "", &["s\nshort\u{202e}", "s2"]);
+        entry.source_tag = Some("\x1b[31mproject\tlocal".into());
+        store.session.commands.push(entry);
+        assert_eq!(
+            menu_commands(&store)[0].detail,
+            "[project local] · also /s short /s2"
         );
     }
 

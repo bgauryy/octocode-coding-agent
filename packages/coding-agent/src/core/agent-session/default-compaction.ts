@@ -11,7 +11,7 @@ import {
 import { splitSummary } from "../compaction/summary-view.ts";
 import type { SummaryFocus } from "../compaction/summary-focus.ts";
 import type { CompactionReason } from "../session-compaction.ts";
-import { createSessionUsageRecorder } from "../usage-totals.ts";
+import { createSessionUsageRecorder, recordStreamUsage } from "../usage-totals.ts";
 import type { SessionPublic } from "./host.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { AgentSessionEvent } from "./types.ts";
@@ -67,13 +67,7 @@ export async function runDefaultCompaction(
 			const withWait: NonNullable<typeof options> & { onCooldownWait?: DefaultCompactionHost["cooldownWait"] } =
 				host.cooldownWait ? { ...options, onCooldownWait: (wait) => host.cooldownWait?.(wait) } : (options ?? {});
 			const stream = await streamFn(model, context, withWait);
-			const result = stream.result.bind(stream);
-			stream.result = async () => {
-				const message = await result();
-				record(message);
-				return message;
-			};
-			return stream;
+			return recordStreamUsage(stream, record);
 		},
 		request.env,
 		summaryRequest?.retry ?? session.settingsManager.getRetrySettings(),

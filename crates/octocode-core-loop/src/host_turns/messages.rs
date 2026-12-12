@@ -7,17 +7,31 @@ use octocode_core_contracts::host::{
 };
 use serde_json::{Map, Value, json};
 
-/// The text blocks of a result, joined as the typed events carry them.
-pub(crate) fn text_of(result: &HostToolResult) -> String {
-    result
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            ContentBlock::Text(text) => Some(text.text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+/// Progress needs just the text. Borrow the blocks so images, details and structured data
+/// are never materialized a second time on the way to the typed event.
+pub(crate) fn progress_text(partial: &Value) -> String {
+    let Some(content) = partial.get("content").and_then(Value::as_array) else {
+        return partial.to_string();
+    };
+    let mut output = String::new();
+    let mut first = true;
+    for block in content {
+        match block.get("type").and_then(Value::as_str) {
+            Some("text") => {
+                let Some(text) = block.get("text").and_then(Value::as_str) else {
+                    return partial.to_string();
+                };
+                if !first {
+                    output.push('\n');
+                }
+                first = false;
+                output.push_str(text);
+            }
+            Some(_) => {}
+            None => return partial.to_string(),
+        }
+    }
+    output
 }
 
 /// `createErrorToolResult`: a text block and empty details.
@@ -73,7 +87,7 @@ pub(crate) fn failure_assistant(model: &ModelRef, error: &str, aborted: bool) ->
 pub(crate) fn tool_result_message(
     tool_call_id: &str,
     tool_name: &str,
-    result: &HostToolResult,
+    result: HostToolResult,
     is_error: bool,
     duration_ms: Option<u64>,
     phases: Option<ToolPhases>,
@@ -83,11 +97,11 @@ pub(crate) fn tool_result_message(
     message.insert("toolCallId".to_owned(), json!(tool_call_id));
     message.insert("toolName".to_owned(), json!(tool_name));
     message.insert("content".to_owned(), json!(result.content));
-    if let Some(details) = &result.details {
-        message.insert("details".to_owned(), details.clone());
+    if let Some(details) = result.details {
+        message.insert("details".to_owned(), details);
     }
-    if let Some(structured) = &result.structured_content {
-        message.insert("structuredContent".to_owned(), structured.clone());
+    if let Some(structured) = result.structured_content {
+        message.insert("structuredContent".to_owned(), structured);
     }
     if let Some(usage) = &result.usage {
         message.insert("usage".to_owned(), json!(usage));
@@ -130,4 +144,32 @@ pub(crate) fn result_event_value(result: &HostToolResult) -> Value {
         map.remove("phases");
     }
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn progress_joins_text_only_without_losing_blank_lines() {
+        let partial = json!({"content":[{"type":"text","text":""},{"type":"image","mimeType":"image/png","data":"abc"},{"type":"custom"},{"type":"text","text":"done"}],"isError":false});
+        assert_eq!(progress_text(&partial), "\ndone");
+        let malformed = json!({"content":[{"type":"text"}]});
+        assert_eq!(progress_text(&malformed), malformed.to_string());
+    }
+
+    #[test]
+    #[ignore = "measurement, run explicitly"]
+    fn large_partial_projection_cost() {
+        let partial = json!({"content":[{"type":"text","text":"working"},{"type":"image","mimeType":"image/png","data":"a".repeat(1_048_576)}],"isError":false,"details":{"output":"b".repeat(1_048_576)}});
+        let start = std::time::Instant::now();
+        for _ in 0..500 {
+            let value = std::hint::black_box(&partial);
+            let text = progress_text(value);
+            assert_eq!(std::hint::black_box(text), "working");
+        }
+        eprintln!(
+            "500 large partial progress projections: {:?}",
+            start.elapsed()
+        );
+    }
 }

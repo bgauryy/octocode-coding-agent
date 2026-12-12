@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { repoKey } from "../../src/utils/git-repository.ts";
-import { createWorktree, finishWorktree, worktreesDir } from "../../src/octocode/subagents/worktree.ts";
+import { createWorktree, finishWorktree, reopenWorktree, worktreesDir } from "../../src/octocode/subagents/worktree.ts";
 import { GIT_TEST_ENV } from "./worktree-fixture.ts";
 import { tmp } from "./helpers.ts";
 
@@ -115,4 +115,24 @@ describe("saving a worktree with Git filters", () => {
 		expect(git(dir, "diff", "--name-only", "HEAD", result.ref!)).toBe("a.txt");
 		expect(fed(marker)).not.toMatch(/two/);
 	});
+});
+
+it("keeps the winning owner record across simultaneous creates and resumes", async () => {
+	const dir = repo(),
+		home = tmp();
+	fs.writeFileSync(path.join(dir, "dirty"), "local");
+	async function race(start: () => ReturnType<typeof createWorktree>) {
+		const results = await Promise.allSettled(Array.from({ length: 4 }, start));
+		const winners = results.filter((result) => result.status === "fulfilled");
+		expect(winners).toHaveLength(1);
+		const tree = winners[0].value;
+		expect(JSON.parse(fs.readFileSync(`${tree.path}.json`, "utf8"))).toMatchObject({ repo: dir, base: tree.base });
+		return tree;
+	}
+	const created = await race(() => createWorktree(dir, "shared", home, true));
+	fs.writeFileSync(path.join(created.path, "saved"), "edit");
+	const { ref } = await finishWorktree(created);
+	const resumed = await race(() => reopenWorktree(dir, "shared", { ref: ref!, path: created.path }));
+	expect(fs.readFileSync(path.join(resumed.path, "saved"), "utf8")).toBe("edit");
+	await finishWorktree(resumed);
 });

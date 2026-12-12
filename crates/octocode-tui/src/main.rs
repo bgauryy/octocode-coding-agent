@@ -14,20 +14,39 @@
 // A binary crate: `pub` items in private modules are the crate's internal API between modules, not an export.
 #![allow(unreachable_pub)]
 
+// The interactive transport and terminal reader require Unix. Keep platform-independent
+// tests available elsewhere, and reject unsupported launches before touching the terminal.
+#[cfg(not(any(unix, test)))]
+fn main() -> anyhow::Result<()> {
+    anyhow::bail!("The Rust terminal client needs a Unix system. Use print mode or WSL on Windows.")
+}
+
+#[cfg(any(unix, test))]
 mod app;
+#[cfg(any(unix, test))]
 mod clipboard;
+#[cfg(any(unix, test))]
 mod debug_log;
+#[cfg(any(unix, test))]
 mod files;
+#[cfg(any(unix, test))]
 mod keymap;
 #[cfg(unix)]
 mod launcher;
+#[cfg(any(unix, test))]
 mod protocol;
+#[cfg(any(unix, test))]
 mod store;
+#[cfg(any(unix, test))]
 mod terminal;
+#[cfg(any(unix, test))]
 mod text;
+#[cfg(any(unix, test))]
 mod theme;
+#[cfg(any(unix, test))]
 mod ui;
 
+#[cfg(any(unix, test))]
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
     debug_log::mark_start();

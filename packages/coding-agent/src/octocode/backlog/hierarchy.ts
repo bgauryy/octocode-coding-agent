@@ -1,3 +1,5 @@
+import { unfinishedTask } from "./task-callback-view.ts";
+import { toTask } from "./tasks/rows.ts";
 import type { EntityInput } from "@octocodeai/octocode-contracts/backlogs";
 import { type Db, backlog, tasks } from "../../../../db/src/api.ts";
 import { type Item, BacklogError } from "./item.ts";
@@ -79,9 +81,10 @@ export function checkEpicState(db: Db, repo: string, item: Item, input: { state?
  * The refusal for closing an item with open steps. Completed steps can be reported by tool; the board drops unneeded ones.
  */
 export function openTasksRefusal(db: Db, repo: string, item: Item): string | undefined {
-	const open = tasks.listTasks(db, { repo, itemId: item.rowId, states: ["todo", "ongoing"] });
+	const open = tasks.listTasks(db, { repo, itemId: item.rowId }).filter((row) => unfinishedTask(toTask(row)));
 	if (!open.length) return undefined;
 	const names = open.slice(0, 5).map((task) => `T${task.seq}`);
 	const more = open.length > names.length ? ` and ${open.length - names.length} more` : "";
-	return `${item.ref} has open tasks: ${names.join(", ")}${more}: finish completed steps with backlog step (id T…, note: result and checks); the user drops unneeded steps on the backlog board (/backlog).`;
+	const callbacks = open.some((row) => row.state === "done") ? " finish any pending callback prompts too;" : "";
+	return `${item.ref} has open tasks: ${names.join(", ")}${more}: finish completed steps with backlog step (id T…, note: result and checks);${callbacks} the user drops unneeded steps on the backlog board (/backlog).`;
 }

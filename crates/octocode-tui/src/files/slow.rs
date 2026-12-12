@@ -30,6 +30,14 @@ pub fn landed() -> u64 {
     LANDED.load(Ordering::Acquire)
 }
 
+/// A listing or a file ranking is ready. Invalidate the popup sync key before waking the loop.
+pub(crate) fn notify_landed() {
+    LANDED.fetch_add(1, Ordering::Release);
+    if let Some(waker) = WAKER.get() {
+        waker();
+    }
+}
+
 enum Slot<T> {
     Running(Option<(T, Instant)>),
     Done(T, Instant),
@@ -110,11 +118,8 @@ impl<T: Clone + Send + 'static> Slow<T> {
                 let mut state = lock(&self.state);
                 state.slots.insert(owned, Slot::Done(value, Instant::now()));
                 drop(state);
-                LANDED.fetch_add(1, Ordering::Release);
                 self.landed.notify_all();
-                if let Some(waker) = WAKER.get() {
-                    waker();
-                }
+                notify_landed();
             });
         if spawned.is_err() {
             state.slots.remove(key);

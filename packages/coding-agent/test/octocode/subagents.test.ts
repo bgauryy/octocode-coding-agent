@@ -460,6 +460,9 @@ describe("subagents", () => {
 		expect(maxSubagents({ OCTOCODE_MAX_SUBAGENTS: "12" }, 2)).toBe(12);
 		for (const bad of ["0", "-1", "2.5", "many", ""])
 			expect(maxSubagents({ OCTOCODE_MAX_SUBAGENTS: bad }, 3), bad).toBe(3);
+		const pooled = subagentLimitError(["a", "b"], 100, true);
+		expect(pooled).toContain("pooled limit is 100");
+		expect(pooled).toContain("OCTOCODE_MAX_POOL_SUBAGENTS");
 		const refusal = subagentLimitError(["a", "b", "c"], 3);
 		expect(refusal).toContain("3 subagents are already running (a, b, c)");
 		expect(refusal).toContain("OCTOCODE_MAX_SUBAGENTS");

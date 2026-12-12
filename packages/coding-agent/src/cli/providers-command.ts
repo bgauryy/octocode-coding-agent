@@ -1,8 +1,8 @@
 import { homeTilde } from "@octocodeai/octocode-common/home-tilde";
-import { APP_NAME, getAgentDir } from "../config.ts";
+import { APP_NAME } from "../config.ts";
 import { ModelRuntime } from "../core/model-runtime.ts";
-import { providerSourceGate } from "../core/provider-sources/gate.ts";
-import { SettingsManager } from "../core/settings-manager.ts";
+import { providerCommandContext } from "./provider-context.ts";
+import type { SettingsManager } from "../core/settings-manager.ts";
 import { cliStyle } from "../utils/cli-style.ts";
 import { providerSource, providerSourceLabel, type ProviderSource } from "./provider-source.ts";
 
@@ -86,12 +86,11 @@ export async function runProvidersCommand(args: string[], context: { cwd: string
 		console.error(cliStyle.dim(USAGE));
 		return 1;
 	}
-	const settings = SettingsManager.create(context.cwd, getAgentDir());
-	providerSourceGate.set(settings.getProviderSources());
+	const { settings, project } = providerCommandContext(context.cwd);
 	const runtime = await ModelRuntime.create({
 		allowModelNetwork: false,
 		refreshOnCreate: false,
-		project: { cwd: context.cwd, isTrusted: () => settings.isProjectTrusted() },
+		project,
 	});
 	try {
 		const rows = providerRows(runtime, settings);

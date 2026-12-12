@@ -1,3 +1,4 @@
+import type { AssistantMessageEventStream } from "@octocodeai/octocode-ai";
 import type { AssistantMessage, Usage } from "@octocodeai/octocode-ai/compat";
 import type { SessionEntry, SessionManager, UsageEntry } from "./session-manager.ts";
 import type { Billing } from "./spend-capture.ts";
@@ -266,4 +267,19 @@ export function createSessionUsageRecorder(
 		recorded.add(message);
 		if (manager.getSessionId() === sessionId && manager.getSessionFile() === sessionFile) onRecorded?.(entry);
 	};
+}
+
+/** Multiple consumers can await one attempt. Settle its usage exactly once, including a persistence failure. */
+export function recordStreamUsage(
+	stream: AssistantMessageEventStream,
+	record: (message: AssistantMessage) => void,
+): AssistantMessageEventStream {
+	const result = stream.result.bind(stream);
+	let pending: Promise<AssistantMessage> | undefined;
+	stream.result = () =>
+		(pending ??= result().then((message) => {
+			record(message);
+			return message;
+		}));
+	return stream;
 }

@@ -1,7 +1,7 @@
 import { basename, join, resolve } from "node:path";
 import { globalPaths } from "../../../storage/state-paths.ts";
 import { repoKey } from "../../../utils/git-repository.ts";
-import { collectAutoPromptEntries, collectAutoThemeEntries } from "../../package-manager/auto-entries.ts";
+import { productDirectories, productFiles } from "./product-sources.ts";
 import { collectAncestorProjectSkillDirs } from "../../package-manager/discovery.ts";
 import { collectionSkillFiles } from "../../skills/collection.ts";
 import { hostPluginStore } from "../../extensibility/host-plugins.ts";
@@ -9,16 +9,12 @@ import { insideProject } from "../../extensibility/toggles.ts";
 import { inspectPluginHooks } from "../../plugin-hooks.ts";
 import { resolveConfiguredPlugin } from "../../plugin-manifest.ts";
 import { configuredPlugins } from "../../plugin-settings.ts";
-import { makeItem, themeName } from "../roots.ts";
+import { makeItem } from "../roots.ts";
 import {
-	contextItems,
-	directoryItems,
 	externalSkillsEnabled,
 	hookFileItems,
 	listsProject,
-	namedFileItems,
 	productRoots,
-	promptName,
 	skillItemsIn,
 	withinTrust,
 } from "../sources.ts";
@@ -113,38 +109,8 @@ export const octocodeVendor: Vendor = {
 	switchable: false,
 	sources: [
 		{ kind: "skill", discover: skills },
-		{
-			kind: "prompt",
-			discover: (input) =>
-				directoryItems("prompt", "prompts", collectAutoPromptEntries, promptName, roots(input), input),
-		},
-		{
-			kind: "theme",
-			discover: (input) => directoryItems("theme", "themes", collectAutoThemeEntries, themeName, roots(input), input),
-		},
-		{ kind: "context", discover: (input) => contextItems(roots(input), input) },
-		{
-			kind: "systemPrompt",
-			discover: (input) => namedFileItems("systemPrompt", "SYSTEM.md", ["project", "global"], roots(input), input),
-		},
-		{
-			kind: "appendSystemPrompt",
-			discover: (input) =>
-				namedFileItems("appendSystemPrompt", "APPEND_SYSTEM.md", ["project", "global"], roots(input), input),
-		},
-		{
-			kind: "keybinding",
-			discover: (input) => namedFileItems("keybinding", "keybindings.json", ["global"], roots(input), input),
-		},
-		// Layered files: every one that exists is read, Octocode's over Pi's and project over global within a product.
-		{
-			kind: "model",
-			discover: (input) => namedFileItems("model", "models.json", ["project", "global"], roots(input), input),
-		},
-		{
-			kind: "setting",
-			discover: (input) => namedFileItems("setting", "settings.json", ["project", "global"], roots(input), input),
-		},
+		...productDirectories(roots),
+		...productFiles(roots),
 		{ kind: "hook", discover: hooks },
 		{ kind: "plugin", discover: plugins },
 		mcpSource("octocode"),

@@ -1449,3 +1449,188 @@ fn render_tool_with_markdown_body_shows_content_while_collapsed() {
         rendered.rows
     );
 }
+
+#[test]
+fn live_child_activity_is_bounded_and_respects_thinking_visibility() {
+    let value = json!({"toolCallId":"a","toolName":"agent","status":"running","startedAt":0,"text":"",
+        "display":{"kind":"agent","title":"Agent","summary":"Review tests","outcome":{"text":"3 calls"},
+        "preface":[{"type":"markdown","text":"Full instructions"}],
+        "blocks":[{"type":"text","tone":"muted","text":"opened repo"},{"type":"text","tone":"muted","text":"read tests"},{"type":"text","tone":"muted","text":"✻ checking coverage…"}]}});
+    let preview = render(&cell_of(value.clone()), 60).rows.join("\n");
+    assert!(preview.contains("read tests") && preview.contains("checking coverage"));
+    assert!(!preview.contains("opened repo") && !preview.contains("Full instructions"));
+    for toggled in [true, false] {
+        let mut cell = cell_of(value.clone());
+        cell.toggled = toggled;
+        let rows = render_with(&cell, 60, 1000., |s| s.transcript.thinking_hidden = true)
+            .rows
+            .join("\n");
+        assert!(!rows.contains("checking coverage"));
+        assert!(rows.contains("read tests"));
+        assert_eq!(rows.contains("Full instructions"), toggled);
+    }
+}
+
+#[test]
+fn a_long_plan_surfaces_a_waiting_task_without_expanding_the_whole_list() {
+    let mut items: Vec<_> = (0..100)
+        .map(|i| json!({"state":"done","text":format!("step {i}")}))
+        .collect();
+    items[98] = json!({"state":"running","text":"testing"});
+    items[99] = json!({"state":"waiting","text":"approve release","detail":"check the report"});
+    let plan = json!({"toolCallId":"plan","toolName":"backlog","status":"completed","text":"",
+    "display":{"title":"Plan","outcome":{"text":"Review"},"blocks":[{"type":"list","text":"Tasks","items":items}]}});
+    let rows = render(&cell_of(plan.clone()), 72).rows;
+    assert!(
+        rows.len() <= 4 && rows[2].contains("98/100 done") && rows[2].contains("approve release"),
+        "{rows:?}"
+    );
+    let all = render(&open(cell_of(plan)), 72).rows.join("\n");
+    assert!(all.contains("step 0") && all.contains("testing") && all.contains("check the report"));
+}
+
+#[test]
+fn browser_and_desktop_identify_the_surface_without_echoing_the_typed_payload() {
+    for (name, args, expected) in [
+        (
+            "browser__run",
+            json!({"plan":{"steps":[{"op":"act","action":"click","ref":"e4"},{"op":"act","action":"fill","text":"typed-value"}]}}),
+            "Browser/run(click e4 → fill)",
+        ),
+        (
+            "browser__open",
+            json!({"url":"https://user:typed-value@example.org/docs"}),
+            "Browser/open(https://example.org/docs)",
+        ),
+        (
+            "desktop__browser_type",
+            json!({"ref":"e5","text":"typed-value"}),
+            "Desktop/browser_type(e5)",
+        ),
+        (
+            "desktop__launch_app",
+            json!({"name":"Calculator"}),
+            "Desktop/launch_app(Calculator)",
+        ),
+        (
+            "desktop__type_text",
+            json!({"pid":123,"text":"typed-value"}),
+            "Desktop/type_text(pid 123)",
+        ),
+    ] {
+        let mut tool = json!({"toolCallId":"m","toolName":format!("mcp__{name}"),"arguments":args,"status":"completed","text":"done"});
+        for with_display in [false, true] {
+            if with_display {
+                tool["display"] = json!({"title":"run","summary":"text=typed-value","blocks":[{"type":"text","text":"done"}]});
+            }
+            for width in [12, 24, 40, 96] {
+                let rows = render(&open(cell_of(tool.clone())), width).rows;
+                assert!(!rows.join("").contains("typed-value"));
+                assert!(rows.iter().all(|r| str_width(r) <= usize::from(width)));
+                if width == 96 {
+                    assert!(rows[0].contains(expected), "{rows:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_mirrored_progress_outcome_draws_once_and_a_multiline_progress_burst_folds() {
+    let mut value = json!({"toolCallId":"p","toolName":"mcp__browser__run","status":"running","startedAt":0,"text":"",
+        "progress":{"progress":1,"total":4,"message":"locating"},
+        "display":{"title":"run","outcome":{"text":"1/4 (25%) · locating","tone":"muted"},"blocks":[]}});
+    let rows = render(&cell_of(value.clone()), 60).rows;
+    assert_eq!(rows.join("\n").matches("locating").count(), 1);
+    value["progress"]["message"] = json!("progress\n".repeat(1000));
+    value["display"]["outcome"] = Value::Null;
+    let rows = render(&cell_of(value.clone()), 50).rows;
+    assert!(rows.len() <= 5);
+    assert!(
+        render(&cell_of(value.clone()), 50)
+            .layout
+            .regions
+            .iter()
+            .any(|region| matches!(region.target, Target::ToggleCell(_)))
+    );
+    assert!(render(&open(cell_of(value)), 50).rows.len() > 999);
+}
+
+#[test]
+fn idle_session_keeps_a_completed_agents_waiting_report_static() {
+    let cell = cell_of(json!({
+        "toolCallId":"blocked","toolName":"agent","status":"completed","text":"",
+        "display":{"kind":"agent","title":"Agent","state":"waiting","blocks":[]}
+    }));
+    let mut store = Store::new();
+    store.session.session_id = "idle".into();
+    store.session.streaming = false;
+    let theme = Theme::octocode_dark(ColorMode::TrueColor);
+    let ctx = Ctx::new(&store, &theme, Instant::now(), 0.);
+    assert_eq!(shown_state(tool_of(&cell), &ctx), UiState::Waiting);
+    assert!(animation(tool_of(&cell), &ctx).is_none());
+}
+
+#[test]
+fn a_single_wide_progress_row_is_expandable_at_the_current_width() {
+    let cell = cell_of(
+        json!({"toolCallId":"p","toolName":"task","status":"running","startedAt":1.0,"text":"",
+        "progress":{"progress":3,"message":format!("{}finished", "waiting ".repeat(20))}}),
+    );
+    let small = render(&cell, 32);
+    assert!(small.rows.len() <= 3);
+    assert!(!small.rows.join("").contains("finished"));
+    for (rendered, expected) in [
+        (&small, true),
+        (&render(&cell, 240), false),
+        (&render(&open(cell.clone()), 32), true),
+    ] {
+        assert_eq!(
+            rendered
+                .layout
+                .regions
+                .iter()
+                .any(|r| matches!(r.target, Target::ToggleCell(_))),
+            expected
+        );
+    }
+    let opened = render(&open(cell), 32);
+    assert!(opened.rows.join("").contains("finished"));
+    assert!(opened.layout.lines.iter().all(|line| line.width() <= 32));
+}
+
+#[test]
+fn plain_tool_results_do_not_repeat_the_exact_outcome_or_offer_empty_expansion() {
+    for name in [
+        "codemode",
+        "backlog",
+        "coordinate",
+        "mcp__browser__query",
+        "agent",
+    ] {
+        for status in ["completed", "failed"] {
+            let value = json!({
+                "toolCallId": "t1", "toolName": name, "status": status, "text": "same result",
+                "display": { "title": "Tool", "outcome": {"text":"same result", "tone": if status == "failed" {"error"} else {"success"}},
+                    "blocks": [{ "type": "text", "text": "same result" }] }
+            });
+            for cell in [cell_of(value.clone()), open(cell_of(value))] {
+                let text = render(&cell, 100).rows.join("\n");
+                assert_eq!(text.matches("same result").count(), 1, "{text}");
+                assert!(!text.contains("to expand"), "{text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_repeated_log_and_a_distinct_detail_survive_expansion() {
+    let cell = cell_of(bash_tool(json!({
+        "display": {"title": "Bash", "outcome": {"text": "again"},
+            "blocks": [{"type": "output", "text": "again\nagain\nlast"}]}
+    })));
+    assert!(render(&cell, 100).rows.join("\n").contains("to expand"));
+    let text = render(&open(cell), 100).rows.join("\n");
+    assert_eq!(text.matches("again").count(), 3);
+    assert!(text.contains("last"));
+}

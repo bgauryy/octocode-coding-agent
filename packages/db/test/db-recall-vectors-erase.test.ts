@@ -71,6 +71,15 @@ const hits = (ws: string) =>
 		.sort();
 
 describe("vectors do not outlive their source", () => {
+	it("retains mirrors whose save time is not a decimal nanosecond stamp", () => {
+		agent.mirror.db
+			.prepare(
+				"INSERT INTO session_transcripts(session_id,file,header,byte_size,mtime,file_binding) VALUES ('invalid','/invalid.jsonl','{}',1,'1broken','1:1')",
+			)
+			.run();
+		expect(expire.orphans(agent.db, agent.mirror.db, ["invalid"], Date.now()).transcripts).toBe(0);
+		expect(agent.mirror.db.prepare("SELECT 1 FROM session_transcripts WHERE session_id='invalid'").get()).toBeDefined();
+	});
 	it("sessions.erase deletes the transcript, passage and summary vectors of the erased sessions only", () => {
 		seed();
 		sessions.erase(agent.db, agent.mirror.db, ["s1"]);

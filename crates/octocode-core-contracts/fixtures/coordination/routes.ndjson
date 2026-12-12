@@ -1,0 +1,1 @@
+{"from":"lead","parentId":"orchestrator","answering":"other-lead","members":[{"id":"orchestrator"},{"id":"lead","parentId":"orchestrator"},{"id":"worker","parentId":"lead"},{"id":"other-lead","parentId":"orchestrator"}]}

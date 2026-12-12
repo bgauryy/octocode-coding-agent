@@ -1,15 +1,7 @@
 import { join } from "node:path";
-import { collectAutoPromptEntries, collectAutoThemeEntries } from "../../package-manager/auto-entries.ts";
-import { themeName } from "../roots.ts";
-import {
-	contextItems,
-	directoryItems,
-	piHookItems,
-	namedFileItems,
-	productRoots,
-	promptName,
-	skillItemsIn,
-} from "../sources.ts";
+import { productDirectories, productFiles } from "./product-sources.ts";
+
+import { piHookItems, productRoots, skillItemsIn } from "../sources.ts";
 import type { ConfigItem, DiscoverInput } from "../types.ts";
 import { mcpSource } from "./mcp-items.ts";
 import { vendorDefaultOn } from "./switch.ts";
@@ -30,39 +22,10 @@ export const piVendor: Vendor = {
 	alwaysOn: ["model", "setting", "keybinding"],
 	sources: [
 		{ kind: "skill", discover: skills },
-		{
-			kind: "prompt",
-			discover: (input) =>
-				directoryItems("prompt", "prompts", collectAutoPromptEntries, promptName, roots(input), input),
-		},
-		{
-			kind: "theme",
-			discover: (input) => directoryItems("theme", "themes", collectAutoThemeEntries, themeName, roots(input), input),
-		},
+		...productDirectories(roots),
 		// Pi's `hooks/` held TypeScript hooks until Pi 0.35 merged them into extensions; Octocode's hooks are JSON files.
 		{ kind: "hook", discover: (input) => piHookItems("hooks", roots(input), input) },
-		{ kind: "context", discover: (input) => contextItems(roots(input), input) },
-		{
-			kind: "systemPrompt",
-			discover: (input) => namedFileItems("systemPrompt", "SYSTEM.md", ["project", "global"], roots(input), input),
-		},
-		{
-			kind: "appendSystemPrompt",
-			discover: (input) =>
-				namedFileItems("appendSystemPrompt", "APPEND_SYSTEM.md", ["project", "global"], roots(input), input),
-		},
-		{
-			kind: "keybinding",
-			discover: (input) => namedFileItems("keybinding", "keybindings.json", ["global"], roots(input), input),
-		},
-		{
-			kind: "model",
-			discover: (input) => namedFileItems("model", "models.json", ["project", "global"], roots(input), input),
-		},
-		{
-			kind: "setting",
-			discover: (input) => namedFileItems("setting", "settings.json", ["project", "global"], roots(input), input),
-		},
+		...productFiles(roots),
 		// `.pi/mcp.json` belongs to Pi's project folder, which exists only with Pi compatibility.
 		{
 			kind: "mcp",

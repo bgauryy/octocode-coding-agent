@@ -15,7 +15,7 @@ import {
 	selectInjection,
 	TOTAL_BUDGET,
 } from "../../src/octocode/memory/inject.ts";
-import { ftsQuery, jaccard, normalizeTitle, parseMemoryId, terms } from "../../src/octocode/memory/query.ts";
+import { ftsQuery, jaccard, normalizeTitle, parseMemoryId, stem, terms } from "../../src/octocode/memory/query.ts";
 import { registerArchiveTool } from "../../src/octocode/native/tools/archive/tool.ts";
 import { registerMemory } from "../../src/octocode/memory/register.ts";
 import {
@@ -99,6 +99,14 @@ const WORDS =
 	);
 
 describe("memory query builder", () => {
+	it("stems repeated suffixes in a single pass and leaves short roots and non-suffixes alone", () => {
+		const long = "es".repeat(30000);
+		expect(stem("widget" + long + "x")).toBe("widget" + long + "x");
+		expect(stem("widget" + long + "inged")).toBe("widget");
+		expect(stem("ties")).toBe("ties");
+		expect(["release", "releases", "released", "releasing"].map(stem)).toEqual(Array(4).fill("relea"));
+	});
+
 	it("quotes every term so FTS5 syntax is plain text", () => {
 		expect(ftsQuery('the "sqlite" busy_timeout* col:title NEAR(a b) ^start AND OR NOT -x +y')).toBe(
 			'"sqlite" OR "busy" OR "timeout" OR "col" OR "title" OR "near" OR "start"',
@@ -284,6 +292,14 @@ describe("MemoryStore", () => {
 		const title = add(store, { title: "Widget factory", keywords: "misc" });
 		add(new MemoryStore(db, "repo-b"), { title: "Widget elsewhere" });
 		expect(store.search('Widget "*').map((hit) => hit.id)).toEqual([title.id, keywords.id, body.id]);
+		expect(store.documentFrequencies(["widget", "widgets", "alpha", "missing"])).toEqual(
+			new Map([
+				["widget", 3],
+				["widgets", 3],
+				["alpha", 1],
+				["missing", 0],
+			]),
+		);
 		expect(store.search("nothing-matches")).toEqual([]);
 		expect(() => add(store, { title: "widget FACTORY" })).toThrow(/Similar memory/);
 	});

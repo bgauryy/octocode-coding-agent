@@ -7,17 +7,22 @@
 use crate::watch_filter::{Passed, RawEvent, WatchFilter};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::PathBuf;
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// The host calls registration synchronously. A stuck filesystem must not hold its event
+/// loop indefinitely. The change-notice pool retries unsuccessful watches on refresh.
+const WATCH_WAIT: Duration = Duration::from_secs(1);
 
 /// Receives the events that passed the filter.
 pub type Sink = Arc<dyn Fn(Vec<Passed>) + Send + Sync>;
 
 enum Command {
     Event(Event),
-    Watch(PathBuf, bool, Sender<Result<(), String>>),
+    Watch(PathBuf, bool, SyncSender<Result<(), String>>),
     Unwatch(PathBuf),
     Held(Vec<PathBuf>),
     Stop,
@@ -25,6 +30,7 @@ enum Command {
 
 pub struct DirWatcher {
     commands: Sender<Command>,
+    registering: Arc<AtomicBool>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -36,6 +42,27 @@ fn now_ms() -> u64 {
         })
 }
 
+/// macOS adds the path before starting its stream. A failed start can therefore leave a
+/// registration behind, just like a successful watch whose caller already timed out.
+fn finish_watch(
+    result: Result<(), String>,
+    busy: &AtomicBool,
+    reply: SyncSender<Result<(), String>>,
+    undo: impl FnOnce(),
+) {
+    if result.is_err() {
+        undo();
+        busy.store(false, Ordering::Release);
+        let _ = reply.send(result);
+    } else {
+        // The rendezvous lets us distinguish a committed watch from a late success.
+        busy.store(false, Ordering::Release);
+        if reply.send(result).is_err() {
+            undo();
+        }
+    }
+}
+
 impl DirWatcher {
     /// Starts the thread; `Err` when the platform watcher cannot be created.
     ///
@@ -43,7 +70,9 @@ impl DirWatcher {
     /// The native watcher or its thread could not start.
     pub fn start(root: PathBuf, settle_ms: u64, sink: Sink) -> Result<Self, String> {
         let (commands, inbox) = mpsc::channel::<Command>();
-        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+        let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(0);
+        let registering = Arc::new(AtomicBool::new(false));
+        let busy = Arc::clone(&registering);
         let feed = commands.clone();
         let thread = std::thread::Builder::new()
             .name("octocode-dir-watch".to_owned())
@@ -55,7 +84,9 @@ impl DirWatcher {
                         }
                     }) {
                         Ok(watcher) => {
-                            let _ = ready_tx.send(Ok(()));
+                            if ready_tx.send(Ok(())).is_err() {
+                                return;
+                            }
                             watcher
                         }
                         Err(error) => {
@@ -102,8 +133,10 @@ impl DirWatcher {
                             } else {
                                 RecursiveMode::NonRecursive
                             };
-                            let _ =
-                                reply.send(watcher.watch(&dir, mode).map_err(|e| e.to_string()));
+                            let result = watcher.watch(&dir, mode).map_err(|e| e.to_string());
+                            finish_watch(result, &busy, reply, || {
+                                let _ = watcher.unwatch(&dir);
+                            });
                         }
                         Ok(Command::Unwatch(dir)) => {
                             let _ = watcher.unwatch(&dir);
@@ -121,11 +154,12 @@ impl DirWatcher {
             })
             .map_err(|error| error.to_string())?;
         ready_rx
-            .recv()
+            .recv_timeout(WATCH_WAIT)
             .map_err(|error| error.to_string())
             .and_then(|started| started)?;
         Ok(Self {
             commands,
+            registering,
             thread: Mutex::new(Some(thread)),
         })
     }
@@ -135,11 +169,28 @@ impl DirWatcher {
     /// # Errors
     /// The directory cannot be watched (for example, it does not exist).
     pub fn watch(&self, dir: PathBuf, recursive: bool) -> Result<(), String> {
-        let (reply, answer) = mpsc::channel();
-        self.commands
-            .send(Command::Watch(dir, recursive, reply))
-            .map_err(|error| error.to_string())?;
-        answer.recv().map_err(|error| error.to_string())?
+        self.watch_with_timeout(dir, recursive, WATCH_WAIT)
+    }
+
+    fn watch_with_timeout(
+        &self,
+        dir: PathBuf,
+        recursive: bool,
+        wait: Duration,
+    ) -> Result<(), String> {
+        // One refresh can register dozens of roots. Once one times out, don't wait
+        // behind the same blocked worker for every remaining directory.
+        if self.registering.swap(true, Ordering::AcqRel) {
+            return Err("directory watcher is still registering a path".into());
+        }
+        let (reply, answer) = mpsc::sync_channel(0);
+        if let Err(error) = self.commands.send(Command::Watch(dir, recursive, reply)) {
+            self.registering.store(false, Ordering::Release);
+            return Err(error.to_string());
+        }
+        answer
+            .recv_timeout(wait)
+            .map_err(|error| error.to_string())?
     }
 
     pub fn unwatch(&self, dir: PathBuf) {

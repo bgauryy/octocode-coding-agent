@@ -90,6 +90,7 @@ export function buildBaseOptions(
 		onRateLimit: options?.onRateLimit,
 		onResponse: options?.onResponse,
 		onProviderStreamEvent: options?.onProviderStreamEvent,
+		streamDelivery: options?.streamDelivery,
 		timeoutMs: options?.timeoutMs,
 		streamIdleTimeoutMs: options?.streamIdleTimeoutMs,
 		maxRetries: options?.maxRetries,

@@ -266,7 +266,7 @@ export function foregroundOperations(
 			const kept = handoff ? new KeptOutput() : undefined;
 			const refusal = new RefusalWatch();
 			const stop = () => {
-				killTree(pid);
+				killTree(pid, KILL_GRACE_MS, child);
 				waiter.stopped();
 			};
 			const read = (chunk: Buffer) => {

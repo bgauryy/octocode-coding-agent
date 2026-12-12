@@ -59,6 +59,7 @@ export function anthropicSdkInput(
 		toolChoice:
 			typeof choice === "object" ? { type: "tool", toolName: choice.name } : choice === "any" ? "required" : choice,
 		includeRawChunks: true,
+		finalizeOutput: events.finalizeOutput,
 		finalizeRequest: (body) => {
 			if (body && typeof body === "object") (body as Record<string, unknown>).stream = true;
 		},

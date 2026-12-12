@@ -12,7 +12,8 @@ import { DefaultResourceLoader } from "../../src/core/resource-loader.ts";
 import { createTestSession } from "../helpers/session.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { SettingsManager } from "../../src/core/settings-manager.ts";
-import { resetOctocodeEnv, tmp, trustFolder } from "./helpers.ts";
+import { grantFolderWhenReady } from "../../src/octocode/trust/grants.ts";
+import { resetOctocodeEnv, tmp } from "./helpers.ts";
 import { testFeatures } from "../helpers/features.ts";
 import { nativeFeatureSet } from "../helpers/native-features.ts";
 
@@ -107,7 +108,8 @@ export async function headless(options: HeadlessOptions = {}) {
 		options.env ?? {},
 	);
 	fs.mkdirSync(path.join(root, "agent"), { recursive: true });
-	trustFolder(cwd);
+	// A resumed fixture can still have a session writer using the same database.
+	await grantFolderWhenReady(cwd, "folder", { source: "command", surface: "cli" });
 
 	const faux = createFauxCore({
 		provider: "faux",

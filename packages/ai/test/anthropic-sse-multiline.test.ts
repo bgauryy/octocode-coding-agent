@@ -3,7 +3,7 @@ import { repairAnthropicSse } from "../src/api/ai-sdk/anthropic-sse.ts";
 
 async function run(text: string): Promise<string> {
 	const response = repairAnthropicSse(new Response(text, { status: 200 }));
-	return await response.text();
+	return response.text();
 }
 
 /** Joins the data lines of each event with \n, as an SSE client does. */

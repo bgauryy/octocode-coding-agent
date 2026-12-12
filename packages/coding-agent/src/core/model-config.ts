@@ -2,186 +2,32 @@
 
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { ProviderCompatSchema } from "@octocodeai/octocode-ai/providers/compat-schema";
-import {
-	ModelCostSchema,
-	ModelInputLimitsSchema,
-	ModelInputModalitySchema,
-	ModelPromptCacheSchema,
-	ProviderProfileSchema,
-	ThinkingLevelMapSchema,
-} from "@octocodeai/octocode-ai/providers/model-schema";
-import { type Static, Type } from "typebox";
 import { formatValidationPath } from "@octocodeai/octocode-ai/utils/validation";
-import { compileLazily } from "../utils/compile-lazily.ts";
 import { getModelsPath, providerFallbackDirs } from "../config.ts";
 import { configDiscovery, discoveryInput } from "./discovery/service.ts";
 import { providerSourceGate } from "./provider-sources/gate.ts";
 import { jsonErrorLocation, stripJsonComments } from "@octocodeai/octocode-common/json";
 import { normalizePath } from "@octocodeai/octocode-common/paths";
 import { stripBom } from "@octocodeai/octocode-common/text";
-import { CachePreferenceProperties } from "./cache-preferences-schema.ts";
-import { ModelFlagProperties } from "./model-config/model-flags.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import { modelsJsonWarnings, type ModelsJsonFieldNames } from "./model-config/warnings.ts";
-import { ProviderCredentialProperties } from "./model-config/credentials.ts";
+import { modelsJsonWarnings } from "./model-config/warnings.ts";
 import { baseUrlCredentialErrors, deepFreeze, usesSecretCommand } from "./model-config/provider-checks.ts";
 import { officialEntryProblem } from "./model-config/builtin-guard.ts";
 import { ModelsDiagnostics, type ModelsProject, untrustedProjectModelsWarning } from "./model-config/project.ts";
-import {
-	HeadersSchema,
-	ModelFieldDescriptions,
-	RateGroupSchema,
-	RequestsPerMinuteSchema,
-	RequestsPerMinuteSharedSchema,
-	SamplingParamsByThinkingLevelSchema,
-	SamplingParamsFieldSchema,
-	TokensPerMinuteSchema,
-} from "./model-config/schema-parts.ts";
 import { applyEnvKeyConsent } from "./model-config/env-key-consent.ts";
 import { mergeProviderScopes, type ScopedDefinition } from "./model-config/scope-merge.ts";
 
-const ModelDefinitionSchema = Type.Object({
-	...ModelFlagProperties,
-	id: Type.String({ minLength: 1, description: "Model ID sent to the API." }),
-	name: Type.Optional(Type.String({ minLength: 1, description: ModelFieldDescriptions.name })),
-	api: Type.Optional(Type.String({ minLength: 1, description: "Overrides the provider api." })),
-	baseUrl: Type.Optional(Type.String({ minLength: 1, description: "Overrides the provider baseUrl." })),
-	reasoning: Type.Optional(Type.Boolean({ default: false, description: ModelFieldDescriptions.reasoning })),
-	thinkingLevelMap: Type.Optional(ThinkingLevelMapSchema),
-	input: Type.Optional(
-		Type.Array(ModelInputModalitySchema, { default: ["text"], description: ModelFieldDescriptions.input }),
-	),
-	inputLimits: Type.Optional(ModelInputLimitsSchema),
-	cost: Type.Optional(ModelCostSchema),
-	promptCache: Type.Optional(ModelPromptCacheSchema),
-	contextWindow: Type.Optional(
-		Type.Number({ exclusiveMinimum: 0, default: 128000, description: ModelFieldDescriptions.contextWindow }),
-	),
-	maxTokens: Type.Optional(
-		Type.Number({ exclusiveMinimum: 0, default: 16384, description: ModelFieldDescriptions.maxTokens }),
-	),
-	samplingParams: Type.Optional(SamplingParamsFieldSchema),
-	samplingParamsByThinkingLevel: Type.Optional(SamplingParamsByThinkingLevelSchema),
-	headers: Type.Optional(HeadersSchema),
-	compat: Type.Optional(ProviderCompatSchema),
-	requestsPerMinute: Type.Optional(RequestsPerMinuteSchema),
-	requestsPerMinuteShared: Type.Optional(RequestsPerMinuteSharedSchema),
-	rateGroup: Type.Optional(RateGroupSchema),
-	tokensPerMinute: Type.Optional(TokensPerMinuteSchema),
-});
-
-const ModelOverrideSchema = Type.Object({
-	...ModelFlagProperties,
-	name: Type.Optional(Type.String({ minLength: 1, description: ModelFieldDescriptions.name })),
-	reasoning: Type.Optional(Type.Boolean({ description: ModelFieldDescriptions.reasoning })),
-	thinkingLevelMap: Type.Optional(ThinkingLevelMapSchema),
-	input: Type.Optional(Type.Array(ModelInputModalitySchema, { description: ModelFieldDescriptions.input })),
-	inputLimits: Type.Optional(ModelInputLimitsSchema),
-	cost: Type.Optional(Type.Partial(ModelCostSchema)),
-	promptCache: Type.Optional(ModelPromptCacheSchema),
-	contextWindow: Type.Optional(Type.Number({ exclusiveMinimum: 0, description: ModelFieldDescriptions.contextWindow })),
-	maxTokens: Type.Optional(Type.Number({ exclusiveMinimum: 0, description: ModelFieldDescriptions.maxTokens })),
-	samplingParams: Type.Optional(SamplingParamsFieldSchema),
-	samplingParamsByThinkingLevel: Type.Optional(SamplingParamsByThinkingLevelSchema),
-	headers: Type.Optional(HeadersSchema),
-	compat: Type.Optional(ProviderCompatSchema),
-	requestsPerMinute: Type.Optional(RequestsPerMinuteSchema),
-	requestsPerMinuteShared: Type.Optional(RequestsPerMinuteSharedSchema),
-	rateGroup: Type.Optional(RateGroupSchema),
-	tokensPerMinute: Type.Optional(TokensPerMinuteSchema),
-});
-
-/** Model fields a provider sets once for all its models; a model's own entry or override wins. */
-const ProviderDefaultsSchema = Type.Object(
-	{
-		reasoning: Type.Optional(Type.Boolean({ description: ModelFieldDescriptions.reasoning })),
-		thinkingLevelMap: Type.Optional(ThinkingLevelMapSchema),
-		input: Type.Optional(Type.Array(ModelInputModalitySchema, { description: ModelFieldDescriptions.input })),
-		inputLimits: Type.Optional(ModelInputLimitsSchema),
-		cost: Type.Optional(ModelCostSchema),
-		promptCache: Type.Optional(ModelPromptCacheSchema),
-		contextWindow: Type.Optional(
-			Type.Number({ exclusiveMinimum: 0, description: ModelFieldDescriptions.contextWindow }),
-		),
-		maxTokens: Type.Optional(Type.Number({ exclusiveMinimum: 0, description: ModelFieldDescriptions.maxTokens })),
-		samplingParams: Type.Optional(SamplingParamsFieldSchema),
-		samplingParamsByThinkingLevel: Type.Optional(SamplingParamsByThinkingLevelSchema),
-		compat: Type.Optional(ProviderCompatSchema),
-	},
-	{
-		description:
-			"Fields applied to every model of this provider, built-in and custom. A model's own field wins, then its modelOverrides entry, then these defaults, then built-in model data.",
-	},
-);
-
-const ProviderConfigSchema = Type.Object({
-	...CachePreferenceProperties,
-	name: Type.Optional(Type.String({ minLength: 1, description: "Display name." })),
-	baseUrl: Type.Optional(
-		Type.String({ minLength: 1, description: "API base URL. Also applies to the provider's built-in models." }),
-	),
-	apiKey: Type.Optional(
-		Type.String({
-			minLength: 1,
-			description:
-				'Literal key, "$NAME" environment interpolation, "!command" output (the command runs on first use, not at startup), or "keychain:<name>" (the system keychain entry of service octocode, account <name>).',
-		}),
-	),
-	...ProviderCredentialProperties,
-	api: Type.Optional(
-		Type.String({
-			minLength: 1,
-			description:
-				'API for the provider\'s models, such as "openai-completions", "openai-responses", "anthropic-messages", or "google-generative-ai".',
-		}),
-	),
-	headers: Type.Optional(HeadersSchema),
-	compat: Type.Optional(ProviderCompatSchema),
-	requestsPerMinute: Type.Optional(RequestsPerMinuteSchema),
-	requestsPerMinuteShared: Type.Optional(RequestsPerMinuteSharedSchema),
-	rateGroup: Type.Optional(RateGroupSchema),
-	tokensPerMinute: Type.Optional(TokensPerMinuteSchema),
-	profile: Type.Optional(ProviderProfileSchema),
-	defaults: Type.Optional(ProviderDefaultsSchema),
-	authHeader: Type.Optional(
-		Type.Boolean({ default: false, description: "Whether to send the resolved API key as Authorization: Bearer." }),
-	),
-	models: Type.Optional(Type.Array(ModelDefinitionSchema)),
-	modelOverrides: Type.Optional(Type.Record(Type.String(), ModelOverrideSchema)),
-});
-
-const ModelsConfigProperties = {
-	providers: Type.Record(Type.String(), ProviderConfigSchema),
-};
-
-export const ModelsConfigSchema = Type.Object({
-	$schema: Type.Optional(Type.String()),
-	...ModelsConfigProperties,
-});
-
-/** Entry schemas rendered into docs/models-configuration.md. */
-export const ModelsJsonSchemas = {
-	provider: ProviderConfigSchema,
-	model: ModelDefinitionSchema,
-	modelOverride: ModelOverrideSchema,
-	defaults: ProviderDefaultsSchema,
-};
-
-/** The models.json validator, shared with the `/providers` editor (`provider-templates/models-file.ts`). */
-export const modelsConfigValidator = compileLazily(ModelsConfigSchema);
-
-const FIELD_NAMES: ModelsJsonFieldNames = {
-	root: Object.keys(ModelsConfigSchema.properties),
-	provider: Object.keys(ProviderConfigSchema.properties),
-	model: Object.keys(ModelDefinitionSchema.properties),
-	modelOverride: Object.keys(ModelOverrideSchema.properties),
-};
-
-export type ModelsJsonModel = Static<typeof ModelDefinitionSchema>;
-export type ModelsJsonModelOverride = Static<typeof ModelOverrideSchema>;
-export type ModelsJsonProvider = Static<typeof ProviderConfigSchema>;
-export type ModelsJsonProviderDefaults = Static<typeof ProviderDefaultsSchema>;
+import { FIELD_NAMES, modelsConfigValidator, type ModelsJsonProvider } from "./model-config/schema.ts";
+import { normalizeProviders } from "./model-config/normalize.ts";
+export {
+	ModelsConfigSchema,
+	ModelsJsonSchemas,
+	modelsConfigValidator,
+	type ModelsJsonModel,
+	type ModelsJsonModelOverride,
+	type ModelsJsonProvider,
+	type ModelsJsonProviderDefaults,
+} from "./model-config/schema.ts";
 
 /** One immutable load of models.json. */
 export class ModelConfig {
@@ -324,6 +170,8 @@ export class ModelConfig {
 			return new ModelConfig(new Map(), `Failed to parse models.json: ${jsonErrorLocation(error)}\n\nFile: ${path}`);
 		}
 
+		const problem = normalizeProviders(parsed);
+		if (problem) return new ModelConfig(new Map(), `Invalid models.json schema: ${problem}\n\nFile: ${path}`);
 		const validateModelsConfig = modelsConfigValidator();
 		if (!validateModelsConfig.Check(parsed)) {
 			const errors =

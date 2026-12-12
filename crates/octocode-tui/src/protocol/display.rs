@@ -263,6 +263,20 @@ tagged_union! {
 }
 
 impl DisplayBlock {
+    /// Probe without cloning chart points, tree nodes or table rows on the layout path.
+    pub fn is_rich(&self) -> bool {
+        matches!(
+            self,
+            Self::Table(_)
+                | Self::Tree(_)
+                | Self::Gauge(_)
+                | Self::Sparkline(_)
+                | Self::BarChart(_)
+                | Self::Chart(_)
+                | Self::Canvas(_)
+        )
+    }
+
     /// The block's plain rendering: the fallback for a surface that does not know its type.
     pub fn text(&self) -> &str {
         match self {
@@ -392,7 +406,7 @@ pub fn clip_text(text: &str, max: usize) -> String {
     if max == 0 {
         return String::new();
     }
-    if text.encode_utf16().count() <= max {
+    if text.encode_utf16().nth(max).is_none() {
         return text.to_string();
     }
     let room = max - 1;
@@ -412,9 +426,14 @@ pub fn clip_text(text: &str, max: usize) -> String {
 
 /// `clip`: one sanitized line of at most `max` characters, ending in `…` when cut.
 pub fn clip(text: &str, max: usize) -> String {
-    let clean = sanitize_terminal_text(text).replace('\t', " ");
-    let first = clean.split('\n').next().unwrap_or("");
-    clip_text(first.trim(), max)
+    let clean = crate::text::sanitize_terminal_text(text);
+    let first = clean.split('\n').next().unwrap_or("").trim();
+    let clipped = clip_text(first, max);
+    if clipped.contains('\t') {
+        clipped.replace('\t', " ")
+    } else {
+        clipped
+    }
 }
 
 /// `bodyLines`: output as display rows: terminal controls stripped, tabs widened to the next tab stop of four columns, blank rows at both

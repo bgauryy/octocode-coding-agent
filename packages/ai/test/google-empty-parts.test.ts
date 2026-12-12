@@ -28,7 +28,7 @@ function assistant(content: AssistantMessage["content"], other = false): Assista
 		...(other ? { provider: "anthropic", api: "anthropic-messages", model: "claude" } : {}),
 		content,
 		stopReason: "stop",
-	} as AssistantMessage;
+	};
 }
 
 function expectNoEmptyParts(body: Awaited<ReturnType<typeof send>>) {
@@ -36,9 +36,7 @@ function expectNoEmptyParts(body: Awaited<ReturnType<typeof send>>) {
 	if (body.systemInstruction) expect(body.systemInstruction.parts?.length ?? 0).toBeGreaterThan(0);
 }
 
-const user = (
-	content: Extract<Message, { role: "user" }>["content"],
-): Message => ({
+const user = (content: Extract<Message, { role: "user" }>["content"]): Message => ({
 	role: "user",
 	content,
 	timestamp: 0,

@@ -14,6 +14,7 @@
 import { parseQuotaHeaders, type ProviderResponse, type QuotaReading } from "@octocodeai/octocode-ai";
 import { type AgentDb, providerQuota } from "../../../../db/src/api.ts";
 import { sharedAgentDb, sharedAgentDbWriter } from "../../storage/database.ts";
+import { sharedProviderStore } from "./shared-provider-store.ts";
 import { recordProblem } from "../diagnostics-log.ts";
 
 /** Where readings are shared with other processes. */
@@ -98,22 +99,16 @@ export class ProviderQuotas {
 	private readonly writtenAt = new Map<string, number>();
 	/** Store reads kept for {@link SHARED_READ_TTL_MS}: by provider, and `undefined` for the all-providers read. */
 	private readonly sharedReads = new Map<string | undefined, { at: number; readings: QuotaReading[] }>();
-	private store: QuotaStore | undefined;
-	/** The store failed: told once per process, then this process keeps working from its own readings. */
-	private reported = false;
-
-	private readonly openStore: () => QuotaStore;
+	private readonly shared: ReturnType<typeof sharedProviderStore<QuotaStore>>;
 	readonly now: () => number;
-	private readonly onStoreError: (error: unknown) => void;
 
 	constructor(
 		openStore: () => QuotaStore,
 		now: () => number = () => Date.now(),
 		onStoreError: (error: unknown) => void = (error) => recordProblem("provider-quota", error),
 	) {
-		this.openStore = openStore;
+		this.shared = sharedProviderStore(openStore, onStoreError);
 		this.now = now;
-		this.onStoreError = onStoreError;
 	}
 
 	/** Records the readings a response of `provider` carries in its headers; nothing when it carries none. */
@@ -142,7 +137,7 @@ export class ProviderQuotas {
 			if (!planMoved && last !== undefined && now - last < QUOTA_WRITE_INTERVAL_MS) continue;
 			this.writtenAt.set(provider, now);
 			const windows = [...(this.latest.get(provider)?.values() ?? [])];
-			void this.shared((store) => store.write(windows))?.catch((error: unknown) => this.report(error));
+			this.shared.write((store) => store.write(windows));
 		}
 	}
 
@@ -169,26 +164,9 @@ export class ProviderQuotas {
 		const now = this.now();
 		const kept = this.sharedReads.get(key);
 		if (kept && now - kept.at < SHARED_READ_TTL_MS) return kept.readings;
-		const readings = this.shared(read) ?? [];
+		const readings = this.shared.read(read) ?? [];
 		this.sharedReads.set(key, { at: now, readings });
 		return readings;
-	}
-
-	/** Runs `use` on the shared store; a store that cannot open or answer is reported once and leaves this process's copy. */
-	private shared<T>(use: (store: QuotaStore) => T): T | undefined {
-		try {
-			this.store ??= this.openStore();
-			return use(this.store);
-		} catch (error) {
-			this.report(error);
-			return undefined;
-		}
-	}
-
-	private report(error: unknown): void {
-		if (this.reported) return;
-		this.reported = true;
-		this.onStoreError(error);
 	}
 }
 

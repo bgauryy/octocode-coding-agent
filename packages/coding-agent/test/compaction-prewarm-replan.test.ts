@@ -65,6 +65,21 @@ describe("a prewarm plan that was dropped", () => {
 		expect(prewarm.due(nearThreshold, model, settings)).toBe(false);
 	});
 
+	it.each([
+		["summary length", {}, { summaryChars: 2000 }],
+		["automatic compaction disabled", {}, { enabled: false }],
+		["provider API", { api: "anthropic-messages" }, {}],
+		["model output limit", { maxTokens: 8192 }, {}],
+		["model input ceiling", { inputLimits: { maxInputTokens: 51000 } }, {}],
+	] as const)("drops stale preparation after a change in %s", (_name, overrides, limits) => {
+		const { events, prewarm, manager } = planned();
+		const next = Object.assign({}, model, overrides);
+		const nextSettings = { ...settings, ...limits };
+		prewarm.dropIfStale(next, nextSettings, undefined, manager);
+		expect(events[0].signal.aborted).toBe(true);
+		expect(prewarm.take(manager.getBranch(), manager.getSessionId(), next, nextSettings)).toBeUndefined();
+	});
+
 	it("can replan immediately after an edit to the input of the active summary", () => {
 		const { manager, prewarm, events } = planned();
 		const user = manager.getBranch().find((entry) => entry.type === "message" && entry.message.role === "user")!;

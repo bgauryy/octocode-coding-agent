@@ -62,12 +62,18 @@ afterEach(async () => {
 	}
 });
 
-function setup() {
+function setup(limit?: number) {
 	const cwd = fs.realpathSync(tmp("octocode-queue-cwd-"));
 	const f = fakeHost();
 	const team = new Team(f.api);
 	teams.push(team);
-	const control = registerAgentTool(f.api, { profiles: () => new Map(), team, permission: fakePermission() });
+	const permission = fakePermission();
+	const control = registerAgentTool(f.api, {
+		profiles: () => new Map(),
+		team,
+		permission,
+		limits: limit ? { maxSubagents: limit, maxPoolSubagents: limit, lingerSeconds: 0 } : undefined,
+	});
 	controls.push(control);
 	const ctx = fakeCtx({ cwd, hasUI: true });
 	Object.assign(ctx.ui, { confirm: async () => true });
@@ -99,7 +105,7 @@ function setup() {
 		const started = await run({ task: "slow background", background: true, paths });
 		return started.details.id as string;
 	};
-	return { ...f, team, control, ctx, run, cwd, store, leases, holder };
+	return { ...f, team, permission, control, ctx, run, cwd, store, leases, holder };
 }
 
 const textOf = (result: { content: Array<{ text?: string }> }) => result.content[0]?.text ?? "";
@@ -224,6 +230,27 @@ describe("a holder that is not a running child of this session", () => {
 });
 
 describe("a foreground start behind a sibling's paths", () => {
+	it("returns the last slot when a queued sibling reserves its paths during approval", async () => {
+		const s = setup(1);
+		const check = s.permission.check.bind(s.permission);
+		let sibling: string | undefined;
+		vi.spyOn(s.permission, "check").mockImplementationOnce(async (...args) => {
+			const queued = await s.run({ task: "report back", background: true, paths: ["a.ts"] });
+			expect(queued.details.queued).toBe(true);
+			sibling = queued.details.id;
+			expect(s.leases()).toEqual([`${sibling}:a.ts`]);
+			return check(...args);
+		});
+		const lines: string[] = [];
+		const result = await s.run({ task: "report back", paths: ["a.ts"] }, undefined, (update) =>
+			lines.push(textOf(update)),
+		);
+		expect(lines).toContain(`waiting for ${sibling} to report before it reserves a.ts`);
+		expect(result.details.status).toBe("done");
+		await s.control.settle();
+		expect(s.leases()).toEqual([]);
+	});
+
 	it("waits with a progress line, then runs and reports once the sibling is released", async () => {
 		const s = setup();
 		const first = await s.holder(["a.ts"]);

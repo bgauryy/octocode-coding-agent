@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { listenLoopback } from "./e2e-mocks.ts";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, type JsonObject } from "@octocodeai/octocode-ai";
 import { afterEach, expect, it, vi } from "vitest";
 import { DefaultResourceLoader } from "../../src/core/resource-loader.ts";
@@ -46,19 +46,13 @@ async function fixture(registered = false, configured = false) {
 			`data: ${JSON.stringify({ id: "child", object: "chat.completion.chunk", created: 0, model: "fixture", choices: [{ index: 0, delta: { role: "assistant", content: "done: CHILD_COMPLETE" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })}\n\ndata: [DONE]\n\n`,
 		);
 	});
-	await new Promise<void>((resolve, reject) => {
-		server.once("error", reject);
-		server.listen(0, "127.0.0.1", () => {
-			server.removeListener("error", reject);
-			resolve();
-		});
-	});
+	const fixturePort = await listenLoopback(server);
 	fs.writeFileSync(
 		path.join(agentDir, "models.json"),
 		JSON.stringify({
 			providers: {
 				"fixture-local": {
-					baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
+					baseUrl: `http://127.0.0.1:${fixturePort}/v1`,
 					apiKey: "fixture-key",
 					api: "openai-completions",
 					models: [

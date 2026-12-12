@@ -89,3 +89,32 @@ describe("agent event retention", () => {
 		expect(ids("ws")).toEqual(["newest"]);
 	});
 });
+
+it("keeps lifecycle cursors and audit lookups scoped beyond SQLite's variable limit", () => {
+	const names = Array<string>(250_001).fill("unused");
+	names.push("agent");
+	const scope = { workspaces: [...names, "ws"] };
+	for (const [id, workspace, type] of [
+		["first", "ws", "update"],
+		["outside", "other", "update"],
+		["old", "ws", "delete"],
+		["second", "ws", "update"],
+		["latest", "ws", "delete"],
+	] as const) {
+		agentEvents.append(agent.db, workspace, {
+			id,
+			time: new Date(NOW).toISOString(),
+			name: "agent",
+			parentId: null,
+			sessionId: "s",
+			type,
+			data: { detail: "silent" },
+			version: 1,
+		});
+	}
+	const rows = agentEvents.since(agent.db, 0, scope, 2);
+	expect(rows.map((row) => row.id)).toEqual(["first", "old"]);
+	expect(agentEvents.since(agent.db, rows[1].seq, scope).map((row) => row.id)).toEqual(["second", "latest"]);
+	expect(agentEvents.silences(agent.db, names, scope).map((row) => row.id)).toEqual(["second", "first"]);
+	expect(agentEvents.lastDeletes(agent.db, names).map((row) => row.id)).toEqual(["latest"]);
+});

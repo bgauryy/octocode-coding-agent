@@ -70,17 +70,9 @@ export function registerChangeNotices(
 		const session = ctx?.sessionManager.getSessionId();
 		if (!found || !session) return [];
 		const delegated = isSubagent ? env[BACKLOG_ITEM_ENV]?.trim() : undefined;
-		const snap = backlog.snapshot(found.agent.db, found.workspace.id);
-		const mine = snap.items.filter(
-			(row) =>
-				row.seq !== null &&
-				(delegated
-					? `B${row.seq}` === delegated
-					: row.state === "ongoing" && (row.assignee === session || row.assignee === team.id)),
-		);
+		const mine = backlog.heldItemPaths(found.agent.db, found.workspace.id, session, team.id, delegated);
 		return mine.flatMap((row) => {
-			const item = backlog.itemBySeq(found.agent.db, found.workspace.id, row.seq);
-			return (item?.paths ?? "")
+			return row.paths
 				.split("\n")
 				.filter(Boolean)
 				.map((path) => ({ path, item: `B${row.seq}` }));
@@ -93,7 +85,8 @@ export function registerChangeNotices(
 		held: () => {
 			const me = team.id ? team.members().find((member) => member.id === team.id) : undefined;
 			const locks = (me?.locks ?? []).map((path) => ({ path }));
-			const items = heldItems().filter((entry) => !locks.some((lock) => lock.path === entry.path));
+			const locked = new Set(locks.map((lock) => lock.path));
+			const items = heldItems().filter((entry) => !locked.has(entry.path));
 			return [...locks, ...items];
 		},
 		edits: (sinceMs) =>
@@ -132,14 +125,23 @@ export function registerChangeNotices(
 		related: () => settings().relatedChangeNotices !== false,
 		...(options.now ? { now: options.now } : {}),
 	});
-	const enabled = () => settings().changeNotices !== false && team.id !== undefined;
+	const enabled = () => ctx !== undefined && settings().changeNotices !== false && team.id !== undefined;
 	const flush = async () => {
 		if (!enabled()) return notices.stop();
 		notices.refresh();
 		notices.flush();
 	};
 
+	const writes = new Map<string, () => void>();
+	const reset = () => {
+		for (const ended of writes.values()) ended();
+		writes.clear();
+		ctx = undefined;
+		notices.setRunning(false);
+		notices.stop();
+	};
 	api.bus.on("session_start", async (_event, context) => {
+		if (ctx) reset();
 		ctx = context;
 	});
 	api.bus.on("agent_start", async () => {
@@ -151,6 +153,7 @@ export function registerChangeNotices(
 		notices.setRunning(false);
 		// A reservation taken or released in the run changes what is watched before the next change arrives.
 		if (enabled()) notices.refresh();
+		else notices.stop();
 	});
 	/** What a tool call is about to write: `file`/`edit` its own paths, `bash` what its parse names; undefined for a read. */
 	const targetsOf = (toolName: string, args: unknown, cwd: string): OwnTargets | undefined => {
@@ -164,19 +167,16 @@ export function registerChangeNotices(
 		if (targets === "unconfined") return unconfined;
 		return targets.length > 0 ? targets : undefined;
 	};
-	const writes = new Map<string, () => void>();
 	api.bus.on("tool_execution_start", async (event) => {
 		const targets = targetsOf(event.toolName, event.args, ctx?.cwd ?? process.cwd());
+		writes.get(event.toolCallId)?.();
 		if (targets !== undefined) writes.set(event.toolCallId, notices.writeStarted(targets));
+		else writes.delete(event.toolCallId);
 	});
 	api.bus.on("tool_execution_end", async (event) => {
 		writes.get(event.toolCallId)?.();
 		writes.delete(event.toolCallId);
 		if (event.toolName === "coordinate" && enabled()) notices.refresh();
 	});
-	api.bus.on("session_shutdown", async () => {
-		for (const ended of writes.values()) ended();
-		writes.clear();
-		notices.stop();
-	});
+	api.bus.on("session_shutdown", async () => reset());
 }

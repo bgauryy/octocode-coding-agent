@@ -1,6 +1,7 @@
 //! In-process `napi-rs` addon exposing the Rust core layers (policy, session, pool, fs/archive, process/codec) to Node.
 
 pub mod application_projection;
+pub mod coordination;
 pub mod dir_watch;
 pub mod edit_engine;
 pub mod file_guard;
@@ -14,6 +15,7 @@ pub mod sse_decoder;
 
 use napi::bindgen_prelude::{Function, Unknown, spawn, within_runtime_if_available};
 use napi::threadsafe_function::ThreadsafeFunctionCallMode;
+
 use napi_derive::napi;
 use octocode_core_ai::cancellation::Cancellation;
 use octocode_core_contracts::host::HostPort;
@@ -230,6 +232,13 @@ async fn recv_event(
     mut closed: watch::Receiver<bool>,
 ) -> Option<PoolEvent> {
     let mut rx = events.lock().await;
+    next_queued(&mut rx, &mut closed).await
+}
+
+async fn next_queued(
+    rx: &mut mpsc::UnboundedReceiver<PoolEvent>,
+    closed: &mut watch::Receiver<bool>,
+) -> Option<PoolEvent> {
     loop {
         if let Ok(event) = rx.try_recv() {
             return Some(event);
@@ -239,7 +248,13 @@ async fn recv_event(
         }
         tokio::select! {
             event = rx.recv() => return event,
-            _ = closed.changed() => {}
+            changed = closed.changed() => {
+                // A dropped pool owner cannot signal shutdown again. Drain
+                // queued events without spinning on a closed watch channel.
+                if changed.is_err() {
+                    return rx.try_recv().ok();
+                }
+            }
         }
     }
 }
@@ -253,18 +268,7 @@ async fn recv_event_batch(
     max_batch: usize,
 ) -> Option<Vec<PoolEvent>> {
     let mut rx = events.lock().await;
-    let first = loop {
-        if let Ok(event) = rx.try_recv() {
-            break event;
-        }
-        if *closed.borrow_and_update() {
-            return None;
-        }
-        tokio::select! {
-            event = rx.recv() => break event?,
-            _ = closed.changed() => {}
-        }
-    };
+    let first = next_queued(&mut rx, &mut closed).await?;
     let limit = max_batch.max(1);
     let mut batch = Vec::with_capacity(limit.min(16));
     batch.push(first);
@@ -274,88 +278,10 @@ async fn recv_event_batch(
             Err(_) => break,
         }
     }
-    Some(coalesce_deltas(batch))
-}
-
-/// The unawaited `message_update` event of a text or thinking delta, as the pieces a join needs: the update's
-/// `assistantMessageEvent` when nothing else rides on the update or the delta, else `None`.
-fn plain_delta(event: &PoolEvent) -> Option<(&str, &serde_json::Value)> {
-    let PoolEvent::HostCall(call) = event else {
-        return None;
-    };
-    if !matches!(call.port, HostPort::Event) {
-        return None;
-    }
-    let request = call.payload.as_object()?;
-    if request.len() != 2 || request.get("ack")? != &serde_json::Value::Bool(false) {
-        return None;
-    }
-    let update = request.get("event")?.as_object()?;
-    if update.len() != 2 || update.get("type")?.as_str()? != "message_update" {
-        return None;
-    }
-    let inner = update.get("assistantMessageEvent")?.as_object()?;
-    let kind = inner.get("type")?.as_str()?;
-    if !matches!(kind, "text_delta" | "thinking_delta")
-        || inner
-            .keys()
-            .any(|key| !matches!(key.as_str(), "type" | "contentIndex" | "delta" | "partial"))
-    {
-        return None;
-    }
-    inner.get("delta")?.as_str()?;
-    inner.get("contentIndex")?.as_u64()?;
-    Some((kind, update.get("assistantMessageEvent")?))
-}
-
-/// Whether `next` continues `previous`'s delta: the same run, delta kind and block, both with or both without the
-/// message's `partial` (a later `partial` already holds the earlier text).
-fn continues(previous: &PoolEvent, next: &PoolEvent) -> bool {
-    let (PoolEvent::HostCall(a), PoolEvent::HostCall(b)) = (previous, next) else {
-        return false;
-    };
-    let (Some((kind_a, inner_a)), Some((kind_b, inner_b))) =
-        (plain_delta(previous), plain_delta(next))
-    else {
-        return false;
-    };
-    a.run_id == b.run_id
-        && kind_a == kind_b
-        && inner_a.get("contentIndex") == inner_b.get("contentIndex")
-        && inner_a.get("partial").is_some() == inner_b.get("partial").is_some()
-}
-
-/// Joins runs of consecutive deltas of one block of one run into the first one's call, so Node parses and delivers
-/// one event for a burst. Events are never reordered, and only unawaited deltas join: the host answers none of them.
-fn coalesce_deltas(batch: Vec<PoolEvent>) -> Vec<PoolEvent> {
-    let mut out: Vec<PoolEvent> = Vec::with_capacity(batch.len());
-    for event in batch {
-        match (out.last_mut(), event) {
-            (Some(last), event) if continues(last, &event) => {
-                if let (PoolEvent::HostCall(into), PoolEvent::HostCall(from)) = (last, event) {
-                    merge_delta(&mut into.payload, from.payload);
-                }
-            }
-            (_, event) => out.push(event),
-        }
-    }
-    out
-}
-
-fn merge_delta(into: &mut serde_json::Value, from: serde_json::Value) {
-    let mut from_inner = from;
-    let later = from_inner["event"]["assistantMessageEvent"].take();
-    let Some(inner) = into["event"]["assistantMessageEvent"].as_object_mut() else {
-        return;
-    };
-    if let Some(serde_json::Value::String(text)) = inner.get_mut("delta")
-        && let Some(more) = later.get("delta").and_then(serde_json::Value::as_str)
-    {
-        text.push_str(more);
-    }
-    if let Some(partial) = later.get("partial") {
-        inner.insert("partial".to_owned(), partial.clone());
-    }
+    // Batch the callback only. Every slim delta consumes one host-side
+    // partial snapshot, even when it does not require acknowledgement.
+    // The runtime's delta lane owns sampling and reports skipped entries.
+    Some(batch)
 }
 
 /// The prompt-cache state of an agent: the one rule (`cache_state` in the loop crate) applied to saved or live
@@ -469,7 +395,9 @@ impl NapiPoolHandle {
     #[napi]
     pub fn start_run(&self, run_json: String) -> napi::Result<()> {
         let run = serde_json::from_str(&run_json).map_err(|e| err(format!("invalid run: {e}")))?;
-        self.dispatch(PoolCommand::StartRun { run: Box::new(run) });
+        if !self.dispatch(PoolCommand::StartRun { run: Box::new(run) }) {
+            return Err(err("pool is closed or run id is already active"));
+        }
         Ok(())
     }
 
@@ -503,7 +431,6 @@ impl NapiPoolHandle {
     #[napi]
     pub fn shutdown(&self) {
         self.dispatch(PoolCommand::Shutdown);
-        self.closed.send_replace(true);
     }
 
     /// Take all queued events as JSON strings.
@@ -689,12 +616,17 @@ impl NapiPoolHandle {
     }
 
     fn dispatch(&self, cmd: PoolCommand) -> bool {
-        within_runtime_if_available(|| self.pool.handle_command(cmd))
+        let shutdown = matches!(cmd, PoolCommand::Shutdown);
+        let accepted = within_runtime_if_available(|| self.pool.handle_command(cmd));
+        if shutdown {
+            self.closed.send_replace(true);
+        }
+        accepted
     }
 }
 
 #[cfg(test)]
-mod coalesce_tests {
+mod batch_tests {
     use super::*;
     use octocode_core_contracts::host::HostCall;
     use serde_json::json;
@@ -724,18 +656,42 @@ mod coalesce_tests {
             .collect()
     }
 
-    #[test]
-    fn consecutive_deltas_of_one_block_join() {
-        let batch = vec![
-            delta("r", "text_delta", 0, "a", false),
-            delta("r", "text_delta", 0, "b", false),
-            delta("r", "text_delta", 0, "c", false),
-        ];
-        assert_eq!(texts(&coalesce_deltas(batch)), ["abc"]);
+    async fn receive(events: Vec<PoolEvent>) -> Vec<PoolEvent> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        for event in events {
+            tx.send(event).unwrap();
+        }
+        let (_owner, closed) = watch::channel(false);
+        recv_event_batch(&tokio::sync::Mutex::new(rx), closed, 64)
+            .await
+            .unwrap()
     }
 
-    #[test]
-    fn other_runs_kinds_blocks_awaited_and_interleaved_events_stay_apart() {
+    #[tokio::test]
+    async fn consecutive_deltas_share_a_callback_but_keep_their_snapshot_boundaries() {
+        for kind in ["text_delta", "thinking_delta"] {
+            let batch = vec![
+                delta("r", kind, 0, "a", false),
+                delta("r", kind, 0, "b", false),
+                delta("r", kind, 0, "c", false),
+            ];
+            assert_eq!(texts(&receive(batch).await), ["a", "b", "c"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn dropped_owner_drains_then_ends_even_when_a_sender_survives() {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let events = tokio::sync::Mutex::new(rx);
+        let (owner, closed) = watch::channel(false);
+        tx.send(delta("r", "text_delta", 0, "a", false)).unwrap();
+        drop(owner);
+        assert!(recv_event(&events, closed.clone()).await.is_some());
+        assert!(recv_event_batch(&events, closed, 64).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn other_runs_kinds_blocks_awaited_and_interleaved_events_stay_apart() {
         let pong = PoolEvent::Pong {
             id: "p".to_owned(),
             active_runs: 0,
@@ -751,7 +707,7 @@ mod coalesce_tests {
             delta("r2", "thinking_delta", 1, "g", false),
         ];
         assert_eq!(
-            texts(&coalesce_deltas(batch)),
+            texts(&receive(batch).await),
             ["a", "b", "c", "d", "e", "f", "-", "g"]
         );
     }

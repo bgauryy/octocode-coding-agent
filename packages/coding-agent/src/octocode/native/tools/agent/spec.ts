@@ -6,14 +6,18 @@ import { CACHE_CHOICES } from "../../../subagents/process/env.ts";
 import { reasonSchema } from "../../../shared/reason.ts";
 import { GOAL_DESCRIPTION } from "../../../team/identity.ts";
 import { maxRequests } from "../../../subagents/budget.ts";
-import { maxPoolSubagents, maxSubagents } from "../../../subagents/claim.ts";
+import { swarmLimits, type SwarmLimits } from "../../../subagents/claim.ts";
 import { runnerField } from "../../../subagents/runner-task.ts";
 
 /**
  * The `agent` tool's declaration: its name, label, description and parameters. Built at registration, so the description
  * names the subagent limit in force for that session, and `runner` is declared only when `runners` names an installed runnable CLI.
  */
-export function agentToolSpec(runners: readonly string[] = [], desktop = false) {
+export function agentToolSpec(
+	runners: readonly string[] = [],
+	desktop = false,
+	limits: Pick<Required<SwarmLimits>, "maxSubagents" | "maxPoolSubagents"> = swarmLimits(process.env),
+) {
 	// The default the description names: a profile without its own `maxRequests` has it (`budget.ts`).
 	const requests = maxRequests() || "off";
 	const spec = {
@@ -23,7 +27,7 @@ export function agentToolSpec(runners: readonly string[] = [], desktop = false) 
 		promptSnippet: renderPrompt("tools/agent/snippet.md"),
 		description:
 			"Delegate a self-contained task (fresh by default; fork copies chat). " +
-			`Foreground returns report; background returns id (report later). Limit: ${maxSubagents(process.env)} process (${maxPoolSubagents(process.env)} pooled); extras queue.`,
+			`Foreground returns report; background returns id (report later). Limit: ${limits.maxSubagents} process (${limits.maxPoolSubagents} pooled); extras queue.`,
 		parameters: Type.Object({
 			skills: Type.Optional(
 				Type.Array(Type.String(), {

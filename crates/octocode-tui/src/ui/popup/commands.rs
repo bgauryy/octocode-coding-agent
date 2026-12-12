@@ -1,135 +1,28 @@
-//! The host's command catalog as the `/` menu lists it.
+//! Slash completions also have built-ins before a host catalog arrives.
 
 use super::*;
-use std::cell::RefCell;
+use crate::ui::command_menu;
 use std::rc::Rc;
 
-// ---------------------------------------------------------------------------------------------------------------
-// Command catalog (`menuCommands`, `commandSuggestions`)
-// ---------------------------------------------------------------------------------------------------------------
-
-#[derive(Debug, Clone, PartialEq)]
-pub(super) struct MenuCommand {
-    pub(super) name: String,
-    pub(super) aliases: Vec<String>,
-    /// `[tag] description · also /alias · hint`.
-    pub(super) detail: String,
-    pub(super) skill: bool,
-}
-
-pub(super) fn clean_line(text: &str) -> String {
-    crate::ui::cells::notice::sanitize(text)
-        .chars()
-        .map(|ch| if matches!(ch, '\n' | '\t' | '\r') { ' ' } else { ch })
-        .filter(|ch| {
-            !matches!(
-                ch,
-                '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-            )
-        })
-        .collect()
-}
-
-fn is_skill(entry: &CommandEntry) -> bool {
-    entry.source == CommandSource::Skill || entry.name.starts_with("skill:")
-}
-
-struct CachedMenu {
-    catalog: Vec<CommandEntry>,
-    menu: Rc<Vec<MenuCommand>>,
-}
-
-thread_local! {
-    /// The menu last built and the catalog it was built from: a keystroke in the `/` list reuses it while the catalog is
-    /// the same, so typing never rebuilds and re-sorts the rows. Compared by value, so any change of the catalog (a
-    /// reload, a rebind) rebuilds it.
-    static MENU: RefCell<Option<CachedMenu>> = const { RefCell::new(None) };
-}
-
-/// The catalog as the `/` menu lists it (`build_menu`), kept while the catalog stays the same.
 pub(super) fn menu_commands(store: &Store) -> Rc<Vec<MenuCommand>> {
-    let catalog = &store.session.commands;
-    MENU.with_borrow_mut(|cached| {
-        if let Some(entry) = cached.as_ref()
-            && entry.catalog == *catalog
-        {
-            return Rc::clone(&entry.menu);
-        }
-        let menu = Rc::new(build_menu(catalog));
-        *cached = Some(CachedMenu {
-            catalog: catalog.clone(),
-            menu: Rc::clone(&menu),
-        });
-        menu
-    })
-}
-
-/// The catalog as the `/` menu lists it: names that are another command's alias are no rows, skills come last.
-fn build_menu(catalog: &[CommandEntry]) -> Vec<MenuCommand> {
-    if catalog.is_empty() {
-        return FALLBACK_COMMANDS
+    if !store.session.commands.is_empty() {
+        return command_menu::menu_commands(store);
+    }
+    thread_local! {
+        static FALLBACK: Rc<Vec<MenuCommand>> = Rc::new(FALLBACK_COMMANDS
             .iter()
-            .map(|(name, description)| MenuCommand {
+            .enumerate()
+            .map(|(index, (name, description))| MenuCommand {
+                index,
                 name: (*name).to_string(),
+                label: (*name).to_string(),
                 aliases: Vec::new(),
                 detail: (*description).to_string(),
                 skill: false,
             })
-            .collect();
+            .collect());
     }
-    let alias_names: Vec<&str> = catalog
-        .iter()
-        .flat_map(|entry| entry.aliases.iter().map(String::as_str))
-        .collect();
-    let mut rows: Vec<MenuCommand> = catalog
-        .iter()
-        .filter(|entry| is_skill(entry) || !alias_names.contains(&entry.name.as_str()))
-        .map(|entry| {
-            let mut description = clean_line(&entry.description).trim().to_string();
-            if let Some(tag) = entry.source_tag.as_deref().filter(|tag| !tag.is_empty()) {
-                description = if description.is_empty() {
-                    format!("[{tag}]")
-                } else {
-                    format!("[{tag}] {description}")
-                };
-            }
-            if !entry.aliases.is_empty() && !is_skill(entry) {
-                let also = format!(
-                    "also {}",
-                    entry
-                        .aliases
-                        .iter()
-                        .map(|alias| format!("/{alias}"))
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                );
-                description = if description.is_empty() {
-                    also
-                } else {
-                    format!("{description} · {also}")
-                };
-            }
-            let hint = entry
-                .argument_hint
-                .as_deref()
-                .map(|hint| clean_line(hint).trim().to_string())
-                .filter(|hint| !hint.is_empty());
-            let detail = match hint {
-                Some(hint) if description.is_empty() => hint,
-                Some(hint) => format!("{description} · {hint}"),
-                None => description,
-            };
-            MenuCommand {
-                name: entry.name.clone(),
-                aliases: entry.aliases.clone(),
-                detail,
-                skill: is_skill(entry),
-            }
-        })
-        .collect();
-    // A stable partition: skills after everything else.
-    rows.sort_by_key(|row| row.skill);
-    rows
+    FALLBACK.with(Rc::clone)
 }
 
 fn bare_name(name: &str) -> &str {

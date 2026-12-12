@@ -38,16 +38,17 @@ use crate::text::{
     WrapOptions, format_duration_precise, line_width, plural, spans_width, str_width, truncate,
     truncate_line, wrap_line,
 };
-use crate::theme::effects::{LightOptions, light_frame_in, light_style, state_token};
+use crate::theme::effects::LightOptions;
 use crate::theme::{ColorMode, Token, ToolBand, glyphs};
 use crate::ui::cells::bash::{
-    gutter, join_hint, ms_duration, output_pad, overwrite_carriage_returns, sgr_lines, shell_body,
+    gutter, join_hint, mark_gutters, ms_duration, overwrite_carriage_returns, sgr_lines, shell_body,
 };
 use crate::ui::cells::diff::{self, LinkSpan, StyledLine};
 use crate::ui::cells::notice::tools_expand;
 use crate::ui::cells::summary::short_path;
 use crate::ui::cells::{CellLayout, CellRegion, expanded};
 use crate::ui::component::Ctx;
+use crate::ui::design;
 use crate::ui::interact::{HoverStyle, Target};
 use crate::ui::markdown;
 use crate::ui::markdown::highlight::highlight;
@@ -55,6 +56,7 @@ use crate::ui::rich::RichBlock;
 use crate::ui::rich::image::ImageBlock;
 
 mod header;
+mod preview;
 mod rows;
 #[allow(unused_imports)]
 use header::*;
@@ -169,7 +171,11 @@ fn run_is_over(ctx: &Ctx<'_>) -> bool {
 /// never reported (a lost frame, a run cut short); it shows as stopped, not as a spinner that never ends.
 fn shown_state(tool: &Tool, ctx: &Ctx<'_>) -> UiState {
     match state(tool) {
-        UiState::Running | UiState::Waiting if run_is_over(ctx) => UiState::Stopped,
+        UiState::Running | UiState::Waiting
+            if tool.status == ToolStatus::Running && run_is_over(ctx) =>
+        {
+            UiState::Stopped
+        }
         other => other,
     }
 }
@@ -204,10 +210,7 @@ fn light_options(tool: &Tool, state: &UiState, ctx: &Ctx<'_>) -> LightOptions {
 /// `success`. A call that just finished settles from bright back to it. The glyph follows the active mark set (ASCII in
 /// an ASCII locale).
 fn light_span(tool: &Tool, state: &UiState, ctx: &Ctx<'_>) -> Span<'static> {
-    Span::styled(
-        glyphs::light(state).to_string(),
-        light_style(ctx.theme, state, light_options(tool, state, ctx)),
-    )
+    design::state_light(ctx.theme, state, light_options(tool, state, ctx))
 }
 
 fn finished(tool: &Tool) -> bool {
@@ -275,22 +278,23 @@ enum Preview {
     Tail,
 }
 
-enum Body {
+enum Body<'a> {
     None,
     /// Raw output: sanitized and coloured here.
     Raw {
-        text: String,
+        text: &'a str,
         shell: bool,
         language: Option<&'static str>,
     },
     /// Pre-styled lines (diffs, lists, fields).
     Lines(Vec<StyledLine>),
-    /// A body the collapsed row does not draw, known only by its line count: a summary-only row needs to know there is
-    /// more, not to colour it.
+    /// A closed summary only needs to know whether expansion has anything to show.
+    Hidden,
+    /// Without a summary the fold hint reports the exact number of lines.
     Count(usize),
 }
 
-struct ResultSpec {
+struct ResultSpec<'a> {
     summary: String,
     /// The summary already styled (`+4 -1` in the diff colours), drawn unless the row failed or stopped.
     styled_summary: Option<Vec<Span<'static>>>,
@@ -299,13 +303,11 @@ struct ResultSpec {
     total_lines: Option<usize>,
     failed: bool,
     stopped: Option<bool>,
-    body: Body,
+    body: Body<'a>,
     max: Option<usize>,
     preview: Preview,
     spill: Option<(String, String)>,
     open: bool,
-    /// Host notices of a shell call, drawn under the result even while it is collapsed.
-    notes: Vec<String>,
 }
 
 struct Row {
@@ -476,7 +478,7 @@ fn budget_notice_text(omitted_lines: usize, omitted_bytes: usize, preview: Previ
 }
 
 /// `resultBlock`: the `⎿` summary row, then the body under the collapse rules.
-fn result_rows(spec: ResultSpec, ctx: &Ctx<'_>) -> Vec<Row> {
+fn result_rows(spec: ResultSpec<'_>, ctx: &Ctx<'_>) -> Vec<Row> {
     let theme = ctx.theme;
     let summary = spec.summary;
     let stopped = spec
@@ -517,9 +519,10 @@ fn result_rows(spec: ResultSpec, ctx: &Ctx<'_>) -> Vec<Row> {
 
     // The body as styled rows, coloured only where shown by the caller's use.
     let mut counted = 0usize;
+    let hidden_body = matches!(spec.body, Body::Hidden);
     let mut budget_omitted: Option<(usize, usize)> = None;
     let body: Vec<StyledLine> = match spec.body {
-        Body::None => Vec::new(),
+        Body::None | Body::Hidden => Vec::new(),
         Body::Count(lines) => {
             counted = lines;
             Vec::new()
@@ -551,7 +554,7 @@ fn result_rows(spec: ResultSpec, ctx: &Ctx<'_>) -> Vec<Row> {
             shell,
             language,
         } => {
-            let (clipped, omitted) = clip_body_text(&text, spec.preview);
+            let (clipped, omitted) = clip_body_text(text, spec.preview);
             budget_omitted = omitted;
             let shown = if shell {
                 overwrite_carriage_returns(clipped)
@@ -572,12 +575,9 @@ fn result_rows(spec: ResultSpec, ctx: &Ctx<'_>) -> Vec<Row> {
                 match painted {
                     Some(lines) => lines.into_iter().map(StyledLine::plain).collect(),
                     None => raw
-                        .iter()
+                        .into_iter()
                         .map(|line| {
-                            StyledLine::plain(Line::from(Span::styled(
-                                line.clone(),
-                                theme.style(color),
-                            )))
+                            StyledLine::plain(Line::from(Span::styled(line, theme.style(color))))
                         })
                         .collect(),
                 }
@@ -666,7 +666,7 @@ fn result_rows(spec: ResultSpec, ctx: &Ctx<'_>) -> Vec<Row> {
     } else {
         total.saturating_sub(shown.len())
     };
-    let folded = hidden > 0;
+    let folded = hidden_body || hidden > 0;
     let hint = tools_expand(ctx, "expand");
     let appends_hint = if max == 0 {
         folded || spec.spill.is_some()
@@ -696,7 +696,7 @@ fn result_rows(spec: ResultSpec, ctx: &Ctx<'_>) -> Vec<Row> {
     let hint_row = |rows: &[Row]| Row {
         lead: Some(Row::lead(rows, ctx)),
         line: Line::from(Span::styled(
-            join_hint(&format!("… {hidden_text}"), &hint),
+            join_hint(&format!("{} {hidden_text}", glyphs::set().ellipsis), &hint),
             theme.style(Token::Dim),
         )),
         wrap: false,
@@ -817,10 +817,7 @@ fn list_item_lines(item: &ListItem, ctx: &Ctx<'_>) -> Vec<StyledLine> {
     let theme = ctx.theme;
     let mut spans = Vec::new();
     if let Some(state) = &item.state {
-        spans.push(Span::styled(
-            format!("{} ", glyphs::state_glyph(state)),
-            theme.style(state_token(state)),
-        ));
+        spans.push(design::item_mark(theme, state));
     }
     spans.push(Span::styled(
         clip(&item.text, 300),
@@ -898,46 +895,25 @@ fn block_body(block: &DisplayBlock, ctx: &Ctx<'_>, markdown_width: u16) -> Vec<S
     }
 }
 
-/// The lines `block_body` draws for `block`, counted without drawing them.
-fn block_line_count(block: &DisplayBlock) -> usize {
-    let lines = |text: &str| text.split('\n').count();
+/// Closed summaries show an expansion hint without walking every line of every block.
+fn has_block_body(block: &DisplayBlock) -> bool {
     match block {
-        DisplayBlock::Diff(block) => block
-            .files
-            .iter()
-            .map(|file| {
-                1 + if file.patch.is_empty() {
-                    0
-                } else {
-                    lines(&file.patch)
-                }
-            })
-            .sum(),
-        DisplayBlock::List(list) => list
-            .items
-            .iter()
-            .map(|item| 1 + item.detail.as_deref().map_or(0, lines))
-            .sum(),
-        DisplayBlock::Fields(fields) => fields.entries.len(),
-        DisplayBlock::Markdown(block) => usize::from(!block.text.trim().is_empty()),
-        DisplayBlock::Path(_) => 0,
-        DisplayBlock::Table(table) => {
-            (table.rows.len() + usize::from(!table.header.is_empty())).max(1)
-        }
-        DisplayBlock::Tree(tree) => tree.nodes.len().max(1),
-        DisplayBlock::Gauge(_) | DisplayBlock::Sparkline(_) => 1,
-        DisplayBlock::BarChart(chart) => chart.groups.len().max(1),
-        DisplayBlock::Chart(_) | DisplayBlock::Canvas(_) => 6,
-        DisplayBlock::Text(_) | DisplayBlock::Output(_) | DisplayBlock::Unknown { .. } => {
-            lines(block.text())
-        }
+        DisplayBlock::Diff(diff) => !diff.files.is_empty(),
+        DisplayBlock::List(list) => !list.items.is_empty(),
+        DisplayBlock::Fields(fields) => !fields.entries.is_empty(),
+        DisplayBlock::Path(_) => false,
+        DisplayBlock::Markdown(_)
+        | DisplayBlock::Text(_)
+        | DisplayBlock::Output(_)
+        | DisplayBlock::Unknown { .. } => !block.text().trim_start().is_empty(),
+        _ => true,
     }
 }
 
 /// The collapsed form of file changes (`renderFileResult`): one change closes to its `+A -R` (unless the display has
 /// its own outcome); several list a row per file and per failed change, then `… +N diff lines`. The diffs are drawn
 /// only when expanded. `false` when the blocks are not file changes.
-fn collapsed_changes(shown: &[&DisplayBlock], spec: &mut ResultSpec, ctx: &Ctx<'_>) -> bool {
+fn collapsed_changes(shown: &[&DisplayBlock], spec: &mut ResultSpec<'_>, ctx: &Ctx<'_>) -> bool {
     let mut diffs: Vec<&DiffBlock> = Vec::new();
     let mut failures: Vec<&ListItem> = Vec::new();
     for block in shown {
@@ -989,14 +965,12 @@ fn collapsed_changes(shown: &[&DisplayBlock], spec: &mut ResultSpec, ctx: &Ctx<'
     true
 }
 
-/// `renderDisplayResult`: the result spec of a host-built display.
-fn display_result(
-    tool: &Tool,
-    display: &ToolDisplay,
+/// Separate header reasons, shell notices and hidden thoughts before laying out any result.
+fn display_blocks<'a>(
+    display: &'a ToolDisplay,
     ctx: &Ctx<'_>,
     open: bool,
-    inner: usize,
-) -> ResultSpec {
+) -> (Vec<&'a DisplayBlock>, Vec<String>) {
     let mut shown = display.shown_blocks(open);
     // The reason list is drawn under the header, not as a block.
     let reasons = reason_list(display);
@@ -1013,12 +987,26 @@ fn display_result(
             _ => true,
         });
     }
+    if display.kind == Some(ToolKind::Agent)
+        && ctx.store.transcript.thinking_hidden
+            != ctx.store.session.meta.settings.hide_thinking_block
+    {
+        // The agent host marks its current thought separately from its recent steps.
+        shown.retain(|block| {
+            !matches!(block, DisplayBlock::Text(text)
+                if text.tone == Some(Tone::Muted) && text.text.starts_with("✻ "))
+        });
+    }
+    (shown, notes)
+}
+
+fn display_spec<'a>(tool: &Tool, display: &ToolDisplay, open: bool) -> ResultSpec<'a> {
     let spill = display
         .spill(open)
         .map(|path| (path.label.clone(), path.path.clone()));
     let outcome = display.outcome.as_ref();
     let summary = clip(
-        &sanitize_terminal_text(outcome.map_or("", |outcome| outcome.text.as_str())),
+        outcome.map_or("", |outcome| outcome.text.as_str()),
         RESULT_SUMMARY_CHARS,
     );
     let tone_of_outcome = outcome.and_then(|outcome| outcome.tone.as_ref());
@@ -1030,7 +1018,7 @@ fn display_result(
         outcome.tone == Some(Tone::Error)
     });
     let stopped = outcome.is_some_and(Outcome::is_stopped).then_some(true);
-    let mut spec = ResultSpec {
+    ResultSpec {
         summary,
         styled_summary: None,
         summary_token,
@@ -1042,23 +1030,44 @@ fn display_result(
         preview: Preview::Head,
         spill,
         open,
-        notes,
-    };
-    // A collapsed success with a summary shows that line only: its body is counted, not drawn.
-    // `render` tool calls always show their card body even when collapsed so tables/status/forms draw immediately.
+    }
+}
+
+/// Lay out plain output once. Rich cards place their own text between widgets instead.
+fn display_result<'a>(
+    tool: &Tool,
+    mut spec: ResultSpec<'a>,
+    shown: &[&'a DisplayBlock],
+    ctx: &Ctx<'_>,
+    inner: usize,
+) -> ResultSpec<'a> {
+    let open = spec.open;
+    let failed = spec.failed;
     let is_render = tool.tool_name == "render";
     let summary_only = !is_render && !open && !failed && !spec.summary.is_empty();
     if is_render && !failed {
         spec.open = true;
     }
-    if let [only] = shown.as_slice() {
+    if !open && !failed && !is_render && preview::activity(tool, shown, ctx, &mut spec) {
+        return spec;
+    }
+    if let [only] = shown {
+        // Some hosts mirror a one-line outcome as a plain result. Keep all structured
+        // content, attachments, clipped outcomes and repeated lines within the body.
+        if !is_render
+            && !spec.summary.is_empty()
+            && outcome_text(tool) == Some(&spec.summary)
+            && matches!(only, DisplayBlock::Text(text) if text.tone.is_none() && text.full.is_none() && text.text == spec.summary && !text.text.contains(['\n', '\r']))
+        {
+            return spec;
+        }
         match only {
             DisplayBlock::Output(output) => {
                 spec.preview = Preview::Tail;
                 spec.body = match uncoloured(&output.text, &mut spec) {
                     Some(count) => count,
                     None => Body::Raw {
-                        text: output.text.clone(),
+                        text: &output.text,
                         shell: true,
                         language: None,
                     },
@@ -1072,13 +1081,13 @@ fn display_result(
                 spec.body = if let Some(count) = uncoloured(&text.text, &mut spec) {
                     count
                 } else {
-                    let language = if tone_of_outcome.is_none() {
+                    let language = if spec.summary_token.is_none() && !spec.failed {
                         output_language(&text.text)
                     } else {
                         None
                     };
                     Body::Raw {
-                        text: text.text.clone(),
+                        text: &text.text,
                         shell: false,
                         language,
                     }
@@ -1088,14 +1097,13 @@ fn display_result(
             _ => {}
         }
     }
-    if !open && collapsed_changes(&shown, &mut spec, ctx) {
+    if !open && collapsed_changes(shown, &mut spec, ctx) {
         return spec;
     }
     if summary_only {
-        let count: usize = shown.iter().map(|block| block_line_count(block)).sum();
         spec.max = Some(0);
-        if count > 0 {
-            spec.body = Body::Count(count);
+        if shown.iter().any(|block| has_block_body(block)) {
+            spec.body = Body::Hidden;
         }
         return spec;
     }
@@ -1112,11 +1120,19 @@ fn display_result(
     spec
 }
 
-/// The count of a collapsed raw body that shows none of its lines (a success closed to its summary, or with no summary
-/// to its `… +N lines` hint), so it is counted instead of coloured; `None` when lines show. A hit also sets `max` 0.
-fn uncoloured(text: &str, spec: &mut ResultSpec) -> Option<Body> {
+/// Skip styling collapsed raw output. Count lines only when the hint shows that count.
+fn uncoloured<'a>(text: &str, spec: &mut ResultSpec<'a>) -> Option<Body<'a>> {
     if spec.open || spec.failed || spec.max.is_some() {
         return None;
+    }
+    if !spec.summary.is_empty() {
+        spec.max = Some(0);
+        let empty = if text.len() > MAX_BODY_BYTES {
+            text.trim_start().is_empty()
+        } else {
+            sanitize_terminal_text(text).trim_start().is_empty()
+        };
+        return Some(if empty { Body::None } else { Body::Hidden });
     }
     if text.len() > MAX_BODY_BYTES {
         let trimmed = text.trim();
@@ -1125,29 +1141,25 @@ fn uncoloured(text: &str, spec: &mut ResultSpec) -> Option<Body> {
         } else {
             trimmed.as_bytes().iter().filter(|&&b| b == b'\n').count() + 1
         };
-        let multi_non_blank = trimmed
-            .split('\n')
-            .filter(|line| !line.trim().is_empty())
-            .take(2)
-            .count()
-            > 1;
-        if spec.summary.is_empty() && !multi_non_blank {
+        if line_count <= 1 {
             return None;
         }
         spec.max = Some(0);
         return Some(Body::Count(line_count));
     }
-    let rows = body_lines(text);
-    let filled = rows.iter().filter(|row| !row.trim().is_empty()).count();
-    if spec.summary.is_empty() && filled <= 1 {
+    // Counting only needs the sanitized boundaries. Expanding tabs and
+    // allocating every row is reserved for output that will actually be drawn.
+    let clean = crate::text::sanitize_terminal_text(text);
+    let trimmed = clean.trim();
+    if !trimmed.contains('\n') {
         return None;
     }
     spec.max = Some(0);
-    Some(Body::Count(rows.len()))
+    Some(Body::Count(trimmed.lines().count()))
 }
 
 /// The generic result of a call with no display: its text as the body.
-fn generic_result(tool: &Tool, open: bool) -> ResultSpec {
+fn generic_result<'a>(tool: &'a Tool, open: bool) -> ResultSpec<'a> {
     let failed = tool.status == ToolStatus::Failed;
     let mut spec = ResultSpec {
         summary: String::new(),
@@ -1161,12 +1173,11 @@ fn generic_result(tool: &Tool, open: bool) -> ResultSpec {
         preview: Preview::Head,
         spill: None,
         open,
-        notes: Vec::new(),
     };
     spec.body = match uncoloured(&tool.text, &mut spec) {
         Some(count) => count,
         None => Body::Raw {
-            text: tool.text.clone(),
+            text: &tool.text,
             shell: false,
             language: (!failed).then(|| output_language(&tool.text)).flatten(),
         },
@@ -1186,6 +1197,7 @@ fn has_result(tool: &Tool) -> bool {
 
 fn has_args(tool: &Tool) -> bool {
     tool.data.display.is_none()
+        && automation(&tool.tool_name).is_none()
         && tool
             .data
             .arguments
@@ -1289,7 +1301,7 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
         return CellLayout::default();
     }
     let open = expanded(cell, ctx);
-    let pad = output_pad(ctx).min(usize::from(width) / 2);
+    let pad = usize::from(design::output_pad(ctx, width));
     let total = usize::from(width);
     let inner = total.saturating_sub(2 * pad).max(1);
     let display = tool.data.display.as_ref();
@@ -1303,24 +1315,24 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
         } else if let Some(reason) = &display.reason {
             lines.extend(reason_rows(reason, ctx, open, inner));
         }
-    } else if open && let Some(args) = &tool.data.arguments {
+    } else if open
+        && automation(&tool.tool_name).is_none()
+        && let Some(args) = &tool.data.arguments
+    {
         lines.extend(args_rows(args, ctx, inner));
     }
 
-    // Progress (`3/10 (30%) · message`) is carried by the contract; split on `\n` so multi-line progress never embeds
-    // a raw newline inside one ratatui `Line`.
-    if tool.status == ToolStatus::Running
-        && let Some(progress) = &tool.data.progress
-    {
-        for part in sanitize_terminal_text(&progress.text()).split('\n') {
-            lines.push(truncate_line(
-                &Line::from(Span::styled(
-                    format!("{INDENT}{part}"),
-                    ctx.theme.style(Token::Dim),
-                )),
-                inner,
-            ));
-        }
+    let progress = tool
+        .data
+        .progress
+        .as_ref()
+        .filter(|_| tool.status == ToolStatus::Running)
+        .map(crate::protocol::ToolProgress::text);
+    let mut progress_folds = false;
+    if let Some(text) = &progress {
+        let (rows, folds) = preview::progress(text, ctx, inner, open);
+        progress_folds = folds;
+        lines.extend(rows);
     }
 
     struct DeferredRich<'a> {
@@ -1334,94 +1346,57 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
     let mut links: Vec<(usize, LinkSpan, u16)> = Vec::new();
     let mut deferred_rich: Option<DeferredRich<'_>> = None;
     if has_result(tool) {
-        let rich_blocks = display.and_then(|display| {
-            let mut shown = display.shown_blocks(open);
-            let reasons = reason_list(display);
-            shown.retain(|block| {
-                !matches!((block, reasons), (DisplayBlock::List(list), Some(own)) if std::ptr::eq(list, own))
-            });
-            let mut notes = Vec::new();
-            if display.kind == Some(ToolKind::Execute) {
-                shown.retain(|block| match block {
-                    DisplayBlock::Text(text) if text.tone == Some(Tone::Muted) => {
-                        notes.push(text.text.clone());
-                        false
-                    }
-                    _ => true,
-                });
+        let mut notes = Vec::new();
+        let mut deferred = None;
+        let spec = if let Some(display) = display {
+            let (shown, shell_notes) = display_blocks(display, ctx, open);
+            notes = shell_notes;
+            let mut spec = display_spec(tool, display, open);
+            // MCP mirrors its progress in the outcome. It already has a row above.
+            if progress
+                .as_deref()
+                .is_some_and(|p| Some(p) == outcome_text(tool))
+                && !spec.failed
+            {
+                spec.summary.clear();
             }
-            let has_rich = shown.iter().any(|block| block.to_rich_block().is_some());
-            has_rich.then_some((display, shown, notes))
-        });
-        if let Some((display, shown, notes)) = rich_blocks {
-            let mut spec = display_result(tool, display, ctx, open, inner);
-            let draw_rich = !spec.failed || open;
-            if draw_rich {
-                let is_render = tool.tool_name == "render";
-                let draw_text = is_render || open || spec.failed || spec.summary.is_empty();
-                spec.notes = Vec::new();
-                let deferred_spill = open.then(|| spec.spill.take()).flatten();
-                if draw_text {
-                    spec.body = Body::None;
-                    spec.max = Some(0);
-                } else {
-                    let hidden_non_rich: usize = shown
+            if (!spec.failed || open) && shown.iter().any(|block| block.is_rich()) {
+                let draw_text = tool.tool_name == "render" || open || spec.summary.is_empty();
+                let spill = open.then(|| spec.spill.take()).flatten();
+                if !draw_text
+                    && shown
                         .iter()
-                        .filter(|block| block.to_rich_block().is_none())
-                        .map(|block| block_line_count(block))
-                        .sum();
-                    spec.body = if hidden_non_rich > 0 {
-                        Body::Count(hidden_non_rich)
-                    } else {
-                        Body::None
-                    };
-                    spec.max = Some(0);
+                        .any(|block| !block.is_rich() && has_block_body(block))
+                {
+                    spec.body = Body::Hidden;
                 }
-                let rows = result_rows(spec, ctx);
-                let (result_lines, result_links) = draw_rows(rows, inner);
-                let emitted_result = !result_lines.is_empty();
-                let offset = lines.len();
-                links.extend(
-                    result_links
-                        .into_iter()
-                        .map(|(row, link, lead)| (row + offset, link, lead)),
-                );
-                lines.extend(result_lines);
-                deferred_rich = Some(DeferredRich {
-                    shown,
-                    draw_text,
-                    notes,
-                    emitted_result,
-                    spill: deferred_spill,
-                });
+                spec.max = Some(0);
+                deferred = Some((shown, draw_text, spill));
+                spec
             } else {
-                let notes = std::mem::take(&mut spec.notes);
-                let rows = result_rows(spec, ctx);
-                let (result_lines, result_links) = draw_rows(rows, inner);
-                let offset = lines.len();
-                links.extend(
-                    result_links
-                        .into_iter()
-                        .map(|(row, link, lead)| (row + offset, link, lead)),
-                );
-                lines.extend(result_lines);
-                lines.extend(note_rows(&notes, ctx, inner));
+                display_result(tool, spec, &shown, ctx, inner)
             }
         } else {
-            let mut spec = match display {
-                Some(display) => display_result(tool, display, ctx, open, inner),
-                None => generic_result(tool, open),
-            };
-            let notes = std::mem::take(&mut spec.notes);
-            let rows = result_rows(spec, ctx);
-            let (result_lines, result_links) = draw_rows(rows, inner);
-            let offset = lines.len();
-            links.extend(
-                result_links
-                    .into_iter()
-                    .map(|(row, link, lead)| (row + offset, link, lead)),
-            );
-            lines.extend(result_lines);
+            generic_result(tool, open)
+        };
+        let (result_lines, result_links) = draw_rows(result_rows(spec, ctx), inner);
+        let emitted_result = !result_lines.is_empty();
+        let offset = lines.len();
+        links.extend(
+            result_links
+                .into_iter()
+                .map(|(row, link, lead)| (row + offset, link, lead)),
+        );
+        lines.extend(result_lines);
+        if let Some((shown, draw_text, spill)) = deferred {
+            deferred_rich = Some(DeferredRich {
+                shown,
+                draw_text,
+                notes,
+                emitted_result,
+                spill,
+            });
+        } else {
             lines.extend(note_rows(&notes, ctx, inner));
         }
     }
@@ -1532,23 +1507,7 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
             );
         }
     }
-    // Exclude decorative left gutter (`  ⎿  ` / `  |  `) from copied text while keeping column alignment.
-    let g = gutter();
-    let gutter_chrome = u16::try_from(pad + str_width(&g)).unwrap_or(0);
-    let gutter_rows: Vec<usize> = layout
-        .lines
-        .iter()
-        .enumerate()
-        .filter_map(|(row_idx, line)| {
-            let plain: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-            let after_pad = crate::text::slice_columns(&plain, pad, pad + str_width(&g));
-            (after_pad == g).then_some(row_idx)
-        })
-        .collect();
-    for row_idx in gutter_rows {
-        layout.set_chrome(row_idx, gutter_chrome);
-    }
-
+    mark_gutters(&mut layout, pad);
     layout.animated = animated.then_some(0..1);
 
     // Images of the result: a spacer row, then one block per image, when the terminal shows them.
@@ -1569,7 +1528,7 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
         }
     }
 
-    let toggles = has_hidden_content(tool);
+    let toggles = progress_folds || has_hidden_content(tool);
     if toggles {
         let rows = layout.lines.len();
         for row in 1..rows {
@@ -1627,7 +1586,7 @@ pub fn animated_rows(
     if draws_nothing(tool) || old.len() != 1 {
         return None;
     }
-    let pad = output_pad(ctx).min(usize::from(width) / 2);
+    let pad = usize::from(design::output_pad(ctx, width));
     let total = usize::from(width);
     let inner = total.saturating_sub(2 * pad).max(1);
     let (spans, _) = header_parts(tool, ctx, expanded(cell, ctx), inner);
@@ -1668,14 +1627,14 @@ pub fn animation(tool: &Tool, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
         if light != UiState::Done {
             return None;
         }
-        let next = light_frame_in(&light, light_options(tool, &light, ctx))?;
+        let next = design::state_light_frame_in(&light, light_options(tool, &light, ctx))?;
         return Some((
             (wall / interval) as u64,
             slowed(next).max(Duration::from_millis(1)),
         ));
     }
     let started = tool.data.started_at?;
-    if let Some(next) = light_frame_in(&light, light_options(tool, &light, ctx)) {
+    if let Some(next) = design::state_light_frame_in(&light, light_options(tool, &light, ctx)) {
         return Some((
             (wall / interval) as u64,
             slowed(next).max(Duration::from_millis(1)),

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import { atomicWriteFileSync } from "@octocodeai/octocode-common/atomic-file";
+import { atomicWriteFileSync, syncDirectorySync, tempSibling } from "@octocodeai/octocode-common/atomic-file";
 import { getOctocodeHome } from "../../config.ts";
 import { repoKey, workspaceGit } from "../../utils/git-repository.ts";
 import { EXCLUDE_WORKSPACE_STATE, rejectTrackedWorkspaceState, git, gitQuiet, NO_HOOKS } from "../../utils/git-run.ts";
@@ -21,6 +21,48 @@ export function refuseLinkedIsolation(cwd: string): void {
 		{ checkout: repoKey(cwd).root, main: path.dirname(git.commonDir) },
 		"starting an isolated subagent (isolate: true)",
 	);
+}
+
+/** Publish a complete owner record without replacing a concurrent creator's claim, even in another process. */
+async function addClaimedWorktree(
+	repo: string,
+	worktree: string,
+	head: string,
+	base: string,
+	item?: string,
+	signal?: AbortSignal,
+	snapshot?: string,
+): Promise<void> {
+	const record = `${worktree}.json`;
+	const pending = tempSibling(record);
+	atomicWriteFileSync(
+		pending,
+		JSON.stringify({
+			owners: [owner(process.pid)],
+			repo,
+			base,
+			...(snapshot ? { snapshot } : {}),
+			...(item ? { item } : {}),
+			createdAt: Date.now(),
+		}),
+		{ durability: "data" },
+	);
+	try {
+		fs.linkSync(pending, record);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+		throw new Error(`A worktree already exists at ${worktree}.`, { cause: error });
+	} finally {
+		fs.unlinkSync(pending);
+	}
+	try {
+		syncDirectorySync(path.dirname(record));
+		await git(repo, [...NO_HOOKS, "worktree", "add", "--detach", worktree, head], signal ? { signal } : undefined);
+	} catch (error) {
+		// An interrupted checkout can leave a worktree for prune to recover.
+		if (!fs.existsSync(worktree)) fs.rmSync(record, { force: true });
+		throw error;
+	}
 }
 
 /**
@@ -60,24 +102,7 @@ export async function createWorktree(
 		throw new Error(`A worktree for ${agentId} already exists at ${worktree}; start the agent again for a new id.`);
 	const snapshot = workingCopy ? await snapshotWorkingCopy(repo, base, signal) : undefined;
 	signal?.throwIfAborted();
-	// The owner record lets a later session prune worktrees whose parent process died.
-	atomicWriteFileSync(
-		`${worktree}.json`,
-		JSON.stringify({
-			owners: [owner(process.pid)],
-			repo,
-			base,
-			...(snapshot ? { snapshot } : {}),
-			...(item ? { item } : {}),
-			createdAt: Date.now(),
-		}),
-	);
-	try {
-		await git(repo, [...NO_HOOKS, "worktree", "add", "--detach", worktree, snapshot ?? base], gitOpts);
-	} catch (error) {
-		fs.rmSync(`${worktree}.json`, { force: true });
-		throw error;
-	}
+	await addClaimedWorktree(repo, worktree, snapshot ?? base, base, item, signal, snapshot);
 	await recordTrust();
 	const included = await copyIgnoredIncludes(repo, worktree, signal);
 	const dependencies = await linkIgnoredDependencies(repo, worktree);
@@ -141,16 +166,7 @@ export async function reopenWorktree(
 	const recordTrust = await approveWorktree({ path: at.path, from: repo }, "worktree", ask);
 	signal?.throwIfAborted();
 	fs.mkdirSync(path.dirname(at.path), { recursive: true });
-	atomicWriteFileSync(
-		`${at.path}.json`,
-		JSON.stringify({ owners: [owner(process.pid)], repo, base, ...(item ? { item } : {}), createdAt: Date.now() }),
-	);
-	try {
-		await git(repo, [...NO_HOOKS, "worktree", "add", "--detach", at.path, head], gitOpts);
-	} catch (error) {
-		fs.rmSync(`${at.path}.json`, { force: true });
-		throw error;
-	}
+	await addClaimedWorktree(repo, at.path, head, base, item, signal);
 	await git(repo, ["update-ref", "-d", at.ref, head], gitOpts);
 	await recordTrust();
 	const included = await copyIgnoredIncludes(repo, at.path, signal);

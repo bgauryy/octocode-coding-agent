@@ -130,7 +130,7 @@ pub(super) fn no_files_text(prefix: &str) -> String {
 pub(super) fn command_item(row: &MenuCommand) -> PopupItem {
     PopupItem {
         value: row.name.clone(),
-        label: clean_line(&row.name),
+        label: row.label.clone(),
         description: row.detail.clone(),
         kind: ItemKind::Command,
         matches: Vec::new(),
@@ -155,11 +155,7 @@ pub(super) fn argument_items(store: &Store, entry: &CommandEntry, text: &str) ->
         return fuzzy::fuzzy_filter(&names, text)
             .into_iter()
             .map(|index| {
-                let command = &store
-                    .session
-                    .commands
-                    .iter()
-                    .find(|c| c.name == menu[index].name);
+                let command = store.session.commands.get(menu[index].index);
                 plain(
                     &menu[index].name,
                     command.map_or("", |command| command.description.as_str()),

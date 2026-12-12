@@ -197,6 +197,8 @@ export interface ProviderRequestOptions<TModel = Model<Api>> {
 }
 
 export interface StreamOptions extends ProviderRequestOptions {
+	/** Per-request handoff from a streaming provider to the consuming runtime. Omitted for standalone calls. */
+	streamDelivery?: import("./utils/stream-delivery.ts").StreamDelivery;
 	/**
 	 * Optional callback invoked after an HTTP response is received and before
 	 * its body stream is consumed.

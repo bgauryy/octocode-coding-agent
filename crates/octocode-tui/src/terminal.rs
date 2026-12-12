@@ -48,6 +48,14 @@ use caps::Caps;
 use modes::{EnterOptions, LeaveOptions, MouseModes};
 use output::QueueWriter;
 
+/// Set the encoder once when the terminal starts. Crossterm otherwise reads NO_COLOR
+/// independently and drops colours even when Octocode's FORCE_COLOR override won.
+pub fn configure_colors() -> crate::theme::ColorMode {
+    let mode = crate::theme::ColorMode::detect();
+    ratatui::crossterm::style::force_color_output(mode != crate::theme::ColorMode::NoColor);
+    mode
+}
+
 pub type TuiTerminal = Terminal<CrosstermBackend<QueueWriter>>;
 
 /// How long input is drained at exit (`drainInput(1000)`: late replies must not reach the shell).

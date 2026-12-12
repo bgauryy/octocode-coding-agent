@@ -1,8 +1,11 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import vm from "node:vm";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { afterEach, describe, expect, it } from "vitest";
 import { renderBacklogHtml } from "../src/index.ts";
+import { markdownWorkerJs } from "../src/markdown-worker.generated.ts";
+import type { MarkdownWorkerReply } from "../src/markdown.worker.ts";
 import { offlinePageJs } from "../src/state.generated.ts";
 
 /**
@@ -25,13 +28,13 @@ const SINKS = [
 ];
 const XSS = '</script><img src=x onerror="alert(1)"><script>alert(2)</script><iframe srcdoc="x">';
 
-const GENERATED = new Set(["state.generated.ts", "mermaid.generated.ts"]);
+const GENERATED = new Set(["state.generated.ts", "mermaid.generated.ts", "markdown-worker.generated.ts"]);
 
 function sources(directory: string): string[] {
 	return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
 		const path = join(directory, entry.name);
 		if (entry.isDirectory()) return sources(path);
-		// The generated page bundle and the vendored Mermaid script are library code; the next tests cover what ships.
+		// Generated bundles include vendor DOM helpers. Check their authored inputs here and the built output below.
 		return /\.tsx?$/.test(entry.name) && !GENERATED.has(entry.name) ? [path] : [];
 	});
 }
@@ -48,6 +51,27 @@ describe("offline export security", () => {
 			const text = readFileSync(file, "utf8");
 			for (const sink of SINKS) expect(text, `${file.slice(root.length)} uses ${sink}`).not.toContain(sink);
 		}
+	});
+
+	it("keeps the live Markdown worker out of offline pages and parses without DOM or network access", () => {
+		const worker = markdownWorkerJs();
+		expect(offlinePageJs()).not.toContain(worker);
+		expect(offlinePageJs()).not.toContain("OctocodeMarkdownWorker");
+		const replies: MarkdownWorkerReply[] = [];
+		const scope = {
+			postMessage: (reply: MarkdownWorkerReply) => replies.push(reply),
+			onmessage: undefined as undefined | ((event: { data: { id: number; source: string } }) => void),
+		};
+		new vm.Script(worker).runInNewContext(scope, {
+			contextCodeGeneration: { strings: false, wasm: false },
+			timeout: 5000,
+		});
+		scope.onmessage?.({ data: { id: 1, source: XSS + "\n\n```javascript\nconst marker = 42;\n```" } });
+		expect(replies).toHaveLength(1);
+		expect(replies[0]).toMatchObject({ id: 1, parsed: { html: expect.stringContaining("marker") } });
+		const reply = replies[0];
+		if (!reply || !("parsed" in reply)) throw new Error("Missing worker parse");
+		expect(Object.values(reply.parsed.highlights).join("")).toContain("hljs-");
 	});
 
 	it("ships no Mermaid in the offline export, which never loads a diagram renderer", () => {

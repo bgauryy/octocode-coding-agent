@@ -2,14 +2,19 @@ import { isRustCoreNapiAvailable } from "../../../core/rust-core/napi-bridge.ts"
 import { SharedRuntime } from "../../../core/rust-core/shared-runtime.ts";
 import "./native-hooks.ts";
 import { requestBudgetHistory } from "../budget-history.ts";
-import { DEFAULT_MAX_POOL_SUBAGENTS, maxShellConcurrency } from "../concurrency.ts";
+import { maxPoolSubagents, maxShellConcurrency } from "../concurrency.ts";
 import type { SubagentOutcome } from "../process/outcome.ts";
+import { StartGate, withStartSlot } from "../process/start-gate.ts";
 import type { ChildRun } from "../process/run-phase.ts";
 import { createChildHost, type ChildHost } from "../run-host/child.ts";
 import { ChildRuns } from "./child-binding.ts";
 import { childRunInputs } from "./run-limits.ts";
 import { runSession } from "./run-session.ts";
 import type { RustCacheFacts, RustPoolExecutorOptions, SubagentExecutor } from "./rust-pool-types.ts";
+
+// Bound the synchronous work in a burst of session initializations. Release as soon as the
+// host exists: Rust alone schedules the runs, including parents waiting on nested children.
+const hostStarts = new StartGate(4);
 
 /** One pooled child while it runs: its session, and what its runs in the runtime tell the pool. */
 interface ActiveChild {
@@ -37,10 +42,11 @@ export class RustPoolExecutor implements SubagentExecutor {
 	readonly #runtime: SharedRuntime;
 	#releaseRuntime: (() => void) | undefined;
 	#seq = 0;
+	#lifetime = new AbortController();
 
 	constructor(options: RustPoolExecutorOptions) {
 		this.#env = options.env;
-		this.#maxConcurrency = options.maxConcurrency ?? DEFAULT_MAX_POOL_SUBAGENTS;
+		this.#maxConcurrency = options.maxConcurrency ?? maxPoolSubagents(options.env ?? process.env);
 		this.#shellConcurrency = options.shellConcurrency;
 		this.#runInputs = options.runInputs ?? ((run, model) => childRunInputs(run, model));
 		this.#runHostParent = options.runHostParent;
@@ -56,39 +62,45 @@ export class RustPoolExecutor implements SubagentExecutor {
 	async execute(run: ChildRun): Promise<SubagentOutcome> {
 		// The request budget is the supervisor's (`RequestBudget`): a resume continues the child's saved request count, and a
 		// peer-resumed child with nothing left runs nothing, as a process child does.
-		const history = await requestBudgetHistory(run.args, run.profile, run.identity, run.signal);
-		if (history.exhausted) {
-			run.exited?.();
-			return history.exhausted;
-		}
-		this.#ensurePoolReady();
-		this.#seq += 1;
-		const runId = `${run.identity.runId ?? run.identity.id}-${this.#seq}`;
-		const runs = new ChildRuns(this.#runtime, run, runSession(run), (model) => this.#runInputs(run, model));
-		let host: ChildHost;
+		const closing = this.#lifetime.signal;
+		let runs: ChildRuns | undefined;
+		const signal = AbortSignal.any(run.signal ? [closing, run.signal] : [closing]);
 		try {
-			host = await createChildHost(run, await this.#runHostParent(run), runs);
-		} catch (error) {
-			run.exited?.();
-			throw error;
-		}
-		runs.bindModel(() => host.session.model);
-		this.#active.set(runId, { run, host, runs });
-		try {
-			run.onSpawn?.(process.pid);
-			// The launcher's wait for a sibling's cache entry (`ready`) is not applied to a pooled run, neither here nor by the
-			// supervisor: the runtime holds its first request itself (`prefixStagger` of its start request), so a child waits
-			// at one gate, not two.
-			const { ready: _launcherWait, ...pooled } = run;
-			return await host.supervise(history, pooled);
-		} finally {
-			this.#active.delete(runId);
-			// `exited` frees the run's start slot: a dispose that throws must not keep it.
+			const history = await requestBudgetHistory(run.args, run.profile, run.identity, signal);
+			if (history.exhausted) return history.exhausted;
+			signal.throwIfAborted();
+			this.#ensurePoolReady();
+			this.#seq += 1;
+			const runId = `${run.identity.runId ?? run.identity.id}-${this.#seq}`;
+			const binding = new ChildRuns(this.#runtime, run, runSession(run), (model) => this.#runInputs(run, model));
+			runs = binding;
+			const host = await withStartSlot(
+				signal,
+				async () => {
+					const parent = await this.#runHostParent(run);
+					signal.throwIfAborted();
+					return createChildHost(run, parent, binding);
+				},
+				hostStarts,
+			);
 			try {
-				await host.dispose();
+				runs.bindModel(() => host.session.model);
+				this.#active.set(runId, { run, host, runs });
+				signal.throwIfAborted();
+				run.onSpawn?.(process.pid);
+				// The launcher's wait for a sibling's cache entry (`ready`) is not applied to a pooled run, neither here nor by the
+				// supervisor: the runtime holds its first request itself (`prefixStagger` of its start request), so a child waits
+				// at one gate, not two.
+				const { ready: _launcherWait, ...pooled } = run;
+				return await host.supervise(history, { ...pooled, signal });
 			} finally {
-				run.exited?.();
+				this.#active.delete(runId);
+				await host.dispose();
 			}
+		} finally {
+			// Always release the launcher's slot, even on a budget read, setup or disposal failure.
+			runs?.dispose();
+			run.exited?.();
 		}
 	}
 
@@ -119,7 +131,9 @@ export class RustPoolExecutor implements SubagentExecutor {
 	}
 
 	async close(): Promise<void> {
-		// The pool shuts down with its last user; a run still going hears it as a failure and settles.
+		// Stop this executor's children even when the main session still owns the runtime.
+		this.#lifetime.abort(new Error("Rust pool closed."));
+		this.#lifetime = new AbortController();
 		const release = this.#releaseRuntime;
 		this.#releaseRuntime = undefined;
 		release?.();

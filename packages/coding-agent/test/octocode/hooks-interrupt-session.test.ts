@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { listenLoopback } from "./e2e-mocks.ts";
 import { spawn } from "node:child_process";
 import { afterEach, expect, it, vi } from "vitest";
 import { getCliInvocation } from "../../src/config.ts";
@@ -65,13 +65,13 @@ async function fixture(
 			`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 0, model: "fixture", choices: [{ index: 0, delta: { role: "assistant", content: "COMPLETE" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })}\n\ndata: [DONE]\n\n`,
 		);
 	});
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const fixturePort = await listenLoopback(server);
 	fs.writeFileSync(
 		path.join(agentDir, "models.json"),
 		JSON.stringify({
 			providers: {
 				"fixture-local": {
-					baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
+					baseUrl: `http://127.0.0.1:${fixturePort}/v1`,
 					apiKey: "fixture-key",
 					api: "openai-completions",
 					models: [

@@ -46,6 +46,7 @@ export * from "./usage/quota-reading.ts";
 export { UsageLimitError, usageLimitResetAt } from "./utils/usage-limit-reset.ts";
 export * from "./utils/diagnostics.ts";
 export * from "./utils/event-stream.ts";
+export { StreamDelivery, snapshotAssistant, copyAssistantSnapshot } from "./utils/stream-delivery.ts";
 export * from "./utils/json-parse.ts";
 export * from "./utils/overflow.ts";
 export * from "./utils/payload-layers.ts";

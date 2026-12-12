@@ -48,10 +48,18 @@ export interface AgentHooksHost extends Pick<SessionInternals, "session" | "run"
 export function installAgentInputPreparation(host: AgentHooksHost): void {
 	const { session, run, inputs, tools } = host;
 	const agent = session.agent;
+	const previousInputRestored = agent.onInputRestored;
+	agent.onInputRestored = (kind, messages) => {
+		inputs.restoreSelected(kind, messages);
+		previousInputRestored?.(kind, messages);
+	};
 	const previousInputSelected = agent.onInputSelected;
 	agent.onInputSelected = (batch) => {
 		inputs.deliverSelected(batch.messages);
-		if (batch.messages.length > 0 && (batch.kind === "steer" || batch.kind === "followUp")) run.lengthContinuations = 0;
+		if (batch.messages.length > 0 && (batch.kind === "steer" || batch.kind === "followUp")) {
+			run.lengthContinuations = 0;
+			run.truncatedToolTurns = 0;
+		}
 		if (batch.kind === "followUp" && batch.messages.length > 0) run.logicalTurnId = randomUUID();
 		previousInputSelected?.(batch);
 	};
@@ -68,6 +76,7 @@ export function installAgentInputPreparation(host: AgentHooksHost): void {
 			const input = inputs.getUserInput(message);
 			if (!input) {
 				await commit([message]);
+				if (message.role === "user") inputs.deleteUserInput(message);
 				continue;
 			}
 			if (gated && signal?.aborted) return stop();
@@ -81,7 +90,6 @@ export function installAgentInputPreparation(host: AgentHooksHost): void {
 					})
 				: {};
 			if (gated && signal?.aborted) return stop();
-			inputs.deleteUserInput(message);
 			const contexts: AgentMessage[] = (verdict.additionalContext ?? []).map((content) => ({
 				role: "custom",
 				customType: "user-input-context",
@@ -90,6 +98,9 @@ export function installAgentInputPreparation(host: AgentHooksHost): void {
 				timestamp: Date.now(),
 			}));
 			if (verdict.block) {
+				// The gate made a final decision. A later failure must not put this input back without its gate.
+				commit.discard(message);
+				inputs.deleteUserInput(message);
 				blocked = true;
 				await commit(contexts, signal);
 			} else {
@@ -112,7 +123,11 @@ export function installAgentInputPreparation(host: AgentHooksHost): void {
 								? [{ type: "text", text: message.content }, ...fragments]
 								: [...message.content, ...fragments];
 				}
-				await commit([...(toolPatch ? [toolPatch] : []), message, ...contexts], gated ? signal : undefined);
+				try {
+					await commit([...(toolPatch ? [toolPatch] : []), message, ...contexts], gated ? signal : undefined);
+				} finally {
+					if (commit.isSettled(message)) inputs.deleteUserInput(message);
+				}
 			}
 			if (gated && signal?.aborted) return stop();
 		}
@@ -164,13 +179,19 @@ function installAgentRequestProjection(host: AgentHooksHost, attempted: WeakSet<
 		let { previous, context } = prepared;
 		const model = previous?.model ?? agent.state.model;
 		const thinkingLevel = previous?.thinkingLevel ?? agent.state.thinkingLevel;
+		// Threshold and prewarm inspect one immutable projection and model. Never reuse its estimate after a refresh.
+		let estimate: number | undefined;
+		const tokens = (target: Model<any>) => (estimate ??= requestTokens(host, projection, target));
 		if (!isVirtualModel(model)) {
 			let thresholdAttempted = attempted.has(request.context);
 			let refreshInput = previous?.refreshInput;
 			// Input gates and turn_prompt updates have committed. A late update can cross the threshold,
 			// but a declined or insufficient early compaction must not be retried in the same request.
 			const boundary = takeBoundary(host);
-			if (!thresholdAttempted && (boundary !== undefined || needsCompaction(host, model, projection, thinkingLevel))) {
+			if (
+				!thresholdAttempted &&
+				(boundary !== undefined || needsCompaction(host, model, projection, thinkingLevel, () => tokens(model)))
+			) {
 				thresholdAttempted = true;
 				refreshInput = true;
 				await host.runAutoCompaction("threshold", false, model, thinkingLevel, undefined, boundary?.focus);
@@ -180,7 +201,7 @@ function installAgentRequestProjection(host: AgentHooksHost, attempted: WeakSet<
 				assertFitsWindow(host, model);
 			}
 			if (thresholdAttempted) attempted.add(context);
-			else host.prewarmCompaction(requestTokens(host, projection, model), model, thinkingLevel);
+			else host.prewarmCompaction(tokens(model), model, thinkingLevel);
 			assertImageRequestContext(model, convertToLlm(context.messages));
 			return { ...previous, context, model, thinkingLevel, refreshInput };
 		}
@@ -220,7 +241,8 @@ function installAgentRequestProjection(host: AgentHooksHost, attempted: WeakSet<
 		const boundary = takeBoundary(host);
 		if (
 			!thresholdAttempted &&
-			(boundary !== undefined || needsCompaction(host, route.model, projection, routeThinking))
+			(boundary !== undefined ||
+				needsCompaction(host, route.model, projection, routeThinking, () => tokens(route.model)))
 		) {
 			thresholdAttempted = true;
 			refreshInput = true;
@@ -232,7 +254,7 @@ function installAgentRequestProjection(host: AgentHooksHost, attempted: WeakSet<
 			assertFitsWindow(host, route.model);
 		}
 		if (thresholdAttempted) attempted.add(context);
-		else host.prewarmCompaction(requestTokens(host, projection, route.model), route.model, routeThinking);
+		else host.prewarmCompaction(tokens(route.model), route.model, routeThinking);
 		assertImageRequestContext(route.model, convertToLlm(context.messages));
 		return {
 			...previous,

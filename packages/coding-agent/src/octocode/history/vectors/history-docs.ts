@@ -2,8 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { formatAnchor } from "@octocodeai/octocode-contracts/evidence";
 import { compactions, type Db, transcripts } from "../../../../../db/src/api.ts";
-import type { RecordHeader } from "../archive/record.ts";
-import type { Segment } from "../archive/segments.ts";
+import type { HistorySession, HistoryFile } from "../archive/scope.ts";
+import { putBounded } from "../../../utils/bounded-map.ts";
 import { formatPassageId } from "../passage-id.ts";
 import { analyzeLines } from "../rank/analyze.ts";
 import { entryKey, oneLine } from "../recall-key.ts";
@@ -14,24 +14,6 @@ import { type Collected, embedText, MAX_DOCS, newest, type VectorDoc } from "./d
 const MIN_CHARS = 24;
 const CACHE_LIMIT = 2048;
 
-export type HistoryRelation = "this session" | "forked from" | "parent session" | "same repository";
-
-export interface ScopedHistorySession {
-	id: string;
-	workspaceId: string;
-	folder: string;
-	relation: HistoryRelation;
-	record?: RecordHeader;
-	segments: Segment[];
-	segmentFiles?: ReadonlyArray<{ n: number; name: string }>;
-}
-
-export interface ScopedHistoryFile {
-	file: string;
-	session: Pick<ScopedHistorySession, "id" | "relation">;
-	label: string;
-}
-
 const millis = (time: unknown): number => {
 	const at = typeof time === "string" ? Date.parse(time) : Number.NaN;
 	return Number.isFinite(at) ? at : 0;
@@ -39,17 +21,8 @@ const millis = (time: unknown): number => {
 
 const archiveFileCache = new Map<string, { stamp: string; docs: VectorDoc[] }>();
 
-function putBounded<K, V>(map: Map<K, V>, key: K, value: V): void {
-	map.delete(key);
-	if (map.size >= CACHE_LIMIT) map.delete(map.keys().next().value!);
-	map.set(key, value);
-}
-
 /** Parses user and assistant transcript passages for one session using SQL pre-filtering and finalized page reads. */
-export function parseSessionTranscriptDocs(
-	mirror: Db,
-	session: Pick<ScopedHistorySession, "id" | "relation">,
-): VectorDoc[] {
+export function parseSessionTranscriptDocs(mirror: Db, session: Pick<HistorySession, "id" | "relation">): VectorDoc[] {
 	const docs: VectorDoc[] = [];
 	for (let after = -1; ;) {
 		const page = transcripts.userAssistantEntriesPage(mirror, session.id, after, 128);
@@ -93,8 +66,8 @@ export function parseSessionTranscriptDocs(
 
 /** The passages of the archive files of `files`, reusing cached passages while `(size, mtimeMs, ino)` stays unchanged. */
 export function archiveDocs(
-	files: readonly ScopedHistoryFile[],
-	sessions: readonly ScopedHistorySession[],
+	files: readonly HistoryFile[],
+	sessions: readonly HistorySession[],
 	poll?: () => void,
 ): Collected {
 	const ended = new Map<string, number>();
@@ -155,14 +128,14 @@ export function archiveDocs(
 				},
 			});
 		}
-		putBounded(archiveFileCache, cacheKey, { stamp, docs: fileDocs });
+		putBounded(archiveFileCache, cacheKey, { stamp, docs: fileDocs }, CACHE_LIMIT);
 		docs.push(...fileDocs);
 	}
 	return newest(docs);
 }
 
 /** The compaction summaries filed for `workspace`, whichever session wrote them (a word search reads them the same way). */
-export function summaryDocs(mirror: Db, workspace: string, sessions: readonly ScopedHistorySession[]): Collected {
+export function summaryDocs(mirror: Db, workspace: string, sessions: readonly HistorySession[]): Collected {
 	const relation = new Map(sessions.map((session) => [session.id, session.relation]));
 	const docs = compactions.forWorkspace(mirror, workspace, MAX_DOCS + 1).map((row): VectorDoc => {
 		const id = `compaction:${row.sessionId}:${row.entryId}`;

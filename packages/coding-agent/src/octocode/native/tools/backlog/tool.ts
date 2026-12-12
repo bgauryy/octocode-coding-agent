@@ -1,6 +1,6 @@
 import { StringEnum } from "@octocodeai/octocode-ai";
 import { BACKLOG_ITEM_ENV } from "@octocodeai/octocode-common/env";
-import type { CloseInput } from "@octocodeai/octocode-contracts/backlogs";
+import type { CloseInput, TaskCallbackAck } from "@octocodeai/octocode-contracts/backlogs";
 import { Type } from "typebox";
 import type { FeatureSetup, FeatureContext, ToolDefinition } from "../../../../core/features/index.ts";
 import { timedTool } from "../../../render/rows.ts";
@@ -25,6 +25,7 @@ import { completeStep } from "../../../backlog/tool-step.ts";
 import { SETTINGS_DEFAULTS } from "../../../../core/settings-defaults.ts";
 import {
 	childBacklogParameters,
+	stepFields,
 	closeField,
 	completionField,
 	undeclaredEntityFields,
@@ -45,9 +46,9 @@ const OP_FIELDS: Record<Op, readonly string[]> = {
 	note: ["id", "note", "version"],
 	done: ["id", "completion", "note", "version"],
 	close: ["id", "close", "note", "version"],
-	step: ["id", "note", "version"],
+	step: ["id", "note", "version", "stage", "callback"],
 };
-const DECLARED = ["id", "note", "why", "goal", "completion", "close", "version"];
+const DECLARED = ["id", "note", "why", "goal", "completion", "close", "version", "stage", "callback"];
 /** The head line of a batch: what it did, by operation. */
 const VERBS: Record<Exclude<Op, "get">, string> = {
 	claim: "Claimed",
@@ -71,6 +72,8 @@ interface EntryRun {
 }
 
 interface Params {
+	stage?: "start" | "done";
+	callback?: TaskCallbackAck;
 	op: Op;
 	id?: string;
 	ids?: string[];
@@ -115,8 +118,9 @@ export function registerBacklogTool(
 	const parameters = Type.Object(
 		{
 			op: StringEnum(OPS, { description: ops }),
-			id: Type.Optional(Type.String({ description: "B12; get: many; step: T12" })),
+			id: Type.Optional(Type.String({ description: "get: B12/T12 or many; step: T12" })),
 			note: Type.Optional(Type.String({ description: "step: evidence" })),
+			...stepFields,
 			why: Type.Optional(Type.String({ description: "claim: if unset" })),
 			goal: Type.Optional(Type.String({ description: "claim: checkable" })),
 			completion: completionField("done: the result"),
@@ -357,7 +361,7 @@ export function registerBacklogTool(
 		const run = (params: Parameters<typeof runBacklog>[1]) =>
 			runBacklog(backlog, params, { subagent, word: op, merged, ...(announce ? { queued: endedSignal(api) } : {}) });
 		const { id, note, version } = args;
-		if (op === "step") return completeStep(backlog, { id, note, version });
+		if (op === "step") return completeStep(backlog, { id, note, version, stage: args.stage, callback: args.callback });
 		const one = { op: "update" as const, id, note, version };
 		if (op === "claim") return run({ ...one, state: "ongoing", why: args.why, goal: args.goal });
 		if (op === "done") return run({ ...one, state: "done", completion: args.completion as never });

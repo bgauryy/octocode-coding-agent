@@ -33,6 +33,11 @@ describe("tool descriptions say when to use the tool", () => {
 		expect(fields(memory).keywords?.description).toBeTruthy();
 	});
 
+	it("declares the configured pool size in the first request", async () => {
+		const context = await captureMain({ subagents: { maxPool: 100 } });
+		expect(context.tools.find((tool) => tool.name === "agent")?.description).toContain("(100 pooled)");
+	}, 120000);
+
 	describe("as the main session declares them", () => {
 		let context: AgentContext;
 		beforeAll(async () => {

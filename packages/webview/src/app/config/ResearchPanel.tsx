@@ -1,6 +1,5 @@
 import type { ResearchConfigCommand, ResearchConfigList, ResearchSetting } from "@octocodeai/octocode-contracts/config";
-import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import { useEffect, useRef, useState } from "react";
+import { useConfigList } from "./use-config-list.ts";
 import { Badge } from "../ui/primitives.tsx";
 import { Origin, ResearchEditor, shown } from "./ResearchRow.tsx";
 
@@ -39,34 +38,10 @@ function Row({ row, change }: { row: ResearchSetting; change: (command: Research
  * shown: only whether one is set. Without `api` (a published link) it says where to change settings.
  */
 export function ResearchPanel({ api, repoId, reloadKey }: { api?: ResearchApi; repoId?: string; reloadKey: string }) {
-	const [loaded, setLoaded] = useState<{ repoId?: string; list: ResearchConfigList } | undefined>();
-	const list = loaded?.repoId === repoId ? loaded?.list : undefined;
-	const [error, setError] = useState<string | undefined>();
-	const hasApi = api !== undefined;
-	const loader = useRef(api);
-	useEffect(() => {
-		loader.current = api;
-	}, [api]);
-	useEffect(() => {
-		let current = true;
-		loader.current?.list(repoId).then(
-			(fetched) => {
-				if (!current) return;
-				setLoaded({ ...(repoId !== undefined ? { repoId } : {}), list: fetched });
-				setError(undefined);
-			},
-			(caught: unknown) => {
-				if (current) setError(errorMessage(caught));
-			},
-		);
-		return () => {
-			current = false;
-		};
-	}, [hasApi, repoId, reloadKey]);
+	const { list, error, update } = useConfigList(api && (() => api.list(repoId)), reloadKey, repoId);
 
 	const change = async (command: ResearchConfigCommand) => {
-		const fresh = await api!.change(repoId ? { ...command, repoId } : command);
-		setLoaded({ ...(repoId !== undefined ? { repoId } : {}), list: fresh });
+		await update(api!.change(repoId ? { ...command, repoId } : command));
 	};
 
 	return (

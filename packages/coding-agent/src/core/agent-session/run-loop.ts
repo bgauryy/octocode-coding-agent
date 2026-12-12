@@ -18,7 +18,7 @@ import type { SessionBash } from "./bash.ts";
 import type { SessionBoundaries } from "./boundaries.ts";
 import { settleSessionDispatch } from "./dispatch.ts";
 import { settleStranded } from "./run-stranded.ts";
-import type { AbortReason, SessionInternals } from "./host.ts";
+import { beginRun, type AbortReason, type SessionInternals } from "./host.ts";
 import type { SessionInputQueue } from "./input-queue.ts";
 import { findLastAssistantMessage } from "./messages.ts";
 import type { SessionModelControl } from "./model-control.ts";
@@ -27,7 +27,7 @@ import { incomingMessages, startQueuedInput } from "./queued-start.ts";
 import { assertAttachmentsSupported } from "@octocodeai/octocode-ai/utils/document-input";
 import type { SessionRetry } from "./retry.ts";
 import { SessionFallback } from "./retry-fallback.ts";
-import { createRunOutcome, recordRunFailure, recordRunWarning, settledRunOutcome } from "./run-outcome.ts";
+import { recordRunFailure, recordRunWarning, settledRunOutcome } from "./run-outcome.ts";
 import type { SessionToolLoadout } from "./tool-loadout.ts";
 import type { PendingUserInput } from "./types.ts";
 
@@ -98,7 +98,7 @@ export class SessionRunLoop {
 		)
 			throw new Error("This session has an active planning constraint. Enable native features before continuing.");
 		run.logicalTurnId = randomUUID();
-		run.outcome = createRunOutcome();
+		beginRun(run);
 		run.hasRun = true;
 		this._abortReason = undefined;
 		this._pendingInterruption = undefined;

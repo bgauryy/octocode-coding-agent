@@ -63,11 +63,12 @@ pub async fn run(args: Args) -> Result<i32> {
     // loop; it asks for a full repaint when it drained after dropping frames.
     let (recover_tx, mut recover_rx) = mpsc::channel::<()>(1);
     let output = Output::install(recover_tx)?;
+    let color_mode = crate::terminal::configure_colors();
     let caps = Caps::detect();
     // Regular mode leaves the mouse to the terminal.
     let mouse = store.app.mouse_capture && !args.inline;
     let (mut guard, startup) = TerminalGuard::enter(caps, mouse, args.inline)?;
-    let mut client = Client::new(store, ColorMode::detect(), read_theme_file(&args));
+    let mut client = Client::new(store, color_mode, read_theme_file(&args));
     let mut inline = args.inline.then(|| {
         client.view.inline = Some(ui::inline::InlineView::default());
         let size = guard.drawn_size();
@@ -217,7 +218,15 @@ pub async fn run(args: Args) -> Result<i32> {
                     client.decor.invalidate();
                     frames.schedule_frame();
                 }
-                Effect::Send(_) | Effect::IndexFiles { .. } | Effect::PasteClipboard(_) => {}
+                Effect::Send(_) => {
+                    client.apply(vec![Action::Disconnected {
+                        reason: "the host stopped accepting requests".into(),
+                    }]);
+                    client.store.app.exit_message =
+                        Some("Host unavailable. Pending requests could not be sent.".into());
+                    break;
+                }
+                Effect::IndexFiles { .. } | Effect::PasteClipboard(_) => {}
             }
         }
         for bytes in std::mem::take(&mut client.writes) {
@@ -272,6 +281,11 @@ pub async fn run(args: Args) -> Result<i32> {
                     None => std::future::pending().await,
                 }
             } => {}
+            result = runner.flush_one() => {
+                if let Err(reason) = result {
+                    actions.push(Action::Disconnected { reason: reason.into() });
+                }
+            }
             Some(action) = action_rx.recv() => actions.push(action),
             Some(()) = recover_rx.recv() => {
                 // Frames were dropped while the terminal did not read: repaint cleanly once the pipe clears.
@@ -334,7 +348,12 @@ pub async fn run(args: Args) -> Result<i32> {
         {
             actions.push(action);
         }
-        while let Ok(input) = input_rx.try_recv() {
+        // A producer can keep refilling the channel. Yield to frames, host events and
+        // signals after a bounded number of chunks, even during continuous input.
+        for _ in 0..32 {
+            let Ok(input) = input_rx.try_recv() else {
+                break;
+            };
             match input {
                 ReaderEvent::Bytes(bytes) => inputs.extend(decoder.feed(&bytes, Instant::now())),
                 ReaderEvent::Closed(_) => terminal_gone = true,
@@ -412,13 +431,7 @@ pub async fn run(args: Args) -> Result<i32> {
                 let synchronized = guard.synchronized();
                 let (bytes, drawn) =
                     inline.draw(&mut client, resized, hide_cursor, synchronized, now, wall);
-                if !bytes.is_empty() {
-                    if inline.last_frame_essential() {
-                        let _ = crate::terminal::output::write_essential(&bytes);
-                    } else {
-                        let _ = crate::terminal::output::write_frame(bytes);
-                    }
-                }
+                output.write_inline(bytes);
                 drawn
             } else {
                 if let Some((cols, rows)) = resized {

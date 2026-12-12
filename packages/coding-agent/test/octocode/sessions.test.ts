@@ -17,7 +17,7 @@ import { pendingReportsDir, savePendingReport } from "../../src/octocode/subagen
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
 import { sessionDir, sessionsRoot, setCurrentSession } from "../../src/octocode/shared/home.ts";
 import { processStartTime } from "../../src/octocode/shared/process.ts";
-import { fakeCtx, fakeHost, rendered, theme } from "./fake-host.ts";
+import { fakeCtx, fakeHost } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
 import { workspaceDb } from "../../src/storage/workspace-database.ts";
 
@@ -468,10 +468,11 @@ describe("resume brief", () => {
 		).toBeUndefined();
 
 		const renderer = host.renderers.get(RESUME_MESSAGE_TYPE);
-		expect(rendered(renderer({ content: text }, { expanded: false }, theme))).toMatch(
-			/^\s*↻ Resumed after 3h away — Ongoing backlog items of this session.* … \+2 lines \(ctrl\+o to expand\)$/,
-		);
-		expect(rendered(renderer({ content: text }, { expanded: true }, theme))).toMatch(/B1 Wire the resume brief/);
+		const card = renderer({ content: text });
+		expect(card.title).toMatch(/^↻ Resumed after 3h away — Ongoing backlog items of this session/);
+		expect(card.blocks).toEqual([{ type: "text", tone: "muted", text: text.split("\n").slice(1).join("\n") }]);
+		expect(card.blocks[0].text).toMatch(/B1 Wire the resume brief/);
+		expect(card.blocks[0].text.split("\n")).toHaveLength(2);
 	});
 
 	it("lists each ongoing item on one line with its goal clipped, and names the rest by number", async () => {
@@ -641,9 +642,10 @@ describe("resume brief", () => {
 		expect(text.split("\n")[0]).toBe("[Resumed] Resumed after 10m away — Git branch changed: main → feature.");
 		expect(text).toMatch(/Git HEAD moved: [0-9a-f]{7} → [0-9a-f]{7} \(1 new commit\)\./);
 		expect(text).toMatch(/1 uncommitted change in the working tree\./);
-		const collapsed = rendered(host.renderers.get(RESUME_MESSAGE_TYPE)({ content: text }, { expanded: false }, theme));
-		expect(collapsed).toMatch(/Git branch changed: main → feature\..* … \+2 lines \(ctrl\+o to expand\)/);
-		expect(collapsed).not.toContain("(+2)");
+		const card = host.renderers.get(RESUME_MESSAGE_TYPE)({ content: text });
+		expect(card.title).toBe("↻ Resumed after 10m away — Git branch changed: main → feature.");
+		expect(card.blocks).toEqual([{ type: "text", tone: "muted", text: text.split("\n").slice(1).join("\n") }]);
+		expect(card.blocks[0].text.split("\n")).toHaveLength(2);
 	});
 
 	it("names background work the earlier process never reported, and that alone is worth a brief", async () => {

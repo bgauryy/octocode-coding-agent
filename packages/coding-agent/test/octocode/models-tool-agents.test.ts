@@ -96,6 +96,33 @@ describe("models tool agents and credentials", () => {
 		expect(text).toContain("\n  openai · subscription · saved credential");
 		expect(text).toContain("\n  gateway · API key · saved credential");
 	});
+	it("matches exact effort and size across connected and disconnected models", async () => {
+		const model = { ...refs[0], id: "test-mini", reasoning: true, thinkingLevelMap: { max: "max", high: null } };
+		const remote = { ...model, provider: "remote" };
+		const registry = { getAvailable: () => [model, refs[1]], getAll: () => [model, refs[1], remote] };
+		const text = await run({ size: "small", effort: "max", scope: "catalog", offset: 0 }, undefined, registry);
+		expect(text).toContain("2 matching models");
+		expect(text).toMatch(/remote\/test-mini.*not connected/);
+		expect(await run({ effort: "high" }, undefined, registry)).toContain("No model matches");
+		expect(await run({ effort: "off", offset: 0 }, undefined, registry)).toContain("2 matching models");
+	});
+	it("indexes every matching provider but only resolves origins on the page", async () => {
+		const models = Array.from({ length: 120 }, (_, i) => ({ ...refs[1], id: "m" + i }));
+		let reads = 0;
+		const registry = {
+			getAvailable: () => [...models, refs[0]],
+			getModelOrigin: () => {
+				reads++;
+				return "built-in";
+			},
+		};
+		const text = await run({ effort: "off" }, undefined, registry);
+		expect(text).toContain("gateway (120), openai (1)");
+		expect(text).toContain("Continue with offset 64");
+		expect(reads).toBe(64);
+		expect(await run({ effort: "off", offset: 64 }, undefined, registry)).toContain("End of list.");
+		expect(reads).toBe(121);
+	});
 	it("labels parent-account-only models and excludes rejected raw catalog entries", async () => {
 		const rejected = { ...refs[1], provider: "other", id: "blocked" };
 		const permitted = { ...rejected, id: "available" };

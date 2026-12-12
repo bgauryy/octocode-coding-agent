@@ -42,6 +42,8 @@ export interface VectorQuery {
 	stores?: readonly string[];
 	/** Archive and transcript rows must be in one of these sessions; other stores are unaffected. */
 	sessions?: ReadonlySet<string>;
+	/** Only an explicit session focus restricts summaries. Unfocused search includes summaries with no archive. */
+	summarySessions?: ReadonlySet<string>;
 	/** Hits scoring below this cosine are dropped (default 0). */
 	minScore?: number;
 }
@@ -135,6 +137,23 @@ export function prune(
 	deleteKeys(db, workspace, store, model, stale);
 }
 
+type VectorScope = Pick<VectorQuery, "workspace" | "model" | "stores">;
+
+function scanScope(query: VectorScope) {
+	const stores = query.stores ? ` AND store IN (${query.stores.map(() => "?").join(",")})` : "";
+	return {
+		where: `workspace_id = ? AND model = ?${stores}`,
+		params: [query.workspace, query.model, ...(query.stores ?? [])],
+	};
+}
+
+/** Stop on the first eligible store before requesting a query embedding. */
+export function hasVectors(db: DatabaseSync, query: VectorScope): boolean {
+	if (!hasTable(db)) return false;
+	const { where, params } = scanScope(query);
+	return Boolean(db.prepare(`SELECT 1 FROM recall_vectors WHERE ${where} LIMIT 1`).get(...params));
+}
+
 /** Vectors a workspace holds for `model`. */
 export function count(db: DatabaseSync, workspace: string, model: string): number {
 	if (!hasTable(db)) return 0;
@@ -190,13 +209,11 @@ export function keepOnly(db: DatabaseSync, kept: readonly string[]): void {
 
 /** The best `limit` rows of `query.workspace` by cosine, best first (ties by key). Scans vectors without `payload` and loads `payload` only for the winning `limit` rows. */
 export function search(db: DatabaseSync, query: VectorQuery): VectorHit[] {
-	if (!hasTable(db) || query.limit <= 0) return [];
-	const stores = query.stores ? ` AND store IN (${query.stores.map(() => "?").join(",")})` : "";
-	const rows = keptStatement(
-		db,
-		`SELECT store, key, scope, session_id, dim, vector FROM recall_vectors
-		 WHERE workspace_id = ? AND model = ?${stores}`,
-	).all(query.workspace, query.model, ...(query.stores ?? [])) as Array<{
+	if (!hasTable(db) || !Number.isSafeInteger(query.limit) || query.limit <= 0) return [];
+	const { where, params } = scanScope(query);
+	const rows = db
+		.prepare(`SELECT store, key, scope, session_id, dim, vector FROM recall_vectors WHERE ${where}`)
+		.iterate(...params) as Iterable<{
 		store: string;
 		key: string;
 		scope: string | null;
@@ -207,10 +224,11 @@ export function search(db: DatabaseSync, query: VectorQuery): VectorHit[] {
 	const min = query.minScore ?? 0;
 	const q = query.query;
 	const qLen = q.length;
-	const scored: Array<Omit<VectorHit, "payload">> = [];
+	const winners: Array<Omit<VectorHit, "payload">> = [];
 	for (const row of rows) {
 		if (row.dim !== qLen || row.vector.byteLength !== qLen * 4) continue;
 		if (query.sessions && SESSION_BOUND.has(row.store) && !query.sessions.has(row.session_id ?? "")) continue;
+		if (row.store === "summary" && query.summarySessions && !query.summarySessions.has(row.session_id ?? "")) continue;
 		const vector =
 			(row.vector.byteOffset & 3) === 0
 				? new Float32Array(row.vector.buffer, row.vector.byteOffset, qLen)
@@ -219,16 +237,33 @@ export function search(db: DatabaseSync, query: VectorQuery): VectorHit[] {
 					);
 		let score = 0;
 		for (let at = 0; at < qLen; at++) score += vector[at] * q[at];
-		if (score >= min)
-			scored.push({
-				store: row.store,
-				key: row.key,
-				scope: row.scope ?? undefined,
-				session: row.session_id ?? undefined,
-				score,
-			});
+		if (!Number.isFinite(score) || score < min) continue;
+		// Keep only the requested leaders, sorted by cosine then stable identity. Most rows miss the cut.
+		const last = winners.at(-1);
+		if (winners.length >= query.limit && last && score < last.score) continue;
+		let lo = 0,
+			hi = winners.length;
+		while (lo < hi) {
+			const mid = (lo + hi) >>> 1;
+			const candidate = winners[mid];
+			if (
+				candidate.score > score ||
+				(candidate.score === score &&
+					(candidate.key < row.key || (candidate.key === row.key && candidate.store < row.store)))
+			)
+				lo = mid + 1;
+			else hi = mid;
+		}
+		if (lo >= query.limit) continue;
+		winners.splice(lo, 0, {
+			store: row.store,
+			key: row.key,
+			scope: row.scope ?? undefined,
+			session: row.session_id ?? undefined,
+			score,
+		});
+		if (winners.length > query.limit) winners.pop();
 	}
-	const winners = scored.sort((a, b) => b.score - a.score || (a.key < b.key ? -1 : 1)).slice(0, query.limit);
 	if (winners.length === 0) return [];
 	const getPayload = keptStatement(
 		db,

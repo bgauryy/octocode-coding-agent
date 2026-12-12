@@ -100,7 +100,7 @@ interface AgentToolOptions {
 export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions): AgentControl {
 	const { profiles: getProfiles, team, permission, refused: getRefused, runners } = options;
 	const registerTool = options.registerTool ?? ((tool) => api.tools.register(tool));
-	const limits = options.limits ?? swarmLimits(process.env);
+	const limits = options.limits ?? swarmLimits(process.env, undefined, api.settings?.maxPoolAtLoad);
 	registerAgentMessageRenderer(api); // Per registration: a replaced session starts clean.
 	const panel = new AgentsView(team, runningWorkOf(api), liveAgentsOf(api));
 	const budgets = new RunningBudgets();
@@ -328,7 +328,10 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 	};
 	registerTool(
 		timedTool({
-			...agentToolSpec(runners?.ids, desktopAvailable()),
+			...agentToolSpec(runners?.ids, desktopAvailable(), {
+				maxSubagents: limits.maxSubagents,
+				maxPoolSubagents: poolLimit(),
+			}),
 			execute: (id, params, signal, onUpdate, ctx) =>
 				spawnAgent(spawnEnv, id, taskParams(params), signal, onUpdate, ctx),
 			display: agentTaskDisplay,

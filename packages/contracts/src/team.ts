@@ -229,3 +229,10 @@ export function mailViews(details: unknown): MailView[] | undefined {
 		};
 	});
 }
+/** Communication edges: parent, direct children and peers under the same parent; roots also reach other roots. */
+export interface TeamRouteFacts {
+	from: string;
+	parentId?: string;
+	answering?: string;
+	members: { id: string; parentId?: string }[];
+}

@@ -1,19 +1,35 @@
 import type { Backlog } from "./context.ts";
 import { stepProgress } from "./step-progress.ts";
+import type { AddTaskInput } from "./tasks/inputs.ts";
+import { callbackQueue } from "./tasks/callbacks.ts";
+
+type Step = Pick<AddTaskInput, "goal" | "callbacks">;
 
 /** The step goals a `backlogPlan` entry gives: a list of non-empty texts, or a refusal naming the shape. */
-export function stepGoals(value: unknown): string[] {
-	if (!Array.isArray(value) || value.some((goal) => typeof goal !== "string" || !goal.trim()))
-		throw new Error('steps takes step goals in order, e.g. steps: ["write the test", "fix the parser"].');
-	return value as string[];
+export function stepGoals(value: unknown): Step[] {
+	if (!Array.isArray(value)) throw new Error("steps takes goals or {goal, callbacks: {before?, after?}} in order.");
+	return value.map((entry) => {
+		if (typeof entry === "string" && entry.trim()) return { goal: entry };
+		if (
+			!entry ||
+			typeof entry !== "object" ||
+			Array.isArray(entry) ||
+			typeof entry.goal !== "string" ||
+			!entry.goal.trim() ||
+			Object.keys(entry).some((key) => !["goal", "callbacks"].includes(key))
+		)
+			throw new Error("Each step needs a non-empty goal; optional callbacks contains before/after prompt arrays.");
+		if (entry.callbacks !== undefined) callbackQueue(entry.callbacks);
+		return entry as Step;
+	});
 }
 
 /**
  * Appends `goals` as todo steps (`T<n>`) under item `ref`, in order, with the task store's own access rules; returns
  * the reply line: the refs added and the item's progress.
  */
-export function addSteps(backlog: Pick<Backlog, "store" | "actor">, ref: string, goals: readonly string[]): string {
-	const added = goals.map((goal) => backlog.store.tasks.add({ goal, item: ref }, backlog.actor).ref);
+export function addSteps(backlog: Pick<Backlog, "store" | "actor">, ref: string, goals: readonly Step[]): string {
+	const added = goals.map((step) => backlog.store.tasks.add({ ...step, item: ref }, backlog.actor).ref);
 	const progress = stepProgress(backlog.store.tasks.counts().items[ref]);
 	return `Steps added: ${added.join(", ")} (${progress?.done ?? 0}/${progress?.total ?? added.length} done).`;
 }

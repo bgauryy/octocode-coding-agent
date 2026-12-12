@@ -2,8 +2,8 @@
 //! writer thread, so the event loop never blocks on a terminal that stopped reading (a paused tmux pane, a stalled SSH
 //! link), and the frame pacing can see how much is still queued.
 //!
-//! A frame only replaces the one before it, so once the queue passes the frame cap
-//! (`settings.frameQueueLimitBytes`) new frames are dropped, never mode or restore bytes (`Kind::Essential`). The
+//! A fullscreen frame replaces the one before it, so once the queue passes the frame cap
+//! (`settings.frameQueueLimitBytes`) new frames are dropped, never inline, mode or restore bytes (`Kind::Essential`). The
 //! decoration (tab title, progress, OSC 52 copy) is the latest of each kind only: a newer one replaces an older one
 //! that has not been written yet, so a terminal that stopped reading holds at most one of each. When the queue
 //! drains after a drop, `recover` asks for a full repaint. A write error (the terminal hung up) stops
@@ -25,7 +25,7 @@ const WRITE_BATCH_RETAIN_CAP: usize = 64 * 1024;
 /// What a write is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// Modes, restore, clears: always written, in order.
+    /// Inline diffs, modes, restore, clears: always written, in order.
     Essential,
     /// A frame: dropped past the frame cap.
     Frame,
@@ -198,6 +198,12 @@ impl Output {
         }
         let queue = Self::start(io::stdout(), recover)?;
         Ok(QUEUE.get_or_init(|| queue))
+    }
+
+    /// Inline diffs move relative to the previous frame. The scheduler gates draws before
+    /// encoding, because dropping an encoded diff would leave the cursor out of sync.
+    pub fn write_inline(&self, bytes: Vec<u8>) -> bool {
+        self.write(bytes, Kind::Essential)
     }
 
     /// Queues `bytes`; false when a frame was dropped at the cap. An empty queue takes one frame of any size.
@@ -388,6 +394,28 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn inline_updates_survive_a_stalled_terminal_crossing_the_cap() {
+        use crate::terminal::inline::{InlineScreen, Live, tests::terminal};
+        let gate = Gate::default();
+        let (tx, _rx) = mpsc::channel(1);
+        let output = Output::start(gate.clone(), tx).unwrap();
+        let mut screen = InlineScreen::new(10);
+        let live = |s: &str| Live {
+            rows: vec![s.into()],
+            cursor: None,
+        };
+        let first = screen.frame(&[], &live("old"), true, false).unwrap();
+        output.set_cap(Some(first.len() as u64 + 1));
+        assert!(output.write_inline(first));
+        assert!(output.write_inline(screen.frame(&[], &live("new"), true, false).unwrap()));
+        *gate.open.lock().unwrap() = true;
+        assert!(output.drain(Duration::from_secs(5)));
+        let mut vt = terminal(10);
+        vt.process(&gate.written.lock().unwrap());
+        assert_eq!(vt.screen().contents(), "new");
     }
 
     #[test]

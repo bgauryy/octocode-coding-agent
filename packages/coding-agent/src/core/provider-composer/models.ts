@@ -262,13 +262,7 @@ function featureModelFromDefinition(
 	}
 	const baseUrl = definition.baseUrl ?? config.baseUrl ?? defaults?.baseUrl;
 	if (!baseUrl) throw new Error(`Provider ${providerId}: "baseUrl" is required when defining custom models.`);
-	if (definition.type === "image") {
-		return { ...definition, api: api, provider: providerId, baseUrl, headers: undefined };
-	}
-	if (definition.type === "classifier") {
-		return { ...definition, api: api, provider: providerId, baseUrl, headers: undefined };
-	}
-	return { ...definition, api: api, provider: providerId, baseUrl, headers: undefined };
+	return { ...definition, api, provider: providerId, baseUrl, headers: undefined };
 }
 
 /**

@@ -89,7 +89,6 @@ export function handleHotkeysCommand(host: InfoCommandsHost): void {
 }
 
 import { writeDebugLog } from "./debug-log.ts";
-export { writeDebugLog } from "./debug-log.ts";
 
 export function handleDebugCommand(host: InfoCommandsHost): void {
 	const width = host.ui.terminal.columns;

@@ -33,8 +33,9 @@ Each key under `providers` is a provider ID. `models.json` defines custom provid
 | `profile` | `"anthropic" \| "openai" \| "bedrock" \| "openrouter" \| "vercel" \| "opencode" \| "groq" \| "xiaomi" \| "zai" \| "together" \| "moonshot" \| "cloudflare-workers-ai" \| "cloudflare-ai-gateway" \| "nvidia" \| "ant-ling" \| "cerebras" \| "deepseek" \| "xai" \| "chutes" \| "github-copilot" \| "local"` |  | The provider family whose cache markers, cache lifetimes and request quirks this provider's models follow: use it for a gateway that serves another provider's models (a Claude gateway takes "anthropic"). Unset: detected from the provider id and host. An explicit compat value still wins. |
 | `defaults` | [object](#provider-defaults-and-profiles) |  | Fields applied to every model of this provider, built-in and custom. A model's own field wins, then its modelOverrides entry, then these defaults, then built-in model data. |
 | `authHeader` | boolean | `false` | Whether to send the resolved API key as Authorization: Bearer. |
-| `models` | [`object[]`](#models) |  |  |
+| `models` | [`(object \| string)[] \| object`](#models) |  | Model IDs, model objects, or an object keyed by model ID. |
 | `modelOverrides` | [object](#model-overrides) |  |  |
+| `host` | string |  | Alias for baseUrl. Supply the full API root including any version path. |
 
 ## Models
 

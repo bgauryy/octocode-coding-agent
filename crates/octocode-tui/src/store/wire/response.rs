@@ -39,6 +39,14 @@ pub(super) fn apply_response(store: &mut Store, response: ResponseFrame) -> Vec<
     };
     if !response.ok {
         match &purpose {
+            Purpose::Rpc("remove_queued") => {
+                super::super::status::on_queue_rpc(store, &response.id, None);
+            }
+            Purpose::Invoke(crate::protocol::InvokeOp::HoldQueuedInput) => {
+                // Wake the list from its pending edit; the host error below explains why.
+                store.status.held = None;
+                store.status.held_rev += 1;
+            }
             Purpose::History => {
                 super::super::history::on_failed(&mut store.transcript, &response.id);
             }
@@ -84,6 +92,10 @@ pub(super) fn apply_response(store: &mut Store, response: ResponseFrame) -> Vec<
             Some(outcome) => apply_submit(store, outcome, draft),
             None => Vec::new(),
         },
+        Purpose::Rpc("remove_queued") => {
+            super::super::status::on_queue_rpc(store, &response.id, Some(&data));
+            Vec::new()
+        }
         Purpose::Rpc(kind) => apply_rpc_data(store, kind, data),
         Purpose::SessionsList => {
             if let Some(list) = parse::<SessionList>(store, "sessions", data) {
@@ -305,9 +317,6 @@ fn apply_rpc_data(store: &mut Store, kind: &'static str, data: Value) -> Vec<Eff
                     );
                 }
             }
-        }
-        "remove_queued" | "move_queued" => {
-            super::super::status::on_queue_rpc(store, kind, &data);
         }
         "fork" if !cancelled => {
             if let Some(text) = text_field("text") {

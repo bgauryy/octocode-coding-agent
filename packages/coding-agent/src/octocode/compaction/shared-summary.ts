@@ -3,6 +3,7 @@ import { UsagePersistenceError } from "../../core/usage-totals.ts";
 import {
 	type Api,
 	type AssistantMessage,
+	EventStream,
 	type Model,
 	normalizeContext,
 	retryAssistantCall,
@@ -272,7 +273,7 @@ export async function sharedSummary(
 		const send = policy?.watch(ctx.modelRegistry.streamSimple.bind(ctx.modelRegistry));
 		const produce = async () => {
 			const stream = await (send?.(model, request, options) ?? ctx.modelRegistry.streamSimple(model, request, options));
-			const attempt = await stream.result();
+			const attempt = await EventStream.resultOnly(stream);
 			recordUsage?.(attempt);
 			return attempt;
 		};

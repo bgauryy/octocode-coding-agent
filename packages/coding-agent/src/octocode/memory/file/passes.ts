@@ -6,6 +6,8 @@ import { BACKGROUND_RETRY } from "../../shared/side-retry.ts";
 import type { SmallModel as SmallModelOf } from "../../shared/small-model.ts";
 import { clipText } from "../../shared/util.ts";
 import type { MemoryStore } from "../store.ts";
+import { queueCandidates } from "./candidates.ts";
+import { quarantineReason, type Taint } from "./quarantine.ts";
 import { type MemoryOp, parseMemoryOps } from "./consolidate.ts";
 import { type Defect, parseDefects } from "./defects.ts";
 import {
@@ -14,7 +16,6 @@ import {
 	lineProblem,
 	type MemoryLine,
 	memoryLineKey,
-	type MemorySection,
 	parseMemoryFile,
 	serializeMemoryFile,
 } from "./format.ts";
@@ -192,30 +193,19 @@ function lineChanges(before: readonly MemoryLine[], after: readonly MemoryLine[]
 	return { added: missing(now, was), removed: missing(was, now) };
 }
 
-interface HeldBack {
-	text: string;
-	section: MemorySection;
-	reason: string;
-}
-
-/**
- * Applies `ops` to `file`: a text `quarantine` refuses is held back (returned, for the caller to queue as a quarantined
- * candidate), the rest go through the writer, and evicted lines are kept in the database. A refused change leaves the
- * file as it was and is reported.
- */
+/** Both passes queue held text with its source and record exactly the same reasons in the session. */
 export async function applyPassOps(
 	deps: {
 		store: MemoryStore;
 		repeats: ((text: string) => string | undefined) | undefined;
 		env: NodeJS.ProcessEnv;
-		now?: Date | number;
-		signal?: AbortSignal;
+		taint: Taint;
 	},
 	file: MemoryFileRef,
 	ops: readonly MemoryOp[],
-	quarantine: (text: string) => string | undefined,
-): Promise<{ outcome: PassFileOutcome; held: HeldBack[] }> {
-	const held: HeldBack[] = [];
+	source: { session: string; evidence: string; quarantined: readonly string[]; now: number },
+): Promise<PassFileOutcome> {
+	const held: PassFileOutcome["quarantined"] = [];
 	const unfit: string[] = [];
 	const kept = ops.filter((op) => {
 		if (op.op === "evict" || op.op === "flag") return true;
@@ -228,8 +218,8 @@ export async function applyPassOps(
 			date: "2000-01-01",
 		});
 		if (problem) unfit.push(`${op.text.slice(0, 80)}: ${problem}`);
-		const reason = problem ? undefined : quarantine(op.text);
-		if (reason) held.push({ text: op.text, section: op.section ?? "Reflections", reason });
+		const reason = problem ? undefined : quarantineReason(op.text, deps.taint, source.quarantined);
+		if (reason) held.push({ text: op.text, reason });
 		return !problem && !reason;
 	});
 	const outcome: PassFileOutcome = {
@@ -240,50 +230,62 @@ export async function applyPassOps(
 		evicted: [],
 		flagged: [],
 		skipped: unfit,
-		quarantined: held.map(({ text, reason }) => ({ text, reason })),
+		quarantined: held,
 	};
-	if (kept.length === 0) return { outcome, held };
-	try {
-		// Evicted lines go to the database before the file loses them.
-		let archived: string[] = [];
-		const update = await updateMemoryFile(
-			file,
-			kept,
-			{
-				...(deps.now !== undefined ? { now: deps.now } : {}),
-				...(deps.repeats ? { repeats: deps.repeats } : {}),
-				...(deps.signal ? { signal: deps.signal } : {}),
-				beforeWrite: async (planned) => {
-					archived = await archive(deps.store, file, planned.evicted);
+	if (kept.length > 0) {
+		try {
+			// Evicted lines go to the database before the file loses them.
+			let archived: string[] = [];
+			// Shutdown cancels a pending model call but waits for an accepted pass to finish its writes.
+			const update = await updateMemoryFile(
+				file,
+				kept,
+				{
+					now: source.now,
+					...(deps.repeats ? { repeats: deps.repeats } : {}),
+					beforeWrite: async (planned) => {
+						archived = await archive(deps.store, file, planned.evicted);
+					},
 				},
-			},
-			deps.env,
-		);
-		// Lines the pass wrote get notes, so the file holds nothing the database cannot reach.
-		if (update.changed) adoptFileLines(deps.store, file, update.lines);
-		const skippedOps = new Set(update.skipped.map(({ op }) => op));
-		Object.assign(outcome, {
-			changed: update.changed,
-			diff: update.diff,
-			...(update.changed
-				? {
-						...lineChanges(parseMemoryFile(update.before).lines, update.lines),
-						merged: kept.filter((op) => op.op === "merge" && !skippedOps.has(op)).length,
-					}
-				: {}),
-			evicted: update.changed ? archived : [],
-			flagged: update.flagged.map(({ line, reason }) => ({ text: line.text, reason })),
-			skipped: [
-				...unfit,
-				...update.skipped.map(({ op, reason }) => `${"text" in op ? op.text : op.target}: ${reason}`),
-			],
-		});
-	} catch (error) {
-		if (!(error instanceof MemoryFileError)) throw error;
-		outcome.refused = error instanceof MemoryFileTrackedError ? "tracked by git; change proposed" : error.message;
-		if (error instanceof MemoryFileTrackedError) outcome.diff = error.diff;
+				deps.env,
+			);
+			// Lines the pass wrote get notes, so the file holds nothing the database cannot reach.
+			if (update.changed) adoptFileLines(deps.store, file, update.lines);
+			const skippedOps = new Set(update.skipped.map(({ op }) => op));
+			Object.assign(outcome, {
+				changed: update.changed,
+				diff: update.diff,
+				...(update.changed
+					? {
+							...lineChanges(parseMemoryFile(update.before).lines, update.lines),
+							merged: kept.filter((op) => op.op === "merge" && !skippedOps.has(op)).length,
+						}
+					: {}),
+				evicted: update.changed ? archived : [],
+				flagged: update.flagged.map(({ line, reason }) => ({ text: line.text, reason })),
+				skipped: [
+					...unfit,
+					...update.skipped.map(({ op, reason }) => `${"text" in op ? op.text : op.target}: ${reason}`),
+				],
+			});
+		} catch (error) {
+			if (!(error instanceof MemoryFileError)) throw error;
+			outcome.refused = error instanceof MemoryFileTrackedError ? "tracked by git; change proposed" : error.message;
+			if (error instanceof MemoryFileTrackedError) outcome.diff = error.diff;
+		}
 	}
-	return { outcome, held };
+	queueCandidates(
+		deps.store,
+		held.map(({ text, reason }) => ({
+			text,
+			kind: "fact",
+			origin: "reflection",
+			evidence: source.evidence,
+			quarantine: reason,
+		})),
+		source.session,
+	);
+	return outcome;
 }
 
 /** One line for the user about what a pass did, or undefined when it did nothing worth saying. */

@@ -71,11 +71,12 @@ export function needsCompaction(
 	model: Model<any>,
 	projection: ReadonlySessionProjection,
 	thinking?: ThinkingLevel,
+	estimate = () => requestTokens(host, projection, model),
 ): boolean {
 	if (model.contextWindow <= 0) return false;
 	const { session } = host;
 	if (compactionCancelledForRequest(host.run, session.sessionManager)) return false;
-	const tokens = requestTokens(host, projection, model);
+	const tokens = estimate();
 	const settings = session.settingsManager.getCompactionSettings(
 		model,
 		thinking ?? session.routedModel?.thinkingLevel ?? session.thinkingLevel,

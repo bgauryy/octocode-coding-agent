@@ -45,8 +45,6 @@ export async function handleAgentEvent(host: AgentEventsHost, event: AgentEvent,
 	// here. agent_start is awaited before the first request.
 	if (event.type === "agent_start") {
 		run.modelAccessGeneration = session.modelRuntime.modelAccessGeneration;
-		run.lengthContinuations = 0;
-		run.truncatedToolTurns = 0;
 	}
 	if (event.type === "agent_start" && run.agentRunAbortRequested) session.agent.abort();
 	// Record the calls a tool made through ctx.executeTool() and their usage on its result message.
@@ -104,6 +102,7 @@ export async function handleAgentEvent(host: AgentEventsHost, event: AgentEvent,
 		if (event.message.role === "assistant") {
 			const assistantMsg = event.message;
 			run.lastAssistantMessage = assistantMsg;
+			if (assistantMsg.stopReason !== "error") run.failedTargets.clear();
 			if (assistantMsg.stopReason !== "error" && assistantMsg.stopReason !== "length") {
 				run.overflowRecoveryAttempted = false;
 			}

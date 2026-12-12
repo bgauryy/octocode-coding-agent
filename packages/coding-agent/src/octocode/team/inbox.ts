@@ -23,6 +23,10 @@ function withinBudget(messages: Iterable<Message>): Message[] {
 	return batch;
 }
 
+/** A paced batch must wait, but higher priority mail may still pass it. */
+export type Handoff = boolean | "paced";
+type Send = (batch: Message[], onRejected: () => void) => Handoff;
+
 export class Inbox {
 	/** The newest message handed to Octocode: later ticks hand over only newer ones, so none is injected twice. */
 	private handed = 0;
@@ -46,6 +50,10 @@ export class Inbox {
 	/** Only newly handed mail needs a context scan; earlier conversation mail is already accounted for. */
 	get awaitingContext(): boolean {
 		return this.unseen.size > 0;
+	}
+
+	get awaitingCount(): number {
+		return this.unseen.size;
 	}
 
 	/** Whether message `id` was already handed over and awaits model acknowledgement. */
@@ -73,7 +81,7 @@ export class Inbox {
 	}
 
 	/** Records what the model saw, then hands the next batch to `send`; a refused batch is offered again next tick. */
-	deliver(db: TeamStore, id: string, send: (batch: Message[], onRejected: () => void) => boolean, idle = false): void {
+	deliver(db: TeamStore, id: string, send: Send, idle = false): void {
 		if (this.unrecorded) {
 			db.ack(this.unrecorded.id, this.unrecorded.ids);
 			this.unrecorded = undefined;
@@ -97,64 +105,63 @@ export class Inbox {
 				// The first rejected row is no longer pending. Later failed rows may be beyond the bounded read.
 				this.retry.delete(first);
 				return;
-			} else {
-				for (const message of batch) {
-					this.retry.delete(message.id);
-					this.unseen.add(message.id);
-				}
-				if (!send(batch, this.onRejected(batch))) {
-					for (const message of batch) {
-						this.unseen.delete(message.id);
-						this.retry.add(message.id);
-					}
-				}
-				return;
 			}
+			for (const message of batch) this.retry.delete(message.id);
+			if (this.offer(batch, send) === "paced") this.offerUrgent(db, id, send, idle, this.handed);
+			return;
 		}
 		if (db.waiting(id, this.handed) === 0) {
 			this.idleAt = state();
 			return;
 		}
-		if (this.unseen.size > 0) {
-			if (this.urgentInterrupt !== undefined) return;
-			const candidates = db.pendingUrgentList
-				? db.pendingUrgentList(id, this.handed, idle)
-				: [db.pendingUrgent(id, this.handed, idle)].filter((each): each is Message => each !== undefined);
-			for (const urgent of candidates) {
-				if (this.unseen.has(urgent.id) || this.retry.has(urgent.id)) continue;
-				if (this.urgentWake !== undefined && !urgent.interrupt) continue;
-				if (urgent.interrupt) this.urgentInterrupt = urgent.id;
-				else this.urgentWake = urgent.id;
-				this.unseen.add(urgent.id);
-				if (send([urgent], this.onRejected([urgent]))) return;
-				this.unseen.delete(urgent.id);
-				if (urgent.interrupt) this.urgentInterrupt = undefined;
-				else this.urgentWake = undefined;
-			}
-			return;
-		}
+		if (this.unseen.size > 0) return this.offerUrgent(db, id, send, idle, this.handed);
 		const batch = withinBudget(db.pending(id, this.handed));
 		if (batch.length === 0) return; // Another process can remove the recipient between the two reads.
 		const before = this.handed;
-		// Marked first: Octocode may call the model with the batch, and report it seen, before `send` returns.
 		this.handed = batch.at(-1)!.id;
-		for (const message of batch) this.unseen.add(message.id);
-		if (send(batch, this.onRejected(batch))) return;
-		this.handed = before;
-		for (const message of batch) this.unseen.delete(message.id);
+		const through = this.handed;
+		// Pacing rolled the watermark back. Look beyond the batch so it cannot hide a coordinator or user wake.
+		if (this.offer(batch, send, before) === "paced") this.offerUrgent(db, id, send, idle, through);
 	}
 
-	private onRejected(batch: Message[]): () => void {
+	private offerUrgent(db: TeamStore, id: string, send: Send, idle: boolean, after: number): void {
+		if (this.urgentInterrupt !== undefined) return;
+		const candidates = db.pendingUrgentList
+			? db.pendingUrgentList(id, after, idle)
+			: [db.pendingUrgent(id, after, idle)].filter((each): each is Message => each !== undefined);
+		for (const urgent of candidates) {
+			if (this.unseen.has(urgent.id) || this.retry.has(urgent.id)) continue;
+			if (this.urgentWake !== undefined && !urgent.interrupt) continue;
+			if (urgent.interrupt) this.urgentInterrupt = urgent.id;
+			else this.urgentWake = urgent.id;
+			if (this.offer([urgent], send) === true) return;
+		}
+	}
+
+	/** A thrown handoff releases the batch just like a refusal. A rejection belongs to this attempt only. */
+	private offer(batch: Message[], send: Send, before?: number): Handoff {
 		const generation = this.generation;
-		return () => {
-			if (generation !== this.generation) return;
+		// The model may report the batch seen before send returns.
+		for (const message of batch) this.unseen.add(message.id);
+		let active = true;
+		const release = (rejected: boolean) => {
+			if (!active || generation !== this.generation) return;
+			active = false;
+			if (!rejected && before !== undefined) this.handed = before;
 			for (const message of batch) {
-				if (this.unseen.delete(message.id)) this.retry.add(message.id);
+				if (this.unseen.delete(message.id) && (rejected || message.id <= this.handed)) this.retry.add(message.id);
 				if (this.urgentWake === message.id) this.urgentWake = undefined;
 				if (this.urgentInterrupt === message.id) this.urgentInterrupt = undefined;
 			}
 			this.idleAt = undefined;
 		};
+		let accepted: Handoff = false;
+		try {
+			accepted = send(batch, () => release(true));
+			return accepted;
+		} finally {
+			if (accepted !== true) release(false);
+		}
 	}
 
 	/**

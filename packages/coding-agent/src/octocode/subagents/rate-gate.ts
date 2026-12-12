@@ -36,6 +36,12 @@ export class StartGate {
 		let releaseAt: number | undefined;
 		let spread: number | undefined;
 		return () => {
+			// A known deadline only moves later. Queue scans need no shared database read
+			// until that deadline, when we must check for extensions before admission.
+			if (releaseAt !== undefined) {
+				const remaining = releaseAt - Date.now();
+				if (remaining > 0) return remaining;
+			}
 			const raw = this.cooldowns.remainingMs(provider);
 			if (raw > 0) {
 				spread ??= Math.max(0, this.jitterMs());
@@ -44,8 +50,6 @@ export class StartGate {
 				return Math.max(raw, releaseAt - now);
 			}
 			if (releaseAt !== undefined) {
-				const tail = releaseAt - Date.now();
-				if (tail > 0) return tail;
 				releaseAt = undefined;
 				spread = undefined;
 			}

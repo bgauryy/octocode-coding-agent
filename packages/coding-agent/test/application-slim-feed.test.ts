@@ -57,6 +57,26 @@ describe("the events the host sends the Rust projection", () => {
 		expect(feed.next(update)).toBe(update);
 	});
 
+	it("counts unchanged argument parses without moving the last shown growth threshold", () => {
+		const feed = new SlimFeed();
+		const block = { type: "toolCall", id: "c", name: "write", arguments: { content: "" } };
+		const source = { role: "assistant", content: [block] };
+		const step = (n: number) => ({
+			type: "message_update",
+			message: source,
+			assistantMessageEvent: { type: "toolcall_delta", contentIndex: 0, delta: "x".repeat(n) },
+		});
+		feed.next({ type: "message_start", message: source });
+		block.arguments = { content: "x".repeat(8192) };
+		expect(feed.next(step(8192))).toHaveProperty("message");
+		expect(feed.next(step(2048))).not.toHaveProperty("message");
+		block.arguments = { content: "x".repeat(10241) };
+		expect(feed.next(step(1))).toHaveProperty("message");
+		const end = { type: "message_end", message: source };
+		expect(feed.next(end)).toBe(end);
+		expect(feed.next(step(1))).toHaveProperty("message");
+	});
+
 	it("sends a tool call delta the projection would not show as the update alone, and the growth it would as a whole message", () => {
 		const feed = new SlimFeed();
 		const call = (size: number) => ({

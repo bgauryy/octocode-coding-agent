@@ -107,11 +107,12 @@ export class BridgeQueue {
 	}
 
 	publish(): void {
+		const carried = new Set(this.held.filter((message) => message.carried).map((message) => message.id));
 		this.host.send({
 			type: "host.queue",
 			items: this.items().map((item) => ({
 				...item,
-				carried: this.held.some((held) => held.id === item.id && held.carried),
+				carried: carried.has(item.id),
 			})),
 			compacting: this.host.session.isCompacting,
 		});
@@ -297,16 +298,17 @@ export class BridgeQueue {
 	private async deliver(carried: boolean): Promise<void> {
 		const messages = this.held.filter((message) => message.carried === carried && !message.editing);
 		if (messages.length === 0) return;
-		this.held = this.held.filter((message) => !messages.includes(message));
-		const pending = [...messages];
+		this.held = this.held.filter((message) => message.carried !== carried || message.editing);
+		let sent = 0;
 		try {
 			for (const message of messages) {
 				// Accepted is enough: the next line queues behind the run this one started.
 				await promptAccepted(this.host, message.text, { streamingBehavior: message.mode, attachImagePaths: true });
-				pending.shift();
+				sent++;
 			}
 		} catch (error) {
-			this.held.unshift(...pending);
+			const pending = messages.slice(sent);
+			this.held = [...pending, ...this.held];
 			this.host.notice(
 				`Could not send ${pending.length} queued message${pending.length === 1 ? "" : "s"}; kept: ${errorMessage(error)}`,
 				"error",

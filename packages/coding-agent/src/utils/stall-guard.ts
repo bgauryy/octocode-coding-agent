@@ -77,7 +77,7 @@ let capturing = false;
 function captureStack(timeoutMs) {
 	try {
 		if (process.platform === "darwin") {
-			const out = spawnSync("sample", [String(process.pid), "1", "-mayDie"], { encoding: "utf8", timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 });
+			const out = spawnSync("sample", [String(process.pid), "1", "-mayDie"], { encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024 });
 			if (out.error) return { why: out.error.code === "ETIMEDOUT" ? "sample timed out after " + timeoutMs + " ms" : "sample failed: " + out.error.message };
 			if (typeof out.stdout !== "string" || out.stdout === "") return { why: "sample printed nothing (exit " + out.status + (out.stderr ? ": " + String(out.stderr).trim().split("\\n")[0].slice(0, 120) : "") + ")" };
 			const lines = out.stdout.split("\\n");
@@ -208,8 +208,14 @@ setInterval(() => {
 	const blocked = now - since;
 	if (blocked >= workerData.limitMs) {
 		const measured = facts();
-		// The process is about to end: the sample may take as long as it needs.
+		// Sampling can outlast the stall. A fresh heartbeat invalidates the decision to end the session.
 		const { stack, why } = captureStack(workerData.endSampleTimeoutMs);
+		if (Atomics.load(beat, 0) !== seen) {
+			ticked = Date.now();
+			return;
+		}
+		// If even the profiler overran its timeout, let the normal late-tick check handle a suspended machine.
+		if (Date.now() - now > workerData.endSampleTimeoutMs + workerData.beatMs * 5) return;
 		note({
 			blockedMs: Date.now() - since,
 			action: "ended the process: its main thread was blocked",
@@ -231,8 +237,9 @@ setInterval(() => {
 				...(jsStack ? { jsStack } : {}),
 				...(stack ? { stack } : { stackWhy: why }),
 			});
-			// Sampling held this thread too: that is not a stopped process.
-			ticked = Date.now();
+			// Only discount the expected sampling delay. Preserve a longer gap for the late-tick check.
+			const finished = Date.now();
+			if (finished - now <= workerData.jsTimeoutMs + workerData.sampleTimeoutMs + workerData.beatMs * 5) ticked = finished;
 			capturing = false;
 		});
 	}

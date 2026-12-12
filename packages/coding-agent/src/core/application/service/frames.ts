@@ -15,7 +15,7 @@ export type ApplicationFramePayload =
 const encoded = new WeakMap<ApplicationFrame, string>();
 
 /**
- * A frame from a payload the wire layer already redacted (`ApplicationWire`), encoded once. Frames are immutable once
+ * A frame from a payload the Rust projection already redacted, encoded once. Frames are immutable once
  * created: derive a new one rather than changing it.
  */
 export function createApplicationFrame(cursor: ApplicationCursor, payload: ApplicationFramePayload): ApplicationFrame {

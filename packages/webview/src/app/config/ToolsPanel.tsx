@@ -5,7 +5,8 @@ import type {
 	ToolPinCommand,
 } from "@octocodeai/octocode-contracts/config";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
+import { useConfigList } from "./use-config-list.ts";
 import { Badge } from "../ui/primitives.tsx";
 
 /** The host's Tools routes: the list for a workspace, and one pin that answers with the fresh list. */
@@ -143,45 +144,21 @@ const title = (group: ToolExposureGroup) => (group.kind === "native" ? "Native t
  * the page sends one pin and shows the answer. Without `api` (a published link) it explains where to change pins.
  */
 export function ToolsPanel({ api, repoId, reloadKey }: { api?: ToolsApi; repoId?: string; reloadKey: string }) {
-	// Keyed by the workspace it was read for: after the choice changes, the old rows (and their trust) are not shown.
-	const [loaded, setLoaded] = useState<{ repoId?: string; list: ToolExposureList } | undefined>();
-	const list = loaded?.repoId === repoId ? loaded?.list : undefined;
-	const [error, setError] = useState<string | undefined>();
+	const { list, error, update } = useConfigList(api && (() => api.list(repoId)), reloadKey, repoId);
 	const [scope, setScope] = useState<Scope>("global");
-	const hasApi = api !== undefined;
-	const loader = useRef(api);
-	useEffect(() => {
-		loader.current = api;
-	}, [api]);
-
-	useEffect(() => {
-		let current = true;
-		loader.current?.list(repoId).then(
-			(fetched) => {
-				if (!current) return;
-				setLoaded({ ...(repoId !== undefined ? { repoId } : {}), list: fetched });
-				setError(undefined);
-			},
-			(caught: unknown) => {
-				if (current) setError(errorMessage(caught));
-			},
-		);
-		return () => {
-			current = false;
-		};
-	}, [hasApi, repoId, reloadKey]);
 
 	const canWorkspace = repoId !== undefined && list?.workspace?.trusted === true;
 	// A workspace choice holds only while a trusted workspace is chosen; otherwise pins go to the global files.
 	const target: Scope = canWorkspace ? scope : "global";
 	const pinIn = (group: ToolExposureGroup) => async (tool: string, pin: Pin | null) => {
 		const where = { scope: target, ...(target === "workspace" && repoId ? { repoId } : {}) };
-		const fresh = await api!.pin(
-			group.kind === "native"
-				? ({ kind: "native", tool, pin, ...where } as ToolPinCommand)
-				: { kind: "mcp", server: group.name, tool, pin, ...where },
+		await update(
+			api!.pin(
+				group.kind === "native"
+					? ({ kind: "native", tool, pin, ...where } as ToolPinCommand)
+					: { kind: "mcp", server: group.name, tool, pin, ...where },
+			),
 		);
-		setLoaded({ ...(repoId !== undefined ? { repoId } : {}), list: fresh });
 	};
 
 	return (

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { hashOf } from "../../../src/octocode/history/vectors/doc.ts";
 import { embedLocal } from "../../../src/octocode/history/vectors/local-model.ts";
 
@@ -68,4 +68,21 @@ describe("stored vectors after a model's handling is corrected", () => {
 		])
 			expect(hashOf(model, "a note")).not.toBe(legacy(model, "a note"));
 	});
+});
+
+it("allows cached inference offline and forbids remote model files", async () => {
+	const { load } = fakeRuntime();
+	const runtime = await load();
+	const pipeline = vi.spyOn(runtime, "pipeline");
+	vi.stubEnv("OCTOCODE_OFFLINE", "yes");
+	try {
+		const vectors = await embedLocal("fake-offline", "/cache/offline", ["restart"], "query", load);
+		expect(vectors).toHaveLength(1);
+		expect(pipeline).toHaveBeenCalledWith("feature-extraction", "fake-offline", {
+			dtype: "q8",
+			local_files_only: true,
+		});
+	} finally {
+		vi.unstubAllEnvs();
+	}
 });

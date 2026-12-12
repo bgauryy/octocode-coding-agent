@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { keptStatement } from "../statements.ts";
 import { allRows, num } from "../rows.ts";
 
 /** The most backlog items one session row shows. */
@@ -12,18 +13,18 @@ export interface SessionLinks {
 	agent?: string;
 }
 
-const marks = (values: readonly unknown[]) => values.map(() => "?").join(", ");
-
 /** The links of each of `ids` that has any, by session id. Never looks an agent up by name, only by `agents.session_id`. */
 export function linksOf(db: DatabaseSync, ids: readonly string[]): Map<string, SessionLinks> {
 	const links = new Map<string, SessionLinks>();
 	if (ids.length === 0) return links;
+	const keys = JSON.stringify(ids);
 	const of = (id: string) => links.get(id) ?? links.set(id, { items: [] }).get(id)!;
 	const claims = allRows<{ assignee: string; seq: number }>(
-		db.prepare(
-			`SELECT assignee, seq FROM backlog WHERE state = 'ongoing' AND assignee IN (${marks(ids)}) ORDER BY updated_at DESC, seq DESC`,
+		keptStatement(
+			db,
+			`SELECT assignee, seq FROM backlog WHERE state = 'ongoing' AND assignee IN (SELECT value FROM json_each(?)) ORDER BY updated_at DESC, seq DESC`,
 		),
-		...ids,
+		keys,
 	);
 	for (const { assignee, seq } of claims) {
 		const held = of(assignee);
@@ -31,8 +32,11 @@ export function linksOf(db: DatabaseSync, ids: readonly string[]): Map<string, S
 	}
 	// The newest row wins when a session was joined twice (a name is dropped with its process, so rarely more than one).
 	const named = allRows<{ session_id: string; id: string }>(
-		db.prepare(`SELECT session_id, id FROM agents WHERE session_id IN (${marks(ids)}) ORDER BY seen_at, id`),
-		...ids,
+		keptStatement(
+			db,
+			`SELECT session_id, id FROM agents WHERE session_id IN (SELECT value FROM json_each(?)) ORDER BY seen_at, id`,
+		),
+		keys,
 	);
 	for (const { session_id, id } of named) of(session_id).agent = id;
 	return links;

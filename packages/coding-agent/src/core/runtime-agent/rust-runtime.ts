@@ -4,8 +4,13 @@ import {
 	type RuntimeRunResult,
 	type RuntimeStartExtras,
 } from "../rust-core/child-run.ts";
-import { HostPortRegistry, HostRunScope } from "../rust-core/host-ports.ts";
-import { processRuntime, type RuntimeFrame, type SharedRuntime } from "../rust-core/shared-runtime.ts";
+import { type HostPortFrame, HostPortRegistry, HostRunScope } from "../rust-core/host-ports.ts";
+import {
+	processRuntime,
+	type RuntimeFrame,
+	type RuntimeRunOwner,
+	type SharedRuntime,
+} from "../rust-core/shared-runtime.ts";
 import type { AgentRuntime, RuntimePortHandlers, RuntimePortName, RuntimeRunSpec } from "./ports.ts";
 
 export interface RustRuntimeOptions {
@@ -144,7 +149,10 @@ async function runOnRuntime(
 			{ repliesAfterCancel: port === "model.stream" || port === "tool.execute" },
 		);
 	}
-	const send = (frame: object) => runtime.send(frame);
+	// Native call IDs restart at hc-1 for each pool. A late service reply must stay on its original handle.
+	const handle = runtime.handle;
+	let settled = false;
+	const send = (frame: object) => !settled && runtime.handle === handle && runtime.send(frame);
 	function onAbort(): void {
 		send({ type: "cancel_run", runId, userStop: false });
 	}
@@ -155,7 +163,6 @@ async function runOnRuntime(
 	};
 	const served: RuntimePortHandlers = { ...handlers, event: endsWithAgentEnd };
 	return new Promise<RuntimeRunResult | undefined>((resolve, reject) => {
-		let settled = false;
 		let result: RuntimeRunResult | undefined;
 		let release = () => {};
 		// Calls of the run that still run on the host. The runtime settles a cancelled run without waiting for them,
@@ -171,15 +178,30 @@ async function runOnRuntime(
 			clearInterval(hold);
 			signal.removeEventListener("abort", onAbort);
 			release();
+			if (registry.activeCalls) registry.abortAll(error ?? new Error("Run ended before its host calls settled."));
 			scope.end(runId);
-			start.bound?.ended?.(runId, result);
+			try {
+				start.bound?.ended?.(runId, result);
+			} catch (cleanup) {
+				reject(error ? new AggregateError([error, cleanup], "Run and cleanup failed.") : cleanup);
+				return;
+			}
 			if (error) reject(error);
 			else resolve(result);
 		};
-		release = runtime.claim(runId, {
+		// Losing a chunk or a reply leaves Rust waiting for a call that can never finish.
+		// A payload may fail to serialize even while the same pool accepts other commands.
+		const sendService = (frame: HostPortFrame): boolean => {
+			if (settled || runtime.handle !== handle) return false;
+			if (runtime.send(frame)) return true;
+			send({ type: "cancel_run", runId, userStop: false });
+			finish(new Error(`Rust agent pool refused ${frame.type} for ${frame.callId}.`));
+			return false;
+		};
+		const owner: RuntimeRunOwner = {
 			frame(frame: RuntimeFrame) {
 				if (frame.type === "host_call" || frame.type === "host_cancel") {
-					const call = registry.dispatch(frame, send, scope);
+					const call = registry.dispatch(frame, sendService, scope);
 					// A tool call is tracked by the agent itself (`onAbandonedTools`, bounded): it does not hold the run.
 					if (frame.type === "host_call" && frame.port !== "tool.execute") {
 						running.add(call);
@@ -198,12 +220,17 @@ async function runOnRuntime(
 				}
 			},
 			closed: (error) => finish(error),
-		});
-		signal.addEventListener("abort", onAbort, { once: true });
-		start.bound?.claimed?.(runId);
-		const started = send({ type: "start_run", run: startRequest(runId, spec, start) });
-		if (!started) finish(new Error("Rust agent pool is not running."));
-		else if (signal.aborted) onAbort();
+		};
+		try {
+			release = runtime.claim(runId, owner);
+			signal.addEventListener("abort", onAbort, { once: true });
+			start.bound?.claimed?.(runId);
+			const started = send({ type: "start_run", run: startRequest(runId, spec, start) });
+			if (!started) finish(new Error("Rust agent pool is not running."));
+			else if (signal.aborted) onAbort();
+		} catch (error) {
+			finish(error instanceof Error ? error : new Error(String(error)));
+		}
 	});
 }
 

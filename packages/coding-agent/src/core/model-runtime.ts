@@ -14,6 +14,7 @@ import {
 	type Credential,
 	type CredentialInfo,
 	createModels,
+	EventStream,
 	type DeferredHandle,
 	type ImageApi,
 	type ImageModel,
@@ -153,7 +154,6 @@ export class ModelRuntime extends ModelCatalog implements Models {
 		this.reloadErrors.clearListeners();
 		this.pins.clearListeners();
 	}
-
 	private rebuildProviders(): void {
 		this.layers.rebuildProviders();
 		this.availability.updateModelSnapshot();
@@ -274,7 +274,7 @@ export class ModelRuntime extends ModelCatalog implements Models {
 		context: Context,
 		options?: ModelsApiStreamOptions<TApi>,
 	): Promise<AssistantMessage> {
-		return this.stream(model, context, options).result();
+		return EventStream.resultOnly(this.stream(model, context, options));
 	}
 
 	streamSimple(model: Model<Api>, context: Context, options?: RuntimeSimpleStreamOptions): AssistantMessageEventStream {
@@ -282,7 +282,7 @@ export class ModelRuntime extends ModelCatalog implements Models {
 	}
 
 	completeSimple(model: Model<Api>, context: Context, options?: RuntimeSimpleStreamOptions): Promise<AssistantMessage> {
-		return this.streamSimple(model, context, options).result();
+		return EventStream.resultOnly(this.streamSimple(model, context, options));
 	}
 
 	streamDeferred(
@@ -292,13 +292,12 @@ export class ModelRuntime extends ModelCatalog implements Models {
 	): AssistantMessageEventStream {
 		return streamDeferredResponse(this.requestHost, model, handle, options);
 	}
-
 	async fetchDeferred(
 		model: Model<Api>,
 		handle: DeferredHandle,
 		options?: ModelsDeferredFetchOptions,
 	): Promise<AssistantMessage> {
-		return this.streamDeferred(model, handle, options).result();
+		return EventStream.resultOnly(this.streamDeferred(model, handle, options));
 	}
 
 	async cancelDeferred(
@@ -334,6 +333,7 @@ export class ModelRuntime extends ModelCatalog implements Models {
 	}
 
 	refresh(options: RuntimeRefreshOptions = {}): Promise<ModelsRefreshResult> {
+		this.liveReload.syncSources();
 		return this.applyRefresh(options);
 	}
 

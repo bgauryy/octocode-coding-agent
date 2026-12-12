@@ -84,3 +84,12 @@ it("updates the web header from pushed steps and scopes it again when the sessio
 	act(() => FakeSocket.instances[0].close(1008));
 	expect(screen.getByRole("link", { name: /Steps/ })).toHaveAttribute("title", "Cached checklist progress");
 });
+
+it("keeps reported steps in progress through the last callback receipt", () => {
+	const step = task(8, "done", { kind: "session", id: "main" });
+	step.callbacks = { before: [], after: [{ prompt: "Verify" }] };
+	const view = { ...snapshot, items: [], sessionTasks: [step] };
+	expect(sessionTaskProgress(view, "main")).toBe("Steps 0/1 done");
+	step.callbacks.after[0].completed = { by: "main", at: 1, result: "verified" };
+	expect(sessionTaskProgress(view, "main")).toBe("Steps 1/1 done");
+});

@@ -105,7 +105,8 @@ interface ProviderChatModelConfig extends ProviderModelConfigBase {
 	contextWindow: number;
 	/** Maximum output tokens. */
 	maxTokens: number;
-	samplingParams?: Record<string, unknown>;
+	samplingParams?: Model<Api>["samplingParams"];
+	samplingParamsByThinkingLevel?: Model<Api>["samplingParamsByThinkingLevel"];
 	/** OpenAI compatibility settings. */
 	compat?: Model<Api>["compat"];
 }

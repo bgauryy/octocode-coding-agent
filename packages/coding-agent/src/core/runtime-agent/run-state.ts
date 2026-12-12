@@ -14,9 +14,6 @@ import type { AssistantMessage, AssistantMessageEvent, ToolResultMessage } from 
 import type { HostReplyPayload } from "@octocodeai/octocode-contracts/host-ports";
 import type { RuntimeRunSpec } from "./ports.ts";
 
-/** Where the early preparations of the current message stand: open, closed by a failed gate, or withdrawn by a deferral. */
-export type EarlyChain = "open" | "closed" | "deferred";
-
 /** A call that passed preparation and waits for the runtime to execute it. */
 export interface PreparedEntry {
 	prepared: PreparedToolCall;
@@ -54,7 +51,9 @@ export class RunState {
 	 * The deltas the host forwarded without their message, oldest first, each with the message as it stood then. The
 	 * runtime's `message_update` for each comes back in the same order and takes its entry.
 	 */
-	readonly streamingDeltas: Array<{ event: AssistantMessageEvent; message: AssistantMessage } | undefined> = [];
+	readonly streamingDeltas: Array<
+		{ type: AssistantMessageEvent["type"]; contentIndex: number; message: AssistantMessage } | undefined
+	> = [];
 	/** Index of the next entry of `streamingDeltas` to hand out; taken entries are cleared, not shifted off. */
 	streamingRead = 0;
 	/**
@@ -62,7 +61,18 @@ export class RunState {
 	 * prefix is visible at once and kept when the hook is interrupted). The runtime announces them again from the
 	 * `turn.begin` reply; those events are matched back by content and not delivered twice.
 	 */
-	readonly announced: AgentMessage[] = [];
+	readonly announced: (AgentMessage | undefined)[] = [];
+	announcedRead = 0;
+
+	/** Runtime echoes normally arrive in commit order. Release messages without moving the remaining batch. */
+	finishAnnouncement(index: number): void {
+		this.announced[index] = undefined;
+		while (this.announcedRead < this.announced.length && !this.announced[this.announcedRead]) this.announcedRead++;
+		if (this.announcedRead === this.announced.length) {
+			this.announced.length = 0;
+			this.announcedRead = 0;
+		}
+	}
 	/** The request update the last `turn.begin` prepared for the request that follows. */
 	requestUpdate?: AgentRequestUpdate;
 	/**
@@ -109,9 +119,6 @@ export class RunState {
 
 	/** A listener's original error, preserved across the runtime wire, including a failed failure-report delivery. */
 	listenerFailure?: { error: unknown };
-	/** A call of the current message ended in preparation with a halt. */
-	halted = false;
-	earlyChain: Promise<EarlyChain> = Promise.resolve("open");
 	readonly streamFn: StreamFn;
 
 	readonly spec: RuntimeRunSpec;
@@ -151,8 +158,51 @@ export class RunState {
 		this.config.earlyStart?.onDiscarded?.(toolCallId);
 	}
 
+	private resumeStream?: () => void;
+
+	/** One producer per request. An aborted call still returns its provider's final partial. */
+	async waitForStreamingSpace(signal: AbortSignal): Promise<void> {
+		if (signal.aborted) return;
+		await new Promise<void>((resolve) => {
+			const resume = () => {
+				signal.removeEventListener("abort", resume);
+				this.resumeStream = undefined;
+				resolve();
+			};
+			this.resumeStream = resume;
+			signal.addEventListener("abort", resume, { once: true });
+		});
+	}
+
+	/** Consume a validated prefix, releasing references immediately, without shifting on every delta. */
+	consumeStreamingDeltas(count: number): void {
+		if (!count) return;
+		const end = this.streamingRead + count;
+		if (end === this.streamingDeltas.length) {
+			this.clearStreamingDeltas();
+			return;
+		}
+		this.streamingDeltas.fill(undefined, this.streamingRead, end);
+		this.streamingRead = end;
+		if (end >= 1024 && end * 2 >= this.streamingDeltas.length) {
+			this.streamingDeltas.splice(0, end);
+			this.streamingRead = 0;
+		}
+		this.resumeStream?.();
+	}
+
+	/** Drop consumed snapshots and any trailing updates absorbed by the Rust delta lane. */
+	clearStreamingDeltas(): void {
+		this.streamingDeltas.length = 0;
+		this.streamingRead = 0;
+		this.resumeStream?.();
+	}
+
 	/** A request starts: forget what belonged to the previous assistant message's calls. */
 	startRequest(): void {
+		this.clearStreamingDeltas();
+		this.streamed = undefined;
+		this.startedResults.clear();
 		this.prepared.clear();
 		this.outcomes.clear();
 		this.results.clear();
@@ -161,7 +211,5 @@ export class RunState {
 		this.discardReported.clear();
 		this.withdrawn.clear();
 		this.earlyPolicySeen.clear();
-		this.earlyChain = Promise.resolve("open");
-		this.halted = false;
 	}
 }

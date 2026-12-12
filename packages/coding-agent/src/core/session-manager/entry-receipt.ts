@@ -8,10 +8,10 @@ export interface EntryReceipt {
 	recorded(): void;
 }
 
-const pending = new WeakMap<FileEntry, EntryReceipt[]>();
+const pending = new WeakMap<FileEntry, Set<EntryReceipt>>();
 
 export function trackEntry(entry: FileEntry, receipt: EntryReceipt): void {
-	pending.set(entry, [receipt]);
+	pending.set(entry, new Set([receipt]));
 }
 
 /** Run outside the transcript's file lock. The producer may write its own durable cursor. */
@@ -48,14 +48,14 @@ function verifyReceipt(entry: SessionEntry, existing: SessionEntry): void {
 export function joinReceipt(entry: SessionEntry, existing: SessionEntry, receipt: EntryReceipt): void {
 	verifyReceipt(entry, existing);
 	const receipts = pending.get(existing);
-	if (receipts) receipts.push(receipt);
+	if (receipts) receipts.add(receipt);
 	else receipt.recorded();
 }
 
 /** A session rebind can find a receipt still queued behind another process's file lock. */
 export function pendingEntryWrite(entry: SessionEntry): Promise<void> | undefined {
 	const receipts = pending.get(entry);
-	if (receipts) return new Promise((resolve) => receipts.push({ entryId: entry.id, recorded: resolve }));
+	if (receipts) return new Promise((resolve) => receipts.add({ entryId: entry.id, recorded: resolve }));
 	return undefined;
 }
 

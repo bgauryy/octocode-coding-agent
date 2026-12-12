@@ -253,19 +253,20 @@ function tierRoute(
 	return parentModel.model ? { model: `${parentModel.model}${thinking}`, ...note } : note;
 }
 
-const REASONING_UPGRADE_TAG = "has no reasoning; upgraded to medium";
+/** Private planning fact. Fallback selection must not infer the tier from display text. */
+type Candidate = ModelRoute & { upgraded?: true };
 function upgradeTierForReasoning(
 	tier: { tier: ModelTier; thinking: string },
 	route: ModelRoute,
 	request: RouteInput,
 	usable: readonly ModelRef[],
 	parentModel: { model?: string },
-): ModelRoute {
+): Candidate {
 	if (request.noReasoningUpgrade || tier.tier !== "small" || "error" in route || !route.model) return route;
 	const requested = routeThinking(route.model) ?? request.thinking;
 	if (!requested || !REASONING_LEVELS.has(requested) || routedModel(route.model, request.available)?.reasoning)
 		return route;
-	const upgraded = tierRoute({ tier: "medium", thinking: tier.thinking }, request, usable, parentModel);
+	const upgraded = tierRoute({ tier: "medium", thinking: `:${requested}` }, request, usable, parentModel);
 	if (
 		"error" in upgraded ||
 		!upgraded.model ||
@@ -277,9 +278,10 @@ function upgradeTierForReasoning(
 		)
 	)
 		return route;
-	if (upgraded.setting || upgraded.skipped) return upgraded;
+	if (upgraded.setting) return { ...upgraded, upgraded: true };
 	const smallBase = route.model.slice(0, route.model.length - thinkingSuffix(route.model).length);
-	return { ...upgraded, skipped: `${smallBase} ${REASONING_UPGRADE_TAG}` };
+	const skipped = [`${smallBase} has no reasoning; upgraded to medium`, upgraded.skipped].filter(Boolean).join("; ");
+	return { ...upgraded, skipped, upgraded: true };
 }
 
 /**
@@ -288,7 +290,8 @@ function upgradeTierForReasoning(
  * A route with no model (the session has none) carries the level as `thinking`, from a purpose's suffix, the profile's, or the default.
  */
 export function routeModel(input: RouteInput): ModelRoute {
-	return withFallbackModels(input, withThinkingLevel(input, routeWithoutThinking(input)));
+	const { upgraded, ...route } = routeWithoutThinking(input);
+	return withFallbackModels(input, withThinkingLevel(input, route), upgraded);
 }
 
 /** The route with the child's thinking level (`routeModel`). */
@@ -311,7 +314,7 @@ const MAX_FALLBACK_MODELS = 2;
  * models the same purpose resolves to among other providers' usable models, so a provider that refuses the child's
  * credential does not end its turn. A named model, the parent's own and a profile's own model get none.
  */
-function withFallbackModels(input: RouteInput, route: ModelRoute): ModelRoute {
+function withFallbackModels(input: RouteInput, route: ModelRoute, upgraded = false): ModelRoute {
 	const asked = input.explicit ?? input.preferred;
 	const tier = asked ? tierOf(asked) : undefined;
 	if ("error" in route || !route.model || !tier) return route;
@@ -326,14 +329,12 @@ function withFallbackModels(input: RouteInput, route: ModelRoute): ModelRoute {
 			billing?.plan?.(provider) ? "plan" : "metered",
 			billing?.allowPlanToMeteredEscalation,
 		);
-	const effectiveTier: ModelTier =
-		tier.tier === "small" &&
-		(route.setting === settingKey("medium") || route.skipped?.includes(REASONING_UPGRADE_TAG) === true)
-			? "medium"
-			: tier.tier;
+	const effectiveTier = upgraded ? "medium" : tier.tier;
 	const next: string[] = [];
 	while (next.length < MAX_FALLBACK_MODELS) {
-		const pool = usable.filter((model) => !skip.has(model.provider) && !spends(model.provider));
+		const pool = usable.filter(
+			(model) => !skip.has(model.provider) && !spends(model.provider) && (!upgraded || model.reasoning),
+		);
 		const found = resolveTier(effectiveTier, pool, input.parent, input.catalog, input.billing);
 		if (!found) break;
 		skip.add(found.provider);
@@ -342,7 +343,7 @@ function withFallbackModels(input: RouteInput, route: ModelRoute): ModelRoute {
 	return next.length > 0 ? { ...route, fallbackModels: next } : route;
 }
 
-function routeWithoutThinking(request: RouteInput): ModelRoute {
+function routeWithoutThinking(request: RouteInput): Candidate {
 	const { explicit, preferred, parent, refused } = request;
 	const usable = usableModels(request.available, parent, refused);
 	const all = request.available;
@@ -353,7 +354,13 @@ function routeWithoutThinking(request: RouteInput): ModelRoute {
 	const parentModel = parent ? { model: `${parent.provider}/${parent.id}` } : {};
 	if (explicit) {
 		const tier = tierOf(explicit);
-		if (tier) return tierRoute(tier, request, usable, parentModel);
+		if (tier)
+			return tierRoute(
+				{ tier: tier.tier, thinking: tier.thinking || thinkingSuffix(preferred) },
+				request,
+				usable,
+				parentModel,
+			);
 		const choice = modelChoice(explicit, available, parentProvider);
 		if (choice?.alternatives)
 			return {

@@ -2,7 +2,7 @@ import type { AssistantMessage, Model } from "../../types.ts";
 import { calculateCost } from "../../models/model-helpers.ts";
 import { sumUsageTokens } from "../../utils/assistant-message.ts";
 import { appendAssistantMessageDiagnostic } from "../../utils/diagnostics.ts";
-import { parseStreamingJson } from "../../utils/json-parse.ts";
+import { parseStreamingJson, parseStreamingJsonThrottled } from "../../utils/json-parse.ts";
 import { providerOutputText } from "../provider-output.ts";
 import {
 	anthropicAnnotation,
@@ -62,7 +62,7 @@ export function anthropicSdkEvents(
 	model: Model<"anthropic-messages">,
 	options: AnthropicOptions,
 	longCache: boolean,
-): NonNullable<SdkMapping["onPart"]> {
+): NonNullable<SdkMapping["onPart"]> & { finalizeOutput(output: AssistantMessage): void } {
 	const artifacts = new Map<number, { index: number; type: string; fields?: Record<string, unknown>; json: string }>();
 	const compactions = new Set<string>();
 	const redacted = new Map<string, number>();
@@ -102,7 +102,7 @@ export function anthropicSdkEvents(
 		);
 		calculateCost(fallback ? { ...model, cost: fallback.cost } : model, output.usage);
 	};
-	return (part, output, stream) => {
+	const events: NonNullable<SdkMapping["onPart"]> = (part, output, stream) => {
 		if (part.type === "start") {
 			if (options.thinkingBudgetReduction) output.thinkingBudget = options.thinkingBudgetReduction;
 			const betweenTools =
@@ -172,7 +172,13 @@ export function anthropicSdkEvents(
 					const block = output.content[artifact.index];
 					if (raw.delta.type === "input_json_delta" && artifact.fields) {
 						artifact.json += raw.delta.partial_json ?? "";
-						artifact.fields.input = parseStreamingJson(artifact.json);
+						const previous = artifact.fields.input;
+						const input = parseStreamingJsonThrottled(
+							previous !== null && typeof previous === "object" ? previous : undefined,
+							artifact.json,
+						);
+						if (input === previous) return true;
+						artifact.fields.input = input;
 						output.content[artifact.index] = providerOutputText(artifact.type, artifact.fields);
 					} else if (raw.delta.type === "compaction_delta" && raw.delta.content) {
 						output.content[artifact.index] = {
@@ -194,6 +200,11 @@ export function anthropicSdkEvents(
 				const artifact = artifacts.get(raw.index);
 				if (artifact) {
 					artifacts.delete(raw.index);
+					// Previews may lag; the completed provider record always contains the entire input.
+					if (artifact.fields && artifact.json) {
+						artifact.fields.input = parseStreamingJson(artifact.json);
+						output.content[artifact.index] = providerOutputText(artifact.type, artifact.fields);
+					}
 					const block = output.content[artifact.index];
 					if (block.type === "text")
 						stream.push({ type: "text_end", contentIndex: artifact.index, content: block.text, partial: output });
@@ -275,4 +286,15 @@ export function anthropicSdkEvents(
 		if (part.type === "custom" && part.kind !== "anthropic.message_start") return true;
 		return false;
 	};
+	return Object.assign(events, {
+		finalizeOutput(output: AssistantMessage) {
+			for (const artifact of artifacts.values()) {
+				if (artifact.fields && artifact.json) {
+					artifact.fields.input = parseStreamingJson(artifact.json);
+					output.content[artifact.index] = providerOutputText(artifact.type, artifact.fields);
+				}
+			}
+			artifacts.clear();
+		},
+	});
 }

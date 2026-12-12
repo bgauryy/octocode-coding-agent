@@ -56,6 +56,17 @@ export function summaryLabel(body: string): SummaryLabel {
 	};
 }
 
+/** Entry ids are usable only with an aligned projection of both parts of the cut. */
+export function compactedEntryIds(preparation: SessionBeforeCompactEvent["preparation"]) {
+	const { messageEntryIds, turnPrefixEntryIds, messagesToSummarize, turnPrefixMessages } = preparation;
+	if (
+		(messageEntryIds?.length ?? 0) !== messagesToSummarize.length ||
+		(turnPrefixEntryIds?.length ?? 0) !== turnPrefixMessages.length
+	)
+		return undefined;
+	return [...(messageEntryIds ?? []), ...(turnPrefixEntryIds ?? [])];
+}
+
 interface Pending {
 	firstKeptEntryId: string;
 	/** The branch's leaf entry when the compaction began (the compaction entry becomes its child). */
@@ -78,11 +89,7 @@ export class ArchiveCapture {
 		const leaf = event.branchEntries.at(-1)?.id;
 		// The pointer message of an earlier compaction is a reference to the archive, not history: it is not filed again.
 		const all = [...preparation.messagesToSummarize, ...preparation.turnPrefixMessages];
-		const carried =
-			preparation.messageEntryIds?.length === preparation.messagesToSummarize.length &&
-			preparation.turnPrefixEntryIds?.length === preparation.turnPrefixMessages.length
-				? [...preparation.messageEntryIds, ...preparation.turnPrefixEntryIds]
-				: undefined;
+		const carried = compactedEntryIds(preparation);
 		const kept = all.flatMap((message: unknown, index) =>
 			isRecord(message) && message.role === "custom" && message.customType === ARCHIVE_POINTER_TYPE
 				? []

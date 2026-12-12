@@ -19,6 +19,11 @@ pub mod host;
 pub mod messages;
 pub mod rpc;
 pub mod session;
+pub mod task_callbacks;
+pub mod team_route;
+
+#[cfg(test)]
+mod coordination_tests;
 
 #[cfg(test)]
 mod tests {

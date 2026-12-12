@@ -157,3 +157,31 @@ it("admits only one maintenance pass while a previous day is still running", asy
 	complete({ archived: 0, deleted: 0 });
 	await flush();
 });
+
+it("waits for the original passes only and allows independent disposal deadlines", async () => {
+	const other = openDatabase({
+		file: path.join(tmp(), "second.db"),
+		mirrorFile: path.join(tmp(), "mirror.db"),
+		archiveDir: path.join(tmp(), "archive"),
+		privateParent: false,
+	});
+	const first = Promise.withResolvers<{ archived: number; deleted: number }>();
+	const second = Promise.withResolvers<{ archived: number; deleted: number }>();
+	vi.spyOn(DbWriter.prototype, "archive").mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+	try {
+		scheduleHistoryArchive(() => agent);
+		const original = historyArchivesSettled(1000);
+		scheduleHistoryArchive(() => other);
+		const both = historyArchivesSettled(1000);
+		expect(await historyArchivesSettled(10)).toBe(false);
+		first.resolve({ archived: 0, deleted: 0 });
+		expect(await original).toBe(true);
+		expect(await historyArchivesSettled(10)).toBe(false);
+		second.resolve({ archived: 0, deleted: 0 });
+		expect(await both).toBe(true);
+	} finally {
+		first.resolve({ archived: 0, deleted: 0 });
+		second.resolve({ archived: 0, deleted: 0 });
+		other.close();
+	}
+});

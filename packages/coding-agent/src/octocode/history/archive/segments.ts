@@ -1,3 +1,4 @@
+import { putBounded } from "../../../utils/bounded-map.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { stringList } from "@octocodeai/octocode-contracts/guards";
@@ -131,9 +132,7 @@ export function segmentsIn(folder: string, files = segmentFiles(folder)): Segmen
 		const segment = header === undefined ? undefined : parseHeader(header, n);
 		if (!segment) return unreadable(n, name);
 		if (stamp !== undefined) {
-			segmentHeaders.delete(file);
-			if (segmentHeaders.size >= SEGMENT_HEADERS) segmentHeaders.delete(segmentHeaders.keys().next().value!);
-			segmentHeaders.set(file, { stamp, segment });
+			putBounded(segmentHeaders, file, { stamp, segment }, SEGMENT_HEADERS);
 		}
 		return { ...segment };
 	});

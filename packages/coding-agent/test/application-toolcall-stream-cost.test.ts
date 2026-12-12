@@ -7,7 +7,7 @@ import type { AgentSession, AgentSessionEvent } from "../src/core/agent-session.
 import { ApplicationAssets } from "../src/core/application/assets.ts";
 import { normalizeApplicationMessage } from "../src/core/application/normalize.ts";
 import { ApplicationService } from "../src/core/application/service.ts";
-import { ApplicationTranscript } from "../src/core/application/transcript.ts";
+import { SlimFeed } from "../src/core/application/service/slim-feed.ts";
 
 const services: ApplicationService[] = [];
 afterEach(() => {
@@ -78,21 +78,21 @@ const deltas = (events: ApplicationEvent[]) =>
 		(event): event is Extract<ApplicationEvent, { type: "message.delta" }> => event.type === "message.delta",
 	);
 
-/** Whole-message normalizes the transcript runs, and the argument characters they cover when they run. */
-function countNormalizes() {
-	const original = ApplicationTranscript.prototype.normalize;
+/** Count the whole messages sent for Rust to normalize before later updates mutate their arguments. */
+function countWholeMessages() {
+	const original = SlimFeed.prototype.next;
 	let chars = 0;
-	const normalize = vi.spyOn(ApplicationTranscript.prototype, "normalize").mockImplementation(function (
-		this: ApplicationTranscript,
-		value,
-		id,
-	) {
-		const content = (value as { content?: unknown }).content;
-		if (Array.isArray(content))
-			for (const block of content as Partial<Call>[]) chars += block.arguments?.content.length ?? 0;
-		return original.call(this, value, id);
+	let calls = 0;
+	vi.spyOn(SlimFeed.prototype, "next").mockImplementation(function (this: SlimFeed, event) {
+		const sent = original.call(this, event);
+		const content = (sent as { message?: { content?: Call[] } }).message?.content;
+		if (Array.isArray(content)) {
+			calls++;
+			for (const block of content) chars += block.arguments?.content?.length ?? 0;
+		}
+		return sent;
 	});
-	return () => ({ calls: normalize.mock.calls.length, chars });
+	return () => ({ calls, chars });
 }
 
 const SIZE = 200 * 1024;
@@ -107,12 +107,14 @@ describe("streamed tool-call arguments", () => {
 			const f = fixture(source);
 			f.service.getSnapshot();
 			f.start();
-			const work = countNormalizes();
+			const work = countWholeMessages();
 			const count = SIZE / PIECE.length;
 			for (let i = 0; i < count; i++) f.delta(PIECE);
 			const { calls, chars } = work();
 			// Re-normalizing the whole call per delta would be 2 048 normalizes covering about SIZE² / 200 (210 M)
 			// characters. Every delta up to 8 KB normalizes (82 here), then one per eighth of growth (about 28 more).
+			expect(calls).toBeGreaterThan(0);
+			expect(chars).toBeGreaterThan((SIZE * 7) / 8);
 			expect(calls).toBeLessThan(150);
 			expect(chars).toBeLessThan(16 * SIZE);
 			expect(deltas(f.events).length).toBeLessThan(150);
@@ -166,7 +168,14 @@ describe("streamed tool-call arguments", () => {
 		expect({ ...message, order: undefined }).toEqual({ ...expected, order: undefined });
 		const view = new ApplicationStream();
 		for (const frame of frames) expect(view.accept(frame)).not.toBe("resync");
-		const sequences = frames.flatMap((frame) => (frame.type === "event" ? [frame.cursor.sequence] : []));
+		// A coalesced preview covers every sequence from fromSequence through the frame cursor.
+		const sequences = frames.flatMap((frame) => {
+			if (frame.type !== "event") return [];
+			const first = frame.fromSequence ?? frame.cursor.sequence;
+			expect(first).toBeLessThanOrEqual(frame.cursor.sequence);
+			return Array.from({ length: frame.cursor.sequence - first + 1 }, (_, i) => first + i);
+		});
+		expect(sequences).toHaveLength(f.events.length);
 		expect(sequences).toEqual(sequences.map((_, index) => sequences[0] + index));
 		expect(view.snapshot!.messages).toEqual(redactValue(f.service.getSnapshot().messages));
 	});

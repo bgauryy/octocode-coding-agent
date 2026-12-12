@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { configDiscovery, discoveryInput } from "../../src/core/discovery/service.ts";
@@ -159,6 +160,31 @@ describe("harness vendors", () => {
 		expect(entry.content).toContain("remember this");
 		// The whole file fits: nothing says it was cut.
 		expect(entry.content).not.toContain("Cut:");
+	});
+
+	it("resolves a home-relative memory directory when the loader uses its default home", () => {
+		const w = workspace();
+		const input = discoveryInput({ cwd: w.cwd, agentDir: w.agentDir, projectTrusted: true, home: undefined });
+		expect(input.home).toBe(homedir());
+		write(path.join(w.cwd, ".claude", "settings.json"), JSON.stringify({ autoMemoryDirectory: "~/notes" }));
+		expect(claudeMemoryDir(input).dir).toBe(path.join(homedir(), "notes"));
+	});
+
+	it("uses only settings inside the project's instruction boundary when selecting memory", () => {
+		const w = workspace();
+		const cwd = path.join(w.cwd, "component");
+		fs.mkdirSync(cwd);
+		const settings = (dir: string) => JSON.stringify({ autoMemoryDirectory: dir });
+		write(path.join(w.home, ".claude", "settings.json"), settings("~/notes"));
+		const expected = write(path.join(w.home, "notes", "MEMORY.md"), "component notes");
+		write(path.join(w.cwd, ".claude", "settings.json"), settings("~/other"));
+		write(path.join(w.home, "other", "MEMORY.md"), "other notes");
+		const files = loadProjectContextFiles({
+			...w.input({ "harness:claude:memory": true }),
+			cwd,
+			contextRoot: cwd,
+		});
+		expect(files.map((entry) => entry.path)).toEqual([expected]);
 	});
 
 	it("says in the memory header when MEMORY.md was cut, and names the file", () => {

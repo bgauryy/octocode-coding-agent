@@ -16,9 +16,13 @@ export function refuseSecondOngoing(
 	except?: BacklogTask,
 ): void {
 	const running = tasks
-		.listTasks(db, { repo, ...owner, states: ["ongoing"] })
+		.listTasks(db, { repo, ...owner, unfinished: true, states: ["ongoing", "done"] })
 		.find((row) => row.assignee === actor.id && row.seq !== except?.seq);
 	if (!running) return;
+	if (running.state === "done")
+		throw new TaskError(
+			`Step ${toRef(running.seq)} still has pending callbacks for you. Finish them or drop the step before starting another.`,
+		);
 	throw new TaskError(
 		`Step ${toRef(running.seq)} is still ongoing for you: mark it done or dropped before starting another.`,
 	);

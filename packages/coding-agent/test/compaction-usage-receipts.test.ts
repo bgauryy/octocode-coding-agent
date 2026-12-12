@@ -1,3 +1,5 @@
+import { createAssistantMessageEventStream, fauxAssistantMessage } from "@octocodeai/octocode-ai";
+import { recordStreamUsage } from "../src/core/usage-totals.ts";
 import { expect, it, vi } from "vitest";
 import { AgentSession } from "../src/core/agent-session.ts";
 import { computeCacheMetrics } from "../src/core/cache-metrics.ts";
@@ -71,4 +73,20 @@ it.each([false, true])("preserves every split summary attempt when the second fa
 	expect(events).toHaveLength(2);
 	expect(computeCacheMetrics(manager.getEntries()).compaction).toMatchObject({ requests: 2, cost: 6 });
 	expect(computeCacheMetrics(manager.getEntries()).other.requests).toBe(0);
+});
+
+it.each([false, true])("settles one shared result for concurrent readers when recording fails=%s", async (fail) => {
+	const stream = createAssistantMessageEventStream();
+	const record = vi.fn(() => {
+		if (fail) throw new Error("usage write failed");
+	});
+	recordStreamUsage(stream, record);
+	const first = stream.result();
+	const second = stream.result();
+	const message = fauxAssistantMessage("done");
+	stream.push({ type: "done", reason: "stop", message });
+	expect(first).toBe(second);
+	if (fail) await expect(first).rejects.toThrow("usage write failed");
+	else expect(await first).toBe(message);
+	expect(record).toHaveBeenCalledTimes(1);
 });

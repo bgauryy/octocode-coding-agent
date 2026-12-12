@@ -22,7 +22,7 @@ fn elapsed_ms(since: Instant) -> u64 {
 
 /// What a batch hands back to the turn.
 pub(crate) struct Batch {
-    pub messages: Vec<Value>,
+    pub tool_call_ids: Vec<String>,
     /// Every result asked to stop (or a call halted): no request follows unless something is queued.
     pub terminate: bool,
     pub halted: bool,
@@ -49,44 +49,48 @@ async fn start_event(ctx: &Ctx<'_>, call: &NormalizedToolCall) -> Flow<()> {
 async fn end_events(ctx: &Ctx<'_>, outcome: &mut Outcome) -> Flow<()> {
     outcome.timing.ended = Some(Instant::now());
     ctx.events.typed(AgentLoopEvent::ToolExecutionEnd {
-        tool_call_id: outcome.call.id.clone(),
-        tool_name: outcome.call.name.clone(),
+        tool_call_id: outcome.call_id.clone(),
+        tool_name: outcome.name.clone(),
         is_error: outcome.is_error,
         details: outcome.result.details.clone().filter(|d| !d.is_null()),
     });
     ctx.events.emit(end_event(outcome)).await
 }
 
-/// The result message of an outcome, announced as `message_start` and `message_end`.
-async fn record(ctx: &Ctx<'_>, outcome: &Outcome) -> Flow<Value> {
-    let message = tool_result_message(
-        &outcome.call.id,
-        &outcome.call.name,
-        &outcome.result,
-        outcome.is_error,
-        outcome.duration_ms,
-        merged_phases(
+impl Batch {
+    fn new(size: usize) -> Self {
+        Self {
+            tool_call_ids: Vec::with_capacity(size),
+            terminate: size > 0,
+            halted: false,
+        }
+    }
+
+    /// The host owns the recorded message. Keep only its id and the batch
+    /// decision so earlier results (including screenshots) can be freed now.
+    async fn record(&mut self, ctx: &Ctx<'_>, outcome: Outcome) -> Flow<()> {
+        let phases = merged_phases(
             outcome.result.phases.as_ref(),
             outcome.timing.queued_ms,
             outcome.timing.ended.map_or(0, elapsed_ms),
             outcome.timing.early,
-        ),
-    );
-    ctx.events
-        .emit(json!({ "type": "message_start", "message": message }))
-        .await?;
-    ctx.events
-        // The host kept the object `message_start` announced: it is the result.
-        .emit(json!({ "type": "message_end", "toolCallId": outcome.call.id }))
-        .await?;
-    Ok(message)
-}
-
-fn should_terminate(outcomes: &[Outcome]) -> bool {
-    !outcomes.is_empty()
-        && outcomes
-            .iter()
-            .all(|outcome| outcome.result.terminate == Some(true))
+        );
+        self.terminate &= outcome.result.terminate == Some(true);
+        let message = tool_result_message(
+            &outcome.call_id,
+            &outcome.name,
+            outcome.result,
+            outcome.is_error,
+            outcome.duration_ms,
+            phases,
+        );
+        ctx.events.start_message(message).await?;
+        ctx.events
+            .emit(json!({ "type": "message_end", "toolCallId": outcome.call_id }))
+            .await?;
+        self.tool_call_ids.push(outcome.call_id);
+        Ok(())
+    }
 }
 
 /// Records an aborted result for each call the loop did not reach, so every call has a start, an end and a result.
@@ -113,7 +117,7 @@ pub(crate) async fn fail_truncated(
         run: ctx.cancel,
         own: None,
     };
-    let mut messages = Vec::new();
+    let mut batch = Batch::new(calls.len());
     for call in calls {
         start_event(ctx, call).await?;
         let mut outcome = match prepare(ctx, call, false, &abort).await {
@@ -136,13 +140,9 @@ pub(crate) async fn fail_truncated(
         // A cut message never ends the run through its calls.
         outcome.result.terminate = None;
         end_events(ctx, &mut outcome).await?;
-        messages.push(record(ctx, &outcome).await?);
+        batch.record(ctx, outcome).await?;
     }
-    Ok(Batch {
-        messages,
-        terminate: false,
-        halted: false,
-    })
+    Ok(batch)
 }
 
 /// Used only when the host sent no text.
@@ -167,8 +167,7 @@ async fn sequential(ctx: &Ctx<'_>, calls: &[NormalizedToolCall]) -> Flow<Batch> 
         own: None,
     };
     let live = UpdateGate::live();
-    let mut outcomes: Vec<Outcome> = Vec::new();
-    let mut messages = Vec::new();
+    let mut batch = Batch::new(calls.len());
     let mut halted = false;
     for (index, call) in calls.iter().enumerate() {
         start_event(ctx, call).await?;
@@ -198,21 +197,17 @@ async fn sequential(ctx: &Ctx<'_>, calls: &[NormalizedToolCall]) -> Flow<Batch> 
             Prepared::Deferred => Outcome::aborted(call),
         };
         end_events(ctx, &mut outcome).await?;
-        messages.push(record(ctx, &outcome).await?);
-        outcomes.push(outcome);
+        batch.record(ctx, outcome).await?;
         if ctx.cancel.is_cancelled() || halted {
             for skipped in skip_remaining(ctx, &calls[index + 1..]).await? {
-                messages.push(record(ctx, &skipped).await?);
-                outcomes.push(skipped);
+                batch.record(ctx, skipped).await?;
             }
             break;
         }
     }
-    Ok(Batch {
-        messages,
-        terminate: halted || should_terminate(&outcomes),
-        halted,
-    })
+    batch.halted = halted;
+    batch.terminate |= halted;
+    Ok(batch)
 }
 
 /// What preparing one call of a parallel batch led to.
@@ -284,16 +279,15 @@ async fn parallel<'x>(
             () = early.drive(), if early.busy() => {}
         }
     }
-    let outcomes: Vec<Outcome> = results.into_iter().flatten().collect();
-    let mut messages = Vec::with_capacity(outcomes.len());
-    for outcome in &outcomes {
-        messages.push(record(ctx, outcome).await?);
+    let mut batch = Batch::new(calls.len());
+    for result in results {
+        let outcome =
+            result.ok_or_else(|| super::RunFailure("missing parallel tool outcome".to_owned()))?;
+        batch.record(ctx, outcome).await?;
     }
-    Ok(Batch {
-        messages,
-        terminate: halted || should_terminate(&outcomes),
-        halted,
-    })
+    batch.halted = halted;
+    batch.terminate |= halted;
+    Ok(batch)
 }
 
 /// `tool_execution_start`, then the call's preparation (an early run's, or `tool.prepare`), then its place on the
@@ -320,21 +314,17 @@ async fn prepare_step<'t>(
         None => None,
     };
     // A deferred early attempt left no trace: the call is prepared now, as any call that was not started early.
-    let (entry, prepared) = match (entry, early_prep) {
+    let prepared = match (entry, early_prep) {
         (Some(entry), Some(EarlyPrep::Running)) => {
             entry.consume();
             return Ok(join_early(ctx, index, entry, schedule.add(false)));
         }
         (Some(entry), Some(EarlyPrep::Immediate { outcome, halt })) => {
             entry.consume();
-            (None, Prepared::Immediate { outcome, halt })
+            Prepared::Immediate { outcome, halt }
         }
-        _ => (
-            None::<Arc<EarlyEntry>>,
-            prepare(ctx, call, false, &abort).await,
-        ),
+        _ => prepare(ctx, call, false, &abort).await,
     };
-    let _ = entry;
     match prepared {
         Prepared::Immediate { outcome, halt } => {
             let mut outcome = *outcome;

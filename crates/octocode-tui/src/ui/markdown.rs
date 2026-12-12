@@ -403,7 +403,14 @@ fn list_rows(cx: &Cx<'_>, list: &List, depth: usize, width: u16, base: Style) ->
         let marker = item_marker(list, item, index, preserve);
         let first: Vec<Span<'static>> = vec![
             Span::raw(indent.clone()),
-            Span::styled(marker.clone(), theme.style(Token::MdListBullet)),
+            Span::styled(
+                marker.clone(),
+                theme.style(if !preserve && item.task == Some(true) {
+                    Token::Success
+                } else {
+                    Token::MdListBullet
+                }),
+            ),
         ];
         let continuation: Vec<Span<'static>> = vec![Span::raw(
             " ".repeat(str_width(&indent) + str_width(&marker)),
@@ -466,10 +473,8 @@ fn item_marker(list: &List, item: &Item, index: usize, preserve: bool) -> String
     };
     let task = if preserve {
         format!("[{}] ", if checked { "x" } else { " " })
-    } else if checked {
-        "✔ ".to_string()
     } else {
-        "☐ ".to_string()
+        format!("{} ", super::design::checkbox(checked))
     };
     if !preserve && !list.ordered {
         task

@@ -56,7 +56,11 @@ export const embedderWorked = clearFailure;
  */
 export function abortable<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
 	if (!signal) return work;
-	if (signal.aborted) return Promise.reject(signal.reason);
+	if (signal.aborted) {
+		// The caller already started this promise. Observe a late failure even if the wait has ended.
+		void work.catch(() => {});
+		return Promise.reject(signal.reason);
+	}
 	return new Promise<T>((resolve, reject) => {
 		const onAbort = () => reject(signal.reason);
 		signal.addEventListener("abort", onAbort, { once: true });

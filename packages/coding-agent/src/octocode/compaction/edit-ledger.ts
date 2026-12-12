@@ -1,3 +1,4 @@
+import { childRunDetails } from "../shared/agent-task-batch.ts";
 import path from "node:path";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { renderPrompt } from "../../core/prompt-template.ts";
@@ -110,20 +111,19 @@ async function bashWrites(messages: readonly unknown[], cwd: string): Promise<st
 function subagentsOf(messages: readonly unknown[]): Map<string, number | undefined> {
 	const found = new Map<string, number | undefined>();
 	for (const message of messages) {
-		if (!isRecord(message) || !isRecord(message.details)) continue;
-		const agentResult =
-			(message.role === "toolResult" && message.toolName === "agent" && typeof message.details.profile === "string") ||
-			(message.role === "custom" && message.customType === "octocode-agent-result");
-		const id = message.details.id;
-		if (!agentResult || typeof id !== "string" || !id) continue;
-		// A report says how long the run took: it started that long before the report arrived.
-		const reported =
-			typeof message.details.durationMs === "number" && typeof message.timestamp === "number"
-				? message.timestamp - message.details.durationMs
-				: undefined;
-		const started = typeof message.details.startedAt === "number" ? message.details.startedAt : reported;
-		const known = found.get(id);
-		found.set(id, known === undefined ? started : started === undefined ? known : Math.min(known, started));
+		if (!isRecord(message)) continue;
+		for (const details of childRunDetails(message)) {
+			const id = details.id;
+			if (typeof id !== "string" || !id) continue;
+			// A report says how long the run took: it started that long before the report arrived.
+			const reported =
+				typeof details.durationMs === "number" && typeof message.timestamp === "number"
+					? message.timestamp - details.durationMs
+					: undefined;
+			const started = typeof details.startedAt === "number" ? details.startedAt : reported;
+			const known = found.get(id);
+			found.set(id, known === undefined ? started : started === undefined ? known : Math.min(known, started));
+		}
 	}
 	return found;
 }

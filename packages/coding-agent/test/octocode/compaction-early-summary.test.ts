@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { startEarlySummary, takeEarlySummary } from "../../src/octocode/compaction/early-summary.ts";
 import { SUMMARY_METHOD_DETAILS, writeSummary } from "../../src/octocode/compaction/summary.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
-import { createSessionUsageRecorder } from "../../src/core/usage-totals.ts";
+import { createSessionUsageRecorder, UsagePersistenceError } from "../../src/core/usage-totals.ts";
 import { asSetup } from "./fake-host.ts";
 
 const model = {
@@ -116,6 +116,30 @@ const summaryOf = (written: Awaited<ReturnType<typeof writeSummary>>): string =>
 };
 
 describe("early compaction summary", () => {
+	it.each(["early", "paid"])("invalidates the %s summary when the character budget changes", async (kind) => {
+		const { calls, api, ctx, prewarm, compaction, preparation } = setup();
+		if (kind === "early") startEarlySummary(api, prewarm, ctx, false);
+		else await writeSummary(api, compaction(), ctx);
+		expect(calls).toHaveLength(1);
+		const next = { ...preparation, settings: { ...preparation.settings, summaryChars: 2500 } };
+		const written = await writeSummary(api, compaction({ preparation: next }), ctx);
+		expect(calls).toHaveLength(2);
+		expect(summaryOf(written)).toContain("summary 2");
+	});
+
+	it("skips prewarming a paid checkpoint after a retry and still requests a changed plan", async () => {
+		const { calls, api, ctx, prewarm, compaction, preparation } = setup();
+		const written = await writeSummary(api, compaction(), ctx);
+		expect(summaryOf(written)).toContain("summary 1");
+		startEarlySummary(api, prewarm, ctx, false);
+		expect(calls).toHaveLength(1);
+		Object.assign(preparation.settings, { summaryChars: 2500 });
+		startEarlySummary(api, prewarm, ctx, false);
+		expect(calls).toHaveLength(2);
+		expect(summaryOf(await writeSummary(api, compaction(), ctx))).toContain("summary 2");
+		expect(calls).toHaveLength(2);
+	});
+
 	it("is used by the threshold compaction of the same plan without a second request", async () => {
 		const { calls, recordedUsage, notes, api, ctx, prewarm, compaction, preparation } = setup();
 		startEarlySummary(api, prewarm, ctx, false);
@@ -132,6 +156,9 @@ describe("early compaction summary", () => {
 		expect(summaryOf(written)).toContain("summary 1");
 		// The file lists are those of the compaction, not of the moment the summary was requested.
 		expect(summaryOf(written)).toContain("src/late.ts");
+		expect(summaryOf(written)).toContain("## Recent tool evidence");
+		expect(summaryOf(written)).toContain("read · returned");
+		expect(summaryOf(written)).not.toContain("file body");
 		if (!written || !("compaction" in written) || !written.compaction) throw new Error("no compaction");
 		expect(written.compaction.tokensBefore).toBe(170_000);
 		expect(written.compaction.details).toMatchObject({
@@ -217,6 +244,44 @@ describe("early compaction summary", () => {
 		release();
 		expect(summaryOf(await writing)).toContain("summary 1");
 		expect(calls).toHaveLength(1);
+	});
+
+	it.each(["before", "during"])("cancels the owned request when the consumer stops %s its wait", async (when) => {
+		const held = Promise.withResolvers<void>();
+		const { calls, api, ctx, prewarm, preparation, early, notes, recordedUsage } = setup(held.promise);
+		startEarlySummary(api, prewarm, ctx, false);
+		const controller = new AbortController();
+		if (when === "before") controller.abort();
+		const taking = takeEarlySummary(
+			(ctx as { sessionManager: object }).sessionManager,
+			model as never,
+			preparation as never,
+			"high",
+			controller.signal,
+			undefined,
+			(text) => notes.push(text),
+		);
+		if (when === "during") controller.abort();
+		expect(await taking).toBeUndefined();
+		held.resolve();
+		await vi.waitFor(() => expect(recordedUsage).toHaveLength(1));
+		expect(calls[0].options.signal?.aborted).toBe(true);
+		expect(early.signal.aborted).toBe(false);
+		expect(notes.filter((text) => text.includes("discarded"))).toHaveLength(1);
+		expect(notes.some((text) => text.includes("is ready"))).toBe(false);
+	});
+
+	it("does not send a second billable summary after failing to persist the first attempt's usage", async () => {
+		const { calls, api, ctx, prewarm, compaction, notes } = setup();
+		Object.assign(api, {
+			createUsageRecorder: () => () => {
+				throw new UsagePersistenceError("receipt unavailable");
+			},
+		});
+		startEarlySummary(api, prewarm, ctx, false);
+		expect(await writeSummary(api, compaction(), ctx)).toMatchObject({ cancel: true, failure: "receipt unavailable" });
+		expect(calls).toHaveLength(1);
+		expect(notes).toContain("checkpoint-not-saved: receipt unavailable");
 	});
 
 	it("is not used for another plan, a manual compaction or one with instructions", async () => {

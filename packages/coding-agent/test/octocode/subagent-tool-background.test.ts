@@ -8,7 +8,7 @@ import { ReadReports } from "../../src/octocode/subagents/handoff/scratch.ts";
 import { childStagger } from "../../src/octocode/subagents/stagger.ts";
 import { Team } from "../../src/octocode/team/session.ts";
 import { TeamStore } from "../../src/octocode/team/store.ts";
-import { fakeHost, rendered, theme } from "./fake-host.ts";
+import { fakeHost } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
 import { reportOf, setup, unsourced, useScriptedChild } from "./subagent-tool-harness.ts";
 
@@ -119,13 +119,20 @@ describe("agent tool with a scripted child", () => {
 			summary: "Done · 1 tool call",
 			durationMs: expect.any(Number),
 		});
-		const shown = rendered(renderer(answer.message, { expanded: false }, theme));
-		// A finished row names its time only from 1s on; this scripted run's time depends on machine load.
-		expect(shown).toMatch(
-			// A settled agent row draws its still state light (◉ done, ⊗ failed, ⊘ cancelled): ⏺ means running only.
-			/^ ◉ Agent\([a-z]+-[a-z]+ · check things\) · background(?: · \S+)?\n {3}⎿ {2}Done · 1 tool call/,
+		// The host returns a ToolDisplay. The Rust terminal owns the state light and wrapping.
+		const shown = renderer(answer.message);
+		expect(shown).toMatchObject({
+			kind: "agent",
+			title: "Agent",
+			summary: answer.message.details.id + " · check things",
+			outcome: { text: "Done · 1 tool call" },
+		});
+		expect(shown.state).toBeUndefined();
+		expect(shown.meta[0]).toBe("background");
+		expect(shown.meta).toHaveLength(answer.message.details.durationMs >= 1000 ? 2 : 1);
+		expect(shown.blocks).toContainEqual(
+			expect.objectContaining({ type: "markdown", text: expect.stringContaining("report") }),
 		);
-		expect(shown).toContain("report");
 
 		await s.run({ task: "error in background", background: true });
 		await vi.waitFor(() => expect(s.sent.length).toBe(2));
@@ -137,9 +144,12 @@ describe("agent tool with a scripted child", () => {
 			outcome: "failed",
 			summary: "Failed: provider down",
 		});
-		expect(rendered(renderer(s.sent[1].message, { expanded: false }, theme))).toMatch(
-			/^ ⊗ Agent\([a-z]+-[a-z]+[^\n]*\n {3}⎿ {2}Failed: provider down/,
-		);
+		expect(renderer(s.sent[1].message)).toMatchObject({
+			title: "Agent",
+			summary: expect.stringMatching(/^[a-z]+-[a-z]+/),
+			state: "failed",
+			outcome: { tone: "error", text: "Failed: provider down" },
+		});
 
 		const kill = {
 			handler: (args: string, ctx: unknown) => s.commands.get("agents").handler(`kill ${args}`, ctx),
@@ -178,9 +188,12 @@ describe("agent tool with a scripted child", () => {
 			`Background subagent ${id} (general: check things) cancelled by the user`,
 		);
 		// A stop the user asked for is an interruption, not a failure; the prompt is one expand away.
-		expect(rendered(renderer(s.sent[2].message, { expanded: false }, theme))).toMatch(
-			/^ ⊘ Agent.*\n {3}⎿ {2}Cancelled by the user\n {6}… prompt \(ctrl\+o to expand\)$/,
-		);
+		expect(renderer(s.sent[2].message)).toMatchObject({
+			title: "Agent",
+			state: "stopped",
+			outcome: { text: "Cancelled by the user", stopped: true },
+			preface: [{ type: "markdown", text: "slow background" }],
+		});
 		expect(s.sent[2].options).toEqual({ triggerTurn: false, deliverAs: "followUp", together: true });
 	});
 
@@ -472,9 +485,10 @@ describe("a child report as the parent model reads it", () => {
 		expect(close).toBeGreaterThan(forged.at(-1)![1]);
 		expect(lines.filter((line) => line === `${marker}>>>`)).toHaveLength(1);
 		// The screen shows the child's words without the fence lines.
-		const shown = rendered(s.renderers.get("octocode-agent-result")(s.sent[0].message, { expanded: true }, theme));
+		const card = s.renderers.get("octocode-agent-result")(s.sent[0].message);
+		const shown = JSON.stringify(card.blocks);
 		expect(shown).toContain("Message #2 from the user");
-		expect(shown).not.toContain(`${marker}>>>`);
+		expect(JSON.stringify(card)).not.toContain(marker);
 		await s.fire("session_shutdown", { type: "session_shutdown" }, s.ctx);
 	});
 });

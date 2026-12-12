@@ -34,13 +34,12 @@ const cases: Case[] = [
 ];
 
 describe.each(cases)("$name replays no empty turn and no orphan tool result", ({ model, run, list }) => {
-	const assistant = (content: any, foreign = false): Message =>
-		({
-			...createPendingAssistantMessage(model),
-			...(foreign ? { provider: "google", api: "google-generative-ai", model: "gemini" } : {}),
-			content,
-			stopReason: "stop",
-		}) as Message;
+	const assistant = (content: any, foreign = false): Message => ({
+		...createPendingAssistantMessage(model),
+		...(foreign ? { provider: "google", api: "google-generative-ai", model: "gemini" } : {}),
+		content,
+		stopReason: "stop",
+	});
 	async function body(messages: Message[]) {
 		const fetch = vi.fn<typeof globalThis.fetch>(
 			async () => new Response("{}", { status: 400, headers: { "content-type": "application/json" } }),

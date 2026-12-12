@@ -11,7 +11,7 @@ use octocode_core_contracts::host::{
 use octocode_core_contracts::rpc::PoolEvent;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
@@ -28,6 +28,7 @@ enum Inbound {
 
 struct Pending {
     run_id: String,
+    abort_sent: bool,
     inbound: mpsc::UnboundedSender<Inbound>,
 }
 
@@ -35,6 +36,7 @@ struct Shared {
     events_tx: mpsc::UnboundedSender<PoolEvent>,
     pending: Mutex<BTreeMap<String, Pending>>,
     next_id: AtomicU64,
+    closed: AtomicBool,
 }
 
 impl Shared {
@@ -64,21 +66,25 @@ pub struct OpenCall {
     shared: Arc<Shared>,
     call_id: String,
     inbound: mpsc::UnboundedReceiver<Inbound>,
-    settled: bool,
 }
 
 impl OpenCall {
     /// The next chunk, or the reply. Cancel-safe: nothing is lost when the future is dropped.
     pub async fn next(&mut self) -> CallEvent {
-        match self.inbound.recv().await {
-            Some(Inbound::Chunk(payload)) => CallEvent::Chunk(payload),
-            Some(Inbound::Reply(result)) => {
-                self.settled = true;
-                CallEvent::Reply(result)
+        // Prefer a queued reply when the host exits just after sending it.
+        let inbound = tokio::select! {
+            biased;
+            event = self.inbound.recv() => event,
+            () = self.shared.events_tx.closed() => {
+                self.shared.lock().remove(&self.call_id);
+                return CallEvent::Reply(Err(error(KIND_CLOSED, "host channel closed")));
             }
+        };
+        match inbound {
+            Some(Inbound::Chunk(payload)) => CallEvent::Chunk(payload),
+            Some(Inbound::Reply(result)) => CallEvent::Reply(result),
             None => {
                 // `end_run` dropped the entry: the host was told already.
-                self.settled = true;
                 CallEvent::Reply(Err(error(KIND_CANCELLED, "run ended")))
             }
         }
@@ -87,22 +93,26 @@ impl OpenCall {
     /// Tells the host to abort the call and keeps the call open: the host may still reply (a tool that stops in its
     /// grace period reports its own result). The call is not aborted a second time when it is dropped.
     pub fn abort(&mut self) {
-        if !self.settled {
-            self.settled = true;
+        // The host can reply before the consumer polls next(). Only pending calls can be aborted.
+        if let Some(entry) = self.shared.lock().get_mut(&self.call_id)
+            && !entry.abort_sent
+        {
+            entry.abort_sent = true;
             self.shared.cancel_host(self.call_id.clone());
         }
     }
 
     /// Forgets the call without telling the host: a reply that arrives later is ignored.
-    pub fn detach(mut self) {
-        self.settled = true;
+    pub fn detach(self) {
+        self.shared.lock().remove(&self.call_id);
     }
 }
 
 impl Drop for OpenCall {
     fn drop(&mut self) {
-        let removed = self.shared.lock().remove(&self.call_id).is_some();
-        if removed && !self.settled {
+        if let Some(entry) = self.shared.lock().remove(&self.call_id)
+            && !entry.abort_sent
+        {
             self.shared.cancel_host(self.call_id.clone());
         }
     }
@@ -122,6 +132,7 @@ impl HostPorts {
                 events_tx,
                 pending: Mutex::new(BTreeMap::new()),
                 next_id: AtomicU64::new(1),
+                closed: AtomicBool::new(false),
             }),
         }
     }
@@ -137,33 +148,62 @@ impl HostPorts {
         port: HostPort,
         payload: Value,
     ) -> Result<OpenCall, HostError> {
-        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
-        let call_id = format!("hc-{id}");
-        let (tx, rx) = mpsc::unbounded_channel();
-        self.shared.lock().insert(
-            call_id.clone(),
-            Pending {
-                run_id: run_id.to_owned(),
-                inbound: tx,
-            },
-        );
-        let mut open = OpenCall {
+        let call = self.request(run_id, port, payload);
+        let call_id = call.call_id.clone();
+        let (tx, inbound) = mpsc::unbounded_channel();
+        self.publish(call, Some(tx))?;
+        Ok(OpenCall {
             shared: Arc::clone(&self.shared),
-            call_id: call_id.clone(),
-            inbound: rx,
-            settled: false,
-        };
-        let sent = self.shared.events_tx.send(PoolEvent::HostCall(HostCall {
             call_id,
+            inbound,
+        })
+    }
+
+    /// Unacknowledged deltas are ordered with normal calls, but never wait for a
+    /// reply. They need neither a per-delta channel nor a pending map entry.
+    pub(crate) fn send_delta(&self, run_id: &str, payload: Value) -> Result<(), HostError> {
+        self.publish(self.request(run_id, HostPort::Event, payload), None)
+    }
+
+    fn request(&self, run_id: &str, port: HostPort, payload: Value) -> HostCall {
+        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+        HostCall {
+            call_id: format!("hc-{id}"),
             run_id: run_id.to_owned(),
             port,
             payload,
-        }));
-        if sent.is_err() {
-            open.settled = true;
+        }
+    }
+
+    fn publish(
+        &self,
+        call: HostCall,
+        inbound: Option<mpsc::UnboundedSender<Inbound>>,
+    ) -> Result<(), HostError> {
+        // Publish under the same lock as close. A reply racing publication
+        // takes this lock too, so the entry is installed before it can arrive.
+        let mut pending = self.shared.lock();
+        if self.is_closed() {
             return Err(error(KIND_CLOSED, "host channel closed"));
         }
-        Ok(open)
+        let entry = inbound.map(|inbound| {
+            (
+                call.call_id.clone(),
+                Pending {
+                    run_id: call.run_id.clone(),
+                    abort_sent: false,
+                    inbound,
+                },
+            )
+        });
+        self.shared
+            .events_tx
+            .send(PoolEvent::HostCall(call))
+            .map_err(|_| error(KIND_CLOSED, "host channel closed"))?;
+        if let Some((id, entry)) = entry {
+            pending.insert(id, entry);
+        }
+        Ok(())
     }
 
     /// Calls `port` for `run_id`. `on_chunk` sees every chunk in order before this returns; a reply ends the call. When
@@ -180,6 +220,9 @@ impl HostPorts {
         mut on_chunk: impl FnMut(Value) + Send,
         cancel: &Cancellation,
     ) -> Result<Value, HostError> {
+        if cancel.is_cancelled() {
+            return Err(error(KIND_CANCELLED, "cancelled"));
+        }
         let mut open = self.open(run_id, port, payload)?;
         loop {
             tokio::select! {
@@ -212,20 +255,26 @@ impl HostPorts {
 
     /// Ends every call of a run: each resolves as `cancelled` and the host is told to abort it.
     pub fn end_run(&self, run_id: &str) {
-        let ended: Vec<String> = {
-            let mut map = self.shared.lock();
-            let ids: Vec<String> = map
-                .iter()
-                .filter(|(_, pending)| pending.run_id == run_id)
-                .map(|(id, _)| id.clone())
-                .collect();
-            for id in &ids {
-                map.remove(id);
+        let mut pending = self.shared.lock();
+        for (id, entry) in pending.extract_if(.., |_, entry| entry.run_id == run_id) {
+            if !entry.abort_sent {
+                self.shared.cancel_host(id);
             }
-            ids
-        };
-        for call_id in ended {
-            self.shared.cancel_host(call_id);
+        }
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.shared.closed.load(Ordering::Acquire)
+    }
+
+    /// No further replies can arrive. Wake even calls that normally await a final acknowledgement.
+    pub(crate) fn close(&self) {
+        let mut pending = self.shared.lock();
+        self.shared.closed.store(true, Ordering::Release);
+        for (id, entry) in std::mem::take(&mut *pending) {
+            if !entry.abort_sent {
+                self.shared.cancel_host(id);
+            }
         }
     }
 
@@ -282,32 +331,5 @@ pub fn delta_of_chunk(payload: &Value) -> AssistantDelta {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn open_assigns_monotonic_call_ids_without_uuid() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let ports = HostPorts::new(tx);
-        let call_a = ports
-            .open("run-1", HostPort::Echo, Value::Null)
-            .expect("open first call");
-        let call_b = ports
-            .open("run-1", HostPort::Echo, Value::Null)
-            .expect("open second call");
-
-        let first = match rx.try_recv().expect("first event") {
-            PoolEvent::HostCall(call) => call.call_id,
-            other => panic!("unexpected event: {other:?}"),
-        };
-        let second = match rx.try_recv().expect("second event") {
-            PoolEvent::HostCall(call) => call.call_id,
-            other => panic!("unexpected event: {other:?}"),
-        };
-        assert_eq!(first, "hc-1");
-        assert_eq!(second, "hc-2");
-
-        call_a.detach();
-        call_b.detach();
-    }
-}
+#[path = "host_ports_tests.rs"]
+mod tests;

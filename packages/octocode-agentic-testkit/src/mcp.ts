@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { loopback } from "./loopback.ts";
 import { vi, type Mock } from "vitest";
 import { checkGuards, serverCalls, type Guard } from "./guards.ts";
 import { httpMcpClient, type ClientIdentity, type McpClient } from "./mcp-client.ts";
@@ -242,13 +242,7 @@ export function mockMcp(opts: MockMcpOptions): MockMcp {
 			});
 	});
 
-	let url: string | undefined;
-	const listen = async (): Promise<string> => {
-		if (url) return url;
-		await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-		url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
-		return url;
-	};
+	const http = loopback(server, "/mcp");
 
 	return {
 		name: opts.name,
@@ -262,16 +256,13 @@ export function mockMcp(opts: MockMcpOptions): MockMcp {
 		resource: (uri) => content.resource(uri),
 		prompt: (name) => content.prompt(name),
 		sessions: () => Array.from(sessions.values(), (s) => ({ ...s })),
-		listen,
+		listen: http.listen,
 		stalledCalls: () => stalled.size,
-		client: (identity = {}) => httpMcpClient(opts.name, listen, identity),
-		close: () =>
-			new Promise<void>((resolve) => {
-				if (!url) return resolve();
-				for (const r of stalled) r.destroy();
-				stalled.clear();
-				server.closeAllConnections();
-				server.close(() => resolve());
-			}),
+		client: (identity = {}) => httpMcpClient(opts.name, http.listen, identity),
+		close: () => {
+			for (const r of stalled) r.destroy();
+			stalled.clear();
+			return http.close();
+		},
 	};
 }

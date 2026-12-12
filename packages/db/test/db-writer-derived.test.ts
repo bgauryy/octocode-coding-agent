@@ -1,7 +1,10 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { closeSharedAgentDb, DbWriter, type DbWriterLocations, memories, openDatabase, sessions } from "../src/api.ts";
+import { MAX_IDLE_WRITERS } from "../src/writer/stop.ts";
 import { tmp } from "./helpers.ts";
 
 let locations: DbWriterLocations;
@@ -54,6 +57,13 @@ const stats = (tokens: number) => ({
 });
 
 describe("database writer bookkeeping commands", () => {
+	it("releases unused workspace writers while preserving busy, warm and borrowed writers", async () => {
+		const script = fileURLToPath(new URL("./fixtures/writer-retention.mts", import.meta.url));
+		await promisify(execFile)(process.execPath, ["--expose-gc", script, path.dirname(locations.file)], {
+			timeout: 20_000,
+		});
+	});
+
 	it("commits a turn's session writes in the order posted, so the end is never undone by the stats before it", async () => {
 		const agent = openDatabase(locations);
 		try {
@@ -70,6 +80,38 @@ describe("database writer bookkeeping commands", () => {
 			agent.close();
 		}
 	});
+
+	it("retires an idle thread and reopens its database without losing order or counting a crash", async () => {
+		const agent = openDatabase(locations);
+		try {
+			sessions.start(agent.db, "s1", process.pid, null, null);
+			const first = writer();
+			await first.post({ kind: "session-stats", id: "s1", stats: stats(21) });
+			for (let n = 0; n < MAX_IDLE_WRITERS; n++) {
+				const other = new DbWriter({ ...locations, file: path.join(path.dirname(locations.file), `other-${n}.db`) });
+				writers.push(other);
+				await other.post({ kind: "session-end", id: "absent", pid: process.pid });
+			}
+			let started = 0;
+			const count = () => {
+				started += 1;
+			};
+			process.on("worker", count);
+			try {
+				await Promise.all([
+					first.post({ kind: "session-stats", id: "s1", stats: stats(42) }),
+					first.post({ kind: "session-end", id: "s1", pid: process.pid }),
+				]);
+			} finally {
+				process.off("worker", count);
+			}
+			expect(started).toBe(1);
+			expect(first.stats()).toMatchObject({ mode: "worker", restarts: 0, pending: 0 });
+			expect(sessions.byId(agent.db, "s1")).toMatchObject({ tokens: 42, pid: null });
+		} finally {
+			agent.close();
+		}
+	}, 30_000);
 
 	it("waits for another process's lock on its own thread: a recalled memory's mark never stalls this one", async () => {
 		const agent = openDatabase(locations);

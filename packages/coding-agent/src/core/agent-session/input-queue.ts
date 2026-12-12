@@ -1,10 +1,11 @@
-import { recordCustomMessage } from "./custom-receipt.ts";
 /**
  * Messages waiting for the agent: queued steering and follow-up input with the metadata
  * `user_input` handlers receive, next-turn asides, and context-only custom messages held until the
  * current turn's tool results are in.
  */
 
+import { QueuedMail } from "./queued-mail.ts";
+import { appendCustomBatch } from "./custom-receipt.ts";
 import type { AgentMessage } from "@octocodeai/octocode-agent-core";
 import type { TextContent, PromptAttachment } from "@octocodeai/octocode-ai/compat";
 import { assertAttachmentsSupported } from "@octocodeai/octocode-ai/utils/document-input";
@@ -41,10 +42,12 @@ export class SessionInputQueue {
 	/** Context-only custom messages queued during a run, flushed once the current turn's tool results are in. */
 	private _pendingCustomMessages: CustomMessage[] = [];
 
-	/** Custom messages steered into the running agent (team mail), until the agent takes them. */
-	private readonly _steeredCustomMessages = new Set<CustomMessage>();
-	// Custom messages handed to the agent's steering or follow-up queue; pruned once the agent no longer holds them.
-	private readonly _queuedCustomMessages = new Set<CustomMessage>();
+	/** Uncommitted input may return from the loop. Preserve its handle, client and pre-expansion content. */
+	private readonly _selected = new WeakMap<
+		AgentMessage,
+		{ entry: QueuedEntry; content: QueuedEntry["message"]["content"] }
+	>();
+	private readonly mail = new QueuedMail();
 
 	private readonly host: Pick<SessionInternals, "session" | "emit" | "refreshContext">;
 
@@ -108,6 +111,7 @@ export class SessionInputQueue {
 		const origin = this.originOf(message);
 		if (origin) this._origins.set(message, origin);
 		this._pendingUserInputs.delete(message);
+		this._selected.delete(message);
 	}
 
 	private _emitQueueUpdate(): void {
@@ -120,6 +124,8 @@ export class SessionInputQueue {
 
 	/** Delivery of `message` begins: it leaves the queue and can no longer be edited. Returns the client it was sent from. */
 	consumeQueuedUserMessage(message: AgentMessage): ClientOrigin | undefined {
+		if (message.role === "custom") this.mail.take(message);
+		if (message.role !== "user" || this._selected.has(message)) return undefined;
 		const index = this._queued.findIndex((entry) => entry.message === message);
 		if (index === -1) return undefined;
 		const [entry] = this._queued.splice(index, 1);
@@ -127,9 +133,40 @@ export class SessionInputQueue {
 		return entry.client;
 	}
 
-	/** Selected messages enter the running run: the work they trigger runs under the origin they were sent from. */
+	/** Selection is atomic. Publish the remaining queue once and adopt the client before notifying listeners. */
 	deliverSelected(messages: readonly AgentMessage[]): void {
-		adoptDeliveredOrigins(messages.flatMap((message) => this.consumeQueuedUserMessage(message) ?? []));
+		const selected = new Set<AgentMessage>();
+		for (const message of messages) {
+			if (message.role === "custom") this.mail.take(message);
+			if (message.role === "user") selected.add(message);
+		}
+		if (!selected.size || !this._queued.length) return;
+		const remaining: QueuedEntry[] = [];
+		for (const entry of this._queued) {
+			if (selected.has(entry.message)) this._selected.set(entry.message, { entry, content: entry.message.content });
+			else remaining.push(entry);
+		}
+		if (remaining.length === this._queued.length) return;
+		this._queued = remaining;
+		adoptDeliveredOrigins(messages.flatMap((message) => this._selected.get(message)?.entry.client ?? []));
+		this._emitQueueUpdate();
+	}
+
+	/** A poll may be returned before selection. Reinsert only entries removed from the session view. */
+	restoreSelected(kind: QueuedEntry["mode"], messages: readonly AgentMessage[]): void {
+		const restored: QueuedEntry[] = [];
+		for (const message of messages) {
+			if (message.role === "custom") this.mail.add(message, kind === "steer");
+			const selected = this._selected.get(message);
+			if (!selected) continue;
+			this._selected.delete(message);
+			selected.entry.message.content = selected.content;
+			restored.push(selected.entry);
+		}
+		if (restored.length) {
+			this._queued = [...restored, ...this._queued];
+			this._emitQueueUpdate();
+		}
 	}
 
 	/**
@@ -195,9 +232,10 @@ export class SessionInputQueue {
 			};
 		}
 		const agent = this.host.session.agent;
-		const next = this._queued
-			.slice(this._queued.indexOf(entry) + 1)
-			.find((candidate) => candidate.mode === entry.mode && agent.hasQueuedMessage(candidate.message));
+		const from = this._queued.indexOf(entry);
+		const next = this._queued.find(
+			(candidate, i) => i > from && candidate.mode === entry.mode && agent.hasQueuedMessage(candidate.message),
+		);
 		agent.placeQueuedMessage(entry.message, entry.mode, next?.message);
 		this._emitQueueUpdate();
 		return { outcome: "queued" };
@@ -243,9 +281,7 @@ export class SessionInputQueue {
 		return true;
 	}
 
-	/**
-	 * Queue a steering or follow-up message (already expanded, no feature command check).
-	 */
+	/** Queue an expanded steering or follow-up message. */
 	async queue(
 		mode: "steer" | "followUp",
 		text: string,
@@ -277,6 +313,7 @@ export class SessionInputQueue {
 		const followUp = this._texts("followUp");
 		this._queued = [];
 		this.host.session.agent.clearAllQueues();
+		this.mail.clear();
 		this._emitQueueUpdate();
 		return { steering, followUp };
 	}
@@ -301,57 +338,26 @@ export class SessionInputQueue {
 		return messages;
 	}
 
-	/** Records a custom message handed to the agent's steering queue, so a running tool can see that it waits. */
-	noteSteeredCustomMessage(message: CustomMessage): void {
-		this._steeredWaiting();
-		this._steeredCustomMessages.add(message);
+	noteQueuedCustomMessage(message: CustomMessage, steering: boolean): void {
+		this.mail.add(message, steering);
 	}
 
-	/**
-	 * Whether a custom message that asks for the agent now is waiting: one steered into the running agent to start a turn
-	 * (the user's mail, a question). Context-only messages (`triggerTurn: false`: notices, FYIs) are read at the next step
-	 * without making a running tool yield; follow-ups (background reports) wait for the run to end.
-	 */
+	/** Only steered mail makes a running tool yield. Follow-ups wait until the run would otherwise stop. */
 	get hasWaitingCustomMessages(): boolean {
-		return this._steeredWaiting();
+		return this.mail.waiting(this.host.session.agent);
 	}
 
-	/** Forgets the steered messages the agent took; whether one is still queued. */
-	private _steeredWaiting(): boolean {
-		let waiting = false;
-		for (const message of this._steeredCustomMessages) {
-			if (this.host.session.agent.hasQueuedMessage(message)) waiting = true;
-			else this._steeredCustomMessages.delete(message);
-		}
-		return waiting;
-	}
-
-	/** Records a custom message handed to the agent's steering or follow-up queue, so its sender can ask whether it waits. */
-	noteQueuedCustomMessage(message: CustomMessage): void {
-		this._pruneQueuedCustomMessages();
-		this._queuedCustomMessages.add(message);
-	}
-
-	/** Whether a custom message sent with this exact `details` object (identity, never equality) still waits in the agent's queue. */
 	isCustomMessageQueued(details: object): boolean {
-		this._pruneQueuedCustomMessages();
-		for (const message of this._queuedCustomMessages) if (message.details === details) return true;
-		return false;
+		return !!this.mail.find(details, this.host.session.agent);
 	}
 
-	/** Rewrites a custom message sent with this exact `details` object while it waits; false once it was read. */
+	/** Replace by details identity while the message is waiting, including deferred context-only messages. */
 	replaceQueuedCustomMessage(details: object, content: string): boolean {
-		this._pruneQueuedCustomMessages();
-		const message = [...this._queuedCustomMessages, ...this._pendingCustomMessages].find(
-			(waiting) => waiting.details === details,
-		);
+		const message =
+			this.mail.find(details, this.host.session.agent) ??
+			this._pendingCustomMessages.find((waiting) => waiting.details === details);
 		if (message) message.content = content;
 		return message !== undefined;
-	}
-
-	private _pruneQueuedCustomMessages(): void {
-		for (const message of this._queuedCustomMessages)
-			if (!this.host.session.agent.hasQueuedMessage(message)) this._queuedCustomMessages.delete(message);
 	}
 
 	addPendingCustomMessage(message: CustomMessage): void {
@@ -359,18 +365,10 @@ export class SessionInputQueue {
 	}
 
 	appendCustomMessage(appMessage: CustomMessage): void {
-		recordCustomMessage(this.host.session.sessionManager, appMessage);
-		// Announce the message before the refresh: the first event after the refresh makes transcript views rebuild from
-		// every entry, so a view told about the message afterwards would show it twice.
-		this.host.emit({ type: "message_start", message: appMessage });
-		this.host.emit({ type: "message_end", message: appMessage });
-		this.host.refreshContext();
+		appendCustomBatch(this.host, [appMessage]);
 	}
 
-	/**
-	 * Flushes during a run: a message that cannot be written yet stays queued for the next write and is reported, because
-	 * the run itself is fine and a lock another process holds for a moment must not end it.
-	 */
+	/** A write failure leaves the unwritten suffix queued and warns without failing the active run. */
 	flushDuringRun(outcome: RunOutcome): void {
 		try {
 			this.flushPendingCustomMessages();
@@ -384,14 +382,8 @@ export class SessionInputQueue {
 
 		const pending = this._pendingCustomMessages;
 		this._pendingCustomMessages = [];
-		for (const [index, appMessage] of pending.entries()) {
-			try {
-				this.appendCustomMessage(appMessage);
-			} catch (error) {
-				// Keep what was not written (a failed append changes nothing), so the next flush can still deliver it.
-				this._pendingCustomMessages = [...pending.slice(index), ...this._pendingCustomMessages];
-				throw error;
-			}
-		}
+		appendCustomBatch(this.host, pending, (unwritten) => {
+			this._pendingCustomMessages = [...unwritten, ...this._pendingCustomMessages];
+		});
 	}
 }

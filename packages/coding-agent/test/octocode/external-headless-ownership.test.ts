@@ -190,3 +190,33 @@ setInterval(() => undefined, 1000);
 	});
 	expect(reply.text).toBe("finished");
 }, 25_000);
+
+it.each(["onStart", "awake", "onActivity"] as const)("rejects and cleans up when %s throws", async (stage) => {
+	const cwd = tmp("octocode-headless-error-");
+	let pid: number | undefined;
+	const fail = (at: string) => {
+		if (at === stage) throw new Error("callback " + stage);
+	};
+	const reply = headlessTurn({
+		runner: "claude-code",
+		command: process.execPath,
+		args: [
+			"-e",
+			`console.log(JSON.stringify({type:'assistant',message:{content:[{type:'tool_use',name:'Read',input:{file_path:'hello'}}]}})); setTimeout(()=>process.exit(1),1500)`,
+			"--",
+		],
+		cwd,
+		sessionCwd: cwd,
+		text: "test",
+		signal: new AbortController().signal,
+		onStart: (id) => {
+			pid = id;
+			fail("onStart");
+		},
+		awake: () => fail("awake"),
+		onActivity: () => fail("onActivity"),
+	});
+	await expect(reply).rejects.toThrow("callback " + stage);
+	expect(pid).toBeDefined();
+	expect(processAlive(pid)).toBe(false);
+});

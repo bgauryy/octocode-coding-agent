@@ -94,19 +94,21 @@ export async function findInitialModel(options: {
 
 	// 4. Try the first available physical model with valid auth. Virtual routers are explicit choices: without a
 	// physical model, registering one must not turn it into the implicit default. Unattended runs try allowed plans first.
-	const automatic = choosable.filter((model) => !isVirtualModel(model));
+	const physical = availableModels.filter((model) => !isVirtualModel(model));
+	const currentPhysical = current.filter((model) => !isVirtualModel(model));
+	const automatic = currentPhysical.length ? currentPhysical : physical;
 	const allowed = (provider: string) => !unattended || modelRuntime.allowsUnattendedUse(provider);
 	for (const pass of unattended ? [true, false] : [true]) {
 		const candidates = automatic.filter((m) => allowed(m.provider) === pass);
 		if (candidates.length === 0) continue;
 		// The user's per-provider defaults first, then the built-in ones; a provider a subscription pays for comes before a
 		// metered one, so a first message does not spend per-token credit while a plan is signed in.
-		const providers = [...Object.keys(providerModels), ...Object.keys(defaultModelPerProvider)];
+		const providers = new Set([...Object.keys(providerModels), ...Object.keys(defaultModelPerProvider)]);
 		for (const billing of ["plan", "metered"] as const) {
 			for (const provider of providers) {
 				if (allowed(provider) !== pass || modelRuntime.getProviderBilling(provider) !== billing) continue;
 				const match = providerDefault(provider);
-				if (match) return withLevel(match);
+				if (match && !isVirtualModel(match)) return withLevel(match);
 			}
 			// CLI and custom providers may have no named default; a connected plan still comes before metered credit.
 			const fallback = candidates.find((candidate) => modelRuntime.getProviderBilling(candidate.provider) === billing);

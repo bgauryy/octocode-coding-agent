@@ -95,9 +95,8 @@ impl SessionLayer {
         }
     }
 
-    fn key_in_list(&mut self, key: &KeyEvent, store: &Store) -> KeyOutcome {
+    fn key_in_list(&mut self, key: &KeyEvent, store: &Store, count: usize) -> KeyOutcome {
         let keys = &store.keymap;
-        let count = self.count(store);
         let empty_query = self.query.is_empty();
         if keys.is(cmd::TAB, key) {
             self.scope_all = !self.scope_all;
@@ -311,7 +310,7 @@ impl SessionLayer {
                 }
                 KeyOutcome::consumed()
             }
-            Mode::List => self.key_in_list(key, store),
+            Mode::List => self.key_in_list(key, store, count),
         }
     }
 
@@ -379,7 +378,10 @@ impl SessionLayer {
             } else {
                 0
             };
-            self.marks.retain(|path| paths.contains(path));
+            if !self.marks.is_empty() {
+                let visible: HashSet<_> = paths.into_iter().collect();
+                self.marks.retain(|path| visible.contains(path.as_str()));
+            }
         } else if self.awaiting && !store.requests.has(&Purpose::SessionsList) {
             // The request ended without a list: the host answered with an error (shown as a notice).
             self.awaiting = false;

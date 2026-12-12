@@ -14,8 +14,7 @@ import { flushRawStdout, onRawStdoutFailure, writeRawStdout } from "../core/outp
 import { drainDbWriters } from "../storage/database.ts";
 import { createEventOutput, waitForEventBackpressure } from "./event-output.ts";
 import { headlessCommandActions } from "./headless-actions.ts";
-import { createEventLines } from "./event-lines.ts";
-import { toJsonEvent } from "./json-event.ts";
+import { createJsonEventLines } from "./json-event.ts";
 import { handleTerminationSignals } from "./termination-signals.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
@@ -44,9 +43,9 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 	let unsubscribe: (() => void) | undefined;
 	let unsubscribeBackpressure: (() => void) | undefined;
 	let disposing: Promise<void> | undefined;
-	const eventLines = createEventLines();
+	const eventLines = createJsonEventLines();
 	const writeEvent = createEventOutput<AgentSessionEvent>((event) => {
-		for (const piece of eventLines(toJsonEvent(event))) writeRawStdout(piece);
+		for (const piece of eventLines(event)) writeRawStdout(piece);
 	});
 
 	const disposeRuntime = (): Promise<void> => {
@@ -188,8 +187,14 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 		return 1;
 	} finally {
 		removeSignalHandlers();
-		await disposeRuntime();
-		await flushRawStdout();
-		removeStdoutFailureHandler();
+		try {
+			await disposeRuntime();
+		} finally {
+			try {
+				await flushRawStdout();
+			} finally {
+				removeStdoutFailureHandler();
+			}
+		}
 	}
 }

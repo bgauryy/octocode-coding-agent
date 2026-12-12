@@ -1,3 +1,4 @@
+import { TeamStore } from "../../src/octocode/team/store.ts";
 // Messaging review findings, each pinned by a test on real teams sharing one database.
 import fs from "node:fs";
 import path from "node:path";
@@ -18,7 +19,7 @@ function setup() {
 	const cwd = tmp();
 	fs.mkdirSync(path.join(cwd, ".git"));
 	const file = path.join(tmp(), "team.sqlite");
-	return async (parent?: string, id?: string) => {
+	const agent = async (parent?: string, id?: string) => {
 		const fake = fakeHost();
 		const env = {
 			OCTOCODE_AGENT_DB: file,
@@ -39,6 +40,7 @@ function setup() {
 		started.push({ emit: fake.emit, ctx });
 		return team;
 	};
+	return Object.assign(agent, { cwd, file });
 }
 
 const idOf = (result: Awaited<ReturnType<Team["send"]>>): number => {
@@ -65,7 +67,14 @@ describe("replyTo opens a route only to a sender that wrote to you", () => {
 		const mainA = await agent();
 		const mainB = await agent();
 		const kid = await agent(mainA.id, "kid-a1");
-		const question = idOf(await mainB.send("kid-a1", "what are you editing?", { replyRequired: true }));
+		// A persisted question predates the tightened hierarchy; its received reply route survives.
+		const mail = TeamStore.open(agent.cwd, agent.file);
+		let question: number;
+		try {
+			question = mail.send(mainB.id!, [kid.id!], "what are you editing?", { replyRequired: true }).id!;
+		} finally {
+			mail.close();
+		}
 		expect(await kid.send(undefined, "routing.ts", { replyTo: question })).toMatchObject({ sent: [mainB.id] });
 	});
 });

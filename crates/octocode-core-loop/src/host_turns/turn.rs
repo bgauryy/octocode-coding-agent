@@ -128,14 +128,7 @@ impl<'x, 'c> Run<'x, 'c> {
     /// came.
     async fn commit(&mut self, messages: Vec<Value>) -> Flow<()> {
         for message in messages {
-            self.ctx
-                .events
-                .emit(json!({ "type": "message_start", "message": message }))
-                .await?;
-            self.ctx
-                .events
-                .emit(json!({ "type": "message_end", "message": message }))
-                .await?;
+            self.ctx.events.announce(message, false).await?;
         }
         Ok(())
     }
@@ -154,7 +147,7 @@ impl<'x, 'c> Run<'x, 'c> {
             .open(&self.ctx.run_id, port, payload)
             .map_err(|err| RunFailure(err.message))?;
         loop {
-            match open.next().await {
+            match self.ctx.events.acknowledgement(&mut open).await? {
                 crate::host_ports::CallEvent::Chunk(_) => {}
                 crate::host_ports::CallEvent::Reply(Ok(payload)) => {
                     return serde_json::from_value(payload).map_err(|err| {
@@ -210,17 +203,15 @@ impl<'x, 'c> Run<'x, 'c> {
                 input.append(&mut pending);
                 if !first {
                     // The host prepares the turn, then listeners see it start, then its input is committed.
-                    let prepared: TurnPrepareReply = self
-                        .call(
-                            HostPort::TurnPrepare,
-                            &TurnPrepareRequest {
-                                turn,
-                                pending_input: input.clone(),
-                                kind: Some(kind),
-                                aborted: aborted.then_some(true),
-                            },
-                        )
-                        .await?;
+                    let request = TurnPrepareRequest {
+                        turn,
+                        pending_input: input,
+                        kind: Some(kind),
+                        aborted: aborted.then_some(true),
+                    };
+                    let prepared: TurnPrepareReply =
+                        self.call(HostPort::TurnPrepare, &request).await?;
+                    input = request.pending_input;
                     if !selected {
                         // Preparation can be long: pick up steering queued while it ran.
                         input.extend(prepared.messages.unwrap_or_default());
@@ -228,24 +219,20 @@ impl<'x, 'c> Run<'x, 'c> {
                     }
                     self.turn_start(turn).await?;
                 }
-                let begin: TurnBeginReply = self
-                    .call(
-                        HostPort::TurnBegin,
-                        &TurnBeginRequest {
-                            turn,
-                            first,
-                            pending_input: input.clone(),
-                            kind: Some(kind),
-                            prompt_count: prompt_count
-                                .filter(|_| first)
-                                .and_then(|count| u32::try_from(count).ok()),
-                            aborted: aborted.then_some(true),
-                        },
-                    )
-                    .await?;
+                let request = TurnBeginRequest {
+                    turn,
+                    first,
+                    pending_input: input,
+                    kind: Some(kind),
+                    prompt_count: prompt_count
+                        .filter(|_| first)
+                        .and_then(|count| u32::try_from(count).ok()),
+                    aborted: aborted.then_some(true),
+                };
+                let begin: TurnBeginReply = self.call(HostPort::TurnBegin, &request).await?;
                 first = false;
                 kind = InputKind::Steer;
-                let batch = begin.messages.unwrap_or(input);
+                let batch = begin.messages.unwrap_or(request.pending_input);
                 if begin.stop.is_some() || !begin.proceed {
                     // A cancelled run commits nothing it was told to stop on.
                     if !self.ctx.cancel.is_cancelled() {
@@ -319,7 +306,7 @@ impl<'x, 'c> Run<'x, 'c> {
                 }
 
                 let calls = &normalized.tool_calls;
-                let mut results = Vec::new();
+                let mut tool_call_ids = Vec::new();
                 let (mut terminate, mut halted) = (false, false);
                 if calls.is_empty() {
                     early.dispose().await?;
@@ -340,18 +327,13 @@ impl<'x, 'c> Run<'x, 'c> {
                         }
                     };
                     early.dispose().await?;
-                    results = batch.messages;
+                    tool_call_ids = batch.tool_call_ids;
                     terminate = batch.terminate;
                     halted = batch.halted;
                 }
                 has_more = !terminate && !calls.is_empty();
 
                 // The host holds the messages it was sent as they were announced: the turn's end names its results.
-                let tool_call_ids: Vec<String> = results
-                    .iter()
-                    .filter_map(|result| result.get("toolCallId").and_then(Value::as_str))
-                    .map(str::to_owned)
-                    .collect();
                 let aborted_before = self.ctx.cancel.is_cancelled();
                 let finish: TurnFinishReply = self
                     .call(
@@ -448,12 +430,7 @@ impl<'x, 'c> Run<'x, 'c> {
         let message = failure_assistant(&self.ctx.model, error, self.ctx.cancel.is_cancelled());
         let events = &self.ctx.events;
         let _ = async {
-            events
-                .emit(json!({ "type": "message_start", "message": message }))
-                .await?;
-            events
-                .emit(json!({ "type": "message_end", "message": message }))
-                .await?;
+            events.announce(message, false).await?;
             events
                 .emit(json!({ "type": "turn_end", "toolCallIds": [] }))
                 .await?;

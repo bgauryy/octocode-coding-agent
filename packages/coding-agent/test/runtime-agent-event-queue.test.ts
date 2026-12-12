@@ -29,6 +29,27 @@ const update = (delta: string): AgentEvent => ({
 });
 
 describe("unacknowledged streaming deltas", () => {
+	it("keeps snapshots in order through compaction and releases a skipped tail before tools run", async () => {
+		const seen: number[] = [];
+		const run = runWith((event) => {
+			if (event.type === "message_update" && event.message.role === "assistant") seen.push(event.message.timestamp);
+		});
+		for (let i = 0; i < 2048; i++) {
+			run.streamingDeltas.push({ type: "text_delta", contentIndex: 0, message: { ...partial, timestamp: i } });
+		}
+		const delta = {
+			type: "message_update",
+			assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "x" },
+		};
+		await deliverRuntimeEvent(run, { event: { ...delta, laneSkipped: 1023 }, ack: true });
+		expect(run.streamingDeltas).toHaveLength(1024);
+		await deliverRuntimeEvent(run, { event: delta, ack: true });
+		expect(seen).toEqual([1023, 1024]);
+		await deliverRuntimeEvent(run, { event: { type: "message_end", message: partial }, ack: true });
+		expect(run.streamingDeltas).toHaveLength(0);
+		expect(run.streamingRead).toBe(0);
+	});
+
 	it("reach a slow listener in order, and an acknowledged event waits behind them", async () => {
 		const heard: string[] = [];
 		const run = runWith(async (event) => {
@@ -87,4 +108,31 @@ describe("unacknowledged streaming deltas", () => {
 		const loneLow = JSON.stringify({ text: "a\uDC00b" });
 		expect(JSON.parse(sanitizeJsonSurrogates(loneLow))).toEqual({ text: "a\uFFFDb" });
 	});
+});
+
+it("rejects an invalid skipped count without losing the next valid snapshot", async () => {
+	const run = runWith(() => {});
+	run.streamingDeltas.push({ type: "text_delta", contentIndex: 0, message: partial });
+	const event = { type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "x" } };
+	for (const laneSkipped of [2, -1, 0.5, 1]) {
+		await expect(deliverRuntimeEvent(run, { ack: true, event: { ...event, laneSkipped } })).rejects.toThrow(
+			/did not stream/,
+		);
+		expect(run.streamingRead).toBe(0);
+		expect(run.streamingDeltas).toHaveLength(1);
+	}
+	await deliverRuntimeEvent(run, { ack: true, event });
+	expect(run.streamingDeltas).toHaveLength(0);
+});
+
+it("retains the first streaming failure when reporting the run failure also throws", async () => {
+	const first = new Error("delta listener");
+	const run = runWith((event) => {
+		throw event.type === "message_update" ? first : new Error("failure reporter");
+	});
+	await deliverRuntimeEvent(run, { event: update("delta"), ack: false });
+	await expect(deliverRuntimeEvent(run, { event: { type: "agent_end", messages: [] }, ack: true })).rejects.toThrow(
+		"failure reporter",
+	);
+	expect(run.listenerFailure?.error).toBe(first);
 });

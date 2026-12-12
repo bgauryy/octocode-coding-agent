@@ -1,3 +1,4 @@
+import { TASK_AUDITS } from "./schema-task-audits.ts";
 import { JOBS_SCHEMA } from "./schema-jobs.ts";
 import { EVENTS_SCHEMA } from "./schema-events.ts";
 import { ITEM_HANDOFFS_SCHEMA } from "./schema-handoffs.ts";
@@ -250,7 +251,7 @@ CREATE TABLE backlog_tasks (
   item_id INTEGER, session_id TEXT,
   goal TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '',
   state TEXT NOT NULL DEFAULT 'todo' CHECK(state IN ('todo','ongoing','done','dropped')),
-  position INTEGER NOT NULL DEFAULT 0, assignee TEXT,
+  position INTEGER NOT NULL DEFAULT 0, assignee TEXT, callbacks TEXT,
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, done_at INTEGER, version INTEGER NOT NULL DEFAULT 1,
   UNIQUE(workspace_id, seq),
   FOREIGN KEY(workspace_id, item_id) REFERENCES backlog(workspace_id, id) ON DELETE CASCADE,
@@ -258,18 +259,7 @@ CREATE TABLE backlog_tasks (
 CREATE INDEX backlog_tasks_item ON backlog_tasks(item_id, position, id) WHERE item_id IS NOT NULL;
 CREATE INDEX backlog_tasks_session ON backlog_tasks(workspace_id, session_id, position, id) WHERE session_id IS NOT NULL;
 CREATE INDEX backlog_tasks_state ON backlog_tasks(workspace_id, state);
-CREATE TRIGGER backlog_tasks_audit_insert AFTER INSERT ON backlog_tasks BEGIN
- INSERT INTO backlog_audits(workspace_id, backlog_id, at, actor, action, entity, before_value, after_value)
- SELECT NEW.workspace_id, COALESCE((SELECT 'B' || seq FROM backlog WHERE id = NEW.item_id), 'T' || NEW.seq), CAST(unixepoch('subsec') * 1000 AS INTEGER), octocode_audit_actor(), 'insert', 'backlog_tasks', NULL, json_object('id', NEW.id, 'seq', NEW.seq, 'item_id', NEW.item_id, 'session_id', NEW.session_id, 'goal', NEW.goal, 'reason', NEW.reason, 'result', NEW.result, 'state', NEW.state, 'position', NEW.position, 'assignee', NEW.assignee, 'created_at', NEW.created_at, 'updated_at', NEW.updated_at, 'done_at', NEW.done_at, 'version', NEW.version);
-END;
-CREATE TRIGGER backlog_tasks_audit_update AFTER UPDATE ON backlog_tasks BEGIN
- INSERT INTO backlog_audits(workspace_id, backlog_id, at, actor, action, entity, before_value, after_value)
- SELECT NEW.workspace_id, COALESCE((SELECT 'B' || seq FROM backlog WHERE id = NEW.item_id), 'T' || NEW.seq), CAST(unixepoch('subsec') * 1000 AS INTEGER), octocode_audit_actor(), 'update', 'backlog_tasks', json_object('id', OLD.id, 'seq', OLD.seq, 'item_id', OLD.item_id, 'session_id', OLD.session_id, 'goal', OLD.goal, 'reason', OLD.reason, 'result', OLD.result, 'state', OLD.state, 'position', OLD.position, 'assignee', OLD.assignee, 'created_at', OLD.created_at, 'updated_at', OLD.updated_at, 'done_at', OLD.done_at, 'version', OLD.version), json_object('id', NEW.id, 'seq', NEW.seq, 'item_id', NEW.item_id, 'session_id', NEW.session_id, 'goal', NEW.goal, 'reason', NEW.reason, 'result', NEW.result, 'state', NEW.state, 'position', NEW.position, 'assignee', NEW.assignee, 'created_at', NEW.created_at, 'updated_at', NEW.updated_at, 'done_at', NEW.done_at, 'version', NEW.version);
-END;
-CREATE TRIGGER backlog_tasks_audit_delete AFTER DELETE ON backlog_tasks BEGIN
- INSERT INTO backlog_audits(workspace_id, backlog_id, at, actor, action, entity, before_value, after_value)
- SELECT OLD.workspace_id, COALESCE((SELECT 'B' || seq FROM backlog WHERE id = OLD.item_id), 'T' || OLD.seq), CAST(unixepoch('subsec') * 1000 AS INTEGER), octocode_audit_actor(), 'delete', 'backlog_tasks', json_object('id', OLD.id, 'seq', OLD.seq, 'item_id', OLD.item_id, 'session_id', OLD.session_id, 'goal', OLD.goal, 'reason', OLD.reason, 'result', OLD.result, 'state', OLD.state, 'position', OLD.position, 'assignee', OLD.assignee, 'created_at', OLD.created_at, 'updated_at', OLD.updated_at, 'done_at', OLD.done_at, 'version', OLD.version), NULL;
-END;
+${TASK_AUDITS}
 CREATE TRIGGER backlog_tasks_audit_leave AFTER UPDATE OF item_id ON backlog_tasks WHEN OLD.item_id IS NOT NULL AND OLD.item_id IS NOT NEW.item_id BEGIN
  INSERT INTO backlog_audits(workspace_id, backlog_id, at, actor, action, entity, before_value, after_value)
  SELECT OLD.workspace_id, 'B' || b.seq, CAST(unixepoch('subsec') * 1000 AS INTEGER), octocode_audit_actor(), 'update', 'backlog_tasks', json_object('id', OLD.id, 'seq', OLD.seq, 'item_id', OLD.item_id, 'session_id', OLD.session_id, 'state', OLD.state, 'version', OLD.version), json_object('id', NEW.id, 'seq', NEW.seq, 'item_id', NEW.item_id, 'session_id', NEW.session_id, 'state', NEW.state, 'version', NEW.version)

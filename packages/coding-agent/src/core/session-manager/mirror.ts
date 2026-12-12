@@ -18,13 +18,13 @@ import {
 	QUEUE_RETRY_WAIT_MS,
 	queueFull,
 	rebuild,
-	row,
 	save,
 	send,
 	setNoticeHandler,
 	track,
 	transcriptOf,
 } from "./mirror-writes.ts";
+import { row } from "./mirror-lines.ts";
 import { continueOpenedMirror } from "./mirror-open.ts";
 import { strictJsonLine } from "./json-line.ts";
 import { mirrorsSessionFile } from "./mirror-scope.ts";
@@ -157,11 +157,14 @@ export function mirrorAppended(
 	const file = canonicalSession(sessionFile);
 	if (written.length === 0 || !mirrorsSessionFile(file, state)) return;
 	const t = transcriptOf(state, file);
-	// Its index among the entries, past the header (not always the last: held entries are written in a row).
-	const rows = written.map(({ entry, line }) => ({
-		position: state.fileEntries.lastIndexOf(entry) - 1,
-		record: row(entry, line.endsWith("\n") ? line.slice(0, -1) : line),
-	}));
+	// Held entries follow one another, even if only a prefix made it to disk. Locate that run once.
+	let index = state.fileEntries.lastIndexOf(written[0].entry);
+	const rows = written.map(({ entry, line }) => {
+		if (state.fileEntries[index] !== entry) index = state.fileEntries.lastIndexOf(entry);
+		const position = index - 1; // The header is not a mirror record.
+		index++;
+		return { position, record: row(entry, line.endsWith("\n") ? line.slice(0, -1) : line) };
+	});
 	const batch = batches.get(t);
 	if (
 		batch &&
@@ -170,7 +173,7 @@ export function mirrorAppended(
 		batch.stamp.mtime === previous.mtime
 	) {
 		batch.stamp = stamp;
-		batch.entries.push(...rows);
+		for (const record of rows) batch.entries.push(record);
 		return;
 	}
 	if (batch) flushAll();

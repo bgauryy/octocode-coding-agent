@@ -6,7 +6,7 @@ import {
 	type McpTransport,
 	StdioTransport,
 } from "./client/index.ts";
-import { raceWithAbortSignal } from "@octocodeai/octocode-ai/utils/abort";
+import { createAbortError, raceWithAbortSignal } from "@octocodeai/octocode-ai/utils/abort";
 import type { OAuthChallenge } from "./client/oauth/index.ts";
 import { ConnectionCatalog } from "./catalog.ts";
 import type { McpServerEntry } from "./config.ts";
@@ -73,6 +73,7 @@ export class McpServerConnection implements McpToolCaller {
 	private opening: Promise<McpClient> | undefined;
 	/** Unlike permanent shutdown, stopping an opening can be followed by a fresh reconnect. */
 	private openingAbort: AbortController | undefined;
+	private openingGeneration = 0;
 	/** Expired sessions retain their transport until requests already using it have settled. */
 	private readonly retiring = new RetiringClients();
 	/** Aborted by `close()`; cancels a connect in progress, including the wait between retries. */
@@ -128,11 +129,9 @@ export class McpServerConnection implements McpToolCaller {
 	get idle(): boolean {
 		return this.retiring.idle;
 	}
-
 	private get closed(): boolean {
 		return this.shutdown.signal.aborted;
 	}
-
 	get timeoutMs(): number {
 		return this.entry.config.timeout === undefined ? DEFAULT_TIMEOUT_MS : this.entry.config.timeout * 1000;
 	}
@@ -177,10 +176,7 @@ export class McpServerConnection implements McpToolCaller {
 		},
 	};
 
-	/**
-	 * The error for a call made while the connection is not up, or undefined when connected. After a drop it starts the
-	 * reconnect in the background (the outcome shows in `state` and `error`); `runtime/reconnect-wait.ts` bounds the wait.
-	 */
+	/** A dropped server reconnects in the background. `runtime/reconnect-wait.ts` bounds the wait. */
 	rejectWhileDown(): Error | undefined {
 		const failure = callWhileDownError(this.entry, {
 			state: this.state,
@@ -195,6 +191,7 @@ export class McpServerConnection implements McpToolCaller {
 
 	/** Cancel a connect in progress (a hung one a reconnect replaces): its callers see the failure; a later call starts anew. */
 	abortOpening(): void {
+		this.openingGeneration++;
 		this.openingAbort?.abort();
 	}
 
@@ -202,10 +199,13 @@ export class McpServerConnection implements McpToolCaller {
 	async reconnect(): Promise<void> {
 		this.stopped = false;
 		this.abortOpening();
+		const generation = this.openingGeneration;
 		await this.opening?.catch(() => undefined);
-		// After the cancelled attempt, whose failure counted against the backoff.
+		if (generation !== this.openingGeneration) throw createAbortError();
 		this.backoff.reset();
 		if (this.client) await this.dropClient(this.client);
+		// stop or a newer restart may have arrived while closing the old transport.
+		if (generation !== this.openingGeneration) throw createAbortError();
 		await this.getClient();
 	}
 

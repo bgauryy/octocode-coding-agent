@@ -293,6 +293,11 @@ impl FrameScheduler {
         if let Some(at) = batch.drawn {
             self.last_end = Some(at);
         }
+        // A held frame already covers the batch. Earlier requests must not pull
+        // the output retry forward on every incoming delta or pointer event.
+        if self.held && self.deadline.is_some() {
+            return true;
+        }
         for (request, now) in [
             batch.now.map(|now| (Request::Now, now)),
             batch.pointer.map(|now| (Request::Pointer, now)),
@@ -314,11 +319,15 @@ impl FrameScheduler {
     /// Whether the output queue holds the pending frame back.
     fn gated(&mut self) -> bool {
         // A pointer frame waits like any other: a mouse sweep must not fill the terminal's queue up to the frame cap.
-        let (pending, _cap) = (self.gate)();
+        let (pending, cap) = (self.gate)();
+        // Respect small configured caps before producing another frame. An empty
+        // queue always accepts one frame, even if that frame alone exceeds the cap.
+        let high = cap.map_or(HIGH_WATER, |n| HIGH_WATER.min(n.saturating_sub(1)));
+        let low = LOW_WATER.min(high / 2);
         self.held = if self.held {
-            pending > LOW_WATER
+            pending > low
         } else {
-            pending > HIGH_WATER
+            pending > high
         };
         self.held
     }
@@ -519,6 +528,42 @@ mod tests {
             (55..=62).contains(&pointer),
             "{pointer} pointer frames in 1 s"
         );
+    }
+
+    #[test]
+    fn a_flood_does_not_poll_the_output_gate_between_retries() {
+        let checks = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&checks);
+        let (frames, mut driver) = FrameRequester::start_inline(Arc::new(move || {
+            let first = counter.fetch_add(1, Ordering::Relaxed) == 0;
+            (if first { HIGH_WATER + 1 } else { 0 }, None)
+        }));
+        frames.schedule_frame();
+        let now = std::time::Instant::now() + Duration::from_secs(1);
+        assert!(!driver.take_due(now));
+        for _ in 0..10_000 {
+            frames.schedule_stream();
+            frames.schedule_pointer();
+            assert!(!driver.take_due(now + RETRY / 2));
+        }
+        assert_eq!(driver.next_deadline(), Some(now + RETRY));
+        assert!(driver.take_due(now + RETRY));
+        assert_eq!(checks.load(Ordering::Relaxed), 2);
+        assert_eq!(driver.next_deadline(), None);
+    }
+
+    #[test]
+    fn a_small_output_cap_holds_new_draws_until_there_is_room() {
+        let pending = Arc::new(AtomicUsize::new(32));
+        let queued = pending.clone();
+        let (frames, mut driver) = FrameRequester::start_inline(Arc::new(move || {
+            (queued.load(Ordering::Relaxed), Some(32))
+        }));
+        frames.schedule_frame();
+        let now = std::time::Instant::now();
+        assert!(!driver.take_due(now));
+        pending.store(0, Ordering::Relaxed);
+        assert!(driver.take_due(now + RETRY));
     }
 
     #[tokio::test(start_paused = true)]

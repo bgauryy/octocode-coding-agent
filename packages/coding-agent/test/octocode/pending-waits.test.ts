@@ -316,3 +316,28 @@ describe("a child's pending work identities", () => {
 		expect(report.result().text).toContain("Done: the peer confirmed the fix.");
 	});
 });
+
+describe("reply identity", () => {
+	it("uses an explicit reply id before the sender and ignores duplicate answers", () => {
+		const { state, apply } = setup();
+		for (const id of [11, 12]) {
+			apply(start("sendMessage", messageArgs, String(id)));
+			apply(end("sendMessage", messageArgs, String(id), { id, to: ["peer"] }));
+		}
+		const reply = notice(INTERNAL_MESSAGE_TYPE, { messages: [{ from: "peer", replyTo: 12 }] });
+		apply(reply);
+		apply(reply);
+		expect(state.replies.map((wait) => wait.id)).toEqual([11]);
+		apply(notice(INTERNAL_MESSAGE_TYPE, { messages: [{ from: "peer" }] }));
+		expect(state.waits).toBe(0);
+	});
+
+	it("removes the provisional wait when a blocked parent's question becomes an FYI", () => {
+		const { state, apply } = setup();
+		const args = { to: "parent", replyRequired: true };
+		apply(start("sendMessage", args, "ask"));
+		apply(end("sendMessage", args, "ask", { id: 7, to: ["main"], parentWaiting: true }));
+		expect(state.waits).toBe(0);
+		expect(state.waitInputs.size).toBe(0);
+	});
+});

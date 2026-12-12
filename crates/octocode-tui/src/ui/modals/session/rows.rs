@@ -2,24 +2,29 @@
 
 use super::*;
 
+#[derive(Default)]
+pub(super) struct Ordered<'a> {
+    pub(super) list: Vec<Listed<'a>>,
+    pub(super) nodes: Vec<Node>,
+}
+
 impl SessionLayer {
-    /// The rows for the current search, sort and filters, or the search error.
-    pub(super) fn rows<'a>(
+    // Navigation and painting share one ordering. Only painting needs labels and fork art.
+    pub(super) fn ordered<'a>(
         &self,
         store: &'a Store,
-        width: usize,
-        now_ms: f64,
-    ) -> Result<Vec<Row<'a>>, String> {
+        levels: usize,
+    ) -> Result<Ordered<'a>, String> {
         let query = if self.query.trim().is_empty() {
             None
         } else {
             Some(parse_query(&self.query)?)
         };
         if self.awaiting || self.list_failed {
-            return Ok(Vec::new());
+            return Ok(Ordered::default());
         }
         let Some(sessions) = store.overlay.data.sessions.as_ref() else {
-            return Ok(Vec::new());
+            return Ok(Ordered::default());
         };
         let extras = &store.overlay.data.session_extras;
         // Marks from the host's search count while the box still holds that search.
@@ -29,10 +34,6 @@ impl SessionLayer {
                 && extras
                     .get(&info.id)
                     .is_some_and(|extras| extras.matched_transcript == Some(true))
-        };
-        // A row that matches only in its messages ranks after the rows its title matches.
-        let matched = |info: &SessionInfo, query: &Query| {
-            match_session(info, query).or_else(|| transcript_only(info).then_some(f64::MAX))
         };
         let mut list: Vec<Listed<'a>> = sessions
             .iter()
@@ -45,30 +46,61 @@ impl SessionLayer {
             .map(|info| Listed {
                 info,
                 modified: parse_iso_ms(&info.modified).unwrap_or(0.0),
+                transcript_only: false,
             })
             .collect();
         list.sort_by(|a, b| b.modified.total_cmp(&a.modified));
-        let nodes: Vec<Node> = match (&query, self.sort) {
-            (None, Sort::Threaded) => Self::threaded(&list),
-            (None, _) => (0..list.len()).map(Node::flat).collect(),
-            // Recency keeps the order and filters; the other sorts rank by score, then by recency.
-            (Some(query), Sort::Recent) => (0..list.len())
-                .filter(|index| matched(list[*index].info, query).is_some())
-                .map(Node::flat)
-                .collect(),
-            (Some(query), _) => {
-                let mut scored: Vec<(usize, f64)> = (0..list.len())
-                    .filter_map(|index| {
-                        matched(list[index].info, query).map(|score| (index, score))
-                    })
-                    .collect();
+        let mut nodes: Vec<Node> = if let Some(query) = query {
+            // Transcript hits follow title matches. Keep the reason without matching twice.
+            let mut scored: Vec<_> = list
+                .iter_mut()
+                .enumerate()
+                .filter_map(|(index, entry)| {
+                    let score = match_session(entry.info, &query).or_else(|| {
+                        entry.transcript_only = transcript_only(entry.info);
+                        entry.transcript_only.then_some(f64::MAX)
+                    })?;
+                    Some((index, score))
+                })
+                .collect();
+            if self.sort != Sort::Recent {
                 scored.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
-                scored
-                    .into_iter()
-                    .map(|(index, _)| Node::flat(index))
-                    .collect()
             }
+            scored
+                .into_iter()
+                .map(|(index, _)| Node::flat(index))
+                .collect()
+        } else if self.sort == Sort::Threaded {
+            Self::threaded(&list, levels)
+        } else {
+            (0..list.len()).map(Node::flat).collect()
         };
+        if self.group_mode() == Some(true) {
+            // First occurrence is the folder's newest session. Preserve that order.
+            let mut indices = HashMap::new();
+            let mut folders = Vec::new();
+            for node in nodes.drain(..) {
+                let cwd = list[node.index].info.cwd.as_str();
+                let index = *indices.entry(cwd).or_insert_with(|| {
+                    folders.push(Vec::new());
+                    folders.len() - 1
+                });
+                folders[index].push(node);
+            }
+            nodes.extend(folders.into_iter().flatten());
+        }
+        Ok(Ordered { list, nodes })
+    }
+
+    /// The rows for the current search, sort and filters, or the search error.
+    pub(super) fn rows<'a>(
+        &self,
+        store: &'a Store,
+        width: usize,
+        now_ms: f64,
+    ) -> Result<Vec<Row<'a>>, String> {
+        let Ordered { list, nodes } = self.ordered(store, width.saturating_sub(24) / 3)?;
+        let extras = &store.overlay.data.session_extras;
         let by_path: HashMap<&str, &SessionInfo> = list
             .iter()
             .map(|listed| (listed.info.path.as_str(), listed.info))
@@ -79,11 +111,9 @@ impl SessionLayer {
             Row {
                 info,
                 extras: extras.get(&info.id),
-                transcript_only: query.as_ref().is_some_and(|query| {
-                    match_session(info, query).is_none() && transcript_only(info)
-                }),
+                transcript_only: listed.transcript_only,
                 modified: listed.modified,
-                prefix: tree_prefix(node, width),
+                prefix: tree_prefix(node),
                 parent_title: info
                     .parent_session_path
                     .as_deref()
@@ -108,26 +138,18 @@ impl SessionLayer {
                     .collect()
             }
             Some(true) => {
-                // A folder's sessions gather under one label, folders in order of their newest session.
-                let mut folders: Vec<(&str, Vec<&Node>)> = Vec::new();
-                for node in &nodes {
-                    let cwd = list[node.index].info.cwd.as_str();
-                    match folders.iter_mut().find(|(folder, _)| *folder == cwd) {
-                        Some((_, group)) => group.push(node),
-                        None => folders.push((cwd, vec![node])),
-                    }
-                }
-                let mut rows = Vec::with_capacity(nodes.len());
-                for (cwd, group) in folders {
-                    let checkout = group
-                        .first()
-                        .and_then(|node| worktree_of(extras.get(&list[node.index].info.id)))
-                        .map(checkout_label);
-                    for (position, node) in group.into_iter().enumerate() {
-                        let label = (position == 0).then(|| {
+                let mut last = None;
+                nodes
+                    .iter()
+                    .map(|node| {
+                        let info = list[node.index].info;
+                        let cwd = info.cwd.as_str();
+                        let label = (last != Some(cwd)).then(|| {
                             if cwd.is_empty() {
                                 "(unknown folder)".to_string()
                             } else {
+                                let checkout =
+                                    worktree_of(extras.get(&info.id)).map(checkout_label);
                                 folder_column(
                                     &plain(&home_tilde(store, cwd)),
                                     checkout,
@@ -135,17 +157,17 @@ impl SessionLayer {
                                 )
                             }
                         });
-                        rows.push(make(node, label));
-                    }
-                }
-                rows
+                        last = Some(cwd);
+                        make(node, label)
+                    })
+                    .collect()
             }
         })
     }
 
     /// The fork forest (`buildSessionTree`, `flattenSessionTree`): roots and children by their latest activity
     /// (their own or a descendant's), newest first.
-    pub(super) fn threaded(list: &[Listed<'_>]) -> Vec<Node> {
+    pub(super) fn threaded(list: &[Listed<'_>], levels: usize) -> Vec<Node> {
         let by_path: HashMap<&str, usize> = list
             .iter()
             .enumerate()
@@ -207,8 +229,13 @@ impl SessionLayer {
             }
             let kids = &children[node.index];
             for (position, kid) in kids.iter().enumerate().rev() {
-                let mut ancestors = node.ancestors.clone();
-                ancestors.push(node.depth > 0 && !node.last);
+                // Only the visible suffix is rendered, even in a very deep fork chain.
+                let mut ancestors = Vec::with_capacity(levels.min(node.depth + 1));
+                if levels > 0 {
+                    let start = node.ancestors.len().saturating_sub(levels - 1);
+                    ancestors.extend_from_slice(&node.ancestors[start..]);
+                    ancestors.push(node.depth > 0 && !node.last);
+                }
                 stack.push(Node {
                     index: *kid,
                     depth: node.depth + 1,
@@ -218,6 +245,14 @@ impl SessionLayer {
             }
             out.push(node);
         }
+        // A parent cycle has no root. Keep its entire component selectable in recency order.
+        out.extend(
+            visited
+                .into_iter()
+                .enumerate()
+                .filter(|(_, seen)| !seen)
+                .map(|(index, _)| Node::flat(index)),
+        );
         out
     }
 }

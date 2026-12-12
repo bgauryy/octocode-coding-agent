@@ -200,7 +200,7 @@ impl Widgets {
 /// The message of Alt+Up while its `remove_queued` answer is awaited.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Restoring {
-    pub id: String,
+    pub request_id: String,
     pub text: String,
     /// Messages left queued after this one.
     pub remaining: usize,
@@ -233,7 +233,10 @@ pub struct StatusSlice {
 
 /// Alt+Up: take the last queued message out of the queue and put it in the editor ahead of the draft.
 fn restore_last(store: &mut Store) -> Vec<Effect> {
-    let items = &store.status.queue_view.items;
+    if store.status.restoring.is_some() {
+        return Vec::new();
+    }
+    let items = store.status.queue_view.items();
     let Some(last) = items.last() else {
         store.notice(NoticeLevel::Info, "No queued messages to restore");
         return Vec::new();
@@ -250,15 +253,17 @@ fn restore_last(store: &mut Store) -> Vec<Effect> {
         return Vec::new();
     }
     let (id, text, remaining) = (last.id.clone(), last.text.clone(), items.len() - 1);
-    store.status.restoring = Some(Restoring {
-        id: id.clone(),
-        text,
-        remaining,
-    });
-    store
-        .send(Outgoing::Rpc(RpcCommand::RemoveQueued { queue_id: id }))
-        .into_iter()
-        .collect()
+    let Some(effect) = store.send(Outgoing::Rpc(RpcCommand::RemoveQueued { queue_id: id })) else {
+        return Vec::new();
+    };
+    if let Effect::Send(crate::protocol::ClientFrame::Rpc { id, .. }) = &effect {
+        store.status.restoring = Some(Restoring {
+            request_id: id.clone(),
+            text,
+            remaining,
+        });
+    }
+    vec![effect]
 }
 
 /// Applies a `QueueAction`.
@@ -302,13 +307,17 @@ pub fn release_orphaned_hold(store: &mut Store) -> Vec<Effect> {
         .collect()
 }
 
-/// The answer to `remove_queued` (finishes Alt+Up) or `move_queued` (nothing to do: `queue.changed`
-/// follows).
-pub fn on_queue_rpc(store: &mut Store, kind: &str, data: &Value) {
-    if kind != "remove_queued" {
+/// Only the response to Alt+Up can restore a draft. List deletions use the same RPC.
+pub fn on_queue_rpc(store: &mut Store, request_id: &str, data: Option<&Value>) {
+    let Some(restoring) = store
+        .status
+        .restoring
+        .take_if(|pending| pending.request_id == request_id)
+    else {
         return;
-    }
-    let Some(restoring) = store.status.restoring.take() else {
+    };
+    // Failed requests already report their host error.
+    let Some(data) = data else {
         return;
     };
     let removed = data
@@ -322,13 +331,7 @@ pub fn on_queue_rpc(store: &mut Store, kind: &str, data: &Value) {
         );
         return;
     }
-    let draft = store.editor.text().to_string();
-    let merged = [restoring.text.as_str(), draft.as_str()]
-        .into_iter()
-        .filter(|part| !part.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    store.editor.set_text(&merged);
+    super::editor::reduce(store, super::EditorAction::PrependText(restoring.text));
     store.notice(
         NoticeLevel::Info,
         if restoring.remaining > 0 {
@@ -443,7 +446,14 @@ mod tests {
             ),
             "remove_queued is sent for the last message: {effects:?}"
         );
-        on_queue_rpc(&mut store, "remove_queued", &json!({"removed": true}));
+        let request = store
+            .status
+            .restoring
+            .as_ref()
+            .expect("pending restore")
+            .request_id
+            .clone();
+        on_queue_rpc(&mut store, &request, Some(&json!({"removed": true})));
         assert_eq!(store.editor.text(), "last\n\ndraft");
         assert!(store.status.restoring.is_none());
     }
@@ -474,7 +484,14 @@ mod tests {
         let mut store = Store::new();
         queue(&mut store, json!([item("a", "steer", "x", 0)]));
         reduce(&mut store, QueueAction::Restore);
-        on_queue_rpc(&mut store, "remove_queued", &json!({"removed": false}));
+        let request = store
+            .status
+            .restoring
+            .as_ref()
+            .expect("pending restore")
+            .request_id
+            .clone();
+        on_queue_rpc(&mut store, &request, Some(&json!({"removed": false})));
         assert!(store.editor.is_empty());
     }
 

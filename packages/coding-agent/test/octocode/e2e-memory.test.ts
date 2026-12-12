@@ -27,6 +27,25 @@ const DEPLOY = "Deploys go through the staging stack before production";
 const RELEASE = "The release train leaves on Thursday mornings";
 
 describe("a note saved in one session", () => {
+	it("recalls the body behind a workspace title on the first matching request only", async () => {
+		const first = await headless();
+		fs.writeFileSync(path.join(first.cwd, "state.txt"), "restart sentinel = COBALT-73\n");
+		const body = "The restart sentinel is COBALT-73. Check it against the current file.";
+		await first.run("record the restart sentinel", [
+			memory({ op: "set", title: "Restart sentinel", body, sources: ["state.txt"] }),
+			say("saved"),
+		]);
+		expect(fs.readFileSync(workspaceFile(first.cwd), "utf8")).toContain("Restart sentinel");
+		expect(fs.readFileSync(workspaceFile(first.cwd), "utf8")).not.toContain(body);
+		disposeSessions();
+		const next = await headless({ reuse: { root: first.root } });
+		await next.run("Verify the restart sentinel in state.txt using project memory and the current file.", [
+			say("checking"),
+		]);
+		expect(sent(next.contexts[0])).toContain(body);
+		await next.run("verify state.txt again", [say("checked")]);
+		expect(sent(next.contexts.at(-1)).split(body)).toHaveLength(2);
+	});
 	it("reaches the next session of the workspace, and no other workspace", async () => {
 		const first = await headless();
 		const saved = await first.run("remember how we ship", [

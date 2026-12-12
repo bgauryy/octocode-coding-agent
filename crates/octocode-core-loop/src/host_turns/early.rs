@@ -30,8 +30,8 @@ struct Inner {
     exec: Option<oneshot::Receiver<Outcome>>,
     consumed: bool,
     discarded: bool,
-    /// Preparation answered `Deferred`.
-    deferred: bool,
+    /// The host may have observed preparation and has not deferred it.
+    prepared: bool,
 }
 
 /// One call started before its message ended.
@@ -78,7 +78,7 @@ impl EarlyEntry {
         }
         inner.discarded = true;
         self.own.cancel();
-        Some(!inner.deferred)
+        Some(inner.prepared)
     }
 }
 
@@ -91,7 +91,7 @@ pub(crate) struct EarlyRuns<'x, 'c> {
     /// `(content index, tool call)` of blocks that ended and are not settled yet.
     ended: Vec<(u64, Value)>,
     entries: Vec<Arc<EarlyEntry>>,
-    /// Resolves with whether the last preparation deferred.
+    /// Resolves with whether the last preparation closed early starts.
     chain: Option<oneshot::Receiver<bool>>,
     pool: Pool<'x>,
 }
@@ -146,11 +146,11 @@ impl<'x, 'c> EarlyRuns<'x, 'c> {
             .partition(|(at, _)| *at < index);
         self.ended = rest;
         for (_, call) in settled {
-            self.consider(&call);
+            self.consider(call);
         }
     }
 
-    fn consider(&mut self, raw: &Value) {
+    fn consider(&mut self, mut raw: Value) {
         if self.closed {
             return;
         }
@@ -163,7 +163,10 @@ impl<'x, 'c> EarlyRuns<'x, 'c> {
                 NormalizedToolCall {
                     id: id.to_owned(),
                     name: name.to_owned(),
-                    arguments: raw.get("arguments").cloned().unwrap_or(Value::Null),
+                    arguments: raw
+                        .get_mut("arguments")
+                        .map(Value::take)
+                        .unwrap_or(Value::Null),
                 }
             }
             _ => {
@@ -180,7 +183,7 @@ impl<'x, 'c> EarlyRuns<'x, 'c> {
         let (chain_tx, chain_rx) = oneshot::channel();
         let before = self.chain.replace(chain_rx);
         let entry = Arc::new(EarlyEntry {
-            call: call.clone(),
+            call,
             gate: UpdateGate::buffering(),
             own: Cancellation::new(),
             inner: Mutex::new(Inner {
@@ -196,19 +199,23 @@ impl<'x, 'c> EarlyRuns<'x, 'c> {
                 run: ctx.cancel,
                 own: Some(&entry.own),
             };
-            let deferred_before = match before {
+            let closed_before = match before {
                 Some(rx) => rx.await.unwrap_or(true),
                 None => false,
             };
-            let prepared = if deferred_before {
+            let prepared = if closed_before {
                 Prepared::Deferred
             } else {
-                prepare(ctx, &call, true, &abort).await
+                entry.lock().prepared = true;
+                prepare(ctx, &entry.call, true, &abort).await
             };
-            let _ = chain_tx.send(matches!(prepared, Prepared::Deferred));
+            let _ = chain_tx.send(matches!(
+                prepared,
+                Prepared::Deferred | Prepared::Immediate { halt: true, .. }
+            ));
             match prepared {
                 Prepared::Deferred => {
-                    entry.lock().deferred = true;
+                    entry.lock().prepared = false;
                     let _ = prep_tx.send(EarlyPrep::Deferred);
                 }
                 Prepared::Immediate { outcome, halt } => {
@@ -223,7 +230,7 @@ impl<'x, 'c> EarlyRuns<'x, 'c> {
                     let _ = prep_tx.send(EarlyPrep::Running);
                     let outcome = execute(
                         ctx,
-                        &call,
+                        &entry.call,
                         input,
                         true,
                         grace,

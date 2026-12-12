@@ -93,10 +93,16 @@ export function list(
 }
 
 /** The id and title of every memory `repoKey` sees, with no body and no limit. */
-export function titles(db: DatabaseSync, repoKey: MemoryContext): Array<{ id: number; title: string }> {
+export function titles(
+	db: DatabaseSync,
+	repoKey: MemoryContext,
+	titleOnly = false,
+): Array<{ id: number; title: string }> {
 	const scope = scopeSql(repoKey, "all");
 	return db
-		.prepare(`SELECT m.id, m.title FROM memories m WHERE ${scope.sql}`)
+		.prepare(
+			`SELECT m.id, m.title FROM memories m WHERE (${scope.sql})${titleOnly ? " AND (m.body = '' OR m.body = m.title)" : ""}`,
+		)
 		.all(...scope.params)
 		.map((row) => ({ id: num(row.id), title: String(row.title) }));
 }
@@ -214,33 +220,8 @@ export interface NewMemory {
 	now: number;
 }
 
-export function insert(db: DatabaseSync, memory: NewMemory): number {
-	const result = db
-		.prepare(
-			"INSERT INTO memories (scope, repo_key, workspace_id, kind, title, body, keywords, pinned, author, source_session, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		)
-		.run(
-			memory.scope,
-			memory.repoKey,
-			memory.workspaceId,
-			memory.kind,
-			memory.title,
-			memory.body,
-			memory.keywords,
-			memory.pinned ? 1 : 0,
-			memory.author,
-			memory.sourceSession,
-			memory.now,
-			memory.now,
-		);
-	return Number(result.lastInsertRowid);
-}
-
-/** Rewrites memory `id` (its creation time and source session stay). */
-export function update(db: DatabaseSync, id: number, memory: Omit<NewMemory, "sourceSession">): void {
-	db.prepare(
-		"UPDATE memories SET scope = ?, repo_key = ?, workspace_id = ?, kind = ?, title = ?, body = ?, keywords = ?, pinned = ?, author = ?, updated_at = ? WHERE id = ?",
-	).run(
+function memoryValues(memory: Omit<NewMemory, "sourceSession">) {
+	return [
 		memory.scope,
 		memory.repoKey,
 		memory.workspaceId,
@@ -250,9 +231,23 @@ export function update(db: DatabaseSync, id: number, memory: Omit<NewMemory, "so
 		memory.keywords,
 		memory.pinned ? 1 : 0,
 		memory.author,
-		memory.now,
-		id,
-	);
+	] as const;
+}
+
+export function insert(db: DatabaseSync, memory: NewMemory): number {
+	const result = db
+		.prepare(
+			"INSERT INTO memories (scope, repo_key, workspace_id, kind, title, body, keywords, pinned, author, source_session, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		)
+		.run(...memoryValues(memory), memory.sourceSession, memory.now, memory.now);
+	return Number(result.lastInsertRowid);
+}
+
+/** Rewrites memory `id` (its creation time and source session stay). */
+export function update(db: DatabaseSync, id: number, memory: Omit<NewMemory, "sourceSession">): void {
+	db.prepare(
+		"UPDATE memories SET scope = ?, repo_key = ?, workspace_id = ?, kind = ?, title = ?, body = ?, keywords = ?, pinned = ?, author = ?, updated_at = ? WHERE id = ?",
+	).run(...memoryValues(memory), memory.now, id);
 }
 
 export function remove(db: DatabaseSync, id: number): void {

@@ -115,6 +115,15 @@ describe("history scope", () => {
 });
 
 describe("what reads without asking", () => {
+	it("applies the search scope to direct reads when a recorded checkout now belongs to another repository", () => {
+		const cwd = repo();
+		const reused = repo();
+		registeredWorkspace(reused);
+		session("old", { cwd, record: { workspace: reused } });
+		expect(historyScope(cwd).map((row) => row.id)).not.toContain("old");
+		expect(readableHistory(path.join(archiveFolder("old"), RECORD_FILE), cwd)).toBe(false);
+	});
+
 	it("is history of this session's own and of its repository's sessions, not another repository's, nor other session files", () => {
 		const cwd = repo();
 		session("me", { body: "mine" });

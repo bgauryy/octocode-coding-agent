@@ -5,7 +5,7 @@ import { clipText } from "../../shared/util.ts";
 import type { MemoryStore } from "../store.ts";
 import { isQuarantined } from "./candidate-tags.ts";
 import { type Defect, proposeDefect, taggedLine } from "./defects.ts";
-import { listCandidates, pendingCandidates, queueCandidates } from "./candidates.ts";
+import { listCandidates, pendingCandidates } from "./candidates.ts";
 import { MEMORY_LINE_MAX_CHARS } from "./format.ts";
 import {
 	applyPassOps,
@@ -21,7 +21,7 @@ import {
 } from "./passes.ts";
 import type { MemoryFileRef } from "../../permission/memory-files.ts";
 import { savedKeys, splitCandidates } from "./prefilter.ts";
-import { quarantineReason, type Taint } from "./quarantine.ts";
+import type { Taint } from "./quarantine.ts";
 import type { SessionSignal } from "./signals.ts";
 
 /**
@@ -150,24 +150,14 @@ export async function reflectOnSession(
 	for (const file of files) {
 		const ops = (planned.get(file.ref.scope) ?? []).map(passOp);
 		if (ops.length === 0) continue;
-		const { outcome, held } = await applyPassOps(
-			{ store: deps.store, repeats: deps.repeats, env: deps.env, now },
-			file.ref,
-			ops,
-			(text) => quarantineReason(text, deps.taint, quarantined),
-		);
-		queueCandidates(
-			deps.store,
-			held.map((item) => ({
-				text: item.text,
-				kind: "fact",
-				origin: "reflection",
+		outcomes.push(
+			await applyPassOps(deps, file.ref, ops, {
+				now,
+				quarantined,
+				session: input.session,
 				evidence: `session ${input.session}, reflection`,
-				quarantine: item.reason,
-			})),
-			input.session,
+			}),
 		);
-		outcomes.push(outcome);
 	}
 	recordPass(deps.api, {
 		pass: "reflection",

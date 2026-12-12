@@ -1,3 +1,5 @@
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -9,14 +11,21 @@ import { tmp } from "./helpers.ts";
  * on loopback, an executable on `PATH`), and each is gone when the test ends.
  */
 
+/** Await startup errors as well as success so a failed bind cannot leave the test waiting. */
+export const listenLoopback = async (server: http.Server): Promise<number> => {
+	const listening = once(server, "listening");
+	server.listen(0, "127.0.0.1");
+	await listening;
+	return (server.address() as AddressInfo).port;
+};
+
 /** A page on loopback that serves `body`, as an attacker's page would. `close` stops it. */
 export async function servePage(body: string): Promise<{ url: string; close: () => Promise<void> }> {
 	const server = http.createServer((_request, response) => {
 		response.setHeader("content-type", "text/plain");
 		response.end(body);
 	});
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const { port } = server.address() as { port: number };
+	const port = await listenLoopback(server);
 	return {
 		url: `http://127.0.0.1:${port}/`,
 		close: () => new Promise((resolve) => server.close(() => resolve())),

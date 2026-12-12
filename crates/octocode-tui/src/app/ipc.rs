@@ -221,10 +221,13 @@ fn start(
                 };
                 if write_stream.write_all(line.as_bytes()).is_err() || write_stream.flush().is_err()
                 {
-                    break;
+                    // The peer can stop reading while keeping its write half open. Wake
+                    // the reader so even the last request gets a disconnect notification.
+                    let _ = write_stream.shutdown(std::net::Shutdown::Both);
+                    return;
                 }
             }
-            // The sender is gone (the client is quitting) or the host stopped reading: close our side cleanly.
+            // The sender is gone (the client is quitting).
             let _ = write_stream.shutdown(std::net::Shutdown::Write);
         })?;
 
@@ -266,6 +269,21 @@ mod tests {
             .output()
             .unwrap();
         String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    #[tokio::test]
+    async fn a_failed_write_disconnects_even_if_the_host_keeps_writing_open() {
+        let (_host, client) = std::os::unix::net::UnixStream::pair().unwrap();
+        // Force EPIPE locally. On macOS, shutting down the peer's read half can still
+        // leave the kernel accepting writes until its socket buffer fills.
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        let (tx, mut actions) = mpsc::channel(4);
+        let frames = start(client, tx).unwrap();
+        frames.send(ClientFrame::KeypressActivity).await.unwrap();
+        let event = tokio::time::timeout(Duration::from_secs(2), actions.recv())
+            .await
+            .unwrap();
+        assert!(matches!(event, Some(Action::Disconnected { .. })));
     }
 
     #[tokio::test]

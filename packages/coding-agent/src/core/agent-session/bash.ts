@@ -157,13 +157,15 @@ export class SessionBash {
 	flushPending(): void {
 		if (this._pendingMessages.length === 0) return;
 
+		let written = 0;
 		try {
-			// Written ones leave the queue one by one, so a failure part way cannot append them twice on the next flush.
-			while (this._pendingMessages.length > 0) {
-				this.host.session.sessionManager.appendMessage(this._pendingMessages[0]);
-				this._pendingMessages.shift();
+			for (const message of this._pendingMessages) {
+				this.host.session.sessionManager.appendMessage(message);
+				written++;
 			}
 		} finally {
+			// Retain the failed message and its suffix without shifting the whole array after every write.
+			this._pendingMessages.splice(0, written);
 			this.host.refreshContext();
 		}
 	}

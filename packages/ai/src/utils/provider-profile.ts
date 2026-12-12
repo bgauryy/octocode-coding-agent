@@ -47,15 +47,25 @@ function detects(match: ProfileMatch, model: ProfiledModel, scope: ProfileScope)
 	return byProvider || matchesEndpoint(match, model.baseUrl);
 }
 
+// Catalog scans visit many model ids on the same endpoint. Cache only the last decision per
+// scope, including misses. Snapshot the match inputs so changing a model cannot reuse stale facts.
+const profiles = Object.entries(PROVIDER_PROFILES);
+const lastMatch: Partial<Record<ProfileScope, ProfiledModel & { result: ProviderProfileId | undefined }>> = {};
+
 /** The profile a model declares, else the first table entry its provider id or host fits. */
 export function resolveProviderProfile(
 	model: ProfiledModel,
 	scope: ProfileScope = "any",
 ): ProviderProfileId | undefined {
 	if (model.profile) return model.profile;
-	for (const [id, profile] of Object.entries(PROVIDER_PROFILES))
-		if (detects(profile.match, model, scope)) return id as ProviderProfileId;
-	return undefined;
+	const { provider, api, baseUrl } = model;
+	const last = lastMatch[scope];
+	if (last && last.provider === provider && last.api === api && last.baseUrl === baseUrl) return last.result;
+	const result = profiles.find(([, profile]) => detects(profile.match, model, scope))?.[0] as
+		| ProviderProfileId
+		| undefined;
+	lastMatch[scope] = { provider, api, baseUrl, result };
+	return result;
 }
 
 /** Whether the model's profile is `id`. */

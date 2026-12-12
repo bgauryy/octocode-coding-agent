@@ -2,6 +2,7 @@ import { renderPrompt } from "../../core/prompt-template.ts";
 import { randomUUID } from "node:crypto";
 import {
 	type Api,
+	EventStream,
 	isCredentialError,
 	isModelAccessError,
 	isNoFundsError,
@@ -284,7 +285,7 @@ async function tinyRequest(
 	cwd: string,
 ): Promise<string | undefined> {
 	try {
-		const reply = await registry
+		const reply = await EventStream.resultOnly(registry
 			.streamSimple(
 				model,
 				{
@@ -292,8 +293,7 @@ async function tinyRequest(
 				},
 				// Session-routed providers refuse a request without a session: OpenCode requires `x-opencode-session`.
 				{ maxTokens: 64, signal, sessionId: `credential-check-${randomUUID()}` },
-			)
-			.result();
+			));
 		captureSpend({ cwd, kind: "provider_check", provider: model.provider, model: model.id, usage: reply.usage });
 		if (reply.stopReason === "error" || reply.stopReason === "aborted")
 			return reply.errorMessage ?? `the request ended: ${reply.stopReason}`;

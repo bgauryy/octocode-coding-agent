@@ -89,6 +89,39 @@ async function startRun(
 }
 
 describe("the runtime's host channel for one run", () => {
+	it("cancels only the affected run when a host reply cannot cross the wire", async () => {
+		const cycle: unknown[] = [];
+		cycle.push(cycle);
+		const { runId, outcome, runtime } = await startRun((rt) =>
+			createRustRuntime({ runtime: rt }).run(
+				SPEC,
+				handlersWith(async () => ({ steering: cycle })),
+				new AbortController().signal,
+			),
+		);
+		const rejected = expect(outcome).rejects.toThrow("refused host_reply for c1");
+		try {
+			fake.state.emit?.(pollCall(runId, "c1"));
+			await rejected;
+			expect(fake.state.sent.at(-1)).toMatchObject({ type: "cancel_run", runId });
+			expect(runtime.handle).toBeDefined();
+		} finally {
+			fake.state.emit?.(null);
+		}
+	}, 2000);
+
+	it("cannot displace an active owner before its last callback", () => {
+		const runtime = new SharedRuntime(() => ({ maxConcurrency: 2, shellConcurrency: 2 }));
+		runtime.ensure();
+		const first = { frame: vi.fn(), closed: vi.fn() };
+		const release = runtime.claim("same", first);
+		expect(() => runtime.claim("same", { frame: vi.fn(), closed: vi.fn() })).toThrow(/already has an owner/);
+		fake.state.emit!(JSON.stringify({ type: "run_settled", runId: "same" }));
+		expect(first.frame).toHaveBeenCalledTimes(1);
+		release();
+		runtime.shutdown();
+	});
+
 	it("keeps a replacement pool alive when the previous pool emits late frames and closes", () => {
 		const runtime = new SharedRuntime(() => ({ maxConcurrency: 2, shellConcurrency: 2 }));
 		runtime.ensure();
@@ -166,6 +199,54 @@ describe("the runtime's host channel for one run", () => {
 		await expect.poll(() => aborted).toBe(true);
 		fake.state.emit?.(null);
 		await rejected;
+	});
+
+	it("does not deliver a delayed host reply to a replacement pool that reuses hc-1", async () => {
+		const deferred = Promise.withResolvers<object>();
+		let serviceSignal: AbortSignal | undefined;
+		const { runId, outcome, runtime } = await startRun((rt) =>
+			createRustRuntime({ runtime: rt }).run(
+				SPEC,
+				handlersWith((signal) => {
+					serviceSignal = signal;
+					return deferred.promise;
+				}),
+				new AbortController().signal,
+			),
+		);
+		const rejected = expect(outcome).rejects.toThrow(/shut down/);
+		const previous = fake.state.emit!;
+		previous(pollCall(runId, "hc-1"));
+		expect(serviceSignal?.aborted).toBe(false);
+		runtime.shutdown();
+		runtime.ensure();
+		deferred.resolve({});
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		previous(null);
+		await rejected;
+		runtime.shutdown();
+		expect(fake.state.sent.filter((c) => c.type === "host_reply")).toEqual([]);
+	});
+
+	it("cancels an outstanding service when the pool closes without sending a cancellation frame", async () => {
+		let serviceSignal: AbortSignal | undefined;
+		const deferred = Promise.withResolvers<object>();
+		const { runId, outcome } = await startRun((rt) =>
+			createRustRuntime({ runtime: rt }).run(
+				SPEC,
+				handlersWith((signal) => {
+					serviceSignal = signal;
+					return deferred.promise;
+				}),
+				new AbortController().signal,
+			),
+		);
+		const rejected = expect(outcome).rejects.toThrow(/shut down/);
+		fake.state.emit!(pollCall(runId, "hc-1"));
+		fake.state.emit!(null);
+		await rejected;
+		deferred.resolve({});
+		expect(serviceSignal?.aborted).toBe(true);
 	});
 
 	it("logs a frame it cannot parse instead of dropping it silently", async () => {

@@ -1,3 +1,4 @@
+import { copyAssistantSnapshot } from "@octocodeai/octocode-ai";
 import type { HostRequest } from "@octocodeai/octocode-contracts/host-ports";
 import type { AgentEvent, AgentMessage, AgentToolResult } from "@octocodeai/octocode-agent-core";
 import type { RunState } from "./run-state.ts";
@@ -94,11 +95,16 @@ export function equalAsJson(a: unknown, b: unknown): boolean {
  * went through JSON, which drops a field the host holds as `undefined`: the host's message is compared as JSON too.
  */
 function announcedIndex(run: RunState, message: AgentMessage): number {
-	return run.announced.findIndex(
-		(held) =>
-			held === message ||
-			(held.role === message.role && held.timestamp === message.timestamp && equalAsJson(held, message)),
-	);
+	for (let index = run.announcedRead; index < run.announced.length; index++) {
+		const held = run.announced[index];
+		if (
+			held &&
+			(held === message ||
+				(held.role === message.role && held.timestamp === message.timestamp && equalAsJson(held, message)))
+		)
+			return index;
+	}
+	return -1;
 }
 
 /** Keep the run's context and recorded messages as the loop keeps them: a streaming message is its last element. */
@@ -126,7 +132,10 @@ function mirror(run: RunState, event: AgentEvent): AgentEvent {
 				run.partialInContext = false;
 			} else if (!messages.includes(message)) messages.push(message);
 			if (!run.newMessages.includes(message)) run.newMessages.push(message);
-			if (message.role === "assistant") run.lastAssistant = message;
+			if (message.role === "assistant") {
+				run.lastAssistant = message;
+				run.clearStreamingDeltas();
+			}
 			if (message.role === "toolResult") run.results.set(message.toolCallId, message);
 			return message === event.message ? event : { ...event, message };
 		}
@@ -195,7 +204,7 @@ export async function deliverRuntimeEvent(run: RunState, request: HostRequest<"e
 		} catch (error) {
 			// Preserve the host's error, including a listener that rejects the runtime's failure report. The wire
 			// carries only its message, and a cancelled stream may settle before its reply is read.
-			run.listenerFailure = { error };
+			run.listenerFailure ??= { error };
 			throw error;
 		}
 	});
@@ -210,29 +219,30 @@ function withStreamingMessage(run: RunState, incoming: AgentEvent): AgentEvent {
 	// The deltas the runtime's lane took since its last update: their entries are dropped, nothing hears them as events.
 	const { laneSkipped, ...rest } = incoming as AgentEvent & { laneSkipped?: number };
 	const event = rest as AgentEvent & { type: "message_update" };
-	for (let skipped = laneSkipped ?? 0; skipped > 0; skipped--) {
-		if (!run.streamingDeltas[run.streamingRead])
-			throw new Error("The runtime's lane took a delta the host did not stream");
-		run.streamingDeltas[run.streamingRead++] = undefined;
+	const skipped = laneSkipped ?? 0;
+	const at = run.streamingRead + skipped;
+	if (!Number.isSafeInteger(skipped) || skipped < 0 || at > run.streamingDeltas.length)
+		throw new Error("The runtime's lane took a delta the host did not stream");
+	if ((event as { message?: AgentMessage | null }).message != null) {
+		run.consumeStreamingDeltas(skipped);
+		return event;
 	}
-	if ((event as { message?: AgentMessage | null }).message != null) return event;
 	const update = event.assistantMessageEvent as { type: string; contentIndex?: number; partial?: AgentMessage };
-	if (update.partial) return { ...event, message: { ...update.partial } };
-	const kept = run.streamingDeltas[run.streamingRead];
-	run.streamingDeltas[run.streamingRead++] = undefined;
-	if (
-		!kept ||
-		kept.event.type !== update.type ||
-		(kept.event as { contentIndex?: number }).contentIndex !== update.contentIndex
-	)
+	if (update.partial) {
+		run.consumeStreamingDeltas(skipped);
+		return { ...event, message: { ...update.partial } };
+	}
+	const kept = run.streamingDeltas[at];
+	if (!kept || kept.type !== update.type || kept.contentIndex !== update.contentIndex)
 		throw new Error(
 			`The runtime sent a ${update.type} update the host did not stream (expected ${
-				kept ? `${kept.event.type}#${(kept.event as { contentIndex?: number }).contentIndex ?? "?"}` : "none"
-			} at ${run.streamingRead - 1}/${run.streamingDeltas.length})`,
+				kept ? `${kept.type}#${kept.contentIndex ?? "?"}` : "none"
+			} at ${at}/${run.streamingDeltas.length})`,
 		);
+	run.consumeStreamingDeltas(skipped + 1);
 	return {
 		...event,
-		message: { ...kept.message },
+		message: copyAssistantSnapshot(kept.message),
 		assistantMessageEvent: { ...update, partial: kept.message } as typeof event.assistantMessageEvent,
 	};
 }
@@ -280,7 +290,7 @@ async function deliver(run: RunState, request: HostRequest<"event">): Promise<vo
 		// The host announced this input message while its hook ran: listeners have seen it.
 		const index = announcedIndex(run, event.message);
 		if (index >= 0) {
-			if (event.type === "message_end") run.announced.splice(index, 1);
+			if (event.type === "message_end") run.finishAnnouncement(index);
 			return;
 		}
 	}

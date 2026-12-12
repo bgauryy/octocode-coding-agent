@@ -1,3 +1,4 @@
+import { serialQueue } from "@octocodeai/octocode-common/serial-queue";
 import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts";
 import { contentText, isStaleSessionError } from "../shared/util.ts";
 import { toolHint } from "../../utils/tool-hint.ts";
@@ -32,10 +33,8 @@ import {
 	ensurePrivateDir,
 	type InstanceRecord,
 	listInstances,
-	newInstanceId,
 	newToken,
 	removeRecord,
-	socketPath,
 	sweepSocketFolders,
 	writeRecord,
 } from "./registry.ts";
@@ -56,6 +55,8 @@ const HISTORY_MAX_PAGE = 100;
 export class OctocodeApi {
 	readonly log = new EventLog();
 	private ctx: FeatureContext | undefined;
+	private readonly transition = serialQueue();
+	private revision = 0;
 	private server: ApiServer | undefined;
 	private stopDeltas: (() => void) | undefined;
 	private record: InstanceRecord | undefined;
@@ -180,8 +181,14 @@ export class OctocodeApi {
 	}
 
 	/** Bind to the session, and serve on `options` (undefined: bound, not serving). */
-	async start(ctx: FeatureContext, options: ApiOptions | undefined): Promise<void> {
-		await this.stop();
+	start(ctx: FeatureContext, options: ApiOptions | undefined): Promise<void> {
+		const revision = ++this.revision;
+		return this.transition(() => this.bind(ctx, options, revision));
+	}
+
+	private async bind(ctx: FeatureContext, options: ApiOptions | undefined, revision: number): Promise<void> {
+		await this.shutdown();
+		if (revision !== this.revision) return;
 		this.ctx = ctx;
 		if (!options) return;
 		this.dir = apiDir(this.env);
@@ -189,50 +196,40 @@ export class OctocodeApi {
 		// Every session publishes a record, and a killed one cannot remove its own: each start sweeps what the dead left.
 		listInstances(this.dir);
 		void sweepSocketFolders(this.env);
-		const id = newInstanceId();
-		const token = newToken();
 		const server = new ApiServer(
 			(method, params, connection) => this.dispatch(method, params, connection),
 			this.log,
-			token,
+			newToken(),
 			(connection) => this.read("events.subscribe", {}, connection),
 		);
+		let unsubscribe: (() => void) | undefined;
 		try {
-			const record: InstanceRecord = {
-				id,
-				pid: process.pid,
-				cwd: ctx.cwd,
-				startedAt: Date.now(),
-				protocol: PROTOCOL_VERSION,
-				session: ctx.sessionManager.getSessionId(),
-				// The process names itself for this session before the API starts (`processes/register.ts`, registered first).
-				name: process.title,
-			};
-			if (options.socket) {
-				record.socket = socketPath(this.dir, id, this.env);
-				await server.listenUnix(record.socket);
-			}
-			if (options.http !== undefined) {
-				await server.listenHttp(options.http);
-				record.http = { url: server.httpUrl!, token };
-			}
-			this.server = server;
-			this.record = record;
+			const record = await server.listen(options, this.dir, this.env, ctx.cwd, ctx.sessionManager.getSessionId());
+			if (revision !== this.revision) return await server.close();
 			// Only while the API runs, so a session without it lets the runtime take deltas aside.
-			this.stopDeltas?.();
-			this.stopDeltas = this.api.bus.on("message_update", ({ assistantMessageEvent: inner }) => {
+			unsubscribe = this.api.bus.on("message_update", ({ assistantMessageEvent: inner }) => {
 				if (inner.type === "text_delta") this.pendingDelta += inner.delta;
 			});
 			writeRecord(this.dir, record);
+			this.stopDeltas = unsubscribe;
+			this.server = server;
+			this.record = record;
 			publishOwnInstance(record);
 		} catch (error) {
+			unsubscribe?.();
 			await server.close();
 			throw new Error(`Octocode API could not start: ${errorMessage(error)}`, { cause: error });
 		}
 	}
 
-	async stop(): Promise<void> {
+	stop(): Promise<void> {
+		this.revision++;
+		return this.transition(() => this.shutdown());
+	}
+
+	private async shutdown(): Promise<void> {
 		this.stopDeltas?.();
+		this.stopDeltas = undefined;
 		const { server, record } = this;
 		this.server = undefined;
 		this.record = undefined;
@@ -242,9 +239,12 @@ export class OctocodeApi {
 		this.pendingDelta = "";
 		this.receipts.end();
 		publishOwnInstance(undefined, record);
-		if (record) removeRecord(this.dir, record.id);
-		await server?.close();
-		this.log.close();
+		try {
+			if (record) removeRecord(this.dir, record.id);
+		} finally {
+			this.log.close();
+			await server?.close();
+		}
 	}
 
 	private session(): FeatureContext {

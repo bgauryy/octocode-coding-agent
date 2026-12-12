@@ -1,3 +1,4 @@
+import { maxPoolSubagents } from "./pool-limit.ts";
 import os from "node:os";
 import { envInt } from "@octocodeai/octocode-common/env";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
@@ -75,12 +76,17 @@ export class SharedRuntime {
 		const { maxConcurrency, shellConcurrency, maxPending } = this.#limits();
 		const handle = new addon.NapiPoolHandle(maxConcurrency, shellConcurrency, maxPending);
 		this.#handle = handle;
-		if (typeof handle.onEventsRouted === "function") {
-			handle.onEventsRouted((frames) => this.#onRoutedFrames(handle, frames));
-		} else if (typeof handle.onEvents === "function") {
-			handle.onEvents((lines) => this.#onEvents(handle, lines));
-		} else {
-			handle.onEvent((line) => this.#onEvent(handle, line));
+		try {
+			if (typeof handle.onEventsRouted === "function") {
+				handle.onEventsRouted((frames) => this.#onRoutedFrames(handle, frames));
+			} else if (typeof handle.onEvents === "function") {
+				handle.onEvents((lines) => this.#onEvents(handle, lines));
+			} else {
+				handle.onEvent((line) => this.#onEvent(handle, line));
+			}
+		} catch (error) {
+			if (this.#handle === handle) this.shutdown();
+			throw error;
 		}
 		return handle;
 	}
@@ -89,6 +95,7 @@ export class SharedRuntime {
 	claim(runId: string, owner: RuntimeRunOwner): () => void {
 		const handle = this.#handle;
 		if (!handle) throw new Error("Cannot claim a run before starting the Rust agent pool.");
+		if (this.#owners.has(runId)) throw new Error(`Rust run ${runId} already has an owner.`);
 		const entry = { owner, handle };
 		this.#owners.set(runId, entry);
 		return () => {
@@ -166,6 +173,8 @@ export class SharedRuntime {
 				if (entry?.handle === handle) entry.owner.frame(frame);
 			}
 		} catch (error) {
+			// The owners cannot serve more calls after a callback failure. Cancel native work as well.
+			if (this.#handle === handle) this.shutdown();
 			this.#close(handle, error instanceof Error ? error : new Error(errorMessage(error)));
 		}
 	}
@@ -177,7 +186,14 @@ export class SharedRuntime {
 			this.#owners.delete(runId);
 			owners.add(entry.owner);
 		}
-		for (const owner of owners) owner.closed(error);
+		for (const owner of owners) {
+			try {
+				owner.closed(error);
+			} catch (cause) {
+				// Each remaining owner still needs to settle its own pending work.
+				process.stderr.write(`Rust agent pool owner failed during shutdown: ${errorMessage(cause)}\n`);
+			}
+		}
 	}
 }
 
@@ -213,9 +229,10 @@ export function defaultRuntimeLimits(
 	totalMemory: number = os.totalmem(),
 ): RuntimeLimits {
 	const hostCap = machineShellConcurrency(cores, totalMemory);
+	const maxConcurrency = maxPoolSubagents(env);
 	return {
-		maxConcurrency: 64,
-		shellConcurrency: maxShellConcurrency(env, hostCap),
+		maxConcurrency,
+		shellConcurrency: Math.min(maxConcurrency, maxShellConcurrency(env, hostCap)),
 	};
 }
 

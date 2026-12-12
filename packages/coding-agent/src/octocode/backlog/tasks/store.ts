@@ -1,5 +1,6 @@
 import type { BacklogTask } from "@octocodeai/octocode-contracts/backlogs";
-import type { AgentDb } from "../../../../../db/src/api.ts";
+import { type AgentDb, tasks } from "../../../../../db/src/api.ts";
+import { toTask } from "./rows.ts";
 import type { Actor, Item } from "../item.ts";
 import type { AddTaskInput, ListTasksQuery, PromoteTaskInput, TaskTarget, UpdateTaskInput } from "./inputs.ts";
 import { type TaskCounts, getTask, listTasks, taskCounts } from "./reads.ts";
@@ -33,9 +34,14 @@ export class TaskStore {
 		return listTasks(this.agentDb().db, this.repo, query);
 	}
 
-	/** Task counts per state, by item, by session and in total. */
-	counts(): TaskCounts {
-		return taskCounts(this.agentDb().db, this.repo);
+	/** Progress counts by owner. Optionally scope them to the session and its held items. */
+	counts(trackedBy?: string): TaskCounts {
+		return taskCounts(this.agentDb().db, this.repo, trackedBy);
+	}
+
+	/** This session's unfinished steps, optionally only its current step. */
+	tracked(session: string, currentOnly = false): BacklogTask[] {
+		return tasks.trackedSteps(this.agentDb().db, this.repo, session, currentOnly).map(toTask);
 	}
 
 	add(input: AddTaskInput, actor: Actor): BacklogTask {

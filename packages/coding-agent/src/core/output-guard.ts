@@ -12,7 +12,8 @@ const RAW_STDOUT_RETRY_DELAY_MS = 10;
 
 let rawStdoutWriteTail: Promise<void> = Promise.resolve();
 let pendingRawStdoutWrites = 0;
-let rawStdoutFailed = false;
+let rawStdoutFailure: Error | undefined;
+let rejectActiveWrite: ((error: Error) => void) | undefined;
 let rawStdoutFailureHandler: ((error: Error) => void) | undefined;
 
 function getRawStdoutWrite(): StdoutTakeoverState["rawStdoutWrite"] {
@@ -24,16 +25,14 @@ function getRawStdoutWrite(): StdoutTakeoverState["rawStdoutWrite"] {
 
 async function writeRawStdoutChunk(text: string): Promise<void> {
 	while (true) {
+		if (rawStdoutFailure) throw rawStdoutFailure;
 		try {
 			await new Promise<void>((resolve, reject) => {
-				try {
-					getRawStdoutWrite()(text, (error) => {
-						if (error) reject(error);
-						else resolve();
-					});
-				} catch (error) {
-					reject(error instanceof Error ? error : new Error(String(error)));
-				}
+				rejectActiveWrite = reject;
+				getRawStdoutWrite()(text, (error) => {
+					if (error) reject(error);
+					else resolve();
+				});
 			});
 			return;
 		} catch (error) {
@@ -43,6 +42,8 @@ async function writeRawStdoutChunk(text: string): Promise<void> {
 				throw writeError;
 			}
 			await new Promise<void>((resolve) => setTimeout(resolve, RAW_STDOUT_RETRY_DELAY_MS));
+		} finally {
+			rejectActiveWrite = undefined;
 		}
 	}
 }
@@ -88,8 +89,10 @@ export function isStdoutTakenOver(): boolean {
 }
 
 export function writeRawStdout(text: string): void {
+	if (rawStdoutFailure && rawStdoutFailureHandler) return;
+	const owner = rawStdoutFailureHandler;
 	void writeRawStdoutAsync(text).catch((error: Error) => {
-		if (rawStdoutFailureHandler) rawStdoutFailureHandler(error);
+		if (owner) owner(error);
 		else process.exit(1);
 	});
 }
@@ -97,17 +100,22 @@ export function writeRawStdout(text: string): void {
 /**
  * Lets a protocol owner release its session when stdout fails, in place of the bare exit or the crash on the stream's
  * `error` event. Its reader is gone, so from then on waiting for stdout returns at once and nothing is written.
- * Returns a function that removes the handler. `handler` can be called more than once.
+ * Returns a function that removes the handler. A stream error and the failed write callback report only once.
  */
 export function onRawStdoutFailure(handler: (error: Error) => void): () => void {
+	let reported = false;
 	const onStreamError = (error: Error) => {
-		rawStdoutFailed = true;
-		handler(error);
+		rawStdoutFailure ??= error;
+		// A broken pipe can emit error without ever invoking the pending callback.
+		rejectActiveWrite?.(error);
+		if (reported) return;
+		reported = true;
+		handler(rawStdoutFailure);
 	};
-	rawStdoutFailureHandler = handler;
+	rawStdoutFailureHandler = onStreamError;
 	process.stdout.on("error", onStreamError);
 	return () => {
-		rawStdoutFailureHandler = undefined;
+		if (rawStdoutFailureHandler === onStreamError) rawStdoutFailureHandler = undefined;
 		process.stdout.off("error", onStreamError);
 	};
 }
@@ -119,9 +127,13 @@ export function isRawStdoutWritePending(): boolean {
 
 /** Protocol owners await write failures so they can release their sessions before exiting. */
 export function writeRawStdoutAsync(text: string): Promise<void> {
-	if (text.length === 0) {
-		return Promise.resolve();
-	}
+	if (text.length === 0) return Promise.resolve();
+	return enqueueRawStdout(text);
+}
+
+// Serialize flush barriers with actual writes so only one callback ever owns the active slot.
+function enqueueRawStdout(text: string): Promise<void> {
+	if (rawStdoutFailure) return Promise.reject(rawStdoutFailure);
 	pendingRawStdoutWrites++;
 	const write = rawStdoutWriteTail
 		.then(() => writeRawStdoutChunk(text))
@@ -129,8 +141,8 @@ export function writeRawStdoutAsync(text: string): Promise<void> {
 			pendingRawStdoutWrites--;
 		});
 	rawStdoutWriteTail = write.catch((error: unknown) => {
-		rawStdoutFailed = true;
-		throw error;
+		rawStdoutFailure ??= error instanceof Error ? error : new Error(String(error));
+		throw rawStdoutFailure;
 	});
 	// The caller handles the tail it is given; the same promise must not also count as an unhandled rejection.
 	void rawStdoutWriteTail.catch(() => {});
@@ -154,9 +166,9 @@ export async function waitForRawStdoutBackpressure(): Promise<void> {
 
 export async function flushRawStdout(): Promise<void> {
 	await waitForRawStdoutBackpressure();
-	if (rawStdoutFailed && rawStdoutFailureHandler) return;
+	if (rawStdoutFailure && rawStdoutFailureHandler) return;
 	try {
-		await writeRawStdoutChunk("");
+		await enqueueRawStdout("");
 	} catch (error) {
 		if (!rawStdoutFailureHandler) throw error;
 		rawStdoutFailureHandler(error as Error);

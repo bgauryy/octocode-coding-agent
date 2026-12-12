@@ -102,3 +102,33 @@ describe("a session record while another writer holds the session lock", () => {
 		expect(raw().indexOf("held question")).toBeLessThan(raw().indexOf("held-note"));
 	});
 });
+
+it("releases a held burst once and locates the contiguous mirror rows without rescanning history", () => {
+	const release = lockSessionFile(file);
+	const count = 100;
+	try {
+		for (let i = 0; i < count; i++) session.appendCustomEntry("queued", i);
+	} finally {
+		release();
+	}
+	const { state } = session as unknown as { state: { unwritten: FileEntry[]; fileEntries: FileEntry[] } };
+	expect(state.unwritten).toHaveLength(count);
+	const trim = vi.spyOn(state.unwritten, "splice");
+	const locate = vi.spyOn(state.fileEntries, "lastIndexOf");
+	try {
+		session.appendCustomEntry("queued", count);
+		expect(state.unwritten).toHaveLength(0);
+		expect(trim).toHaveBeenCalledExactlyOnceWith(0, count);
+		expect(locate.mock.calls.length).toBeLessThanOrEqual(1);
+	} finally {
+		trim.mockRestore();
+		locate.mockRestore();
+	}
+	const values = readFileSync(file, "utf8")
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line))
+		.filter((item) => item.customType === "queued")
+		.map((item) => item.data);
+	expect(values).toEqual(Array.from({ length: count + 1 }, (_, index) => index));
+});

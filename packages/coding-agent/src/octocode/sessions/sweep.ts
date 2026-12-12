@@ -1,6 +1,6 @@
 import path from "node:path";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import { type AgentDb, meta } from "../../../../db/src/api.ts";
+import { type AgentDb, meta, transactionWhenReady } from "../../../../db/src/api.ts";
 import { expireArchiveDetails } from "../archive/retention.ts";
 import { resolveRetention } from "../../storage/retention.ts";
 import { HOUR_MS } from "../shared/util.ts";
@@ -44,7 +44,7 @@ export async function sweepSessions(
 	const env = options.env ?? process.env;
 	const retention = options.retention ?? resolveRetention(env);
 	const removed: string[] = [];
-	if (retention.days === 0 && retention.sessionDays === 0) return removed;
+	if (!index.agent.db.isOpen || (retention.days === 0 && retention.sessionDays === 0)) return removed;
 	const report = (line: string) => {
 		try {
 			options.report?.(line);
@@ -52,22 +52,30 @@ export async function sweepSessions(
 			// A reporter that throws must not break session start.
 		}
 	};
-	let last: number | undefined;
+
 	try {
 		// Claimed before the work, so concurrent session starts do not sweep twice; a failed listing gives the claim back.
-		last = claimSweep(index.agent, now, options.force ?? false);
+		const last = await transactionWhenReady(index.agent, () => claimSweep(index.agent, now, options.force ?? false));
 		if (last === undefined) return removed;
-		// Archive retention spans the database. Visiting several workspaces must not replay every old transcript each time.
-		if (claimSweep(index.agent, now, options.force ?? false, "last_archive_sweep") !== undefined)
-			await expireArchiveDetails(index.agent, env, now);
 		let plan;
 		try {
 			plan = await planSweep(index, current, { ...options, now, env, retention });
 		} catch (error) {
-			meta.write(index.agent.db, "last_sweep", String(last));
+			if (!index.agent.db.isOpen) return removed;
+			await transactionWhenReady(index.agent, () => {
+				if (meta.read(index.agent.db, "last_sweep") === String(now))
+					meta.write(index.agent.db, "last_sweep", String(last));
+			});
 			report(`Octocode cleanup skipped: session listing failed (${errorMessage(error)}).`);
 			return removed;
 		}
+		if (!index.agent.db.isOpen) return removed;
+		// Archive retention spans the database. Visiting several workspaces must not replay every old transcript each time.
+		const archiveClaim = await transactionWhenReady(index.agent, () =>
+			claimSweep(index.agent, now, options.force ?? false, "last_archive_sweep"),
+		);
+		if (archiveClaim !== undefined) await expireArchiveDetails(index.agent, env, now);
+		if (!index.agent.db.isOpen) return removed;
 		const result = await applySweep(index, plan, { ...(current ? { current } : {}), env });
 		for (const candidate of result.removed)
 			if (candidate.kind === "session-folder") removed.push(path.basename(candidate.path));

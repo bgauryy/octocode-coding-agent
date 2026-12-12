@@ -4,8 +4,8 @@ import type {
 	HarnessRow,
 	HarnessSwitchCommand,
 } from "@octocodeai/octocode-contracts/config";
-import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
+import { useConfigList } from "./use-config-list.ts";
 import { StateMark } from "../ui/StateMark.tsx";
 import { Badge, Button } from "../ui/primitives.tsx";
 import { AgentDefinition } from "./AgentDefinition.tsx";
@@ -146,49 +146,24 @@ const matches = (row: HarnessRow, text: string) =>
  * answer. Without `api` (a published link) it explains where to change them instead.
  */
 export function HarnessPanel({ api, repoId, reloadKey }: { api?: HarnessApi; repoId?: string; reloadKey: string }) {
-	// Keyed by the workspace it was read for: after the choice changes, the old rows (and their trust) are not shown.
-	const [loaded, setLoaded] = useState<{ repoId?: string; list: HarnessList } | undefined>();
-	const list = loaded?.repoId === repoId ? loaded?.list : undefined;
-	const setList = (next: HarnessList) => setLoaded({ ...(repoId !== undefined ? { repoId } : {}), list: next });
-	const [error, setError] = useState<string | undefined>();
+	const { list, error, update } = useConfigList(api && (() => api.list(repoId)), reloadKey, repoId);
 	const [scope, setScope] = useState<Scope>("global");
 	const [filter, setFilter] = useState("");
-	const hasApi = api !== undefined;
-	const loader = useRef(api);
-	useEffect(() => {
-		loader.current = api;
-	}, [api]);
-
-	useEffect(() => {
-		let current = true;
-		loader.current?.list(repoId).then(
-			(fetched) => {
-				if (!current) return;
-				setLoaded({ ...(repoId !== undefined ? { repoId } : {}), list: fetched });
-				setError(undefined);
-			},
-			(caught: unknown) => {
-				if (current) setError(errorMessage(caught));
-			},
-		);
-		return () => {
-			current = false;
-		};
-	}, [hasApi, repoId, reloadKey]);
 
 	const canWorkspace = repoId !== undefined && list?.workspace?.trusted === true;
 	// A workspace choice holds only while a trusted workspace is chosen; otherwise switches go to the global file.
 	const target: Scope = canWorkspace ? scope : "global";
 	const text = filter.trim().toLowerCase();
 	const switchRow = (row: HarnessRow) => async (on: boolean, baseRevision?: string) => {
-		const fresh = await api!.set({
-			id: row.id,
-			on,
-			scope: target,
-			...(baseRevision !== undefined ? { baseRevision } : {}),
-			...(target === "workspace" && repoId ? { repoId } : {}),
-		});
-		setList(fresh);
+		await update(
+			api!.set({
+				id: row.id,
+				on,
+				scope: target,
+				...(baseRevision !== undefined ? { baseRevision } : {}),
+				...(target === "workspace" && repoId ? { repoId } : {}),
+			}),
+		);
 	};
 
 	return (

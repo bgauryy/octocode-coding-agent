@@ -177,6 +177,7 @@ fn gate_steps_match_the_fixtures() {
 #[test]
 fn queue_drains_match_the_fixtures() {
     check_in("queue", "queue-drain", 254);
+    check_in("queue-compact", "queue-drain", 254);
 }
 
 #[test]

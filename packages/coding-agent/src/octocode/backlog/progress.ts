@@ -1,4 +1,5 @@
-import type { BacklogTask, TaskTally } from "@octocodeai/octocode-contracts/backlogs";
+import { callbackStatus } from "./task-callback-view.ts";
+import type { TaskTally } from "@octocodeai/octocode-contracts/backlogs";
 import type { BacklogStore } from "./store.ts";
 import { sessionTaskTally } from "./format.ts";
 import { bar, tallyTotal } from "./progress-bar.ts";
@@ -17,14 +18,12 @@ const GOAL_CHARS = 48;
  * items it holds (ongoing, assigned to it), its own first.
  */
 export function currentStep(store: BacklogStore, self: string): CurrentStep | undefined {
-	const held = store.list({ states: ["ongoing"], assignees: [self] }).items;
-	const open = [
-		...store.tasks.list({ session: self, states: ["ongoing", "todo"] }),
-		...held.flatMap((item) => store.tasks.list({ item: item.ref, states: ["ongoing", "todo"] })),
-	];
-	const step: BacklogTask | undefined = open.find((task) => task.state === "ongoing") ?? open[0];
+	const [step] = store.tasks.tracked(self, true);
 	if (!step) return undefined;
-	return { goal: step.goal, ...(step.owner.kind === "item" ? { item: step.owner.ref } : {}) };
+	return {
+		goal: `${step.callbacks ? `${callbackStatus(step)} · ` : ""}${step.goal}`,
+		...(step.owner.kind === "item" ? { item: step.owner.ref } : {}),
+	};
 }
 
 /** Separates the count from the step, so the footer can drop the step first (`footer/rows.ts`). */

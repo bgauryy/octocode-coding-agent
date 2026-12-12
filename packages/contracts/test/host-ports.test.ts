@@ -40,7 +40,7 @@ const FIXTURES: Record<string, unknown[]> = {
 		call("c-3", "tool.execute", { toolCallId: "toolu_01", name: "read", input: { path: "src/main.rs" } }),
 		call("c-4", "tool.execute", { toolCallId: "toolu_02", name: "bash", input: { command: "ls" }, early: true }),
 	],
-	"call.model-stream": [call("c-7", "model.stream", {})],
+	"call.model-stream": [call("c-7", "model.stream", {}), call("c-8", "model.stream", { maxPendingUpdates: 128 })],
 	"call.event": [
 		call("c-10", "event", { event: { type: "turn_start" }, ack: true }),
 		call("c-11", "event", {
@@ -266,6 +266,7 @@ describe("host port parsers", () => {
 	});
 
 	it("keep integers whole and unsigned, and frames and payloads closed", () => {
+		expect(parseHostRuntimeFrame(call("c", "model.stream", { maxPendingUpdates: 0 })).ok).toBe(false);
 		expect(parseHostRuntimeFrame(call("c", "model.stream", { systemPrompt: "" })).ok).toBe(false);
 		expect(parseHostRuntimeFrame({ ...prepared, extra: 1 }).ok).toBe(false);
 		expect(parseHostRuntimeFrame(call("", "echo", 1)).ok).toBe(false);

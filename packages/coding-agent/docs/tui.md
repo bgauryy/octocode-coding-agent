@@ -241,6 +241,10 @@ Octocode marks who is working the same way everywhere: 🦑 is the main agent (y
 
 ## Rust terminal UI
 
+For scrolling diagnostics, launch with `OCTOCODE_TUI_DEBUG_LOG=/path/to/tui.log`. The log records `render.frame` entries with rendering time in microseconds, loaded and visible cell counts, layouts built or repainted, and transcript-index rebuilds. These measure client rendering before terminal output; compare them while scrolling, streaming, and resizing. The log contains counters and timing, without conversation text, and its writer runs on a separate thread.
+
+The viewport retains partially measured cell heights while older history is refined. Scrolling reuses that index; changed heights update row positions without walking every later cell. Layouts have a bounded cache, while lightweight height records remain available after a layout is evicted.
+
 Octocode draws interactive sessions with a terminal UI written in Rust. It is the only interactive UI; print mode (`-p`) and RPC mode need no terminal client.
 
 ```sh

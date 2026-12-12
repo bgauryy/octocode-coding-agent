@@ -5,6 +5,7 @@ import { atomicWriteFile, sha256 } from "@octocodeai/octocode-common/atomic-file
 import { hasJsonComments, stripJsonComments } from "@octocodeai/octocode-common/json";
 import { stripBom } from "@octocodeai/octocode-common/text";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
+import { normalizeProviders } from "../model-config/normalize.ts";
 import { ModelConfig, type ModelsJsonModel, type ModelsJsonProvider, modelsConfigValidator } from "../model-config.ts";
 
 /**
@@ -39,7 +40,9 @@ export async function rewriteProviders(
 	const providers = config.providers ?? {};
 	if (!isRecord(providers)) throw new Error(`${file}: "providers" must be an object.`);
 	const next = { ...config, providers: change(providers) };
-	if (!modelsConfigValidator().Check(next)) throw new Error(`The change does not fit models.json:\n${snippet}`);
+	const canonical = structuredClone(next);
+	if (normalizeProviders(canonical) || !modelsConfigValidator().Check(canonical))
+		throw new Error(`The change does not fit models.json:\n${snippet}`);
 	await mkdir(dirname(file), { recursive: true, mode: 0o700 });
 	await atomicWriteFile(file, `${JSON.stringify(next, null, "\t")}\n`, text === undefined ? null : sha256(text), {
 		mode: 0o600,
@@ -50,7 +53,10 @@ function requireProvider(file: string, providers: Record<string, unknown>, id: s
 	const current = providers[id];
 	if (!Object.hasOwn(providers, id) || !isRecord(current))
 		throw new Error(`${file} does not define the provider "${id}".`);
-	return current;
+	const normalized = structuredClone(current);
+	const problem = normalizeProviders({ providers: { [id]: normalized } });
+	if (problem) throw new Error(`${file}: ${problem}`);
+	return normalized;
 }
 
 /**

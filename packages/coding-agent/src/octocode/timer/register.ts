@@ -3,7 +3,15 @@ import { formatCost } from "../shared/format.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { sharedAgentDb } from "../../storage/database.ts";
 import { type WorkspaceDb, workspaceDb } from "../../storage/workspace-database.ts";
-import { backlog, dbStamp, isBusy, machineSamples, timers, type TimerRow } from "../../../../db/src/api.ts";
+import {
+	backlog,
+	dbStamp,
+	isBusy,
+	machineSamples,
+	timers,
+	transactionWhenReady,
+	type TimerRow,
+} from "../../../../db/src/api.ts";
 import { BACKLOG_CHANGE_CHANNEL, type BacklogChange, type BacklogChangeNotice } from "../shared/backlog-change.ts";
 import { backlogDeps } from "./backlog-deps.ts";
 import { peerEnd } from "./peer-end.ts";
@@ -292,10 +300,15 @@ export function registerTimers(
 		const sessionId = ctx.sessionManager.getSessionId();
 		// Waits whose deadline passed while their session was not running can no longer be met in time: end them now, not at a later session's check.
 		try {
-			timers.expireOverdue(db().db, now(), sessionId);
+			// Startup peers (cleanup sweep, workers) may hold the write lock; main-thread statements never wait on their own.
+			const agent = db();
+			await transactionWhenReady(agent, () => timers.expireOverdue(agent.db, now(), sessionId), approvalAbort.signal);
 		} catch (error) {
+			if (current !== ctx) return;
 			warn(ctx, `Overdue notifications were not expired: ${errorMessage(error)}`);
 		}
+		// A later session_start or shutdown replaced this session while it waited.
+		if (current !== ctx) return;
 		scheduler = new TimerScheduler({
 			db,
 			sessionId,

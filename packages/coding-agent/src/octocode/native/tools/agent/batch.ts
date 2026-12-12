@@ -5,7 +5,7 @@ import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { declaresReason } from "../../../shared/reason.ts";
 import { addUsage, emptyUsage } from "../../../shared/util.ts";
 import { itemTitle } from "../../../render/item-titles.ts";
-import { TASKS_FIELD, agentTaskBatch } from "../../../shared/agent-task-batch.ts";
+import { TASKS_FIELD, agentTaskBatch, agentReceiptState } from "../../../shared/agent-task-batch.ts";
 
 type Execute = ToolDefinition["execute"];
 type Result = Awaited<ReturnType<Execute>>;
@@ -20,14 +20,11 @@ export function tasksSchema(): TSchema & { description: string } {
 	} as unknown as TSchema & { description: string };
 }
 
-/**
- * A row's head word: `error` when the entry never ran; otherwise the child's own outcome when it is not `done`
- * (`failed`, `partial`, `blocked`), so a child that ran and failed does not read `ok`; else `ok`.
- */
-function rowLabel(each: { ok: boolean; isError?: boolean; details?: unknown }): string {
+/** Keep launch success distinct from a child's eventual outcome. */
+function rowLabel(each: Outcome): string {
 	if (!each.ok) return "error";
-	const outcome = isRecord(each.details) ? each.details.outcome : undefined;
-	return typeof outcome === "string" && outcome && outcome !== "done" ? outcome : each.isError ? "error" : "ok";
+	const state = agentReceiptState(each.details, each.isError);
+	return !state || state === "done" ? "ok" : state;
 }
 
 const textOf = (result: Result) =>
@@ -124,7 +121,9 @@ export async function runBatch(
 			call.signal,
 			call.onUpdate
 				? (update) => {
-						latest.set(index, textOf(update));
+						const text = textOf(update);
+						if (latest.get(index) === text) return;
+						latest.set(index, text);
 						announce();
 					}
 				: undefined,

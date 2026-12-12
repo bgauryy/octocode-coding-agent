@@ -63,6 +63,8 @@ export interface Injection {
 	scopes: string[];
 	/** The searched notes came from the active item's goal, because the prompt named nothing. */
 	fromGoal?: true;
+	/** At least one search hit was sent in addition to any pins or session notes. */
+	matched?: true;
 	/** The session notes the message carries (`lead`). */
 	sessionNotes?: Array<{ id: number; version: number }>;
 }
@@ -88,6 +90,7 @@ export function headerInContext(entries: readonly unknown[]): boolean {
 }
 
 type KeptInjection = {
+	recallKey?: string;
 	at: number;
 	id: string | undefined;
 	content: string;
@@ -138,6 +141,7 @@ function foldInjection(fold: InjectionFold, entry: unknown): void {
 		id: typeof entry.id === "string" ? entry.id : undefined,
 		content,
 		intact: true,
+		...(!saved && typeof details.recallKey === "string" ? { recallKey: details.recallKey } : {}),
 		whole: !saved && opensWhole(content),
 		ids: list.flatMap((id, index): Array<[number, number | undefined]> =>
 			typeof id === "number" ? [[id, typeof updated[index] === "number" ? updated[index] : undefined]] : [],
@@ -173,9 +177,12 @@ const injectionIndex = new BranchIndex<InjectionFold>(startFold, foldInjection);
 export function sessionInjections(session: BranchSource): {
 	injected: Map<number, number | undefined>;
 	headerInContext: boolean;
+	recallKey?: string;
 } {
 	const kept = injectionIndex.read(session).injections;
+	const recallKey = kept.findLast((entry) => entry.intact && entry.recallKey !== undefined)?.recallKey;
 	return {
+		...(recallKey ? { recallKey } : {}),
 		injected: new Map(kept.flatMap((injection) => (injection.intact ? injection.ids : []))),
 		headerInContext: kept.some((injection) => injection.whole),
 	};
@@ -274,6 +281,7 @@ export function selectInjection(
 	};
 	// Pinned memories that do not fit wait for a later prompt; the model is told how many instead of meeting silence. Seen
 	// ones are left out of the listing, so each prompt reaches the next ones, and the count covers every one held back.
+	const exclude = new Set(options.seen);
 	let heldBack = 0;
 	if (options.pinned !== false) {
 		const unseen = {
@@ -284,7 +292,10 @@ export function selectInjection(
 		const pinnedList = store.list(options.scope, PINNED_WINDOW, unseen);
 		const pinnedSources =
 			typeof store.sourcesByMemories === "function" ? store.sourcesByMemories(pinnedList) : new Map<number, string[]>();
-		for (const memory of pinnedList) take(memory, true, pinnedSources.get(memory.id) ?? []);
+		for (const memory of pinnedList) {
+			exclude.add(memory.id);
+			take(memory, true, pinnedSources.get(memory.id) ?? []);
+		}
 		heldBack = store.count(options.scope, unseen) - ids.length;
 	}
 	const note =
@@ -299,14 +310,12 @@ export function selectInjection(
 		return contentWords(words, frequency, store.count(options.scope));
 	};
 	let content = contentOf(options.query);
-	let fromGoal = false;
-	if (content.length === 0 && options.goal) {
-		content = contentOf(options.goal);
-		fromGoal = content.length > 0;
-	}
-	// A prompt with too few specific words searches no note by its words; a path in it still finds the notes anchored there.
+	// An explicit path identifies a subject even when every word in it is short or common.
+	const fromGoal = content.length === 0 && !extractQueryPathTokens(options.query).length && !!options.goal;
+	const subject = fromGoal ? options.goal! : options.query;
+	if (fromGoal) content = contentOf(subject);
 	const specific = content.length >= MIN_CONTENT_TERMS;
-	const pathTokens = extractQueryPathTokens(options.query);
+	const pathTokens = extractQueryPathTokens(subject);
 	const stems = new Set(content.map(stem));
 	const found =
 		specific || pathTokens.length > 0
@@ -314,27 +323,25 @@ export function selectInjection(
 					specific ? content.join(" ") : "",
 					options.scope,
 					options.topK * SEARCH_WINDOW,
-					new Set([...options.seen, ...ids]),
+					exclude,
 					now,
-					options.query,
+					subject,
 				)
 			: [];
 	// A queued lesson candidate is checkpoint detail waiting for a pass, not a saved note (`file/candidate-tags.ts`).
 	const hits = found.filter(
-		(hit) => !isCandidate(hit) && (hit.anchorMatched || (specific && clearsFloor(hit, stems, rare))),
+		(hit) =>
+			!isCandidate(hit) &&
+			// Even pins beyond PINNED_WINDOW cannot re-enter as hits and bypass their budget.
+			!(options.pinned !== false && hit.pinned && (!options.pinnedKind || hit.kind === options.pinnedKind)) &&
+			(hit.anchorMatched || (specific && clearsFloor(hit, stems, rare))),
 	);
 	const best = hits[0]?.score ?? 0;
 	let added = 0;
-	// Notes found by the goal's words, not by a path in the prompt.
-	let byWords = 0;
 	for (const hit of hits) {
 		if (added >= options.topK || hit.score < best * RELATIVE_THRESHOLD) break;
-		if (take(hit, false)) {
-			added++;
-			if (!hit.anchorMatched) byWords++;
-		}
+		if (take(hit, false)) added++;
 	}
-	const searchedByGoal = fromGoal && byWords > 0;
 	const lead = options.lead ?? { lines: [], notes: [] };
 	if (ids.length === 0 && lead.lines.length === 0) return undefined;
 	return {
@@ -343,7 +350,8 @@ export function selectInjection(
 		updated,
 		titles,
 		scopes,
-		...(searchedByGoal ? { fromGoal: true as const } : {}),
+		...(added > 0 ? { matched: true as const } : {}),
+		...(fromGoal && added > 0 ? { fromGoal: true as const } : {}),
 		...(options.lead ? { sessionNotes: lead.notes } : {}),
 	};
 }

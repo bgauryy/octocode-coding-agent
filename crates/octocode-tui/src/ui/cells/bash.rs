@@ -48,6 +48,24 @@ pub fn gutter() -> String {
     format!("  {}  ", glyphs::set().gutter)
 }
 
+/// Skip the padded result gutter when copying, even across styled spans. Only inspect
+/// the prefix so long command output never needs flattening into another string.
+pub(super) fn mark_gutters(layout: &mut CellLayout, pad: usize) {
+    let marker = gutter();
+    let chrome = u16::try_from(pad + str_width(&marker)).unwrap_or(0);
+    for row in 0..layout.lines.len() {
+        let mut bytes = layout.lines[row]
+            .spans
+            .iter()
+            .flat_map(|span| span.content.bytes());
+        if bytes.by_ref().take(pad).all(|byte| byte == b' ')
+            && bytes.take(marker.len()).eq(marker.bytes())
+        {
+            layout.set_chrome(row, chrome);
+        }
+    }
+}
+
 /// A host duration in milliseconds as a `Duration`, bounded so no value can overflow one.
 pub fn ms_duration(ms: f64) -> Duration {
     duration_from_ms(ms.min(MAX_DURATION_MS))
@@ -60,11 +78,6 @@ pub fn join_hint(text: &str, hint: &str) -> String {
         (true, false) => hint.to_string(),
         (false, false) => format!("{text} {hint}"),
     }
-}
-
-/// The host's `outputPad`: columns of padding on each side of a row.
-pub fn output_pad(ctx: &Ctx<'_>) -> usize {
-    usize::from(ctx.store.session.meta.settings.output_pad)
 }
 
 fn word_char(c: char) -> bool {
@@ -619,7 +632,7 @@ pub fn message_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16)
     let theme = ctx.theme;
     let bash = read(message, ctx);
     let open = expanded(cell, ctx);
-    let pad = output_pad(ctx);
+    let pad = usize::from(crate::ui::design::output_pad(ctx, width));
     let (rows, dropped) = retained_lines(&bash.output);
     let preview_from = rows.len().saturating_sub(PREVIEW_LINES);
     let hidden = dropped + preview_from;
@@ -800,21 +813,7 @@ pub fn message_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16)
         })
         .collect();
     let mut layout = CellLayout::from_lines(lines);
-    let g = gutter();
-    let gutter_chrome = u16::try_from(pad + str_width(&g)).unwrap_or(0);
-    let gutter_rows: Vec<usize> = layout
-        .lines
-        .iter()
-        .enumerate()
-        .filter_map(|(row_idx, line)| {
-            let plain: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-            let after_pad = crate::text::slice_columns(&plain, pad, pad + str_width(&g));
-            (after_pad == g).then_some(row_idx)
-        })
-        .collect();
-    for row_idx in gutter_rows {
-        layout.set_chrome(row_idx, gutter_chrome);
-    }
+    mark_gutters(&mut layout, pad);
     layout.animated = animated;
     let height = layout.lines.len();
     if expandable {
@@ -948,6 +947,23 @@ mod tests {
             }
         }
         message
+    }
+
+    #[test]
+    fn copy_skips_only_complete_gutters_across_spans() {
+        let marker = gutter();
+        let mut layout = CellLayout::from_lines(vec![
+            Line::from("header"),
+            Line::from(vec![
+                Span::raw("  "),
+                Span::raw(marker[1..].to_string()),
+                Span::raw("result"),
+            ]),
+            Line::from(format!(" {marker}next")),
+            Line::from(format!("  {marker}indented")),
+        ]);
+        mark_gutters(&mut layout, 1);
+        assert_eq!(layout.chrome_cols, vec![0, 6, 6]);
     }
 
     #[test]

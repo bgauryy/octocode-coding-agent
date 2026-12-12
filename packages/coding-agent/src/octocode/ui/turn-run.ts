@@ -1,3 +1,4 @@
+import { childRunDetails } from "../shared/agent-task-batch.ts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { cachedPercent } from "../shared/format.ts";
 import type { EntrySource } from "../shared/entry-cursor.ts";
@@ -43,10 +44,20 @@ export class TurnRun {
 	/** A finished message: a main-agent reply, or a subagent's result or report. */
 	message(message: unknown, find?: ModelLookup): void {
 		const spend = spendOf(message);
+		// A background launch often has no usage. Count dispatched identities independently of metering.
+		if (isRecord(message)) {
+			for (const child of childRunDetails(message))
+				if (typeof child.id === "string" && child.id) this.agents.add(child.id);
+			// Older metered records have no tool or custom type.
+			if (
+				spend &&
+				((spend.role === "toolResult" && !message.toolName) || (spend.role === "custom" && !message.customType))
+			)
+				this.agent(message.details);
+		}
 		if (!spend) return;
 		this.add(spend, find);
 		if (spend.role === "assistant") addReply(this.main, spend.usage, false);
-		else if (spend.role === "toolResult" || spend.role === "custom") this.agent(message);
 	}
 
 	/** Spend recorded outside a reply or event (a compaction summary, a cache refresh) since the last look. */
@@ -74,8 +85,7 @@ export class TurnRun {
 		addReply(this.all, spend.usage, unpricedModel(spend, find) !== undefined);
 	}
 
-	private agent(message: unknown): void {
-		const details = isRecord(message) ? message.details : undefined;
+	private agent(details: unknown): void {
 		const id = isRecord(details) ? details.id : undefined;
 		if (typeof id === "string") this.agents.add(id);
 		else this.anonymousAgents += 1;

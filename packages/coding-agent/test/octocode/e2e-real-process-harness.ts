@@ -1,8 +1,7 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { once } from "node:events";
+import { listenLoopback } from "./e2e-mocks.ts";
 import fs from "node:fs";
 import http from "node:http";
-import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { scriptedArgs } from "./e2e-calls.ts";
@@ -174,11 +173,9 @@ export async function startEndpoint(): Promise<Endpoint> {
 			response.end("data: [DONE]\n\n");
 		});
 	});
-	const listening = once(server, "listening");
-	server.listen(0, "127.0.0.1");
-	await listening;
+	const port = await listenLoopback(server);
 	return {
-		url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
+		url: `http://127.0.0.1:${port}/v1`,
 		requests,
 		close: () =>
 			new Promise((resolve) => {

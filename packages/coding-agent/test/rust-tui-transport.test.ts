@@ -173,7 +173,7 @@ describe("terminal client transport", () => {
 	});
 
 	it("has one consumer and stops on kill", async () => {
-		const { client, left } = startPeer("echo");
+		const { client } = startPeer("echo");
 		await client.hello;
 		const iterator = client.frames[Symbol.asyncIterator]();
 		expect(() => client.frames[Symbol.asyncIterator]()).toThrow(/one consumer/);

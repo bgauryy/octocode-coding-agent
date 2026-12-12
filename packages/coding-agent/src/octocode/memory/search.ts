@@ -70,17 +70,21 @@ export function searchMemories(
 			if (!byId.has(memory.id)) byId.set(memory.id, { ...memory, score: 0 });
 		}
 	}
-	const withSources = attachSources(agentDb, [...byId.values()]);
+	const candidates = [...byId.values()];
+	const withSources = pathTokens.length > 0 ? attachSources(agentDb, candidates) : candidates;
 	let bestUnanchored = 0;
-	for (const hit of withSources) {
-		const isAnchor = anchorIds.has(hit.id) || anchorMatchesQueryPaths(hit.sources ?? [], pathTokens);
-		if (!isAnchor && hit.score > bestUnanchored) bestUnanchored = hit.score;
+	if (pathTokens.length > 0) {
+		for (const hit of withSources) {
+			if (anchorIds.has(hit.id)) continue;
+			if (anchorMatchesQueryPaths(hit.sources ?? [], pathTokens)) anchorIds.add(hit.id);
+			else if (hit.score > bestUnanchored) bestUnanchored = hit.score;
+		}
 	}
 	const anchorFloor = Math.max(bestUnanchored, 1);
-	return withSources
+	const ranked = withSources
 		.map((hit) => {
 			let score = hit.score;
-			const anchorMatched = anchorIds.has(hit.id) || anchorMatchesQueryPaths(hit.sources ?? [], pathTokens);
+			const anchorMatched = anchorIds.has(hit.id);
 			if (anchorMatched) {
 				score = Math.max(score, anchorFloor) * ANCHOR_BOOST + (score > 0 ? score * 0.01 : 0);
 			}
@@ -91,6 +95,7 @@ export function searchMemories(
 		})
 		.sort((a, b) => b.score - a.score || b.updatedAt - a.updatedAt)
 		.slice(0, limit);
+	return pathTokens.length > 0 ? ranked : attachSources(agentDb, ranked);
 }
 
 /**
@@ -108,11 +113,21 @@ export function documentFrequencies(
 		const counts = memories.documentFrequencies(agentDb.db, context, words, scope);
 		return new Map(words.map((word, i) => [word, counts[i] ?? 0]));
 	}
-	const docs = memories.newest(agentDb.db, context, scope, LIKE_SCAN_LIMIT).map((row) => {
+	const wanted = words.map(stem);
+	const counts = new Map(wanted.map((word) => [word, 0]));
+	for (const row of memories.newest(agentDb.db, context, scope, LIKE_SCAN_LIMIT)) {
 		const memory = toMemory(row);
-		return new Set(terms(`${memory.title} ${memory.keywords} ${memory.body}`).map(stem));
-	});
-	return new Map(words.map((word) => [word, docs.filter((doc) => doc.has(stem(word))).length]));
+		const seen = new Set<string>();
+		for (const term of terms(`${memory.title} ${memory.keywords} ${memory.body}`)) {
+			const key = stem(term);
+			const count = counts.get(key);
+			if (count === undefined || seen.has(key)) continue;
+			seen.add(key);
+			counts.set(key, count + 1);
+			if (seen.size === counts.size) break;
+		}
+	}
+	return new Map(words.map((word, i) => [word, counts.get(wanted[i])!]));
 }
 
 /** One page of ranked matches from the full-text index for the `memory` tool; undefined when the database has none. */
@@ -152,25 +167,38 @@ function searchLike(
 	words: string[],
 	scope: ScopeFilter,
 ): MemoryHit[] {
-	const docs = memories.newest(agentDb.db, context, scope, LIKE_SCAN_LIMIT).map((row) => {
-		const memory = toMemory(row);
-		const stems = (text: string) => new Set(terms(text).map(stem));
-		return { memory, title: stems(memory.title), keywords: stems(memory.keywords), body: stems(memory.body) };
+	const docs = memories.newest(agentDb.db, context, scope, LIKE_SCAN_LIMIT);
+	const index = new Map(words.map((word, i) => [word, i]));
+	const frequencies = new Uint32Array(words.length);
+	// Keep only the query's column weights. A document contributes once per column,
+	// including when several words share a stem.
+	const weights = new Uint8Array(docs.length * words.length);
+	function addColumn(text: string, offset: number, weight: number) {
+		const seen = new Set<number>();
+		for (const term of terms(text)) {
+			const i = index.get(stem(term));
+			if (i === undefined || seen.has(i)) continue;
+			seen.add(i);
+			if (weights[offset + i] === 0) frequencies[i]++;
+			weights[offset + i] += weight;
+			if (seen.size === words.length) break;
+		}
+	}
+	const notes = docs.map((row, d) => {
+		const note = toMemory(row);
+		const offset = d * words.length;
+		addColumn(note.title, offset, 5);
+		addColumn(note.keywords, offset, 3);
+		addColumn(note.body, offset, 1);
+		return note;
 	});
-	const idf = new Map(
-		words.map((word) => {
-			const df = docs.filter((doc) => doc.title.has(word) || doc.keywords.has(word) || doc.body.has(word)).length;
-			return [word, Math.log(1 + (docs.length - df + 0.5) / (df + 0.5))];
-		}),
-	);
-	return docs.flatMap((doc) => {
-		const score = words.reduce(
-			(sum, word) =>
-				sum +
-				idf.get(word)! *
-					((doc.title.has(word) ? 5 : 0) + (doc.keywords.has(word) ? 3 : 0) + (doc.body.has(word) ? 1 : 0)),
-			0,
-		);
-		return score > 0 ? [{ ...doc.memory, score }] : [];
-	});
+	const idf = words.map((_, i) => Math.log(1 + (docs.length - frequencies[i] + 0.5) / (frequencies[i] + 0.5)));
+	const hits: MemoryHit[] = [];
+	for (const [d, note] of notes.entries()) {
+		const offset = d * words.length;
+		let score = 0;
+		for (let i = 0; i < words.length; i++) score += idf[i] * weights[offset + i];
+		if (score > 0) hits.push({ ...note, score });
+	}
+	return hits;
 }

@@ -57,6 +57,7 @@ const MEMORY_READ_COUNT_COLUMN = "read_count INTEGER NOT NULL DEFAULT 0";
  * `SCHEMA` creates them in a new file.
  */
 export const BACKLOG_ADDED_COLUMNS: readonly AddedColumn[] = [
+	{ table: "backlog_tasks", column: "callbacks", definition: "callbacks TEXT" },
 	{ table: "backlog", column: "size", definition: BACKLOG_SIZE_COLUMN },
 	{ table: "backlog", column: "qa_started_at", definition: BACKLOG_QA_STARTED_COLUMN },
 	{ table: "backlog", column: "qa_round", definition: BACKLOG_QA_ROUND_COLUMN },

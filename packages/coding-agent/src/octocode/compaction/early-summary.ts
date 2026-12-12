@@ -17,8 +17,10 @@
  */
 
 import type { Api, Model } from "@octocodeai/octocode-ai";
-import { sha256 } from "@octocodeai/octocode-common/atomic-file";
+import { earlySummaryKey, paidSummaryKey } from "./summary-cache.ts";
+import { paidSummaryOf } from "./paid-summary.ts";
 import { asRecord, errorMessage } from "@octocodeai/octocode-contracts/guards";
+import { UsagePersistenceError } from "../../core/usage-totals.ts";
 import type { CompactionPreparation, CompactionResult } from "../../core/compaction/index.ts";
 import { ATTEMPT_IDS_DETAILS, compactionAttemptIds } from "../../core/compaction/outcome.ts";
 import { focusBlock } from "../../core/compaction/summary-focus.ts";
@@ -38,7 +40,7 @@ interface EarlySummary {
 	signal: AbortSignal;
 	requestedAt: number;
 	/** The summary and the file lists it ends with, or undefined when the request failed, was unusable or was aborted. */
-	written: Promise<{ result: CompactionResult; lists: string } | undefined>;
+	written: Promise<{ result: CompactionResult; lists: string } | UsagePersistenceError | undefined>;
 	/** The request has ended (with or without a usable summary). */
 	settled: boolean;
 	/** Stops the request this entry owns; the event's own signal belongs to the caller. */
@@ -88,27 +90,6 @@ export function discardEarlySummary(sessionManager: object, reason: string, note
 /** The early summary of each session (by its session manager). */
 const early = new WeakMap<object, EarlySummary>();
 
-/** What the summary text depends on: unlike the paid-summary key, not the file lists or the token count, which move on. */
-function planOf(model: Model<Api>, preparation: CompactionPreparation, thinking: string, forced?: string): string {
-	return sha256(
-		JSON.stringify([
-			model.provider,
-			model.id,
-			model.api,
-			model.contextWindow,
-			model.maxTokens,
-			preparation.firstKeptEntryId,
-			preparation.isSplitTurn,
-			preparation.messagesToSummarize,
-			preparation.turnPrefixMessages,
-			preparation.previousSummary ?? null,
-			preparation.settings.reserveTokens,
-			thinking,
-			forced,
-		]),
-	);
-}
-
 const fileLists = (preparation: CompactionPreparation) => {
 	const lists = computeFileLists(preparation.fileOps);
 	return { lists, text: formatFileOperations(lists.readFiles, lists.modifiedFiles) };
@@ -128,15 +109,21 @@ export function startEarlySummary(
 	const model = ctx.model;
 	if (!model || cold || event.signal.aborted) return;
 	const { preparation, signal } = event;
+	// A checkpoint save may have failed after its summary was billed. Reuse it on retry without
+	// starting a speculative call that the foreground compaction would immediately discard.
+	const thinking = api.models.getThinkingLevel();
+	const forced = event.summaryRequest?.forceSystemPrompt;
+	const paid = paidSummaryOf(ctx.sessionManager);
+	if (paid && paid.key === paidSummaryKey(model, preparation, undefined, thinking, forced)) return;
+	const plan = earlySummaryKey(model, preparation, thinking, forced);
 	const recordUsage = api.usage.createRecorder("compaction_attempt");
 	const watch = prewarmWatchOf(api);
 	const requestedAt = Date.now();
 	// The request runs under its own signal, so a newer request for the session can stop it without touching the caller's.
 	const own = new AbortController();
-	const forward = () => own.abort();
-	signal.addEventListener("abort", forward, { once: true });
+	const requestSignal = AbortSignal.any([signal, own.signal]);
 	const note = (text: string) => {
-		if (!signal.aborted) recordCompactionNote(api, "early-summary", text);
+		if (!requestSignal.aborted) recordCompactionNote(api, "early-summary", text);
 	};
 	note(
 		`requested the compaction summary ahead of the threshold, beside the run (about ${preparation.tokensBefore.toLocaleString("en-US")} tokens in context)`,
@@ -144,7 +131,7 @@ export function startEarlySummary(
 	let unusable: string | undefined;
 	const written = sharedSummary(
 		api,
-		{ ...event, signal: own.signal },
+		{ ...event, signal: requestSignal },
 		ctx,
 		model,
 		// No focus: the plan's compaction may be the threshold's or the agent's, whose focus follows the summary.
@@ -160,26 +147,25 @@ export function startEarlySummary(
 		true,
 	)
 		.then((result) => {
+			if (requestSignal.aborted) return undefined;
 			const seconds = ((Date.now() - requestedAt) / 1000).toFixed(1);
 			if (!result) {
 				note(`the early summary cannot be used (${unusable ?? "cancelled"}); the compaction requests its own`);
-				// A request this session stopped (a dropped plan, a newer prewarm) is reported where it was stopped.
-				if (!own.signal.aborted)
-					watch.wasted("failed", `the early summary cannot be used (${unusable ?? "cancelled"})`);
+				watch.wasted("failed", `the early summary cannot be used (${unusable ?? "cancelled"})`);
+				return undefined;
 			}
-			if (!result || signal.aborted) return undefined;
 			note(`the early summary is ready after ${seconds} s; the compaction uses it without waiting`);
 			return { result, lists: fileLists(preparation).text };
 		})
 		.catch((error: unknown) => {
-			if (!own.signal.aborted) watch.wasted("failed", errorMessage(error));
+			if (!requestSignal.aborted) watch.wasted("failed", errorMessage(error));
+			// A failed receipt is a checkpoint failure. Carry it as data until the compaction takes this plan.
+			if (error instanceof UsagePersistenceError) return error;
 			return undefined;
 		});
-	const plan = planOf(model, preparation, api.models.getThinkingLevel(), event.summaryRequest?.forceSystemPrompt);
 	const entry: EarlySummary = { plan, signal, requestedAt, written, settled: false, cancel: () => own.abort(), watch };
 	void written.finally(() => {
 		entry.settled = true;
-		signal.removeEventListener("abort", forward);
 	});
 	// A second prewarm replaces the first: its request is stopped instead of running on, billed, with nobody to take it.
 	const replaced = early.get(ctx.sessionManager);
@@ -214,19 +200,26 @@ export async function takeEarlySummary(
 	const entry = early.get(sessionManager);
 	if (!entry) return undefined;
 	early.delete(sessionManager);
-	if (signal.aborted) return undefined;
+	if (signal.aborted) {
+		entry.cancel();
+		discarded(entry, "the compaction was cancelled", note);
+		return undefined;
+	}
 	if (entry.signal.aborted) {
 		discarded(entry, "its plan was dropped (the branch, model or settings changed)", note);
 		return undefined;
 	}
-	if (entry.plan !== planOf(model, preparation, thinking, forcedSystemPrompt)) {
+	if (entry.plan !== earlySummaryKey(model, preparation, thinking, forcedSystemPrompt)) {
 		entry.cancel();
 		discarded(entry, "it was written for another plan (cut point, messages, model or instructions differ)", note);
 		return undefined;
 	}
 	let stop: (() => void) | undefined;
 	const aborted = new Promise<undefined>((resolve) => {
-		stop = () => resolve(undefined);
+		stop = () => {
+			entry.cancel();
+			resolve(undefined);
+		};
 		signal.addEventListener("abort", stop, { once: true });
 		entry.signal.addEventListener("abort", stop, { once: true });
 	});
@@ -237,13 +230,18 @@ export async function takeEarlySummary(
 		signal.removeEventListener("abort", stop);
 		entry.signal.removeEventListener("abort", stop);
 	}
-	if (!written || signal.aborted) return undefined;
-	if (entry.signal.aborted || !written.result.summary.endsWith(written.lists)) {
+	if (signal.aborted || entry.signal.aborted) {
 		discarded(
 			entry,
-			entry.signal.aborted ? "its plan was dropped while the compaction waited" : "its file lists did not match",
+			signal.aborted ? "the compaction was cancelled" : "its plan was dropped while the compaction waited",
 			note,
 		);
+		return undefined;
+	}
+	if (!written) return undefined;
+	if (written instanceof UsagePersistenceError) throw written;
+	if (!written.result.summary.endsWith(written.lists)) {
+		discarded(entry, "its file lists did not match", note);
 		return undefined;
 	}
 	entry.watch.waited(waitedMs);

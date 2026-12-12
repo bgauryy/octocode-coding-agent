@@ -33,7 +33,7 @@ export function runCliTurn(
 		return Promise.resolve();
 	}
 	const prompt = `${appendedPrompt(messages, route.instruction)}\n\n${promptText(unseen(messages, undefined, route.provider))}`;
-	return new Promise((resolve) => {
+	return new Promise((resolve, reject) => {
 		const child = spawn(route.command, cliArgs(route, model.id), {
 			cwd,
 			env: route.env(model.id),
@@ -44,15 +44,20 @@ export function runCliTurn(
 		let stderr = "";
 		let stopping: Promise<void> | undefined;
 		const abort = () => {
-			stopping ??= stopTree(child.pid);
+			stopping ??= stopTree(child.pid, undefined, [], child);
 		};
 		signal.addEventListener("abort", abort, { once: true });
+		let finished = false;
 		const finish = (end: () => void) => {
+			if (finished) return;
+			finished = true;
 			signal.removeEventListener("abort", abort);
-			void (stopping ?? Promise.resolve()).then(() => {
-				end();
-				resolve();
-			});
+			void (stopping ?? Promise.resolve())
+				.then(() => {
+					end();
+					resolve();
+				})
+				.catch(reject);
 		};
 		child.stdout.setEncoding("utf8");
 		child.stdout.on("data", (text: string) => out.delta(text));

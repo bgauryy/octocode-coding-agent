@@ -1,3 +1,4 @@
+import type { StreamDelivery } from "./stream-delivery.ts";
 import type { AssistantMessage, AssistantMessageEvent } from "../types/messages.ts";
 
 class FifoQueue<T> {
@@ -23,7 +24,7 @@ class FifoQueue<T> {
 }
 
 export class EventStream<T, R = T> implements AsyncIterable<T> {
-	private queue = new FifoQueue<T>();
+	private queue: FifoQueue<T> | undefined = new FifoQueue<T>();
 	private waiting = new FifoQueue<(value: IteratorResult<T>) => void>();
 	protected done = false;
 	private finalResultPromise: Promise<R>;
@@ -52,7 +53,7 @@ export class EventStream<T, R = T> implements AsyncIterable<T> {
 		if (waiter) {
 			waiter({ value: event, done: false });
 		} else {
-			this.queue.enqueue(event);
+			this.queue?.enqueue(event);
 		}
 		if (this.done) this.finishWaitingConsumers();
 	}
@@ -75,7 +76,7 @@ export class EventStream<T, R = T> implements AsyncIterable<T> {
 
 	async *[Symbol.asyncIterator](): AsyncIterator<T> {
 		while (true) {
-			if (this.queue.length > 0) {
+			if (this.queue?.length) {
 				yield this.queue.dequeue()!;
 			} else if (this.done) {
 				return;
@@ -85,6 +86,13 @@ export class EventStream<T, R = T> implements AsyncIterable<T> {
 				yield result.value;
 			}
 		}
+	}
+
+	/** For complete* wrappers that own the stream and never expose an iterator. */
+	static resultOnly<T, R>(stream: EventStream<T, R>): Promise<R> {
+		// Custom provider streams can implement the protocol without our queue.
+		if (stream instanceof EventStream) stream.queue = undefined;
+		return stream.result();
 	}
 
 	result(): Promise<R> {
@@ -107,7 +115,9 @@ export class AssistantMessageEventStream extends EventStream<AssistantMessageEve
 	#lastEventAt = this.#startedAtMonotonic;
 	#longestGap = 0;
 
-	constructor() {
+	private readonly delivery?: StreamDelivery;
+
+	constructor(delivery?: StreamDelivery) {
 		super(
 			(event) => event.type === "done" || event.type === "error",
 			(event) => {
@@ -119,6 +129,7 @@ export class AssistantMessageEventStream extends EventStream<AssistantMessageEve
 				throw new Error("Unexpected event type for final result");
 			},
 		);
+		this.delivery = delivery;
 	}
 
 	override push(event: AssistantMessageEvent): void {
@@ -127,7 +138,7 @@ export class AssistantMessageEventStream extends EventStream<AssistantMessageEve
 			this.#firstContentAt = performance.now();
 		if (event.type === "done") this.#time(event.message);
 		else if (event.type === "error") this.#time(event.error);
-		super.push(event);
+		super.push(this.delivery && !this.done ? this.delivery.publish(event) : event);
 	}
 
 	override end(result?: AssistantMessage): void {

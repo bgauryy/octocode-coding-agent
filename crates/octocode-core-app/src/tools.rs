@@ -127,15 +127,14 @@ fn step_hint(step: &Value) -> String {
 }
 
 fn shape_hint(input: &Value) -> Option<String> {
-    let mut steps: Vec<Value> = input
+    let steps = input
         .get("plan")
         .and_then(|plan| plan.get("steps"))
         .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    steps.push(input.get("step").cloned().unwrap_or(Value::Null));
+        .into_iter()
+        .flatten()
+        .chain(input.get("step"));
     let sequence: Vec<String> = steps
-        .iter()
         .map(step_hint)
         .filter(|hint| !hint.is_empty())
         .collect();
@@ -744,10 +743,12 @@ impl Transcript {
 
     /// The tools in the order the transcript first saw them, as views read them.
     pub fn tools(&self) -> impl Iterator<Item = Value> + '_ {
-        self.tool_order
-            .iter()
-            .filter_map(|id| self.tools.get(id))
-            .map(public_tool)
+        self.tool_rows().map(public_tool)
+    }
+
+    /// Filter on ownership and order before copying potentially large result bodies.
+    pub(crate) fn tool_rows(&self) -> impl DoubleEndedIterator<Item = &Value> {
+        self.tool_order.iter().filter_map(|id| self.tools.get(id))
     }
 
     /// Whether the tool already shows the result the tool-result `message` carries (`showsToolResult`).

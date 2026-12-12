@@ -14,9 +14,9 @@ import type { ChildRunInputs, RustCacheFacts } from "./rust-pool-types.ts";
  */
 export class ChildRuns implements ChildRunBinding {
 	readonly runtime: SharedRuntime;
-	readonly #run: Pick<ChildRun, "identity">;
+	readonly #agentId: string;
 	readonly #session: ChildSession;
-	readonly #inputs: (model: Model<Api>) => ChildRunInputs;
+	#inputs: ((model: Model<Api>) => ChildRunInputs) | undefined;
 	#model: () => Model<Api> | undefined = () => undefined;
 	#facts: RustCacheFacts | undefined;
 	#runId: string | undefined;
@@ -29,7 +29,7 @@ export class ChildRuns implements ChildRunBinding {
 		inputs: (model: Model<Api>) => ChildRunInputs,
 	) {
 		this.runtime = runtime;
-		this.#run = run;
+		this.#agentId = run.identity.id;
 		this.#session = session;
 		this.#inputs = inputs;
 		// A resumed child continues the ledger entry its earlier run saved.
@@ -41,9 +41,17 @@ export class ChildRuns implements ChildRunBinding {
 		this.#model = model;
 	}
 
+	// Worker async contexts may outlive their creator. Drop both closures that capture
+	// the child session and its parent once the host finishes, including failed starts.
+	dispose(): void {
+		this.#inputs = undefined;
+		this.#model = () => undefined;
+	}
+
 	start(): RuntimeStartExtras {
+		if (!this.#inputs) throw new Error(`Subagent ${this.#agentId} has already finished.`);
 		const model = this.#model();
-		if (!model) throw new Error(`Subagent ${this.#run.identity.id} has no model: its session chose none.`);
+		if (!model) throw new Error(`Subagent ${this.#agentId} has no model: its session chose none.`);
 		const inputs = this.#inputs(model);
 		const first = (this.#starts += 1) === 1;
 		const { promptCacheKey, cacheRetention } = inputs.endpoint;
@@ -53,7 +61,7 @@ export class ChildRuns implements ChildRunBinding {
 		};
 		return {
 			lane: "subagent",
-			agentId: this.#run.identity.id,
+			agentId: this.#agentId,
 			...(promptCacheKey ? { promptCacheKey } : {}),
 			...(cacheRetention ? { cacheRetention } : {}),
 			...(Object.keys(cache).length > 0 ? { cache } : {}),

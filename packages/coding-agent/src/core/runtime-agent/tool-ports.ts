@@ -18,7 +18,7 @@ import {
 } from "@octocodeai/octocode-agent-core";
 import type { AssistantMessage } from "@octocodeai/octocode-ai";
 import type { PortCallContext } from "./ports.ts";
-import type { EarlyChain, RunState } from "./run-state.ts";
+import type { RunState } from "./run-state.ts";
 
 type Prepare = HostReplyPayload<"tool.prepare">;
 
@@ -96,8 +96,9 @@ export async function toolPrepare(
 	context: PortCallContext<"tool.prepare">,
 ): Promise<Prepare> {
 	const early = request.early;
-	// The partial message an early call reads is mirrored by the unacked deltas before it.
-	await run.drainEvents();
+	// Only an early call needs pending deltas to assemble the partial message. Rust has already
+	// awaited message_end for a normal batch. A sibling's end listener may itself await this tool.
+	if (early) await run.drainEvents();
 	const signal = AbortSignal.any([run.signal, context.signal]);
 	const toolCall = findCall(run, request.toolCallId);
 	const assistantMessage = messageFor(run, early);
@@ -110,50 +111,33 @@ export async function toolPrepare(
 	const earlier = early ? undefined : run.earlyBlocked.get(toolCall.id);
 	if (earlier) {
 		// A clean message keeps an early preparation's result. A truncated message always uses the limit error above.
-		if (earlier.halt) run.halted = true;
 		run.outcomes.set(toolCall.id, { toolCall, result: fromHostResult(earlier.result!), isError: true });
 		return earlier;
 	}
-	// An early call the runtime drops before its batch reaches it is reported discarded, once its hook may have seen it.
-	if (early) {
-		context.signal.addEventListener(
-			"abort",
-			() => {
-				run.reportDiscarded(toolCall.id);
-			},
-			{ once: true },
-		);
-	}
 	let preparation: Awaited<ReturnType<typeof prepareToolCall>> | DeferredToolCall;
 	if (early) {
-		// Early preparations run one after another, in call order: one that fails the gate closes early starts for the
-		// rest of the message, and one that was deferred withdraws the calls queued behind it.
-		const previous = run.earlyChain;
-		let settle: (state: EarlyChain) => void = () => {};
-		run.earlyChain = new Promise<EarlyChain>((resolve) => {
-			settle = resolve;
-		});
-		const last = await previous;
-		if (last !== "open" || !mayStartEarly(run, toolCall)) {
+		// Rust serializes early preparations and withdraws the remaining prefix on deferral or halt.
+		if (!mayStartEarly(run, toolCall)) {
 			run.withdrawn.add(toolCall.id);
-			settle(last === "open" ? "closed" : last);
 			return notEarly(toolCall);
 		}
+		const config = { ...run.config };
+		if (run.config.beforeToolCall) {
+			config.beforeToolCall = (...args) => {
+				run.earlyPolicySeen.add(toolCall.id);
+				return run.config.beforeToolCall!(...args);
+			};
+		}
+		// This port's abort belongs only to the preparation. Later discards arrive through the runtime's event.
+		const discarded = () => run.reportDiscarded(toolCall.id);
+		context.signal.addEventListener("abort", discarded, { once: true });
 		try {
-			const config = { ...run.config };
-			if (run.config.beforeToolCall) {
-				config.beforeToolCall = (...args) => {
-					run.earlyPolicySeen.add(toolCall.id);
-					return run.config.beforeToolCall!(...args);
-				};
-			}
 			preparation = await prepareEarlyToolCall(run.context, assistantMessage, toolCall, config, signal);
 		} finally {
-			settle("open");
+			context.signal.removeEventListener("abort", discarded);
 		}
 		if (preparation.kind === "deferred") {
 			run.withdrawn.add(toolCall.id);
-			run.earlyChain = Promise.resolve("deferred");
 			return notEarly(toolCall);
 		}
 		if (!preparation.sawBeforeToolCall) run.withdrawn.add(toolCall.id);
@@ -171,7 +155,6 @@ export async function toolPrepare(
 			run.earlyBlocked.set(toolCall.id, blocked);
 			return blocked;
 		}
-		if (preparation.halt) run.halted = true;
 		run.outcomes.set(toolCall.id, { toolCall, result: preparation.result, isError: preparation.isError });
 		return blocked;
 	}
@@ -191,12 +174,6 @@ export async function toolPrepare(
 }
 
 const settled = () => undefined;
-const abortion = (signal: AbortSignal) =>
-	new Promise<void>((resolve) => {
-		if (signal.aborted) resolve();
-		else signal.addEventListener("abort", () => resolve(), { once: true });
-	});
-
 /** `tool.execute`: revalidate, execute with updates as chunks, then `afterToolCall`; honours the run's and the call's abort. */
 export async function toolExecute(
 	run: RunState,
@@ -219,7 +196,7 @@ export async function toolExecute(
 			run.config.onAbandonedTools,
 		);
 		// An early call finishes with the batch: `afterToolCall` sees the whole message.
-		if (entry.early) await Promise.race([entry.attached, abortion(context.signal)]);
+		if (entry.early) await entry.attached;
 		const finalized = await finalizeExecutedToolCall(
 			run.context,
 			run.lastAssistant ?? assistantMessage,
@@ -237,8 +214,16 @@ export async function toolExecute(
 		});
 	})();
 	// A cancelled call is abandoned: the agent waits (bounded) for it to end before going idle after a failure.
-	context.signal.addEventListener("abort", () => run.config.onAbandonedTools?.(work.then(settled, settled)), {
-		once: true,
-	});
-	return work;
+	const abandoned = () => {
+		// A withdrawn early call never gets a tool_execution_start.
+		if (entry.early) entry.attach();
+		run.config.onAbandonedTools?.(work.then(settled, settled));
+	};
+	if (context.signal.aborted) abandoned();
+	else context.signal.addEventListener("abort", abandoned, { once: true });
+	try {
+		return await work;
+	} finally {
+		context.signal.removeEventListener("abort", abandoned);
+	}
 }

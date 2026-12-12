@@ -1,7 +1,6 @@
 import { Worker } from "node:worker_threads";
-import { canonicalPath } from "../../../common/src/canonical-path.ts";
 import { enableAutoCheckpoint } from "../db.ts";
-import { closeSharedConnections, sharedDatabase } from "../db-shared.ts";
+import { sharedDatabase } from "../db-shared.ts";
 import { isBusy } from "../sqlite.ts";
 import {
 	type DbWriterLocations,
@@ -14,7 +13,7 @@ import { type DbWriterCommand, type DbWriterResult, type DerivedCommand, runWrit
 import type { TranscriptCommand, TranscriptResult } from "./transcript-mirror.ts";
 import type { HistoryWindows, ArchiveAuditQuery, ArchiveRow } from "../history-archive.ts";
 import type { HousekeepingResult } from "../retention.ts";
-import { stopDbWriter } from "./stop.ts";
+import { markWriterBusy, markWriterIdle, stopDbWriter } from "./stop.ts";
 import { INLINE_TRANSCRIPT_LIMIT, transcriptChars } from "./inline-limit.ts";
 import {
 	DbWriterBusyError,
@@ -53,13 +52,12 @@ interface Waiting {
 }
 
 /**
- * One database writer: a worker thread with its own connection that runs typed commands in submission order, in one
- * transaction or bounded mirror-save steps, and acknowledges after completion. Only data crosses the boundary. One writer per database
- * file: `sharedDbWriter` for the coordination file's bookkeeping (`post`), `sharedMirrorWriter` for the transcript
- * mirror (`submit`); another writer of the same file would only contend for SQLite's single write lock.
+ * One writer per SQLite file. Its thread runs commands in submission order and acknowledges after commit.
+ * Idle threads can retire between commands without losing the writer or its queue.
  */
 export class DbWriter {
 	private worker: Worker | undefined;
+	private readonly workers = new Set<Worker>();
 	private stopping = new Int32Array(new SharedArrayBuffer(4));
 	private ready = false;
 	private inline = false;
@@ -85,13 +83,15 @@ export class DbWriter {
 	) {
 		this.locations = locations;
 		this.role = options.role ?? "coordination";
-		this.entry = options.entry ?? defaultEntry();
+		// The Node bundle ships the writer as its own entry beside the main bundle.
+		this.entry =
+			options.entry ??
+			new URL(import.meta.url.endsWith(".ts") ? "./worker-entry.ts" : "./db-writer-worker.js", import.meta.url);
 		this.readyTimeoutMs = options.readyTimeoutMs ?? READY_TIMEOUT_MS;
 		// A Bun executable embeds only the entries its build names, and this writer's file is not one: there the commands
 		// run on the calling thread, as they did before the writer existed.
 		this.inline = options.entry === undefined && typeof process.versions.bun === "string";
 		if (this.inline) this.fallback = "bun";
-		live.add(this);
 	}
 
 	/** Its mode, why it runs inline, and the work it ran on the calling thread. */
@@ -161,11 +161,13 @@ export class DbWriter {
 			try {
 				// Cloned now: later changes to the caller's objects do not reach the command.
 				worker.postMessage(request);
+				markWriterBusy(worker);
 			} catch (error) {
 				reject(error instanceof Error ? error : new Error(String(error)));
 				return;
 			}
 			this.waiting.set(request.id, { request, resolve, reject });
+			busyWriters.add(this);
 		});
 	}
 
@@ -191,6 +193,16 @@ export class DbWriter {
 		}
 	}
 
+	/** Like close(), rejects outstanding work. Also waits for SQLite connections of retiring workers to close. */
+	async closeAndWait(): Promise<void> {
+		const exits = Array.from(this.workers, (worker) => {
+			worker.ref();
+			return new Promise<void>((resolve) => worker.once("exit", () => resolve()));
+		});
+		this.close();
+		await Promise.all(exits);
+	}
+
 	/** Stop the worker now; unacknowledged commands reject as unavailable. Later commands run on the calling thread. */
 	close(): void {
 		clearTimeout(this.loading);
@@ -198,7 +210,6 @@ export class DbWriter {
 		const worker = this.worker;
 		this.worker = undefined;
 		this.goInline("closed");
-		live.delete(this);
 		this.fail(new DbWriterUnavailableError("Database writer closed"));
 		stopDbWriter(worker, this.stopping);
 	}
@@ -251,7 +262,11 @@ export class DbWriter {
 			if (this.worker === worker) this.receive(message);
 		});
 		worker.on("error", () => this.lost(worker));
-		worker.on("exit", () => this.lost(worker));
+		this.workers.add(worker);
+		worker.once("exit", () => {
+			this.workers.delete(worker);
+			this.lost(worker);
+		});
 		const loading = setTimeout(() => {
 			if (!this.ready) this.lost(worker);
 		}, this.readyTimeoutMs);
@@ -270,6 +285,7 @@ export class DbWriter {
 			this.ready = true;
 			clearTimeout(this.loading);
 			this.loading = undefined;
+			this.settle();
 			return;
 		}
 		const waiting = this.waiting.get(message.id);
@@ -309,24 +325,21 @@ export class DbWriter {
 
 	private settle(): void {
 		if (this.waiting.size > 0) return;
+		busyWriters.delete(this);
+		const worker = this.worker;
+		if (worker && this.ready)
+			markWriterIdle(worker, () => {
+				this.worker = undefined;
+				stopDbWriter(worker, this.stopping);
+			});
 		const idle = this.idle;
 		this.idle = new Set();
 		for (const resolve of idle) resolve();
 	}
 }
 
-/**
- * From source the worker is `worker-entry.ts`. The Node bundle ships that entry built on its own beside the bundle file
- * (`scripts/build/build-coding-agent.mjs`), so a writer thread loads the database code, not the whole bundle. A layout without
- * that file fails the worker's load, and the writer runs inline.
- */
-function defaultEntry(): URL {
-	return new URL(import.meta.url.endsWith(".ts") ? "./worker-entry.ts" : "./db-writer-worker.js", import.meta.url);
-}
-
-const writers = new Map<string, DbWriter>();
-/** Every writer not closed, shared or not: the exit wait covers them all. */
-const live = new Set<DbWriter>();
+/** Keep unacknowledged commands alive even after their session closes. */
+const busyWriters = new Set<DbWriter>();
 let exitHeld = false;
 let exitDeadline: number | undefined;
 
@@ -337,7 +350,7 @@ let exitDeadline: number | undefined;
  * `process.exit` never reaches `beforeExit`: it calls this first.
  */
 export async function drainDbWriters(): Promise<void> {
-	const busy = [...live].filter((writer) => writer.pending > 0);
+	const busy = [...busyWriters];
 	if (busy.length === 0) {
 		exitDeadline = undefined;
 		return;
@@ -353,7 +366,7 @@ function holdExit(): void {
 	if (exitHeld) return;
 	exitHeld = true;
 	process.on("beforeExit", () => {
-		if (![...live].some((writer) => writer.pending > 0)) {
+		if (busyWriters.size === 0) {
 			exitDeadline = undefined;
 			return;
 		}
@@ -361,37 +374,4 @@ function holdExit(): void {
 		const wait = setTimeout(() => undefined, EXIT_DRAIN_MS + 1_000);
 		void drainDbWriters().finally(() => clearTimeout(wait));
 	});
-}
-
-/** The process's writer for this coordination file (bookkeeping, `post`), started at its first command. */
-export function sharedDbWriter(locations: DbWriterLocations): DbWriter {
-	return shared(locations, "coordination", locations.file);
-}
-
-/** The process's writer for this transcript mirror file (`submit`), started at its first command. */
-export function sharedMirrorWriter(locations: DbWriterLocations): DbWriter {
-	return shared(locations, "mirror", locations.mirrorFile);
-}
-
-function shared(locations: DbWriterLocations, role: DbWriterRole, file: string): DbWriter {
-	// A raw hit is the stored canonical key itself, so skipping the filesystem walk skips no symlink resolution.
-	const key = writers.has(file) ? file : canonicalPath(file);
-	let writer = writers.get(key);
-	if (!writer) {
-		writer = new DbWriter(locations, { role });
-		writers.set(key, writer);
-	}
-	return writer;
-}
-
-/** The stats of this process's shared writers, in the order they started. */
-export function dbWriterStats(): DbWriterStats[] {
-	return [...writers.values()].map((writer) => writer.stats());
-}
-
-/** Closes all process-owned agent databases and their writers (tests, process exit); the next access opens fresh ones. */
-export function closeSharedAgentDb(): void {
-	for (const writer of writers.values()) writer.close();
-	writers.clear();
-	closeSharedConnections();
 }

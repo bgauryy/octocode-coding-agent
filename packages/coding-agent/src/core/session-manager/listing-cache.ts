@@ -3,14 +3,15 @@ import { stat } from "node:fs/promises";
 import type { SessionInfo } from "./types.ts";
 
 /**
- * Listings of files this process parsed, by path, with the file's identity then (size, modification and change times,
- * inode). A listing reuses one while the file still has that identity, so reopening the session picker parses only the
- * transcripts that changed since. Bounded by the text held (about that many bytes of mostly ASCII text): once full, a
- * newly parsed file is not kept. A listing reads every file in the same order, so evicting the oldest would evict each
- * file just before it is needed again; keeping the first ones serves them, and a changed file still replaces its own
- * entry. A file that is gone is forgotten when a listing asks for it.
+ * Read by path and file identity. A newest-first scan larger than the budget must not evict its own
+ * earlier results: otherwise the next scan reparses every file, including the newest. A later scan
+ * can displace older entries, so a new or changed session is still admitted when the cache is full.
  */
+let generation = 0;
+export const beginListing = (): number => ++generation;
+
 interface Kept {
+	scan: number;
 	identity: string;
 	info: SessionInfo;
 	/** What the entry counts against the budget. */
@@ -30,6 +31,8 @@ const sizeOf = (info: SessionInfo): number =>
 	info.allMessagesText.length +
 	info.firstMessage.length +
 	info.path.length +
+	info.cwd.length +
+	info.id.length +
 	(info.name?.length ?? 0) +
 	(info.parentSessionPath?.length ?? 0) +
 	ENTRY_OVERHEAD;
@@ -41,11 +44,16 @@ function forget(filePath: string): void {
 	parsedTextLength -= known.size;
 }
 
-function keep(filePath: string, identity: string, info: SessionInfo): void {
+function keep(filePath: string, identity: string, info: SessionInfo, scan: number): void {
 	forget(filePath);
 	const size = sizeOf(info);
-	if (parsedTextLength + size > PARSED_TEXT_MAX) return;
-	parsedInfos.set(filePath, { identity, info, size });
+	if (size > PARSED_TEXT_MAX) return;
+	while (parsedTextLength + size > PARSED_TEXT_MAX) {
+		const oldest = parsedInfos.keys().next().value;
+		if (oldest === undefined || parsedInfos.get(oldest)!.scan >= scan) return;
+		forget(oldest);
+	}
+	parsedInfos.set(filePath, { identity, info, size, scan });
 	parsedTextLength += size;
 }
 
@@ -62,15 +70,22 @@ export async function listedSessionInfo(
 	filePath: string,
 	parse: (stats?: Stats) => Promise<SessionInfo | null>,
 	fileStats?: Stats,
+	scan = beginListing(),
 ): Promise<SessionInfo | null> {
 	const stats = fileStats ?? (await stat(filePath).catch(() => undefined));
 	if (!stats) {
 		forget(filePath);
+		parsing.delete(filePath);
 		return parse();
 	}
 	const identity = fileIdentity(stats);
 	const known = parsedInfos.get(filePath);
-	if (known?.identity === identity) return copy(known.info);
+	if (known?.identity === identity) {
+		known.scan = Math.max(known.scan, scan);
+		parsedInfos.delete(filePath);
+		parsedInfos.set(filePath, known);
+		return copy(known.info);
+	}
 	const running = parsing.get(filePath);
 	if (running?.identity === identity) {
 		const shared = await running.promise.then(copy, () => undefined);
@@ -79,8 +94,11 @@ export async function listedSessionInfo(
 	}
 	const promise = parse(stats).then((info) => {
 		const kept = copy(info);
-		if (kept) keep(filePath, identity, kept);
-		else forget(filePath);
+		// A newer identity may finish first, or the cache may have been cleared while this parse ran.
+		if (parsing.get(filePath)?.promise === promise) {
+			if (kept) keep(filePath, identity, kept, scan);
+			else forget(filePath);
+		}
 		return info;
 	});
 	parsing.set(filePath, { identity, promise });
@@ -99,5 +117,6 @@ export function listedSessionInfoUsage(): { entries: number; size: number } {
 /** Forget every kept listing (tests). */
 export function clearListedSessionInfos(): void {
 	parsedInfos.clear();
+	parsing.clear();
 	parsedTextLength = 0;
 }

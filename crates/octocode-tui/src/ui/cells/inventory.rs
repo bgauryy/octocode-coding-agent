@@ -125,9 +125,39 @@ fn samples() -> Vec<(&'static str, Cell)> {
             ),
         ),
         (
+            "agent activity",
+            tool(
+                json!({"toolCallId":"ag","toolName":"agent","status":"running","startedAt":1_699_999_998_000.0,"text":"",
+            "display":{"kind":"agent","title":"Agent","summary":"Review the footer","outcome":{"text":"3 calls"},
+            "blocks":[{"type":"text","tone":"muted","text":"Read footer.rs"},{"type":"text","tone":"muted","text":"Run footer tests"},{"type":"text","tone":"muted","text":"✻ Checking coverage…"}]}}),
+            ),
+        ),
+        (
+            "task list",
+            tool(
+                json!({"toolCallId":"pl","toolName":"backlog","status":"completed","text":"",
+            "display":{"title":"Plan","blocks":[{"type":"list","text":"Tasks","items":[
+            {"state":"done","text":"Implement"},{"state":"running","text":"Test"},{"state":"waiting","text":"Approve release"}]}]}}),
+            ),
+        ),
+        (
+            "browser",
+            tool(
+                json!({"toolCallId":"br","toolName":"mcp__browser__run","status":"completed","text":"Saved",
+            "arguments":{"plan":{"steps":[{"op":"act","action":"click","ref":"e4"},{"op":"act","action":"fill","text":"hidden input"}]}}}),
+            ),
+        ),
+        (
+            "desktop",
+            tool(
+                json!({"toolCallId":"dt","toolName":"mcp__desktop__launch_app","status":"running","text":"",
+            "arguments":{"name":"Calculator"}}),
+            ),
+        ),
+        (
             "tool running",
             tool(
-                json!({ "toolCallId": "t1", "toolName": "bash", "status": "running", "text": "", "startedAt": 1.0,
+                json!({ "toolCallId": "t1", "toolName": "bash", "status": "running", "text": "", "startedAt": 1_699_999_998_000.0,
                 "display": { "title": "Bash", "summary": "cargo test", "blocks": [] } }),
             ),
         ),
@@ -193,6 +223,24 @@ fn samples() -> Vec<(&'static str, Cell)> {
             ),
         ),
     ]
+}
+
+#[test]
+fn message_inventory_fits_the_terminal_after_resize() {
+    for (name, mut cell) in samples() {
+        for expanded in [false, true] {
+            cell.toggled = expanded;
+            for width in [12, 24, 40, 80, 120] {
+                for line in lay(&cell, width).lines {
+                    assert!(
+                        line.width() <= usize::from(width),
+                        "{name} at {width}: {:?}",
+                        text_of(&line)
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]

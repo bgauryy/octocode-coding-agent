@@ -1,11 +1,10 @@
 import { spawn } from "node:child_process";
 import { adoptTree } from "../../../utils/process-tree.ts";
 import { leadsProcessGroup, trackDetachedChildPid, untrackDetachedChildPid } from "../../../utils/shell.ts";
-import { killShellGroupsNow, SHELL_GROUPS_FILE_ENV, stopShellGroups } from "../../shared/shell-groups.ts";
+import { killShellGroupsNow, stopShellGroups } from "../../shared/shell-groups.ts";
 import { SETTLED_EXIT_MS } from "../liveness.ts";
 import { ChildSupervisor } from "../supervisor/supervisor.ts";
-import { subagentProcessEnv } from "./env.ts";
-import type { ChildResourceFiles } from "./handoff-files.ts";
+import { childEnvironment, type ChildHandoff } from "./child-handoff.ts";
 import { EXIT_GRACE_MS, SUBAGENT_STOP_GRACE_MS, type SubagentOutcome, USER_STOP_GRACE_MS } from "./outcome.ts";
 import { leftBehind } from "./left-behind.ts";
 import { type ChildRun, RunPhase } from "./run-phase.ts";
@@ -17,15 +16,10 @@ import { withStartSlot } from "./start-gate.ts";
 import { hint } from "./caller-hint.ts";
 
 /** What `runChild` prepared before the spawn: the CLI, the request history, and the files the child reads. */
-interface PreparedChild {
+interface PreparedChild extends ChildHandoff {
 	command: string;
 	prefix: string[];
 	history: { limit: number; requests: number };
-	/** The secret the team signs the user's messages with; empty when no file could carry it. */
-	nonce: string;
-	nonceFile: string | undefined;
-	rolePromptFile: string | undefined;
-	resources: ChildResourceFiles;
 }
 
 /** Spawns the child at its turn of the start gate (`withStartSlot`) and supervises it to its report. */
@@ -35,7 +29,7 @@ export function superviseChild(run: ChildRun, prepared: PreparedChild): Promise<
 
 /** `started` gives the start slot back: called when the child is ready, stopped, failed or gone. */
 function spawnChild(run: ChildRun, prepared: PreparedChild, started: () => void): Promise<SubagentOutcome> {
-	const { args, cwd, profile, identity, signal, onSpawn } = run;
+	const { args, cwd, identity, signal, onSpawn } = run;
 	if (signal?.aborted) return Promise.reject(new Error("Subagent cancelled"));
 	const { command, prefix, history, nonce, nonceFile } = prepared;
 	const outputDir = identity.scratch ?? reportDir(identity.id);
@@ -44,19 +38,7 @@ function spawnChild(run: ChildRun, prepared: PreparedChild, started: () => void)
 		// Detached on POSIX so the child leads a process group: cancelling kills its whole tree (MCP servers, Chrome, bash).
 		const child = spawn(command, [...prefix, ...args], {
 			cwd,
-			env: {
-				...subagentProcessEnv(
-					profile,
-					process.env,
-					identity,
-					nonceFile,
-					prepared.rolePromptFile,
-					prepared.resources.skillSnapshotFile,
-					prepared.resources.mcpServersFile,
-					prepared.resources.parentHeapFile,
-				),
-				...(shellGroups ? { [SHELL_GROUPS_FILE_ENV]: shellGroups } : {}),
-			},
+			env: childEnvironment(run, process.env, prepared),
 			stdio: ["pipe", "pipe", "pipe"],
 			detached: leadsProcessGroup(),
 		});
@@ -102,7 +84,7 @@ function spawnChild(run: ChildRun, prepared: PreparedChild, started: () => void)
 			prompted: () => phase.prompted(),
 		});
 		const shutdown = new ChildShutdown({
-			pid: child.pid,
+			child,
 			closeInput: commands.closeInput,
 			abort: () => supervisor.state.running && commands.abort(),
 			settled: () => supervisor.state.settledSeen,

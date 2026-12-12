@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type AgentDb, itemMetrics } from "../../../db/src/api.ts";
+import { sessionMirrorSettled } from "../../src/core/session-manager/mirror.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import type { BacklogStore } from "../../src/octocode/backlog/store.ts";
 import { openAgentDb } from "../../src/storage/database.ts";
@@ -23,10 +24,12 @@ beforeEach(() => {
 	db = openAgentDb(path.join(dir, "db"));
 	store = fixtureBacklog(() => db, "repo");
 });
-afterEach(() => {
+afterEach(async () => {
 	stop();
+	const settled = await sessionMirrorSettled();
 	db.close();
 	fs.rmSync(dir, { recursive: true, force: true });
+	if (!settled) throw new Error("Session mirror did not settle before teardown");
 });
 
 const add = (title: string) => store.add({ title, why: "w", goal: "g", createdBy: "user" });
@@ -62,6 +65,7 @@ async function session(self: string, startedFor?: string) {
 	const emit = (event: string) => f.emit(event, { type: event, messages: [] }, ctx);
 	await emit("session_start");
 	return {
+		board,
 		request: (cost: number, afterMs = 1000) => {
 			clock.at += afterMs;
 			manager.appendMessage(reply(cost));
@@ -80,6 +84,34 @@ const rows = () =>
 		.map((row) => ({ ...row }));
 
 describe("booking requests to items", () => {
+	it("restores an earlier failed item write after a later flush completes", async () => {
+		const s = await session(main.id);
+		const started = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const post = s.board.post;
+		let calls = 0;
+		s.board.post = async (batch) => {
+			if (++calls !== 1) return post(batch);
+			started.resolve();
+			await release.promise;
+			throw new Error("writer busy");
+		};
+		s.request(0.5);
+		const first = s.flush();
+		try {
+			await started.promise;
+			s.request(0.25);
+			await s.flush();
+		} finally {
+			release.resolve();
+			await first;
+		}
+		expect(rows()).toMatchObject([{ requests: 1, cost: 0.25 }]);
+		await s.flush();
+		await s.flush();
+		expect(rows()).toMatchObject([{ requests: 2, cost: 0.75 }]);
+	});
+
 	it("follows the order: ongoing step's item, then the child's item, then the one held item, else unattributed", () => {
 		expect(focusOf({ store, self: main.id })).toEqual({ itemSeq: 0, taskSeq: 0, basis: "unattributed", held: "" });
 		const one = claim("one");

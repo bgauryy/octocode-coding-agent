@@ -1,3 +1,4 @@
+import { taskProgressState } from "@octocodeai/octocode-contracts/backlogs";
 import type { ItemRun, ItemSpend, ItemStateSpan, SnapshotItem } from "@octocodeai/octocode-contracts/snapshot";
 import { type BoardColumnKey, COLUMN_TITLES, cycleTime, inQa } from "./backlog.ts";
 import { shownState } from "./hierarchy.ts";
@@ -50,7 +51,9 @@ export function boardColumnOf(it: SnapshotItem, now: number): BoardColumnKey {
 export function stepProgress(it: SnapshotItem): { done: number; total: number } | undefined {
 	if (it.progress) return it.progress.total > 0 ? it.progress : undefined;
 	const steps = (it.tasks ?? []).filter((task) => task.state !== "dropped");
-	return steps.length ? { done: steps.filter((task) => task.state === "done").length, total: steps.length } : undefined;
+	return steps.length
+		? { done: steps.filter((task) => taskProgressState(task) === "done").length, total: steps.length }
+		: undefined;
 }
 
 const IN_STATE: Record<BoardColumnKey, string> = {

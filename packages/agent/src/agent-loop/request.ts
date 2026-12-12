@@ -46,9 +46,8 @@ export async function prepareProviderRequest(
 		const messages = (await config.getSteeringMessages?.()) ?? [];
 		if (!messages.length) break;
 		const batch = { kind: "steer" as const, messages };
-		config.onInputSelected?.(batch);
 		const commit = inputCommitter(context, recorded, emit, config.syncTools);
-		if (await commitInputBatch(batch, [], config, signal, commit)) {
+		if (await commitInputBatch(batch, [], config, signal, commit, config.onInputSelected)) {
 			return { context, config, update, stop: true };
 		}
 	}

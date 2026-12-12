@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import {
 	TERMINAL_BRIDGE_PROTOCOL_VERSION,
 	TERMINAL_TRUST_CHOICES,
+	TerminalResponseDataSchemas,
 	type TerminalClientFrame,
 	type TerminalHostFrame,
 	type TerminalHostMeta,
@@ -27,6 +28,7 @@ import { folderTrustView, type TrustChoice, type TrustPromptInput } from "../../
 import { askDialog, type DialogPorts } from "./dialog.ts";
 import { hostSettings } from "./meta.ts";
 import { PendingDialogs } from "./pending-dialogs.ts";
+import { FrameDispatcher } from "./dispatch.ts";
 import { type PickerManager, SessionPickers } from "./pick-session.ts";
 import { ClientThemeState } from "./theme.ts";
 import { hostClient, type TerminalClient, TransportClosedError } from "./transport.ts";
@@ -104,10 +106,21 @@ export async function servePreSession<T>(
 	const themeState = new ClientThemeState(hello.terminal?.appearance ?? "unknown", hello.terminal?.colors);
 	const keybindings = KeybindingsManager.create();
 	const pending = new PendingDialogs();
-	const writes: Array<Promise<void>> = [];
+	const writes = new Set<Promise<void>>();
+	let writeFailure: { error: unknown } | undefined;
 	const send = (frame: TerminalHostFrame) => {
 		try {
-			writes.push(client.send(frame));
+			const task = client.send(frame);
+			if (writes.has(task)) return;
+			writes.add(task);
+			void task.then(
+				() => writes.delete(task),
+				(error: unknown) => {
+					writes.delete(task);
+					writeFailure = { error };
+					client.kill();
+				},
+			);
 		} catch (error) {
 			if (!(error instanceof TransportClosedError)) throw error;
 		}
@@ -155,13 +168,36 @@ export async function servePreSession<T>(
 		}
 	};
 
-	const reading = (async () => {
-		for await (const frame of client.frames) {
+	const answers = new Set<Promise<void>>();
+	const incoming = new FrameDispatcher({
+		handle: async (frame) => {
 			if (frame.type === "ui.response") pending.resolve(frame.response.id, frame.response);
 			else if (frame.type === "terminal.appearance") {
 				themeState.report(frame.appearance, frame.colors);
 				sendMeta();
-			} else if ("id" in frame && frame.type !== "ui.hold") void respond(frame);
+			} else if ("id" in frame && Object.hasOwn(TerminalResponseDataSchemas, frame.type)) await respond(frame);
+		},
+		send,
+		closed: () => client.closed,
+		track: (task) => {
+			answers.add(task);
+			void task.then(
+				() => answers.delete(task),
+				(error: unknown) => {
+					answers.delete(task);
+					writeFailure = { error };
+					client.kill();
+				},
+			);
+		},
+		overloaded: (error) => {
+			writeFailure = { error };
+			client.kill();
+		},
+	});
+	const reading = (async () => {
+		for await (const frame of client.frames) {
+			void incoming.dispatch(frame);
 		}
 	})();
 	// The channel closing leaves nothing to answer: open dialogs take their defaults.
@@ -221,13 +257,18 @@ export async function servePreSession<T>(
 			}
 		},
 	};
+	let result: T;
 	try {
-		return await fn(screen);
+		result = await fn(screen);
 	} finally {
 		// The channel stays open for whatever comes next (more questions, the session): only this reader stops.
 		client.releaseFrames();
-		await Promise.allSettled([...writes, reading.catch(() => {})]);
+		await reading.catch(() => {});
+		// An answer finishing can admit a deferred state report, and either can start another write.
+		while (answers.size > 0 || writes.size > 0) await Promise.allSettled([...writes, ...answers]);
 	}
+	if (writeFailure) throw writeFailure.error;
+	return result;
 }
 
 export interface OpenPreSessionOptions extends PreSessionOptions {

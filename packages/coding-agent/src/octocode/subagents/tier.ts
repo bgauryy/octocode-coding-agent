@@ -212,8 +212,9 @@ export function resolveTierChoice(
 		.filter((model) => !needsImages || model.input === undefined || model.input.includes("image"))
 		.filter((model) => !billing.background || billing.unattended?.(model.ref.provider) !== false);
 	const onPlan = (model: Facts) => billing.plan?.(model.ref.provider) === true;
+	const planOnly = escalatesPlanToMetered(onPlan(top), "metered", billing.allowPlanToMeteredEscalation);
 	if (top.price === undefined) {
-		const model = guessTier(tier, capable, top, onPlan);
+		const model = guessTier(tier, planOnly ? capable.filter(onPlan) : capable, top, onPlan);
 		return { model, guessed: model !== undefined };
 	}
 	const cheaper = (model: Facts) => model.price !== undefined && model.price < top.price!;
@@ -242,7 +243,7 @@ export function resolveTierChoice(
 	const planned = fresh.filter(onPlan);
 	// A child of a plan-billed parent stays on plan billing unless the settings allow per-token escalation: a cheaper
 	// per-token model would turn a flat-rate session into a bill nobody chose.
-	const metered = onPlan(top) && billing.allowPlanToMeteredEscalation !== true ? [] : fresh.filter(cheaper);
+	const metered = planOnly ? [] : fresh.filter(cheaper);
 	const model = (planned.length > 0 ? choose(planned) : undefined) ?? choose(metered);
 	return { model, guessed: false };
 }

@@ -71,3 +71,51 @@ describe("inbox retry batches", () => {
 		}
 	});
 });
+
+describe("synchronous mail handoff failures", () => {
+	it("releases ordinary and retry batches without discarding later handoffs", () => {
+		const store = TeamStore.open(tmp(), path.join(tmp(), "team.sqlite"));
+		try {
+			for (const id of ["a-1", "b-1"]) store.save(member(id));
+			const id = store.send("a-1", ["b-1"], "one", { replyRequired: false }).id!;
+			const inbox = new Inbox();
+			const fail = () => {
+				throw new Error("handoff failed");
+			};
+			expect(() => inbox.deliver(store, "b-1", fail)).toThrow("handoff failed");
+			expect(inbox.awaitingCount).toBe(0);
+			let reject!: () => void;
+			inbox.deliver(store, "b-1", (_batch, rejected) => {
+				reject = rejected;
+				return true;
+			});
+			reject();
+			expect(() => inbox.deliver(store, "b-1", fail)).toThrow("handoff failed");
+			expect(inbox.awaitingCount).toBe(0);
+			inbox.deliver(store, "b-1", () => true);
+			reject();
+			expect(inbox.isUnseen(id)).toBe(true);
+			inbox.seen(store, "b-1", [id]);
+			expect(store.pending("b-1")).toEqual([]);
+		} finally {
+			store.close();
+		}
+	});
+
+	it("allows a failed interrupt to bypass normal mail on the next tick", () => {
+		const { store, inbox, batches, send } = forwardedBelowWatermark([]);
+		try {
+			const id = store.send("a-1", ["b-1"], "stop", { interrupt: true, wake: true, replyRequired: false }).id!;
+			expect(() =>
+				inbox.deliver(store, "b-1", () => {
+					throw new Error("busy");
+				}),
+			).toThrow("busy");
+			expect(inbox.awaitingCount).toBe(1);
+			inbox.deliver(store, "b-1", send);
+			expect(batches[1].map((message) => message.id)).toEqual([id]);
+		} finally {
+			store.close();
+		}
+	});
+});

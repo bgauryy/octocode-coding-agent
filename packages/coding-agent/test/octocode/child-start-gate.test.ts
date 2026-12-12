@@ -31,7 +31,8 @@ vi.mock("node:child_process", async (importOriginal) => ({
 	spawn: vi.fn((command: string) => new FakeChild(command === "node")),
 }));
 
-const { StartGate, MAX_STARTING_CHILDREN } = await import("../../src/octocode/subagents/process/start-gate.ts");
+const { StartGate, MAX_STARTING_CHILDREN, withStartSlot } =
+	await import("../../src/octocode/subagents/process/start-gate.ts");
 const { superviseChild } = await import("../../src/octocode/subagents/process/supervise.ts");
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -69,6 +70,28 @@ describe("StartGate", () => {
 		first();
 		const release = await third;
 		release();
+	});
+
+	it("releases a synchronous startup failure and skips a wait cancelled on grant", async () => {
+		const gate = new StartGate(1);
+		await expect(
+			withStartSlot(
+				undefined,
+				() => {
+					throw new Error("startup");
+				},
+				gate,
+			),
+		).rejects.toThrow("startup");
+		const release = gate.tryAcquire()!;
+		const stop = new AbortController();
+		const start = vi.fn(async () => {});
+		const queued = withStartSlot(stop.signal, start, gate);
+		release();
+		stop.abort();
+		await expect(queued).rejects.toThrow("cancelled");
+		expect(start).not.toHaveBeenCalled();
+		expect(gate.tryAcquire()).toBeTypeOf("function");
 	});
 
 	it("limits to two by default", () => expect(MAX_STARTING_CHILDREN).toBe(2));

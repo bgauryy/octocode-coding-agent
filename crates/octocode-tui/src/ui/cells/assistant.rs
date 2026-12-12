@@ -14,9 +14,7 @@ use crate::protocol::{Annotation, Asset, ContentBlock, Message, MessageStatus};
 use crate::store::Cell;
 use crate::text::{WrapOptions, wrap_plain};
 use crate::theme::Token;
-use crate::ui::cells::notice::{
-    RESPONSE_FOLD_ROWS, blank, fold, pad_of, sanitize, spaces, with_pad,
-};
+use crate::ui::cells::notice::{RESPONSE_FOLD_ROWS, blank, fold, sanitize, spaces, with_pad};
 use crate::ui::cells::{CellLayout, expanded, thinking};
 use crate::ui::component::Ctx;
 use crate::ui::markdown;
@@ -77,14 +75,14 @@ pub fn interrupted_text(message: Option<&str>) -> String {
 }
 
 /// The text of a block whose preview may be shortened: the fetched full text when the asset has arrived.
-pub fn full_text(ctx: &Ctx<'_>, preview: &str, full: Option<&Asset>) -> String {
+pub fn full_text<'a>(ctx: &'a Ctx<'_>, preview: &'a str, full: Option<&Asset>) -> &'a str {
     if let Some(asset) = full
         && let Some(payload) = ctx.store.transcript.assets.get(&asset.id)
         && payload.encoding == "utf8"
     {
-        return payload.data.clone();
+        return &payload.data;
     }
-    preview.to_string()
+    preview
 }
 
 /// One citation row: `[title, url ?? fileId ?? text]` joined by ` · `.
@@ -282,7 +280,7 @@ fn text_layout(
     ctx: &Ctx<'_>,
     width: u16,
 ) -> CellLayout {
-    let pad = pad_of(ctx);
+    let pad = crate::ui::design::output_pad(ctx, width);
     let base = ctx.theme.style(Token::Text);
     let inner = width.saturating_sub(pad);
     let whole = text;
@@ -381,7 +379,7 @@ pub fn attachment_layout(block: &ContentBlock, ctx: &Ctx<'_>, width: u16) -> Cel
 
 /// A footer text (`Text(line, outputPad, 0)`): wrapped inside the output pad on both sides.
 fn footer_rows(text: &str, style: Style, ctx: &Ctx<'_>, width: u16) -> Vec<Line<'static>> {
-    let pad = pad_of(ctx);
+    let pad = crate::ui::design::output_pad(ctx, width);
     with_pad(
         wrap_plain(
             &sanitize(text),
@@ -414,7 +412,7 @@ pub fn layout(
     streams: &mut StreamCaches,
 ) -> CellLayout {
     let theme = ctx.theme;
-    let pad = pad_of(ctx);
+    let pad = crate::ui::design::output_pad(ctx, width);
     let streaming = is_streaming(message);
     let open = expanded(cell, ctx);
     let stop = stop_of(message);
@@ -454,7 +452,7 @@ pub fn layout(
                 if !text.text.trim().is_empty() {
                     let full = full_text(ctx, &text.text, text.full.as_ref());
                     let key = format!("{}\u{0}{}", message.id, text.id);
-                    let mut body = text_layout(streams, &key, &full, streaming, ctx, width);
+                    let mut body = text_layout(streams, &key, full, streaming, ctx, width);
                     for annotation in &text.annotations {
                         let source = annotation_source(annotation);
                         if !source.is_empty() {
@@ -468,13 +466,13 @@ pub fn layout(
             Piece::Block(ContentBlock::Thinking(_)) => {
                 // One run: consecutive thinking blocks.
                 let mut ids: Vec<&str> = Vec::new();
-                let mut texts: Vec<String> = Vec::new();
+                let mut texts: Vec<&str> = Vec::new();
                 while let Some(Piece::Block(ContentBlock::Thinking(thought))) = pieces.get(index) {
                     ids.push(thought.id.as_str());
                     let text = full_text(ctx, &thought.text, thought.full.as_ref());
                     let trimmed = text.trim();
                     if !trimmed.is_empty() {
-                        texts.push(trimmed.to_string());
+                        texts.push(trimmed);
                     }
                     index += 1;
                 }
@@ -489,11 +487,17 @@ pub fn layout(
                     }
                     _ => false,
                 });
-                let joined = texts.join("\n\n");
+                let joined;
+                let text = if let [only] = texts.as_slice() {
+                    *only
+                } else {
+                    joined = texts.join("\n\n");
+                    &joined
+                };
                 let run = thinking::Run {
                     index: runs,
                     ids: &ids,
-                    text: &joined,
+                    text,
                     active: streaming && index == pieces.len(),
                     interrupted,
                     has_visible_after,

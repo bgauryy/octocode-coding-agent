@@ -22,13 +22,13 @@ export interface ScopedDefinition<P extends ProviderEntry = ProviderEntry> {
 }
 
 /** The fields that decide where a provider's requests, and the key they carry, go. */
-const REACH_FIELDS = ["baseUrl", "api", "headers", "apiKey", "auth", "env"] as const;
+const REACH_FIELDS = ["baseUrl", "api", "headers", "apiKey", "auth", "env", "authHeader"] as const;
 
 /** Plain objects merge recursively, the narrower value winning; arrays and scalars are replaced. */
 function mergeValue(wider: unknown, narrower: unknown): unknown {
 	if (narrower === undefined) return wider;
 	if (!isRecord(wider) || !isRecord(narrower)) return narrower;
-	const merged: Entry = { ...wider };
+	const merged: Entry = Object.assign(Object.create(null), wider);
 	for (const [key, value] of Object.entries(narrower)) merged[key] = mergeValue(wider[key], value);
 	return merged;
 }
@@ -74,7 +74,7 @@ function withoutReachFields<P extends ProviderEntry>(provider: P): { provider: P
 		});
 	}
 	if (provider.modelOverrides) {
-		const overrides: Entry = {};
+		const overrides: Entry = Object.create(null);
 		for (const [modelId, override] of Object.entries(provider.modelOverrides)) {
 			const { headers, ...rest } = override;
 			if (headers !== undefined) dropped.push(`modelOverrides.${modelId}.headers`);

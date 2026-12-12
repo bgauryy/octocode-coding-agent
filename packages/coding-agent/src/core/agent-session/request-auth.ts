@@ -21,6 +21,15 @@ function withoutDeletedHeaders(headers: ProviderHeaders | undefined): Record<str
 		: undefined;
 }
 
+function requestAuth(model: RequestAuth["model"], result: AuthResult): RequestAuth {
+	return {
+		model: result.auth.baseUrl ? { ...model, baseUrl: result.auth.baseUrl } : model,
+		apiKey: result.auth.apiKey,
+		headers: withoutDeletedHeaders(result.auth.headers),
+		env: result.env,
+	};
+}
+
 async function getRequiredRequestAuth(
 	modelRuntime: ModelRuntime,
 	model: Model<any>,
@@ -36,15 +45,7 @@ async function getRequiredRequestAuth(
 		}
 		throw error;
 	}
-	if (result) {
-		const requestModel = result.auth.baseUrl ? { ...model, baseUrl: result.auth.baseUrl } : model;
-		return {
-			model: requestModel,
-			apiKey: result.auth.apiKey,
-			headers: withoutDeletedHeaders(result.auth.headers),
-			env: result.env,
-		};
-	}
+	if (result) return requestAuth(model, result);
 
 	const isOAuth = modelRuntime.isUsingOAuth(model.provider);
 	if (isOAuth) {
@@ -77,14 +78,7 @@ export async function getSummarizationRequestAuth(
 	try {
 		const result = await modelRuntime.getAuth(model, { signal });
 		if (!result) return { model, thinkingLevel };
-		const requestModel = result.auth.baseUrl ? { ...model, baseUrl: result.auth.baseUrl } : model;
-		return {
-			model: requestModel,
-			apiKey: result.auth.apiKey,
-			headers: withoutDeletedHeaders(result.auth.headers),
-			env: result.env,
-			thinkingLevel,
-		};
+		return { ...requestAuth(model, result), thinkingLevel };
 	} catch (error) {
 		if (signal?.aborted) throw error;
 		return { model, thinkingLevel };

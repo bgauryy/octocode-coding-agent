@@ -9,6 +9,7 @@ import {
 	dbStamp,
 	deliveries,
 	leases,
+	withoutWaiting,
 } from "../../../../db/src/api.ts";
 import { openTeamFiles, sharedTeamFiles, type TeamFiles } from "./store/files.ts";
 import { agentDbPath } from "../shared/home.ts";
@@ -17,7 +18,7 @@ import type { Ask } from "./asks.ts";
 import { EditLog } from "./edits.ts";
 import { EditingLeases } from "./store/editing.ts";
 import type { DeadLetter, Lease, LeaseConflict, LeaseRequest, Message, SendOptions } from "./model.ts";
-import { BUSY_MS, INBOX_BATCH_SIZE, PRUNE_INTERVAL_MS, QUICK_BUSY_MS } from "./store/limits.ts";
+import { INBOX_BATCH_SIZE, PRUNE_INTERVAL_MS } from "./store/limits.ts";
 import {
 	claimMember,
 	memberTransaction,
@@ -70,8 +71,6 @@ export class TeamStore {
 	/** The event cursor, this connection's own writes and the parent's end hint (`store/presence.ts`). */
 	readonly presence: Presence;
 	private prunedAt = -Infinity;
-	/** Nested `quick` calls: only the outermost restores the long busy wait. */
-	private quickDepth = 0;
 
 	private readonly agent: AgentDb;
 	/** The checkout (worktree root): scopes leases, edits and the paths they name. Not the team's scope. */
@@ -150,14 +149,9 @@ export class TeamStore {
 		return agents.revision(this.db, this.team);
 	}
 
-	/** Runs background work with a short busy wait, so a database held by another process never freezes this one. */
+	/** Background work never waits on a lock. Restore the connection's prior timeout even on nested calls or errors. */
 	quick<T>(work: () => T): T {
-		if (this.quickDepth++ === 0) agents.setBusyTimeout(this.db, QUICK_BUSY_MS);
-		try {
-			return work();
-		} finally {
-			if (--this.quickDepth === 0) agents.setBusyTimeout(this.db, BUSY_MS);
-		}
+		return withoutWaiting(this.db, work);
 	}
 
 	private prune(now = Date.now()): void {

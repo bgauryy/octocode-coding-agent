@@ -1,4 +1,4 @@
-import { TASK_STATES, isOpenTask, type BacklogTask } from "@octocodeai/octocode-contracts/backlogs";
+import { TASK_STATES, isOpenTask, taskProgressState, type BacklogTask } from "@octocodeai/octocode-contracts/backlogs";
 import { storedText } from "@octocodeai/octocode-common/sanitize";
 import { cutText } from "@octocodeai/octocode-common/text";
 import { type AgentDb, type Db, tasks } from "../../../../../db/src/api.ts";
@@ -10,6 +10,9 @@ import { itemAccess, openItemFor, sessionAccess, taskAccess } from "./access.ts"
 import { TaskError, requireTask } from "./reads.ts";
 import { toTask } from "./rows.ts";
 import { ownerKey, refuseSecondOngoing } from "./single-ongoing.ts";
+
+import { unfinishedTask } from "../task-callback-view.ts";
+import { callbackQueue, callbackWrite } from "./callbacks.ts";
 
 const conflict = (task: BacklogTask) => new TaskError(`${task.ref} changed elsewhere — reload it.`, task);
 
@@ -34,6 +37,7 @@ export function addTask(
 	const goal = storedTitle(input.goal);
 	if (!goal) throw new TaskError("A task needs a goal.");
 	const state = input.state ?? "todo";
+	const callbacks = input.callbacks === undefined ? undefined : callbackQueue(input.callbacks);
 	if (state !== "todo" && state !== "ongoing") throw new TaskError("A new task starts todo or ongoing.");
 	refuseSecrets({ goal: input.goal, reason: input.reason });
 	return agentDb.withActor(auditActor(actor), () =>
@@ -45,6 +49,7 @@ export function addTask(
 				seq: tasks.nextTaskSeq(agentDb.db, repo),
 				owner,
 				goal,
+				...(callbacks ? { callbacks: JSON.stringify(callbacks) } : {}),
 				reason: storedText(input.reason),
 				state,
 				assignee: state === "ongoing" ? actor.id : null,
@@ -76,28 +81,37 @@ export function updateTask(
 			if (input.version !== undefined && input.version !== task.version) throw conflict(task);
 			taskAccess(db, repo, task, actor);
 			const state = input.state ?? task.state;
+			const at = now();
+			const callbacks = callbackWrite(task, state, input, actor.id, at);
 			const goal = input.goal === undefined ? task.goal : storedTitle(input.goal);
 			if (!goal) throw new TaskError("A task needs a goal.");
-			if (task.owner.kind === "item" && isOpenTask(state) && !isOpenTask(task.state)) {
+			const progress = taskProgressState({ state, callbacks });
+			const previous = taskProgressState(task);
+			if (task.owner.kind === "item" && isOpenTask(progress) && !isOpenTask(previous)) {
 				if (getItem(db, repo, task.owner.ref)?.state === "done")
 					throw new TaskError(`Reopen ${task.owner.ref} before reopening its task ${task.ref}.`);
 			}
-			if (state === "ongoing" && task.state !== "ongoing") {
+			// A direct report from todo can start the after queue without a separate claim.
+			const claim = state === "ongoing" || (progress === "ongoing" && previous !== "ongoing");
+			if (claim && (previous !== "ongoing" || task.assignee !== actor.id)) {
 				refuseSecondOngoing(db, repo, ownerKey(db, repo, task), actor, task);
 			}
-			const assignee = state === "ongoing" ? actor.id : state === "todo" ? null : (task.assignee ?? null);
+			const assignee = claim ? actor.id : state === "todo" ? null : (task.assignee ?? null);
 			const reason = input.reason === undefined ? task.reason : storedText(input.reason);
-			const result = input.result === undefined ? task.result : storedText(input.result);
+			// A new attempt gets fresh receipts and evidence. The prior result remains in the audit log.
+			const reopened = isOpenTask(state) && !isOpenTask(task.state);
+			const carriedResult = reopened ? "" : task.result;
+			const result = input.callback || input.result === undefined ? carriedResult : storedText(input.result);
 			// An authorized retry with the same result must not advance the version or duplicate the audit entry.
 			if (
 				state === task.state &&
 				goal === task.goal &&
 				reason === task.reason &&
 				result === task.result &&
-				assignee === (task.assignee ?? null)
+				assignee === (task.assignee ?? null) &&
+				JSON.stringify(callbacks) === JSON.stringify(task.callbacks)
 			)
 				return task;
-			const at = now();
 			const changed = tasks.updateTask(
 				db,
 				task.rowId,
@@ -108,6 +122,7 @@ export function updateTask(
 					state,
 					assignee,
 					at,
+					...(callbacks ? { callbacks: JSON.stringify(callbacks) } : {}),
 					doneAt: state === "done" ? (task.doneAt ?? at) : null,
 				},
 				task.version,
@@ -157,7 +172,7 @@ export function reparentTask(
 			taskAccess(agentDb.db, repo, task, actor);
 			const owner = target(agentDb.db, repo, to, actor);
 			// An ongoing step keeps its assignee: the new owner must not already have one ongoing for that assignee.
-			if (task.state === "ongoing" && task.assignee)
+			if (taskProgressState(task) === "ongoing" && task.assignee)
 				refuseSecondOngoing(agentDb.db, repo, owner, { ...actor, id: task.assignee }, task);
 			tasks.reparentTask(agentDb.db, task.rowId, owner, now());
 			return requireTask(agentDb.db, repo, ref);
@@ -181,10 +196,13 @@ export function adoptSessionTasks(
 	if (from === to) return [];
 	return agentDb.withActor(auditActor(actor), () =>
 		agentDb.transaction(() =>
-			tasks.listTasks(agentDb.db, { repo, sessionId: from, states: ["todo", "ongoing"] }).map((row) => {
-				tasks.reparentTask(agentDb.db, row.id, { sessionId: to }, now());
-				return requireTask(agentDb.db, repo, `T${row.seq}`);
-			}),
+			tasks
+				.listTasks(agentDb.db, { repo, sessionId: from })
+				.filter((row) => unfinishedTask(toTask(row)))
+				.map((row) => {
+					tasks.reparentTask(agentDb.db, row.id, { sessionId: to }, now());
+					return requireTask(agentDb.db, repo, `T${row.seq}`);
+				}),
 		),
 	);
 }

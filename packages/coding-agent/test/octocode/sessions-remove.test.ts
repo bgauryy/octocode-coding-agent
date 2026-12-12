@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeSharedAgentDb, transcripts } from "../../../db/src/api.ts";
 import { deleteSessionFile } from "../../src/core/session-manager/delete-file.ts";
 import { sharedAgentDb, sharedTranscriptWriter } from "../../src/storage/database.ts";
@@ -46,6 +46,35 @@ function fixture(id: string, pid: number | null = null) {
 }
 
 describe("removeSessions", () => {
+	it("scans each directory once and preserves files with similar suffixes", async () => {
+		const index = new SessionIndex(sharedAgentDb());
+		const one = fixture("batch");
+		const dir = path.dirname(one.file);
+		const keep = [one.file + ".notes.bak", one.file + ".checkpoint-notes.txt", one.file + ".checkpoint-abc.md.bak"];
+		for (const file of keep) fs.writeFileSync(file, "unrelated");
+		const targets = Array.from({ length: 12 }, (_, i) => ({
+			id: "batch-" + i,
+			file: path.join(dir, "batch-" + i + ".jsonl"),
+		}));
+		for (const { file } of targets) {
+			fs.writeFileSync(file, "old");
+			fs.writeFileSync(file + ".paid-summary.json", "summary");
+			fs.writeFileSync(file + ".12.bak", "old");
+		}
+		const spy = vi.spyOn(fs.promises, "readdir");
+		try {
+			const result = await removeSessions(index, [{ id: "batch", file: one.file }, ...targets]);
+			expect(result.failed).toEqual([]);
+			expect(spy.mock.calls.filter(([folder]) => folder === dir)).toHaveLength(1);
+			for (const file of keep) expect(fs.existsSync(file)).toBe(true);
+			for (const { file } of targets) {
+				expect(fs.existsSync(file + ".paid-summary.json")).toBe(false);
+				expect(fs.existsSync(file + ".12.bak")).toBe(false);
+			}
+		} finally {
+			spy.mockRestore();
+		}
+	});
 	it("removes the checkpoints and backups saved beside the transcript, and leaves other sessions' alone", async () => {
 		const index = new SessionIndex(sharedAgentDb());
 		const one = fixture("s-siblings");

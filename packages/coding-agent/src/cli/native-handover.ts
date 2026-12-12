@@ -64,7 +64,7 @@ export function resolveNativeBinary(
 function wantsNativeLauncher(env: NodeJS.ProcessEnv = process.env): boolean {
 	if (process.platform === "win32") return false;
 	if (env[HOST_FD_ENV] !== undefined || env[LAUNCHED_ENV] !== undefined) return false;
-	return process.stdin.isTTY === true && process.stdout.isTTY === true;
+	return process.stdin.isTTY && process.stdout.isTTY;
 }
 
 /**

@@ -1,5 +1,6 @@
 import type { ChangeNoticePorts, HeldPath, OwnTargets } from "./types.ts";
-import fs from "node:fs";
+import { FileState, type Signature, pathIsDir, trackFolder } from "./file-state.ts";
+
 import path from "node:path";
 import type {
 	ChangeEvent,
@@ -23,10 +24,8 @@ const MAX_BUFFERED = 1000;
 const WRITER_SLACK_MS = 10_000;
 /** A change this soon after one of the session's writing tools ended is its own when nobody else recorded it. */
 const OWN_TAIL_MS = 2_000;
-/** Own-write windows kept between flushes. */
-const MAX_OWN_WINDOWS = 64;
-/** Files of a held file's folder the backstop stats. */
-const MAX_FOLDER_FILES = 64;
+/** Completed writes kept between flushes. Live writes retain ownership until they finish. */
+const MAX_OWN_WINDOWS = 256;
 /** Agent edits elsewhere read per flush for an import of a held file. */
 const MAX_IMPORTER_READS = 20;
 
@@ -44,19 +43,20 @@ export class ChangeNotices {
 	private readonly now: () => number;
 	/** The session's one native watcher (filtering and settling run in Rust) and the folders it watches, with their depth. */
 	private watcher: NativeDirWatch | undefined;
+	private heldPaths = new Set<string>();
+	private watchedRoot: string | undefined;
+	private watchGeneration = 0;
 	private watched = new Map<string, boolean>();
 	private files = new Map<string, HeldPath>();
 	private dirs = new Map<string, HeldPath>();
 	private imports = new Map<string, string>();
 	private parents = new Map<string, string>();
-	private buffer: Array<ChangeEvent & { file: string }> = [];
+	private buffer: ChangeEvent[] = [];
 	private deferred: ChangeEvent[] = [];
 	private lastNotified: Record<string, number> = {};
-	private missing = new Set<string>();
+	private state = new FileState();
 	/** When the session's own writes ran and what each targets; an open one ends at Infinity. */
 	private ownWindows: OwnWindow[] = [];
-	/** The last seen stat of each held file and import, for the backstop scan. */
-	private signatures = new Map<string, string | undefined>();
 	private lastFlush: number;
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private running = false;
@@ -70,11 +70,14 @@ export class ChangeNotices {
 	/** Rereads what the session holds and watches it: held files' folders, held folders at every depth, imports' folders. */
 	refresh(): void {
 		const root = this.ports.workspace();
+		if (this.watchedRoot && this.watchedRoot !== root) this.stop();
+		this.watchedRoot = root;
 		const held = root ? this.ports.held() : [];
 		this.files = new Map();
 		this.dirs = new Map();
 		this.imports = new Map();
 		this.parents = new Map();
+		this.state.begin();
 		const wanted = new Map<string, boolean>();
 		for (const entry of held) {
 			const absolute = path.resolve(root!, entry.path);
@@ -86,25 +89,32 @@ export class ChangeNotices {
 				continue;
 			}
 			this.files.set(absolute, shown);
-			this.track(absolute);
-			if (!this.parents.has(path.dirname(absolute)) && this.ports.related()) this.trackFolder(path.dirname(absolute));
+			this.state.track(absolute);
+			if (!this.parents.has(path.dirname(absolute)) && this.ports.related())
+				trackFolder(path.dirname(absolute), (file) => this.state.track(file));
 			this.parents.set(path.dirname(absolute), shown.path);
 			if (!wanted.has(path.dirname(absolute))) wanted.set(path.dirname(absolute), false);
 			if (!this.ports.related()) continue;
 			for (const target of directImports(absolute)) {
 				if (!this.imports.has(target)) this.imports.set(target, shown.path);
-				this.track(target);
+				this.state.track(target);
 				if (!wanted.has(path.dirname(target))) wanted.set(path.dirname(target), false);
 			}
 		}
-		for (const file of this.signatures.keys())
-			if (!this.files.has(file) && !this.imports.has(file) && !this.parents.has(path.dirname(file)))
-				this.signatures.delete(file);
-		if (!root) return;
+		this.state.prune((file) => this.ports.related() && this.parents.has(path.dirname(file)));
+		this.heldPaths = new Set([...this.files.values(), ...this.dirs.values()].map((entry) => entry.path));
+		if (!root || wanted.size === 0) return this.stop();
+		this.buffer = this.buffer.filter((event) => this.heldPaths.has(event.heldPath));
+		this.deferred = this.deferred.filter((event) => this.heldPaths.has(event.heldPath));
+		if (!this.deferred.length) this.arm(undefined);
 		const keep = [...wanted].slice(0, MAX_ROOTS);
-		this.watcher ??= (this.ports.watcher ?? openDirWatch)(root, (events) => {
-			for (const event of events) this.saw(event);
-		});
+		if (!this.watcher) {
+			const generation = ++this.watchGeneration;
+			this.watcher = (this.ports.watcher ?? openDirWatch)(root, (events) => {
+				// A native callback queued before stop can arrive in a different session.
+				if (this.watchGeneration === generation) for (const event of events) this.saw(event);
+			});
+		}
 		for (const [dir, recursive] of this.watched)
 			if (!keep.some(([want, deep]) => want === dir && deep === recursive)) {
 				this.watcher.unwatch(dir);
@@ -131,9 +141,14 @@ export class ChangeNotices {
 	writeStarted(targets: OwnTargets): () => void {
 		const window: OwnWindow = { start: this.now(), end: Infinity, targets };
 		this.ownWindows.push(window);
-		if (this.ownWindows.length > MAX_OWN_WINDOWS) this.ownWindows.shift();
+
 		return () => {
-			if (window.end === Infinity) window.end = this.now();
+			if (window.end !== Infinity) return;
+			window.end = this.now();
+			if (this.ownWindows.length > MAX_OWN_WINDOWS) {
+				const completed = this.ownWindows.filter((w) => w.end !== Infinity);
+				if (completed.length > MAX_OWN_WINDOWS) this.ownWindows.splice(this.ownWindows.indexOf(completed[0]), 1);
+			}
 		};
 	}
 
@@ -185,53 +200,20 @@ export class ChangeNotices {
 		return beside ? { relation: "parent", held: { path: beside } } : undefined;
 	}
 
-	/** Backstops the first files of a held file's folder: a folder sibling's change is seen even when the watcher is silent. */
-	private trackFolder(dir: string): void {
-		// A held file in a folder not made yet: nothing beside it to watch.
-		if (!pathIsDir(dir)) return;
-		const entries = fs.readdirSync(dir, { withFileTypes: true, encoding: "utf8" });
-		for (const entry of entries.filter((each) => each.isFile()).slice(0, MAX_FOLDER_FILES))
-			this.track(path.join(dir, entry.name));
-	}
-
-	/** Starts the backstop for a held file or import: its stat now is the baseline. */
-	private track(file: string): void {
-		if (!this.signatures.has(file)) this.signatures.set(file, signature(file));
-	}
-
-	/**
-	 * The backstop for a watcher that went silent (macOS fseventsd stalls): a held file or import whose stat differs from
-	 * the last one seen counts as changed at its mtime, unless the watcher already reported it.
-	 */
-	private scan(): void {
-		for (const [file, seen] of this.signatures) {
-			const next = signature(file);
-			if (next === seen) continue;
-			this.signatures.set(file, next);
-			if (this.buffer.some((event) => event.file === file)) continue;
-			const mtime = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
-			this.saw({ file, exists: next !== undefined, at: mtime ?? this.now() }, mtime !== undefined);
-		}
-	}
-
-	private saw(event: DirEvent, exact = false): void {
+	private saw(event: DirEvent, scanned?: Signature): void {
 		const root = this.ports.workspace();
 		const found = root ? this.relation(event.file) : undefined;
 		if (!root || !found) return;
-		if (this.signatures.has(event.file)) this.signatures.set(event.file, signature(event.file));
-		const wasMissing = this.missing.has(event.file);
-		if (event.exists) this.missing.delete(event.file);
-		else this.missing.add(event.file);
-		const at = Math.trunc(event.at);
+		const wasMissing = this.state.observe(event, scanned, MAX_BUFFERED);
+		const at = Math.max(0, Math.trunc(event.at));
 		this.buffer.push({
-			file: event.file,
 			path: slash(path.relative(root, event.file)),
 			kind: !event.exists ? "removed" : wasMissing ? "created" : "changed",
 			atMs: at,
 			relation: found.relation,
 			heldPath: found.held.path,
 			...(found.held.item ? { item: found.held.item } : {}),
-			...this.ownAt(root, event.at, exact),
+			...this.ownAt(root, event.at, scanned !== undefined),
 		});
 		if (this.buffer.length > MAX_BUFFERED) this.buffer.splice(0, this.buffer.length - MAX_BUFFERED);
 	}
@@ -270,13 +252,15 @@ export class ChangeNotices {
 		const now = this.now();
 		const since = this.lastFlush;
 		this.lastFlush = now;
-		if (!root) return undefined;
-		this.scan();
-		const pending = [...this.deferred, ...this.buffer.map(({ file: _file, ...event }) => event)];
+		if (!root || root !== this.watchedRoot || !this.heldPaths.size) return undefined;
+		this.state.scan(this.now, (event, scanned) => this.saw(event, scanned));
+		const pending = [...this.deferred, ...this.buffer];
 		const oldest = Math.min(since, ...pending.map((event) => event.atMs));
 		const edits = this.ports.edits(oldest - WRITER_SLACK_MS);
+		const writers = new Map<string, (typeof edits)[number]>();
+		for (const edit of edits) if (!writers.has(edit.path)) writers.set(edit.path, edit);
 		const events = [
-			...pending.map((event) => withWriter(event, edits)),
+			...pending.map((event) => withWriter(event, writers.get(event.path))),
 			...this.importers(
 				root,
 				self,
@@ -320,10 +304,15 @@ export class ChangeNotices {
 		const hook = this.ports.hook;
 		if (!hook || entries.length === 0) return;
 		// A hook is user code that answers a notice: a writer-less change while it runs is its own, so a notice never feeds itself.
-		const ended = this.writeStarted("hook");
+		const generation = this.watchGeneration;
 		this.hooks = this.hooks.then(async () => {
+			if (generation !== this.watchGeneration) return;
+			const ended = this.writeStarted("hook");
 			try {
-				for (const entry of entries) await hook(entry);
+				for (const entry of entries) {
+					if (generation !== this.watchGeneration) break;
+					if (this.heldPaths.has(entry.heldPath)) await hook(entry);
+				}
 			} finally {
 				ended();
 			}
@@ -345,11 +334,26 @@ export class ChangeNotices {
 		this.timer.unref?.();
 	}
 
-	/** Stops watching and drops what was buffered. */
-	stop(): void {
+	private closeWatcher(): void {
+		this.watchGeneration++;
 		this.watcher?.stop();
 		this.watcher = undefined;
 		this.watched.clear();
+	}
+
+	/** Stops watching and drops what was buffered. */
+	stop(): void {
+		this.closeWatcher();
+		this.watchedRoot = undefined;
+		this.heldPaths.clear();
+		this.ownWindows = [];
+		this.files.clear();
+		this.dirs.clear();
+		this.parents.clear();
+		this.imports.clear();
+		this.state = new FileState();
+		this.lastNotified = {};
+		this.lastFlush = this.now();
 		if (this.timer) clearTimeout(this.timer);
 		this.timer = undefined;
 		this.buffer = [];
@@ -357,20 +361,9 @@ export class ChangeNotices {
 	}
 }
 
-/** A file's identity and content stamp, or undefined when it is missing. */
-function signature(file: string): string | undefined {
-	const stats = fs.statSync(file, { throwIfNoEntry: false });
-	return stats && `${stats.mtimeMs}:${stats.ctimeMs}:${stats.size}:${stats.ino}`;
-}
-
-const pathIsDir = (absolute: string): boolean =>
-	fs.statSync(absolute, { throwIfNoEntry: false })?.isDirectory() ?? false;
-
 /** The event with the writer the edit log names: its newest row for the path no earlier than the change minus the slack. */
-function withWriter(event: ChangeEvent, edits: ReturnType<ChangeNoticePorts["edits"]>): ChangeEvent {
-	if (event.writer) return event;
-	const row = edits.find((edit) => edit.path === event.path && edit.at >= event.atMs - WRITER_SLACK_MS);
-	return row ? { ...event, writer: row.agent } : event;
+function withWriter(event: ChangeEvent, row?: ReturnType<ChangeNoticePorts["edits"]>[number]): ChangeEvent {
+	return !event.writer && row && row.at >= event.atMs - WRITER_SLACK_MS ? { ...event, writer: row.agent } : event;
 }
 
 /** What the newest recorded writer of each path said its change was for. */

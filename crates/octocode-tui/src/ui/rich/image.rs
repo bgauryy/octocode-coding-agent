@@ -62,6 +62,8 @@ const REBUILD_DEBOUNCE: Duration = Duration::from_millis(120);
 const BUILD_POLL: Duration = Duration::from_millis(50);
 /// A build still running after this long has failed (a stuck decoder must not poll forever).
 const BUILD_TIMEOUT: Duration = Duration::from_secs(10);
+/// Bound concurrent payload copies and image decodes, including old sessions and timed-out builds.
+const MAX_WORKERS: usize = 2;
 /// Encoded bytes read for the header probe (PNG, GIF and WebP headers are far smaller; JPEG may need the rest).
 const HEADER_PREFIX: usize = 64 * 1024;
 
@@ -475,6 +477,7 @@ pub struct ImageState {
     failed: HashSet<ImageKey>,
     first_wanted: HashMap<ImageKey, Instant>,
     finished: Arc<Mutex<Finished>>,
+    workers: OnceLock<Arc<tokio::sync::Semaphore>>,
     requested: HashSet<String>,
     wanted: Vec<String>,
     clock: u64,
@@ -535,9 +538,8 @@ impl ImageState {
         self.first_wanted.clear();
         self.requested.clear();
         self.wanted.clear();
-        if let Ok(mut finished) = self.finished.lock() {
-            finished.clear();
-        }
+        // A previous worker may finish after a new session has reused the same key.
+        self.finished = Arc::default();
         self.drew_kitty = false;
         sequence
     }
@@ -639,6 +641,14 @@ impl ImageState {
         if now.saturating_duration_since(since) < REBUILD_DEBOUNCE && self.has_other_width(key) {
             return true;
         }
+        let workers = self
+            .workers
+            .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(MAX_WORKERS)));
+        let Ok(permit) = Arc::clone(workers).try_acquire_owned() else {
+            // Retry on the next draw, without copying the payload or queuing another thread.
+            return now.saturating_duration_since(since) < BUILD_TIMEOUT;
+        };
+        self.first_wanted.remove(key);
         let mut picker = self.picker.get_or_insert_with(Picker::halfblocks).clone();
         if picker.protocol_type() != protocol {
             picker.set_protocol_type(protocol);
@@ -649,6 +659,7 @@ impl ImageState {
         let spawned = std::thread::Builder::new()
             .name(WORKER_THREAD.to_string())
             .spawn(move || {
+                let _permit = permit;
                 let result = guard_panics(|| build(&data, &picker, size));
                 if let Ok(mut guard) = finished.lock() {
                     guard.push((worker_key, result));
@@ -1107,6 +1118,43 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         panic!("the build never failed");
+    }
+
+    #[test]
+    fn session_switch_isolates_old_completions_and_keeps_the_worker_limit() {
+        let mut state = ImageState::default();
+        let old = Arc::clone(&state.finished);
+        let workers = Arc::new(tokio::sync::Semaphore::new(MAX_WORKERS));
+        let _busy = workers.try_acquire_many(MAX_WORKERS as u32).unwrap();
+        state.workers.set(Arc::clone(&workers)).unwrap();
+        state.reset(false);
+        let key = ImageKey {
+            asset_id: "same".into(),
+            revision: None,
+            cols: 4,
+            protocol: 1,
+        };
+        let payload = AssetPayload {
+            asset: asset("same", 3),
+            encoding: "base64".into(),
+            data: String::new(),
+        };
+        let now = Instant::now();
+        let size = Size::new(4, 2);
+        assert!(state.ensure(&key, &payload, ProtocolType::Kitty, size, now));
+        assert!(state.building.is_empty());
+        assert!(!state.ensure(
+            &key,
+            &payload,
+            ProtocolType::Kitty,
+            size,
+            now + BUILD_TIMEOUT
+        ));
+        state.building.insert(key.clone(), now);
+        old.lock().unwrap().push((key.clone(), Err("old".into())));
+        state.poll();
+        assert!(state.building.contains_key(&key));
+        assert!(!state.failed.contains(&key));
     }
 
     #[test]

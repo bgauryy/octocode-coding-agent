@@ -58,10 +58,11 @@ describe("AgentSession retry.fallbackModels", () => {
 	async function createSession(
 		fallbackModels: string[],
 		error: string | string[] = "429 insufficient_quota: You exceeded your current quota",
+		fails: (model: string, request: number) => boolean = (model) => model === PRIMARY,
 	) {
 		const calls: string[] = [];
 		const errors = Array.isArray(error) ? error : [error];
-		let primaryCalls = 0;
+		let failures = 0;
 		const agent = new Agent({
 			getApiKey: () => "test-key",
 			initialState: { model: getBuiltinModel("anthropic", PRIMARY), systemPrompt: "Test", tools: [] },
@@ -69,8 +70,8 @@ describe("AgentSession retry.fallbackModels", () => {
 				calls.push(model.id);
 				const stream = createAssistantMessageEventStream();
 				queueMicrotask(() => {
-					if (model.id === PRIMARY) {
-						const errorMessage = errors[Math.min(primaryCalls++, errors.length - 1)];
+					if (fails(model.id, calls.length)) {
+						const errorMessage = errors[Math.min(failures++, errors.length - 1)];
 						const msg = reply(model.id, "", { stopReason: "error", errorMessage });
 						stream.push({ type: "start", partial: msg });
 						stream.push({ type: "error", reason: "error", error: msg });
@@ -106,6 +107,32 @@ describe("AgentSession retry.fallbackModels", () => {
 		});
 		return { session, calls, retries, retryEnds };
 	}
+
+	it("skips the same failing model even with cooldown disabled", async () => {
+		const created = await createSession(
+			[`anthropic/${PRIMARY}`, `anthropic/${FALLBACK}`],
+			undefined,
+			(model, request) => model === PRIMARY && request < 6,
+		);
+		created.session.settingsManager.applyOverrides({ retry: { fallbackCooldownMs: 0 } });
+		await created.session.prompt("Test");
+		expect(created.calls).toEqual([PRIMARY, FALLBACK]);
+	});
+
+	it("does not alternate two failing models, but a fresh prompt may use them again", async () => {
+		const created = await createSession(
+			[`anthropic/${FALLBACK}`, `anthropic/${PRIMARY}`],
+			undefined,
+			(_model, request) => request <= 2,
+		);
+		created.session.settingsManager.applyOverrides({ retry: { fallbackCooldownMs: 0 } });
+		await created.session.prompt("first");
+		expect(created.calls).toEqual([PRIMARY, FALLBACK]);
+		expect(created.session.lastRunOutcome?.status).toBe("failed");
+		await created.session.prompt("second");
+		expect(created.calls).toEqual([PRIMARY, FALLBACK, FALLBACK]);
+		expect(created.session.lastRunOutcome?.status).toBe("completed");
+	});
 
 	it.each(["hidden", "disabled"])("skips a %s fallback candidate before checking its credentials", async (reason) => {
 		const created = await createSession([`anthropic/${FALLBACK}`]);

@@ -102,13 +102,11 @@ export interface CodemodeOutcome {
 
 class Executor {
 	scripts = 0;
-	busy = false;
 	dead = false;
 	/** Retires this executor if it is still idle when it fires (`CodemodeExecutors.release`). */
 	idleTimer: NodeJS.Timeout | undefined;
 	private readonly listeners = new Set<(message: ExecutorMessage) => void>();
 	readonly ready: Promise<void>;
-	/** Settles when the process exits: one listener for the process's whole life, however many scripts it runs. */
 	private readonly exit: Promise<void>;
 	private lastError = "";
 	private readonly child: ChildProcessWithoutNullStreams;
@@ -117,7 +115,11 @@ class Executor {
 	constructor(child: ChildProcessWithoutNullStreams, release: () => void) {
 		this.child = child;
 		this.release = release;
-		this.exit = new Promise((resolve) => child.once("exit", () => resolve()));
+		// Failed spawns emit error and close without exit. They must free the pool slot too.
+		this.exit = new Promise((resolve) => {
+			child.once("exit", () => resolve());
+			child.once("close", () => resolve());
+		});
 		// An executor that dies while an answer is on its way must not turn the write into an unhandled EPIPE.
 		child.stdin.on("error", () => undefined);
 		const lines = createInterface({ input: child.stdout, crlfDelay: Number.POSITIVE_INFINITY });
@@ -146,8 +148,8 @@ class Executor {
 			this.listeners.add(onReady);
 			child.once("exit", (code, signal) => {
 				clearTimeout(timer);
+				if (!this.dead) this.release();
 				this.dead = true;
-				this.release();
 				reject(new Error(`the codemode executor exited (${signal ?? code}) ${this.stderrTail()}`.trim()));
 			});
 			child.once("error", (error) => {
@@ -165,9 +167,13 @@ class Executor {
 		return tail ? `: ${tail}` : "";
 	}
 
-	on(listener: (message: ExecutorMessage) => void): () => void {
+	on(listener: (message: ExecutorMessage) => void, stopped: () => void): () => void {
+		this.child.once("exit", stopped);
 		this.listeners.add(listener);
-		return () => this.listeners.delete(listener);
+		return () => {
+			this.listeners.delete(listener);
+			this.child.off("exit", stopped);
+		};
 	}
 
 	write(message: object): void {
@@ -219,7 +225,6 @@ export class CodemodeExecutors {
 
 	/** Hands `executor` back after a script: idle for the next one (retired after `idleMs`), or ended. */
 	private release(executor: Executor): void {
-		executor.busy = false;
 		if (executor.dead || this.closed || executor.scripts >= MAX_SCRIPTS_PER_PROCESS) executor.kill("retired");
 		else {
 			this.idle.push(executor);
@@ -259,18 +264,10 @@ export class CodemodeExecutors {
 		void executor.exited().then(() => {
 			clearTimeout(executor.idleTimer);
 			this.all.delete(executor);
+			const index = this.idle.indexOf(executor);
+			if (index >= 0) this.idle.splice(index, 1);
 			this.wake();
 		});
-		try {
-			await executor.ready;
-		} catch (error) {
-			executor.kill("failed to start");
-			throw error;
-		}
-		if (this.closed) {
-			executor.kill("the session ended");
-			throw new Error("the session ended");
-		}
 		return executor;
 	}
 
@@ -301,12 +298,26 @@ export class CodemodeExecutors {
 			});
 		}
 		this.starting++;
+		let executor: Executor;
 		try {
-			const executor = await this.start();
-			return { executor, startMs: Math.round(performance.now() - asked) };
+			executor = await this.start();
 		} finally {
+			// A spawned child counts in all while it starts. A failed launch
+			// has no child exit to wake the next waiting script.
 			this.starting--;
+			if (this.all.size + this.starting < MAX_EXECUTORS) this.wake();
 		}
+		try {
+			await executor.ready;
+		} catch (error) {
+			executor.kill("failed to start");
+			throw error;
+		}
+		if (this.closed) {
+			executor.kill("the session ended");
+			throw new Error("the session ended");
+		}
+		return { executor, startMs: Math.round(performance.now() - asked) };
 	}
 
 	async run(
@@ -322,7 +333,6 @@ export class CodemodeExecutors {
 			this.release(executor);
 			throw new Error("the script was cancelled before it started");
 		}
-		executor.busy = true;
 		executor.scripts++;
 		const timeoutMs = Math.min(script.timeoutMs, CODEMODE_LIMITS.maxTimeoutMs);
 		try {
@@ -352,30 +362,26 @@ export class CodemodeExecutors {
 					timeoutMs + KILL_GRACE_MS,
 				);
 				const onAbort = () => fail("the script was cancelled");
-				signal?.addEventListener("abort", onAbort, { once: true });
-				if (signal?.aborted) {
-					onAbort();
-					return;
-				}
-				const off = executor.on((message) => {
+				const stopped = () => end(new Error(`the codemode executor stopped${executor.stderrTail()}`));
+				const receive = (message: ExecutorMessage) => {
 					if (message.type === "call") {
 						// Call numbers start again at 0 in the next script: an answer after this one ended must not reach it.
 						const answer = (result: CallAnswer) => {
 							if (!settled) executor.write({ type: "result", call: message.call, ...result });
 						};
-						void call(message.name, message.args, calls.signal).then(answer, (error: unknown) =>
-							answer({ ok: false, error: errorMessage(error) }),
-						);
+						const respond = async () => answer(await call(message.name, message.args, calls.signal));
+						void respond().catch((error: unknown) => answer({ ok: false, error: errorMessage(error) }));
 						return;
 					}
 					if (message.type === "done") {
 						const { type: _type, ...rest } = message;
 						end({ ...rest, startMs });
 					}
-				});
-				void executor.exited().then(() => {
-					if (!settled) end(new Error(`the codemode executor stopped${executor.stderrTail()}`));
-				});
+				};
+				const off = executor.on(receive, stopped);
+				signal?.addEventListener("abort", onAbort, { once: true });
+				if (signal?.aborted) return onAbort();
+				if (executor.dead) return stopped();
 				executor.write({ type: "run", code: script.code, tools: script.tools, timeoutMs });
 			});
 		} finally {
@@ -389,7 +395,6 @@ export class CodemodeExecutors {
 		for (const executor of this.idle) clearTimeout(executor.idleTimer);
 		this.idle.length = 0;
 		for (const executor of this.all) executor.kill("the session ended");
-		// Waiting scripts wake to the closed pool and are refused.
 		while (this.waiting.length > 0) this.wake();
 	}
 }

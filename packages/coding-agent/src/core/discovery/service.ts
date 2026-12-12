@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { homedir } from "node:os";
 import { getPiConfigDirs } from "../../config.ts";
 import { applyPrecedence } from "./precedence.ts";
@@ -10,6 +11,11 @@ function inputKey(kind: ConfigKind, input: DiscoverInput): string {
 	return JSON.stringify([kind, rest, env === undefined || env === process.env ? null : env]);
 }
 
+interface DiscoveryPass {
+	generation: number;
+	items: Map<string, ConfigItem[]>;
+}
+
 /**
  * Every configuration item of a kind with where it came from and which copy wins. Each harness (`vendors/`) supplies its
  * sources; the host registers the kinds it owns (agents, MCP servers) through {@link ConfigDiscovery.register}, the way it
@@ -20,32 +26,52 @@ function inputKey(kind: ConfigKind, input: DiscoverInput): string {
  */
 class ConfigDiscovery {
 	private readonly hosted: DiscoverySource[] = [];
-	private memo?: Map<string, ConfigItem[]>;
-	private depth = 0;
-	/** Counts passes, so a cache built on discovery (`harnessStatuses`) knows a reload happened. */
-	generation = 0;
+	private readonly scope = new AsyncLocalStorage<DiscoveryPass>();
+	private readonly active = new Set<DiscoveryPass>();
+	private revision = 0;
+
+	private current(): DiscoveryPass | undefined {
+		const pass = this.scope.getStore();
+		return pass && this.active.has(pass) ? pass : undefined;
+	}
+
+	/** Overlapping reloads must not share a cached harness summary. */
+	get generation(): number {
+		// A read outside the most recent pass must not reuse that pass's summary.
+		return this.current()?.generation ?? -this.revision;
+	}
+
+	private invalidate(): void {
+		for (const pass of this.active) {
+			pass.items.clear();
+			pass.generation = ++this.revision;
+		}
+		this.revision++;
+	}
 
 	/** Add a source for a kind the host owns. Returns the function that removes it. */
 	register(source: DiscoverySource): () => void {
 		this.hosted.push(source);
-		this.memo?.clear();
+		this.invalidate();
 		return () => {
 			const index = this.hosted.indexOf(source);
 			if (index >= 0) this.hosted.splice(index, 1);
-			this.memo?.clear();
+			this.invalidate();
 		};
 	}
 
 	/** Run `work` with discovery read once per (kind, input); a new pass starts from the folders again. */
 	async pass<T>(work: () => Promise<T>): Promise<T> {
-		if (this.depth++ === 0) {
-			this.memo = new Map();
-			this.generation++;
-		}
+		if (this.current()) return work();
+		const pass: DiscoveryPass = { generation: ++this.revision, items: new Map() };
+		this.active.add(pass);
 		try {
-			return await work();
+			return await this.scope.run(pass, work);
 		} finally {
-			if (--this.depth === 0) this.memo = undefined;
+			// Detached consumers can inherit the async context beyond the reload.
+			this.active.delete(pass);
+			pass.items.clear();
+			this.revision++;
 		}
 	}
 
@@ -55,15 +81,16 @@ class ConfigDiscovery {
 	 * reads every item without `notLoaded`.
 	 */
 	discover(kind: ConfigKind, input: DiscoverInput): ConfigItem[] {
-		const key = this.memo ? inputKey(kind, input) : undefined;
-		const cached = key === undefined ? undefined : this.memo?.get(key);
+		const memo = this.current()?.items;
+		const key = memo ? inputKey(kind, input) : undefined;
+		const cached = key === undefined ? undefined : memo?.get(key);
 		if (cached) return [...cached];
 		const sources = [...VENDOR_SOURCES, ...this.hosted].filter((source) => source.kind === kind);
 		const items = applyPrecedence(
 			kind,
 			sources.flatMap((source) => source.discover(input)),
 		);
-		if (key !== undefined) this.memo?.set(key, items);
+		if (key !== undefined) memo?.set(key, items);
 		return [...items];
 	}
 
@@ -79,5 +106,5 @@ export const configDiscovery = new ConfigDiscovery();
 export function discoveryInput(
 	options: Pick<DiscoverInput, "cwd" | "agentDir" | "projectTrusted"> & Partial<DiscoverInput>,
 ): DiscoverInput {
-	return { home: homedir(), piRoots: getPiConfigDirs(options.agentDir), ...options };
+	return { ...options, home: options.home ?? homedir(), piRoots: options.piRoots ?? getPiConfigDirs(options.agentDir) };
 }

@@ -205,11 +205,13 @@ export interface GateStepsPlan {
 }
 
 /** How many queued messages the next drain takes (`crates/octocode-core-ai/src/policy/queue_drain.rs`). */
-export interface QueueDrainFacts {
-	mode: "all" | "one-at-a-time";
-	/** For each queued message, in order, whether it was queued to drain with the next one. */
-	together: boolean[];
-}
+export type QueueDrainFacts = { mode: "all" | "one-at-a-time" } &
+	/** Compact queue metadata; no message bodies or trailing flags cross the bridge. */
+	(
+		| { length: number; leadingTogether: number }
+		/** The explicit flags form remains accepted for existing planner callers. */
+		| { together: boolean[] }
+	);
 
 /** A provider's rate-limit cool-down (`crates/octocode-core-ai/src/policy/cooldown.rs`): its end and the pause it used. */
 export interface CooldownPlan {

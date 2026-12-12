@@ -4,6 +4,8 @@ Signing in, credentials and per-provider setup. Fields of `models.json`: [models
 
 ## Connect what you have
 
+Before signing in, run `octocode models list --catalog` to see the local chat catalog. Narrow it with `--provider <id>`. Run `octocode models list --json` to see configured models and visibility settings. For a provider with a separate classifier or image service, the chat listing covers only its chat models. See [model discovery and effort](models.md#list-models-by-size).
+
 `/providers` is where you sign in: `/providers <provider>` opens one provider, and **+ Provider** lists every sign-in (type `chatgpt`, `copilot` or `subscription` to search). `/login` was renamed `/providers`; typing it points there.
 
 | You have                                            | Do this                                                                                                                                                                                                 | Models appear as                   |
@@ -116,10 +118,10 @@ Which credential a request uses (first match wins):
 
 ```mermaid
 flowchart LR
-    A["--api-key (this run)"] --> B["Octocode auth.json (sign-in or saved key)"] --> C["apiKey in Octocode models.json"] --> D["Pi auth.json (read only)"] --> E["apiKey in Pi models.json"] --> F["environment variable or ambient cloud credentials"]
+    A["--api-key (this run)"] --> B["Octocode auth.json (sign-in or saved key)"] --> C["Octocode models.json key source"] --> D["Pi auth.json (read only)"] --> E["apiKey in Pi models.json"] --> F["environment variable or ambient cloud credentials"]
 ```
 
-Octocode's own files win over Pi's: a provider with an `apiKey` in Octocode's `models.json` never uses a Pi `auth.json` entry, even when that `apiKey` names an unset variable. The Pi steps also cover the Octocode Pi extension's `~/.octocode/agent/` and `~/.octocode/` folders, which come before Pi's, and are skipped while the [Pi source](#sources) is off. A Pi `models.json` provider counts only when Octocode's `models.json` does not define that provider.
+Octocode checks the `auth` command, `env` variable names and `apiKey` in its own `models.json` before inherited credentials. Declaring any of those sources blocks a Pi `auth.json` fallback for that provider, even if the variable is unset. The [provider folders](configuration.md#provider-folders) include the older Octocode directories. The Pi source switch controls those inherited files as well. Changes to enabled credential and model files reload automatically.
 
 Sign in with ChatGPT retains account/client registrations and offers a saved account or a new account on the next login. Saved account selection reuses its issued client ID and available ID-token hint, then verifies the returned account. Logout revokes saved renewable sessions and removes their local tokens; nonsecret registrations remain for reuse. If remote revocation cannot be confirmed, local tokens are still removed and the error explains how to disconnect the app in account settings. Model availability comes from the selected account's vendor list; see [model discovery](models.md#discover-vendor-models).
 

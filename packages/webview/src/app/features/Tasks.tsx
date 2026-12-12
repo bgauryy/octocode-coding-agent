@@ -1,4 +1,4 @@
-import type { BacklogTask } from "@octocodeai/octocode-contracts/backlogs";
+import { type BacklogTask, taskProgressState } from "@octocodeai/octocode-contracts/backlogs";
 import type { ItemSpend } from "@octocodeai/octocode-contracts/snapshot";
 import { taskSpendText } from "./ItemMetrics.tsx";
 import type { ReactNode } from "react";
@@ -9,16 +9,27 @@ import { cx, Section } from "../ui/primitives.tsx";
 
 /** One task: its state mark, reference, goal and reason; `children` holds the edit controls on a live page. */
 function TaskRow({ task, spend, children }: { task: BacklogTask; spend?: ItemSpend; children?: ReactNode }) {
+	const state = taskProgressState(task);
 	return (
-		<span className={cx("task-line", `task-${task.state}`)}>
-			<span className="task-state" title={TASK_STATE_TITLES[task.state]}>
+		<span className={cx("task-line", `task-${state}`)}>
+			<span className="task-state" title={TASK_STATE_TITLES[state]}>
 				<span aria-hidden="true" className="task-mark" />
-				<span className="visually-hidden">{TASK_STATE_TITLES[task.state]}: </span>
+				<span className="visually-hidden">{TASK_STATE_TITLES[state]}: </span>
 			</span>
 			<span className="ref">{task.ref}</span>
 			<span className="task-goal">{task.goal}</span>
 			{task.reason && <span className="muted task-reason"> — {task.reason}</span>}
 			{task.result && <span className="muted task-result">Result: {task.result}</span>}
+			{task.callbacks && (
+				<span className="muted task-callbacks" aria-label={`Callbacks for ${task.ref}`}>
+					{(["before", "after"] as const)
+						.map((phase) => {
+							const prompts = task.callbacks![phase];
+							return `${phase} ${prompts.filter((p) => p.completed).length}/${prompts.length}`;
+						})
+						.join(" · ")}
+				</span>
+			)}
 			{task.assignee && task.state === "ongoing" && <span className="muted"> · {task.assignee}</span>}
 			{spend && <span className="muted task-spend">{taskSpendText(spend)}</span>}
 			{children}

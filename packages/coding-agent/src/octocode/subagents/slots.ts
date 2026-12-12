@@ -34,6 +34,11 @@ export class Slots {
 		return pooled && this.poolLane ? this.poolLane : this;
 	}
 
+	/** The limit of this lane, including overrides, for an immediate resume refusal. */
+	get capacity(): number {
+		return this.limit();
+	}
+
 	/** Takes a free slot without waiting; false when all are in use, a start that may go now already waits, or `held` holds this one. */
 	tryTake(held: Held = notHeld): boolean {
 		if (this.taken >= this.limit() || this.waiting.some((waiter) => waiter.held() <= 0) || held() > 0) return false;
@@ -57,13 +62,19 @@ export class Slots {
 			const cancel = () => {
 				const index = this.waiting.indexOf(waiter);
 				if (index >= 0) this.waiting.splice(index, 1);
+				if (!this.waiting.length) {
+					clearTimeout(this.timer);
+					this.timer = undefined;
+				}
 				reject(new Error("Cancelled while waiting for a subagent slot."));
 			};
 			this.waiting.push(waiter);
-			signal?.addEventListener("abort", cancel, { once: true });
 			// onWait may abort synchronously before the listener is installed.
 			if (signal?.aborted) cancel();
-			else this.grant();
+			else {
+				signal?.addEventListener("abort", cancel, { once: true });
+				this.grant();
+			}
 		});
 	}
 

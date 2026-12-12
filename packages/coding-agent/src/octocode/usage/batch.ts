@@ -89,6 +89,10 @@ const itemKey = (row: ItemUsageKey) =>
 export class ItemUsageBatch {
 	private readonly rows = new Map<string, ItemUsageRow>();
 
+	get empty(): boolean {
+		return this.rows.size === 0;
+	}
+
 	private merge(taken: ItemUsageRow): void {
 		const id = itemKey(taken);
 		const row = this.rows.get(id);

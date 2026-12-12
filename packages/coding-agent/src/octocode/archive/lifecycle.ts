@@ -1,7 +1,7 @@
 import { HistoryRepair } from "./repair.ts";
 import { repairOnStart, writeOwnRows } from "./repair-stamps.ts";
 import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts";
-import { agentEvents } from "../../../../db/src/api.ts";
+import { agentEvents, transactionWhenReady } from "../../../../db/src/api.ts";
 import { sharedAgentDb } from "../../storage/database.ts";
 import { activate, activationId } from "../shared/activation.ts";
 import { workspaceDb } from "../../storage/workspace-database.ts";
@@ -146,7 +146,8 @@ export function registerArchiveLifecycle(
 					project,
 				};
 			});
-			events.transaction(() =>
+			// Startup peers (cleanup sweep, workers) may hold the write lock; main-thread statements never wait on their own.
+			await transactionWhenReady(events, () =>
 				agentEvents.append(events.db, workspace.id, {
 					id,
 					time: new Date().toISOString(),

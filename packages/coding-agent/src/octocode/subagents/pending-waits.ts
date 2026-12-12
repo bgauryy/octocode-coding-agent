@@ -80,7 +80,7 @@ function replyOf(event: Record<string, unknown>): ReplyWait {
 /** Whether an incoming team message answers the wait: it replies to the sent message, or comes from one who was asked. */
 function answers(wait: ReplyWait, incoming: Record<string, unknown>): boolean {
 	if (wait.id === undefined && wait.to.length === 0) return true;
-	if (wait.id !== undefined && incoming.replyTo === wait.id) return true;
+	if (wait.id !== undefined && typeof incoming.replyTo === "number") return incoming.replyTo === wait.id;
 	return typeof incoming.from === "string" && wait.to.includes(incoming.from);
 }
 
@@ -105,7 +105,10 @@ export function noteWaits(state: WaitState, inputEvent: Record<string, unknown>)
 		if (isReplyRequest(event)) {
 			const index = state.replies.findIndex((wait) => wait.call === event.toolCallId);
 			if (index >= 0) {
-				if (event.isError === true) state.replies.splice(index, 1);
+				// The send tool downgrades a question to a blocked foreground parent to an FYI.
+				const parentWaiting =
+					isRecord(event.result) && isRecord(event.result.details) && event.result.details.parentWaiting === true;
+				if (event.isError === true || parentWaiting) state.replies.splice(index, 1);
 				else state.replies[index] = replyOf(event);
 			}
 		} else finishStart(state, event);
@@ -167,7 +170,10 @@ function finishStart(state: WaitState, event: Record<string, unknown>): void {
 function settleReplies(state: WaitState, messages: unknown): void {
 	const incoming = Array.isArray(messages) ? messages.filter(isRecord) : [];
 	for (const message of incoming) {
-		const index = state.replies.findIndex((wait) => answers(wait, message));
+		// A provisional wait may have the same recipient as a question with a known id.
+		const exact =
+			typeof message.replyTo === "number" ? state.replies.findIndex((wait) => wait.id === message.replyTo) : -1;
+		const index = exact >= 0 ? exact : state.replies.findIndex((wait) => answers(wait, message));
 		if (index < 0) continue;
 		state.replies.splice(index, 1);
 	}

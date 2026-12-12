@@ -39,10 +39,17 @@ function add(repo: string, seq: number, state = "todo", actor = { id: "s1", surf
 	).id;
 }
 
-function claim(rowId: number, assignee: string | null, state: string, actor: { id: string; surface: string }): void {
+function claim(
+	rowId: number,
+	assignee: string | null,
+	state: string,
+	actor: { id: string; surface: string },
+	paths = "",
+): void {
 	agent.withActor(actor, () =>
 		backlog.saveItem(agent.db, rowId, {
 			...ITEM,
+			paths,
 			title: "Renamed",
 			state,
 			priority: 2,
@@ -57,6 +64,24 @@ function claim(rowId: number, assignee: string | null, state: string, actor: { i
 }
 
 describe("backlog task source queries", () => {
+	it("reads only held paths and scopes delegated items to their workspace and exact reference", () => {
+		const actor = { id: "s1", surface: "tool" };
+		claim(add("ws", 1), "s1", "ongoing", actor, "one");
+		claim(add("ws", 2), "agent", "ongoing", actor, "two\nthree");
+		claim(add("ws", 3), "else", "todo", actor, "delegated");
+		claim(add("ws", 4), "s1", "done", actor, "finished");
+		claim(add("other", 1), "s1", "ongoing", actor, "outside");
+		const read = (ref?: string) => backlog.heldItemPaths(agent.db, "ws", "s1", "agent", ref);
+		expect(read()).toEqual([
+			{ seq: 1, paths: "one" },
+			{ seq: 2, paths: "two\nthree" },
+		]);
+		expect(read("B3")).toEqual([{ seq: 3, paths: "delegated" }]);
+		expect(read("B4")).toEqual([]);
+		expect(read("B03")).toEqual([]);
+		expect(read("invalid")).toEqual([]);
+	});
+
 	it("cursor equals snapshot().cursor for an empty board, after inserts and per workspace", () => {
 		expect(backlog.cursor(agent.db, "ws")).toBe(0);
 		add("ws", 1);

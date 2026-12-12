@@ -103,3 +103,8 @@ describe("initial model choice skips models models.dev lists as deprecated", () 
 		expect(runtime.isModelDeprecated(result.model!)).toBe(false);
 	});
 });
+
+it("keeps the last physical model available when only a virtual router is current", async () => {
+	const router = { ...makeModel("router", "auto"), api: "octocode-virtual" };
+	expect((await select([router, openaiDefault], [openaiDefault])).model).toBe(openaiDefault);
+});

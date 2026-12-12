@@ -81,6 +81,7 @@ describe("models tool", () => {
 			"offset",
 			"provider",
 			"size",
+			"effort",
 			"ability",
 			"query",
 			"check",

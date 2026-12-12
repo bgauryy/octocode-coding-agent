@@ -6,12 +6,11 @@ import { APP_NAME, getExportTemplateDir } from "../../config.ts";
 import { getResolvedThemeColors, getThemeExportColors } from "../../theme/theme.ts";
 import { normalizePath, resolvePath } from "@octocodeai/octocode-common/paths";
 import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
-import { redactValue } from "../session-manager/codec.ts";
+import { redactValue, redactSessionEntry } from "../session-manager/codec.ts";
 import { compactionSummaryDisplay } from "../messages.ts";
 import type { ToolDefinition } from "../features/types.ts";
 import type { SessionEntry } from "../session-manager.ts";
 import { SessionManager } from "../session-manager.ts";
-import { redactSessionEntry } from "../session-manager/codec.ts";
 import { writeSessionExport } from "../export-target.ts";
 import { readTemplateScript } from "./template-script.ts";
 

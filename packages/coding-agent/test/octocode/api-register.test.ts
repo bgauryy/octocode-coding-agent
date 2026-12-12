@@ -1,3 +1,5 @@
+import * as registry from "../../src/octocode/api/registry.ts";
+import { ApiServer } from "../../src/octocode/api/server.ts";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -209,5 +211,90 @@ describe("instance registry", () => {
 		expect(path.basename(long)).toBe("pi-2.sock");
 		expect(Buffer.byteLength(long)).toBeLessThan(110);
 		removeSocket(long);
+	});
+});
+
+describe("API listener lifecycle", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	function listener() {
+		const { wired, ctx, dir } = setup();
+		const listen = vi.spyOn(ApiServer.prototype, "listenHttp").mockImplementation(async function (this: ApiServer) {
+			this.httpUrl = "http://127.0.0.1:4321";
+		});
+		const close = vi.spyOn(ApiServer.prototype, "close");
+		const start = () => wired.api.start(ctx, { socket: false, http: 0 });
+		return { ...wired, start, listen, close, records: () => listInstances(dir, false) };
+	}
+
+	it("releases a denied listener and permits a retry", async () => {
+		const { start, api, listen, close, records } = listener();
+		listen.mockRejectedValueOnce(new Error("listen EPERM"));
+		await expect(start()).rejects.toThrow("listen EPERM");
+		expect(api.running).toBe(false);
+		expect(records()).toEqual([]);
+		expect(close).toHaveBeenCalledTimes(1);
+		await start();
+		expect(records()).toEqual([api.instance]);
+	});
+
+	it("rolls back a listener when discovery fails", async () => {
+		const { start, api, close, records } = listener();
+		vi.spyOn(registry, "writeRecord").mockImplementationOnce(() => {
+			throw new Error("disk full");
+		});
+		await expect(start()).rejects.toThrow("disk full");
+		expect(api.running).toBe(false);
+		expect(api.instance).toBeUndefined();
+		expect(close).toHaveBeenCalledTimes(1);
+		await start();
+		expect(records()).toEqual([api.instance]);
+		expect(close).toHaveBeenCalledTimes(1);
+	});
+
+	it("closes a listener that finishes binding during shutdown", async () => {
+		const { start, stop, listen, api, close, records } = listener();
+		const entered = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		listen.mockImplementationOnce(() => {
+			entered.resolve();
+			return release.promise;
+		});
+		const publish = vi.spyOn(registry, "writeRecord");
+		const pending = start();
+		await entered.promise;
+		const stopped = stop();
+		release.resolve();
+		await Promise.all([pending, stopped]);
+		expect(publish).not.toHaveBeenCalled();
+		expect(api.running).toBe(false);
+		expect(close).toHaveBeenCalledTimes(1);
+		expect(records()).toEqual([]);
+	});
+
+	it("closes the listener even when the registry file cannot be removed", async () => {
+		const { start, stop, api, close } = listener();
+		await start();
+		const id = api.instance!.id;
+		vi.spyOn(registry, "removeRecord").mockImplementationOnce(() => {
+			throw new Error("unlink denied");
+		});
+		try {
+			await expect(stop()).rejects.toThrow("unlink denied");
+			expect(api.running).toBe(false);
+			expect(close).toHaveBeenCalledTimes(1);
+		} finally {
+			registry.removeRecord(api.directory, id);
+		}
+	});
+
+	it("leaves only the last replacement discoverable", async () => {
+		const { start, stop, api, records } = listener();
+		await Promise.all([start(), start(), start()]);
+		expect(records()).toEqual([api.instance]);
+		await stop();
+		expect(records()).toEqual([]);
 	});
 });

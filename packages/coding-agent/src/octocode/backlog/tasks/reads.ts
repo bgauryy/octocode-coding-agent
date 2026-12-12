@@ -5,14 +5,8 @@ import { getItem } from "../reads.ts";
 import type { ListTasksQuery } from "./inputs.ts";
 import { parseTaskRef, toTask } from "./rows.ts";
 
-/** A task refusal; `task` is the current copy when the refusal is a version conflict (`T3 changed elsewhere`). */
-export class TaskError extends BacklogError {
-	readonly task?: BacklogTask;
-	constructor(message: string, task?: BacklogTask) {
-		super(message);
-		this.task = task;
-	}
-}
+import { TaskError } from "./errors.ts";
+export { TaskError } from "./errors.ts";
 
 /** One task by ref or number; undefined when no task has that number. */
 export function getTask(db: Db, repo: string, ref: string | number): BacklogTask | undefined {
@@ -37,6 +31,7 @@ export function listTasks(db: Db, repo: string, query: ListTasksQuery = {}): Bac
 	return tasks
 		.listTasks(db, {
 			repo,
+			unfinished: query.unfinished,
 			...(item ? { itemId: item.rowId } : {}),
 			...(query.session !== undefined ? { sessionId: query.session } : {}),
 			...(query.states ? { states: query.states } : {}),
@@ -53,9 +48,9 @@ export interface TaskCounts {
 
 const emptyTally = (): TaskTally => Object.fromEntries(TASK_STATES.map((state) => [state, 0])) as TaskTally;
 
-export function taskCounts(db: Db, repo: string): TaskCounts {
+export function taskCounts(db: Db, repo: string, trackedBy?: string): TaskCounts {
 	const counts: TaskCounts = { items: {}, sessions: {}, total: emptyTally() };
-	for (const row of tasks.taskCounts(db, repo)) {
+	for (const row of tasks.taskCounts(db, repo, trackedBy)) {
 		const state = row.state as TaskState;
 		const bucket = row.item_seq === null ? counts.sessions : counts.items;
 		const key = row.item_seq === null ? (row.session_id ?? "") : `B${row.item_seq}`;

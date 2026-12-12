@@ -30,17 +30,18 @@ function messagesOf(event: Record_): Record_[] {
  */
 export function createEventLines(): (event: object) => string[] {
 	const nonce = randomUUID();
-	let shared = new Map<object, string>();
+	let shared = new WeakMap<object, string>();
 	return (value) => {
 		const event = value as Record_;
-		if (event.type === "agent_start") shared = new Map();
+		if (event.type === "agent_start") shared = new WeakMap();
 		const pieces = linePieces(event, shared, nonce);
-		if (event.type === "agent_end") shared = new Map();
+		if (event.type === "agent_end") shared = new WeakMap();
 		return pieces;
 	};
 }
 
-function linePieces(event: Record_, shared: Map<object, string>, nonce: string): string[] {
+function linePieces(event: Record_, shared: WeakMap<object, string>, nonce: string): string[] {
+	if (!("message" in event || "messages" in event || "toolResults" in event)) return [`${JSON.stringify(event)}\n`];
 	const messages = messagesOf(event);
 	if (messages.length === 0) return [`${JSON.stringify(event)}\n`];
 	const tokens = new Map<object, { token: string; json: string }>();
@@ -55,23 +56,21 @@ function linePieces(event: Record_, shared: Map<object, string>, nonce: string):
 			tokens.set(message, { token: `"octocode-shared-${nonce}-${tokens.size}"`, json });
 	}
 	if (tokens.size === 0) return [`${JSON.stringify(event)}\n`];
-	const text = JSON.stringify(event, (_key, item: unknown) =>
-		isRecord(item) && tokens.has(item) ? tokens.get(item)!.token.slice(1, -1) : item,
-	);
-	// Each token stands where its message was serialized; the nonce keeps it from matching any other text.
-	const places = [...tokens.values()]
-		.flatMap(({ token, json }) => {
-			const at: { index: number; token: string; json: string }[] = [];
-			for (let index = text.indexOf(token); index >= 0; index = text.indexOf(token, index + token.length))
-				at.push({ index, token, json });
-			return at;
-		})
-		.sort((a, b) => a.index - b.index);
+	// The replacer sees tokens in wire order, including repeated references. Scan the envelope once.
+	const places: { token: string; json: string }[] = [];
+	const text = JSON.stringify(event, (_key, item: unknown) => {
+		const shared = isRecord(item) ? tokens.get(item) : undefined;
+		if (!shared) return item;
+		places.push(shared);
+		return shared.token.slice(1, -1);
+	});
 	// A large message is its own piece, written as it is; the text around it, and a small message, are joined.
 	const pieces: string[] = [];
 	let joined = "";
 	let from = 0;
-	for (const { index, token, json } of places) {
+	for (const { token, json } of places) {
+		const index = text.indexOf(token, from);
+		if (index < 0) throw new Error("Missing shared message in JSON event");
 		joined += text.slice(from, index);
 		if (json.length < SHARED_MIN_CHARS) joined += json;
 		else {

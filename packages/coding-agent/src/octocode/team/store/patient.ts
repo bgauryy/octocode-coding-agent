@@ -13,8 +13,8 @@ export const busy = (error: unknown): boolean =>
 /**
  * A write an agent asked for (a reservation, a message, a join): each attempt is the whole of `work`, so a check and its
  * write stay one transaction, and none waits inside SQLite. While another process holds the database the attempt is
- * repeated after a short pause, as long as the connection's usual busy wait (`BUSY_MS`): the request waits as long as
- * it did, but the thread that draws the screen does not. Rejects with the busy error after that, or when `signal` aborts.
+ * repeated after a short pause for up to `BUSY_MS`, leaving the thread that draws the screen free.
+ * Rejects with the busy error after that, or when `signal` aborts.
  */
 export async function patiently<T>(store: QuickRunner, work: () => T, signal?: AbortSignal): Promise<T> {
 	const started = Date.now();

@@ -1,9 +1,10 @@
+import { getEventListeners } from "node:events";
 import type { AgentLoopConfig, AgentTool } from "@octocodeai/octocode-agent-core";
 import type { Model } from "@octocodeai/octocode-ai";
 import { Type } from "typebox";
 import { expect, it, vi } from "vitest";
 import { buildRunSpec, RunState } from "../../src/core/runtime-agent/index.ts";
-import { toolPrepare } from "../../src/core/runtime-agent/tool-ports.ts";
+import { toolExecute, toolPrepare } from "../../src/core/runtime-agent/tool-ports.ts";
 
 const model = { api: "openai-responses", provider: "fixture", id: "mock" } as Model<"openai-responses">;
 const request = { toolCallId: "call", name: "read", input: { path: "file" }, early: true };
@@ -101,3 +102,41 @@ it("passes a call cancellation to a running preparation hook and reports its dis
 		await preparing;
 	}
 });
+
+it("a throwing early policy cannot strand the next host preparation", async () => {
+	const { run, port } = fixture(vi.fn());
+	run.config.earlyStart!.mayStart = vi
+		.fn()
+		.mockImplementationOnce(() => {
+			throw new Error("policy failed");
+		})
+		.mockReturnValue(false);
+	await expect(toolPrepare(run, request, port)).rejects.toThrow("policy failed");
+	const next = { ...request, toolCallId: "next" };
+	run.lastAssistant!.content.push({ type: "toolCall", id: next.toolCallId, name: next.name, arguments: next.input });
+	await expect(toolPrepare(run, next, port)).resolves.toMatchObject({ mayStartEarly: false });
+}, 1000);
+
+it("detaches abort listeners after successful early preparation and execution", async () => {
+	const { run, port } = fixture(vi.fn());
+	await toolPrepare(run, request, port);
+	expect(getEventListeners(port.signal, "abort")).toHaveLength(0);
+	const entry = run.prepared.get(request.toolCallId)!;
+	entry.attach();
+	const { early: _, ...execute } = request;
+	await toolExecute(run, execute, port);
+	expect(getEventListeners(port.signal, "abort")).toHaveLength(0);
+});
+it("releases a withdrawn early tool waiting for attachment on abort", async () => {
+	const { run, port, cancel } = fixture(vi.fn());
+	const abandoned = vi.fn();
+	run.config.onAbandonedTools = abandoned;
+	await toolPrepare(run, request, port);
+	const { early: _, ...execute } = request;
+	const done = toolExecute(run, execute, port);
+	await new Promise<void>((resolve) => setImmediate(resolve));
+	cancel.abort();
+	await done;
+	expect(abandoned).toHaveBeenCalledOnce();
+	expect(getEventListeners(port.signal, "abort")).toHaveLength(0);
+}, 2000);

@@ -252,12 +252,8 @@ describe("team database", () => {
 		expect(ids(resolveTarget(all, "main-aaaaaa", "researcher-bbbbbb"))).toEqual(["researcher-bbbbbb"]);
 		expect(ids(resolveTarget(all, "main-aaaaaa", "researcher"))).toEqual(["researcher-bbbbbb"]);
 		expect(ids(resolveTarget(all, "researcher-bbbbbb", "parent", "main-aaaaaa"))).toEqual(["main-aaaaaa"]);
-		expect(ids(resolveTarget(all, "main-aaaaaa", "all"))).toEqual([
-			"researcher-bbbbbb",
-			"reviewer-cccccc",
-			"reviewer-dddddd",
-		]);
-		expect(ids(resolveTarget(all, "main-aaaaaa", "reviewer"))).toMatch(/several agents/);
+		expect(ids(resolveTarget(all, "main-aaaaaa", "all"))).toEqual(["researcher-bbbbbb", "reviewer-cccccc"]);
+		expect(ids(resolveTarget(all, "main-aaaaaa", "reviewer"))).toEqual(["reviewer-cccccc"]);
 		expect(ids(resolveTarget(all, "main-aaaaaa", "ghost"))).toMatch(/No live agent "ghost"/);
 		expect(ids(resolveTarget(all, "main-aaaaaa", "main-aaaaaa"))).toMatch(/No live agent/);
 	});

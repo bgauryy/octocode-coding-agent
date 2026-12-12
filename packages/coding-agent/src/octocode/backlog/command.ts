@@ -8,14 +8,11 @@ import { type Backlog, openBacklog, userActor } from "./context.ts";
 import { boardText, isState, itemLine } from "./format.ts";
 import { loadLineMetrics } from "./metrics.ts";
 import { taskLine } from "./task-format.ts";
-import { TASK_STATES, isOpenTask } from "@octocodeai/octocode-contracts/backlogs";
 import { exportBacklog, exportBacklogHtml } from "./command/export-files.ts";
 import { type CommandDeps, createItemActions, detail } from "./command/item-actions.ts";
 import { refText } from "./row.ts";
 import { type Item, parseRef } from "./store.ts";
 import { STATES } from "@octocodeai/octocode-contracts/snapshot";
-
-const OPEN_TASKS = TASK_STATES.filter(isOpenTask);
 
 export function backlogCommand(api: FeatureSetup, deps: CommandDeps): Subcommand {
 	const doWeb = async (ctx: CommandContext, backlog: Backlog): Promise<void> => {
@@ -74,7 +71,7 @@ export function backlogCommand(api: FeatureSetup, deps: CommandDeps): Subcommand
 					revision: () => backlog.store.revision,
 					changed: () => deps.changed(ctx),
 					tasks: {
-						load: () => backlog.store.tasks.list({ states: OPEN_TASKS }),
+						load: () => backlog.store.tasks.list({ unfinished: true }),
 						move: (task, state) => tasks.step(ctx, backlog, task, state),
 					},
 					move: (item, state) =>
@@ -110,7 +107,7 @@ export function backlogCommand(api: FeatureSetup, deps: CommandDeps): Subcommand
 		const HTML = "Open as HTML";
 		for (;;) {
 			const items = backlog.store.list().items;
-			const open = backlog.store.tasks.list({ states: OPEN_TASKS });
+			const open = backlog.store.tasks.list({ unfinished: true });
 			const lines = items.map((item) => itemLine(item, backlog.session));
 			const taskLines = open.map((task) => `  ${taskLine(task)}`);
 			const choice = await ctx.ui.select(`Backlog — ${backlog.repoName}`, [ADD, ...lines, ...taskLines, EXPORT, HTML]);

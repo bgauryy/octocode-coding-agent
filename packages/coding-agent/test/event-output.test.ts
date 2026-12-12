@@ -100,3 +100,14 @@ await drain();`);
 function update(toolCallId: string, n: number) {
 	return { type: "tool_execution_update", toolCallId, n };
 }
+
+it("drains an update queued in a microtask while the previous snapshot is being written", () => {
+	const writes = run(`const emit=createEventOutput(event=>{
+        writeRawStdout(JSON.stringify(event));
+        if (event.n===1)queueMicrotask(()=>emit(update("a",2)));
+    });
+    emit({type:"turn_start"});
+    emit(update("a",1));
+    await drain();`);
+	expect(writes).toEqual([{ type: "turn_start" }, update("a", 1), update("a", 2)]);
+});

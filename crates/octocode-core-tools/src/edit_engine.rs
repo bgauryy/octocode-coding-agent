@@ -6,7 +6,6 @@
 
 use icu_normalizer::ComposingNormalizerBorrowed;
 use octocode_core_policy::file_guard::js_json_string;
-use std::borrow::Cow;
 use unicode_segmentation::UnicodeSegmentation;
 
 const LF: u16 = b'\n' as u16;
@@ -81,10 +80,43 @@ fn index_of(haystack: &[u16], needle: &[u16], from: usize) -> Option<usize> {
     if needle.is_empty() {
         return Some(from.min(haystack.len()));
     }
-    if needle.len() > haystack.len() {
+    let rest = haystack.get(from..)?;
+    if needle.len() > rest.len() {
         return None;
     }
-    (from..=haystack.len() - needle.len()).find(|&at| haystack[at..at + needle.len()] == *needle)
+    // Short patterns benefit from a direct comparison. Long repeated prefixes
+    // otherwise re-scan almost the entire needle at each candidate position.
+    if needle.len() < 32 || rest.len() - needle.len() < 32 {
+        return rest
+            .windows(needle.len())
+            .position(|window| window == needle)
+            .map(|i| from + i);
+    }
+    // Knuth-Morris-Pratt on UTF-16 units keeps the host's offsets intact.
+    let mut prefix = vec![0; needle.len()];
+    let mut matched = 0;
+    for i in 1..needle.len() {
+        while matched > 0 && needle[i] != needle[matched] {
+            matched = prefix[matched - 1];
+        }
+        if needle[i] == needle[matched] {
+            matched += 1;
+        }
+        prefix[i] = matched;
+    }
+    matched = 0;
+    for (i, &unit) in rest.iter().enumerate() {
+        while matched > 0 && unit != needle[matched] {
+            matched = prefix[matched - 1];
+        }
+        if unit == needle[matched] {
+            matched += 1;
+        }
+        if matched == needle.len() {
+            return Some(from + i + 1 - matched);
+        }
+    }
+    None
 }
 
 fn includes(haystack: &[u16], needle: &[u16]) -> bool {
@@ -144,21 +176,21 @@ pub fn find_all_occurrences(content: &[u16], old_text: &[u16]) -> Vec<usize> {
     if old_text.is_empty() {
         return Vec::new();
     }
-    let exact = includes(content, old_text);
-    let (haystack, needle): (Cow<'_, [u16]>, Cow<'_, [u16]>) = if exact {
-        (Cow::Borrowed(content), Cow::Borrowed(old_text))
-    } else {
-        (
-            Cow::Owned(normalize_quotes(content)),
-            Cow::Owned(normalize_quotes(old_text)),
-        )
-    };
+    let matches = occurrences(content, old_text);
+    if !matches.is_empty()
+        || !old_text
+            .iter()
+            .any(|&unit| matches!(fold_quote(unit), 34 | 39))
+    {
+        return matches;
+    }
+    occurrences(&normalize_quotes(content), &normalize_quotes(old_text))
+}
+
+fn occurrences(haystack: &[u16], needle: &[u16]) -> Vec<usize> {
     let mut matches = Vec::new();
     let mut from = 0;
-    while from + needle.len() <= haystack.len() {
-        let Some(index) = index_of(&haystack, &needle, from) else {
-            break;
-        };
+    while let Some(index) = index_of(haystack, needle, from) {
         matches.push(index);
         from = index + needle.len();
     }
@@ -600,38 +632,20 @@ pub fn apply_replacements(content: &[u16], replacements: &[Replacement]) -> Vec<
     out
 }
 
-/// The line ending of the line holding `offset`: its own LF or CRLF, else the previous line's; a lone CR only in files
-/// without any LF.
-fn line_ending_at(content: &[u16], offset: usize) -> &'static [u16] {
-    let line_feed = content
-        .get(offset..)
-        .and_then(|rest| rest.iter().position(|u| *u == LF).map(|i| i + offset))
-        .or_else(|| {
-            content[..content.len().min(offset + 1)]
-                .iter()
-                .rposition(|u| *u == LF)
-        });
-    match line_feed {
-        None if content.contains(&CR) => &[CR],
-        None => &[LF],
-        Some(at) if at > 0 && content[at - 1] == CR => &[CR, LF],
-        Some(_) => &[LF],
-    }
-}
-
 /// Write replacements matched in `normalize_to_lf(original)` into `original` itself: text outside them keeps its bytes
 /// and line endings; line breaks in new text take the ending of the line where the replaced range starts.
 #[must_use]
 pub fn apply_to_original(original: &[u16], replacements: &[Replacement]) -> Vec<u16> {
-    let crlfs: Vec<usize> = original
+    // Sorted, disjoint ranges only advance. Keep one lookahead instead of an index per line.
+    let mut crlfs = original
         .windows(2)
         .enumerate()
         .filter(|(_, w)| w[0] == CR && w[1] == LF)
         .map(|(i, _)| i)
-        .collect();
+        .peekable();
     let mut crlf_before = 0;
     let mut to_original = |offset: usize| -> usize {
-        while crlf_before < crlfs.len() && crlfs[crlf_before] - crlf_before < offset {
+        while crlfs.next_if(|i| *i - crlf_before < offset).is_some() {
             crlf_before += 1;
         }
         offset + crlf_before
@@ -648,26 +662,40 @@ pub fn apply_to_original(original: &[u16], replacements: &[Replacement]) -> Vec<
         out.extend_from_slice(part);
         ends_with_cr = part.last() == Some(&CR);
     };
+    // Sorted replacements share a forward-only newline cursor. Searching the
+    // remainder of a long line once per match made replace-all quadratic.
+    let mut feeds = original.iter().enumerate().filter_map(|(i, &u)| {
+        (u == LF || (u == CR && original.get(i + 1) != Some(&LF))).then_some(i)
+    });
+    let mut next = feeds.next();
+    let mut last = None;
     let mut position = 0;
+    let mut converted = Vec::new();
     for replacement in sorted(replacements) {
         let start = to_original(replacement.match_index);
         push(&original[position.min(start)..start], &mut out);
-        let ending = line_ending_at(original, start);
-        if ending == [LF] {
+        while next.is_some_and(|i| i < start) {
+            last = next;
+            next = feeds.next();
+        }
+        // The containing line's ending, falling back to the previous line for an unterminated tail.
+        let ending: &[u16] = match next.or(last) {
+            Some(i) if original[i] == CR => &[CR],
+            Some(i) if i > 0 && original[i - 1] == CR => &[CR, LF],
+            _ => &[LF],
+        };
+        if ending == [LF] || !replacement.new_text.contains(&LF) {
             push(&replacement.new_text, &mut out);
         } else {
-            let lines: Vec<Vec<u16>> = split(&replacement.new_text, LF)
-                .into_iter()
-                .map(<[u16]>::to_vec)
-                .collect();
-            let mut replaced = Vec::new();
-            for (index, line) in lines.iter().enumerate() {
-                if index > 0 {
-                    replaced.extend_from_slice(ending);
+            converted.clear();
+            for &unit in &replacement.new_text {
+                if unit == LF {
+                    converted.extend_from_slice(ending);
+                } else {
+                    converted.push(unit);
                 }
-                replaced.extend_from_slice(line);
             }
-            push(&replaced, &mut out);
+            push(&converted, &mut out);
         }
         position = to_original(replacement.match_index + replacement.match_length);
     }
@@ -682,7 +710,26 @@ pub fn to_units(text: &str) -> Vec<u16> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Edit, apply_edits, normalized_contents, to_units};
+    use super::{Edit, apply_edits, find_all_occurrences, index_of, normalized_contents, to_units};
+
+    #[test]
+    fn repeated_prefixes_keep_exact_and_non_overlapping_utf16_offsets() {
+        let pattern = format!("{}b", "a".repeat(4096));
+        let file = to_units(&format!("𐐀{}{pattern}{pattern}", "a".repeat(100_000)));
+        let needle = to_units(&pattern);
+        assert_eq!(find_all_occurrences(&file, &needle), vec![100_002, 104_099]);
+        assert_eq!(index_of(&file, &needle, 100_003), Some(104_099));
+        assert_eq!(index_of(&file, &needle, 104_100), None);
+        assert_eq!(
+            find_all_occurrences(&to_units("‘x’ 'x'"), &to_units("'x'")),
+            vec![4]
+        );
+        assert_eq!(
+            find_all_occurrences(&to_units("‘x’"), &to_units("'x'")),
+            vec![0]
+        );
+        assert_eq!(find_all_occurrences(&file, &[]), Vec::<usize>::new());
+    }
 
     fn edit(old: &str, new: &str) -> Edit {
         Edit {
@@ -690,6 +737,27 @@ mod tests {
             new_text: to_units(new),
             replace_all: false,
         }
+    }
+
+    #[test]
+    fn replace_all_follows_mixed_line_endings_including_the_unterminated_tail() {
+        let input = to_units("x x\r\nx\nx\r\nx");
+        let mut replace = edit("x", "a\nb");
+        replace.replace_all = true;
+        let changes = apply_edits(&super::normalize_to_lf(&input), &[replace], "file").unwrap();
+        let output = super::apply_to_original(&input, &changes.replacements);
+        assert_eq!(output, to_units("a\r\nb a\r\nb\r\na\nb\na\r\nb\r\na\r\nb"));
+    }
+
+    #[test]
+    fn replace_all_respects_lone_carriage_returns_among_crlf_and_lf() {
+        let input = to_units("x\rx\r\nx\nx\rx");
+        let mut replace = edit("x", "a\nb");
+        replace.replace_all = true;
+        let changes = apply_edits(&super::normalize_to_lf(&input), &[replace], "file").unwrap();
+        let output = super::apply_to_original(&input, &changes.replacements);
+        assert_eq!(output, to_units("a\rb\ra\r\nb\r\na\nb\na\rb\ra\rb"));
+        assert_eq!(super::normalize_to_lf(&output), changes.new_content);
     }
 
     /// Fuzzy edits of one batch normalize the file once, however many there are, and still land where the slow path did.

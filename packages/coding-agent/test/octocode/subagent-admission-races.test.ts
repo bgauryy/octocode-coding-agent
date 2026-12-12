@@ -61,8 +61,6 @@ vi.mock("../../src/octocode/subagents/process/env.ts", async (original) => ({
 	writeNonceFile: mocks.nonce,
 }));
 vi.mock("../../src/octocode/subagents/process/handoff-files.ts", () => ({
-	prepareChildResourceFiles: mocks.resources,
-	removeChildResourceFiles: mocks.removeResources,
 	prepareChildResourceFilesAsync: mocks.resources,
 	removeChildResourceFilesAsync: mocks.removeResources,
 }));
@@ -269,6 +267,7 @@ describe("subagent admission and teardown interleavings", () => {
 			{ type: "abort", holdShutdown: true },
 		]);
 		expect(child.stdin.writableEnded).toBe(false);
+		expect(mocks.descendantRows).toHaveBeenCalledTimes(1);
 		expect(mocks.stopTree).not.toHaveBeenCalled();
 		child.event({
 			type: "message_end",

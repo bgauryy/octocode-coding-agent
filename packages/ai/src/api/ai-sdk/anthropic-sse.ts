@@ -47,7 +47,7 @@ export function repairAnthropicSse(response: Response): Response {
 				last = index;
 			}
 		});
-		const head = dataOf(lines[first]!);
+		const head = dataOf(lines[first]);
 		const joined = parts.length > 1 ? parts.join("\n") : head.text;
 		const repaired = repair(joined, head.prefix, head.end, parts.length > 1 ? undefined : lines[first]);
 		lines.forEach((value, index) => {

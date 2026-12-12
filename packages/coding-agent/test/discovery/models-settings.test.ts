@@ -272,3 +272,37 @@ describe("settings through discovery", () => {
 		});
 	});
 });
+
+it("lists configured Pi models offline and includes nested workspace models only after trust", () => {
+	write(join(sandbox.piAgentDir, "models.json"), provider("pi-fixture"));
+	write(join(sandbox.cwd, ".octocode", "agent", "models.json"), provider("workspace-fixture"));
+	const run = (...args: string[]) =>
+		execFileSync(process.execPath, ["--import", resolver, cli, ...args], {
+			cwd: sandbox.cwd,
+			env: { PATH: process.env.PATH ?? "", HOME: sandbox.home, USERPROFILE: sandbox.home, OCTOCODE_OFFLINE: "1" },
+			encoding: "utf8",
+		});
+	const listed = () => JSON.parse(run("models", "list", "--json")).models;
+	const pi = { provider: "pi-fixture", id: "pi-fixture-model" };
+	const workspace = { provider: "workspace-fixture", id: "workspace-fixture-model" };
+	expect(listed()).toEqual([pi]);
+	const catalog = JSON.parse(run("models", "list", "--catalog", "--json")).models;
+	expect(catalog).toContainEqual(
+		expect.objectContaining({
+			...pi,
+			configured: true,
+			api: "openai-completions",
+			size: "small",
+			effort: ["off"],
+			contextWindow: 128000,
+			maxTokens: 16384,
+		}),
+	);
+	expect(catalog).toContainEqual(expect.objectContaining({ provider: "openai", configured: false }));
+	expect(catalog).not.toContainEqual(expect.objectContaining(workspace));
+	run("trust", "add", sandbox.cwd, "--yes");
+	expect(listed()).toEqual([pi, workspace]);
+	expect(JSON.parse(run("providers", "list", "--json")).providers).toContainEqual(
+		expect.objectContaining({ id: "workspace-fixture" }),
+	);
+}, 60000);

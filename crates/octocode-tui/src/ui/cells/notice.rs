@@ -28,11 +28,6 @@ pub const RESPONSE_FOLD_ROWS: usize = 30;
 pub const RESPONSE_HEAD_ROWS: usize = 12;
 pub const RESPONSE_TAIL_ROWS: usize = 6;
 
-/// The output pad (`view.outputPad`, `host.meta.settings.outputPad`): cells kept free on both sides of a row.
-pub fn pad_of(ctx: &Ctx<'_>) -> u16 {
-    ctx.store.session.meta.settings.output_pad
-}
-
 /// A run of `count` blank cells.
 pub fn spaces(count: u16) -> Span<'static> {
     Span::raw(" ".repeat(usize::from(count)))
@@ -305,7 +300,7 @@ pub fn notice_rows(
     width: u16,
 ) -> Vec<Line<'static>> {
     let theme = ctx.theme;
-    let pad = pad_of(ctx);
+    let pad = crate::ui::design::output_pad(ctx, width);
     let (label, label_style) = mark(level, theme);
     let error = level == NoticeLevel::Error;
     let text_style = if error {
@@ -616,7 +611,7 @@ pub fn message_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16)
     if text.is_empty() {
         return CellLayout::default();
     }
-    let pad = pad_of(ctx);
+    let pad = crate::ui::design::output_pad(ctx, width);
     let rows = wrap_plain(
         &format!("[{}] {text}", sanitize(&message.role)),
         ctx.theme.style(Token::Muted),

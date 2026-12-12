@@ -625,6 +625,52 @@ fn respond(store: &mut Store, id: &str, data: Value) -> Vec<Effect> {
 }
 
 #[test]
+fn queue_restore_ignores_an_unrelated_delete_and_retries_after_failure() {
+    let mut store = Store::new();
+    store.status.queue_view = queue::QueueView::of_texts(&["first", "last"], &[]);
+    let delete = store.send(Outgoing::Rpc(crate::protocol::RpcCommand::RemoveQueued {
+        queue_id: "q1".into(),
+    }));
+    let Some(Effect::Send(ClientFrame::Rpc { id, .. })) = delete else {
+        panic!("delete")
+    };
+    let restore = || Action::Queue(status::QueueAction::Restore);
+    reduce(&mut store, restore());
+    let pending = store.status.restoring.as_ref().unwrap().request_id.clone();
+    assert!(reduce(&mut store, restore()).is_empty());
+    respond(&mut store, &id, json!({"removed": true}));
+    assert!(store.editor.is_empty());
+    reduce(
+        &mut store,
+        host(json!({"type": "response", "id": pending, "ok": false, "error": "busy"})),
+    );
+    assert!(store.status.restoring.is_none());
+    reduce(&mut store, restore());
+    let retry = store.status.restoring.as_ref().unwrap().request_id.clone();
+    respond(&mut store, &retry, json!({"removed": true}));
+    assert_eq!(store.editor.text(), "last");
+}
+
+#[test]
+fn a_failed_hold_unblocks_queue_editing() {
+    let mut store = Store::new();
+    let effect = store.send(Outgoing::Invoke {
+        op: crate::protocol::InvokeOp::HoldQueuedInput,
+        args: vec![json!("q1")],
+    });
+    let Some(Effect::Send(ClientFrame::Invoke { id, .. })) = effect else {
+        panic!("hold")
+    };
+    let rev = store.status.held_rev;
+    reduce(
+        &mut store,
+        host(json!({"type":"response","id":id,"ok":false,"error":"busy"})),
+    );
+    assert_ne!(store.status.held_rev, rev);
+    assert!(store.status.held.is_none());
+}
+
+#[test]
 fn every_typed_line_goes_out_as_submit_and_the_host_decides_its_route() {
     let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
     typed(&mut store, "hello");
@@ -2980,7 +3026,7 @@ fn nothing_shown_for_a_run_outlives_it() {
         },
     );
     store.app.quit = false;
-    assert!(store.status.queue_view.items.is_empty(), "queue marker");
+    assert!(store.status.queue_view.is_empty(), "queue marker");
     assert!(!store.status.queue_view.compacting, "compacting label");
 }
 
@@ -3023,7 +3069,7 @@ fn another_session_inherits_none_of_the_old_ones_indicators() {
     reduce(&mut store, other);
     assert!(store.status.widgets.values().next().is_none(), "widgets");
     assert_eq!(store.status.working_message, None, "working message");
-    assert!(store.status.queue_view.items.is_empty(), "queue marker");
+    assert!(store.status.queue_view.is_empty(), "queue marker");
     assert!(!store.status.queue_view.compacting, "compacting");
     assert!(store.status.working.is_none(), "working row");
     assert!(

@@ -15,6 +15,7 @@ import {
 	usageSnapshot,
 	type UsageGroup,
 } from "../src/usage-counts.ts";
+import { processLifetime } from "../src/process-lifetime.ts";
 import { load, update } from "../src/usage-file.ts";
 
 const file = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "usage-counts-")), "tool-usage.json");
@@ -164,6 +165,29 @@ describe("usage counts", () => {
 		blocked = false;
 		recorder.record("called", ["t"], NOW);
 		expect(usageCounts(at, "main", NOW).t).toMatchObject({ declared: 1, called: 1, used: 1 });
+	});
+
+	it("shares exit handling across failed subagent writes and unregisters every successful retry", () => {
+		const at = file();
+		const listeners = process.listenerCount("exit");
+		const pending = () => processLifetime.names().filter((name) => name === "tool usage retry").length;
+		const before = pending();
+		let blocked = true;
+		const recorders = Array.from(
+			{ length: 100 },
+			() =>
+				new UsageRecorder(
+					() => (blocked ? path.join(at, "missing", "usage.json") : at),
+					() => "subagent",
+				),
+		);
+		for (const recorder of recorders) recorder.record("declared", ["tool"], NOW);
+		expect(pending()).toBe(before + recorders.length);
+		expect(process.listenerCount("exit")).toBeLessThanOrEqual(listeners + 1);
+		blocked = false;
+		for (const recorder of recorders) recorder.record("called", ["tool"], NOW);
+		expect(pending()).toBe(before);
+		expect(usageCounts(at, "subagent", NOW).tool).toMatchObject({ declared: 100, called: 100 });
 	});
 
 	it("loses no bump when processes write at once", async () => {

@@ -87,6 +87,7 @@ function recipient() {
 		forgetForUser: () => undefined,
 		modelCalled: () => undefined,
 		reportDeadLetters: () => undefined,
+		pruneForUser: () => undefined,
 		deliver: (batch: Message[], _parent: unknown, _ctx: unknown, onRejected?: () => void) => {
 			handed.push(batch);
 			if (onRejected) rejectors.push(onRejected);
@@ -217,6 +218,41 @@ describe("an idle agent's peer-started turns", () => {
 		me.store.send(EXTERNAL_SENDER, ["me"], "you alone", wake);
 		me.tick();
 		expect(me.texts()).toEqual([["first"], ["everyone: status?", "you alone"]]);
+	});
+
+	it("lets an interrupt pass a full batch of paced peer messages, without duplicating either", () => {
+		const me = agent();
+		me.store.send("peer", ["me"], "first", wake);
+		me.tick();
+		me.read();
+		const held = Array.from({ length: 5 }, (_, index) => String(index) + "x".repeat(7_900));
+		for (const text of held) me.store.send("peer", ["me"], text, wake);
+		me.store.send("user", ["me"], "stop now", { replyRequired: false, interrupt: true });
+		me.tick();
+		me.tick();
+		expect(me.texts()).toEqual([["first"], ["stop now"]]);
+		me.read();
+		for (let n = 0; n < 3; n++) {
+			me.clock.now += WAKE_INTERVAL_MS;
+			me.tick();
+			me.read();
+		}
+		expect(me.texts().slice(2).flat()).toEqual(held);
+		expect(me.store.waiting("me")).toBe(0);
+	});
+
+	it("does not refund a wake when the model read the message before a late rejection", () => {
+		const me = agent();
+		me.store.send("peer", ["me"], "first", wake);
+		me.tick();
+		me.read();
+		me.reject();
+		me.store.send("peer", ["me"], "second", wake);
+		me.tick();
+		expect(me.texts()).toEqual([["first"]]);
+		me.clock.now += WAKE_INTERVAL_MS;
+		me.tick();
+		expect(me.texts()).toEqual([["first"], ["second"]]);
 	});
 
 	it("never holds an interrupt", () => {

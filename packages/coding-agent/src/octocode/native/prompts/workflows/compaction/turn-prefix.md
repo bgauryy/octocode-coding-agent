@@ -5,6 +5,7 @@ The messages above are earlier context from an ongoing conversation. Later messa
 
 ### Progress So Far
 - [Key decisions and work completed in these messages]
+{{> workflows/compaction/tool-flow.md}}
 
 ### Context Needed to Continue
 - [Information from these messages needed to understand the later work]

@@ -85,3 +85,30 @@ describe("recall vectors", () => {
 		expect([...recallVectors.known(agent.mirror.db, "w1", "memory", "m1").keys()]).toEqual(["a"]);
 	});
 });
+
+it("keeps a deterministic top list, filters focused summaries, and drops non-finite vectors", () => {
+	const rows = Array.from({ length: 250 }, (_, index) =>
+		row("w1", String(index), unit(1, index % 25), { store: index % 2 ? "memory" : "transcript", session: "s1" }),
+	);
+	put(
+		...rows,
+		row("w1", "invalid", new Float32Array([Infinity, 0])),
+		row("w1", "summary", unit(1, 0), { store: "summary", session: "s2" }),
+		row("w1", "other", unit(1, 0), { store: "archive", session: "s2" }),
+	);
+	const search = (focus?: ReadonlySet<string>) =>
+		recallVectors.search(agent.mirror.db, {
+			workspace: "w1",
+			model: "m1",
+			query: unit(1, 0),
+			limit: 37,
+			sessions: new Set(["s1"]),
+			summarySessions: focus,
+		});
+	const expected = rows
+		.sort((a, b) => b.vector[0] - a.vector[0] || (a.key < b.key ? -1 : 1))
+		.slice(0, 37)
+		.map((r) => r.key);
+	expect(search(new Set(["s1"])).map((h) => h.key)).toEqual(expected);
+	expect(search().map((h) => h.key)).toContain("summary");
+});

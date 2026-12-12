@@ -1,1 +1,3 @@
 Record progress on {{ref}} with the backlog tool. For follow-ups, use backlogPlan (from: {{ref}}) if it is available. Otherwise report them to your coordinator to file. Mark it done only after you verify {{#if goal}}its goal{{else}}the result{{/if}}. {{guidance}} If blocked, record what is blocked, why, and what you need from whom.
+
+For steps with callback prompts, run the before queue before doing the work and the after queue after reporting the result. Acknowledge each prompt only after executing it and checking its result. Read the task to recover the next unfinished prompt after an interruption.

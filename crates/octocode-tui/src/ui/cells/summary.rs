@@ -17,8 +17,7 @@ use crate::text::{
 };
 use crate::theme::{SurfaceFill, Token, glyphs};
 use crate::ui::cells::notice::{
-    RESPONSE_FOLD_ROWS, blank, fill_row, fold, pad_of, sanitize, spaces, tools_expand_hint,
-    with_pad,
+    RESPONSE_FOLD_ROWS, blank, fill_row, fold, sanitize, spaces, tools_expand_hint, with_pad,
 };
 use crate::ui::cells::{CellLayout, CellRegion, expanded, tool};
 use crate::ui::component::Ctx;
@@ -135,7 +134,7 @@ pub fn message_head(
 /// sides and the custom surface (`customMessageBg`, blended when `terminal.surfaceFills` is on) across the whole row. With `toggle` a click anywhere in the box flips the
 /// cell (`CollapsibleMessageComponent`'s `MouseRegion`).
 fn boxed(inner: CellLayout, cell: &Cell, ctx: &Ctx<'_>, toggle: bool, width: u16) -> CellLayout {
-    let pad = pad_of(ctx);
+    let pad = crate::ui::design::output_pad(ctx, width);
     let surface = ctx.theme.surface_fill(
         SurfaceFill::Custom,
         ctx.store.session.meta.settings.surface_fills,
@@ -189,7 +188,7 @@ struct Summary {
 /// (`chat-messages.ts` adds one before `CompactionSummaryMessageComponent` / `BranchSummaryMessageComponent`).
 fn summary_layout(summary: &Summary, cell: &Cell, ctx: &Ctx<'_>, width: u16) -> CellLayout {
     let theme = ctx.theme;
-    let pad = pad_of(ctx);
+    let pad = crate::ui::design::output_pad(ctx, width);
     let inner_width = width.saturating_sub(pad.saturating_mul(2)).max(1);
     let open = expanded(cell, ctx);
     let hint = if open {
@@ -392,7 +391,7 @@ pub fn skill_instructions(content: &str) -> String {
 /// instructions when open. The user row adds the transcript's spacer above it when it is not the first row.
 pub fn skill_layout(cell: &Cell, block: &SkillBlock, ctx: &Ctx<'_>, width: u16) -> CellLayout {
     let theme = ctx.theme;
-    let pad = pad_of(ctx);
+    let pad = crate::ui::design::output_pad(ctx, width);
     let inner_width = width.saturating_sub(pad.saturating_mul(2)).max(1);
     let open = expanded(cell, ctx);
     let instructions = skill_instructions(&block.content);
@@ -468,7 +467,7 @@ fn context_row(
     width: u16,
     one_row: bool,
 ) -> CellLayout {
-    let pad = pad_of(ctx);
+    let pad = crate::ui::design::output_pad(ctx, width);
     let inner = width.saturating_sub(pad.saturating_mul(2)).max(1);
     let dim = ctx.theme.style(Token::Dim);
     let open = expanded(cell, ctx);
@@ -546,7 +545,7 @@ fn cards_layout(
 /// A run of host notices as one dim row: `· 3 notices: monitor, team, job (ctrl+o to expand)`; expanded, each notice's
 /// own row under it. The group opens and closes like any collapsible row.
 fn notice_group_layout(names: &[String], cell: &Cell, ctx: &Ctx<'_>, width: u16) -> CellLayout {
-    let pad = pad_of(ctx);
+    let pad = crate::ui::design::output_pad(ctx, width);
     let inner = width.saturating_sub(pad.saturating_mul(2)).max(1);
     let dim = ctx.theme.style(Token::Dim);
     let cells = ctx.store.transcript.group_cells(&cell.id);
@@ -589,7 +588,7 @@ fn notice_group_layout(names: &[String], cell: &Cell, ctx: &Ctx<'_>, width: u16)
 /// block, in the custom box, folded like a long response.
 fn custom_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16) -> CellLayout {
     let theme = ctx.theme;
-    let pad = pad_of(ctx);
+    let pad = crate::ui::design::output_pad(ctx, width);
     let inner_width = width.saturating_sub(pad.saturating_mul(2)).max(1);
     let open = expanded(cell, ctx);
     if let Some(cards) = message.cards.as_ref().filter(|cards| !cards.is_empty()) {
@@ -981,7 +980,16 @@ mod tests {
         assert_eq!(external[1], " \u{25c9} \u{2709} external(says it is cli)");
         assert_eq!(external[2], "   \u{23bf}  vscode \u{b7} pid 42");
         assert!(external.contains(&"      second line".to_string()));
+        let closed = drawn("resume", false, 60);
+        assert!(
+            closed
+                .iter()
+                .any(|row| row.contains("ctrl+o") && row.contains("expand")),
+            "{closed:?}"
+        );
+        assert!(!closed.iter().any(|row| row.contains("next: tests")));
         let resume = drawn("resume", true, 60);
+        assert_eq!(closed[1], resume[1]);
         assert_eq!(
             resume[1],
             " \u{25c9} \u{21bb} [resume] Resuming the session"

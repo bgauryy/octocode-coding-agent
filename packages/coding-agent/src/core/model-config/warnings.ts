@@ -15,7 +15,7 @@ const BUILTIN_APIS: Record<KnownApi, true> = {
 	"google-generative-ai": true,
 	"google-vertex": true,
 };
-const BUILTIN_API_NAMES = Object.keys(BUILTIN_APIS);
+export const BUILTIN_API_NAMES = Object.keys(BUILTIN_APIS);
 
 /** The field names each entry kind accepts, taken from the models.json schema. */
 export interface ModelsJsonFieldNames {

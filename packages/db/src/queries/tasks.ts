@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { allRows, num } from "../rows.ts";
+import { BOARD_ORDER } from "./backlog-items.ts";
 import * as meta from "./meta.ts";
 
 /** A persisted task with the number of the item that owns it (null for a session task). */
@@ -13,6 +14,7 @@ export interface TaskRow {
 	goal: string;
 	reason: string;
 	result: string;
+	callbacks?: string | null;
 	state: string;
 	position: number;
 	assignee: string | null;
@@ -25,7 +27,34 @@ export interface TaskRow {
 /** Who owns a task: the row id of one item, or one session id; never both. */
 export type TaskOwnerKey = { itemId: number } | { sessionId: string };
 
-const SELECT = "SELECT t.*, b.seq AS item_seq FROM backlog_tasks t LEFT JOIN backlog b ON b.id = t.item_id";
+const FROM = "FROM backlog_tasks t LEFT JOIN backlog b ON b.id = t.item_id";
+const SELECT = `SELECT t.*, b.seq AS item_seq ${FROM}`;
+
+// Progress only. Rust validates contiguous receipts at write time, so a missing final receipt
+// is enough to keep a reported task visible without fetching its prompts or results.
+const PROGRESS = `CASE WHEN t.state = 'done' AND t.callbacks IS NOT NULL AND (
+	(json_array_length(t.callbacks, '$.after') > 0 AND json_extract(t.callbacks, '$.after[#-1].completed.at') IS NULL)
+	OR (json_array_length(t.callbacks, '$.before') > 0 AND json_extract(t.callbacks, '$.before[#-1].completed.at') IS NULL)
+) THEN 'ongoing' ELSE t.state END`;
+const UNFINISHED = `(${PROGRESS}) IN ('todo','ongoing')`;
+
+// The two indexed owners of session progress. No need to load every item to get its task list.
+const TRACKED = `((t.workspace_id = ? AND t.session_id = ?) OR t.item_id IN (
+	SELECT id FROM backlog WHERE workspace_id = ? AND state = 'ongoing' AND assignee = ?
+))`;
+
+export function trackedSteps(db: DatabaseSync, repo: string, session: string, currentOnly = false): TaskRow[] {
+	const order = `t.item_id IS NOT NULL, ${BOARD_ORDER}, t.position, t.id`;
+	// The capped resume brief must start with the same in-flight work as the footer and recall.
+	const sort = `CASE t.state WHEN 'ongoing' THEN 0 WHEN 'done' THEN 1 ELSE 2 END, ${order}${currentOnly ? " LIMIT 1" : ""}`;
+	return allRows<TaskRow>(
+		db.prepare(`${SELECT} WHERE ${TRACKED} AND ${UNFINISHED} ORDER BY ${sort}`),
+		repo,
+		session,
+		repo,
+		session,
+	);
+}
 
 /** Item tasks first (by item, then position), then session tasks (by session, then position). */
 const ORDER = "t.item_id IS NULL, t.item_id, t.session_id, t.position, t.id";
@@ -59,6 +88,7 @@ export function taskBySeq(db: DatabaseSync, repo: string, seq: number): TaskRow 
 
 /** The stored fields of a new task; it goes last among its owner's tasks. */
 export interface NewTask {
+	callbacks?: string;
 	repo: string;
 	seq: number;
 	owner: TaskOwnerKey;
@@ -73,8 +103,8 @@ export interface NewTask {
 export function insertTask(db: DatabaseSync, task: NewTask): TaskRow {
 	const [itemId, sessionId] = ownerArgs(task.owner);
 	db.prepare(
-		`INSERT INTO backlog_tasks (workspace_id, seq, item_id, session_id, goal, reason, state, position, assignee, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position) + 1, 0) FROM backlog_tasks WHERE workspace_id = ? AND item_id IS ? AND session_id IS ?), ?, ?, ?)`,
+		`INSERT INTO backlog_tasks (workspace_id, seq, item_id, session_id, goal, reason, state, position, assignee, created_at, updated_at, callbacks)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position) + 1, 0) FROM backlog_tasks WHERE workspace_id = ? AND item_id IS ? AND session_id IS ?), ?, ?, ?, ?)`,
 	).run(
 		task.repo,
 		task.seq,
@@ -89,12 +119,14 @@ export function insertTask(db: DatabaseSync, task: NewTask): TaskRow {
 		task.assignee,
 		task.at,
 		task.at,
+		task.callbacks ?? null,
 	);
 	return taskBySeq(db, task.repo, task.seq)!;
 }
 
 /** The fields an update rewrites; the version goes up by one. */
 export interface TaskChanges {
+	callbacks?: string;
 	goal: string;
 	reason: string;
 	result: string;
@@ -108,14 +140,27 @@ export interface TaskChanges {
 export function updateTask(db: DatabaseSync, rowId: number, c: TaskChanges, version?: number): boolean {
 	const { changes } = db
 		.prepare(
-			"UPDATE backlog_tasks SET goal = ?, reason = ?, result = ?, state = ?, assignee = ?, updated_at = ?, done_at = ?, version = version + 1 WHERE id = ? AND (? IS NULL OR version = ?)",
+			"UPDATE backlog_tasks SET callbacks = COALESCE(?, callbacks), goal = ?, reason = ?, result = ?, state = ?, assignee = ?, updated_at = ?, done_at = ?, version = version + 1 WHERE id = ? AND (? IS NULL OR version = ?)",
 		)
-		.run(c.goal, c.reason, c.result, c.state, c.assignee, c.at, c.doneAt, rowId, version ?? null, version ?? null);
+		.run(
+			c.callbacks ?? null,
+			c.goal,
+			c.reason,
+			c.result,
+			c.state,
+			c.assignee,
+			c.at,
+			c.doneAt,
+			rowId,
+			version ?? null,
+			version ?? null,
+		);
 	return Number(changes) > 0;
 }
 
 /** Which tasks a listing matches: one item's, one session's, or (neither named) the whole repository's. */
 export interface TaskFilter {
+	unfinished?: boolean;
 	repo: string;
 	itemId?: number;
 	sessionId?: string;
@@ -135,6 +180,7 @@ export function listTasks(db: DatabaseSync, filter: TaskFilter): TaskRow[] {
 		where.push("t.session_id = ?");
 		args.push(filter.sessionId);
 	}
+	if (filter.unfinished) where.push(UNFINISHED);
 	if (filter.states?.length) {
 		where.push(`t.state IN (${filter.states.map(() => "?").join(", ")})`);
 		args.push(...filter.states);
@@ -150,13 +196,15 @@ export interface TaskCountRow {
 	n: number;
 }
 
-export function taskCounts(db: DatabaseSync, repo: string): TaskCountRow[] {
-	return allRows<TaskCountRow>(
+export function taskCounts(db: DatabaseSync, repo: string, trackedBy?: string): TaskCountRow[] {
+	const scope = trackedBy === undefined ? "t.workspace_id = ?" : TRACKED;
+	return allRows<Omit<TaskCountRow, "state"> & { progress_state: string }>(
 		db.prepare(
-			"SELECT b.seq AS item_seq, t.session_id, t.state, COUNT(*) AS n FROM backlog_tasks t LEFT JOIN backlog b ON b.id = t.item_id WHERE t.workspace_id = ? GROUP BY t.item_id, t.session_id, t.state",
+			`SELECT b.seq AS item_seq, t.session_id, ${PROGRESS} AS progress_state, COUNT(*) AS n ${FROM}
+			 WHERE ${scope} GROUP BY t.item_id, t.session_id, progress_state`,
 		),
-		repo,
-	).map((row) => ({ ...row, n: num(row.n) }));
+		...(trackedBy === undefined ? [repo] : [repo, trackedBy, repo, trackedBy]),
+	).map(({ item_seq, session_id, progress_state, n }) => ({ item_seq, session_id, state: progress_state, n: num(n) }));
 }
 
 /** Hands a task to another owner, last in its list, bumping its version. */

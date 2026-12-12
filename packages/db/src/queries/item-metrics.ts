@@ -1,3 +1,4 @@
+import { ADD_USAGE, SUM_USAGE, USAGE_COLUMNS, type UsageFigures, usageValues } from "./usage-figures.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { num, type Row } from "../rows.ts";
 import { ITEM_USAGE_SCHEMA, STATE_SPANS_TABLE, STATE_SPANS_TRIGGERS } from "../schema-item-metrics.ts";
@@ -7,15 +8,7 @@ import { inTransaction } from "./transaction.ts";
 /** How a request was booked to an item (`schema-item-metrics.ts`). */
 export type UsageBasis = "task" | "child" | "held" | "run" | "unattributed";
 
-/** The figures a row adds up; `unpriced` counts requests to a model without pricing (their tokens cost $0 here). */
-export interface ItemUsageFigures {
-	requests: number;
-	input: number;
-	output: number;
-	cacheRead: number;
-	cacheWrite: number;
-	cost: number;
-	unpriced: number;
+export interface ItemUsageFigures extends UsageFigures {
 	/** Estimated working time: each request adds the gap since the session's previous one, capped. */
 	activeMs: number;
 }
@@ -128,12 +121,10 @@ function backfillSpans(db: DatabaseSync): void {
 }
 
 const ADD = `INSERT INTO item_usage
-	(workspace_id, item_seq, task_seq, session_id, basis, held, agent_id, requests, input, output, cache_read, cache_write, cost, unpriced, active_ms, first_at, last_at)
+	(workspace_id, item_seq, task_seq, session_id, basis, held, agent_id, ${USAGE_COLUMNS}, active_ms, first_at, last_at)
 	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(workspace_id, item_seq, task_seq, session_id, basis, held) DO UPDATE SET
-		agent_id = COALESCE(excluded.agent_id, agent_id), requests = requests + excluded.requests, input = input + excluded.input,
-		output = output + excluded.output, cache_read = cache_read + excluded.cache_read,
-		cache_write = cache_write + excluded.cache_write, cost = cost + excluded.cost, unpriced = unpriced + excluded.unpriced,
+		agent_id = COALESCE(excluded.agent_id, agent_id), ${ADD_USAGE},
 		active_ms = active_ms + excluded.active_ms, first_at = MIN(first_at, excluded.first_at), last_at = MAX(last_at, excluded.last_at)`;
 
 /** Adds each row to its key's row, creating it on the first request, in the caller's transaction. */
@@ -149,21 +140,14 @@ export function add(db: DatabaseSync, rows: readonly ItemUsageRow[]): void {
 			row.basis,
 			row.held,
 			row.agentId ?? null,
-			row.requests,
-			row.input,
-			row.output,
-			row.cacheRead,
-			row.cacheWrite,
-			row.cost,
-			row.unpriced,
+			...usageValues(row),
 			row.activeMs,
 			row.firstAt,
 			row.lastAt,
 		);
 }
 
-const FIGURES = `SUM(requests) AS requests, SUM(input) AS input, SUM(output) AS output, SUM(cache_read) AS cacheRead,
-	SUM(cache_write) AS cacheWrite, SUM(cost) AS cost, SUM(unpriced) AS unpriced, SUM(active_ms) AS activeMs`;
+const FIGURES = `${SUM_USAGE}, SUM(active_ms) AS activeMs`;
 
 const figures = (row: Row): ItemUsageFigures => ({
 	requests: num(row.requests),
@@ -176,16 +160,16 @@ const figures = (row: Row): ItemUsageFigures => ({
 	activeMs: num(row.activeMs),
 });
 
-const seqList = (seqs: readonly number[]) => `(${seqs.map(() => "?").join(", ")})`;
+const jsonList = (values: readonly number[]) => JSON.stringify(values);
 
 /** What a list of items cost: exact sums of the requests booked to each, by item number. */
 export function totals(db: DatabaseSync, workspaceId: string, seqs: readonly number[]): Map<number, ItemUsageFigures> {
 	if (seqs.length === 0 || !readable(db)) return new Map();
 	const rows = db
 		.prepare(
-			`SELECT item_seq, ${FIGURES} FROM item_usage WHERE workspace_id = ? AND item_seq IN ${seqList(seqs)} GROUP BY item_seq`,
+			`SELECT item_seq, ${FIGURES} FROM item_usage WHERE workspace_id = ? AND item_seq IN (SELECT value FROM json_each(?)) GROUP BY item_seq`,
 		)
-		.all(workspaceId, ...seqs);
+		.all(workspaceId, jsonList(seqs));
 	return new Map(rows.map((row) => [num(row.item_seq), figures(row)]));
 }
 
@@ -194,14 +178,25 @@ export function totals(db: DatabaseSync, workspaceId: string, seqs: readonly num
  * between 0 and this sum), never split. By item number.
  */
 export function shared(db: DatabaseSync, workspaceId: string, seqs: readonly number[]): Map<number, number> {
-	if (!readable(db)) return new Map();
+	if (seqs.length === 0 || !readable(db)) return new Map();
+	// Scan unattributed spend once per workspace, even when the board requests thousands of items.
+	const wanted = new Map(seqs.map((seq) => [`B${seq}`, seq]));
+	const costs = new Map<number, number>();
+	const rows = db
+		.prepare(
+			"SELECT held, SUM(cost) AS cost FROM item_usage WHERE workspace_id = ? AND item_seq = 0 AND held <> '' GROUP BY held",
+		)
+		.iterate(workspaceId);
+	for (const row of rows) {
+		for (const ref of new Set(String(row.held).split(","))) {
+			const seq = wanted.get(ref);
+			if (seq !== undefined) costs.set(seq, (costs.get(seq) ?? 0) + num(row.cost));
+		}
+	}
 	const result = new Map<number, number>();
-	const statement = db.prepare(
-		"SELECT SUM(cost) AS cost FROM item_usage WHERE workspace_id = ? AND item_seq = 0 AND instr(',' || held || ',', ?) > 0",
-	);
-	for (const seq of seqs) {
-		const cost = num(statement.get(workspaceId, `,B${seq},`)?.cost);
-		if (cost > 0) result.set(seq, cost);
+	for (const seq of wanted.values()) {
+		const cost = costs.get(seq);
+		if (cost !== undefined && cost > 0) result.set(seq, cost);
 	}
 	return result;
 }
@@ -226,46 +221,45 @@ export function bySession(db: DatabaseSync, workspaceId: string, seq: number): M
 	return new Map(rows.map((row) => [String(row.session_id), figures(row)]));
 }
 
-const jsonList = (values: readonly (number | string)[]) => JSON.stringify(values);
+function groupedUsage<K extends number | string>(
+	db: DatabaseSync,
+	workspaceId: string,
+	seqs: readonly number[],
+	column: "task_seq" | "session_id",
+	key: (value: unknown) => K,
+): Map<number, Map<K, ItemUsageFigures>> {
+	const result = new Map<number, Map<K, ItemUsageFigures>>();
+	if (seqs.length === 0 || !readable(db)) return result;
+	const rows = db
+		.prepare(
+			`SELECT item_seq, ${column}, ${FIGURES} FROM item_usage WHERE workspace_id = ? AND item_seq IN (SELECT value FROM json_each(?)) GROUP BY item_seq, ${column}`,
+		)
+		.iterate(workspaceId, jsonList(seqs));
+	for (const row of rows) {
+		const seq = num(row.item_seq);
+		let group = result.get(seq);
+		if (!group) result.set(seq, (group = new Map()));
+		group.set(key(row[column]), figures(row));
+	}
+	return result;
+}
 
-/** `byTask` for many items in one statement: item number → task number → spend; items with no spend are absent. */
+/** Item number → task number → spend. Items without spend are absent. */
 export function byTaskFor(
 	db: DatabaseSync,
 	workspaceId: string,
 	seqs: readonly number[],
 ): Map<number, Map<number, ItemUsageFigures>> {
-	const result = new Map<number, Map<number, ItemUsageFigures>>();
-	if (seqs.length === 0 || !readable(db)) return result;
-	const rows = db
-		.prepare(
-			`SELECT item_seq, task_seq, ${FIGURES} FROM item_usage WHERE workspace_id = ? AND item_seq IN (SELECT value FROM json_each(?)) GROUP BY item_seq, task_seq`,
-		)
-		.all(workspaceId, jsonList(seqs));
-	for (const row of rows) {
-		const seq = num(row.item_seq);
-		(result.get(seq) ?? result.set(seq, new Map()).get(seq)!).set(num(row.task_seq), figures(row));
-	}
-	return result;
+	return groupedUsage(db, workspaceId, seqs, "task_seq", num);
 }
 
-/** `bySession` for many items in one statement: item number → session id → spend; items with no spend are absent. */
+/** Item number → session id → spend. Items without spend are absent. */
 export function bySessionFor(
 	db: DatabaseSync,
 	workspaceId: string,
 	seqs: readonly number[],
 ): Map<number, Map<string, ItemUsageFigures>> {
-	const result = new Map<number, Map<string, ItemUsageFigures>>();
-	if (seqs.length === 0 || !readable(db)) return result;
-	const rows = db
-		.prepare(
-			`SELECT item_seq, session_id, ${FIGURES} FROM item_usage WHERE workspace_id = ? AND item_seq IN (SELECT value FROM json_each(?)) GROUP BY item_seq, session_id`,
-		)
-		.all(workspaceId, jsonList(seqs));
-	for (const row of rows) {
-		const seq = num(row.item_seq);
-		(result.get(seq) ?? result.set(seq, new Map()).get(seq)!).set(String(row.session_id), figures(row));
-	}
-	return result;
+	return groupedUsage(db, workspaceId, seqs, "session_id", String);
 }
 
 const spanOf = (row: Row): StateSpan => ({
@@ -307,9 +301,9 @@ export function currentSince(db: DatabaseSync, itemIds: readonly number[]): Map<
 	if (itemIds.length === 0 || !readable(db)) return new Map();
 	const rows = db
 		.prepare(
-			`SELECT item_id, MAX(from_at) AS since FROM backlog_state_spans WHERE to_at IS NULL AND item_id IN ${seqList(itemIds)} GROUP BY item_id`,
+			`SELECT item_id, MAX(from_at) AS since FROM backlog_state_spans WHERE to_at IS NULL AND item_id IN (SELECT value FROM json_each(?)) GROUP BY item_id`,
 		)
-		.all(...itemIds);
+		.all(jsonList(itemIds));
 	return new Map(rows.map((row) => [num(row.item_id), num(row.since)]));
 }
 

@@ -137,3 +137,40 @@ describe("the ledger's edit log", () => {
 		expect(text).toContain(path.join("src", "child.ts"));
 	});
 });
+
+it("attributes batch edits and grouped reports to each dispatched child once, excluding refused rows", async () => {
+	const preparation = prepare([
+		result("wave", "agent", true, {
+			batch: [
+				{ ok: true, details: { id: "one", profile: "worker", startedAt: 500 } },
+				{ ok: false, details: { id: "refused", profile: "worker" } },
+				{ ok: true, details: { id: "two", profile: "worker", startedAt: 700 } },
+			],
+		}),
+		{
+			role: "custom",
+			customType: "octocode-agent-result",
+			timestamp: 3000,
+			details: {
+				id: "digest",
+				waveReports: [{ details: { id: "one", startedAt: 600 } }, { details: { id: "three", durationMs: 500 } }],
+			},
+		},
+	]);
+	const asked: Array<[string, number]> = [];
+	await addLedgerEdits(
+		preparation,
+		"/repo",
+		(id, since) => {
+			asked.push([id, since]);
+			return ["/repo/" + id];
+		},
+		() => undefined,
+	);
+	expect(asked).toEqual([
+		["one", 500],
+		["two", 700],
+		["three", 2500],
+	]);
+	expect([...preparation.fileOps.edited]).toEqual(["/repo/one", "/repo/two", "/repo/three"]);
+});

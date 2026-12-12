@@ -1,3 +1,4 @@
+import { requireRustCoreNapi } from "../../core/rust-core/napi-bridge.ts";
 import { renderPrompt } from "../../core/prompt-template.ts";
 import { mutatedPaths } from "../tool-input/file-input.ts";
 import { apiClientLabel, fenceUntrusted, headerText, messageHeader, PARENT_FENCE_NOTE } from "../shared/fence.ts";
@@ -10,7 +11,7 @@ import type { Unattributed } from "./unattributed.ts";
 import { keysOverlap } from "./lease-key.ts";
 import type { DeadLetter, Lease, LeaseConflict, Message, RecipientKind } from "./model.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import type { Member } from "@octocodeai/octocode-contracts/team";
+import type { Member, TeamRouteFacts } from "@octocodeai/octocode-contracts/team";
 import { cutText } from "@octocodeai/octocode-common/text";
 
 /** Pure text and routing helpers for the team: recipients, refusals, which paths a call edits (`coordinate list`: `member-list.ts`). */
@@ -162,37 +163,43 @@ export function resolveLockPath(cwd: string | undefined, entry: string): string 
  * listed (left, or not joined yet) still roots the tree, so the children it started stay one team.
  */
 export function sessionTree(members: readonly Member[], id: string): Set<string> {
-	const byId = new Map(members.map((member) => [member.id, member]));
+	// Index edges once. A reversed chain otherwise scans the entire member list once per level.
+	const parents = new Map<string, string>();
+	const children = new Map<string, string[]>();
+	for (const member of members) {
+		if (!member.parentId) continue;
+		parents.set(member.id, member.parentId);
+		const siblings = children.get(member.parentId);
+		if (siblings) siblings.push(member.id);
+		else children.set(member.parentId, [member.id]);
+	}
+	const tree = new Set<string>();
 	let root = id;
-	for (
-		let parent = byId.get(root)?.parentId, hops = 0;
-		parent && hops <= members.length;
-		parent = byId.get(root)?.parentId, hops++
-	)
+	while (!tree.has(root)) {
+		tree.add(root);
+		const parent = parents.get(root);
+		if (!parent) break;
 		root = parent;
-	const tree = new Set([root]);
-	for (let grew = true; grew;) {
-		grew = false;
-		for (const member of members) {
-			if (member.parentId && tree.has(member.parentId) && !tree.has(member.id)) {
-				tree.add(member.id);
-				grew = true;
-			}
-		}
+	}
+	tree.clear();
+	tree.add(root);
+	// Set iteration visits additions in order and never revisits a node, even with cyclic parent data.
+	for (const parent of tree) {
+		const direct = children.get(parent);
+		if (direct) for (const child of direct) tree.add(child);
 	}
 	return tree;
 }
 
-/** The refusal a subagent gets for a recipient outside its session tree: only its parent reaches other trees. */
+/** The refusal a subagent gets for a recipient outside its session tree: its parent relays across branches. */
 const outsideTeam = (who: string, parentId: string | undefined) =>
-	`${who} is outside your team; ask your coordinator (${parentId}) to relay.`;
+	`${who} is outside your team; ${parentId ? `ask your coordinator (${parentId})` : "ask their coordinator"} to relay.`;
 
 /**
- * Who a message goes to: an id, a role held by one agent, `parent`, or `all` (every other agent in the session tree of
- * `scope`, the sender by default). Returns the recipients or an error text. `stalled` (`TeamStore.list` with `stalled`:
- * process running, not seen for `STALE_MS`) are reached by id, as `parent` or by `all`, never by role. A subagent sender
- * (`parentId` set, `from` an agent) reaches only its session tree, its parent included, plus `answering` (the sender of
- * the message it replies to, who opened that conversation); anything beyond goes through its parent.
+ * Who a message goes to: an id, a unique role, `parent`, or `all`. Agents reach their direct parent, children and peers with the same parent;
+ * root coordinators also reach each other. `all` stays on those edges within the sender's session tree. A received
+ * message permits a direct reply to its sender. User/API messages retain their reach; their `all` uses the full tree.
+ * Stalled agents are reached by id, parent or all, never by role.
  */
 export function resolveTarget(
 	members: Member[],
@@ -204,24 +211,31 @@ export function resolveTarget(
 	answering?: string,
 ): Member[] | string {
 	const everyone = [...members, ...stalled];
+	const coordinator = parentId ?? everyone.find((member) => member.id === from)?.parentId;
 	const raw = to.trim();
 	const exactId = everyone.some((member) => member.id !== from && member.id === raw);
 	const normalized = !exactId && /^(?:parent|all)$/i.test(raw) ? raw.toLowerCase() : raw;
-	const wanted = normalized === "parent" ? parentId : normalized;
-	const confined = parentId !== undefined && !outside(from);
-	// Built from stalled members too, so a silent parent still links its children to the tree.
-	const team = confined ? sessionTree(everyone, scope) : undefined;
-	const inTeam = (member: Member) => !team || team.has(member.id) || member.id === parentId || member.id === answering;
+	const wanted = normalized === "parent" ? coordinator : normalized;
+	const routeFacts: TeamRouteFacts = {
+		from,
+		...(coordinator ? { parentId: coordinator } : {}),
+		...(answering ? { answering } : {}),
+		members: everyone.map(({ id, parentId }) => ({ id, ...(parentId ? { parentId } : {}) })),
+	};
+	const reachable = outside(from)
+		? undefined
+		: new Set<string>(JSON.parse(requireRustCoreNapi().teamRouteScope(JSON.stringify(routeFacts))));
+	const inTeam = (member: Member) => !reachable || reachable.has(member.id);
 	const named = everyone.find((member) => member.id !== from && member.id === wanted);
-	if (named && normalized !== "all") return inTeam(named) ? [named] : outsideTeam(named.id, parentId);
+	if (named && normalized !== "all") return inTeam(named) ? [named] : outsideTeam(named.id, coordinator);
 	// `parent` is the coordinator's id, never a role: once it left, the child is told so, and how to end its run.
-	if (normalized === "parent" && parentId !== undefined && !outside(from))
-		return renderPrompt("notices/mail/coordinator-left.md", { parent: parentId });
+	if (normalized === "parent" && coordinator !== undefined && !outside(from))
+		return renderPrompt("notices/mail/coordinator-left.md", { parent: coordinator });
 	const others = members.filter((member) => member.id !== from);
 	if (normalized === "all") {
 		// A stalled member is still in the session: its mail waits for it, like a named message does.
 		const tree = sessionTree(everyone, scope);
-		const reached = everyone.filter((member) => member.id !== from && tree.has(member.id));
+		const reached = everyone.filter((member) => member.id !== from && tree.has(member.id) && inTeam(member));
 		return reached.length > 0
 			? reached
 			: "No other agents are in your session tree (the top session and every subagent under it).";
@@ -229,7 +243,7 @@ export function resolveTarget(
 	const roleHolders = others.filter((member) => member.role === wanted);
 	const byRole = roleHolders.filter(inTeam);
 	if (byRole.length === 1) return byRole;
-	if (byRole.length === 0 && roleHolders.length > 0) return outsideTeam(`Every "${raw}"`, parentId);
+	if (byRole.length === 0 && roleHolders.length > 0) return outsideTeam(`Every "${raw}"`, coordinator);
 	const known =
 		others
 			.filter(inTeam)

@@ -1,4 +1,5 @@
 import type { Usage } from "@octocodeai/octocode-ai";
+import { createEventLines } from "./event-lines.ts";
 import type { AgentSessionEvent } from "../core/agent-session.ts";
 
 type WithoutPartial<T> = T extends { partial: unknown } ? Omit<T, "partial"> : T;
@@ -46,15 +47,23 @@ function withoutTrace<T>(message: T): T {
 }
 
 /** The event as the wire carries it: assistant messages without `requestTrace`. */
-function withoutTraces(event: Exclude<AgentSessionEvent, { type: "message_update" }>): JsonAgentSessionEvent {
+function withoutTraces(
+	event: Exclude<AgentSessionEvent, { type: "message_update" }>,
+	finalized?: WeakMap<object, object>,
+): JsonAgentSessionEvent {
+	const wire = <T extends object>(message: T): T => (finalized?.get(message) as T | undefined) ?? withoutTrace(message);
 	switch (event.type) {
 		case "message_start":
-		case "message_end":
 			return { ...event, message: withoutTrace(event.message) };
+		case "message_end": {
+			const message = withoutTrace(event.message);
+			if (message !== event.message) finalized?.set(event.message, message);
+			return { ...event, message };
+		}
 		case "turn_end":
-			return { ...event, message: withoutTrace(event.message) };
+			return { ...event, message: wire(event.message) };
 		case "agent_end":
-			return { ...event, messages: event.messages.map(withoutTrace) };
+			return { ...event, messages: event.messages.map(wire) };
 		default:
 			return event;
 	}
@@ -80,5 +89,17 @@ export function toJsonEvent(event: AgentSessionEvent): JsonAgentSessionEvent {
 		type: "message_update",
 		usage: event.message.usage,
 		assistantMessageEvent: toJsonAssistantMessageEvent(event.assistantMessageEvent),
+	};
+}
+
+/** Keep one trace-free identity for a finalized message across the JSON and RPC wire events of a single run. */
+export function createJsonEventLines(): (event: AgentSessionEvent) => string[] {
+	const lines = createEventLines();
+	let finalized = new WeakMap<object, object>();
+	return (event) => {
+		if (event.type === "agent_start") finalized = new WeakMap();
+		const pieces = lines(event.type === "message_update" ? toJsonEvent(event) : withoutTraces(event, finalized));
+		if (event.type === "agent_end") finalized = new WeakMap();
+		return pieces;
 	};
 }

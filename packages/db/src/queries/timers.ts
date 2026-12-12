@@ -137,44 +137,20 @@ export function claim(db: DatabaseSync, id: number, sessionId: string, now: numb
 	);
 }
 
-/**
- * Claims one fire of a due cron timer in one guarded statement and sets its next due time to `nextDue`, which the caller
- * computed from the schedule: a cron mark is not an interval multiple, so `claim`'s arithmetic does not apply.
- */
-export function claimCron(
-	db: DatabaseSync,
-	id: number,
-	sessionId: string,
-	now: number,
-	nextDue: number,
-): TimerRow | undefined {
-	return row(
-		db
-			.prepare(
-				`UPDATE timers SET runs = runs + 1, last_fired_at = ?1, updated_at = ?1, due_at = ?4
-				 WHERE id = ?2 AND session_id = ?3 AND status = 'active' AND due_at <= ?1 RETURNING *`,
-			)
-			.get(now, id, sessionId, nextDue),
-	);
+/** Firing and skipping both consume the same due mark. Only firing counts a run. */
+function cronAdvance(fire: boolean) {
+	const count = fire ? "runs = runs + 1, last_fired_at = ?1, " : "";
+	const sql = `UPDATE timers SET ${count}updated_at = ?1, due_at = ?4
+ WHERE id = ?2 AND session_id = ?3 AND status = 'active' AND due_at <= ?1 RETURNING *`;
+	return (db: DatabaseSync, id: number, sessionId: string, now: number, nextDue: number): TimerRow | undefined =>
+		row(db.prepare(sql).get(now, id, sessionId, nextDue));
 }
 
-/** Moves a due cron timer to `nextDue` without a run: a fire it missed for too long is not made up. */
-export function skipCron(
-	db: DatabaseSync,
-	id: number,
-	sessionId: string,
-	now: number,
-	nextDue: number,
-): TimerRow | undefined {
-	return row(
-		db
-			.prepare(
-				`UPDATE timers SET updated_at = ?1, due_at = ?4
-				 WHERE id = ?2 AND session_id = ?3 AND status = 'active' AND due_at <= ?1 RETURNING *`,
-			)
-			.get(now, id, sessionId, nextDue),
-	);
-}
+/** Claims a due cron timer using the caller's next scheduled time. */
+export const claimCron = cronAdvance(true);
+
+/** Moves a missed cron timer to its next due time without a run. */
+export const skipCron = cronAdvance(false);
 
 /** A condition check's result: the command's exit code (null for a built-in condition) and a capped excerpt. */
 export interface TimerResult {

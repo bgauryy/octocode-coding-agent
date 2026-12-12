@@ -7,13 +7,13 @@
 
 import type { StreamFn, ThinkingLevel } from "@octocodeai/octocode-agent-core";
 import type { RetryCallbacks, RetryPolicy } from "@octocodeai/octocode-ai";
-import type { Model, Usage } from "@octocodeai/octocode-ai/compat";
+import type { Model } from "@octocodeai/octocode-ai/compat";
 import type { CachePreferences } from "@octocodeai/octocode-ai/utils/cache-policy";
 import { renderPrompt } from "../prompt-template.ts";
 import { combineUsage } from "../usage-totals.ts";
 import { generateTurnPrefixSummary } from "./bounded-summary.ts";
 import { boundSummary } from "./summary-budget.ts";
-import { ledgerDetails, type LiftedBullet } from "./ledger.ts";
+import { ledgerDetails } from "./ledger.ts";
 import { type CompactionPreparation, type CompactionSettings, prepareCompaction } from "./planner.ts";
 import { compactionTrigger, DEFAULT_SUMMARY_CHARS } from "./settings.ts";
 import { generateSummaryWithUsage } from "./summarization.ts";
@@ -87,41 +87,34 @@ export async function compact(
 		fileOps,
 	} = preparation;
 
-	// Generate summaries and merge into one
-	let summary: string;
-	let summaryUsage: Usage;
-	// The carried bullets the model lifted (`ledger.ts`), recorded with the compaction.
-	let lifted: LiftedBullet[] = [];
-	// Messages the summary request left out because they did not fit: the reader of the summary is told how many.
-	let dropped = 0;
-
-	if (isSplitTurn && turnPrefixMessages.length > 0) {
-		let historyText = previousSummary ?? "No prior history.";
-		let historyUsage: Usage | undefined;
-		if (messagesToSummarize.length > 0) {
-			const historyResult = await generateSummaryWithUsage(
-				messagesToSummarize,
-				model,
-				preparation.settings?.reserveTokens,
-				apiKey,
-				headers,
-				signal,
-				customInstructions,
-				previousSummary,
-				thinkingLevel,
-				streamFn,
-				env,
-				retry,
-				callbacks,
-				sessionId,
-				cache,
-				preparation.settings?.summaryChars,
-			);
-			historyText = historyResult.text;
-			historyUsage = historyResult.usage;
-			lifted = historyResult.lifted;
-			dropped = historyResult.dropped;
-		}
+	const split = isSplitTurn && turnPrefixMessages.length > 0;
+	// A prefix-only checkpoint reuses the previous history and receives the instructions itself.
+	const history =
+		!split || messagesToSummarize.length > 0
+			? await generateSummaryWithUsage(
+					messagesToSummarize,
+					model,
+					preparation.settings?.reserveTokens,
+					apiKey,
+					headers,
+					signal,
+					customInstructions,
+					previousSummary,
+					thinkingLevel,
+					streamFn,
+					env,
+					retry,
+					callbacks,
+					sessionId,
+					cache,
+					preparation.settings?.summaryChars,
+				)
+			: undefined;
+	let summary = history?.text ?? previousSummary ?? "No prior history.";
+	let summaryUsage = history?.usage;
+	const lifted = history?.lifted ?? [];
+	const dropped = history?.dropped ?? 0;
+	if (split) {
 		const turnPrefixResult = await generateTurnPrefixSummary(
 			turnPrefixMessages,
 			model,
@@ -134,36 +127,12 @@ export async function compact(
 			retry,
 			callbacks,
 			sessionId,
-			messagesToSummarize.length > 0 ? undefined : customInstructions,
+			history ? undefined : customInstructions,
 			cache,
 		);
 		// One checkpoint: the turn's prefix is a section of it, ahead of its closing TL;DR.
-		summary = withTurnContext(historyText, turnPrefixResult.text);
-		summaryUsage = historyUsage ? combineUsage(historyUsage, turnPrefixResult.usage) : turnPrefixResult.usage;
-	} else {
-		// Just generate history summary
-		const result = await generateSummaryWithUsage(
-			messagesToSummarize,
-			model,
-			preparation.settings?.reserveTokens,
-			apiKey,
-			headers,
-			signal,
-			customInstructions,
-			previousSummary,
-			thinkingLevel,
-			streamFn,
-			env,
-			retry,
-			callbacks,
-			sessionId,
-			cache,
-			preparation.settings?.summaryChars,
-		);
-		summary = result.text;
-		summaryUsage = result.usage;
-		lifted = result.lifted;
-		dropped = result.dropped;
+		summary = withTurnContext(summary, turnPrefixResult.text);
+		summaryUsage = summaryUsage ? combineUsage(summaryUsage, turnPrefixResult.usage) : turnPrefixResult.usage;
 	}
 	summary = boundSummary(summary, preparation.settings?.summaryChars ?? DEFAULT_SUMMARY_CHARS);
 	if (dropped > 0) summary += `\n\n${renderPrompt("workflows/compaction/dropped-summary-note.md", { dropped })}`;

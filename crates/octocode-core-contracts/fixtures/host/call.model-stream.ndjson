@@ -1,1 +1,2 @@
 {"type":"host_call","callId":"c-7","runId":"run-7f3a","port":"model.stream","payload":{}}
+{"type":"host_call","callId":"c-8","runId":"run-7f3a","port":"model.stream","payload":{"maxPendingUpdates":128}}

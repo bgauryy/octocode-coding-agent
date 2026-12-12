@@ -49,7 +49,7 @@
 		"test:e2e": "vitest --run --config vitest.e2e.config.ts",
 		"test:coverage": "vitest --run --config vitest.core.config.ts --coverage && vitest --run --config vitest.octocode.config.ts --coverage",
 		"test:tmux": "vitest --run --config vitest.octocode.config.ts test/octocode/notify.test.ts test/octocode/terminal-launch-tmux.test.ts test/octocode/fork-launch.test.ts test/octocode/tmux-startup-check.test.ts",
-		"test:architecture": "vitest --run --config vitest.octocode.config.ts test/octocode/architecture.test.ts",
+		"test:architecture": "vitest --run --config vitest.source-checks.config.ts test/octocode/architecture.test.ts",
 		"report:tool-exposure": "node --import ./scripts/source-resolver.ts scripts/tool-exposure-report.ts",
 		"generate:schemas": "node --import ./scripts/source-resolver.ts scripts/generate-schemas.ts",
 		"generate:casefold": "node scripts/generate-casefold.ts",

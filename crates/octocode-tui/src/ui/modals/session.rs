@@ -143,6 +143,7 @@ struct Row<'a> {
 struct Listed<'a> {
     info: &'a SessionInfo,
     modified: f64,
+    transcript_only: bool,
 }
 
 /// One node of the flattened fork tree (`FlatSessionNode`).
@@ -157,7 +158,7 @@ pub struct SessionLayer {
     id: u64,
     request_id: String,
     actions: Vec<String>,
-    only: Option<Vec<String>>,
+    only: Option<HashSet<String>>,
     scope_all: bool,
     /// A `sessions.list` answer is awaited; the rows wait for it (the old scope's rows are not shown).
     awaiting: bool,
@@ -192,7 +193,10 @@ impl SessionLayer {
             id,
             request_id: request_id.to_string(),
             actions: request.actions.clone(),
-            only: request.only_sessions.clone(),
+            only: request
+                .only_sessions
+                .as_ref()
+                .map(|paths| paths.iter().cloned().collect()),
             scope_all: request.initial_scope == "all",
             awaiting: store.overlay.data.sessions.is_none(),
             list_failed: false,
@@ -231,17 +235,29 @@ impl SessionLayer {
     }
 
     fn count(&self, store: &Store) -> usize {
-        self.rows(store, 80, 0.0).map_or(0, |rows| rows.len())
+        if self.awaiting || self.list_failed {
+            return 0;
+        }
+        if self.only.is_none() && !self.named_only && self.query.trim().is_empty() {
+            return store.overlay.data.sessions.as_ref().map_or(0, Vec::len);
+        }
+        self.ordered(store, 0).map_or(0, |order| order.nodes.len())
     }
 
-    fn paths(&self, store: &Store) -> Vec<String> {
-        self.rows(store, 80, 0.0)
-            .map(|rows| rows.iter().map(|row| row.info.path.clone()).collect())
-            .unwrap_or_default()
+    fn paths<'a>(&self, store: &'a Store) -> Vec<&'a str> {
+        let Ok(order) = self.ordered(store, 0) else {
+            return Vec::new();
+        };
+        order
+            .nodes
+            .iter()
+            .map(|node| order.list[node.index].info.path.as_str())
+            .collect()
     }
 
     fn path_at(&self, store: &Store, index: usize) -> Option<String> {
-        self.paths(store).get(index).cloned()
+        let order = self.ordered(store, 0).ok()?;
+        Some(order.list[order.nodes.get(index)?.index].info.path.clone())
     }
 
     /// Runs a change to the rows, then highlights the session highlighted before (or the last one that was), else the
@@ -355,28 +371,21 @@ impl SessionLayer {
         self.selected = self
             .selected_path
             .as_ref()
-            .and_then(|path| paths.iter().position(|known| known == path))
+            .and_then(|path| paths.iter().position(|known| *known == path))
             .unwrap_or_else(|| self.selected.min(paths.len().saturating_sub(1)));
     }
 }
 
 /// The fork-tree art before a title (`treePrefix`).
-fn tree_prefix(node: &Node, width: usize) -> String {
+fn tree_prefix(node: &Node) -> String {
     if node.depth == 0 {
         return String::new();
     }
-    // Keep room for the title and status even after repeated forks.
-    let max_levels = width.saturating_sub(24) / 3;
-    let kept = if max_levels == 0 {
-        &node.ancestors[node.ancestors.len()..]
-    } else {
-        &node.ancestors[node.ancestors.len().saturating_sub(max_levels)..]
-    };
     let mut text = String::new();
-    if node.ancestors.len() > kept.len() {
+    if node.depth > node.ancestors.len() {
         text.push_str("… ");
     }
-    for more in kept {
+    for more in &node.ancestors {
         text.push_str(if *more { "│  " } else { "   " });
     }
     text.push_str(if node.last { "└─ " } else { "├─ " });

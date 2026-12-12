@@ -131,6 +131,23 @@ export abstract class AgentSessionControl extends AgentSessionState {
 		abortSessionDispatches(this);
 		await this._c.runLoop.abort(reason);
 	}
+	/** Direct disposal also runs outside runtime shutdown. One broken hook must not strand other work. */
+	protected abortForDisposal(): void {
+		for (const abort of [
+			() => abortSessionDispatches(this),
+			() => this.abortRetry(),
+			() => this.abortCompaction(),
+			() => this.abortBranchSummary(),
+			() => this.abortBash(),
+			() => this.agent.abort(),
+		]) {
+			try {
+				abort();
+			} catch (error) {
+				this._featureHost.emitError({ source: "session", event: "session_shutdown", error: String(error) });
+			}
+		}
+	}
 	async stopActiveWork(): Promise<void> {
 		await Promise.all([this.abort(), this._c.bash.abortAndWait()]);
 	}

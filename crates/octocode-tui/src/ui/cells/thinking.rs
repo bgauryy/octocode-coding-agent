@@ -18,7 +18,7 @@ use crate::keymap::cmd;
 use crate::store::Cell;
 use crate::text::{WrapOptions, format_duration, wrap_line, wrap_plain};
 use crate::theme::{Token, glyphs};
-use crate::ui::cells::notice::{expand_hint, pad_of, sanitize, spaces};
+use crate::ui::cells::notice::{expand_hint, sanitize, spaces};
 use crate::ui::cells::{CellLayout, CellRegion, StreamCaches};
 use crate::ui::component::Ctx;
 use crate::ui::interact::{HoverStyle, Target};
@@ -85,10 +85,10 @@ pub fn layout_cached(
     streams: Option<&mut StreamCaches>,
 ) -> CellLayout {
     let theme = ctx.theme;
-    let pad = pad_of(ctx);
+    let pad = crate::ui::design::output_pad(ctx, width);
     let hidden = hidden(cell, run.index, ctx);
     let label = if run.active {
-        format!("Thinking{}", glyphs::ELLIPSIS)
+        format!("Thinking{}", glyphs::set().ellipsis)
     } else {
         finished_label(
             run.interrupted,

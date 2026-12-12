@@ -1,4 +1,10 @@
-import { type BacklogTask, TASK_STATES, type TaskState, type TaskTally } from "@octocodeai/octocode-contracts/backlogs";
+import {
+	type BacklogTask,
+	taskProgressState,
+	TASK_STATES,
+	type TaskState,
+	type TaskTally,
+} from "@octocodeai/octocode-contracts/backlogs";
 import type { Snapshot, SnapshotItem, State } from "@octocodeai/octocode-contracts/snapshot";
 import type { BacklogIndex } from "./backlog.ts";
 
@@ -16,7 +22,7 @@ export const shownState = (item: SnapshotItem): State => (isEpic(item) ? (item.e
 
 function tally(tasks: readonly BacklogTask[] | undefined): TaskTally {
 	const counts = Object.fromEntries(TASK_STATES.map((state) => [state, 0])) as TaskTally;
-	for (const task of tasks ?? []) counts[task.state]++;
+	for (const task of tasks ?? []) counts[taskProgressState(task)]++;
 	return counts;
 }
 
@@ -61,7 +67,7 @@ export function rollupText(value: Rollup): string {
 /** A one-line task tally such as "1 of 3 tasks done"; empty when there are none. */
 export function taskTallyText(tasks: readonly BacklogTask[] | undefined): string {
 	if (!tasks?.length) return "";
-	const done = tasks.filter((task) => task.state === "done").length;
+	const done = tasks.filter((task) => taskProgressState(task) === "done").length;
 	const dropped = tasks.filter((task) => task.state === "dropped").length;
 	return `${done} of ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"} done${dropped ? ` · ${dropped} dropped` : ""}`;
 }
@@ -71,11 +77,11 @@ export function sessionTaskProgress(snapshot: Snapshot, session: string | undefi
 	if (!session) return "";
 	const counts: TaskTally = { todo: 0, ongoing: 0, done: 0, dropped: 0 };
 	for (const task of snapshot.sessionTasks ?? []) {
-		if (task.owner.kind === "session" && task.owner.id === session) counts[task.state]++;
+		if (task.owner.kind === "session" && task.owner.id === session) counts[taskProgressState(task)]++;
 	}
 	for (const item of snapshot.items) {
 		if (item.state !== "ongoing" || item.assignee !== session) continue;
-		for (const task of item.tasks ?? []) counts[task.state]++;
+		for (const task of item.tasks ?? []) counts[taskProgressState(task)]++;
 	}
 	const total = counts.todo + counts.ongoing + counts.done + counts.dropped;
 	return total ? `Steps ${counts.done}/${total} done${counts.dropped ? ` · ${counts.dropped} dropped` : ""}` : "";

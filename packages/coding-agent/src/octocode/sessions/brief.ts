@@ -104,18 +104,14 @@ function stepCounts(open: readonly BacklogTask[]): string {
  */
 export function openTasksBrief(agent: AgentDb, repoKey: string, sessionId: string): string[] {
 	const { tasks } = new BacklogStore(() => agent, repoKey);
-	const states = ["todo", "ongoing"] as const;
-	const open = [
-		...tasks.list({ session: sessionId, states }),
-		...backlog.ongoingItems(agent.db, repoKey, sessionId).flatMap((row) => tasks.list({ item: `B${row.seq}`, states })),
-	];
+	const open = tasks.tracked(sessionId);
 	if (open.length === 0) return [];
 	return [
 		renderPrompt("notices/resume/open-steps.md", { counts: stepCounts(open) }),
 		...open
 			.slice(0, MAX_TASKS)
 			.flatMap((task) => [
-				`- ${shownLine(taskLine(task), TASK_CHARS)}`,
+				`- ${shownLine(taskLine(task, { brief: true }), TASK_CHARS)}`,
 				...(task.reason.trim() ? [`  why: ${shownLine(task.reason, FIELD_CHARS.why)}`] : []),
 			]),
 		...(open.length > MAX_TASKS ? [`- ${open.length - MAX_TASKS} more`] : []),

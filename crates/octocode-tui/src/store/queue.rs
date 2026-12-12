@@ -42,7 +42,9 @@ impl From<QueueItem> for QueuedItem {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct QueueView {
     /// Every queued message in delivery order.
-    pub items: Vec<QueuedItem>,
+    items: Vec<QueuedItem>,
+    next_turn: usize,
+    carried: usize,
     pub compacting: bool,
 }
 
@@ -56,22 +58,38 @@ pub struct Preview<'a> {
 impl QueueView {
     /// Takes a `host.queue` frame (it always carries the whole state).
     pub fn apply(&mut self, frame: HostQueue) {
-        self.items = frame.items.into_iter().map(QueuedItem::from).collect();
-        self.compacting = frame.compacting;
+        let items = frame.items.into_iter().map(QueuedItem::from).collect();
+        *self = Self::from_items(items, frame.compacting);
     }
 
-    fn count(&self, mode: QueueMode) -> usize {
-        self.items.iter().filter(|item| item.mode == mode).count()
+    // Count once per snapshot. The renderer only visits the visible window.
+    fn from_items(items: Vec<QueuedItem>, compacting: bool) -> Self {
+        let mut next_turn = 0;
+        let mut carried = 0;
+        for item in &items {
+            next_turn += usize::from(item.mode == QueueMode::Steer);
+            carried += usize::from(item.carried);
+        }
+        Self {
+            items,
+            next_turn,
+            carried,
+            compacting,
+        }
+    }
+
+    pub fn items(&self) -> &[QueuedItem] {
+        &self.items
     }
 
     /// Messages delivered on the next turn.
     pub fn next_turn(&self) -> usize {
-        self.count(QueueMode::Steer)
+        self.next_turn
     }
 
     /// Messages delivered after the run.
     pub fn after_run(&self) -> usize {
-        self.count(QueueMode::FollowUp)
+        self.total() - self.next_turn
     }
 
     pub fn total(&self) -> usize {
@@ -84,7 +102,7 @@ impl QueueView {
 
     /// Held messages carried over a session switch.
     pub fn carried(&self) -> usize {
-        self.items.iter().filter(|item| item.carried).count()
+        self.carried
     }
 
     /// `enter sends` shows only with carried messages while no compaction runs.
@@ -145,10 +163,7 @@ impl QueueView {
         for (index, item) in items.iter_mut().enumerate() {
             item.id = format!("q{}", index + 1);
         }
-        Self {
-            items,
-            compacting: false,
-        }
+        Self::from_items(items, false)
     }
 }
 
@@ -165,6 +180,23 @@ mod tests {
     /// One `host.queue` item; the id is its position.
     fn item(id: &str, mode: &str, text: &str, carried: bool) -> serde_json::Value {
         json!({ "id": id, "mode": mode, "text": text, "imageCount": 0, "source": "interactive", "carried": carried })
+    }
+
+    #[test]
+    fn replacement_with_the_same_size_refreshes_counts() {
+        let mut view = QueueView::of_texts(&["first"], &[]);
+        view.apply(frame(
+            json!({"items": [item("q1", "followUp", "first", true)]}),
+        ));
+        assert_eq!(
+            (view.next_turn(), view.after_run(), view.carried()),
+            (0, 1, 1)
+        );
+        view.apply(frame(json!({"items": []})));
+        assert_eq!(
+            (view.next_turn(), view.after_run(), view.carried()),
+            (0, 0, 0)
+        );
     }
 
     #[test]

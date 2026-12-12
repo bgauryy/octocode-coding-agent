@@ -41,10 +41,8 @@ export async function* iterateSseMessages(
 		for (;;) {
 			signal?.throwIfAborted();
 			const remaining = maxIdle === undefined ? undefined : Math.max(1, maxIdle - (Date.now() - waitStart));
-			const { value, done } = await readWithIdleTimeout(
-				raceWithAbortSignal(source.read(), signal),
-				remaining,
-				() => streamIdleError(maxIdle!, options?.url ?? ""),
+			const { value, done } = await readWithIdleTimeout(raceWithAbortSignal(source.read(), signal), remaining, () =>
+				streamIdleError(maxIdle!, options?.url ?? ""),
 			);
 			signal?.throwIfAborted();
 			const events = done ? decoder.finish() : decoder.push(value);
@@ -53,7 +51,8 @@ export async function* iterateSseMessages(
 				waitStart = Date.now();
 			}
 			if (done) return;
-			if (maxIdle !== undefined && Date.now() - waitStart >= maxIdle) throw streamIdleError(maxIdle, options?.url ?? "");
+			if (maxIdle !== undefined && Date.now() - waitStart >= maxIdle)
+				throw streamIdleError(maxIdle, options?.url ?? "");
 		}
 	} finally {
 		await source.cancel().catch(() => {});

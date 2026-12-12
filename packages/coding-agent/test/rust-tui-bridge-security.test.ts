@@ -76,11 +76,12 @@ setTimeout(() => {
 
 const cleanups: Array<() => unknown> = [];
 const spawned: ChildProcess[] = [];
-afterEach(() => {
-	for (const child of spawned.splice(0)) child.kill("SIGKILL");
-});
 afterEach(async () => {
-	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+	try {
+		for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+	} finally {
+		for (const child of spawned.splice(0)) child.kill("SIGKILL");
+	}
 });
 
 let scratch: string;

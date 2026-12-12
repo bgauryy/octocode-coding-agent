@@ -1,6 +1,5 @@
 import type { RunnerCommand, RunnerList, RunnerRow } from "@octocodeai/octocode-contracts/config";
-import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import { useEffect, useRef, useState } from "react";
+import { useConfigList } from "./use-config-list.ts";
 import { Badge, Button } from "../ui/primitives.tsx";
 import { useSwitch } from "./ProviderControls.tsx";
 
@@ -101,32 +100,9 @@ function PauseAll({ list, act }: { list: RunnerList; act: (command: RunnerComman
  * command, never a form here. Without `api` it says where to manage them instead.
  */
 export function RunnersPanel({ api, reloadKey }: { api?: RunnersApi; reloadKey: string }) {
-	const [list, setList] = useState<RunnerList | undefined>();
-	const [error, setError] = useState<string | undefined>();
-	const hasApi = api !== undefined;
-	const loader = useRef(api);
-	useEffect(() => {
-		loader.current = api;
-	}, [api]);
+	const { list, error, update } = useConfigList(api && (() => api.list()), reloadKey);
 
-	useEffect(() => {
-		let current = true;
-		loader.current?.list().then(
-			(fetched) => {
-				if (!current) return;
-				setList(fetched);
-				setError(undefined);
-			},
-			(caught: unknown) => {
-				if (current) setError(errorMessage(caught));
-			},
-		);
-		return () => {
-			current = false;
-		};
-	}, [hasApi, reloadKey]);
-
-	const act = async (command: RunnerCommand) => setList(await api!.act(command));
+	const act = (command: RunnerCommand) => update(api!.act(command));
 
 	return (
 		<section className="panel" aria-labelledby="config-runners">

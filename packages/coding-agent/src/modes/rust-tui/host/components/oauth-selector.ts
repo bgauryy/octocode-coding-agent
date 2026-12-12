@@ -6,7 +6,7 @@ import { DynamicBorder } from "../../../../theme/dynamic-border.ts";
 import { listRows, listTheme, syncEmpty, typeKeepingSelection } from "../../../../theme/list-kit.ts";
 import { plainText } from "../../../../theme/styled-line.ts";
 import { type AuthSelectorProvider, formatAuthSelectorProviderType } from "../auth-provider-type.ts";
-export { type AuthSelectorProvider, formatAuthSelectorProviderType } from "../auth-provider-type.ts";
+export { type AuthSelectorProvider } from "../auth-provider-type.ts";
 
 /** Themed suffix describing whether and how a login option is configured, for example " ✓ configured". */
 function formatAuthSelectorProviderStatus(provider: AuthSelectorProvider): string {

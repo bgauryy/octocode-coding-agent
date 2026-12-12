@@ -320,6 +320,8 @@ export interface RustCoreNapiAddon {
 	gateDecide(questionJson: string): string;
 	/** The change-notice rule: `ChangeNoticeFacts` JSON in, `ChangeNoticePlan` JSON out. Pure; throws on facts that do not fit. */
 	changeNoticePlan(factsJson: string): string;
+	taskCallbackPlan(factsJson: string): string;
+	teamRouteScope(factsJson: string): string;
 	/**
 	 * One fact of the bash parse (`ShellParseKind`): a `ShellParseInput` as JSON in, the kind's answer as JSON out
 	 * (`permission/shell/native.ts` types each). Pure; throws on an unknown kind or input that does not fit.

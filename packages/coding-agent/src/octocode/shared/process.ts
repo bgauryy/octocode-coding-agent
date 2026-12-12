@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import { psFieldsSync } from "@octocodeai/octocode-common/process-start";
 import { keepOwnStart, keptOwnStart, ownStartAsync } from "@octocodeai/octocode-common/own-start";
 import { validPid } from "../../utils/process-id.ts";
@@ -270,10 +271,29 @@ function treeAlive(pid: number, descendants: readonly number[]): boolean {
 	return groupAlive(pid) || descendants.some((each) => processAlive(each));
 }
 
-/** SIGKILL to the group and to each listed descendant still alive (with its own group, when it leads one). */
-function killRest(pid: number, descendants: readonly number[]): void {
-	if (groupAlive(pid)) signalTree(pid, "SIGKILL");
-	for (const each of descendants) if (processAlive(each)) signalTree(each, "SIGKILL");
+type OwnedChild = Pick<ChildProcess, "pid" | "exitCode" | "signalCode" | "kill">;
+
+function liveChild(pid: number, child?: OwnedChild): child is OwnedChild {
+	return child?.pid === pid && child.exitCode === null && child.signalCode === null;
+}
+
+/** All delayed POSIX escalation shares the same identity check, including a timeout that nobody awaits. */
+async function killSurvivors(pid: number, identities: readonly ProcessRow[], child?: OwnedChild): Promise<void> {
+	// Every captured PID can exit and be reused during the grace, including the original group leader.
+	const table = identities.length ? await readProcessTable({ fresh: true }) : undefined;
+	const same = (row: ProcessRow) => row.started !== undefined && table?.rows.get(row.pid)?.started === row.started;
+	const safe = identities.filter(same);
+	// A surviving original member proves the group still belongs to this tree. Do not fall back to the root PID.
+	if (safe.some((row) => row.pgid === pid && table?.rows.get(row.pid)?.pgid === pid)) {
+		try {
+			process.kill(-pid, "SIGKILL");
+		} catch {
+			/* The group already exited. */
+		}
+	}
+	// When process inspection is unavailable, Node still owns its unreaped child. Never infer group ownership from it.
+	if (!table && liveChild(pid, child)) child.kill("SIGKILL");
+	for (const row of safe) if (processAlive(row.pid)) signalTree(row.pid, "SIGKILL");
 }
 
 /**
@@ -286,6 +306,7 @@ export async function stopTree(
 	pid: number | undefined,
 	graceMs = KILL_GRACE_MS,
 	retained: readonly ProcessRow[] = [],
+	child?: OwnedChild,
 ): Promise<void> {
 	if (!validPid(pid)) return;
 	// Taken before the signal: once the root exits, its detached descendants belong to init and no longer show as its.
@@ -310,19 +331,7 @@ export async function stopTree(
 	signalTree(pid, "SIGTERM");
 	await settle(graceMs);
 	if (!treeAlive(pid, descendants)) return;
-	// Every captured PID can exit and be reused during the grace, including the original group leader.
-	const table = identities.size ? await readProcessTable({ fresh: true }) : undefined;
-	const same = (row: ProcessRow) => row.started !== undefined && table?.rows.get(row.pid)?.started === row.started;
-	const safe = [...identities.values()].filter(same);
-	// A surviving original member proves the group still belongs to this tree. Do not fall back to the root PID.
-	if (safe.some((row) => row.pgid === pid && table?.rows.get(row.pid)?.pgid === pid)) {
-		try {
-			process.kill(-pid, "SIGKILL");
-		} catch {
-			/* The group already exited. */
-		}
-	}
-	for (const row of safe) if (processAlive(row.pid)) signalTree(row.pid, "SIGKILL");
+	await killSurvivors(pid, [...identities.values()], child);
 	await settle(graceMs);
 }
 
@@ -335,24 +344,37 @@ export function terminateSelf(): void {
 const stopping = new Set<number>();
 
 /**
- * SIGTERM to the tree as soon as its descendants are listed, and SIGKILL `graceMs` after (an unref'd timer, so it never
- * holds the process open). The SIGKILL goes only to what still exists then: a tree that closed in time is left alone,
- * and a group id is never reused while any member is alive, so the late signal cannot reach an unrelated process.
- * Descendants that left the group (a detached Chrome, a background bash job) are listed (one asynchronous `ps`) before
- * the SIGTERM, so the root gets the grace to close them itself and they are killed with the rest when it does not.
- * Returns at once: the caller never waits for `ps`.
+ * Nonblocking cancellation. Keep the identities observed before TERM until the grace expires,
+ * including detached helpers that will be reparented. The timer must not hold the process open.
  */
-export function killTree(pid: number | undefined, graceMs = KILL_GRACE_MS): void {
+export function killTree(pid: number | undefined, graceMs = KILL_GRACE_MS, child?: OwnedChild): void {
 	if (!validPid(pid) || stopping.has(pid)) return;
 	stopping.add(pid);
-	const stop = (descendants: readonly number[]) => {
+	if (process.platform === "win32") {
 		signalTree(pid, "SIGTERM");
 		setTimeout(() => {
 			stopping.delete(pid);
-			killRest(pid, descendants);
+			if (liveChild(pid, child) && groupAlive(pid)) signalTree(pid, "SIGKILL");
 		}, graceMs).unref();
+		return;
+	}
+	const cancel = async () => {
+		try {
+			const family = await descendantRows(pid, true);
+			signalTree(pid, "SIGTERM");
+			await new Promise<void>((resolve) => {
+				setTimeout(resolve, graceMs).unref();
+			});
+			if (
+				treeAlive(
+					pid,
+					family.filter((row) => row.pid !== pid).map((row) => row.pid),
+				)
+			)
+				await killSurvivors(pid, family, child);
+		} finally {
+			stopping.delete(pid);
+		}
 	};
-	// Windows lists nothing: its job ends the whole tree, now.
-	if (process.platform === "win32") stop([]);
-	else void descendantPids(pid).then(stop);
+	void cancel().catch((error: unknown) => process.emitWarning(`Failed to stop process ${pid}: ${String(error)}`));
 }

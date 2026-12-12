@@ -1,4 +1,4 @@
-import { getFileRevision } from "@octocodeai/octocode-common/paths";
+import { refreshInputs } from "./refresh-reuse.ts";
 import { ModelConfig } from "../model-config.ts";
 import type { ModelsProject } from "../model-config/project.ts";
 
@@ -18,10 +18,10 @@ export async function loadSettledConfig(
 ): Promise<ModelConfig> {
 	if (!modelsPath) return ModelConfig.load(modelsPath, project);
 	for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-		const revision = getFileRevision(modelsPath);
+		const revision = refreshInputs(modelsPath, project);
 		const config = await ModelConfig.load(modelsPath, project);
 		await new Promise((resolve) => setTimeout(resolve, settleMs));
-		if (getFileRevision(modelsPath) === revision) return config;
+		if (refreshInputs(modelsPath, project) === revision) return config;
 	}
 	return ModelConfig.load(modelsPath, project);
 }

@@ -9,8 +9,9 @@ use octocode_core_ai::cancellation::Cancellation;
 use octocode_core_contracts::events::AgentLoopEvent;
 use octocode_core_contracts::host::{EventRequest, HostPort};
 use serde_json::Value;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+use tokio::time::{Duration, Instant};
 
 use crate::delta_lane::DeltaLane;
 use crate::host_ports::{CallEvent, HostPorts};
@@ -33,6 +34,7 @@ pub(crate) struct Events<'a> {
     cancel: &'a Cancellation,
     /// Deltas sent since the host last answered an event.
     unacked: AtomicUsize,
+    abort_deadline: OnceLock<Instant>,
     /// Where the deltas of a message the host took through its lane go; applied before any other event is sent.
     lane: Option<Arc<dyn DeltaLane>>,
     /// The typed stream the pool's progress and the run table read.
@@ -52,6 +54,7 @@ impl<'a> Events<'a> {
             run_id,
             cancel,
             unacked: AtomicUsize::new(0),
+            abort_deadline: OnceLock::new(),
             lane,
             sink: Mutex::new(sink),
         }
@@ -83,6 +86,41 @@ impl<'a> Events<'a> {
         true
     }
 
+    /// After cancellation, give the host a bounded chance to finish bookkeeping.
+    /// One deadline covers all remaining turn and event acknowledgements. Running
+    /// tools keep their own declared abort grace.
+    pub(crate) async fn acknowledgement(
+        &self,
+        call: &mut crate::host_ports::OpenCall,
+    ) -> Flow<CallEvent> {
+        tokio::select! {
+            biased;
+            event = call.next() => Ok(event),
+            () = self.cancel.cancelled() => {
+                let until = self.abort_deadline.get_or_init(|| Instant::now() + Duration::from_secs(2));
+                tokio::time::timeout_at(*until, call.next()).await
+                    .map_err(|_| RunFailure("Host did not acknowledge cancellation".into()))
+            }
+        }
+    }
+
+    /// Preserve the start/end pair for non-streamed messages. When the
+    /// provider already announced the start, transfer the final tree directly.
+    pub(crate) async fn announce(&self, message: Value, started: bool) -> Flow<()> {
+        if !started {
+            self.start_message(message.clone()).await?;
+        }
+        let mut end = serde_json::json!({"type":"message_end"});
+        end["message"] = message;
+        self.emit(end).await
+    }
+
+    pub(crate) async fn start_message(&self, message: Value) -> Flow<()> {
+        let mut start = serde_json::json!({"type":"message_start"});
+        start["message"] = message;
+        self.emit(start).await
+    }
+
     /// Sends `event` to the host and waits for its listeners, in order: the next event is not sent before this returns.
     ///
     /// # Errors
@@ -108,16 +146,24 @@ impl<'a> Events<'a> {
             self.unacked.store(0, Ordering::Relaxed);
             true
         };
-        let request = serde_json::to_value(EventRequest { event, ack })
-            .map_err(|err| RunFailure(format!("event is not JSON: {err}")))?;
+        // Serialize the envelope, moving the potentially large event tree into
+        // it. Re-serializing Value would duplicate every string and nested block.
+        let mut request = serde_json::to_value(EventRequest {
+            event: Value::Null,
+            ack,
+        })
+        .map_err(|err| RunFailure(format!("event is not JSON: {err}")))?;
+        request["event"] = event;
+        if !ack {
+            return self
+                .ports
+                .send_delta(&self.run_id, request)
+                .map_err(|err| RunFailure(err.message));
+        }
         let mut call = self
             .ports
             .open(&self.run_id, HostPort::Event, request)
             .map_err(|err| RunFailure(err.message))?;
-        if !ack {
-            call.detach();
-            return Ok(());
-        }
         loop {
             let next = if releasable {
                 tokio::select! {
@@ -130,7 +176,7 @@ impl<'a> Events<'a> {
                     }
                 }
             } else {
-                call.next().await
+                self.acknowledgement(&mut call).await?
             };
             match next {
                 CallEvent::Chunk(_) => {}
@@ -138,5 +184,75 @@ impl<'a> Events<'a> {
                 CallEvent::Reply(Err(err)) => return Err(RunFailure(err.message)),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use octocode_core_contracts::{host::HostReply, rpc::PoolEvent};
+    use tokio::{sync::mpsc, task::JoinSet};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn parallel_updates_preserve_order_and_acknowledgement_boundaries() {
+        tokio::time::timeout(Duration::from_secs(30), parallel_updates())
+            .await
+            .expect("all streams settle without losing an acknowledgement");
+    }
+
+    async fn parallel_updates() {
+        let runs = 100;
+        let per_run = UNACKED_LIMIT
+            * if std::env::var_os("OCTOCODE_STRESS_EVENTS").is_some() {
+                32
+            } else {
+                2
+            };
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let ports = HostPorts::new(tx);
+        let mut jobs = JoinSet::new();
+        for run in 0..runs {
+            let ports = ports.clone();
+            jobs.spawn(async move {
+                let cancel = Cancellation::new();
+                let mut sink = |_| {};
+                let events = Events::new(ports, run.to_string(), &cancel, None, &mut sink);
+                for index in 0..per_run {
+                    let event = serde_json::json!({
+                        "type": "message_update",
+                        "assistantMessageEvent": {
+                            "type": "text_delta", "delta": "abcdefghijk",
+                            "contentIndex": 0, "index": index
+                        }
+                    });
+                    events.emit(event).await.expect("event");
+                }
+            });
+        }
+        let mut received = vec![0; runs];
+        for _ in 0..runs * per_run {
+            let Some(PoolEvent::HostCall(call)) = rx.recv().await else {
+                panic!("expected event")
+            };
+            let count = &mut received[call.run_id.parse::<usize>().expect("run id")];
+            assert_eq!(
+                call.payload["event"]["assistantMessageEvent"]["index"],
+                *count
+            );
+            *count += 1;
+            let ack = *count % UNACKED_LIMIT == 0;
+            assert_eq!(call.payload["ack"], ack);
+            if ack {
+                ports.handle_reply(HostReply {
+                    call_id: call.call_id,
+                    result: Ok(Value::Null),
+                });
+            }
+        }
+        while let Some(job) = jobs.join_next().await {
+            job.expect("worker");
+        }
+        assert_eq!(received, vec![per_run; runs]);
+        assert_eq!(ports.pending_calls(), 0);
     }
 }

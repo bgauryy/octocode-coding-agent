@@ -38,7 +38,12 @@ function processes(rootPid) {
 	const keep = new Set([rootPid]);
 	for (let grew = true; grew;) {
 		grew = false;
-		for (const row of rows) if (keep.has(row.ppid) && !keep.has(row.pid)) (keep.add(row.pid), (grew = true));
+		for (const row of rows) {
+			if (keep.has(row.ppid) && !keep.has(row.pid)) {
+				keep.add(row.pid);
+				grew = true;
+			}
+		}
 	}
 	return rows.filter((row) => keep.has(row.pid) && row.pid !== rootPid);
 }

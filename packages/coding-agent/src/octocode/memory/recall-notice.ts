@@ -29,23 +29,25 @@ export function recalledMemories(details: {
 	return ids.map((id, i) => ({ id, title: titles[i], scope: scopes[i] }));
 }
 
-const GOAL_REASON = " for the active item's goal";
+type GoalSource = boolean | "step";
+const goalReason = (source: GoalSource) =>
+	source === "step" ? " for the current step" : " for the active item's goal";
 
 /** `Recalled `, then the count (several) and the goal reason when the notes were searched by the active item's goal, then `: `. */
-function leadOf(count: number, fromGoal: boolean): string {
-	if (fromGoal) return `${PREFIX}${count} ${count === 1 ? "memory" : "memories"}${GOAL_REASON}: `;
+function leadOf(count: number, fromGoal: GoalSource): string {
+	if (fromGoal) return `${PREFIX}${count} ${count === 1 ? "memory" : "memories"}${goalReason(fromGoal)}: `;
 	return count === 1 ? PREFIX : `${PREFIX}${count} memories: `;
 }
 
 /** `Recalled N memories: M1, M2, +K more (/memory last shows them)`, as many ids as fit `width`. */
-function idsNotice(ids: number[], width: number, fromGoal: boolean): string {
+function idsNotice(ids: number[], width: number, fromGoal: GoalSource): string {
 	const lead = leadOf(ids.length, fromGoal);
 	for (let shown = ids.length; shown >= 1; shown--) {
 		const more = ids.length - shown;
 		const text = `${lead}${ids.slice(0, shown).map(memoryLabel).join(", ")}${more > 0 ? `, +${more} more` : ""}${POINTER}`;
 		if (visibleWidth(text) <= width) return text;
 	}
-	return `${PREFIX}${ids.length} memories${fromGoal ? GOAL_REASON : ""}${POINTER}`;
+	return `${PREFIX}${ids.length} memories${fromGoal ? goalReason(fromGoal) : ""}${POINTER}`;
 }
 
 /**
@@ -58,7 +60,7 @@ export function recallNotice(
 	ids: number[],
 	recalled: RecalledMemory[] | undefined,
 	width = DEFAULT_WIDTH,
-	fromGoal = false,
+	fromGoal: GoalSource = false,
 ): string {
 	if (!recalled) return idsNotice(ids, width, fromGoal);
 	const lead = leadOf(recalled.length, fromGoal);

@@ -31,8 +31,10 @@ struct Rules {
     matcher: Option<Gitignore>,
 }
 
+#[derive(Default)]
 struct Pending {
-    last: RawEvent,
+    at_ms: u64,
+    exists: bool,
     saw_present: bool,
     saw_absent: bool,
 }
@@ -43,6 +45,8 @@ pub struct WatchFilter {
     held: BTreeSet<PathBuf>,
     rules: BTreeMap<PathBuf, Rules>,
     pending: BTreeMap<PathBuf, Pending>,
+    // One timestamp per path, even for a file rewritten on every event.
+    by_time: BTreeSet<(u64, PathBuf)>,
 }
 
 /// A name that editors and atomic writers leave behind: a trailing `~`, a temp or swap extension, an Emacs lock, Vim's probe.
@@ -71,6 +75,7 @@ impl WatchFilter {
             held: BTreeSet::new(),
             rules: BTreeMap::new(),
             pending: BTreeMap::new(),
+            by_time: BTreeSet::new(),
         }
     }
 
@@ -143,33 +148,29 @@ impl WatchFilter {
         if self.is_noise(&event.path) {
             return;
         }
-        let entry = self
-            .pending
-            .entry(event.path.clone())
-            .or_insert_with(|| Pending {
-                last: event.clone(),
-                saw_present: false,
-                saw_absent: false,
-            });
+        let entry = self.pending.entry(event.path.clone()).or_default();
         entry.saw_present |= event.exists;
         entry.saw_absent |= !event.exists;
-        if event.at_ms >= entry.last.at_ms {
-            entry.last = event;
+        if event.at_ms >= entry.at_ms {
+            let mut key = (entry.at_ms, event.path);
+            if event.at_ms != entry.at_ms {
+                self.by_time.remove(&key);
+                key.0 = event.at_ms;
+            }
+            self.by_time.insert(key);
+            entry.at_ms = event.at_ms;
+            entry.exists = event.exists;
         }
     }
 
     /// Events whose path has been quiet for the settle window at `now_ms`; one per path, with its final existence. A
     /// hidden name seen both present and absent in its window is churn and is dropped.
     pub fn drain(&mut self, now_ms: u64) -> Vec<Passed> {
-        let settle = self.settle_ms;
-        let ready: Vec<PathBuf> = self
-            .pending
-            .iter()
-            .filter(|(_, p)| now_ms >= p.last.at_ms.saturating_add(settle))
-            .map(|(path, _)| path.clone())
-            .collect();
         let mut out = Vec::new();
-        for path in ready {
+        while self.next_due().is_some_and(|due| due <= now_ms) {
+            let Some((at_ms, path)) = self.by_time.pop_first() else {
+                break;
+            };
             let Some(p) = self.pending.remove(&path) else {
                 continue;
             };
@@ -179,18 +180,23 @@ impl WatchFilter {
             if hidden && p.saw_present && p.saw_absent && !self.held.contains(&path) {
                 continue;
             }
-            out.push(p.last);
+            out.push(RawEvent {
+                path,
+                exists: p.exists,
+                at_ms,
+            });
         }
+        // Preserve the original path order regardless of which deadline came first.
+        out.sort_unstable_by(|a, b| a.path.cmp(&b.path));
         out
     }
 
     /// When the next pending path settles.
     #[must_use]
     pub fn next_due(&self) -> Option<u64> {
-        self.pending
-            .values()
-            .map(|p| p.last.at_ms.saturating_add(self.settle_ms))
-            .min()
+        self.by_time
+            .first()
+            .map(|(at, _)| at.saturating_add(self.settle_ms))
     }
 }
 

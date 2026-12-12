@@ -17,7 +17,7 @@ import {
 } from "./storage.ts";
 import { parseSessionEntryLine } from "./entries.ts";
 import { sessionMirrorSettled } from "./mirror.ts";
-import { listedSessionInfo } from "./listing-cache.ts";
+import { beginListing, listedSessionInfo } from "./listing-cache.ts";
 import type { SessionEntry, SessionHeader, SessionInfo, SessionListProgress, SessionMessageEntry } from "./types.ts";
 
 function isMessageWithContent(message: AgentMessage): message is Message {
@@ -184,6 +184,7 @@ function buildSessionInfosWithConcurrency(
 	onLoaded: (info: SessionInfo | null, index: number) => void,
 	signal?: AbortSignal,
 ): Promise<(SessionInfo | null)[]> {
+	const scan = beginListing();
 	return mapConcurrent(
 		files,
 		MAX_CONCURRENT_SESSION_INFO_LOADS,
@@ -192,6 +193,7 @@ function buildSessionInfosWithConcurrency(
 				file.path,
 				(stats) => buildSessionInfo(file.path, signal, stats),
 				file.stats,
+				scan,
 			);
 			onLoaded(info, index);
 			return info;

@@ -422,7 +422,31 @@ describe("early start cleanup", () => {
 		expect(log.filter((line) => line.startsWith("end:"))).toEqual([]);
 	});
 
-	it("aborts, discards once, and reports unconsumed early runs to onAbandonedTools when call 0 halts", async () => {
+	it("halts before preparing or running later calls even while the message streams", async () => {
+		const log: string[] = [];
+		const prepared: string[] = [];
+		const { results } = await run(
+			[call("a"), call("b"), { type: "text", text: "tail" }],
+			"toolUse",
+			[tool("read", log)],
+			log,
+			{ mayStart: () => true },
+			{
+				beforeToolCall: async ({ toolCall }) => {
+					prepared.push(toolCall.id);
+					return { block: true, halt: true, reason: "policy halt" };
+				},
+			},
+		);
+		expect(prepared).toEqual(["call-a"]);
+		expect(log.filter((line) => line.startsWith("start:"))).toEqual([]);
+		expect(results.map((r) => [r.toolCallId, r.isError])).toEqual([
+			["call-a", true],
+			["call-b", true],
+		]);
+	});
+
+	it("aborts, discards once, and reports unconsumed early runs to onAbandonedTools when the message is truncated", async () => {
 		const discarded: string[] = [];
 		const abandoned: Promise<void>[] = [];
 		const abortedSignals: string[] = [];
@@ -447,16 +471,13 @@ describe("early start cleanup", () => {
 		};
 		const log: string[] = [];
 		const { results } = await run(
-			[call("a"), call("b"), { type: "text", text: "tail" }],
-			"toolUse",
+			[call("b"), { type: "text", text: "tail" }],
+			"length",
 			[slowRead],
 			log,
 			{ mayStart: () => true, onDiscarded: (id) => discarded.push(id) },
 			{
-				beforeToolCall: async ({ toolCall }) => {
-					if (toolCall.id === "call-a") return { block: true, halt: true, reason: "policy halt" };
-					return undefined;
-				},
+				beforeToolCall: async () => undefined,
 				onAbandonedTools: (settled) => abandoned.push(settled),
 			},
 		);
@@ -466,9 +487,6 @@ describe("early start cleanup", () => {
 		await Promise.all(abandoned);
 		expect(abortedSignals).toEqual(["b"]);
 		expect(callBFinishedCleanup).toBe(true);
-		expect(results.map((r) => [r.toolCallId, r.isError])).toEqual([
-			["call-a", true],
-			["call-b", true],
-		]);
+		expect(results.map((r) => [r.toolCallId, r.isError])).toEqual([["call-b", true]]);
 	});
 });

@@ -1,3 +1,4 @@
+import { TurnRun } from "../../src/octocode/ui/turn-run.ts";
 import { expect, it } from "vitest";
 import { Type } from "typebox";
 import type { ToolDefinition } from "../../src/core/features/index.ts";
@@ -155,4 +156,39 @@ it("resolves inherited goals consistently in application and terminal displays",
 	};
 	expect(tool.display({ args, status: "running" }).subjects).toEqual(["1. Shared objective", "2. Own objective"]);
 	expect(batchCallText(args)).toContain("1. Shared objective");
+});
+
+it("counts dispatched identities once without usage and keeps background launches distinct from completion", async () => {
+	const { run } = unified(async (id, args) => {
+		if (args.task === "refused") throw new Error("no slot");
+		return result(id, args.goal, { details: { id, status: args.task } });
+	});
+	const actual = await run({
+		tasks: ["background", "waiting", "refused", "running"].map((task) => ({ task, goal: task })),
+	});
+	const text = actual.content[0].text;
+	expect(text).toContain("#1 background:");
+	expect(text).toContain("#2 waiting:");
+	expect(text).toContain("#3 error:");
+	expect(text).toContain("#4 running:");
+	const totals = new TurnRun();
+	totals.message({ role: "toolResult", toolName: "agent", ...actual });
+	expect(totals.totals().agents).toBe(3);
+	totals.message({ role: "custom", customType: "octocode-agent-result", details: { id: "batch#1", usage: usage() } });
+	expect(totals.totals()).toMatchObject({ agents: 3, cost: 3 });
+});
+
+it("counts wave members once and only charges the digest total", () => {
+	const totals = new TurnRun();
+	totals.message({
+		role: "custom",
+		customType: "octocode-agent-result",
+		details: {
+			id: "digest",
+			usage: usage(7),
+			waveReports: [{ details: { id: "one", usage: usage(3) } }, { details: { id: "two", usage: usage(4) } }],
+		},
+	});
+	totals.message({ role: "toolResult", toolName: "agent", details: { id: "one", profile: "worker" } });
+	expect(totals.totals()).toMatchObject({ agents: 2, cost: 7 });
 });

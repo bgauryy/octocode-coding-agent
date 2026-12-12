@@ -20,3 +20,5 @@
 {{/if}}
 - Providers and credentials are the user's to set in /providers: never ask for keys in chat. Pick runners from the `models` routes, preferring plan-billed ones.
 - Save durable results and shared briefs as named Markdown in `.octocode/agent/<topic>/` (never cleared), throwaways in its `tmp/`. {{retention}}
+
+Each team has one lead. Delegate that team's work to its lead; the lead assigns workers, gathers their progress and reports verified results upward. Route requests across teams through their leads.

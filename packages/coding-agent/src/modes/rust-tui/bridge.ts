@@ -39,7 +39,7 @@ import { BridgeQueue } from "./queue.ts";
 import { bindClientFeatures, clearFeatureUi, resetSessionIsolation, syncMotionSettings } from "./bind.ts";
 import { type ClientUi, statusRequest, uiRequest } from "./session-ui.ts";
 import { bridgeCommandActions } from "./surfaces.ts";
-import { BackgroundTasks } from "./tasks.ts";
+import { BackgroundTasks, shareRunningTask } from "./tasks.ts";
 import { type ClientTheme, ClientThemeState, registerSessionThemes } from "./theme.ts";
 import { type TerminalClient, TransportClosedError } from "./transport.ts";
 
@@ -367,16 +367,18 @@ export class Bridge {
 		return this.stream.connect();
 	}
 
-	/** The client lost its cursor: a fresh snapshot, every host frame again, and each open dialog under its id. */
-	resync(): void {
-		this.run(async () => {
-			await this.connect();
-			this.sendMeta();
-			this.sendCommands();
-			this.send(this.footer.frame());
-			this.queue.publish();
-			for (const request of this.asked.open()) this.send({ type: "ui.request", request });
-		});
+	private readonly refreshClient = shareRunningTask(async () => {
+		await this.connect();
+		if (this.closed) return;
+		this.sendMeta();
+		this.sendCommands();
+		this.send(this.footer.frame());
+		this.queue.publish();
+		for (const request of this.asked.open()) this.send({ type: "ui.request", request });
+	});
+	/** Concurrent resync notices share one snapshot refresh and its backpressure. */
+	resync(): Promise<void> {
+		return this.refreshClient();
 	}
 
 	/** Ends what the bridge holds for the client: open dialogs close with their defaults, the stream and footer stop. */

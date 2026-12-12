@@ -161,3 +161,82 @@ describe("a streamed delta crosses the host port without the whole message", () 
 		expect(deltas.every((chunk) => !("partial" in chunk.event))).toBe(true);
 	});
 });
+
+function burst(count: number) {
+	let providerSignal: AbortSignal | undefined;
+	const config: AgentLoopConfig = { model, convertToLlm: () => [] };
+	const context = { messages: [], tools: [] };
+	const streamFn: StreamFn = (_model, _context, options) => {
+		providerSignal = options?.signal;
+		const stream = createAssistantMessageEventStream();
+		const partial = {
+			role: "assistant",
+			content: [{ type: "text", text: "x" }],
+			timestamp: 1,
+			usage: { input: 0, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 1 },
+			stopReason: "stop",
+		} as AssistantMessage;
+		stream.push({ type: "start", partial });
+		for (let i = 0; i < count; i++) stream.push({ type: "text_delta", contentIndex: 0, delta: "x", partial });
+		stream.push({ type: "done", reason: "stop", message: partial });
+		return stream;
+	};
+	const run = new RunState(
+		buildRunSpec("prompt", "initial", [], context, config),
+		[],
+		context,
+		config,
+		streamFn,
+		new AbortController().signal,
+		() => {},
+	);
+	return { run, signal: () => providerSignal };
+}
+
+it("bounds unread snapshots and wakes when the lane reports a skipped prefix", async () => {
+	const { run } = burst(12);
+	let sent = 0;
+	const update = { type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "x" } };
+	const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+	const done = modelStream(
+		run,
+		{
+			signal: new AbortController().signal,
+			chunk: ({ event }) => {
+				if ((event as { type: string }).type === "text_delta") sent++;
+			},
+		},
+		4,
+	);
+	for (const expected of [4, 8, 12]) {
+		await tick();
+		expect(sent).toBe(expected);
+		expect(run.streamingDeltas.length - run.streamingRead).toBe(4);
+		await deliverRuntimeEvent(run, { ack: true, event: { ...update, laneSkipped: 3 } });
+	}
+	await done;
+	expect(run.streamingDeltas.length).toBe(0);
+});
+
+it("cancelling just the port wakes a stalled producer and still returns the provider result", async () => {
+	const { run, signal } = burst(100);
+	const controller = new AbortController();
+	let sent = 0;
+	const done = modelStream(
+		run,
+		{
+			signal: controller.signal,
+			chunk: () => {
+				sent++;
+			},
+		},
+		4,
+	);
+	await new Promise<void>((resolve) => setImmediate(resolve));
+	controller.abort();
+	const reply = await done;
+	expect(signal()?.aborted).toBe(true);
+	expect(run.signal.aborted).toBe(false);
+	expect(sent).toBe(5);
+	expect(reply.normalized.text).toBe("x");
+});

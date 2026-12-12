@@ -199,17 +199,26 @@ pub fn chip_part(paint: &Paint<'_>, chip: Option<&PermissionChip>) -> Part {
         return Part::empty(priority::CHIP_WORD);
     };
     let tone = chip_tone(&chip.tone);
-    let key = paint.span(Token::Dim, format!(" · {}", chip.key));
-    let label = format!(
-        "{}permission: {}",
-        if chip.icon.is_empty() {
+    let key = paint.span(
+        Token::Dim,
+        if chip.key.is_empty() {
             String::new()
         } else {
-            format!("{} ", chip.icon)
+            format!(" · {}", chip.key)
         },
-        chip.mode
     );
-    let short = chip.short.clone();
+    let icon = if chip.icon.is_empty() {
+        String::new()
+    } else {
+        format!("{} ", chip.icon)
+    };
+    let label = format!("{icon}permission: {}", chip.mode);
+    // The wire's short label is optional. Its absence must not erase the mode during width fitting.
+    let short = if chip.short.is_empty() {
+        format!("{icon}{}", chip.mode)
+    } else {
+        chip.short.clone()
+    };
     Part::new(
         vec![paint.span(tone, label), key.clone()],
         priority::CHIP_WORD,

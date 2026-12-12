@@ -101,7 +101,7 @@ export function closeIdleWorkspaceFiles(idleMs: number, now = Date.now(), keep?:
 	return closed;
 }
 
-/** Closes all process-owned connections; `api.ts`'s `closeSharedAgentDb` also stops their writers (`writer/client.ts`). */
+/** Closes all process-owned connections; `api.ts`'s `closeSharedAgentDb` also stops their writers (`writer/shared.ts`). */
 export function closeSharedConnections(): void {
 	sharedGeneration += 1;
 	for (const connection of shared.values()) connection.close();

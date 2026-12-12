@@ -15,6 +15,7 @@
 
 import { type ErrorKind, isRateLimitedText, isUsageLimitError, planModel } from "@octocodeai/octocode-ai";
 import { createAbortError, sleepUnlessAborted } from "@octocodeai/octocode-ai/utils/abort";
+import { sharedProviderStore } from "./shared-provider-store.ts";
 import { recordProblem } from "../diagnostics-log.ts";
 import { agentDbCooldownStore, type Cooldown, type CooldownStore } from "./cooldown-store.ts";
 
@@ -69,29 +70,23 @@ const later = (a: Cooldown | undefined, b: Cooldown | undefined): Cooldown | und
 /** The cool-downs of this process, joined with the shared store's. */
 export class ProviderCooldowns {
 	private readonly local = new Map<string, Cooldown>();
-	private store: CooldownStore | undefined;
-	/** The store failed: told once per process, then this process keeps working from its own copy. */
-	private reported = false;
-
-	private readonly openStore: () => CooldownStore;
+	private readonly shared: ReturnType<typeof sharedProviderStore<CooldownStore>>;
 	private readonly now: () => number;
-	private readonly onStoreError: (error: unknown) => void;
 
 	constructor(
 		openStore: () => CooldownStore,
 		now: () => number = () => Date.now(),
 		onStoreError: (error: unknown) => void = (error) => recordProblem("provider-cooldowns", error),
 	) {
-		this.openStore = openStore;
+		this.shared = sharedProviderStore(openStore, onStoreError);
 		this.now = now;
-		this.onStoreError = onStoreError;
 	}
 
 	/** The cool-down in force for `provider`: the later of this process's and the shared one; undefined when none was. */
 	current(provider: string): Cooldown | undefined {
 		return later(
 			this.local.get(provider),
-			this.shared((store) => store.read(provider)),
+			this.shared.read((store) => store.read(provider)),
 		);
 	}
 
@@ -105,7 +100,7 @@ export class ProviderCooldowns {
 	record(provider: string, failure: Omit<RateLimitFailure, "now">): Cooldown {
 		const next = nextCooldown(this.current(provider), { ...failure, now: this.now() });
 		this.local.set(provider, later(this.local.get(provider), next) ?? next);
-		void this.shared((store) => store.write(provider, next))?.catch((error: unknown) => this.report(error));
+		this.shared.write((store) => store.write(provider, next));
 		return next;
 	}
 
@@ -132,23 +127,6 @@ export class ProviderCooldowns {
 		} finally {
 			if (waited) onWait?.(undefined);
 		}
-	}
-
-	/** Runs `use` on the shared store; a store that cannot open or answer is reported once and leaves this process's copy. */
-	private shared<T>(use: (store: CooldownStore) => T): T | undefined {
-		try {
-			this.store ??= this.openStore();
-			return use(this.store);
-		} catch (error) {
-			this.report(error);
-			return undefined;
-		}
-	}
-
-	private report(error: unknown): void {
-		if (this.reported) return;
-		this.reported = true;
-		this.onStoreError(error);
 	}
 }
 

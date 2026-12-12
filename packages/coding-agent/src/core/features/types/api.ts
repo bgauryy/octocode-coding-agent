@@ -205,6 +205,8 @@ interface ModelPort {
 
 /** The effective settings, read-only. */
 interface SettingsView {
+	/** Session pool size for the native tool declaration, before runtime actions are bound. */
+	readonly maxPoolAtLoad?: number;
 	get(): Settings;
 }
 

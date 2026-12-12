@@ -100,6 +100,7 @@ export function sessionTransport(ports: Pick<HeadlessPorts, "createUi">): Sessio
 					if (concluded) return;
 					concluded = true;
 					unsubscribe();
+					stopListening();
 					supervisor.teardown();
 					dialogs.cancelAll();
 					const end = supervisor.conclude(0, null, NO_DIAGNOSTICS);
@@ -118,7 +119,7 @@ export function sessionTransport(ports: Pick<HeadlessPorts, "createUi">): Sessio
 					leave: () => void session.settled().then(conclude, conclude),
 				});
 				supervisor.start();
-				supervisor.listen(events);
+				const stopListening = supervisor.listen(events);
 				supervisor.attachSignal();
 				supervisor.sendTask();
 			}),

@@ -22,7 +22,7 @@ function modelFor(api: Api, provider: string): Model<Api> {
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: 1000,
 		maxTokens: 100,
-	} as Model<Api>;
+	};
 }
 
 const result = (id: string): ToolResultMessage => ({
@@ -63,7 +63,7 @@ describe("orphan tool results", () => {
 
 		it(`drops a result that precedes its call (${api})`, () => {
 			const out = transformMessages([user("a"), result("t1"), assistant("t1"), user("b")], model);
-			expect(out.filter((m) => m.role === "toolResult" && m.isError === false)).toEqual([]);
+			expect(out.filter((m) => m.role === "toolResult" && !m.isError)).toEqual([]);
 		});
 
 		it(`keeps a result with its call (${api})`, () => {

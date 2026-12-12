@@ -344,10 +344,13 @@ pub enum ToolChoice {
     None,
 }
 
-/// The `model.stream` call carries nothing: the host builds the request from its own context.
+/// The host builds the provider request. Bound outstanding partial snapshots independently of the provider.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ModelStreamRequest {}
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ModelStreamRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_pending_updates: Option<std::num::NonZeroU32>,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModelStreamChunk {

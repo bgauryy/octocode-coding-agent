@@ -10,7 +10,7 @@ use crate::normalize::{Unported, normalize_message, str_at};
 use octocode_core_session::js_json::{to_js_json, utf16_len};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// An event the transcript sends on.
 pub enum Out {
@@ -150,53 +150,61 @@ fn open_key(source: &Value) -> String {
 
 impl Transcript {
     /// The messages in transcript order.
-    pub fn messages(&self) -> impl Iterator<Item = &Value> {
+    pub fn messages(&self) -> impl DoubleEndedIterator<Item = &Value> {
         self.order.iter().filter_map(|id| self.messages.get(id))
     }
 
     /// `transcriptHistory`: the page of messages before `before` (newest last), with the tools that belong to them.
     pub fn history(&self, before: Option<&str>, limit: Option<u64>) -> Result<Value, String> {
-        let all: Vec<&Value> = self.messages().collect();
         let end = match before {
-            None => all.len(),
-            Some(id) => all
+            None => self.order.len(),
+            Some(id) => self
+                .order
                 .iter()
-                .position(|message| message["id"] == id)
+                .rposition(|key| key == id)
                 .ok_or_else(|| "History cursor is not in this session".to_owned())?,
         };
-        let page = &all[end.saturating_sub(crate::activities::page_limit(limit))..end];
+        let start = end.saturating_sub(crate::activities::page_limit(limit));
+        let page: Vec<&Value> = self.order[start..end]
+            .iter()
+            .map(|id| &self.messages[id])
+            .collect();
         let order = |value: &Value| value["order"].as_f64();
         let first_order = page
             .first()
             .and_then(|message| order(message))
             .unwrap_or(0.0);
-        let end_order = all
+        let end_order = self
+            .order
             .get(end)
-            .and_then(|message| order(message))
+            .and_then(|id| order(&self.messages[id]))
             .unwrap_or(f64::INFINITY);
-        let ids: Vec<&Value> = page.iter().map(|message| &message["id"]).collect();
-        let calls: Vec<&Value> = page
+        let ids: HashSet<_> = page
             .iter()
-            .map(|message| &message["toolCallId"])
-            .filter(|call| call.as_str().is_some_and(|call| !call.is_empty()))
+            .filter_map(|message| str_at(message, "id"))
+            .collect();
+        let calls: HashSet<_> = page
+            .iter()
+            .filter_map(|message| str_at(message, "toolCallId"))
+            .filter(|call| !call.is_empty())
             .collect();
         let tools: Vec<Value> = self
-            .tools()
+            .tool_rows()
             .filter(|tool| {
-                let by = |list: &[&Value], key: &Value| !key.is_null() && list.contains(&key);
                 let at = order(tool).unwrap_or(-1.0);
-                by(&ids, &tool["messageId"])
-                    || by(&calls, &tool["toolCallId"])
-                    || (at >= first_order && at < end_order)
+                (at >= first_order && at < end_order)
+                    || str_at(tool, "messageId").is_some_and(|id| ids.contains(id))
+                    || str_at(tool, "toolCallId").is_some_and(|id| calls.contains(id))
             })
+            .map(crate::tools::public_tool)
             .collect();
         let mut result = Map::new();
         result.insert("messages".to_owned(), json!(page));
-        result.insert("tools".to_owned(), json!(tools));
+        result.insert("tools".to_owned(), Value::Array(tools));
         if let Some(first) = page.first() {
             result.insert("before".to_owned(), first["id"].clone());
         }
-        result.insert("hasMore".to_owned(), json!(end > page.len()));
+        result.insert("hasMore".to_owned(), json!(start > 0));
         Ok(Value::Object(result))
     }
 

@@ -1,3 +1,4 @@
+import { dispatchedChild } from "../shared/agent-task-batch.ts";
 import path from "node:path";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { fencedParts } from "../shared/fence.ts";
@@ -115,11 +116,10 @@ function batchStarts(
 	if (!Array.isArray(details.batch)) return undefined;
 	const { tasks, ...defaults } = call ?? {};
 	const own = Array.isArray(tasks) ? tasks : [];
-	return details.batch.flatMap((entry, index) =>
-		isRecord(entry) && entry.ok === true && isRecord(entry.details)
-			? [{ details: entry.details, input: { ...defaults, ...(isRecord(own[index]) ? own[index] : {}) } }]
-			: [],
-	);
+	return details.batch.flatMap((entry, index) => {
+		const child = dispatchedChild(entry);
+		return child ? [{ details: child, input: { ...defaults, ...(isRecord(own[index]) ? own[index] : {}) } }] : [];
+	});
 }
 
 /** Every subagent the entries name, in the order they started, each with its latest status and files. */

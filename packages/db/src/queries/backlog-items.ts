@@ -204,6 +204,28 @@ export function openDescendants(db: DatabaseSync, repo: string, rowIds: readonly
 	return below;
 }
 
+/** One consistent read of the paths held by a session or its delegated open item. */
+export function heldItemPaths(
+	db: DatabaseSync,
+	repo: string,
+	session: string,
+	agent: string | undefined,
+	delegated?: string,
+): Array<{ seq: number; paths: string }> {
+	const fields = "SELECT seq, paths FROM backlog WHERE workspace_id = ? AND seq IS NOT NULL AND paths <> ''";
+	if (delegated) {
+		const seq = Number(delegated.slice(1));
+		if (!Number.isSafeInteger(seq) || delegated !== `B${seq}`) return [];
+		return allRows(db.prepare(`${fields} AND seq = ? AND state <> 'done'`), repo, seq);
+	}
+	return allRows(
+		db.prepare(`${fields} AND state = 'ongoing' AND assignee IN (?, ?) ORDER BY priority, seq`),
+		repo,
+		session,
+		agent ?? null,
+	);
+}
+
 export function itemBySeq(db: DatabaseSync, repo: string, seq: number): ItemRow<string> | undefined {
 	return db.prepare(`${SELECT} WHERE b.workspace_id = ? AND b.seq = ?`).get(repo, seq) as ItemRow<string> | undefined;
 }

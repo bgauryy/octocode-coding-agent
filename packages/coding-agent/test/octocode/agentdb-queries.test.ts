@@ -260,6 +260,10 @@ describe("session links", () => {
 		expect(links.get("s1")?.agent).toBe("inky-kraken");
 		expect(links.get("s2")).toEqual({ items: [5] });
 		expect(links.has("s3")).toBe(false);
+		// More IDs than SQLite permits as separate bound parameters.
+		const ids = Array.from({ length: 250001 }, (_, i) => String(i));
+		ids.push("s2", "s1", "s1");
+		expect(sessionLinks.linksOf(agent.db, ids)).toEqual(links);
 	});
 
 	it("drops a done claim from the chip but still finds its session by item number, through claims and steps", () => {

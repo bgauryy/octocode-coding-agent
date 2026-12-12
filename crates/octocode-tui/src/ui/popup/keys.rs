@@ -283,7 +283,7 @@ pub fn handle_key(view: &mut ViewState, key: &KeyEvent, store: &Store) -> KeyOut
 
 /// Enter: inserts the selected row; a command name (or an argument typed in full) then runs. Nothing follows an
 /// insert that does not run (`cancelAutocomplete`).
-fn confirm(view: &mut ViewState, store: &Store) -> KeyOutcome {
+pub(super) fn confirm(view: &mut ViewState, store: &Store) -> KeyOutcome {
     let popup = &mut view.popup;
     popup.armed = false;
     let Some(item) = popup.items.get(popup.selected).cloned() else {

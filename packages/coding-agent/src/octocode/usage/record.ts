@@ -39,7 +39,7 @@ export const ACTIVE_GAP_MS = 5 * 60_000;
 class DailyUsage {
 	readonly batch = new UsageBatch();
 	/** Item rows by board workspace, each with the writer of the file holding that board. */
-	readonly items = new Map<string, { post: ItemPost; batch: ItemUsageBatch }>();
+	readonly items = new Map<string, { post: ItemPost; batch: ItemUsageBatch; writing: number }>();
 	private warned = false;
 	private readonly post: Post;
 	private readonly failed: (error: unknown) => void;
@@ -51,7 +51,7 @@ class DailyUsage {
 
 	itemBatch(workspaceId: string, post: ItemPost): ItemUsageBatch {
 		let entry = this.items.get(workspaceId);
-		if (!entry) this.items.set(workspaceId, (entry = { post, batch: new ItemUsageBatch() }));
+		if (!entry) this.items.set(workspaceId, (entry = { post, batch: new ItemUsageBatch(), writing: 0 }));
 		return entry.batch;
 	}
 
@@ -70,8 +70,18 @@ class DailyUsage {
 
 	async flush(): Promise<void> {
 		await this.write(this.batch.take(), this.post, (rows) => this.batch.restore(rows));
-		for (const { post, batch } of this.items.values())
-			await this.write(batch.take(), post, (rows) => batch.restore(rows));
+		// The board writer captures its session. Release it once no flush can restore rows.
+		for (const [key, entry] of this.items) {
+			const { post, batch } = entry;
+			if (batch.empty) continue;
+			entry.writing++;
+			try {
+				await this.write(batch.take(), post, (rows) => batch.restore(rows));
+			} finally {
+				entry.writing--;
+				if (!entry.writing && batch.empty) this.items.delete(key);
+			}
+		}
 	}
 }
 

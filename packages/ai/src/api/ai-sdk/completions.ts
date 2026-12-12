@@ -54,6 +54,7 @@ export function normalizeCompletionsResponse(
 ): Response {
 	if (!response.ok || !response.body) return response;
 	const body = response.body;
+	const encoder = new TextEncoder();
 	const stableIds = new Map<number, string>();
 	const grammarBuffers = new Map<number, { name: string; property: string; buffer: GrammarToolInputJsonBuffer }>();
 	let finished = false;
@@ -157,17 +158,17 @@ export function normalizeCompletionsResponse(
 				if (closures.length) {
 					const finishReason = choice.finish_reason;
 					choice.finish_reason = null;
-					yield new TextEncoder().encode(`data: ${JSON.stringify(chunk)}\n\n`);
-					yield new TextEncoder().encode(
+					yield encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`);
+					yield encoder.encode(
 						`data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: closures }, finish_reason: finishReason }] })}\n\n`,
 					);
 					continue;
 				}
 			}
-			yield new TextEncoder().encode(`data: ${JSON.stringify(chunk)}\n\n`);
+			yield encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`);
 		}
 		if (!finished && !getCompat(model).supportsFinishReason)
-			yield new TextEncoder().encode(
+			yield encoder.encode(
 				`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: toolCallSeen ? "tool_calls" : "stop" }] })}\n\n`,
 			);
 	})();

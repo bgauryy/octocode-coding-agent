@@ -31,12 +31,15 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::files::{self, IndexStatus};
 use crate::keymap::{KeyContext, cmd};
-use crate::protocol::{CommandEntry, CommandSource};
+use crate::protocol::CommandEntry;
+#[cfg(test)]
+use crate::protocol::CommandSource;
 use crate::store::{Action, EditorAction, ExtensionAction, Store, SubmitKind};
 use crate::text::fuzzy::{self, PathMatcher};
 use crate::text::{clip, grapheme_width, str_width, truncate};
 use crate::theme::{Theme, Token, glyphs};
 use crate::ui::ViewState;
+use crate::ui::command_menu::{MenuCommand, clean_line};
 use crate::ui::component::{Component, Ctx, KeyOutcome};
 use crate::ui::interact::{Accepts, HoverStyle, Region, Target};
 
@@ -45,11 +48,13 @@ mod detect;
 mod draw;
 mod keys;
 mod paths;
+mod ranking;
 use commands::*;
 use detect::*;
 pub use draw::*;
 pub use keys::*;
 use paths::*;
+use ranking::{RankQuery, RankStatus, Ranking};
 /// What the popup completes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PopupKind {
@@ -145,8 +150,9 @@ struct Dismissed {
 struct Narrow {
     source: Option<Arc<Vec<String>>>,
     range: (usize, usize),
+    strip: usize,
     query: String,
-    matched: Vec<usize>,
+    matched: Arc<Vec<usize>>,
 }
 
 /// What the list holds once built.
@@ -169,7 +175,7 @@ struct Edit {
 }
 
 /// View state of the popup.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct PopupState {
     pub kind: Option<PopupKind>,
     pub items: Vec<PopupItem>,
@@ -197,6 +203,7 @@ pub struct PopupState {
     index_gen: u64,
     store_index_ptr: usize,
     narrow: Narrow,
+    ranking: Ranking,
     scope: Option<(PathBuf, bool, Arc<Vec<String>>)>,
     /// The index is stale (or an `@` query missed): the loop dispatches `Action::RefreshFiles`; the store
     /// decides whether a build starts.
@@ -218,6 +225,7 @@ impl PopupState {
     }
 
     pub fn close(&mut self) {
+        self.ranking.cancel();
         self.kind = None;
         self.items.clear();
         self.selected = 0;
@@ -444,9 +452,31 @@ impl PopupState {
 
     fn build(&mut self, context: &Context, store: &Store, status: IndexStatus) -> Option<Built> {
         self.awaiting_refresh = false;
+        if !matches!(context, Context::At(_)) {
+            self.ranking.cancel();
+        }
         match context {
             Context::At(prefix) => {
-                let (items, indexing) = self.file_items(prefix, store, status);
+                let (items, indexing) = match self.file_items(prefix, store, status) {
+                    Ok(ready) => ready,
+                    Err(state) => {
+                        return Some(Built {
+                            kind: PopupKind::File,
+                            prefix: prefix.clone(),
+                            items: Vec::new(),
+                            empty_text: Some(
+                                match state {
+                                    RankStatus::Pending => "Matching files…",
+                                    RankStatus::Failed => {
+                                        "File matching unavailable. Esc closes the list."
+                                    }
+                                }
+                                .into(),
+                            ),
+                            indexing: true,
+                        });
+                    }
+                };
                 let empty_text = items.is_empty().then(|| {
                     if indexing {
                         format!("Indexing… {} files", group_thousands(status.count))
@@ -555,7 +585,7 @@ impl PopupState {
         prefix: &str,
         store: &Store,
         status: IndexStatus,
-    ) -> (Vec<PopupItem>, bool) {
+    ) -> Result<(Vec<PopupItem>, bool), RankStatus> {
         let indexing = self.index.is_empty() && status.first_build;
         let (raw, _, quoted) = files::parse_path_prefix(prefix);
         let cwd = cwd_path(store);
@@ -575,11 +605,8 @@ impl PopupState {
                         format!("{relative}/")
                     };
                     let start = list.partition_point(|entry| entry.as_str() < wanted.as_str());
-                    let end = start
-                        + list[start..]
-                            .iter()
-                            .take_while(|entry| entry.starts_with(&wanted))
-                            .count();
+                    let end =
+                        start + list[start..].partition_point(|entry| entry.starts_with(&wanted));
                     (list, start..end, wanted.len(), true)
                 }
                 None => {
@@ -604,95 +631,18 @@ impl PopupState {
             },
         };
 
-        let entry = |index: usize| -> Option<(&str, bool)> {
-            let full = list.get(range.start + index)?.get(strip..)?;
-            let path = full.trim_end_matches('/');
-            (!path.is_empty()).then_some((path, full.ends_with('/')))
+        let input = RankQuery {
+            source: list,
+            range,
+            strip,
+            query: query.to_owned(),
         };
-        let count = range.len();
-        let mut ranked: Vec<usize> = Vec::new();
-        if query.is_empty() {
-            let mut top: Vec<(usize, &str, bool)> = (0..count)
-                .filter_map(|index| entry(index).map(|(path, dir)| (index, path, dir)))
-                .filter(|(_, path, _)| !path.contains('/'))
-                .collect();
-            top.sort_by(|a, b| {
-                b.2.cmp(&a.2)
-                    .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
-                    .then_with(|| a.1.cmp(b.1))
-            });
-            ranked.extend(
-                top.into_iter()
-                    .take(MAX_PATH_SUGGESTIONS)
-                    .map(|(index, ..)| index),
-            );
-            self.narrow = Narrow::default();
-        } else {
-            let span = (range.start, range.end);
-            let narrowed = self
-                .narrow
-                .source
-                .as_ref()
-                .is_some_and(|source| Arc::ptr_eq(source, &list))
-                && self.narrow.range == span
-                && !self.narrow.query.is_empty()
-                && query.starts_with(&self.narrow.query);
-            let candidates: Vec<usize> = if narrowed {
-                self.narrow.matched.clone()
-            } else {
-                (0..count).collect()
-            };
-            let case_sensitive = query != query.to_lowercase();
-            let wanted: Vec<char> = if case_sensitive {
-                query.chars().collect()
-            } else {
-                query.to_lowercase().chars().collect()
-            };
-            let mut matcher = PathMatcher::default();
-            let mut matched = Vec::new();
-            let mut scored: Vec<(usize, f64, bool, usize)> = Vec::new();
-            for index in candidates {
-                let Some((path, dir)) = entry(index) else {
-                    continue;
-                };
-                if !contains_subsequence(path, &wanted, case_sensitive) {
-                    continue;
-                }
-                let Some(hit) = matcher.match_path(query, path) else {
-                    continue;
-                };
-                matched.push(index);
-                // `path.length` counts UTF-16 units.
-                let length = path.chars().map(char::len_utf16).sum::<usize>();
-                scored.push((index, hit.score, dir, length));
-            }
-            // `compareRanked`: higher score, then directories, shorter paths, then by name. Paths are unique, so the
-            // order is total and only the best 50 need sorting (`insertTop`).
-            let compare = |a: &(usize, f64, bool, usize), b: &(usize, f64, bool, usize)| {
-                b.1.total_cmp(&a.1)
-                    .then_with(|| b.2.cmp(&a.2))
-                    .then_with(|| a.3.cmp(&b.3))
-                    .then_with(|| entry(a.0).map(|e| e.0).cmp(&entry(b.0).map(|e| e.0)))
-            };
-            if scored.len() > MAX_PATH_SUGGESTIONS {
-                scored.select_nth_unstable_by(MAX_PATH_SUGGESTIONS - 1, compare);
-                scored.truncate(MAX_PATH_SUGGESTIONS);
-            }
-            scored.sort_by(compare);
-            ranked.extend(scored.iter().map(|hit| hit.0));
-            self.narrow = Narrow {
-                source: Some(list.clone()),
-                range: span,
-                query: query.to_string(),
-                matched,
-            };
-        }
-
+        let ranked = self.ranking.get(&input, &mut self.narrow)?;
         let mut matcher = PathMatcher::default();
         let items: Vec<PopupItem> = ranked
             .into_iter()
             .filter_map(|index| {
-                let (path, dir) = entry(index)?;
+                let (path, dir) = input.entry(index)?;
                 let positions = if query.is_empty() {
                     Vec::new()
                 } else {
@@ -744,7 +694,7 @@ impl PopupState {
             }
             self.awaiting_refresh = miss && (due || status.building);
         }
-        (items, indexing)
+        Ok((items, indexing))
     }
 }
 

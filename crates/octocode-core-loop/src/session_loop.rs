@@ -57,6 +57,7 @@ pub(crate) fn is_truncated_stop_reason(stop_reason: &str) -> bool {
 }
 
 /// One run: its identity, queues and the host it is sequenced over.
+#[derive(Clone)]
 pub struct AgentSessionLoop {
     session_id: String,
     /// The provider prompt-cache key the run's requests share with its siblings (the stagger key).
@@ -137,14 +138,27 @@ impl AgentSessionLoop {
     pub async fn run_until_settled<F>(
         &mut self,
         cancel: &Cancellation,
+        on_event: F,
+    ) -> SessionLoopSummary
+    where
+        F: FnMut(AgentLoopEvent) + Send,
+    {
+        self.clone().run_owned(cancel, on_event).await
+    }
+
+    /// A pool entry is single use. Move its input into the turn so the whole
+    /// initial prompt is not held a second time for the lifetime of the run.
+    pub(crate) async fn run_owned<F>(
+        self,
+        cancel: &Cancellation,
         mut on_event: F,
     ) -> SessionLoopSummary
     where
         F: FnMut(AgentLoopEvent) + Send,
     {
-        let (Some(turns), Some(host)) = (self.host_turns.clone(), self.host_run.clone()) else {
+        let (Some(turns), Some(host)) = (self.host_turns, self.host_run) else {
             on_event(AgentLoopEvent::AgentSettled {
-                session_id: self.session_id.clone(),
+                session_id: self.session_id,
                 turns: 0,
                 usage: TokenUsage::default(),
                 error: Some(NOT_HOST_BACKED.to_owned()),
@@ -164,22 +178,20 @@ impl AgentSessionLoop {
             crate::host_turns::HostTurnsInput {
                 ports: host.ports,
                 run_id: host.run_id,
-                session_id: self.session_id.clone(),
+                session_id: self.session_id,
                 model: host.model,
-                thinking: host.thinking.clone(),
-                texts: self.texts.clone(),
+                thinking: host.thinking,
+                texts: self.texts,
                 turns,
-                queues: self.queues.clone(),
-                ledger: self.cache_ledger.clone(),
+                queues: self.queues,
+                ledger: self.cache_ledger,
                 stagger: self.prefix_stagger.map(|cfg| crate::host_turns::Stagger {
-                    gate: self.shared.stagger.clone(),
-                    key: self.prompt_cache_key.clone(),
+                    gate: self.shared.stagger,
+                    key: self.prompt_cache_key,
                     ttl: Duration::from_millis(cfg.ttl_ms),
                     max_wait: Duration::from_millis(cfg.max_wait_ms),
                 }),
-                processes: self
-                    .process_limit
-                    .then(|| self.shared.shell_semaphore.clone()),
+                processes: self.process_limit.then_some(self.shared.shell_semaphore),
             },
             cancel,
             on_event,

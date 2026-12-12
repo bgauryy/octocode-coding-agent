@@ -5,7 +5,7 @@ import { followedModelsFiles } from "./live-reload.ts";
 
 /**
  * How long a full refresh answers an interactive one (an open of /model) while nothing it read changed. Remote catalogs
- * keep their own, longer interval; this bounds what no watcher follows: Pi's and the legacy global models.json files.
+ * keep their own, longer interval.
  */
 export const REFRESH_REUSE_MS = 60_000;
 

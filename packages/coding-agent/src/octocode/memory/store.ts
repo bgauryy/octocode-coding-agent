@@ -80,8 +80,8 @@ export class MemoryStore {
 	}
 
 	/** The id and title of every visible note, without bodies. */
-	titles(): Array<{ id: number; title: string }> {
-		return memories.titles(this.db, this.context);
+	titles(options?: { titleOnly?: boolean }): Array<{ id: number; title: string }> {
+		return memories.titles(this.db, this.context, options?.titleOnly);
 	}
 
 	/** Bounded retrieval for the `memory` tool; the cursor visits every visible note. */

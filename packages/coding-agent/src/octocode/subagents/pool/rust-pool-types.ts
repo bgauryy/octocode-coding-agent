@@ -92,7 +92,7 @@ export interface ChildRunInputs {
 
 export interface RustPoolExecutorOptions {
 	readonly env?: NodeJS.ProcessEnv;
-	/** How many runs may run at once, read when the runtime's pool starts; absent: `DEFAULT_MAX_POOL_SUBAGENTS`. */
+	/** How many runs may run at once, read when the runtime's pool starts; absent: the environment or `DEFAULT_MAX_POOL_SUBAGENTS`. */
 	readonly maxConcurrency?: number | (() => number);
 	/** How many shell commands the runtime's own tools may run at once, read with `maxConcurrency`; absent: bounded by host capacity (`maxShellConcurrency`) and `maxConcurrency`. */
 	readonly shellConcurrency?: number | (() => number);

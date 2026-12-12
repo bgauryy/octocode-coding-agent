@@ -79,6 +79,14 @@ pub struct AgentPool {
     host_ports: HostPorts,
 }
 
+impl Drop for AgentPool {
+    fn drop(&mut self) {
+        // Spawned runs retain their own ports and permits if the host releases
+        // its pool handle without explicitly requesting shutdown.
+        self.shutdown();
+    }
+}
+
 impl AgentPool {
     pub fn new(
         max_concurrency: usize,
@@ -161,8 +169,11 @@ impl AgentPool {
         settled_cache(&cache)
     }
 
-    /// Dispatch a single `PoolCommand`. Returns `false` when `PoolCommand::Shutdown` was received.
+    /// Dispatch a single `PoolCommand`. Returns `false` on shutdown or a duplicate live run id.
     pub fn handle_command(&self, cmd: PoolCommand) -> bool {
+        if self.host_ports.is_closed() {
+            return false;
+        }
         match cmd {
             PoolCommand::Ping { id } => {
                 let _ = self.events_tx.send(PoolEvent::Pong {
@@ -171,10 +182,7 @@ impl AgentPool {
                 });
                 true
             }
-            PoolCommand::StartRun { run } => {
-                self.spawn_run(*run);
-                true
-            }
+            PoolCommand::StartRun { run } => self.spawn_run(*run),
             PoolCommand::CancelRun { run_id, .. } => {
                 if let Ok(map) = self.active.lock()
                     && let Some(entry) = map.get(&run_id)
@@ -208,14 +216,22 @@ impl AgentPool {
                 true
             }
             PoolCommand::Shutdown => {
-                if let Ok(map) = self.active.lock() {
-                    for entry in map.values() {
-                        entry.cancel.cancel();
-                    }
-                }
+                self.shutdown();
                 false
             }
         }
+    }
+
+    fn shutdown(&self) {
+        // Hold the admission lock through close so a new run cannot slip in.
+        let map = self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for entry in map.values() {
+            entry.cancel.cancel();
+        }
+        self.host_ports.close();
     }
 
     /// The message queues of a run that has not settled; `None` for an unknown or finished run.
@@ -261,11 +277,20 @@ impl AgentPool {
             .map(|_| AdmittedGuard(Arc::clone(&self.admitted)))
     }
 
-    fn spawn_run(&self, req: StartRunRequest) {
+    fn spawn_run(&self, req: StartRunRequest) -> bool {
+        // A duplicate settlement would resolve the original caller. Refuse the command
+        // before admission, without replacing its cancellation handle or sending a frame.
+        let mut map = self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.host_ports.is_closed() || map.contains_key(&req.run_id) {
+            return false;
+        }
         let run_id = req.run_id.clone();
         if let Some(error) = Self::refusal(&req) {
             self.refuse(run_id, error, false);
-            return;
+            return true;
         }
         // Admission comes before any run state or task: a refused child costs one event.
         let admitted = if req.lane == RunLane::Main {
@@ -278,31 +303,30 @@ impl AgentPool {
                 self.max_concurrency, self.max_pending
             );
             self.refuse(run_id, error, true);
-            return;
+            return true;
         };
         let cancel = Cancellation::new();
         let queues = TurnQueues::new(QueueDrainMode::All, QueueDrainMode::All);
-        let model = req.host_model.clone();
+        let model = &req.host_model;
         let mut ledger = CacheLedger::new(
             &model.provider,
             &model.id,
             req.endpoint.prompt_cache_key.as_deref(),
             req.cache.as_ref().and_then(|cache| cache.lifetime_ms),
         );
-        if let Some(prior) = req.cache.as_ref().and_then(|cache| cache.prior.clone()) {
+        if let Some(prior) = req.cache.and_then(|cache| cache.prior) {
             ledger.continue_from(prior);
         }
         let cache = Arc::new(Mutex::new(ledger));
-        if let Ok(mut map) = self.active.lock() {
-            map.insert(
-                run_id.clone(),
-                ActiveRun {
-                    cancel: cancel.clone(),
-                    queues: queues.clone(),
-                    cache: Arc::clone(&cache),
-                },
-            );
-        }
+        map.insert(
+            run_id.clone(),
+            ActiveRun {
+                cancel: cancel.clone(),
+                queues: queues.clone(),
+                cache: Arc::clone(&cache),
+            },
+        );
+        drop(map);
 
         let sem = Arc::clone(&self.run_semaphore);
         let shared = self.shared.clone();
@@ -326,9 +350,10 @@ impl AgentPool {
             let main_lane = req.lane == RunLane::Main;
             let permit = acquire_run_place(&sem, &cancel, main_lane).await;
             let Some(_permit) = permit else {
-                if let Ok(mut map) = active_runs.lock() {
-                    map.remove(&run_id);
-                }
+                let mut active = active_runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                active.remove(&run_id);
                 drop(admitted);
                 let _ = events_tx.send(PoolEvent::RunSettled {
                     run_id,
@@ -350,15 +375,13 @@ impl AgentPool {
             let host_run = HostRun {
                 ports: host_ports.clone(),
                 run_id: run_id.clone(),
-                model: req.host_model.clone(),
-                thinking: req.thinking.clone(),
+                model: req.host_model,
+                thinking: req.thinking,
             };
 
             let mut session_loop = AgentSessionLoop::new(
-                req.session_id
-                    .clone()
-                    .unwrap_or_else(|| req.lease.agent_id.clone()),
-                req.endpoint.prompt_cache_key.clone(),
+                req.session_id.unwrap_or(req.lease.agent_id),
+                req.endpoint.prompt_cache_key,
                 queues,
                 shared,
             );
@@ -374,7 +397,7 @@ impl AgentPool {
             let progress_run_id = run_id.clone();
             let mut responded_turn: Option<u32> = None;
             let summary = session_loop
-                .run_until_settled(&cancel, |loop_ev| match loop_ev {
+                .run_owned(&cancel, |loop_ev| match loop_ev {
                     AgentLoopEvent::MessageStart { turn } => {
                         let _ = progress_tx.send(PoolEvent::Progress {
                             run_id: progress_run_id.clone(),
@@ -438,9 +461,12 @@ impl AgentPool {
                 })
                 .await;
 
-            if let Ok(mut map) = active_runs.lock() {
-                map.remove(&run_id);
-            }
+            // Keep the id reserved through host cleanup and publication of the settlement.
+            // Otherwise a new run with the same id can lose its first call to end_run.
+            let mut active = active_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            active.remove(&run_id);
             host_ports.end_run(&run_id);
             drop(running_guard);
             drop(admitted);
@@ -462,9 +488,10 @@ impl AgentPool {
         // A panic in the run task must still settle the run and release its cancel handle.
         tokio::spawn(async move {
             if let Err(err) = body.await {
-                if let Ok(mut map) = guard_active_runs.lock() {
-                    map.remove(&guard_run_id);
-                }
+                let mut active = guard_active_runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                active.remove(&guard_run_id);
                 guard_host_ports.end_run(&guard_run_id);
                 let _ = guard_events_tx.send(PoolEvent::RunSettled {
                     run_id: guard_run_id,
@@ -480,6 +507,7 @@ impl AgentPool {
                 });
             }
         });
+        true
     }
 }
 
@@ -504,6 +532,90 @@ async fn acquire_run_place(
 mod place_tests {
     use super::*;
     use std::time::Duration;
+
+    fn start(id: &str) -> PoolCommand {
+        PoolCommand::StartRun {
+            run: Box::new(
+                serde_json::from_value(serde_json::json!({
+                    "runId":id, "lease":{"runId":id,"agentId":"a","cwd":".","hooks":"off"},
+                    "endpoint":{"model":"m","provider":"faux"},
+                    "hostModel":{"provider":"faux","id":"m","api":"faux"},
+                    "hostTurns":{"input":[]}
+                }))
+                .unwrap(),
+            ),
+        }
+    }
+
+    #[tokio::test]
+    async fn dropping_pool_cancels_running_and_queued_children_without_a_host_reply() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let pool = AgentPool::new(1, 1, tx).unwrap();
+        let admitted = Arc::clone(&pool.admitted);
+        let running = Arc::clone(&pool.running);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            assert!(pool.handle_command(start("running")));
+            while !matches!(rx.recv().await.unwrap(), PoolEvent::HostCall(_)) {}
+            assert!(pool.handle_command(start("queued")));
+            assert_eq!(pool.admitted_children(), 2);
+            assert_eq!(pool.running_runs(), 1);
+            drop(pool);
+            let mut settled = Vec::new();
+            while let Some(event) = rx.recv().await {
+                if let PoolEvent::RunSettled {
+                    run_id, cancelled, ..
+                } = event
+                {
+                    assert!(cancelled);
+                    settled.push(run_id);
+                }
+            }
+            settled.sort();
+            assert_eq!(settled, ["queued", "running"]);
+            assert_eq!(admitted.load(Ordering::SeqCst), 0);
+            assert_eq!(running.load(Ordering::SeqCst), 0);
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_silent_host_cannot_strand_cancelled_runs_or_accept_work_after_shutdown() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let pool = AgentPool::new(1, 1, tx).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            for id in ["cancel", "shutdown"] {
+                assert!(pool.handle_command(start(id)));
+                assert!(!pool.handle_command(start(id)));
+                while !matches!(rx.recv().await.unwrap(), PoolEvent::HostCall(_)) {}
+                assert_eq!(pool.active_runs(), 1);
+                if id == "cancel" {
+                    assert!(pool.handle_command(PoolCommand::CancelRun {
+                        run_id: id.into(),
+                        user_stop: true
+                    }));
+                } else {
+                    assert!(!pool.handle_command(PoolCommand::Shutdown));
+                    assert!(!pool.handle_command(start("late")));
+                }
+                loop {
+                    if let PoolEvent::RunSettled {
+                        run_id, cancelled, ..
+                    } = rx.recv().await.unwrap()
+                    {
+                        assert_eq!(run_id, id);
+                        assert!(cancelled);
+                        break;
+                    }
+                }
+                assert_eq!(pool.active_runs(), 0);
+                assert_eq!(pool.admitted_children(), 0);
+                assert_eq!(pool.host_ports().pending_calls(), 0);
+            }
+        })
+        .await
+        .unwrap();
+    }
 
     #[tokio::test]
     async fn cancelling_queued_waiters_never_leaks_or_loses_a_place() {

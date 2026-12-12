@@ -39,8 +39,6 @@ export function registerApi(
 					await server.start(ctx, chosen.options);
 				} else if (action === "off") {
 					chosen = { options: undefined };
-					await server.stop();
-					// stop() unbinds the session; bind again so a later `api on` works.
 					await server.start(ctx, undefined);
 				}
 			} catch (error) {

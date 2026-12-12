@@ -2,8 +2,8 @@ import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { getFileStamp } from "@octocodeai/octocode-common/paths";
 import { type FileStamp, transcripts } from "../../../../db/src/api.ts";
 import { sharedAgentDb } from "../../storage/database.ts";
-import { recordLines } from "./mirror-lines.ts";
-import { mirrorWorkspace, row, sendContinuation, type Transcript } from "./mirror-writes.ts";
+import { recordLines, row } from "./mirror-lines.ts";
+import { mirrorWorkspace, sendContinuation, type Transcript } from "./mirror-writes.ts";
 import { READER_LOCK_WAIT_MS, withSessionFileLock } from "./shared-file.ts";
 
 /**

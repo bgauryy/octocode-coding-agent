@@ -9,6 +9,9 @@ import type { AgentEventSink } from "./events.ts";
 
 export interface InputCommitter {
 	(messages: AgentMessage[], signal?: AbortSignal): Promise<void>;
+	/** A rejected input is settled even if a later input fails. It must never be restored or sent. */
+	discard(message: AgentMessage): void;
+	isSettled(message: AgentMessage): boolean;
 	uncommitted(messages: readonly AgentMessage[]): AgentMessage[];
 }
 
@@ -20,24 +23,42 @@ export function inputCommitter(
 	emit: AgentEventSink,
 	syncTools?: () => AgentTool<any>[] | undefined,
 ): InputCommitter {
-	const committed = new Set<AgentMessage>();
+	const settled = new Set<AgentMessage>();
+	// The session commits gated inputs individually. Only system entries affect declarations.
+	// Keep that small subset for this batch, including tool changes committed between hooks.
+	let transcript = context.messages;
+	let seen = 0;
+	let systems: SystemMessage[] = [];
 	const commit = async (messages: AgentMessage[], signal?: AbortSignal): Promise<void> => {
-		const pending = messages.filter((message) => !committed.has(message));
+		const pending = messages.filter((message) => !settled.has(message));
 		if (signal?.aborted) return;
 		const refreshedTools = syncTools?.();
 		if (refreshedTools) context.tools = refreshedTools;
-		for (const message of declareToolChanges(context, pending)) {
+		if (transcript !== context.messages || seen > transcript.length) {
+			transcript = context.messages;
+			systems = [];
+			seen = 0;
+		}
+		while (seen < transcript.length) {
+			const entry = transcript[seen++];
+			if (entry.role === "system") systems.push(entry);
+		}
+		for (const message of declareToolChanges(context, systems, pending)) {
 			if (signal?.aborted) break;
 			await emit({ type: "message_start", message });
 			await emit({ type: "message_end", message });
-			committed.add(message);
+			settled.add(message);
 			const source = replacedSystem.get(message);
-			if (source) committed.add(source);
+			if (source) settled.add(source);
 			context.messages.push(message);
 			recorded.push(message);
 		}
 	};
-	commit.uncommitted = (messages: readonly AgentMessage[]) => messages.filter((message) => !committed.has(message));
+	commit.discard = (message: AgentMessage) => {
+		settled.add(message);
+	};
+	commit.isSettled = (message: AgentMessage) => settled.has(message);
+	commit.uncommitted = (messages: readonly AgentMessage[]) => messages.filter((message) => !settled.has(message));
 	return commit;
 }
 
@@ -47,6 +68,7 @@ export async function commitInputBatch(
 	config: Pick<AgentLoopConfig, "prepareInput" | "restoreQueuedMessages">,
 	signal: AbortSignal | undefined,
 	commit: InputCommitter,
+	select?: AgentLoopConfig["onInputSelected"],
 ): Promise<boolean> {
 	const restoreUncommitted = () => {
 		if (batch.kind === "initial" || batch.messages.length === 0) return;
@@ -54,6 +76,8 @@ export async function commitInputBatch(
 		if (uncommitted.length > 0) config.restoreQueuedMessages?.(batch.kind, uncommitted);
 	};
 	try {
+		// Staged turns have already selected before prepareNextTurn. Direct polls select inside the recovery boundary.
+		if (batch.messages.length) select?.(batch);
 		let prefix = preparedMessages;
 		if (config.prepareInput && batch.messages.length > 0 && prefix.length > 0) {
 			await commit(prefix);
@@ -86,7 +110,11 @@ export async function commitInputBatch(
  * in `context.pendingToolNames` that are not executable yet. Otherwise a new
  * system message is inserted before the first non-system pending message.
  */
-function declareToolChanges(context: AgentContext, pendingMessages: AgentMessage[]): AgentMessage[] {
+function declareToolChanges(
+	context: AgentContext,
+	systems: SystemMessage[],
+	pendingMessages: AgentMessage[],
+): AgentMessage[] {
 	let systemIndex = -1;
 	for (let i = pendingMessages.length - 1; i >= 0; i--) {
 		if (pendingMessages[i].role === "system") {
@@ -100,7 +128,7 @@ function declareToolChanges(context: AgentContext, pendingMessages: AgentMessage
 		: pendingMessages;
 	// Raw tools go in: the per-tool serialized-declaration cache in `@octocodeai/octocode-ai` hits for each of them.
 	const delta = getToolStateChanges(
-		getCurrentTools(baseline.length === 0 ? context.messages : [...context.messages, ...baseline]),
+		getCurrentTools(pending ? [...systems, ...baseline] : systems),
 		context.tools ?? [],
 	);
 	// Pending tools keep their previous declaration until they register or the host drops them.

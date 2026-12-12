@@ -1,8 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
-import { once } from "node:events";
-import type { AddressInfo } from "node:net";
+import { listenLoopback } from "./e2e-mocks.ts";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,20 +39,13 @@ const PAGE = "<!doctype html><html><head><title>Loop Title</title></head><body><
 
 vi.setConfig({ testTimeout: 300_000, hookTimeout: 300_000 });
 
-const listen = async (server: http.Server): Promise<number> => {
-	const listening = once(server, "listening");
-	server.listen(0, "127.0.0.1");
-	await listening;
-	return (server.address() as AddressInfo).port;
-};
-
 beforeAll(async () => {
 	endpoint = await startEndpoint();
 	page = http.createServer((request, response) => {
 		if (request.url === "/page.html") return void response.writeHead(200, { "content-type": "text/html" }).end(PAGE);
 		response.writeHead(404).end("nothing here");
 	});
-	pageUrl = `http://127.0.0.1:${await listen(page)}`;
+	pageUrl = `http://127.0.0.1:${await listenLoopback(page)}`;
 });
 afterEach((context) => {
 	if (context.task.result?.state === "fail") console.error(outputOfRuns());
@@ -1150,7 +1142,7 @@ describe("every subagent profile, started through agent", () => {
 
 const freePort = async (): Promise<number> => {
 	const probe = http.createServer();
-	const port = await listen(probe);
+	const port = await listenLoopback(probe);
 	await new Promise((resolve) => probe.close(resolve));
 	return port;
 };
@@ -1198,7 +1190,7 @@ describe.skipIf(process.env.OCTOCODE_E2E_CHROME !== "1")(
 				fs.writeFileSync(requested, "");
 				response.writeHead(200, { "content-type": "text/html" }).end(PAGE);
 			});
-			const url = `http://127.0.0.1:${await listen(loaded)}/page.html`;
+			const url = `http://127.0.0.1:${await listenLoopback(loaded)}/page.html`;
 			const child: Step[] = [
 				call("mcp__browser__run", { connection, plan: { steps: [{ op: "snapshot" }] } }),
 				call("mcp__browser__open", { url, headless: true, port }),
@@ -1300,7 +1292,7 @@ describe.skipIf(process.env.OCTOCODE_E2E_CHROME !== "1")(
 				secretHits++;
 				response.writeHead(200).end("x");
 			});
-			const secretPort = await listen(secret);
+			const secretPort = await listenLoopback(secret);
 			const requested = path.join(box.root, "page-requested");
 			const pageWithSecret = http.createServer((_request, response) => {
 				fs.writeFileSync(requested, "");
@@ -1308,7 +1300,7 @@ describe.skipIf(process.env.OCTOCODE_E2E_CHROME !== "1")(
 					.writeHead(200, { "content-type": "text/html" })
 					.end(`<!doctype html><title>P</title><h1>page-two</h1><img src="http://127.0.0.1:${secretPort}/secret.png">`);
 			});
-			const url = `http://127.0.0.1:${await listen(pageWithSecret)}/`;
+			const url = `http://127.0.0.1:${await listenLoopback(pageWithSecret)}/`;
 			const child: Step[] = [
 				call("mcp__browser__open", { url, headless: true, port }),
 				call("bash", { command: waitFor(requested) }),

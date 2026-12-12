@@ -75,24 +75,26 @@ describe("resolveTarget for a subagent sender", () => {
 		expect(resolveTarget(members, "kid-a1", "reviewer", "main-a")).toMatch(/^Every "reviewer" is outside your team/);
 	});
 
-	it("reaches its parent, siblings and the rest of its tree", () => {
+	it("reaches its parent, direct children and same-lead peers, relaying other branches", () => {
 		expect(ids(resolveTarget(members, "kid-a1", "parent", "main-a"))).toEqual(["main-a"]);
 		expect(ids(resolveTarget(members, "kid-a1", "kid-a2", "main-a"))).toEqual(["kid-a2"]);
 		expect(ids(resolveTarget(members, "kid-a1", "implementer", "main-a"))).toEqual(["kid-a2"]);
-		expect(ids(resolveTarget(members, "kid-a1x", "kid-a2", "kid-a1"))).toEqual(["kid-a2"]);
+		expect(resolveTarget(members, "kid-a1x", "kid-a2", "kid-a1")).toMatch(/coordinator \(kid-a1\)/);
 		expect(ids(resolveTarget(members, "kid-a1", "all", "main-a"))).toEqual(["main-a", "kid-a2", "kid-a1x"]);
-		// The parent is not listed (left, or stalled and unlisted): its children are still one team.
 		const orphans = members.filter((each) => each.id !== "main-a");
 		expect(ids(resolveTarget(orphans, "kid-a1", "kid-a2", "main-a"))).toEqual(["kid-a2"]);
+		expect(resolveTarget(members, "kid-a1x", "main-a")).toMatch(/outside your team/);
 	});
 
 	it("may answer an outsider who wrote to it", () => {
 		expect(ids(resolveTarget(members, "kid-a1", "main-b", "main-a", "kid-a1", [], "main-b"))).toEqual(["main-b"]);
 	});
 
-	it("leaves a top-level sender's reach unchanged", () => {
-		expect(ids(resolveTarget(members, "main-a", "kid-b1"))).toEqual(["kid-b1"]);
-		expect(ids(resolveTarget(members, "main-a", "reviewer"))).toEqual(["kid-b1"]);
+	it("lets root coordinators talk and reach only their direct workers", () => {
+		expect(resolveTarget(members, "main-a", "kid-b1")).toMatch(/ask their coordinator/);
+		expect(resolveTarget(members, "main-a", "reviewer")).toMatch(/outside your team/);
+		expect(ids(resolveTarget(members, "main-a", "main-b"))).toEqual(["main-b"]);
+		expect(resolveTarget(members, "main-a", "kid-a1x")).toMatch(/outside your team/);
 		expect(ids(resolveTarget(members, "main-b", "all"))).toEqual(["kid-b1"]);
 	});
 });
@@ -132,7 +134,7 @@ function setup() {
 }
 
 describe("messages between real teams", () => {
-	it("refuses a child's message across trees and lets a parent send it", async () => {
+	it("routes cross-team mail through both coordinators and never lets either sender bypass the other lead", async () => {
 		const { agent } = setup();
 		const mainA = await agent();
 		const mainB = await agent();
@@ -142,12 +144,15 @@ describe("messages between real teams", () => {
 			error: `kid-b1 is outside your team; ask your coordinator (${mainA.id}) to relay.`,
 		});
 		expect(await kid.send(mainB.id, "hi")).toEqual({ error: expect.stringContaining("outside your team") });
-		expect(await mainA.send("kid-b1", "hi")).toMatchObject({ sent: ["kid-b1"] });
+		expect(await mainA.send("kid-b1", "hi")).toEqual({
+			error: "kid-b1 is outside your team; ask their coordinator to relay.",
+		});
 		expect(await kid.send("parent", "hi")).toMatchObject({ sent: [mainA.id] });
-		expect(other.id).toBe("kid-b1");
+		expect(await mainA.send(mainB.id, "hi")).toMatchObject({ sent: [mainB.id] });
+		expect(await mainB.send(other.id, "hi")).toMatchObject({ sent: ["kid-b1"] });
 	});
 
-	it("holds a stand-up: one broadcast reaches the whole tree and every reply returns to the sender", async () => {
+	it("holds a stand-up with its direct team leads and receives their reports", async () => {
 		const { agent, cwd, file } = setup();
 		const lead = await agent();
 		const outsider = await agent();
@@ -156,15 +161,18 @@ describe("messages between real teams", () => {
 		await agent(outsider.id, "kid-b1");
 		const call = await lead.send("all", "Stand-up: what blocks you?", { replyRequired: true });
 		if (!("id" in call) || !("sent" in call)) throw new Error(JSON.stringify(call));
-		expect([...call.sent].sort()).toEqual(["kid-a1", "kid-a1x", "kid-a2"]);
-		for (const each of [...kids, grandkid])
+		expect([...call.sent].sort()).toEqual(["kid-a1", "kid-a2"]);
+		expect(await grandkid.send(undefined, "not received", { replyTo: call.id })).toMatchObject({
+			error: expect.stringContaining("outside your team"),
+		});
+		for (const each of kids)
 			expect(await each.send(undefined, `${each.id}: blocked on review`, { replyTo: call.id })).toMatchObject({
 				sent: [lead.id],
 			});
 		const store = TeamStore.open(cwd, file);
 		try {
 			const replies = store.pending(lead.id!).filter((message) => message.replyTo === call.id);
-			expect(replies.map((message) => message.from).sort()).toEqual(["kid-a1", "kid-a1x", "kid-a2"]);
+			expect(replies.map((message) => message.from).sort()).toEqual(["kid-a1", "kid-a2"]);
 			expect(store.pending(outsider.id!).length).toBe(0);
 		} finally {
 			store.close();

@@ -13,7 +13,8 @@ import {
 	sweepStaleRunDirs,
 	sweepStaleTmuxSockets,
 } from "../../../../test-isolation.ts";
-import setup from "../../../../vitest.tmp.global.ts";
+import * as isolation from "../../../../test-isolation.ts";
+import setup, { setupSourceChecks } from "../../../../vitest.tmp.global.ts";
 import { readProcessRows } from "../../../../test-process-list.ts";
 import { processAlive } from "../../src/octocode/shared/process.ts";
 import { OPEN_BROWSER_ENV } from "../../src/octocode/browser/app-window.ts";
@@ -57,6 +58,40 @@ function root(name: string, pid: number): string {
 }
 
 describe("the test runs' temporary root", () => {
+	it("keeps home guards and only removes its own folders when a builder cannot spawn ps", async () => {
+		const denied = Object.assign(new Error("spawn EPERM"), { code: "EPERM", syscall: "spawn" });
+		const sweep = vi.spyOn(isolation, "sweepStaleRunDirs").mockRejectedValue(denied);
+		const stop = vi.spyOn(isolation, "stopRunProcesses");
+		const other = root("vt-other", process.pid);
+		try {
+			await expect(setup()).rejects.toBe(denied);
+			const teardown = await setupSourceChecks();
+			const own = process.env.TMPDIR!;
+			const home = process.env.VITEST_TEST_USER_HOME!;
+			expect(own).not.toBe(home);
+			fs.writeFileSync(process.env[GUARD_FILE_ENV]!, "protected home access\n");
+			await expect(teardown()).rejects.toThrow("protected home access");
+			expect(process.exitCode).toBe(1);
+			expect(stop).not.toHaveBeenCalled();
+			expect(fs.existsSync(own)).toBe(false);
+			expect(fs.existsSync(home)).toBe(false);
+			expect(fs.existsSync(other)).toBe(true);
+		} finally {
+			stop.mockRestore();
+			sweep.mockRestore();
+		}
+	});
+
+	it("propagates unrelated errors from the source check sweep", async () => {
+		const denied = Object.assign(new Error("rmdir EPERM"), { code: "EPERM", syscall: "rmdir" });
+		const sweep = vi.spyOn(isolation, "sweepStaleRunDirs").mockRejectedValue(denied);
+		try {
+			await expect(setupSourceChecks()).rejects.toBe(denied);
+		} finally {
+			sweep.mockRestore();
+		}
+	});
+
 	it("sweeps a root whose owner is gone, keeps a live owner's and an unrelated folder, and removes its own at teardown", async () => {
 		const dead = Number(spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"]).stdout);
 		const stale = root("vt-stale", dead);

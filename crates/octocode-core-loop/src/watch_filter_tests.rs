@@ -166,3 +166,23 @@ fn hidden_lock_and_pending_files_are_dropped_even_when_they_stay() {
     }
     assert!(f.drain(10_000).is_empty());
 }
+
+#[test]
+fn a_hot_path_has_one_deadline_and_older_events_cannot_move_it_back() {
+    let (dir, mut f) = filter();
+    let r = root(&dir);
+    f.set_held(vec![r.join("z"), r.join("a")]);
+    f.push(ev(&r, "z", true, 0));
+    for t in 0..10_000 {
+        f.push(ev(&r, "a", true, t));
+    }
+    f.push(ev(&r, "a", false, 10));
+    assert_eq!(f.by_time.len(), 2);
+    assert_eq!(f.next_due(), Some(SETTLE));
+    let out = f.drain(10_000 + SETTLE);
+    assert_eq!(paths(&out, &r), ["a", "z"]);
+    assert!(out[0].exists);
+    assert_eq!(out[0].at_ms, 9_999);
+    assert_eq!(f.next_due(), None);
+    assert!(f.pending.is_empty());
+}

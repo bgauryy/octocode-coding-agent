@@ -1,6 +1,4 @@
-import { randomUUID } from "node:crypto";
 import type { ApplicationEvent, ApplicationSnapshot } from "@octocodeai/octocode-contracts";
-import type { RunOutcome } from "../../agent-session/run-outcome.ts";
 import type { AgentSessionEvent } from "../../agent-session/types.ts";
 import {
 	cooldownWaitText,
@@ -10,10 +8,6 @@ import {
 	retryText,
 } from "../../agent-session/model-wait.ts";
 import type { ApplicationRuntimeState } from "../state.ts";
-import type { ApplicationTranscript } from "../transcript.ts";
-import type { ApplicationActivities } from "./activities.ts";
-import { queuePreview } from "./projection.ts";
-import type { StreamHint } from "./wire.ts";
 
 type ShownStatus = Pick<
 	ApplicationRuntimeState,
@@ -21,7 +15,6 @@ type ShownStatus = Pick<
 >;
 type SessionRetry = NonNullable<ApplicationSnapshot["statusRetry"]>;
 type SessionCompaction = NonNullable<ApplicationSnapshot["statusCompaction"]>;
-type ApplicationRunOutcome = NonNullable<Extract<ApplicationEvent, { type: "run.settled" }>["outcome"]>;
 
 /**
  * The session's `status` from the causes that overlap: a compaction, a retry, a request waiting out its provider's
@@ -124,94 +117,4 @@ export class SessionStatusTracker {
 		if (this.quiet) return { status: "stalled", detail: this.quiet };
 		return retry ?? { status: "idle" };
 	}
-}
-
-/** Publish the lifecycle event an engine event maps to, if any. */
-function publishLifecycle(
-	event: AgentSessionEvent,
-	state: ShownStatus & Pick<ApplicationRuntimeState, "runId">,
-	status: SessionStatusTracker,
-	publish: (event: ApplicationEvent) => void,
-): void {
-	const lifecycle = lifecycleEvent(event, state.runId) ?? status.next(event, state);
-	if (lifecycle) publish(lifecycle);
-}
-
-/** Build the fallback error event emitted when normalizing or projecting session content throws. */
-export function contentUnavailableError(error: unknown): ApplicationEvent {
-	const detail = error instanceof Error ? error.message.slice(0, 500) : "Projection failed";
-	return {
-		type: "application.error",
-		id: randomUUID(),
-		code: "content-unavailable",
-		message: `Some content could not be displayed; the original remains in the session. ${detail}`,
-	};
-}
-
-/** Route one session event through transcript, tool, lifecycle, and activity projectors. */
-export function projectSessionEvent(
-	event: AgentSessionEvent,
-	ctx: {
-		transcript: ApplicationTranscript;
-		activities: ApplicationActivities;
-		status: SessionStatusTracker;
-		state: ShownStatus & Pick<ApplicationRuntimeState, "runId">;
-		isDisposed: () => boolean;
-		publish: (event: ApplicationEvent, hint?: StreamHint) => boolean;
-		emitStream: (event: ApplicationEvent, hint?: StreamHint) => void;
-	},
-): void {
-	switch (event.type) {
-		case "message_start":
-		case "message_end":
-		case "message_update":
-			ctx.transcript.message(event, ctx.publish, ctx.emitStream);
-			break;
-		case "tool_execution_start":
-		case "tool_execution_update":
-		case "tool_execution_end":
-			ctx.publish(ctx.transcript.tool(event));
-			break;
-		default:
-			publishLifecycle(event, ctx.state, ctx.status, (lifecycle) => ctx.publish(lifecycle));
-	}
-	if (ctx.isDisposed()) return;
-	const activity = ctx.activities.project(event);
-	if (activity) ctx.publish({ type: "session.activity", activity });
-}
-
-/** Translate engine run and queue events; the application store owns their state. */
-function lifecycleEvent(event: AgentSessionEvent, runId?: string): ApplicationEvent | undefined {
-	switch (event.type) {
-		case "agent_start":
-			return { type: "run.started", runId: randomUUID() };
-		case "agent_settled":
-			return {
-				type: "run.settled",
-				runId: runId ?? "unknown",
-				aborted: event.aborted,
-				...(event.outcome ? { outcome: runOutcome(event.outcome) } : {}),
-			};
-		case "queue_update":
-			return {
-				type: "queue.changed",
-				steering: queuePreview([...event.steering]),
-				followUp: queuePreview([...event.followUp]),
-			};
-		default:
-			return undefined;
-	}
-}
-
-/** Longest outcome text a client gets (`ApplicationRunOutcomeSchema`). */
-const OUTCOME_TEXT_MAX = 1000;
-
-/** What a settled run's outcome says beyond its messages: its status, why it failed, and a warning about it. */
-function runOutcome(outcome: RunOutcome): ApplicationRunOutcome {
-	const { status, errorMessage, warning } = outcome;
-	return {
-		status,
-		...(errorMessage ? { errorMessage: errorMessage.slice(0, OUTCOME_TEXT_MAX) } : {}),
-		...(warning ? { warning: warning.slice(0, OUTCOME_TEXT_MAX) } : {}),
-	};
 }

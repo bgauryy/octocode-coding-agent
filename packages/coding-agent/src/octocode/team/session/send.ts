@@ -3,7 +3,7 @@ import { type MessageEnvelope, USER_SENDER } from "../../shared/messages.ts";
 import { visibleControls } from "@octocodeai/octocode-common/sanitize";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { DeliveryStatus, Message, SendOptions } from "../model.ts";
-import { interruptRefusal, nextStep, outside, resolveTarget } from "../routing.ts";
+import { interruptRefusal, nextStep, outside, resolveTarget, sessionTree } from "../routing.ts";
 import { isSessionTitle } from "../../shared/process-title.ts";
 import type { TeamStore } from "../store.ts";
 import { patiently } from "../store/patient.ts";
@@ -147,7 +147,8 @@ export async function sendMessage(
 		};
 	const members = db.list();
 	const stalled = db.list(Date.now(), true);
-	const exactMember = [...members, ...stalled].some((m) => m.id !== from && m.id === rawTo);
+	const everyone = [...members, ...stalled];
+	const exactMember = everyone.some((m) => m.id !== from && m.id === rawTo);
 	const to = !exactMember && /^(?:parent|all)$/i.test(rawTo) ? rawTo.toLowerCase() : rawTo;
 	// A broadcast stays in the sender's session tree; the user's and an API client's in this session's tree.
 	const scope = outside(from) ? host.me()?.id : from;
@@ -162,6 +163,20 @@ export async function sendMessage(
 	const answering =
 		answered && options.replyTo !== undefined && db.refs.received(options.replyTo, from) ? answered.from : undefined;
 	const targets = resolveTarget(members, from, to, host.parentId(), scope, stalled, answering);
+	// Reject a partial interrupt before hooks or dispatch. Ordinary broadcasts deliberately reach only direct routes,
+	// so validate the whole intended tree here without granting any new route. A named outsider also needs a clear refusal.
+	if (options.interrupt) {
+		const tree = to === "all" && scope ? sessionTree(everyone, scope) : undefined;
+		const intended = tree
+			? everyone.filter((member) => member.id !== from && tree.has(member.id))
+			: Array.isArray(targets)
+				? targets
+				: everyone.filter((member) => member.id !== from && member.id === to);
+		if (intended.length) {
+			const refused = interruptRefusal(everyone, intended, from, to, scope);
+			if (refused) return { error: refused };
+		}
+	}
 	// Auto-bind replyTo when answering a single recipient from whom this sender holds exactly one open delivered question.
 	// A finished agent that lingers is no longer a member: its id is the one `to` named.
 	const single =
@@ -176,7 +191,7 @@ export async function sendMessage(
 			: [];
 	const effectiveReplyTo = options.replyTo ?? (autoQuestion.length === 1 ? autoQuestion[0].id : undefined);
 	// A broadcast reaches joined members only: a child between `agent` naming it and its join has no row to deliver to.
-	const known = new Set([...members, ...stalled].map((member) => member.id));
+	const known = new Set(everyone.map((member) => member.id));
 	const starting = to === "all" ? (host.starting?.() ?? []).filter((id) => id !== from && !known.has(id)) : [];
 	// A message is FYI unless the sender says it needs an answer: a default that asked for answers made two agents wake each other forever.
 	const replyRequired = options.replyRequired ?? false;
@@ -221,7 +236,7 @@ export async function sendMessage(
 			!["all", "parent", from].includes(to) &&
 			!options.interrupt &&
 			// A name some agent answers to was refused for a reason (several match, or it is outside the tree): no relay.
-			![...members, ...stalled].some((member) => member.id === to || member.role === to);
+			!everyone.some((member) => member.id === to || member.role === to);
 		if (!(finished && host.resumer()) && !relay) {
 			if (finished) return { error: finishedText(host, to) };
 			// Between `agent` naming it and its joining the team, or between its leaving and its report: it is not gone.
@@ -276,8 +291,6 @@ export async function sendMessage(
 		callbacks.sent(resumed.id, [to]);
 		return { sent: [to], ...resumed };
 	}
-	const refused = options.interrupt ? interruptRefusal(members, targets, from, to, scope) : undefined;
-	if (refused) return { error: refused };
 	const runner = targets.some(runnerMember);
 	if (runner && (options.interrupt || options.wake))
 		return {

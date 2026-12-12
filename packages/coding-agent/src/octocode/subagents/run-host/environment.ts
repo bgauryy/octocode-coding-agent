@@ -1,15 +1,6 @@
-import { randomBytes } from "node:crypto";
-import fs from "node:fs";
-import { SHELL_GROUPS_FILE_ENV } from "../../shared/shell-groups.ts";
+import { childEnvironment, prepareChildHandoff } from "../process/child-handoff.ts";
+import { prepareChildResourceFilesAsync } from "../process/handoff-files.ts";
 import type { ChildRunBinding } from "../../../core/rust-core/child-run.ts";
-import { writeRolePrompt } from "../../native/prompts/role.ts";
-import { sessionOutputDir } from "../../shared/home.ts";
-import {
-	type ChildResourceFiles,
-	prepareChildResourceFilesAsync,
-	removeChildResourceFilesAsync,
-} from "../process/handoff-files.ts";
-import { subagentProcessEnv, writeNonceFile } from "../process/env.ts";
 import type { ChildRun } from "../process/run-phase.ts";
 import { createRunScope } from "./run-scope.ts";
 import { type EnvScope } from "../../shared/scoped-env.ts";
@@ -40,48 +31,19 @@ export async function prepareRunEnvironment(
 	parent: RunHostParent,
 	binding?: ChildRunBinding,
 ): Promise<RunEnvironment> {
-	const { profile, identity } = run;
 	const parentEnv = parent.env ?? outsideRunEnv(() => ({ ...process.env }));
-	const cleanup: Array<() => unknown> = [];
-	const release = async (): Promise<void> => {
-		for (const step of cleanup.splice(0).reverse()) await Promise.resolve(step()).catch(() => undefined);
-	};
+	const resources = await outsideRunEnv(() => prepareChildResourceFilesAsync(run.identity));
+	const handoff = await prepareChildHandoff(run, resources);
 	try {
-		const resources: ChildResourceFiles = await outsideRunEnv(() => prepareChildResourceFilesAsync(identity));
-		cleanup.push(() => removeChildResourceFilesAsync(resources));
-		const rolePromptFile = profile?.prompt ? writeRolePrompt(profile.prompt, sessionOutputDir("output")) : undefined;
-		const nonce = randomBytes(16).toString("hex");
-		const nonceFile = writeNonceFile(nonce, identity.id);
-		if (nonceFile) cleanup.push(() => fs.promises.rm(nonceFile, { force: true }));
-		const vouched = nonceFile ? run.host?.vouch?.(identity.id, nonce) : undefined;
-		if (vouched) cleanup.push(vouched);
-		if (!nonceFile)
-			run.host?.permission.relayNote(
-				identity.id,
-				"no secret file could be written for this subagent: its audit entries and permission headers are not accepted, and the user's messages to it are not signed",
-			);
-		const env = {
-			...subagentProcessEnv(
-				profile,
-				parentEnv,
-				identity,
-				nonceFile,
-				rolePromptFile,
-				resources.skillSnapshotFile,
-				resources.mcpServersFile,
-				resources.parentHeapFile,
-			),
-			...(resources.shellGroupsFile ? { [SHELL_GROUPS_FILE_ENV]: resources.shellGroupsFile } : {}),
-		};
 		return {
-			scope: createRunScope(env, binding),
-			nonce,
-			signed: nonceFile !== undefined,
-			onRelease: (step) => void cleanup.push(step),
-			release,
+			scope: createRunScope(childEnvironment(run, parentEnv, handoff), binding),
+			nonce: handoff.nonce,
+			signed: handoff.nonceFile !== undefined,
+			onRelease: handoff.onRelease,
+			release: handoff.release,
 		};
 	} catch (error) {
-		await release();
+		await handoff.release();
 		throw error;
 	}
 }

@@ -61,7 +61,9 @@ function linesOf(
 			by(notice, reasons, children),
 			notice.during ?? "",
 		].join("\0");
-		groups.set(key, [...(groups.get(key) ?? []), notice]);
+		const group = groups.get(key);
+		if (group) group.push(notice);
+		else groups.set(key, [notice]);
 	}
 	return [...groups.values()].map((group) => {
 		const [first] = group;

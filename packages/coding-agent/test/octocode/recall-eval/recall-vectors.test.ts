@@ -160,6 +160,46 @@ describe("semantic recall", () => {
 		expect(embedder.calls.every((call) => call.kind === "query" && call.count === 1)).toBe(true);
 	});
 
+	it("keeps summaries within an explicit session focus", async () => {
+		useEmbedder(fakeEmbedder());
+		await backfillVectors(sides.A.cwd, { sources: RECORD_DOC_SOURCES });
+		const out = await tools
+			.get("archive")!
+			.execute(
+				"vec",
+				{ ...WHY, keywords: QUERY, source: "sessions", sessionId: sides.A.segment },
+				undefined,
+				undefined,
+				fakeCtx({ cwd: sides.A.cwd }),
+			);
+		expect(out.content[0].text).toContain(sides.A.segment);
+		expect(out.content[0].text).not.toContain(sides.A.summary);
+	});
+
+	it("embeds the original query once even when repairing a typo", async () => {
+		const embedder = fakeEmbedder();
+		useEmbedder(embedder);
+		await backfillVectors(sides.A.cwd, { sources: RECORD_DOC_SOURCES });
+		const text = await search("A", "rediretc");
+		expect(text).toContain("No exact match");
+		expect(text).toContain("redirect");
+		expect(embedder.calls.filter((call) => call.kind === "query")).toHaveLength(1);
+	});
+
+	it("never returns superseded memory text between an edit and the next vector refresh", async () => {
+		useEmbedder(fakeEmbedder());
+		await backfillVectors(sides.A.cwd, { sources: RECORD_DOC_SOURCES });
+		const notes = memoryStore(sides.A.cwd);
+		const original = notes.list("all", 10)[0];
+		expect(await search("A")).toContain(original.title);
+		try {
+			notes.set({ id: original.id, title: "Revised decision", body: "New build configuration", author: "user" });
+			expect(await search("A")).not.toContain(original.title);
+		} finally {
+			notes.set({ id: original.id, title: original.title, body: original.body, author: original.author });
+		}
+	});
+
 	it("files every vector under its workspace, and a memory's under its scope", () => {
 		const mirror = sharedAgentDb().mirror.db;
 		for (const side of ["A", "B"] as const) {

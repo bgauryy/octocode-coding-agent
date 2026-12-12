@@ -16,6 +16,39 @@ afterEach(() => {
 });
 
 describe("a nested instruction file at the size cap", () => {
+	it("refreshes a same-size rewrite even when the editor preserves the timestamp", () => {
+		const root = project();
+		const sub = join(root, "pkg");
+		mkdirSync(sub);
+		const file = join(sub, "AGENTS.md");
+		const stamp = new Date(1_700_000_000_000);
+		const read = () => nestedContextFiles(join(sub, "a.ts"), root)[0].content;
+		writeFileSync(join(sub, "a.ts"), "");
+		writeFileSync(file, "one");
+		utimesSync(file, stamp, stamp);
+		expect(read()).toBe("one");
+		writeFileSync(file, "two");
+		utimesSync(file, stamp, stamp);
+		expect(read()).toBe("two");
+	});
+
+	it("excludes a UTF-8 BOM from the cap and keeps multibyte characters intact", () => {
+		const root = project();
+		const sub = join(root, "pkg");
+		mkdirSync(sub);
+		const file = join(sub, "AGENTS.md");
+		const read = () => nestedContextFiles(join(sub, "a.ts"), root)[0].content;
+		writeFileSync(join(sub, "a.ts"), "");
+		const exact = "𐀀".repeat(MAX / 4);
+		writeFileSync(file, "\uFEFF" + exact);
+		expect(read()).toBe(exact);
+		writeFileSync(file, "\uFEFF" + exact + "𐀀");
+		const cut = read();
+		expect(cut).toContain("truncated at 64 KiB");
+		expect(cut).not.toContain("\uFFFD");
+		expect(Buffer.byteLength(cut)).toBeLessThanOrEqual(MAX);
+	});
+
 	it.each([MAX, MAX + 1, MAX + 2])("keeps a %i-byte file within the cap, notice included", (size) => {
 		const root = project();
 		const sub = join(root, "pkg");

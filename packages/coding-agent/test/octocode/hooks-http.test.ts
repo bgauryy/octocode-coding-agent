@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import type * as DnsPromises from "node:dns/promises";
-import type { AddressInfo } from "node:net";
+import { listenLoopback } from "./e2e-mocks.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadHooks } from "../../src/octocode/hooks/config.ts";
 import { failureOf, interpret, runHook } from "../../src/octocode/hooks/runner.ts";
@@ -39,8 +39,8 @@ afterEach(async () => {
 async function endpoint(handler: http.RequestListener) {
 	const server = http.createServer(handler);
 	servers.push(server);
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	return `http://127.0.0.1:${(server.address() as AddressInfo).port}/hook`;
+	const fixturePort = await listenLoopback(server);
+	return `http://127.0.0.1:${fixturePort}/hook`;
 }
 function configured(
 	url: string,

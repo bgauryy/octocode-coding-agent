@@ -100,8 +100,8 @@ export async function spawnAgent(
 	refuseLeanItem(plan.profile, linked);
 	// Unknown or disabled server names refuse the task before it claims anything; a resumed child is planned the same way.
 	const taskServers = resolveTaskServers(api.channels, params.mcp, plan.profile);
-	let reserving = planReservation(team, plan.profile, params);
 	const replan = () => planReservation(team, plan.profile, params);
+	let reserving = replan();
 	const waitingRow = (waiting: ReservationPlan) => {
 		const row = waitingUpdate(params.profile, goal, 0);
 		onUpdate?.({ ...row, content: [{ type: "text", text: waitingText(waiting) }] });
@@ -119,6 +119,12 @@ export async function spawnAgent(
 	const slotLane = runs.slots.lane(pooled);
 	const slot = { held: false, lane: slotLane };
 	const held = startGate.holds(plan.route);
+	const takeForegroundSlot = async () => {
+		reserving = await awaitSiblings(team, reserving, replan, launchSignal, waitingRow, (clear) => clear);
+		await slotLane.take(launchSignal, (running) => onUpdate?.(waitingUpdate(params.profile, goal, running)), held);
+		slot.held = true;
+		launchSignal.throwIfAborted();
+	};
 	let referenced = "";
 	let claimed: Run | undefined;
 	let grants: Awaited<ReturnType<typeof askSpawn>>;
@@ -127,13 +133,8 @@ export async function spawnAgent(
 		referenced = withItems(await taskReferences(params.task, team, ctx, artifactAccess, cite), params, ctx);
 		if (!chained)
 			referenced = [referenced, await chainHandoff(runs, handoff, ctx, artifactAccess)].filter(Boolean).join("\n\n");
-		if (params.background) {
-			slot.held = !chained && reserving.waitOn.length === 0 && slotLane.tryTake(held);
-		} else {
-			reserving = await awaitSiblings(team, reserving, replan, launchSignal, waitingRow, (clear) => clear);
-			await slotLane.take(launchSignal, (running) => onUpdate?.(waitingUpdate(params.profile, goal, running)), held);
-			slot.held = true;
-		}
+		if (params.background) slot.held = !chained && reserving.waitOn.length === 0 && slotLane.tryTake(held);
+		else await takeForegroundSlot();
 		grants = await askSpawn(permission, ctx, plan.profile, params.task, launchSignal, api.settings.get().defaultTools, {
 			toolCallId: id,
 			goal,
@@ -143,14 +144,13 @@ export async function spawnAgent(
 		const refs = params.isolate ? await pendingRefs(ctx.cwd) : [];
 		launchSignal.throwIfAborted();
 		reserving = replan();
-		while (reserving.waitOn.length > 0 && !params.background) {
-			waitingRow(reserving);
-			await team.childLeases.released(reserving.waitOn, launchSignal);
-			reserving = replan();
-		}
-		if (reserving.waitOn.length > 0 && slot.held) {
+		// A sibling that reserved during approval may need our slot to run and release its paths.
+		while (reserving.waitOn.length > 0 && slot.held) {
 			slotLane.give();
 			slot.held = false;
+			if (params.background) break;
+			await takeForegroundSlot();
+			reserving = replan();
 		}
 		refuseOverSpend();
 		refuseSecondChild();

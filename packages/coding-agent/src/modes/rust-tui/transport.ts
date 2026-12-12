@@ -17,6 +17,8 @@ import {
 	type TerminalHostFrame,
 } from "@octocodeai/octocode-contracts";
 import { hostChannelFd } from "./host-channel.ts";
+import { FrameQueue } from "./frame-queue.ts";
+import { readClient } from "./read-client.ts";
 import { encodeApplicationFrame, isEncodedApplicationFrame } from "../../core/application/service/frames.ts";
 
 /**
@@ -35,6 +37,8 @@ const HELLO_DEADLINE_MS = 5000;
 export const MAX_CLIENT_LINE_CHARS = 32 * 1024 * 1024;
 /** The fd the client reads frames from (`--ipc-fd 3`). */
 const IPC_FD = 3;
+/** A peer that stops reading must not retain unlimited responses, notices or pending drain promises. */
+const MAX_PENDING_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 export interface AdoptClientOptions {
 	/** Defaults to `HELLO_DEADLINE_MS`. */
@@ -92,72 +96,6 @@ export class TransportClosedError extends Error {
 	}
 }
 
-/** One-consumer async queue of frames that ends, or fails, once. */
-class FrameQueue implements AsyncIterable<TerminalClientFrame> {
-	private readonly items: TerminalClientFrame[] = [];
-	private waiter:
-		| { resolve(result: IteratorResult<TerminalClientFrame>): void; reject(error: Error): void }
-		| undefined;
-	private ended = false;
-	private failure: Error | undefined;
-	private taken = false;
-
-	push(frame: TerminalClientFrame): void {
-		if (this.ended) return;
-		if (this.waiter) {
-			const waiter = this.waiter;
-			this.waiter = undefined;
-			waiter.resolve({ value: frame, done: false });
-		} else this.items.push(frame);
-	}
-
-	end(error?: Error): void {
-		if (this.ended) return;
-		this.ended = true;
-		this.failure = error;
-		const waiter = this.waiter;
-		this.waiter = undefined;
-		if (!waiter) return;
-		if (error) waiter.reject(error);
-		else waiter.resolve({ value: undefined, done: true });
-	}
-
-	/** Ends the consumer's pending read and lets a new consumer start; the queue itself stays open. */
-	release(): void {
-		this.taken = false;
-		const waiter = this.waiter;
-		this.waiter = undefined;
-		waiter?.resolve({ value: undefined, done: true });
-	}
-
-	[Symbol.asyncIterator](): AsyncIterator<TerminalClientFrame> {
-		if (this.taken) throw new Error("The terminal client's frames have one consumer");
-		this.taken = true;
-		return {
-			next: () => {
-				const item = this.items.shift();
-				if (item) return Promise.resolve({ value: item, done: false });
-				if (this.ended) {
-					if (this.failure) {
-						const failure = this.failure;
-						this.failure = undefined;
-						return Promise.reject(failure);
-					}
-					return Promise.resolve({ value: undefined, done: true });
-				}
-				return new Promise((resolve, reject) => {
-					this.waiter = { resolve, reject };
-				});
-			},
-			return: () => {
-				this.items.length = 0;
-				this.end();
-				return Promise.resolve({ value: undefined, done: true });
-			},
-		};
-	}
-}
-
 /** A channel error the client's exit explains: it closed its end while the host was writing. */
 const isPeerGone = (error: Error): boolean => {
 	const code = (error as NodeJS.ErrnoException).code;
@@ -172,7 +110,8 @@ const isPeerGone = (error: Error): boolean => {
 export function adoptClient(options: AdoptClientOptions = {}): TerminalClient {
 	if (process.platform === "win32") throw new Error("The Rust terminal client needs a Unix system");
 	const channel: Duplex = options.channel ?? new Socket({ fd: options.fd ?? IPC_FD, readable: true, writable: true });
-	const queue = new FrameQueue();
+	let readMore = () => {};
+	const queue = new FrameQueue(() => readMore());
 	const closing = new AbortController();
 	let greeted = false;
 	let helloSettle: { resolve(hello: TerminalHello): void; reject(error: Error): void } | undefined;
@@ -186,7 +125,7 @@ export function adoptClient(options: AdoptClientOptions = {}): TerminalClient {
 	const exited = new Promise<number | null>((resolve) => {
 		exitResolve = resolve;
 	});
-	const drainWaiters = new Set<() => void>();
+	let draining: { promise: Promise<void>; finish(): void } | undefined;
 
 	const failHello = (error: Error) => {
 		const settle = helloSettle;
@@ -201,8 +140,7 @@ export function adoptClient(options: AdoptClientOptions = {}): TerminalClient {
 		if (closing.signal.aborted) return;
 		closing.abort();
 		clearTimeout(deadline);
-		for (const resolve of drainWaiters) resolve();
-		drainWaiters.clear();
+		draining?.finish();
 		if (!channel.destroyed) channel.destroy();
 		queue.end(error);
 		exitResolve(null);
@@ -219,16 +157,22 @@ export function adoptClient(options: AdoptClientOptions = {}): TerminalClient {
 
 	const write = (frame: TerminalHostFrame): Promise<void> => {
 		if (closing.signal.aborted || channel.destroyed) throw new TransportClosedError();
-		if (channel.write(frameLine(frame))) return Promise.resolve();
-		return new Promise<void>((resolve) => {
-			const done = () => {
-				drainWaiters.delete(done);
-				channel.off("drain", done);
-				resolve();
-			};
-			drainWaiters.add(done);
-			channel.once("drain", done);
-		});
+		const line = frameLine(frame);
+		if (channel.writableLength + Buffer.byteLength(line) > MAX_PENDING_OUTPUT_BYTES) {
+			close(new Error("The terminal client stopped reading; its output queue is full"));
+			throw new TransportClosedError();
+		}
+		if (channel.write(line)) return Promise.resolve();
+		if (draining) return draining.promise;
+		const pending = Promise.withResolvers<void>();
+		const finish = () => {
+			channel.off("drain", finish);
+			draining = undefined;
+			pending.resolve();
+		};
+		draining = { promise: pending.promise, finish };
+		channel.once("drain", finish);
+		return pending.promise;
 	};
 
 	/** WIRE.md §6: a frame with an id always gets a response; one without is reported as an error notice. */
@@ -298,51 +242,16 @@ export function adoptClient(options: AdoptClientOptions = {}): TerminalClient {
 			return;
 		}
 		const frame = parseTerminalClientFrame(value);
-		if (frame) queue.push(frame);
+		if (frame) queue.push(frame, line.length);
 		else refuse(value, describeTerminalClientFrameError(value) ?? "invalid frame");
 	};
 
-	{
-		// The open line's pieces, joined once its newline arrives: only each new chunk is searched, so a long line (an
-		// image upload) costs one copy instead of one per chunk.
-		let pieces: string[] = [];
-		let pending = 0;
-		const overlong = () => {
-			close(new Error(`A terminal client line exceeds ${MAX_CLIENT_LINE_CHARS} characters`));
-			kill();
-		};
-		channel.setEncoding("utf8");
-		channel.on("data", (chunk: string) => {
-			let start = 0;
-			let newline = chunk.indexOf("\n");
-			while (newline !== -1 && !closing.signal.aborted) {
-				if (pending + newline - start > MAX_CLIENT_LINE_CHARS) {
-					overlong();
-					return;
-				}
-				pieces.push(chunk.slice(start, newline));
-				const line = pieces.join("").trim();
-				pieces = [];
-				pending = 0;
-				if (line) accept(line);
-				start = newline + 1;
-				newline = chunk.indexOf("\n", start);
-			}
-			if (closing.signal.aborted || start === chunk.length) return;
-			pieces.push(start === 0 ? chunk : chunk.slice(start));
-			pending += chunk.length - start;
-			if (pending > MAX_CLIENT_LINE_CHARS) overlong();
-		});
-		channel.once("end", () => {
-			const rest = pieces.join("").trim();
-			pieces = [];
-			pending = 0;
-			if (rest && !closing.signal.aborted) accept(rest);
-			close();
-		});
-		channel.on("error", (error: Error) => close(isPeerGone(error) ? undefined : error));
-		channel.once("close", () => close());
-	}
+	readMore = readClient(
+		channel,
+		{ closed: () => closing.signal.aborted, full: () => queue.full, accept, close },
+		MAX_CLIENT_LINE_CHARS,
+	);
+	channel.on("error", (error: Error) => close(isPeerGone(error) ? undefined : error));
 
 	return {
 		send: write,

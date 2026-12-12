@@ -89,9 +89,14 @@ export async function executorSandboxLaunch(
 ): Promise<SandboxedLaunch> {
 	const key = JSON.stringify([workspace, readable]);
 	const own = slots();
-	if (own.executor?.key !== key) {
-		// The sandbox it replaces still counts as open until closed, which would keep the library from stopping.
-		await own.executor?.sandbox.close();
+	// Publish a cold sandbox synchronously. Concurrent first launches must
+	// share it. After replacing one, check again in case a sibling won the race.
+	while (own.executor && own.executor.key !== key) {
+		const previous = own.executor;
+		await previous.sandbox.close();
+		if (own.executor === previous) own.executor = undefined;
+	}
+	if (!own.executor) {
 		const current = own.session;
 		own.executor = {
 			key,

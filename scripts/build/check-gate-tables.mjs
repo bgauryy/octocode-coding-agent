@@ -21,7 +21,7 @@ export function checkGateTables() {
 			"vitest",
 			"--run",
 			"--config",
-			"vitest.octocode.config.ts",
+			"vitest.source-checks.config.ts",
 			"test/octocode/permission-gate-lists.test.ts",
 			"test/octocode/permission-decision-corpus.test.ts",
 			"-t",

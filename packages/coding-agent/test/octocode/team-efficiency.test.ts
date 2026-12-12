@@ -273,7 +273,14 @@ describe("team delivery efficiency", () => {
 				customType: INTERNAL_MESSAGE_TYPE,
 				details: message.details,
 			}));
-			team.onContext(context);
+			const readHistory = vi.fn(() => "assistant");
+			const old = {
+				get role() {
+					return readHistory();
+				},
+			};
+			team.onContext([...Array.from({ length: 10_000 }, () => old), ...context]);
+			expect(readHistory).not.toHaveBeenCalled();
 			expect(store.pending(recipient)).toEqual([]);
 			const scan = vi.spyOn(context, "flatMap");
 			const quick = vi.spyOn(TeamStore.prototype, "quick");

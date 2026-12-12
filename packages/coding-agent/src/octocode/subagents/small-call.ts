@@ -1,4 +1,4 @@
-import { contentText, normalizeContext } from "@octocodeai/octocode-ai";
+import { contentText, EventStream, normalizeContext } from "@octocodeai/octocode-ai";
 import type { Api, AssistantMessage, Model, SimpleStreamOptions } from "@octocodeai/octocode-ai/compat";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { FeatureContext } from "../../core/features/index.ts";
@@ -66,7 +66,7 @@ export async function callSmallModel(ctx: FeatureContext, options: SmallCallOpti
 		if (!auth.ok) return { error: `${model.provider}/${model.id} is not authenticated` };
 		const send: CompleteSmall =
 			options.complete ??
-			((target, context, request) => ctx.modelRegistry.streamSimple(target, context, request).result());
+			((target, context, request) => EventStream.resultOnly(ctx.modelRegistry.streamSimple(target, context, request)));
 		const context = normalizeContext({
 			messages: [{ role: "user", content: [{ type: "text", text: options.text }], timestamp: Date.now() }],
 		});

@@ -14,7 +14,7 @@ import {
 	type AgentMessage,
 	type PrepareNextTurnContext,
 } from "@octocodeai/octocode-agent-core";
-import type { AssistantMessage, AssistantMessageEvent, ToolResultMessage } from "@octocodeai/octocode-ai";
+import { snapshotAssistant, StreamDelivery, type AssistantMessage, type AssistantMessageEvent, type ToolResultMessage } from "@octocodeai/octocode-ai";
 import { type PortCallContext, normalizeAssistant } from "./ports.ts";
 import type { RunState } from "./run-state.ts";
 
@@ -62,9 +62,9 @@ export async function turnBegin(run: RunState, request: HostRequest<"turn.begin"
 		if (run.spec.mode === "prompt") {
 			committedPrompt = true;
 			const kind = run.spec.inputKind;
-			if (run.prompts.length) config.onInputSelected?.({ kind, messages: run.prompts });
 			const commit = inputCommitter(run.context, run.newMessages, collect, config.syncTools);
-			if (await commitInputBatch({ kind, messages: run.prompts }, [], config, signal, commit)) return finish(true);
+			if (await commitInputBatch({ kind, messages: run.prompts }, [], config, signal, commit, config.onInputSelected))
+				return finish(true);
 		}
 		// `runLoop` starts by picking up steering queued while the run was starting.
 		// The runtime's own queue (`PoolCommand::Steer`) arrives in `pendingInput` after the prompt: it follows the host's.
@@ -201,23 +201,12 @@ function isSlim(event: AssistantMessageEvent): event is SlimEvent {
  * The `model.stream` chunk that forwards one provider stream event to the runtime. A delta, a text start or end and a
  * tool call's end go without their `partial`, which is the whole message so far: the runtime applies them to the
  * partial of the last other event, and the host gives the listeners the message it kept for them
- * (`streamingSnapshot`).
+ * (`snapshotAssistant`).
  */
 export function modelStreamChunk(event: AssistantMessageEvent): HostChunkPayload<"model.stream"> {
 	if (!isSlim(event)) return { event };
 	const { partial: _partial, ...rest } = event;
 	return { event: rest };
-}
-
-/**
- * The streaming message as it stands now, kept for a delta's listeners: what a JSON copy would show, made in time
- * proportional to its blocks, not its text. Providers replace a block's text and arguments as they stream (strings are
- * immutable) but count usage in place, so the message, its blocks and its usage are copied.
- */
-function streamingSnapshot(partial: AssistantMessage): AssistantMessage {
-	const snapshot: AssistantMessage = { ...partial, content: partial.content.map((block) => ({ ...block })) };
-	if (partial.usage) snapshot.usage = { ...partial.usage, cost: { ...partial.usage.cost } };
-	return snapshot;
 }
 
 /**
@@ -227,31 +216,49 @@ function streamingSnapshot(partial: AssistantMessage): AssistantMessage {
 export async function modelStream(
 	run: RunState,
 	context: PortCallContext<"model.stream">,
+	maxPendingUpdates?: number,
 ): Promise<HostReplyPayload<"model.stream">> {
-	const { signal } = run;
+	const signal = AbortSignal.any([run.signal, context.signal]);
 	run.startRequest();
 	const toolChoice = run.requestUpdate?.toolChoice;
-	const requestConfig = toolChoice ? { ...run.config, toolChoice } : run.config;
+	const delivery = maxPendingUpdates === undefined ? undefined : new StreamDelivery(maxPendingUpdates, signal);
+	const requestConfig = { ...run.config, ...(toolChoice && { toolChoice }), streamDelivery: delivery };
+	try {
 	const { response, result } = await openAssistantStream(run.context, requestConfig, signal, run.streamFn);
-	run.streamingDeltas.length = 0;
-	run.streamingRead = 0;
 	let started = false;
 	for await (const event of response) {
 		// The runtime takes this message's text deltas aside when nothing reads them one by one (`DeltaLaneConfig`).
 		const lane = event.type === "start" && run.config.deltaLane?.active() === true;
+		if (signal.aborted) break;
 		const sent = context.chunk(lane ? { ...modelStreamChunk(event), lane: true } : modelStreamChunk(event));
+		if (sent === false) {
+			delivery?.close();
+			break;
+		}
+		const captured = delivery?.receive(event);
 		// The runtime announces deltas only after `start`, one `message_update` each, in order. Record only chunks
 		// that actually reached the runtime so an aborted/dropped chunk never desyncs `streamingDeltas`.
 		if (event.type === "start") {
-			if (sent !== false) started = true;
-		} else if (started && sent !== false && isSlim(event)) {
-			run.streamingDeltas.push({ event, message: streamingSnapshot(event.partial) });
+			started = true;
+		} else if (started && isSlim(event)) {
+			run.streamingDeltas.push({
+				type: event.type,
+				contentIndex: event.contentIndex,
+				message: captured ? event.partial : snapshotAssistant(event.partial),
+			});
+			// The runtime echoes a snapshot or reports the lane's skipped snapshots within this window.
+			// Wait after capturing this delta, before reading a provider's next mutable partial.
+			if (maxPendingUpdates !== undefined && run.streamingDeltas.length - run.streamingRead >= maxPendingUpdates)
+				await run.waitForStreamingSpace(signal);
 		}
 		if (event.type === "done" || event.type === "error") break;
 	}
 	const message: AssistantMessage = await result();
 	run.streamed = message;
 	return { message, normalized: normalizeAssistant(message) };
+	} finally {
+		delivery?.close();
+	}
 }
 
 /**

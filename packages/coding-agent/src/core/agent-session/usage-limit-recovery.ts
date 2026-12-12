@@ -156,7 +156,10 @@ export class UsageLimitRecovery {
 		const maxWaitMs = session.settingsManager.getRetryMaxUsageWaitMs();
 		const resumeAt = resetsAt === undefined ? undefined : resetsAt + USAGE_RESUME_GRACE_MS;
 		const line = `Usage limit on ${message.provider} ${resetText(resetsAt, now)}`;
-		if (resumeAt !== undefined && maxWaitMs > 0 && resumeAt - now <= maxWaitMs) {
+		// A provider can keep reporting the same relative reset on every attempt.
+		const deadline = run.usageWaitDeadline ?? now + maxWaitMs;
+		if (resumeAt !== undefined && maxWaitMs > 0 && resumeAt <= deadline) {
+			run.usageWaitDeadline = deadline;
 			this.ui().notify(`${line}; waiting for it (retry.maxUsageWaitMs).`, "warning");
 			const stopped = runAbortSignal(run);
 			try {

@@ -139,6 +139,30 @@ const current = () => true;
 afterEach(() => vi.useRealTimers());
 
 describe("cache warming", () => {
+	it("settling reads only through the last assistant reply for a main session and skips history for children", () => {
+		const manager = SessionManager.inMemory();
+		manager.appendMessage(response(adaptiveModel));
+		manager.appendUsage("cache_warm", adaptiveModel.provider, adaptiveModel.id, warmUsage);
+		const branch = vi.spyOn(manager, "getBranch");
+		const leaf = vi.spyOn(manager, "getLeafEntry");
+		const parent = vi.spyOn(manager, "getEntry");
+		const warmer = (recordGaps: boolean) =>
+			new CacheWarmer(
+				{ streamSimple: vi.fn(), getProviderBilling: () => "metered" },
+				manager,
+				() => "idle",
+				undefined,
+				{ recordGaps },
+			);
+		warmer(false).onAgentSettled();
+		expect(branch).not.toHaveBeenCalled();
+		expect(leaf).not.toHaveBeenCalled();
+		warmer(true).onAgentSettled();
+		expect(branch).not.toHaveBeenCalled();
+		expect(leaf).toHaveBeenCalledTimes(1);
+		expect(parent).toHaveBeenCalledTimes(1);
+	});
+
 	it("records late usage in the originating session without changing the new session", () => {
 		const dir = mkdtempSync(join(tmpdir(), "warm-usage-"));
 		try {

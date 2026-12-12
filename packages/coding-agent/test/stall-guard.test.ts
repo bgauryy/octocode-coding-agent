@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -60,6 +60,29 @@ describe.skipIf(process.platform === "win32")("watchMainThread", () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	}, 40_000);
+
+	test.skipIf(process.platform !== "darwin")(
+		"leaves a session alive when its heartbeat resumes during the final sample",
+		async () => {
+			const dir = mkdtempSync(join(tmpdir(), "octocode-stall-"));
+			try {
+				const ran = join(dir, "sampled");
+				writeFileSync(join(dir, "sample"), '#!/bin/sh\ntouch "$SAMPLED"\nsleep 1\n', { mode: 0o700 });
+				const ended = await run(
+					`process.env.PATH = ${JSON.stringify(dir)} + ":" + process.env.PATH;\n` +
+						`process.env.SAMPLED = ${JSON.stringify(ran)};\n` +
+						`const stop = watchMainThread({ limitMs: 500, shortMs: 3000, beatMs: 50 });\n` +
+						`setTimeout(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 900), 300);\n` +
+						`setTimeout(() => { stop(); process.exit(0); }, 3000);`,
+				);
+				expect(ended).toMatchObject({ code: 0, signal: null });
+				expect(readFileSync(ran, "utf8")).toBe("");
+			} finally {
+				rmSync(dir, { recursive: true, force: true });
+			}
+		},
+		15000,
+	);
 
 	test("notes a short stall with a stack, and its end with the blocked time", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "octocode-stall-"));

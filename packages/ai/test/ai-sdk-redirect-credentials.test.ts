@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
@@ -17,7 +18,8 @@ afterEach(async () => {
 async function listen(handler: Parameters<typeof createServer>[1]): Promise<string> {
 	const server = createServer(handler);
 	servers.push(server);
-	await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
 	return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 

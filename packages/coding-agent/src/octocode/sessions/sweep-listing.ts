@@ -1,13 +1,16 @@
+import { mapConcurrent } from "@octocodeai/octocode-common/map-concurrent";
 import fs from "node:fs";
 import path from "node:path";
 import { AGENT_DIR, AGENT_FOLDERS } from "../../storage/agent-layout.ts";
 import { listSessionHeaders } from "../../core/session-manager/header-listing.ts";
 import { readSessionHeaderForDiscovery } from "../../core/session-manager/storage.ts";
-import { type Db, type SessionExtra, workspaces } from "../../../../db/src/api.ts";
+import { type Db, type SessionExtra, type sessions, workspaces } from "../../../../db/src/api.ts";
 import { runningPid } from "../shared/session-liveness.ts";
 import { globalPaths, agentTmpDir, sessionDirName } from "../shared/home.ts";
-import { realDirectory } from "./sweep-fs.ts";
-import type { SweepSkip } from "./sweep-types.ts";
+import { isCurrentWorkspace } from "../../storage/workspace.ts";
+import { indexSidecars } from "../../core/session-manager/sidecars.ts";
+import { realDirectory, rootBinding, entryStamp } from "./sweep-fs.ts";
+import type { SweepSkip, SweepPlan } from "./sweep-types.ts";
 
 /** What the sweep knows about a session: which of them Octocode lists, which are running, and every root to sweep. */
 
@@ -41,7 +44,8 @@ export async function unreadableDirs(dirs: readonly string[]): Promise<Set<strin
 }
 
 /** Whether the session of `row` is open in a running process (`shared/session-liveness`); false without a row. */
-export const running = (row: SessionExtra | undefined) => runningPid(row?.pid, row?.pid_started) !== undefined;
+export const running = (row: Pick<SessionExtra, "pid" | "pid_started"> | undefined) =>
+	runningPid(row?.pid, row?.pid_started) !== undefined;
 
 /** A session id's folder name, or none for a malformed id (`sessionDirName` refuses it): one bad row skips, not the sweep. */
 export function folderName(id: string): string[] {
@@ -49,6 +53,28 @@ export function folderName(id: string): string[] {
 		return [sessionDirName(id)];
 	} catch {
 		return [];
+	}
+}
+
+/** Session folder names are lossy. Never assign shared storage to just one of its owners. */
+function sharedFolders(ids: Iterable<string>): Set<string> {
+	const owners = new Map<string, string>();
+	const shared = new Set<string>();
+	for (const id of ids) {
+		const name = folderName(id)[0];
+		if (!name) continue;
+		const owner = owners.get(name);
+		if (owner !== undefined && owner !== id) shared.add(name);
+		owners.set(name, id);
+	}
+	return shared;
+}
+
+async function directoryOrMissing(dir: string): Promise<boolean> {
+	try {
+		return (await fs.promises.lstat(dir)).isDirectory();
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ENOENT";
 	}
 }
 
@@ -84,10 +110,19 @@ export async function sweepScopes(
 			skipped.push({ path: workspace.root, reason: "workspace root is missing" });
 			continue;
 		}
+		if (!isCurrentWorkspace(workspace)) {
+			skipped.push({ path: workspace.root, reason: "workspace identity changed" });
+			continue;
+		}
 		const state = path.join(workspace.root, AGENT_DIR);
 		const durable = path.join(state, AGENT_FOLDERS.sessionData);
 		const temp = path.join(state, AGENT_FOLDERS.temp, "sessions");
 		const scratch = agentTmpDir(workspace.root);
+		const roots = [path.dirname(state), state, durable, path.dirname(temp), temp];
+		if (!(await Promise.all(roots.map(directoryOrMissing))).every(Boolean)) {
+			skipped.push({ path: state, reason: "session storage is linked or unreadable" });
+			continue;
+		}
 		scopes.push({
 			label: workspace.root,
 			workspaceId: workspace.id,
@@ -99,13 +134,14 @@ export async function sweepScopes(
 		});
 	}
 	const global = path.join(globalPaths(env).agentState, "sessions");
-	scopes.push({
-		label: global,
-		durable: global,
-		temp: global,
-		folderRoots: [global],
-		transcripts: [],
-	});
+	if ((await directoryOrMissing(path.dirname(global))) && (await directoryOrMissing(global)))
+		scopes.push({
+			label: global,
+			durable: global,
+			temp: global,
+			folderRoots: [global],
+			transcripts: [],
+		});
 	return { scopes, skipped };
 }
 
@@ -113,6 +149,8 @@ export interface Transcript {
 	file: string;
 	id: string;
 	mtime: number;
+	stamp: string;
+	siblings: string[];
 	/** The directory holding it. */
 	dir: string;
 }
@@ -122,23 +160,141 @@ export interface Transcript {
  * header is not listed, so it is kept). A directory that is missing has none; one that cannot be read makes the whole
  * scope unreadable (undefined), so none of its sessions is judged. Links are not followed.
  */
-export async function scanTranscripts(scope: SweepScope): Promise<{ files: Transcript[]; unreadable?: string }> {
+async function scanTranscripts(scope: SweepScope): Promise<{ files: Transcript[]; unreadable?: string }> {
 	const files: Transcript[] = [];
 	for (const dir of scope.transcripts) {
 		let entries: fs.Dirent[];
 		try {
+			if (!(await fs.promises.lstat(dir)).isDirectory()) return { files, unreadable: dir };
 			entries = await fs.promises.readdir(dir, { withFileTypes: true });
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
 			return { files, unreadable: dir };
 		}
+		const sidecars = indexSidecars(
+			dir,
+			entries.map((entry) => entry.name),
+		);
 		for (const entry of entries) {
 			if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
 			const file = path.join(dir, entry.name);
 			const stat = await fs.promises.lstat(file).catch(() => undefined);
 			const header = stat?.isFile() ? readSessionHeaderForDiscovery(file) : null;
-			if (stat && header) files.push({ file, id: header.id, mtime: stat.mtimeMs, dir });
+			if (stat && header)
+				files.push({
+					file,
+					id: header.id,
+					mtime: stat.mtimeMs,
+					stamp: entryStamp(stat),
+					siblings: sidecars.get(entry.name) ?? [],
+					dir,
+				});
 		}
 	}
 	return { files };
+}
+
+/** Discovery may skip a damaged header. Only a missing file under an accessible directory proves absence. */
+export async function confirmedMissing(file: string): Promise<boolean> {
+	if (!path.isAbsolute(file)) return false;
+	try {
+		await fs.promises.lstat(file);
+		return false;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
+		return Boolean(await realDirectory(path.dirname(file)));
+	}
+}
+
+type Locations = ReadonlyMap<string, { file: string | null }>;
+export async function uncertainFiles(
+	rows: Locations,
+	mirrors: ReadonlyMap<string, string>,
+	candidates: readonly string[],
+) {
+	const ids = candidates.filter((id) => rows.get(id)?.file != null || mirrors.has(id));
+	const uncertain = await mapConcurrent(ids, 8, async (id) => {
+		const catalog = rows.get(id)?.file;
+		const mirror = mirrors.get(id);
+		if (catalog != null && mirror !== undefined && catalog !== mirror) return true;
+		return !(await confirmedMissing(catalog ?? mirror!));
+	});
+	return ids.filter((_, i) => uncertain[i]);
+}
+
+/** Keep just the bindings needed to validate the planned removals. */
+export async function bindPlan(
+	plan: SweepPlan,
+	byId: ReadonlyMap<string, sessions.RetentionRow>,
+	mirrors: ReadonlyMap<string, string>,
+) {
+	const affected = new Set([...plan.orphans, ...plan.forgets.map(({ id }) => id)]);
+	const bindings = new Map<string, string>();
+	for (const candidate of plan.candidates) {
+		if (candidate.session) affected.add(candidate.session);
+		let binding = bindings.get(candidate.root);
+		if (!binding) {
+			binding = await rootBinding(candidate.root);
+			if (!binding) throw new Error(`Cannot verify cleanup directory ${candidate.root}`);
+			bindings.set(candidate.root, binding);
+		}
+		candidate.rootBinding = binding;
+	}
+	for (const id of affected) {
+		const row = byId.get(id);
+		const mirror = mirrors.get(id);
+		if (mirror !== undefined) plan.mirrorFiles.push([id, mirror]);
+		if (row) plan.owners.push({ id, workspace_id: row.workspace_id, dir: row.dir, file: row.file });
+	}
+}
+
+/** Resolve duplicate IDs and mismatched paths across all roots before considering any deletion. */
+export async function scanScopes(
+	scopes: readonly SweepScope[],
+	byId: ReadonlyMap<string, sessions.RetentionRow>,
+	mirrors: ReadonlyMap<string, string>,
+	listedIds: Set<string>,
+	current: string | undefined,
+	skipped: SweepSkip[],
+) {
+	const seen = new Set<string>();
+	const ambiguous = new Set<string>();
+	const scanned: { scope: SweepScope; files: Transcript[] }[] = [];
+	for (const scope of scopes) {
+		const { files, unreadable: bad } = await scanTranscripts(scope);
+		for (const file of files) {
+			listedIds.add(file.id);
+			const row = byId.get(file.id);
+			const owner = row?.workspace_id;
+			const registered = row?.file;
+			if (
+				(mirrors.has(file.id) && mirrors.get(file.id) !== file.file) ||
+				seen.has(file.id) ||
+				(owner && owner !== scope.workspaceId) ||
+				(registered && registered !== file.file)
+			)
+				ambiguous.add(file.id);
+			seen.add(file.id);
+		}
+		if (bad) {
+			skipped.push({ path: bad, reason: "transcript directory cannot be read; its sessions are kept" });
+			continue;
+		}
+
+		scanned.push({ scope, files });
+	}
+	for (const id of await uncertainFiles(
+		byId,
+		mirrors,
+		[...new Set([...byId.keys(), ...mirrors.keys()])].filter((id) => !listedIds.has(id)),
+	))
+		ambiguous.add(id);
+	const protectedNames = sharedFolders([
+		...byId.keys(),
+		...mirrors.keys(),
+		...listedIds,
+		...(current ? [current] : []),
+	]);
+	for (const id of ambiguous) for (const name of folderName(id)) protectedNames.add(name);
+	return { scanned, protectedNames };
 }

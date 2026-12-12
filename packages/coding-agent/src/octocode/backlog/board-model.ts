@@ -6,7 +6,7 @@ import type { ItemMarks } from "./marks.ts";
 import type { LineMetrics } from "./metrics.ts";
 import type { Item } from "./store.ts";
 
-/** What the board shows, read once when it opens or refreshes: every item and the open tasks (todo, ongoing) of the repository. */
+/** What the board shows, read once when it opens or refreshes: every item and the unfinished tasks of the repository. */
 export interface BoardData {
 	items: Item[];
 	tasks: BacklogTask[];
@@ -78,9 +78,7 @@ function expandedItem(row: BoardRow | undefined): string | undefined {
  */
 export function boardLayout(data: BoardData, selectedKey?: string): BoardLayout {
 	const { items, tasks, session, marks, metrics } = data;
-	const byItem = new Map<string, BacklogTask[]>();
-	for (const task of tasks)
-		if (task.owner.kind === "item") byItem.set(task.owner.ref, [...(byItem.get(task.owner.ref) ?? []), task]);
+	const byItem = Map.groupBy(tasks, (task) => (task.owner.kind === "item" ? task.owner.ref : undefined));
 	const own = tasks.filter((task) => task.owner.kind === "session" && task.owner.id === session);
 	// Closed items are not done and stay off the board (the counts say how many); a closed child still resolves its epic.
 	const plain = items.filter((item) => item.type !== "epic" && !item.closed);

@@ -74,8 +74,12 @@ describe("providerQuota", () => {
 				kind: "provider-quota",
 				readings: [reading(), reading({ window: "secondary", label: "week" })],
 			});
+			expect(providerQuota.listByProvider(agent.db, "openai").map((row) => row.window)).toEqual([
+				"primary",
+				"secondary",
+			]);
 		} finally {
-			writer.close();
+			await writer.closeAndWait();
 		}
 		expect(providerQuota.listByProvider(agent.db, "openai").map((row) => row.window)).toEqual(["primary", "secondary"]);
 	});

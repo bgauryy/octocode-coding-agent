@@ -1,3 +1,4 @@
+import { putBounded } from "../../utils/bounded-map.ts";
 import { withSessionStorage, runtimeTempDir } from "../../storage/runtime-paths.ts";
 import { createHash } from "node:crypto";
 import type {
@@ -26,7 +27,6 @@ import { messageDelta, TranscriptStream, unchangedDisplay } from "./transcript-s
 import { ToolCallStream } from "./transcript-toolcalls.ts";
 import {
 	keptToolSource,
-	putBounded,
 	showsToolResult,
 	spillTool,
 	spillToolData,

@@ -38,9 +38,14 @@ use scroll::{Anchor, Estimate, Jump, Pos, ScrollState};
 use search::BoxStyles;
 use selection::{Granularity, Point};
 
+mod frame_state;
+mod measurement;
+use frame_state::*;
 mod draw;
 mod input;
 mod paint;
+mod render;
+mod search_work;
 pub(super) use draw::draw_cell_plain;
 use draw::*;
 pub use input::*;
@@ -141,39 +146,6 @@ pub struct TranscriptState {
     selection_layout: Option<(u16, u64, bool, bool)>,
     /// How many times the per-cell height vectors were rebuilt over every cell (a still frame rebuilds none).
     pub rebuilds: u64,
-}
-
-/// What the visible list, the gaps and the cells' heights depend on besides content: the transcript's shape
-/// (`structure`, which a streamed delta leaves alone), which cells regular mode committed, the width, the layout epoch
-/// (a theme or setting change) and the expand and thinking toggles.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct LayoutKey {
-    structure: (u64, usize),
-    committed: Option<usize>,
-    width: u16,
-    epoch: u64,
-    expand_all: bool,
-    thinking_hidden: bool,
-}
-
-/// `LayoutKey` and the rows above the first cell (the banner and the history row).
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct MemoKey {
-    layout: LayoutKey,
-    header: i64,
-}
-
-/// The visible cells (indices into the transcript's cells), their measured heights, the blank rows between them and the
-/// row prefix, ready to reuse by the next frame. `seq` is the transcript's content sequence they are current to:
-/// later content changes patch single cells.
-#[derive(Debug)]
-struct FrameMemo {
-    key: MemoKey,
-    order: Vec<usize>,
-    seq: u64,
-    known: Vec<Option<usize>>,
-    gaps: Vec<bool>,
-    estimate: Estimate,
 }
 
 impl Default for TranscriptState {
@@ -413,24 +385,6 @@ fn fallback_rows(cell: &Cell) -> RowText {
 
 /// The transcript component.
 pub struct Transcript;
-
-/// Finds visible cell `id` (sorted by `key`), or where it would sit.
-fn find_cell(cells: &[&Cell], id: &CellId, key: SortKey) -> Result<usize, usize> {
-    let start = cells.partition_point(|cell| cell.key < key);
-    let mut at = start;
-    while at < cells.len() && cells[at].key == key {
-        if &cells[at].id == id {
-            return Ok(at);
-        }
-        at += 1;
-    }
-    // Keys can change; fall back to a scan before giving up.
-    cells.iter().position(|cell| &cell.id == id).ok_or(start)
-}
-
-fn is_user(cell: &Cell) -> bool {
-    cell.message().is_some_and(|message| message.role == "user")
-}
 
 #[cfg(test)]
 mod tests;

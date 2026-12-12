@@ -269,9 +269,7 @@ export function syncProjectedSession(options: {
 	const branch = session.sessionManager?.getBranch() ?? [];
 	const errors: unknown[] = [];
 	const messagesJson = safeMessagesJson(session.messages ?? [], (error) => errors.push(error));
-	feedStep(() =>
-		projection.syncContext(sessionId, messagesJson, JSON.stringify(branch), attached, display, project),
-	);
+	feedStep(() => projection.syncContext(sessionId, messagesJson, JSON.stringify(branch), attached, display, project));
 	projection.accept(JSON.stringify({ type: "session.model", model: applicationModel(session) }));
 	for (const error of errors) onError?.(error);
 	return session.messages;

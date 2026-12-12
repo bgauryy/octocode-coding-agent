@@ -71,7 +71,18 @@ describe("reconnect while a connect is hanging", () => {
 describe("waitForServers", () => {
 	const server = (name: string, ready: Promise<void> | undefined) =>
 		({ entry: { name, source: "test", config: { command: "unused" } }, ready }) as McpServer;
-	const stateOf = (servers: McpServer[]) => ({ servers }) as unknown as McpFeatureState;
+	const stateOf = (servers: McpServer[], session = new AbortController()) =>
+		({ servers, session }) as unknown as McpFeatureState;
+
+	it("releases a pending discovery on session shutdown even when the caller stays live", async () => {
+		const slow = server("slow", never());
+		const session = new AbortController();
+		const caller = new AbortController();
+		const pending = waitForServers(stateOf([slow], session), [slow], caller.signal);
+		session.abort();
+		expect(await pending).toEqual([slow]);
+		expect(caller.signal.aborted).toBe(false);
+	});
 
 	it("stops when aborted and reports the servers still pending", async () => {
 		const slow = server("slow", never());

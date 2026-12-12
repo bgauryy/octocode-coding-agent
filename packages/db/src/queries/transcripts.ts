@@ -23,6 +23,17 @@ export function stamp(db: DatabaseSync, sessionId: string): TranscriptStamp | un
 	) as TranscriptStamp | undefined;
 }
 
+/** Retention only needs the paths claimed by the mirror, never headers or messages. */
+export function filePaths(db: DatabaseSync, ids?: readonly string[]): Map<string, string> {
+	if (ids?.length === 0) return new Map();
+	const sql = "SELECT session_id,file FROM session_transcripts";
+	const rows = allRows<{ session_id: string; file: string }>(
+		keptStatement(db, ids ? sql + " WHERE session_id IN (SELECT value FROM json_each(?))" : sql),
+		...(ids ? [JSON.stringify(ids)] : []),
+	);
+	return new Map(rows.map((row) => [row.session_id, row.file]));
+}
+
 /** The session whose transcript is this exact path, including transcripts stored outside its checkout. */
 export function fileOwner(db: DatabaseSync, file: string): string | undefined {
 	const row = keptStatement(db, "SELECT session_id FROM session_transcripts WHERE file=?").get(file);
@@ -248,49 +259,28 @@ export function* entries(db: DatabaseSync, sessionId: string): Generator<string>
 	for (const row of rows) yield String(row.data);
 }
 
-/**
- * A finalized page of entries after `afterPosition` (`-1` starts at 0), so async callers yield between pages without
- * holding an active SQLite cursor across `await`.
- */
-export function entriesPage(
-	db: DatabaseSync,
-	sessionId: string,
-	afterPosition = -1,
-	limit = 128,
-): Array<{ position: number; data: string }> {
-	return allRows<{ position: number; data: string }>(
-		keptStatement(
-			db,
-			"SELECT position, data FROM session_entries WHERE session_id=? AND position>? ORDER BY position LIMIT ?",
-		),
-		sessionId,
-		afterPosition,
-		limit,
-	).map((row) => ({ position: num(row.position), data: row.data }));
+/** Finalize each page before returning so no SQLite cursor survives across a caller's await. */
+function pageReader(filter: string) {
+	const sql = `SELECT position, data FROM session_entries WHERE session_id=? AND position>? ${filter} ORDER BY position LIMIT ?`;
+	return (
+		db: DatabaseSync,
+		sessionId: string,
+		afterPosition = -1,
+		limit = 128,
+	): Array<{ position: number; data: string }> =>
+		allRows<{ position: number; data: string }>(keptStatement(db, sql), sessionId, afterPosition, limit).map((row) => ({
+			position: num(row.position),
+			data: row.data,
+		}));
 }
 
-/**
- * A finalized page of message entries excluding `toolResult` blobs in SQL (`substr(data,1,400)` stays on the B-tree leaf
- * without reading multi-MB overflow pages), for vector passage collection.
- */
-export function userAssistantEntriesPage(
-	db: DatabaseSync,
-	sessionId: string,
-	afterPosition = -1,
-	limit = 128,
-): Array<{ position: number; data: string }> {
-	return allRows<{ position: number; data: string }>(
-		keptStatement(
-			db,
-			`SELECT position, data FROM session_entries
-			 WHERE session_id=? AND position>? AND type='message' AND substr(data,1,400) NOT LIKE '%"role":"toolResult"%'
-			 ORDER BY position LIMIT ?`,
-		),
-		sessionId,
-		afterPosition,
-		limit,
-	).map((row) => ({ position: num(row.position), data: row.data }));
-}
+/** All entries after the stored position, starting at 0 by default. */
+export const entriesPage = pageReader("");
+
+/** For vector passages, skip tool results before paging. Inspect only the prefix to avoid reading multi-MB blobs. */
+export const userAssistantEntriesPage = pageReader(
+	`AND type='message' AND substr(data,1,400) NOT LIKE '%"role":"toolResult"%'`,
+);
 
 /** Change watermark (`byte_size:mtime:file_binding:count:max_position`) of each stored session in `sessionIds`, in one query. */
 export function sessionWatermarks(db: DatabaseSync, sessionIds: readonly string[]): Map<string, string> {
@@ -358,7 +348,7 @@ export function erase(db: DatabaseSync, ids: readonly string[]): RemovedTranscri
  */
 export function expire(db: DatabaseSync, ids: readonly string[], before: number): RemovedTranscripts {
 	const json = JSON.stringify([...new Set(ids)]);
-	const stale = `session_id IN (SELECT value FROM json_each(?1)) AND mtime GLOB '[0-9]*' AND CAST(mtime AS INTEGER) / 1000000 < ?2`;
+	const stale = `session_id IN (SELECT value FROM json_each(?1)) AND mtime <> '' AND mtime NOT GLOB '*[^0-9]*' AND CAST(mtime AS INTEGER) / 1000000 < ?2`;
 	return {
 		entries: Number(
 			db

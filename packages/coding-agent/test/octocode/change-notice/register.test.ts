@@ -63,6 +63,19 @@ describe("change notices in a session", () => {
 		clock = Date.now();
 	};
 
+	it("does not carry buffered writes into a replacement session in the same workspace", async () => {
+		await outsideWrite("// first session");
+		await host.fire("session_start", { reason: "startup" }, fakeCtx({ cwd: root }));
+		await host.fire("agent_start", {}, ctx);
+		await settle();
+		expect(told).toEqual([]);
+		expect(hooks).toEqual([]);
+		await outsideWrite("// second session");
+		await host.fire("turn_end", {}, ctx);
+		await settle();
+		expect(told).toHaveLength(1);
+	});
+
 	it("tells an outside write to a reserved path at the next step and fires PathChanged; a second one waits out the minute", async () => {
 		await outsideWrite("// editor\n");
 		await host.fire("turn_end", {}, ctx);

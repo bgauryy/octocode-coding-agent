@@ -1,11 +1,16 @@
-import type { BacklogTask } from "@octocodeai/octocode-contracts/backlogs";
+import { type BacklogTask, taskProgressState } from "@octocodeai/octocode-contracts/backlogs";
 import { visibleControls } from "@octocodeai/octocode-common/sanitize";
+import { callbackStatus, callbackNext } from "./task-callback-view.ts";
 
 /** `T3 [ongoing] Goal (B12) — result`: the owner is `(session)` for a session task; `owner: false` omits it (under its item). */
-export function taskLine(task: BacklogTask, options: { owner?: boolean } = {}): string {
+export function taskLine(task: BacklogTask, options: { owner?: boolean; brief?: boolean } = {}): string {
 	const owner = options.owner === false ? "" : ` (${task.owner.kind === "item" ? task.owner.ref : "session"})`;
 	const result = task.result ? ` \u2014 ${visibleControls(task.result)}` : "";
-	return `${task.ref} [${task.state}] ${visibleControls(task.goal)}${owner}${result}`;
+	const callbacks = callbackStatus(task);
+	// Put the durable checkpoint before a goal that the resume brief may clip.
+	if (options.brief && callbacks)
+		return `${task.ref} [${taskProgressState(task)}]${owner} v${task.version} · callbacks: ${callbacks} · ${visibleControls(task.goal)}${result}`;
+	return `${task.ref} [${taskProgressState(task)}] ${visibleControls(task.goal)}${owner}${callbacks ? ` · callbacks: ${callbacks}` : ""}${result}`;
 }
 
 /**
@@ -24,6 +29,6 @@ export function taskBlock(tasks: readonly BacklogTask[]): string[] {
 		: [
 				"",
 				`Steps (${tasks.length}):`,
-				...tasks.flatMap((task) => [`- ${taskLine(task, { owner: false })}`, ...taskWhy(task)]),
+				...tasks.flatMap((task) => [`- ${taskLine(task, { owner: false })}${callbackNext(task)}`, ...taskWhy(task)]),
 			];
 }

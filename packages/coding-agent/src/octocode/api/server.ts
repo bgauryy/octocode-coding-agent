@@ -13,12 +13,14 @@ import {
 	isResponse,
 	MAX_FRAME_BYTES,
 	parseRequest,
+	PROTOCOL_VERSION,
 	RpcError,
 	type RpcRequest,
 	type RpcResponse,
 	success,
 } from "./protocol.ts";
-import { removeSocket } from "./registry.ts";
+import type { ApiOptions } from "./bridge/options.ts";
+import { type InstanceRecord, newInstanceId, removeSocket, socketPath } from "./registry.ts";
 
 const MAX_CONNECTIONS = 16;
 /** What a client refused for capacity is told to wait before trying again: calls hold a slot only while they run. */
@@ -95,6 +97,35 @@ export class ApiServer {
 		this.log = log;
 		this.token = token;
 		this.onStream = onStream;
+	}
+
+	async listen(
+		options: ApiOptions,
+		dir: string,
+		env: NodeJS.ProcessEnv,
+		cwd: string,
+		session: string,
+	): Promise<InstanceRecord> {
+		const id = newInstanceId();
+		const record: InstanceRecord = {
+			id,
+			pid: process.pid,
+			cwd,
+			startedAt: Date.now(),
+			protocol: PROTOCOL_VERSION,
+			session,
+			// The process names itself for this session before the API starts (`processes/register.ts`, registered first).
+			name: process.title,
+		};
+		if (options.socket) {
+			record.socket = socketPath(dir, id, env);
+			await this.listenUnix(record.socket);
+		}
+		if (options.http !== undefined) {
+			await this.listenHttp(options.http);
+			record.http = { url: this.httpUrl!, token: this.token };
+		}
+		return record;
 	}
 
 	/**

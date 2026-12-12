@@ -1,3 +1,4 @@
+import { isMainThread } from "node:worker_threads";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
@@ -154,12 +155,25 @@ describe("team message delivery", () => {
 		try {
 			const db = (store as unknown as { db: DatabaseSync }).db;
 			const timeout = () => Number((db.prepare("PRAGMA busy_timeout").get() as Record<string, unknown>).timeout);
+			if (isMainThread) expect(timeout()).toBe(0);
+			// A caller may have configured this shared connection. A nonzero baseline makes restoration observable.
+			db.exec("PRAGMA busy_timeout=137");
 			const long = timeout();
+			expect(long).toBe(137);
 			const seen = store.quick(() => {
-				store.quick(() => undefined);
+				expect(store.quick(timeout)).toBe(0);
 				return timeout();
 			});
 			expect(seen).toBeLessThan(long);
+			expect(seen).toBe(0);
+			expect(timeout()).toBe(long);
+			expect(() =>
+				store.quick(() =>
+					store.quick(() => {
+						throw new Error("interrupted");
+					}),
+				),
+			).toThrow("interrupted");
 			expect(timeout()).toBe(long);
 		} finally {
 			store.close();

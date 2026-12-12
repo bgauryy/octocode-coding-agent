@@ -1,4 +1,4 @@
-import type { ItemType, TaskState } from "@octocodeai/octocode-contracts/backlogs";
+import type { ItemType, TaskState, TaskCallbackInput, TaskCallbackAck } from "@octocodeai/octocode-contracts/backlogs";
 import type { State } from "@octocodeai/octocode-contracts/snapshot";
 
 /**
@@ -6,6 +6,7 @@ import type { State } from "@octocodeai/octocode-contracts/snapshot";
  * (`actor.id`) owns it. A task starts `todo`, or `ongoing` (claimed by the actor).
  */
 export interface AddTaskInput {
+	callbacks?: TaskCallbackInput;
 	goal: string;
 	reason?: string;
 	item?: string;
@@ -15,6 +16,9 @@ export interface AddTaskInput {
 
 /** Changes a task; `ongoing` claims it for the actor, `todo` releases it, `done` stamps `doneAt`. */
 export interface UpdateTaskInput {
+	callbacks?: TaskCallbackInput;
+	/** A receipt for the next prompt; result is the evidence, version is required. */
+	callback?: TaskCallbackAck;
 	goal?: string;
 	reason?: string;
 	/** What was done, or why it was dropped. */
@@ -26,6 +30,8 @@ export interface UpdateTaskInput {
 
 /** Which tasks to list: one item's (`B12`), one session's, or (neither) every task of the repository. */
 export interface ListTasksQuery {
+	/** Include work awaiting its final callback receipt. */
+	unfinished?: boolean;
 	item?: string;
 	session?: string;
 	states?: readonly TaskState[];

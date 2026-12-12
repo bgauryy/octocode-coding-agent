@@ -350,23 +350,18 @@ pub fn encode_rows_diff(
     buf: &Buffer,
     prev: Option<&Buffer>,
     prev_area: Rect,
-    prev_rows: &[String],
+    prev_rows: &mut Vec<String>,
     area: Rect,
-) -> Vec<String> {
+) {
     let reusable = prev.filter(|p| {
         p.area == buf.area && prev_area == area && prev_rows.len() == usize::from(area.height)
     });
-    let mut rows = Vec::with_capacity(usize::from(area.height));
-    for (index, y) in (area.top()..area.bottom()).enumerate() {
-        if let Some(prev_buf) = reusable
-            && rows_equal(buf, prev_buf, area.left()..area.right(), y)
-        {
-            rows.push(prev_rows[index].clone());
-        } else {
-            rows.push(encode_row(buf, y));
+    prev_rows.resize_with(usize::from(area.height), String::new);
+    for (row, y) in prev_rows.iter_mut().zip(area.top()..area.bottom()) {
+        if reusable.is_none_or(|old| !rows_equal(buf, old, area.left()..area.right(), y)) {
+            *row = encode_row(buf, y);
         }
     }
-    rows
 }
 
 /// Whether row `y` of `a` and `b` has identical cells across `cols`.
@@ -384,6 +379,21 @@ pub mod tests {
     use super::*;
 
     pub const COLS: u16 = 20;
+
+    #[test]
+    fn unchanged_live_rows_keep_their_storage_until_the_area_changes() {
+        let area = Rect::new(0, 0, 8, 2);
+        let old = Buffer::with_lines(["constant", "old"]);
+        let new = Buffer::with_lines(["constant", "new"]);
+        let mut rows = encode_rows(&old, area);
+        let first = rows[0].as_ptr();
+        encode_rows_diff(&new, Some(&old), area, &mut rows, area);
+        assert_eq!(rows, encode_rows(&new, area));
+        assert_eq!(rows[0].as_ptr(), first);
+        let bottom = Rect::new(0, 1, 8, 1);
+        encode_rows_diff(&new, Some(&new), area, &mut rows, bottom);
+        assert_eq!(rows, encode_rows(&new, bottom));
+    }
 
     /// A terminal with `rows` rows and a scrollback.
     pub fn terminal(rows: u16) -> vt100::Parser {
@@ -725,6 +735,27 @@ pub mod tests {
 
     #[test]
     fn a_row_keeps_its_styles_and_wide_characters_and_drops_trailing_blanks() {
+        // The encoder caches colour globally. Exercise both policies in isolated processes
+        // without changing the environment or style settings of other tests.
+        const CHILD: &str = "OCTOCODE_TEST_ROW_COLORS";
+        let Ok(force) = std::env::var(CHILD) else {
+            for force in ["0", "1"] {
+                let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                    .args(["--exact", "terminal::inline::tests::a_row_keeps_its_styles_and_wide_characters_and_drops_trailing_blanks","--nocapture"])
+                    .env(CHILD, force)
+                    .env("NO_COLOR", "1")
+                    .env("FORCE_COLOR", force)
+                    .output().expect("run encoder fixture");
+                assert!(
+                    output.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+            }
+            return;
+        };
+        crate::terminal::configure_colors();
         let mut buf = Buffer::empty(Rect::new(0, 0, COLS, 1));
         buf.set_line(
             0,
@@ -740,7 +771,11 @@ pub mod tests {
         assert!(screen.cell(0, 0).is_some_and(vt100::Cell::bold));
         assert_eq!(
             screen.cell(0, 3).map(vt100::Cell::fgcolor),
-            Some(vt100::Color::Idx(1))
+            Some(if force == "1" {
+                vt100::Color::Idx(1)
+            } else {
+                vt100::Color::Default
+            })
         );
         assert_eq!(screen.cell(0, 8).map(vt100::Cell::contents), Some("x"));
         assert!(!row.ends_with(' '), "trailing blanks are not written");

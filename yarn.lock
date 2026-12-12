@@ -1335,6 +1335,16 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@modelcontextprotocol/server@npm:2.4.0":
+  version: 2.4.0
+  resolution: "@modelcontextprotocol/server@npm:2.4.0"
+  dependencies:
+    "@modelcontextprotocol/core": "npm:2.4.0"
+    zod: "npm:^4.2.0"
+  checksum: 10c0/e52966e6f115296c6dbfd08550e81773f5f71fb4809c7411b11fcc619b3bd621b07f296a5571de777ea2351eca7003e6b3f4d172fe8c21563be1205b1ee4f0ec
+  languageName: node
+  linkType: hard
+
 "@napi-rs/wasm-runtime@npm:1.2.6, @napi-rs/wasm-runtime@npm:^1.1.6":
   version: 1.2.6
   resolution: "@napi-rs/wasm-runtime@npm:1.2.6"
@@ -1379,6 +1389,7 @@ __metadata:
   resolution: "@octocode-local/harness-audit@workspace:.octocode/mcp/harness-audit"
   dependencies:
     "@modelcontextprotocol/client": "npm:2.4.0"
+    "@modelcontextprotocol/server": "npm:2.4.0"
     "@octocodeai/octocode-mcp": "npm:20.3.2"
     zod: "npm:4.6.7"
   peerDependencies:
@@ -1524,7 +1535,9 @@ __metadata:
     ai: "npm:^7.0.179"
     langchain: "npm:^1.6.7"
     typescript: "npm:^7.0.2"
+    vite: "npm:^8.3.8"
     vitest: "npm:^5.1.1"
+    zod: "npm:^4.6.7"
   peerDependencies:
     "@types/node": ">=24"
     vitest: ">=5.1.0 <6"

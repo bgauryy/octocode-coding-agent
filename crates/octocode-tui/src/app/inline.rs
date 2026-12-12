@@ -24,8 +24,6 @@ pub struct Inline {
     prev_live_area: Rect,
     /// Encoded live area corresponding to `prev_buf` in `prev_live_area` (reused without cloning rows).
     prev_live: Live,
-    /// Whether the most recent `draw` emitted commits or a replay (must never be dropped by the output cap).
-    last_essential: bool,
 }
 
 impl Inline {
@@ -38,7 +36,6 @@ impl Inline {
             prev_buf: None,
             prev_live_area: Rect::default(),
             prev_live: Live::default(),
-            last_essential: true,
         }
     }
 
@@ -48,11 +45,6 @@ impl Inline {
         self.screen.set_height(rows.max(1));
         self.prev_buf = None;
         self.prev_live.rows.clear();
-    }
-
-    /// Whether the last `draw` carried scrollback commits or a clear/replay (essential vs droppable live frame).
-    pub fn last_frame_essential(&self) -> bool {
-        self.last_essential
     }
 
     /// One frame: the bytes to write, and what the draw asks of the loop. `resized` is a resize whose debounce ran
@@ -92,7 +84,6 @@ impl Inline {
         }
         let (cols, rows) = self.size;
         let commits = commit_rows(client, cols, now, wall, false);
-        self.last_essential = replay || !commits.is_empty();
         let area = Rect::new(0, 0, cols, rows);
         self.buf.resize(area);
         self.buf.reset();
@@ -111,11 +102,11 @@ impl Inline {
             height: rows - top,
             ..area
         };
-        let encoded_rows = encode_rows_diff(
+        encode_rows_diff(
             &self.buf,
             self.prev_buf.as_ref(),
             self.prev_live_area,
-            &self.prev_live.rows,
+            &mut self.prev_live.rows,
             live_area,
         );
         // Swap current buffer into prev_buf (reusing its allocation on the next frame).
@@ -126,14 +117,14 @@ impl Inline {
         let rendered = std::mem::replace(&mut self.buf, next_buf);
         self.prev_buf = Some(rendered);
         self.prev_live_area = live_area;
-        self.prev_live = Live {
-            rows: encoded_rows,
-            cursor,
-        };
+        self.prev_live.cursor = cursor;
         if let Some(bytes) = self
             .screen
             .frame(&commits, &self.prev_live, hide_cursor, synchronized)
         {
+            if out.is_empty() {
+                return (bytes, drawn);
+            }
             out.extend(bytes);
         }
         (out, drawn)

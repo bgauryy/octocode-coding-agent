@@ -95,7 +95,6 @@ export { WORKSPACE_TABLES } from "./schema-split.ts";
 export { isBusy, withoutWaiting } from "./sqlite.ts";
 export { transactionWhenReady } from "./transaction-ready.ts";
 export {
-	closeSharedAgentDb,
 	DB_WRITER_QUEUE_LIMIT,
 	DbWriter,
 	DbWriterBusyError,
@@ -104,12 +103,10 @@ export {
 	type DbWriterErrorKind,
 	type DbWriterFallback,
 	type DbWriterStats,
-	dbWriterStats,
 	drainDbWriters,
-	sharedDbWriter,
-	sharedMirrorWriter,
 	writerErrorKind,
 } from "./writer/client.ts";
+export { closeSharedAgentDb, dbWriterStats, sharedDbWriter, sharedMirrorWriter } from "./writer/shared.ts";
 export type { DbWriterLocations } from "./writer/protocol.ts";
 export type {
 	FileStamp,

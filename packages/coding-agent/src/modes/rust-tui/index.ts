@@ -16,6 +16,7 @@ import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
 import { drainDbWriters } from "../../storage/database.ts";
 import { getAgentDir } from "../../config.ts";
 import { STALL_LOG, watchMainThread } from "../../utils/stall-guard.ts";
+import { FrameDispatcher } from "./dispatch.ts";
 import type { InteractiveModeOptions } from "./host/types.ts";
 import { formatResumeCommand } from "./host/helpers.ts";
 import { handleTerminationSignals } from "../termination-signals.ts";
@@ -161,16 +162,27 @@ async function serveRustTui(runtime: AgentSessionRuntime, options: RustTuiOption
 		// The client's frames are read from the handshake on, so a dialog a feature asks as it starts (`session_start`)
 		// is answered while the features bind.
 		const served = Promise.withResolvers<void>();
+		const incoming = new FrameDispatcher({
+			handle: async (frame) => {
+				if (frame.type !== "ui.response" && frame.type !== "ui.hold") {
+					await ready.promise;
+					if (live.closed) return;
+				}
+				await answerFrame(live, frame, state);
+			},
+			send: (frame) => live.send(frame),
+			closed: () => live.closed,
+			track: (task) => live.run(() => task),
+			overloaded: (error) => {
+				live.fault(error);
+				client.kill();
+			},
+		});
 		live.run(async () => {
 			try {
-				for await (const frame of client.frames)
-					live.run(async () => {
-						if (frame.type !== "ui.response" && frame.type !== "ui.hold") {
-							await ready.promise;
-							if (live.closed) return;
-						}
-						await answerFrame(live, frame, state);
-					});
+				for await (const frame of client.frames) {
+					void incoming.dispatch(frame);
+				}
 			} finally {
 				// Nothing answers a dialog from here on: one a starting feature waits for closes with its default.
 				live.pendingDialogs.cancelAll();

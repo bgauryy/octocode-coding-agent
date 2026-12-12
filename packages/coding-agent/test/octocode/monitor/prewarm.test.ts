@@ -95,7 +95,9 @@ function session(reply: (number: number) => Promise<"ok" | "fail"> = async () =>
 		hasUI,
 		ui: { notify: (text: string) => notes.push(text) },
 	} as never;
+	let previousSummary: string | undefined;
 	const preparation = () => ({
+		previousSummary,
 		firstKeptEntryId: "e3",
 		tokensBefore: 150_000,
 		messagesToSummarize: [ask, call, result],
@@ -128,7 +130,9 @@ function session(reply: (number: number) => Promise<"ok" | "fail"> = async () =>
 				signal: new AbortController().signal,
 			};
 			await emit("session_before_compact", event);
-			await writeSummary(api, { type: "session_before_compact", ...event } as never, ctx);
+			const written = await writeSummary(api, { type: "session_before_compact", ...event } as never, ctx);
+			// A new cycle carries the saved checkpoint. Retrying its exact input would reuse the paid summary.
+			if (written && "compaction" in written && written.compaction) previousSummary = written.compaction.summary;
 			await emit("session_compact", { compactionEntry: { id: "c" } });
 		},
 		discard: () =>
@@ -235,6 +239,7 @@ describe("compaction-prewarm", () => {
 		await flush();
 		s.discard();
 		expect(s.prewarmRule().alerts).toBe(3);
+		expect(s.requests()).toBe(4);
 		expect(s.notes).toHaveLength(1);
 	});
 

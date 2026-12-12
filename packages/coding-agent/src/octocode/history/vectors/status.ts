@@ -1,3 +1,4 @@
+import { isOfflineModeEnabled } from "../../../utils/env-flag.ts";
 import fs from "node:fs";
 import path from "node:path";
 import type { SessionUI } from "../../../core/features/index.ts";
@@ -50,7 +51,7 @@ export const modelCached = (model: string, env: NodeJS.ProcessEnv = process.env)
 
 /** Shows "Downloading embedding model" once, when a use that will download it starts. */
 export function noteDownloadStarted(model: string): void {
-	if (!sink || downloadAnnounced || modelCached(model)) return;
+	if (!sink || downloadAnnounced || isOfflineModeEnabled() || modelCached(model)) return;
 	downloadAnnounced = true;
 	const mb = modelMb(model);
 	notify(sink, `Downloading embedding model ${model}${mb === undefined ? "" : ` (${mb} MB)`}…`, "info");

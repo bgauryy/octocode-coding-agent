@@ -8,7 +8,7 @@ import { clipText } from "../../shared/util.ts";
 import { normalizeTitle } from "../query.ts";
 import type { Memory } from "../record.ts";
 import type { MemoryStore } from "../store.ts";
-import { dropCandidates, listCandidates, pendingCandidates, queueCandidates } from "./candidates.ts";
+import { dropCandidates, listCandidates, pendingCandidates } from "./candidates.ts";
 import { isQuarantined } from "./candidate-tags.ts";
 import type { MemoryOp } from "./consolidate.ts";
 import { fixItemOf } from "./defects.ts";
@@ -29,7 +29,7 @@ import {
 } from "./passes.ts";
 import { globalMemoryFile, type MemoryFileRef, workspaceMemoryFile } from "../../permission/memory-files.ts";
 import { savedKeys, splitCandidates } from "./prefilter.ts";
-import { quarantineReason, type Taint } from "./quarantine.ts";
+import type { Taint } from "./quarantine.ts";
 
 /**
  * The consolidation pass: at most once a day per MEMORY.md (`lease.ts`). Code first evicts what repeats AGENTS.md or
@@ -218,24 +218,14 @@ export async function consolidateDue(
 		for (const file of files) {
 			const ops = [...codeOps(file, pending, deps, now), ...(modelOps.get(file.ref.scope) ?? [])];
 			if (ops.length === 0) continue;
-			const { outcome, held } = await applyPassOps(
-				{ store: deps.store, repeats: deps.repeats, env: deps.env, now },
-				file.ref,
-				ops,
-				(text) => quarantineReason(text, deps.taint, quarantined),
-			);
-			queueCandidates(
-				deps.store,
-				held.map((item) => ({
-					text: item.text,
-					kind: "fact",
-					origin: "reflection",
+			outcomes.push(
+				await applyPassOps(deps, file.ref, ops, {
+					now,
+					quarantined,
+					session: ctx.sessionManager.getSessionId(),
 					evidence: `consolidation of the ${file.ref.scope} MEMORY.md`,
-					quarantine: item.reason,
-				})),
-				ctx.sessionManager.getSessionId(),
+				}),
 			);
-			outcomes.push(outcome);
 		}
 		// The model saw `remaining` and kept what it wanted; without a call only the candidates code settled did their work.
 		const used = model ? shown : resolved;

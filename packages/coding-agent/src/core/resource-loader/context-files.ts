@@ -1,9 +1,9 @@
 import { renderPrompt } from "../prompt-template.ts";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync, type Stats } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import { cliStyle } from "../../utils/cli-style.ts";
 import { canonicalizePath, resolvePath } from "@octocodeai/octocode-common/paths";
-import { stripBom } from "@octocodeai/octocode-common/text";
+import { cutText, stripBom } from "@octocodeai/octocode-common/text";
 import { CONTEXT_FILE_CANDIDATES } from "../discovery/sources.ts";
 import type { Toggles } from "../extensibility/toggles.ts";
 import { configDiscovery, discoveryInput } from "../discovery/service.ts";
@@ -39,26 +39,43 @@ export function resolvePromptInput(input: string | undefined, description: strin
  */
 const CONTEXT_FILE_MAX_BYTES = 64 * 1024;
 
-/** The cap includes the notice, so a cut file never exceeds `CONTEXT_FILE_MAX_BYTES` and always fits a budget of it. */
-function capContextFile(path: string, content: string): string {
-	const bytes = Buffer.from(content, "utf8");
-	if (bytes.length <= CONTEXT_FILE_MAX_BYTES) return content;
-	const notice = `\n\n${renderPrompt("notices/context-file-cut.md", { path })}`;
-	let end = Math.max(0, CONTEXT_FILE_MAX_BYTES - Buffer.byteLength(notice));
-	// Back up to a character boundary: UTF-8 continuation bytes are 0b10xxxxxx.
-	while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
-	return `${bytes.subarray(0, end).toString("utf8")}${notice}`;
+/** Read only the useful prefix, allowing for a UTF-8 BOM and one byte past the limit.
+ * The extra byte lets an exact fit stay unmarked. Never decode an incomplete tail as part of the body. */
+function readPrefix(path: string, size: number, limit: number): string {
+	const capacity = Math.min(size, limit + 4);
+	const buffer = Buffer.allocUnsafe(capacity);
+	const fd = openSync(path, "r");
+	try {
+		let length = 0;
+		while (length < capacity) {
+			const count = readSync(fd, buffer, length, capacity - length, length);
+			if (!count) break;
+			length += count;
+		}
+		return stripBom(buffer.toString("utf8", 0, length));
+	} finally {
+		closeSync(fd);
+	}
 }
 
-/** Files already read and capped, by path: reused while the file's size and modification time are unchanged. */
+/** The cap includes the notice, so a cut file still fits in the nested instructions budget. */
+function capContextFile(path: string, content: string): string {
+	if (Buffer.byteLength(content) <= CONTEXT_FILE_MAX_BYTES) return content;
+	const notice = `\n\n${renderPrompt("notices/context-file-cut.md", { path })}`;
+	return cutText(content, CONTEXT_FILE_MAX_BYTES - Buffer.byteLength(notice)) + notice;
+}
+
+/** Include change time so an in-place rewrite that preserves size and mtime invalidates the cached text. */
 const CONTEXT_FILE_CACHE_MAX = 256;
 const contextFileCache = new Map<string, { stamp: string; content: string }>();
 
-function readContextFile(filePath: string, stamp: string): string {
+function readContextFile(filePath: string, stat: Stats): string {
+	const stamp = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}`;
 	const cached = contextFileCache.get(filePath);
 	if (cached?.stamp === stamp) return cached.content;
-	const content = capContextFile(filePath, stripBom(readFileSync(filePath, "utf-8")));
-	if (contextFileCache.size >= CONTEXT_FILE_CACHE_MAX) contextFileCache.delete(contextFileCache.keys().next().value!);
+	const content = capContextFile(filePath, readPrefix(filePath, stat.size, CONTEXT_FILE_MAX_BYTES));
+	if (!cached && contextFileCache.size >= CONTEXT_FILE_CACHE_MAX)
+		contextFileCache.delete(contextFileCache.keys().next().value!);
 	contextFileCache.set(filePath, { stamp, content });
 	return content;
 }
@@ -66,35 +83,14 @@ function readContextFile(filePath: string, stamp: string): string {
 function loadContextFileFromDir(dir: string): { path: string; content: string } | null {
 	for (const filename of CONTEXT_FILE_CANDIDATES) {
 		const filePath = join(dir, filename);
-		if (existsSync(filePath)) {
-			try {
-				const stat = statSync(filePath);
-				if (!stat.isFile()) {
-					continue;
-				}
-				return { path: filePath, content: readContextFile(filePath, `${stat.size}:${stat.mtimeMs}:${stat.ino}`) };
-			} catch (error) {
-				process.stderr.write(`${cliStyle.warn(`Warning: Could not read ${filePath}: ${String(error)}`)}\n`);
-			}
+		try {
+			const stat = statSync(filePath, { throwIfNoEntry: false });
+			if (stat?.isFile()) return { path: filePath, content: readContextFile(filePath, stat) };
+		} catch (error) {
+			process.stderr.write(`${cliStyle.warn(`Warning: Could not read ${filePath}: ${String(error)}`)}\n`);
 		}
 	}
 	return null;
-}
-
-/**
- * The main repo's context file that a nested linked worktree's own copy shadows: both
- * occupy the same logical repository scope, so loading both applies that context twice. Returns
- * undefined when nothing is shadowed, leaving normal ancestor inheritance alone.
- *
- * Returned canonicalized (realpath), because `git worktree add` writes the `.git`
- * file's `gitdir:` target in realpath form while cwd may still be symlinked
- * (macOS `/tmp` -> `/private/tmp`).
- */
-function findShadowedContextFile(cwd: string): string | undefined {
-	const nested = nestedWorktree(cwd);
-	if (!nested) return undefined;
-	const worktreeContextFile = loadContextFileFromDir(nested.worktreeRoot);
-	return worktreeContextFile ? join(nested.mainRepoRoot, basename(worktreeContextFile.path)) : undefined;
 }
 
 /** A linked worktree inside its own main repository: both roots, canonicalized. */
@@ -121,8 +117,7 @@ function nestedWorktree(cwd: string): { worktreeRoot: string; mainRepoRoot: stri
  * lies above it. That repository is another project, so its instructions never load here; plain folders above a
  * repository still do.
  */
-function parentRepositoryTest(cwd: string): (dir: string) => boolean {
-	const mainRepoRoot = nestedWorktree(cwd)?.mainRepoRoot;
+function parentRepositoryTest(cwd: string, mainRepoRoot?: string): (dir: string) => boolean {
 	const root = gitMarkerDir(cwd);
 	const isRoot = (dir: string) => (mainRepoRoot ? canonicalizePath(dir) === mainRepoRoot : dir === root);
 	return (dir) => isRoot(dir) && dirname(dir) !== dir && gitMarkerDir(dirname(dir)) !== undefined;
@@ -176,18 +171,19 @@ export function loadProjectContextFiles(options: {
 
 	const ancestorContextFiles: Array<{ path: string; content: string }> = [];
 
-	const shadowedContextFile = findShadowedContextFile(resolvedCwd);
-	const belowParentRepository = parentRepositoryTest(resolvedCwd);
+	const nested = nestedWorktree(resolvedCwd);
+	const belowParentRepository = parentRepositoryTest(resolvedCwd, nested?.mainRepoRoot);
+	let worktreeFile: string | undefined;
 	let currentDir = resolvedCwd;
 
 	while (true) {
 		const contextFile = loadContextFileFromDir(currentDir);
-		// Compare the directory's real path, not the file's: a worktree AGENTS.md that
-		// symlinks to the main repo's file resolves to the shadowed path itself.
+		// Only a worktree file encountered inside the grant can shadow the same
+		// name in the main checkout. Compare directories so symlinks still work.
+		const dir = nested && contextFile ? canonicalizePath(currentDir) : undefined;
+		if (nested && contextFile && dir === nested.worktreeRoot) worktreeFile = basename(contextFile.path);
 		const isShadowed =
-			shadowedContextFile !== undefined &&
-			contextFile !== null &&
-			join(canonicalizePath(currentDir), basename(contextFile.path)) === shadowedContextFile;
+			nested && contextFile && dir === nested.mainRepoRoot && worktreeFile === basename(contextFile.path);
 		if (contextFile && !isShadowed && !seenPaths.has(contextFile.path)) {
 			ancestorContextFiles.unshift(contextFile);
 			seenPaths.add(contextFile.path);
@@ -208,6 +204,7 @@ export function loadProjectContextFiles(options: {
 				cwd: resolvedCwd,
 				agentDir: resolvedAgentDir,
 				projectTrusted: options.projectTrusted ?? false,
+				contextRoot: boundary,
 				toggles: options.toggles,
 				home: options.home,
 				env: options.env,
@@ -252,17 +249,14 @@ const MEMORY_MAX_BYTES = 25 * 1024;
 
 /** Claude Code's notes for this project, labeled as such: read-only, and below AGENTS.md and Octocode's memories. */
 function claudeMemoryEntry(path: string): { path: string; content: string } {
-	const whole = stripBom(readFileSync(path, "utf-8"));
-	const lines = whole.split("\n").slice(0, MEMORY_MAX_LINES).join("\n");
-	const bytes = Buffer.from(lines, "utf8");
-	let end = Math.min(bytes.length, MEMORY_MAX_BYTES);
-	while (end > 0 && end < bytes.length && (bytes[end] & 0xc0) === 0x80) end--;
-	const body = bytes.subarray(0, end).toString("utf8");
+	const size = statSync(path).size;
+	const prefix = readPrefix(path, size, MEMORY_MAX_BYTES);
+	const body = cutText(prefix.split("\n", MEMORY_MAX_LINES).join("\n"), MEMORY_MAX_BYTES);
 	// The header says when lines were left out, and where they are: a silent cut reads as the whole file.
 	const header = renderPrompt("notices/claude-memory.md", {
 		path,
 		dir: dirname(path),
-		cut: body.trimEnd().length < whole.trimEnd().length,
+		cut: size > MEMORY_MAX_BYTES + 4 || body.trimEnd().length < prefix.trimEnd().length,
 		lines: MEMORY_MAX_LINES,
 		kb: MEMORY_MAX_BYTES / 1024,
 	}).trimEnd();

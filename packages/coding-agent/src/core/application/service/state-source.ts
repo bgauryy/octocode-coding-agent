@@ -6,7 +6,7 @@ import type { ApplicationStateSource, ApplicationStateStore } from "../state.ts"
  * published change once, when the service commits it (`revision`): an event first writes its collection, then the
  * delivery bumps the revision, and only the second write holds the whole event.
  */
-export function readOnlyApplicationState(
+function readOnlyApplicationState(
 	store: ApplicationStateStore,
 	observed: () => void = () => undefined,
 ): ApplicationStateSource {

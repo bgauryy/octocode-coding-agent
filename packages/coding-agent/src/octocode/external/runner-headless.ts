@@ -167,13 +167,18 @@ async function runHeadlessTurn(
 	let closing: Promise<void> | undefined;
 	let onAbort: (() => void) | undefined;
 	let grace: NodeJS.Timeout | undefined;
+	let lines: ReturnType<typeof createInterface> | undefined;
 	try {
 		return await new Promise<HeadlessReply>((resolve, reject) => {
 			onAbort = () => reject(abortError(input.signal));
 			input.signal.addEventListener("abort", onAbort, { once: true });
 			if (input.signal.aborted) onAbort();
 			child.once("spawn", () => {
-				if (child.pid !== undefined) input.onStart?.(child.pid);
+				try {
+					if (child.pid !== undefined) input.onStart?.(child.pid);
+				} catch (error) {
+					reject(error);
+				}
 			});
 			child.on("error", reject);
 			child.stdin.on("error", () => undefined); // An early exit closes stdin; its exit code says why.
@@ -184,30 +189,36 @@ async function runHeadlessTurn(
 			child.stderr.on("data", (chunk: Buffer) => {
 				stderr = (stderr + chunk.toString("utf8")).slice(-STDERR_TAIL);
 			});
-			const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+			lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+			lines.on("error", reject);
 			lines.on("line", (raw) => {
-				input.awake();
-				let event: unknown;
 				try {
-					event = JSON.parse(raw);
-				} catch {
-					return; // A line that is not an event (a warning) is not part of the answer.
-				}
-				if (!isRecord(event)) return;
-				parser.line(event);
-				if (!parser.done || closing) return;
-				// Readings turn frequent, and one more runs before the input closes, so the CLI's late helpers are known when it exits.
-				descendants.hurry();
-				closing = descendants.snapshot().then(() => void child.stdin.end());
-				// A CLI that stays up after its final turn must not hold the finished reply until the idle limit.
-				grace = setTimeout(() => {
+					input.awake();
+					let event: unknown;
 					try {
-						resolve(parser.reply(0, stderr));
-					} catch (error) {
-						reject(error);
+						event = JSON.parse(raw);
+					} catch {
+						return; // A line that is not an event (a warning) is not part of the answer.
 					}
-				}, input.exitGraceMs ?? EXIT_GRACE_MS);
-				grace.unref();
+					if (!isRecord(event)) return;
+					parser.line(event);
+					if (!parser.done || closing) return;
+					// Readings turn frequent, and one more runs before the input closes, so the CLI's late helpers are known when it exits.
+					descendants.hurry();
+					closing = descendants.snapshot().then(() => void child.stdin.end());
+					// A CLI that stays up after its final turn must not hold the finished reply until the idle limit.
+					grace = setTimeout(() => {
+						try {
+							resolve(parser.reply(0, stderr));
+						} catch (error) {
+							reject(error);
+						}
+					}, input.exitGraceMs ?? EXIT_GRACE_MS);
+					grace.unref();
+				} catch (error) {
+					lines?.close();
+					reject(error);
+				}
 			});
 			child.once("close", (code) => {
 				clearTimeout(grace);
@@ -221,7 +232,10 @@ async function runHeadlessTurn(
 	} finally {
 		clearTimeout(grace);
 		if (onAbort) input.signal.removeEventListener("abort", onAbort);
-		await stopTree(child.pid, KILL_GRACE_MS, await descendants.stop());
+		lines?.close();
+		await stopTree(child.pid, KILL_GRACE_MS, await descendants.stop(), child);
+		child.stdout.destroy();
+		child.stderr.destroy();
 		child.stdin.destroy();
 	}
 }

@@ -1,3 +1,4 @@
+import { taskProgressState } from "@octocodeai/octocode-contracts/backlogs";
 import { agentRuns, type AgentDb, leases, timers } from "../../../../db/src/api.ts";
 import type { Item } from "./item.ts";
 import type { BacklogStore } from "./store.ts";
@@ -72,10 +73,10 @@ function agentSnaps(agentDb: AgentDb, repo: string, items: readonly ItemSnap[]):
 }
 
 function stepSnaps(agentDb: AgentDb, repo: string): StepSnap[] {
-	return listTasks(agentDb.db, repo, { states: ["todo", "ongoing"] }).map((task) => ({
+	return listTasks(agentDb.db, repo, { unfinished: true }).map((task) => ({
 		ref: task.ref,
 		goal: task.goal,
-		state: task.state,
+		state: taskProgressState(task),
 		...(task.owner.kind === "item" ? { item: task.owner.ref } : {}),
 	}));
 }

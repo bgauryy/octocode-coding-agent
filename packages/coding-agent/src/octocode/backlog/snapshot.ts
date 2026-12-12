@@ -1,3 +1,4 @@
+import { sha256Hasher } from "@octocodeai/octocode-common/atomic-file";
 import { createHash } from "node:crypto";
 import { storedSecret } from "@octocodeai/octocode-common/sanitize";
 import { type AgentRun, backlog, type ItemUsageFigures, itemMetrics } from "../../../../db/src/api.ts";
@@ -9,7 +10,7 @@ import { queuedItems } from "../shared/queued-items.ts";
 import { refText } from "./row.ts";
 import { BacklogError, type BacklogStore, type Item, priorityName } from "./store.ts";
 
-import { type BacklogTask, isOpenTask } from "@octocodeai/octocode-contracts/backlogs";
+import { type BacklogTask, isOpenTask, taskProgressState } from "@octocodeai/octocode-contracts/backlogs";
 import type {
 	BacklogComment,
 	ItemRun,
@@ -110,7 +111,7 @@ function snapshotItem(item: Item, relations: SnapshotItemRelations): SnapshotIte
 		...(metrics ? { metrics } : {}),
 		tasks: [...tasks],
 		...(steps.length
-			? { progress: { done: steps.filter((task) => task.state === "done").length, total: steps.length } }
+			? { progress: { done: steps.filter((task) => taskProgressState(task) === "done").length, total: steps.length } }
 			: {}),
 		...(item.size ? { size: item.size } : {}),
 		...(item.review ? { review: item.review } : {}),
@@ -224,9 +225,21 @@ function refuseSecrets(file: string, rowIds: ReadonlyMap<string, number>, snapsh
 	for (const { slot, fingerprint } of uncached) rememberClean(cleanItems, slot, fingerprint);
 	for (const task of [...snapshot.items.flatMap((item) => item.tasks ?? []), ...(snapshot.sessionTasks ?? [])]) {
 		const slot = `${file}\0${task.ref}`;
-		const fingerprint = `${task.updatedAt}\0${task.goal ?? ""}\0${task.reason ?? ""}\0${task.result ?? ""}`;
+		const fields = {
+			goal: task.goal,
+			reason: task.reason,
+			result: task.result,
+			callbacks:
+				task.callbacks &&
+				[...task.callbacks.before, ...task.callbacks.after].flatMap((entry) => [
+					entry.prompt,
+					entry.completed?.result ?? "",
+					entry.completed?.by ?? "",
+				]),
+		};
+		const fingerprint = sha256Hasher().update(JSON.stringify(fields)).digest("base64");
 		if (cleanTasks.get(slot) === fingerprint) continue;
-		const hit = storedSecret({ goal: task.goal, reason: task.reason, result: task.result });
+		const hit = storedSecret(fields);
 		if (hit) throw new BacklogError(`Not written: the ${hit.name} of ${task.ref} ${hit.problem.replace(/^it /, "")}.`);
 		rememberClean(cleanTasks, slot, fingerprint);
 	}
@@ -239,15 +252,11 @@ const CLOSED_SESSION_TASKS_SHOWN = 20;
 export function backlogSnapshot(store: BacklogStore, repo: string, now: number, self?: string): Snapshot {
 	const { db, file } = store.agent;
 	const tasks = store.tasks.list();
-	const byItem = new Map<string, BacklogTask[]>();
-	const session: BacklogTask[] = [];
-	for (const task of tasks) {
-		if (task.owner.kind === "session") session.push(task);
-		else byItem.set(task.owner.ref, [...(byItem.get(task.owner.ref) ?? []), task]);
-	}
+	const byItem = Map.groupBy(tasks, (task) => (task.owner.kind === "item" ? task.owner.ref : undefined));
+	const session = byItem.get(undefined) ?? [];
 	const recentClosed = new Set(
 		session
-			.filter((task) => !isOpenTask(task.state))
+			.filter((task) => !isOpenTask(taskProgressState(task)))
 			.sort((a, b) => b.updatedAt - a.updatedAt)
 			.slice(0, CLOSED_SESSION_TASKS_SHOWN),
 	);
@@ -291,7 +300,7 @@ export function backlogSnapshot(store: BacklogStore, repo: string, now: number, 
 				metrics: metrics.get(item.ref),
 			});
 		}),
-		sessionTasks: session.filter((task) => isOpenTask(task.state) || recentClosed.has(task)),
+		sessionTasks: session.filter((task) => isOpenTask(taskProgressState(task)) || recentClosed.has(task)),
 	};
 	const byRef = new Map(snapshot.items.map((item) => [item.ref, item]));
 	const childrenOf = new Map<string, SnapshotItem[]>();

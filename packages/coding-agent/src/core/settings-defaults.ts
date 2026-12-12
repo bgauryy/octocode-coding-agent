@@ -1,3 +1,4 @@
+import { DEFAULT_MAX_POOL_SUBAGENTS } from "./rust-core/pool-limit.ts";
 import { DEFAULT_MAX_RETRY_DELAY_MS, DEFAULT_OFFLINE_INTERVAL_MS } from "@octocodeai/octocode-ai/utils/retry";
 import { RETENTION_DEFAULTS } from "../storage/retention.ts";
 import { BASH_RESULT_DEFAULT_BYTES } from "../utils/output-budget.ts";
@@ -75,7 +76,7 @@ export const SETTINGS_DEFAULTS = {
 	team: { autoBindPeerStore: true, changeNotices: true, relatedChangeNotices: true },
 	subagents: {
 		engine: "auto" as "auto" | "process",
-		maxPool: 64,
+		maxPool: DEFAULT_MAX_POOL_SUBAGENTS,
 		peerOverlapWake: true,
 	},
 	monitor: MONITOR_DEFAULTS,

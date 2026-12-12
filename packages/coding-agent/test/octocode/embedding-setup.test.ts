@@ -28,9 +28,10 @@ const saved: Record<string, string | undefined> = {};
 
 beforeEach(() => {
 	root = fs.mkdtempSync(path.join(os.tmpdir(), "octo-embed-setup-"));
-	for (const name of ["OCTOCODE_AGENT_DB", REAL_EMBEDDER_ENV]) saved[name] = process.env[name];
+	for (const name of ["OCTOCODE_AGENT_DB", REAL_EMBEDDER_ENV, "OCTOCODE_OFFLINE"]) saved[name] = process.env[name];
 	process.env.OCTOCODE_AGENT_DB = path.join(root, "home", "octocode.db");
 	process.env[REAL_EMBEDDER_ENV] = "1";
+	process.env.OCTOCODE_OFFLINE = "0";
 	resetAnnouncement();
 	clearFailure();
 	useNoticeSink(undefined);
@@ -67,6 +68,15 @@ describe("the model download line", () => {
 		noteDownloadStarted("Snowflake/snowflake-arctic-embed-s");
 		noteDownloadFinished();
 		expect(notes(cached)).toEqual([]);
+	});
+
+	it("does not announce a download or its completion offline", () => {
+		process.env.OCTOCODE_OFFLINE = "1";
+		const ctx = fakeCtx({ cwd: root });
+		useNoticeSink(ctx.ui);
+		noteDownloadStarted("Snowflake/snowflake-arctic-embed-s");
+		noteDownloadFinished();
+		expect(notes(ctx)).toEqual([]);
 	});
 
 	it("says nothing without a terminal to say it in", () => {

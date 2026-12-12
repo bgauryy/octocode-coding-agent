@@ -1,0 +1,3 @@
+{"callbacks":{"before":[{"prompt":"Read the specification"}],"after":[]},"next":{"phase":"before","index":0,"prompt":"Read the specification"}}
+{"callbacks":{"before":[{"prompt":"Read","completed":{"result":"Checked","by":"lead","at":1000}}],"after":[{"prompt":"Verify","completed":{"result":"Checked","by":"lead","at":1000}}]}}
+{"callbacks":{"before":[],"after":[{"prompt":"Review"}]}}

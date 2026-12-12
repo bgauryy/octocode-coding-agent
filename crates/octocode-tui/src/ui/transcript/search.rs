@@ -26,7 +26,7 @@ use crate::ui::cells::{self, RowText};
 pub const CELLS_PER_FRAME: usize = 48;
 /// Corpus bytes indexed per frame (at least one cell always is).
 pub const BYTES_PER_FRAME: usize = 192 * 1024;
-/// Corpora kept for the next query: by count and by text bytes, so a long session is indexed once per layout, not
+/// Corpora kept for the next query: by count and allocated text and span bytes, so a long session is indexed once per layout, not
 /// once per keystroke.
 const MAX_CORPORA: usize = 16_384;
 const MAX_CORPUS_BYTES: usize = 32 * 1024 * 1024;
@@ -43,6 +43,9 @@ pub type Fingerprint = (u64, u16, u64, bool, bool);
 pub struct Settled {
     pub generation: u64,
     pub stamp: (u64, usize),
+    pub structure: (u64, usize),
+    pub content_seq: u64,
+    pub visible: usize,
     pub layout: (u16, u64, bool, bool),
 }
 
@@ -84,6 +87,10 @@ impl Corpus {
     pub fn text_len(&self) -> usize {
         self.text.len()
     }
+
+    fn retained_bytes(&self) -> usize {
+        self.text.capacity() + self.spans.capacity() * size_of::<SpanRef>()
+    }
 }
 
 /// Builds the corpus of a cell's rows: words joined by single spaces (a row break is a space), lower-cased, opaque
@@ -116,7 +123,8 @@ pub fn build_corpus(rows: &RowText) -> Corpus {
                     pending_separator = false;
                 }
                 let start = corpus.text.len();
-                corpus.text.push_str(&line[index..end].to_ascii_lowercase());
+                corpus.text.push_str(&line[index..end]);
+                corpus.text[start..].make_ascii_lowercase();
                 corpus.spans.push(SpanRef {
                     start,
                     end: corpus.text.len(),
@@ -142,7 +150,12 @@ pub fn build_corpus(rows: &RowText) -> Corpus {
                 pending_separator = false;
             }
             let start = corpus.text.len();
-            corpus.text.push_str(&grapheme.to_lowercase());
+            if grapheme.is_ascii() {
+                corpus.text.push_str(grapheme);
+                corpus.text[start..].make_ascii_lowercase();
+            } else {
+                corpus.text.push_str(&grapheme.to_lowercase());
+            }
             corpus.spans.push(SpanRef {
                 start,
                 end: corpus.text.len(),
@@ -179,15 +192,18 @@ pub fn find(corpus: &Corpus, query: &str) -> Vec<CellMatch> {
     for (from, found) in corpus.text.match_indices(query) {
         let to = from + found.len();
         let first = corpus.spans.partition_point(|span| span.end <= from);
-        let mut segs: Vec<Seg> = Vec::new();
+        let mut segs: Vec<Seg> = Vec::with_capacity(1);
         for span in &corpus.spans[first..] {
             if span.start >= to {
                 break;
             }
             let (start, end) = if span.linear {
-                let lead = u16::try_from(from.saturating_sub(span.start)).unwrap_or(0);
-                let tail = u16::try_from(span.end.saturating_sub(to)).unwrap_or(0);
-                (span.col_start + lead, span.col_end.saturating_sub(tail))
+                let lead = u16::try_from(from.saturating_sub(span.start)).unwrap_or(u16::MAX);
+                let end = u16::try_from(to.saturating_sub(span.start)).unwrap_or(u16::MAX);
+                (
+                    span.col_start.saturating_add(lead),
+                    span.col_start.saturating_add(end).min(span.col_end),
+                )
             } else {
                 (span.col_start, span.col_end)
             };
@@ -245,6 +261,7 @@ struct CellResult {
     fingerprint: Fingerprint,
     generation: u64,
     matches: Vec<CellMatch>,
+    folded: bool,
 }
 
 /// Where the buttons of the box are, in columns of the box.
@@ -278,8 +295,11 @@ pub struct SearchState {
     pub walked: u64,
     /// What the transcript looked like when the last pass finished: a finished search stays finished until it changes.
     pub settled: Option<Settled>,
+    /// The next position in an unfinished pass, and the content changes it has already seen.
+    pub partial: Option<(Settled, usize)>,
     /// Some cell holds collapsed blocks.
     pub folded: bool,
+    first_folded: Option<usize>,
     /// The `store.transcript.search_seq` last honoured.
     pub seen_seq: u64,
     dirty: bool,
@@ -317,13 +337,15 @@ impl SearchState {
             None => self.anchor_pending = true,
         }
         self.dirty = true;
-        self.progress = if normalize_query(&self.query).is_empty() {
+        let empty = self.query.trim().is_empty();
+        self.progress = if empty {
             Some(Progress::Idle)
         } else {
             Some(Progress::Pending)
         };
-        if normalize_query(&self.query).is_empty() {
-            self.matches.clear();
+        if empty {
+            self.matches = Vec::new();
+            self.results = HashMap::new();
             self.selected = None;
             self.selected_key = None;
         }
@@ -439,7 +461,7 @@ impl SearchState {
 
     /// Asks for the next (`1`) or previous (`-1`) match.
     pub fn navigate(&mut self, direction: i8) {
-        if normalize_query(&self.query).is_empty() {
+        if self.query.trim().is_empty() {
             return;
         }
         self.mode = Some(if direction < 0 {
@@ -461,6 +483,24 @@ impl SearchState {
         self.generation
     }
 
+    /// Advance in the finished list without rebuilding every match on each Enter.
+    pub(super) fn navigate_ready(&mut self, now: &Settled) -> bool {
+        if self.settled.as_ref() != Some(now) || self.dirty || self.partial.is_some() {
+            return false;
+        }
+        let count = self.matches.len();
+        let index = match self.mode {
+            Some(Select::Next) if count > 0 => Some(self.selected.map_or(0, |i| (i + 1) % count)),
+            Some(Select::Previous) if count > 0 => {
+                Some(self.selected.map_or(count - 1, |i| (i + count - 1) % count))
+            }
+            Some(Select::Next | Select::Previous) => None,
+            _ => return false,
+        };
+        self.remember(index);
+        true
+    }
+
     /// Whether the last pass finished against exactly `now` and nothing is waiting on it (no jump to a match, no new
     /// result to list): the per-cell walk would find every result fresh again.
     pub fn is_settled(&self, now: &Settled) -> bool {
@@ -472,71 +512,103 @@ impl SearchState {
 
     /// Whether there is anything to search for.
     pub fn is_searching(&self) -> bool {
-        self.open && !normalize_query(&self.query).is_empty()
+        self.open && !self.query.trim().is_empty()
     }
 
     /// Indexes one cell: builds (or reuses) its corpus and matches the query. Returns the corpus text size.
-    pub fn process(&mut self, id: &CellId, fingerprint: Fingerprint, rows: &RowText) -> usize {
-        let query = normalize_query(&self.query);
+    #[cfg(test)]
+    fn process(&mut self, id: &CellId, fingerprint: Fingerprint, rows: &RowText) -> usize {
+        self.process_with(id, fingerprint, &normalize_query(&self.query), || {
+            Arc::new(rows.clone())
+        })
+    }
+
+    /// Amortize removals over a batch, as the layout cache does. An append needs no scan.
+    pub(super) fn trim(&mut self, live: usize, alive: impl Fn(&CellId) -> bool) {
+        if self.results.len().max(self.corpora.len()) <= live + 256 {
+            return;
+        }
+        self.results.retain(|id, _| alive(id));
+        self.corpora.retain(|id, _| alive(id));
+        self.corpus_bytes = self.corpora.values().map(|(_, c)| c.retained_bytes()).sum();
+    }
+
+    /// Reading rows can rebuild an evicted layout. A query-only change needs just the cached corpus.
+    pub(super) fn process_with(
+        &mut self,
+        id: &CellId,
+        fingerprint: Fingerprint,
+        query: &str,
+        rows: impl FnOnce() -> Arc<RowText>,
+    ) -> usize {
         let corpus = match self.corpora.get(id) {
             Some((known, corpus)) if *known == fingerprint => corpus.clone(),
             _ => {
-                if self.corpora.len() >= MAX_CORPORA || self.corpus_bytes > MAX_CORPUS_BYTES {
-                    self.corpora.clear();
-                    self.corpus_bytes = 0;
+                if let Some((_, old)) = self.corpora.remove(id) {
+                    self.corpus_bytes -= old.retained_bytes();
                 }
-                let corpus = Arc::new(build_corpus(rows));
-                self.corpus_bytes += corpus.text_len();
-                if let Some((_, old)) = self
-                    .corpora
-                    .insert(id.clone(), (fingerprint, corpus.clone()))
+                let corpus = Arc::new(build_corpus(&rows()));
+                let bytes = corpus.retained_bytes();
+                // Keep the cached prefix when a long scan reaches the budget. Clearing it here
+                // would rebuild every layout on every keystroke in a session over the limit.
+                if self.corpora.len() < MAX_CORPORA && bytes <= MAX_CORPUS_BYTES - self.corpus_bytes
                 {
-                    self.corpus_bytes = self.corpus_bytes.saturating_sub(old.text_len());
+                    self.corpus_bytes += bytes;
+                    self.corpora
+                        .insert(id.clone(), (fingerprint, corpus.clone()));
                 }
                 corpus
             }
         };
-        let matches = find(&corpus, &query);
+        let matches = find(&corpus, query);
         self.results.insert(
             id.clone(),
             CellResult {
                 fingerprint,
                 generation: self.generation,
                 matches,
+                folded: corpus.folded,
             },
         );
         self.dirty = true;
         corpus.text_len()
     }
 
-    /// Whether any indexed cell holds collapsed blocks.
-    fn any_folded(&self) -> bool {
-        self.corpora.values().any(|(_, corpus)| corpus.folded)
+    #[cfg(test)]
+    fn finalize(&mut self, ids: &[&CellId]) -> bool {
+        self.finalize_from(0, ids.iter().copied())
     }
 
-    /// Everything is indexed: lists the matches in transcript order and picks the selected one. Returns whether
-    /// the selection changed in a way that should be revealed.
-    pub fn finalize(&mut self, ids: &[&CellId]) -> bool {
+    /// Reuse a completed prefix when only the tail changed. A new query or structural change
+    /// starts at zero, even if every remaining cell already has a cached result.
+    pub(super) fn finalize_from<'a>(
+        &mut self,
+        start: usize,
+        ids: impl Iterator<Item = &'a CellId>,
+    ) -> bool {
         self.progress = Some(Progress::Done);
-        self.folded = self.any_folded();
         let mode = self.mode.unwrap_or(Select::Retain);
-        if !self.dirty && mode == Select::Retain {
-            return false;
-        }
         self.dirty = false;
         let previous = self.selected_key.clone();
-        self.matches.clear();
-        for (cell_idx, id) in ids.iter().enumerate() {
-            if let Some(result) = self.results.get(*id) {
+        self.matches
+            .truncate(self.matches.partition_point(|found| found.cell_idx < start));
+        self.first_folded = self.first_folded.filter(|&idx| idx < start);
+        for (offset, id) in ids.enumerate() {
+            if let Some(result) = self.results.get(id) {
+                let cell_idx = start + offset;
+                if result.folded {
+                    self.first_folded.get_or_insert(cell_idx);
+                }
                 for inner in 0..result.matches.len() {
                     self.matches.push(MatchRef {
                         cell_idx,
-                        id: (*id).clone(),
+                        id: id.clone(),
                         inner,
                     });
                 }
             }
         }
+        self.folded = self.first_folded.is_some();
         let count = self.matches.len();
         let exact = previous.and_then(|(id, row, col)| {
             self.matches.iter().position(|found| {
@@ -573,6 +645,11 @@ impl SearchState {
                 }
             })
         };
+        self.remember(selected);
+        mode != Select::Retain && selected.is_some()
+    }
+
+    fn remember(&mut self, selected: Option<usize>) {
         self.selected = selected;
         self.selected_key = selected.and_then(|index| {
             let found = self.matches.get(index)?;
@@ -580,7 +657,6 @@ impl SearchState {
             Some((found.id.clone(), seg.row, seg.start))
         });
         self.mode = Some(Select::Retain);
-        mode != Select::Retain && selected.is_some()
     }
 
     /// The first segment of a match.
@@ -598,6 +674,7 @@ impl SearchState {
     pub fn cell_matches(&self, id: &CellId) -> &[CellMatch] {
         self.results
             .get(id)
+            .filter(|r| r.generation == self.generation)
             .map_or(&[][..], |result| result.matches.as_slice())
     }
 
@@ -857,6 +934,41 @@ mod tests {
     }
 
     const FP: Fingerprint = (1, 80, 0, false, false);
+
+    #[test]
+    fn a_full_index_reuses_its_prefix_and_counts_span_storage() {
+        let mut search = SearchState::default();
+        search.insert("needle");
+        let line = rows(&["needle λ"]);
+        let retained = build_corpus(&line).retained_bytes();
+        assert!(retained > "needle λ".len());
+        search.process(&id("first"), FP, &line);
+        assert_eq!(search.corpus_bytes, retained);
+        search.corpus_bytes = MAX_CORPUS_BYTES - 1;
+        search.process(&id("next"), FP, &line);
+        assert!(!search.corpora.contains_key(&id("next")));
+        assert_eq!(search.cell_matches(&id("next")).len(), 1);
+        search.process_with(&id("first"), FP, "λ", || panic!("re-read cached rows"));
+        assert_eq!(search.corpus_bytes, MAX_CORPUS_BYTES - 1);
+    }
+
+    #[test]
+    fn removed_cells_and_cleared_queries_release_results() {
+        let mut search = SearchState::default();
+        search.insert("needle");
+        let line = rows(&["needle"]);
+        for n in 0..300 {
+            search.process(&CellId::Local(n), FP, &line);
+        }
+        search.trim(1, |cell| *cell == CellId::Local(1));
+        assert_eq!(search.corpora.len(), 1);
+        assert_eq!(search.results.len(), 1);
+        assert_eq!(search.corpus_bytes, build_corpus(&line).retained_bytes());
+        search.query.clear();
+        search.changed();
+        assert_eq!(search.results.capacity(), 0);
+        assert_eq!(search.matches.capacity(), 0);
+    }
 
     fn styles() -> BoxStyles {
         BoxStyles {

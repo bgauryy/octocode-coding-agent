@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
+import { normalizeProviders } from "./normalize.ts";
+import { stripJsonComments } from "@octocodeai/octocode-common/json";
+import { stripBom } from "@octocodeai/octocode-common/text";
 import { CONFIG_DIR_NAME } from "../../config.ts";
 
 /**
@@ -14,7 +17,18 @@ export interface ModelsProject {
 
 /** The project models.json files in precedence order: Octocode's, then Pi's (only with Pi compatibility on). */
 export function projectModelsPaths(cwd: string, piEnabled: boolean): string[] {
-	return [join(cwd, CONFIG_DIR_NAME, "models.json"), ...(piEnabled ? [join(cwd, ".pi", "models.json")] : [])];
+	return projectModelSources(cwd, piEnabled).map((source) => source.path);
+}
+
+export function projectModelSources(cwd: string, piEnabled: boolean) {
+	return [
+		...modelFilesIn(join(cwd, CONFIG_DIR_NAME), "octocode").map((path) => ({ path, origin: "Octocode" as const })),
+		...(piEnabled ? modelFilesIn(join(cwd, ".pi"), "pi").map((path) => ({ path, origin: "Pi" as const })) : []),
+	];
+}
+
+export function modelFilesIn(dir: string, product: "octocode" | "pi"): string[] {
+	return [join(dir, "models.json"), ...(product === "octocode" ? [join(dir, "agent", "models.json")] : [])];
 }
 
 /** The warning for a project models.json that exists but was not read because the folder is not trusted. */
@@ -73,7 +87,9 @@ function untrustedDefinitionHint(
 	for (const { path, cwd } of files) {
 		let providers: unknown;
 		try {
-			providers = (JSON.parse(readFileSync(path, "utf-8")) as { providers?: unknown }).providers;
+			const data: unknown = JSON.parse(stripJsonComments(stripBom(readFileSync(path, "utf-8"))));
+			if (!isRecord(data) || normalizeProviders(data)) continue;
+			providers = data.providers;
 		} catch {
 			continue; // unreadable or invalid: the load already says so when trusted
 		}

@@ -1167,3 +1167,74 @@ fn the_menu_is_built_once_per_catalog() {
     assert!(!std::rc::Rc::ptr_eq(&first, &next));
     assert_eq!(next.len(), 3, "a changed catalog builds again");
 }
+
+#[test]
+#[ignore = "manual large workspace autocomplete measurement"]
+fn large_index_typing_cost() {
+    let mut rig = Rig::new(&[]);
+    rig.store.session.files = Arc::new(
+        (0..30_000)
+            .map(|n| format!("src/package{n:05}/agent.rs"))
+            .collect(),
+    );
+    let mut elapsed = Vec::new();
+    for ch in "@agent".chars() {
+        let start = Instant::now();
+        rig.press(key(KeyCode::Char(ch)));
+        elapsed.push(start.elapsed().as_micros());
+    }
+    let start = Instant::now();
+    wait_for_ranking(&mut rig);
+    assert_eq!(rig.view.popup.items.len(), MAX_PATH_SUGGESTIONS);
+    println!(
+        "autocomplete: key handling us {elapsed:?}, remaining wait us {}",
+        start.elapsed().as_micros()
+    );
+}
+
+fn wait_for_ranking(rig: &mut Rig) {
+    let start = Instant::now();
+    while rig.view.popup.indexing {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "file search did not settle"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+        rig.view.popup.sync(&rig.store);
+    }
+}
+
+#[test]
+fn large_rankings_follow_the_current_query_and_index_only() {
+    let mut rig = Rig::new(&[]);
+    let make_index = |name: &str| {
+        let mut paths = (0..3_000)
+            .map(|n| format!("docs/file{n:04}.rs"))
+            .collect::<Vec<_>>();
+        paths.push(format!("source/{name}.rs"));
+        Arc::new(paths)
+    };
+    rig.store.session.files = make_index("needle");
+    rig.type_text("@needle");
+    assert!(rig.view.popup.indexing);
+    assert!(rig.view.popup.items.is_empty());
+    // Exercise the pending snapshot before the next sync can collect the background result.
+    assert_eq!(
+        keys::confirm(&mut rig.view, &rig.store),
+        KeyOutcome::consumed()
+    );
+    assert_eq!(rig.store.editor.text(), "@needle");
+    wait_for_ranking(&mut rig);
+    assert_eq!(rig.labels(), vec!["needle.rs"]);
+    rig.store.session.files = make_index("needle2");
+    rig.view.popup.sync(&rig.store);
+    assert!(rig.view.popup.items.is_empty());
+    wait_for_ranking(&mut rig);
+    assert_eq!(rig.labels(), vec!["needle2.rs"]);
+    rig.press(key(KeyCode::Backspace));
+    rig.press(key(KeyCode::Esc));
+    assert!(!rig.view.popup.is_open());
+    rig.type_text(" @file0010");
+    wait_for_ranking(&mut rig);
+    assert_eq!(rig.labels(), vec!["file0010.rs"]);
+}

@@ -1,10 +1,20 @@
-import { readWorkspaceIdentity } from "../../storage/workspace.ts";
+import { putBounded } from "../../utils/bounded-map.ts";
+import {
+	matchesWorkspace,
+	scopedSessions,
+	withSegments,
+	type HistorySession,
+	type HistoryFile,
+	type ScopedSession,
+} from "./archive/scope.ts";
+export { historyFiles, type HistorySession, type HistoryFile } from "./archive/scope.ts";
+import { historyRoots } from "./history-roots.ts";
 import { registeredWorkspace } from "../../storage/workspace-database.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { archiveFolder, ownArchives, type Segment, segmentFiles, segmentsIn, sessionLineage } from "./archive.ts";
-import { PARENT_SESSION_ENV, TEAM_WORKSPACE_ENV } from "@octocodeai/octocode-common/env";
+import { ownArchives } from "./archive.ts";
+
 import { HISTORY_BYTES, scanCursor, scanHistory, scanResume } from "./search.ts";
 import { sessionsRoot } from "../shared/home.ts";
 import { hitAnchors } from "./archive/entries.ts";
@@ -18,22 +28,6 @@ import { isWithin } from "@octocodeai/octocode-common/paths";
  * the same repository (their record names it) are its repository's history. Each of those reads without asking
  * (`readableHistory`); another repository's asks. The `archive` tool searches and reads them here.
  */
-
-type Relation = "this session" | "forked from" | "parent session" | "same repository";
-
-export interface HistorySession {
-	/** The session's folder name (its id as a folder name). */
-	id: string;
-	/** Scope verified from the active checkout or the explicitly inherited parent checkout. */
-	workspaceId: string;
-	/** Its archive folder. */
-	folder: string;
-	relation: Relation;
-	record?: RecordHeader;
-	segments: Segment[];
-	/** Its segment files as `segmentFiles` listed them with `segments`; `historyFiles` lists the folder when absent. */
-	segmentFiles?: ReadonlyArray<{ n: number; name: string }>;
-}
 
 /** The session folder and archive folder `file` is in, when it is inside an archive under the sessions root. */
 function archiveOwner(file: string, env: NodeJS.ProcessEnv): { id: string; folder: string } | undefined {
@@ -52,7 +46,8 @@ export function readableHistory(file: string, cwd: string, env: NodeJS.ProcessEn
 	if (ownArchives(env).some((dir) => isWithin(canonicalPath(file), canonicalPath(dir)))) return true;
 	const owner = archiveOwner(file, env);
 	if (!owner) return false;
-	return readRecordHeader(owner.folder)?.repository === registeredWorkspace(cwd).id;
+	const record = readRecordHeader(owner.folder);
+	return !!record && matchesWorkspace(record, registeredWorkspace(cwd).id);
 }
 
 /** Each archive record header read so far in this process, by folder, with the stamp of the file it was read from. */
@@ -71,69 +66,16 @@ function cachedRecordHeader(folder: string): RecordHeader | undefined {
 	const known = headers.get(folder);
 	if (known?.stamp === stamp) return known.record;
 	const record = readRecordHeader(folder);
-	headers.set(folder, { stamp, record });
+	putBounded(headers, folder, { stamp, record }, 4096);
 	return record;
 }
-
-/** A session of the history scope, before its segments are read. */
-type ScopedSession = Omit<HistorySession, "segments">;
 
 /**
  * The sessions this session may read, in search order (`historyScope`), with their records but not their segments: what
  * a repair before a read needs (`archive/repair-stamps.ts`), at the cost of a directory listing and a stat per session.
  */
 export function historySessions(cwd: string, env: NodeJS.ProcessEnv = process.env): ScopedSession[] {
-	const key = registeredWorkspace(cwd).id;
-	const seen = new Set<string>();
-	const sessions: ScopedSession[] = [];
-	const add = (folder: string, relation: Relation, record = cachedRecordHeader(folder)) => {
-		const id = path.basename(path.dirname(folder));
-		if (seen.has(id)) return;
-		seen.add(id);
-		const parentRoot = relation === "parent session" ? env[TEAM_WORKSPACE_ENV] : undefined;
-		const workspaceId = parentRoot && path.isAbsolute(parentRoot) ? registeredWorkspace(parentRoot).id : key;
-		sessions.push({ id, workspaceId, folder, relation, ...(record ? { record } : {}) });
-	};
-	const byId = (id: string | undefined, relation: Relation) => {
-		if (!id) return;
-		try {
-			add(archiveFolder(id, env), relation);
-		} catch {
-			// An id that cannot name a folder has no history.
-		}
-	};
-	add(archiveFolder(undefined, env), "this session");
-	for (const id of sessionLineage()) byId(id, "forked from");
-	byId(env[PARENT_SESSION_ENV]?.trim(), "parent session");
-
-	const root = sessionsRoot(env);
-	let names: string[] = [];
-	try {
-		names = fs.readdirSync(root);
-	} catch {
-		// No sessions folder: no other history.
-	}
-	const canonicalRoot = canonicalPath(root);
-	/** Whether a record's checkout is this repository's, by checkout path: most records share a few checkouts. */
-	const sameCheckout = new Map<string, boolean>();
-	const ours = (workspace: string) => {
-		let known = sameCheckout.get(workspace);
-		if (known === undefined) {
-			known = !fs.existsSync(workspace) || readWorkspaceIdentity(workspace)?.id === key;
-			sameCheckout.set(workspace, known);
-		}
-		return known;
-	};
-	const others = names.flatMap((name) => {
-		if (seen.has(name)) return [];
-		const folder = path.join(root, name, "archive");
-		const record = cachedRecordHeader(folder);
-		if (record?.repository !== key || !ours(record.workspace)) return [];
-		return canonicalPath(folder) === path.join(canonicalRoot, name, "archive") ? [{ folder, record }] : [];
-	});
-	others.sort((a, b) => (b.record.lastActive ?? "").localeCompare(a.record.lastActive ?? ""));
-	for (const { folder, record } of others) add(folder, "same repository", record);
-	return sessions;
+	return scopedSessions(historyRoots(registeredWorkspace(cwd).id, env), cachedRecordHeader);
 }
 
 /**
@@ -142,36 +84,7 @@ export function historySessions(cwd: string, env: NodeJS.ProcessEnv = process.en
  * with neither a record nor a segment is left out.
  */
 export function historyScope(cwd: string, env: NodeJS.ProcessEnv = process.env): HistorySession[] {
-	return historySessions(cwd, env).flatMap((session) => {
-		// One listing per folder serves both the segments and `historyFiles`.
-		const files = segmentFiles(session.folder);
-		const segments = segmentsIn(session.folder, files);
-		return session.record || segments.length ? [{ ...session, segments, segmentFiles: files }] : [];
-	});
-}
-
-/** One file of a session's history: its record, or a segment. */
-export interface HistoryFile {
-	file: string;
-	session: Pick<HistorySession, "id" | "relation">;
-	/** `record`, or `segment <n> · <TL;DR>`. */
-	label: string;
-}
-
-/** The files of `sessions` in search order: each session's record, then its segments newest first. */
-export function historyFiles(sessions: readonly HistorySession[]): HistoryFile[] {
-	return sessions.flatMap((session) => {
-		const tldr = new Map(session.segments.map((segment) => [segment.n, segment.tldr]));
-		const record = session.record
-			? [{ file: path.join(session.folder, RECORD_FILE), session, label: "record: goal and ending" }]
-			: [];
-		const segments = [...(session.segmentFiles ?? segmentFiles(session.folder))].reverse().map(({ n, name }) => ({
-			file: path.join(session.folder, name),
-			session,
-			label: `segment ${n}${tldr.get(n) ? ` · ${tldr.get(n)}` : ""}`,
-		}));
-		return [...record, ...segments];
-	});
+	return withSegments(historySessions(cwd, env));
 }
 
 /** The files of `files` that are `target` or inside it (a session's archive folder); none when it names none of them. */

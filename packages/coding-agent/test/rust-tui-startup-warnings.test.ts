@@ -162,6 +162,7 @@ describe("rust-tui warning fixes", () => {
 		const env = await createBridgeRuntime();
 		cleanups.push(env.cleanup);
 		const bridge = new Bridge(env.runtime, peer.client, helloFrame());
+		await peer.connected;
 		await bridge.bind();
 		bridge.greet();
 
@@ -214,6 +215,7 @@ describe("rust-tui warning fixes", () => {
 			sent.push(frame);
 		});
 		const bridge = new Bridge(env.runtime, peer.client, helloFrame());
+		await peer.connected;
 
 		bridge.notice("Just FYI", "info");
 		expect(getWarningRegistry().list()).toHaveLength(0);
@@ -269,6 +271,7 @@ describe("rust-tui warning fixes", () => {
 			sent.push(frame);
 		});
 		const bridge = new Bridge(env.runtime, peer.client, helloFrame());
+		await peer.connected;
 
 		startupNotices(bridge);
 		const warningNotices = sent.filter(

@@ -25,8 +25,7 @@ import {
 import { createEventOutput, waitForEventBackpressure } from "../event-output.ts";
 import { headlessCommandActions } from "../headless-actions.ts";
 import { handleTerminationSignals } from "../termination-signals.ts";
-import { createEventLines } from "../event-lines.ts";
-import { toJsonEvent } from "../json-event.ts";
+import { createJsonEventLines } from "../json-event.ts";
 import { childProgressOutput, toLeanJsonEvent } from "../json-event-lean.ts";
 import { drainDbWriters } from "../../storage/database.ts";
 import { attachJsonlLineReader, serializeJsonLine } from "@octocodeai/octocode-common/jsonl";
@@ -74,10 +73,10 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime, options: RpcM
 		writeRawStdout(serializeJsonLine(obj));
 	};
 	// Lean events repeat no message; the default ones write a large message's serialized text again (`event-lines.ts`).
-	const eventLines = createEventLines();
+	const eventLines = createJsonEventLines();
 	const queueEvent = createEventOutput<AgentSessionEvent>((event) => {
 		if (options.leanEvents) output(toLeanJsonEvent(event));
-		else for (const piece of eventLines(toJsonEvent(event))) writeRawStdout(piece);
+		else for (const piece of eventLines(event)) writeRawStdout(piece);
 	});
 
 	const outputEvent =

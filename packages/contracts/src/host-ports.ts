@@ -120,8 +120,8 @@ const ToolExecuteRequest = Type.Object(
 );
 const ToolExecuteChunk = Type.Object({ partial: HostToolResultSchema }, closed);
 
-/** The call carries nothing: the host builds the request from its own context. */
-const ModelStreamRequest = Type.Object({}, closed);
+/** The host builds the provider request from its own context. The runtime bounds outstanding partial snapshots. */
+const ModelStreamRequest = Type.Object({ maxPendingUpdates: Type.Optional(u32(1)) }, closed);
 const ModelStreamChunk = Type.Object(
 	{
 		event: Json(),

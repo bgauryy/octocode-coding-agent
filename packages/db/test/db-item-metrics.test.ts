@@ -127,6 +127,27 @@ describe("item usage", () => {
 });
 
 describe("batched reads", () => {
+	it("uses one bound list even beyond SQLite's variable limit", () => {
+		itemMetrics.ensure(agent.db);
+		const id = item(1, 1000);
+		itemMetrics.add(agent.db, [usage({ cost: 2 })]);
+		const ids = Array.from({ length: 250_001 }, (_, i) => i + 1);
+		expect(itemMetrics.totals(agent.db, "w1", ids).get(1)?.cost).toBe(2);
+		expect(itemMetrics.currentSince(agent.db, ids).get(id)).toBe(1000);
+	});
+	it("counts each shared row only once for each requested item", () => {
+		const unattributed = { itemSeq: 0, basis: "unattributed" as const };
+		itemMetrics.add(agent.db, [
+			usage({ ...unattributed, held: "B2,B2,B11", cost: 1 }),
+			usage({ ...unattributed, held: "B11,B2", cost: 2 }),
+			usage({ ...unattributed, held: "B11,B2", sessionId: "other", cost: 4 }),
+			usage({ ...unattributed, held: "B2", workspaceId: "other", cost: 10 }),
+			usage({ ...unattributed, held: "B1", cost: 0 }),
+		]);
+		expect(itemMetrics.shared(agent.db, "w1", [2, 1, 2])).toEqual(new Map([[2, 7]]));
+		expect(itemMetrics.shared(agent.db, "w1", [])).toEqual(new Map());
+	});
+
 	it("return what the per-item reads return, keyed by item, without creating tables", () => {
 		const before = agent.db.prepare("SELECT count(*) AS n FROM sqlite_schema").get()!.n;
 		expect(itemMetrics.bySessionFor(agent.db, "w1", [1, 2])).toEqual(new Map());

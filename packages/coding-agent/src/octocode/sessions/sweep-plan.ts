@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { type Retention, resolveRetention } from "../../storage/retention.ts";
-import type { SessionExtra } from "../../../../db/src/api.ts";
+import { sessions, transcripts } from "../../../../db/src/api.ts";
 import { mayRemoveArchive } from "../archive/retention.ts";
 import { liveJobFiles } from "../files/bash-jobs/records.ts";
 import { PID_SESSION_PREFIX } from "../shared/home.ts";
@@ -9,18 +9,9 @@ import { processAlive } from "../shared/process.ts";
 import { staleEntries } from "../shared/sweep.ts";
 import { DAY_MS } from "../shared/util.ts";
 import { shotsDir } from "../subagents/screenshots.ts";
-import { idleSince, pathSize, realDirectory } from "./sweep-fs.ts";
+import { idleSince, measureEntry, pathSize, plannedSidecars, realDirectory } from "./sweep-fs.ts";
 import { namedByCheckpoint } from "./sweep-named.ts";
-import {
-	folderName,
-	running,
-	scanTranscripts,
-	type SweepScope,
-	sessionIds,
-	sweepScopes,
-	type Transcript,
-	unreadableDirs,
-} from "./sweep-listing.ts";
+import { folderName, bindPlan, running, scanScopes, sessionIds, sweepScopes, unreadableDirs } from "./sweep-listing.ts";
 import type { SweepCandidate, SweepPlan } from "./sweep-types.ts";
 import type { SessionIndex } from "./store.ts";
 
@@ -113,7 +104,16 @@ export async function planSweep(
 	const now = options.now ?? Date.now();
 	const env = options.env ?? process.env;
 	const retention = options.retention ?? resolveRetention(env);
-	const plan: SweepPlan = { at: now, retention, candidates: [], forgets: [], orphans: [], skipped: [] };
+	const plan: SweepPlan = {
+		at: now,
+		retention,
+		owners: [],
+		mirrorFiles: [],
+		candidates: [],
+		forgets: [],
+		orphans: [],
+		skipped: [],
+	};
 	const { days, sessionDays } = retention;
 	if (days === 0 && sessionDays === 0) return plan;
 	const outputMs = days * DAY_MS;
@@ -125,33 +125,28 @@ export async function planSweep(
 	const { scopes, skipped } = await sweepScopes(index.agent.db, env);
 	plan.skipped.push(...skipped);
 
-	const rows = index.all();
+	const rows = sessions.retentionRows(index.agent.db);
+	const mirrors = transcripts.filePaths(index.agent.mirror.db);
 	const byId = new Map(rows.map((row) => [row.id, row] as const));
 	const extras = new Map(rows.flatMap((row) => folderName(row.id).map((name) => [name, row] as const)));
 	// A session in an unreadable dir is not listed but may still exist: it counts as listed. A row without a dir may be one.
-	const unlistable = (row: SessionExtra) => unreadable.size > 0 && (row.dir === null || unreadable.has(row.dir));
+	const unlistable = (row: (typeof rows)[number]) =>
+		unreadable.size > 0 && (row.dir === null || unreadable.has(row.dir));
 	const listedIds = new Set([...ids, ...rows.filter(unlistable).map((row) => row.id)]);
 
 	// Phase 1: every scope's transcripts, so a session found in any workspace counts as listed everywhere.
-	const scanned: { scope: SweepScope; files: Transcript[] }[] = [];
-	for (const scope of scopes) {
-		const { files, unreadable: bad } = await scanTranscripts(scope);
-		if (bad) {
-			plan.skipped.push({ path: bad, reason: "transcript directory cannot be read; its sessions are kept" });
-			for (const file of files) listedIds.add(file.id);
-			continue;
-		}
-		for (const file of files) listedIds.add(file.id);
-		scanned.push({ scope, files });
-	}
+	const { scanned, protectedNames } = await scanScopes(scopes, byId, mirrors, listedIds, current, plan.skipped);
 	const listed = new Set([...listedIds].flatMap(folderName));
 	const currentName = current ? folderName(current)[0] : undefined;
 
 	const add = async (candidate: Omit<SweepCandidate, "bytes">) => {
-		plan.candidates.push({ ...candidate, bytes: await pathSize(candidate.path) });
+		const measure =
+			candidate.idleBefore !== undefined
+				? await measureEntry(candidate.path)
+				: { bytes: await pathSize(candidate.path) };
+		plan.candidates.push({ ...candidate, ...measure });
 	};
 	const expired = new Set<string>();
-	const kept = new Set<string>(currentName ? [currentName] : []);
 	const present = new Set<string>();
 
 	for (const { scope, files } of scanned) {
@@ -161,7 +156,8 @@ export async function planSweep(
 				const row = byId.get(file.id);
 				if (now - file.mtime <= sessionMs || file.id === current || running(row)) continue;
 				const name = folderName(file.id)[0];
-				const folders = name ? scope.folderRoots.map((root) => path.join(root, name)) : [];
+				if (!name || protectedNames.has(name)) continue;
+				const folders = scope.folderRoots.map((root) => path.join(root, name));
 				const existing: string[] = [];
 				let removable = true;
 				for (const folder of folders) {
@@ -171,6 +167,8 @@ export async function planSweep(
 						removable = false;
 				}
 				if (!removable) continue;
+				const sidecars = await plannedSidecars(file.siblings);
+				if (!sidecars) continue;
 				const reason = `transcript idle ${daysAgo(now, file.mtime)} days (sessionDays ${sessionDays})`;
 				for (const folder of existing) {
 					await add({ kind: "session-folder", path: folder, root: path.dirname(folder), reason, session: file.id });
@@ -182,9 +180,11 @@ export async function planSweep(
 					reason,
 					session: file.id,
 					mtime: file.mtime,
+					stamp: file.stamp,
+					sidecars,
 				});
 				plan.forgets.push({ id: file.id, reason });
-				if (name) expired.add(name);
+				expired.add(name);
 			}
 		}
 	}
@@ -192,6 +192,7 @@ export async function planSweep(
 	if (days > 0) {
 		for (const { scope } of scanned) {
 			if (!scope.durable || !scope.temp) continue;
+			const retainedHere = new Set<string>();
 			const roots = [...new Set([scope.durable, scope.temp])];
 			const entries = await Promise.all(
 				roots.map((folder) => fs.promises.readdir(folder, { withFileTypes: true }).catch(() => [])),
@@ -203,14 +204,20 @@ export async function planSweep(
 					.map((entry) => entry.name),
 			);
 			for (const name of names) {
-				if (expired.has(name)) continue;
+				if (expired.has(name) || protectedNames.has(name)) continue;
 				present.add(name);
-				if (name === currentName) continue;
+				if (name === currentName) {
+					retainedHere.add(name);
+					continue;
+				}
 				const folders = [...new Set(roots.map((root) => path.join(root, name)))];
 				const stats = await Promise.all(folders.map((folder) => fs.promises.lstat(folder).catch(() => undefined)));
 				if (stats.some((stat) => stat && !stat.isDirectory())) continue;
 				const last = Math.max(...(await Promise.all(folders.map(lastWrite))));
 				const extra = extras.get(name);
+				// Listed sessions may still have older output in the shared global root.
+				if (extra?.workspace_id && extra.workspace_id !== scope.workspaceId && (scope.workspaceId || !listed.has(name)))
+					continue;
 				const pid = name.startsWith(PID_SESSION_PREFIX) ? Number(name.slice(PID_SESSION_PREFIX.length)) : undefined;
 				// A `_pid-<n>` folder names its process; no session row (or team row) exists for a session-less process.
 				const stale =
@@ -228,14 +235,15 @@ export async function planSweep(
 								reason,
 								idleBefore: now - outputMs,
 								...(pid === undefined ? {} : { pid }),
-								...(extra ? { session: extra.id } : {}),
+								...(pid === undefined ? { session: extra?.id ?? name } : {}),
 							});
 					}
 					if (extra) plan.forgets.push({ id: extra.id, reason });
-				} else kept.add(name);
+				} else {
+					retainedHere.add(name);
+				}
 			}
-			for (const name of kept) {
-				if (!names.has(name)) continue;
+			for (const name of retainedHere) {
 				const owner = extras.get(name);
 				const own = owner ? { session: owner.id } : {};
 				const cutoff = now - outputMs;
@@ -297,7 +305,7 @@ export async function planSweep(
 					const measured = await Promise.all(
 						retainedTmp.map(async (entry) => ({
 							path: entry,
-							bytes: await pathSize(entry),
+							...(await measureEntry(entry)),
 							newest: await newestTreeWrite(entry),
 						})),
 					);
@@ -316,6 +324,7 @@ export async function planSweep(
 								root: scope.scratch,
 								reason: "scratch exceeds 256 MiB cap",
 								bytes: item.bytes,
+								stamp: item.stamp,
 								idleBefore: idleCutoff,
 							});
 							totalBytes -= item.bytes;
@@ -340,21 +349,15 @@ export async function planSweep(
 		const seenWorkspaces = new Set(scanned.flatMap(({ scope }) => (scope.workspaceId ? [scope.workspaceId] : [])));
 		const planned = new Set(plan.forgets.map((entry) => entry.id));
 		// A row that still names a transcript file keeps its mirror: the database's own orphan rule ages it out.
-		const withFile = new Set(index.catalog().map((row) => row.id));
 		for (const [name, extra] of extras) {
-			const known = !withFile.has(extra.id) && (!extra.workspace_id || seenWorkspaces.has(extra.workspace_id));
+			if (protectedNames.has(name) || (extra.workspace_id && !seenWorkspaces.has(extra.workspace_id))) continue;
 			const orphan = !listedIds.has(extra.id) && !running(extra) && extra.id !== current;
-			if (orphan && (!extra.workspace_id || seenWorkspaces.has(extra.workspace_id))) plan.orphans.push(extra.id);
-			if (
-				known &&
-				!planned.has(extra.id) &&
-				!kept.has(name) &&
-				!listed.has(name) &&
-				!present.has(name) &&
-				!running(extra)
-			)
+			if (!orphan) continue;
+			plan.orphans.push(extra.id);
+			if (extra.file === null && !planned.has(extra.id) && !present.has(name))
 				plan.forgets.push({ id: extra.id, reason: "no transcript and no session folder left" });
 		}
 	}
+	await bindPlan(plan, byId, mirrors);
 	return plan;
 }

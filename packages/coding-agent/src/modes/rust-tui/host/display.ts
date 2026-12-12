@@ -169,7 +169,6 @@ export function noticeLine(kind: NoticeKind, message: string, pad: number, expan
 }
 
 import { countProblem } from "./problems.ts";
-export { countProblem } from "./problems.ts";
 
 export function showError(host: DisplayHost, errorMessage: string): void {
 	countProblem(host);

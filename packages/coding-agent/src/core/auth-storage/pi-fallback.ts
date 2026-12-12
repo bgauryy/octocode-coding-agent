@@ -1,3 +1,4 @@
+import { watchFileChanges } from "@octocodeai/octocode-common/watch-file";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -25,7 +26,7 @@ interface FallbackCredentialOptions {
 
 /**
  * Octocode's credential store with Pi's `auth.json` files as a read-only fallback. A provider with an Octocode
- * credential, or with an `apiKey` in Octocode's own models.json, never sees Pi's; every write (login, refresh, logout)
+ * credential, or with an explicit key source in Octocode's own models.json, never sees Pi's; every write (login, refresh, logout)
  * goes to Octocode's store, so a refreshed Pi OAuth token is saved in Octocode's file and Pi's files are never changed.
  * A Pi key held in a secret command (`!cmd`) is not used (a later file's entry is): its command runs only after the
  * user configures the provider in Octocode. A fallback file that cannot be read, or an entry Octocode does not
@@ -60,9 +61,13 @@ export class PiFallbackCredentialStore implements CredentialStore {
 		return new ReadOnlyAuthStorage(path, { onProblem: () => {} });
 	}
 
-	/** Octocode's file only; Pi's files are read fresh on every read. */
+	/** Watch the enabled read-only fallbacks as well as the writable credential store. */
 	watch(onChange: () => void): () => void {
-		return "watch" in this.primary ? this.primary.watch(onChange) : () => {};
+		const stops = "watch" in this.primary ? [this.primary.watch(onChange)] : [];
+		if (this.isEnabled()) for (const file of this.piAuthPaths) stops.push(watchFileChanges(file, onChange));
+		return () => {
+			for (const stop of stops.splice(0)) stop();
+		};
 	}
 
 	/** The file (home shown as `~`) that last supplied the provider's credential when it is a fallback file. */

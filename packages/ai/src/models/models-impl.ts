@@ -33,6 +33,7 @@ import type {
 	ModelTypeMap,
 } from "../types.ts";
 import { operationSignal, raceWithAbortSignal } from "../utils/abort.ts";
+import { EventStream } from "../utils/event-stream.ts";
 import { mergeHeaders } from "../utils/headers.ts";
 import { isModelType } from "../utils/model-operations.ts";
 import { checkProviderAuth, loginProvider, logoutProvider } from "./auth.ts";
@@ -285,7 +286,7 @@ export class ModelsImpl implements MutableModels {
 		context: Context,
 		options?: ModelsApiStreamOptions<TApi>,
 	): Promise<AssistantMessage> {
-		return this.stream(model, context, options).result();
+		return EventStream.resultOnly(this.stream(model, context, options));
 	}
 
 	streamSimple(model: Model<Api>, context: Context, options?: ModelsSimpleStreamOptions): AssistantMessageEventStream {
@@ -297,7 +298,7 @@ export class ModelsImpl implements MutableModels {
 		context: Context,
 		options?: ModelsSimpleStreamOptions,
 	): Promise<AssistantMessage> {
-		return this.streamSimple(model, context, options).result();
+		return EventStream.resultOnly(this.streamSimple(model, context, options));
 	}
 
 	streamDeferred(
@@ -313,7 +314,7 @@ export class ModelsImpl implements MutableModels {
 		handle: DeferredHandle,
 		options?: ModelsDeferredFetchOptions,
 	): Promise<AssistantMessage> {
-		return this.streamDeferred(model, handle, options).result();
+		return EventStream.resultOnly(this.streamDeferred(model, handle, options));
 	}
 
 	cancelDeferred(model: Model<Api>, handle: DeferredHandle, options?: ModelsDeferredCancelOptions): Promise<void> {

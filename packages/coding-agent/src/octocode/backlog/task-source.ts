@@ -1,3 +1,4 @@
+import { callbackStatus } from "./task-callback-view.ts";
 import { visibleControls } from "@octocodeai/octocode-common/sanitize";
 import { renderPrompt } from "../../core/prompt-template.ts";
 import { type AgentDb, backlog, workspaces } from "../../../../db/src/api.ts";
@@ -36,10 +37,9 @@ function heldItems(snap: Snapshot, session: string): SnapshotItem[] {
 /** What follows the active item's ref: ` — goal: … — next: T3 …`, each part only when there is one. */
 export function activeDetail(agent: AgentDb, repo: string, active: SnapshotItem): string {
 	const goal = active.goal.trim() ? ` \u2014 goal: ${flat(active.goal, GOAL_CHARS)}` : "";
-	const next = new BacklogStore(() => agent, repo).tasks
-		.list({ item: ref(active), states: ["ongoing", "todo"] })
-		.toSorted((a, b) => (a.state === b.state ? 0 : a.state === "ongoing" ? -1 : 1))[0];
-	return `${goal}${next ? ` \u2014 next: ${next.ref} ${flat(next.goal, STEP_CHARS)}` : ""}`;
+	const open = new BacklogStore(() => agent, repo).tasks.list({ item: ref(active), unfinished: true });
+	const next = open.find((task) => task.state === "ongoing") ?? open.find((task) => task.state === "done") ?? open[0];
+	return `${goal}${next ? ` \u2014 next: ${next.ref} ${flat(`${next.callbacks ? `${callbackStatus(next)} · ` : ""}${next.goal}`, STEP_CHARS)}` : ""}`;
 }
 
 const entry = (item: SnapshotItem, session: string, priority: boolean) =>

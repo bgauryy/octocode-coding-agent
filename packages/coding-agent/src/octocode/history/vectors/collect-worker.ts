@@ -1,29 +1,22 @@
-import fs from "node:fs";
-import path from "node:path";
-import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
 import { type Db, recallVectors, transcripts } from "../../../../../db/src/api.ts";
-import { readWorkspaceIdentity } from "../../../storage/workspace.ts";
-import { RECORD_FILE, type RecordHeader, readRecordHeader } from "../archive/record.ts";
-import { segmentFiles, segmentsIn } from "../archive/segments.ts";
-import { type Collected, hashOf, MAX_DOCS, type VectorDoc } from "./doc.ts";
+import { putBounded } from "../../../utils/bounded-map.ts";
 import {
-	archiveDocs,
+	scopedSessions,
+	withSegments,
+	historyFiles,
+	type HistorySession,
 	type HistoryRelation,
-	parseSessionTranscriptDocs,
-	type ScopedHistoryFile,
-	type ScopedHistorySession,
-	summaryDocs,
-} from "./history-docs.ts";
+	type HistoryRoots,
+} from "../archive/scope.ts";
+import { type Collected, hashOf, MAX_DOCS, type VectorDoc } from "./doc.ts";
+import { archiveDocs, parseSessionTranscriptDocs, summaryDocs } from "./history-docs.ts";
 
 const CACHE_LIMIT = 2048;
 
-export interface CollectVectorsInput {
+export interface CollectVectorsInput extends HistoryRoots {
 	mirrorFile: string;
-	workspaceId: string;
 	model: string;
 	maxDocs: number;
-	sessionsRoot: string;
-	ownFolders: Array<{ folder: string; relation: Exclude<HistoryRelation, "same repository">; workspaceId: string }>;
 }
 
 interface CollectedStoreBatch {
@@ -49,77 +42,6 @@ const transcriptSessionCache = new Map<
 	{ mark: string; relation: HistoryRelation; model: string; entries: CleanEntryRef[] }
 >();
 
-function putBounded<K, V>(map: Map<K, V>, key: K, value: V): void {
-	map.delete(key);
-	if (map.size >= CACHE_LIMIT) map.delete(map.keys().next().value!);
-	map.set(key, value);
-}
-
-function resolveWorkerHistoryScope(
-	input: CollectVectorsInput,
-	poll: () => void,
-): {
-	sessions: ScopedHistorySession[];
-	files: ScopedHistoryFile[];
-} {
-	const seen = new Set<string>();
-	const base: Array<Omit<ScopedHistorySession, "segments">> = [];
-	const add = (folder: string, relation: HistoryRelation, workspaceId: string, record = readRecordHeader(folder)) => {
-		const id = path.basename(path.dirname(folder));
-		if (!id || seen.has(id)) return;
-		seen.add(id);
-		base.push({ id, workspaceId, folder, relation, ...(record ? { record } : {}) });
-	};
-	for (const own of input.ownFolders) add(own.folder, own.relation, own.workspaceId);
-	let names: string[] = [];
-	try {
-		names = fs.readdirSync(input.sessionsRoot);
-	} catch {
-		// No sessions folder: only `ownFolders` apply.
-	}
-	const canonicalRoot = canonicalPath(input.sessionsRoot);
-	const sameCheckout = new Map<string, boolean>();
-	const ours = (workspace: string) => {
-		let known = sameCheckout.get(workspace);
-		if (known === undefined) {
-			known = !fs.existsSync(workspace) || readWorkspaceIdentity(workspace)?.id === input.workspaceId;
-			sameCheckout.set(workspace, known);
-		}
-		return known;
-	};
-	const others: Array<{ folder: string; record: RecordHeader }> = [];
-	for (const name of names) {
-		poll();
-		if (seen.has(name)) continue;
-		const folder = path.join(input.sessionsRoot, name, "archive");
-		const record = readRecordHeader(folder);
-		if (record?.repository !== input.workspaceId || !ours(record.workspace)) continue;
-		if (canonicalPath(folder) === path.join(canonicalRoot, name, "archive")) others.push({ folder, record });
-	}
-	others.sort((a, b) => (b.record.lastActive ?? "").localeCompare(a.record.lastActive ?? ""));
-	for (const { folder, record } of others) add(folder, "same repository", input.workspaceId, record);
-	const sessions: ScopedHistorySession[] = [];
-	for (const session of base) {
-		poll();
-		const sFiles = segmentFiles(session.folder);
-		const segments = segmentsIn(session.folder, sFiles);
-		if (session.record || segments.length) sessions.push({ ...session, segments, segmentFiles: sFiles });
-	}
-	const files = sessions.flatMap((session): ScopedHistoryFile[] => {
-		const tldr = new Map(session.segments.map((segment) => [segment.n, segment.tldr]));
-		const record = session.record
-			? [{ file: path.join(session.folder, RECORD_FILE), session, label: "record: goal and ending" }]
-			: [];
-		const segments = [...(session.segmentFiles ?? segmentFiles(session.folder))].reverse().map(({ n, name }) => ({
-			file: path.join(session.folder, name),
-			session,
-			label: `segment ${n}${tldr.get(n) ? ` · ${tldr.get(n)}` : ""}`,
-		}));
-		return [...record, ...segments];
-	});
-	return { sessions, files };
-}
-
 function diffCollected(
 	mirror: Db,
 	workspaceId: string,
@@ -144,7 +66,7 @@ function diffCollected(
 async function diffTranscriptStore(
 	mirror: Db,
 	input: CollectVectorsInput,
-	sessions: readonly ScopedHistorySession[],
+	sessions: readonly HistorySession[],
 	budget: number,
 	check: () => Promise<void>,
 ): Promise<CollectedStoreBatch> {
@@ -183,12 +105,17 @@ async function diffTranscriptStore(
 			allEntries.push(isClean ? { key: doc.key, time: doc.time } : { key: doc.key, time: doc.time, doc });
 		}
 		if (allClean)
-			putBounded(transcriptSessionCache, cacheKey, {
-				mark,
-				relation: session.relation,
-				model: input.model,
-				entries: cleanRefs,
-			});
+			putBounded(
+				transcriptSessionCache,
+				cacheKey,
+				{
+					mark,
+					relation: session.relation,
+					model: input.model,
+					entries: cleanRefs,
+				},
+				CACHE_LIMIT,
+			);
 		else transcriptSessionCache.delete(cacheKey);
 	}
 	allEntries.sort((a, b) => b.time - a.time || (a.key < b.key ? -1 : 1));
@@ -214,7 +141,8 @@ export async function collectHistoryVectors(
 	check: () => Promise<void>,
 	poll: () => void,
 ): Promise<CollectedHistoryBatch> {
-	const { sessions, files } = resolveWorkerHistoryScope(input, poll);
+	const sessions = withSegments(scopedSessions(input, undefined, poll), poll);
+	const files = historyFiles(sessions);
 	await check();
 	let budget = input.maxDocs;
 	const summary = diffCollected(

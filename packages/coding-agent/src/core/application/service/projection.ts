@@ -11,9 +11,3 @@ export function toolResultText(value: unknown): string {
 		.join("\n");
 	return keepEnds(text, OUTPUT_CHARS);
 }
-
-export function queuePreview(values: string[]): string[] {
-	return values
-		.slice(-10)
-		.map((text) => (text.length > 1000 ? `${text.slice(0, 1000)} [Queue preview shortened]` : text));
-}

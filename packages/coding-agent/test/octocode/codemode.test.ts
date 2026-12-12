@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -10,6 +11,7 @@ import { CodemodeExecutors, executorEnv, quickjsWasmPath } from "../../src/octoc
 import { executorMessage, hostMessage } from "../../src/octocode/native/tools/codemode/protocol.ts";
 import { workspaceFiles } from "../../src/octocode/native/tools/codemode/reader.ts";
 import { capWasmMemory } from "../../src/octocode/native/tools/codemode/wasm-memory-cap.ts";
+import * as sandbox from "../../src/octocode/permission/sandbox/opt-in.ts";
 import { executorSandboxLaunch, setOptInSandboxSession } from "../../src/octocode/permission/sandbox/opt-in.ts";
 import { tmp } from "./helpers.ts";
 
@@ -37,6 +39,69 @@ afterEach(() => {
 	else process.env.HOME = saved.HOME;
 	if (saved.agentDir === undefined) delete process.env[ENV_AGENT_DIR];
 	else process.env[ENV_AGENT_DIR] = saved.agentDir;
+});
+
+describe("executor startup failure", () => {
+	it.each(["sandbox", "spawn"])("wakes queued jobs when %s fails before ready", async (kind) => {
+		const release = vi.fn();
+		const launch = vi.spyOn(sandbox, "executorSandboxLaunch");
+		if (kind === "sandbox") launch.mockRejectedValue(new Error("sandbox unavailable"));
+		else
+			launch.mockResolvedValue({
+				file: path.join(workspace, "missing-executable"),
+				args: [],
+				env: {},
+				release,
+				denials: async () => [],
+			});
+		const pool = new CodemodeExecutors(workspace, path.join(workspace, "unused.wasm"));
+		try {
+			const results = await Promise.allSettled(
+				Array.from({ length: 8 }, () =>
+					pool.run({ code: "", tools: [], timeoutMs: 1000 }, async () => ({ ok: true, value: null })),
+				),
+			);
+			expect(results.every((result) => result.status === "rejected")).toBe(true);
+			expect(launch).toHaveBeenCalledTimes(8);
+			await vi.waitFor(() => expect(pool.size()).toBe(0));
+			expect(release).toHaveBeenCalledTimes(kind === "spawn" ? 8 : 0);
+		} finally {
+			pool.close();
+			launch.mockRestore();
+		}
+	});
+});
+
+it("recovers from a nested tool's non-JSON answer and observes a warm executor's exit", async () => {
+	const protocol = `
+		const send = m => console.log(JSON.stringify(m));
+		require("node:readline").createInterface({input:process.stdin}).on("line", line => {
+			const msg = JSON.parse(line);
+			if (msg.code === "stop") process.exit(1);
+			if (msg.type === "run") send({type:"call",call:0,name:"test",args:{}});
+			else send({type:"done",ok:msg.ok,error:msg.error,output:[],truncated:false,calls:1,ms:1});
+		});
+		send({type:"ready"});
+	`;
+	const launch = vi.spyOn(sandbox, "executorSandboxLaunch").mockResolvedValue({
+		file: process.execPath,
+		args: ["-e", protocol],
+		env: {},
+		release: vi.fn(),
+		denials: async () => [],
+	});
+	const pool = new CodemodeExecutors(workspace, path.join(workspace, "unused.wasm"));
+	const run = (code: string) =>
+		pool.run({ code, tools: ["test"], timeoutMs: 5000 }, async () => ({ ok: true, value: 1n }));
+	try {
+		await expect(run("call")).resolves.toMatchObject({ ok: false, error: expect.stringMatching(/bigint/i) });
+		await expect(run("stop")).rejects.toThrow("executor stopped");
+		expect(launch).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => expect(pool.size()).toBe(0));
+	} finally {
+		pool.close();
+		launch.mockRestore();
+	}
 });
 
 describe("the codemode memory ceiling", () => {
@@ -149,7 +214,7 @@ describe.skipIf(!sandboxHost)("the codemode executor's sandbox", () => {
 
 	it("refuses a public host: nothing in the session answers for it", async () => {
 		const server = http.createServer((_request, response) => response.end("ok"));
-		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		await once(server.listen(0, "127.0.0.1"), "listening");
 		try {
 			const out = await probe(`curl -s -o /dev/null -m 5 -w "%{http_code}" https://example.com/ || echo " refused"`);
 			expect(out).not.toMatch(/^200/);
@@ -259,21 +324,33 @@ describe.skipIf(!sandboxHost)("codemode scripts in the sandboxed executor", () =
 
 	it("runs at most two executor processes for many scripts at once", async () => {
 		const busy = new CodemodeExecutors(workspace, wasm!);
-		let release!: () => void;
-		const gate = new Promise<void>((resolve) => (release = resolve));
+		const gate = Promise.withResolvers<void>();
+		const occupied = Promise.withResolvers<void>();
+		let started = 0;
 		const held = async (name: string, args: unknown) => {
-			if (name === "search") await gate;
+			if (name === "search") {
+				if (++started === 2) occupied.resolve();
+				await gate.promise;
+			}
 			return answer(name, args);
 		};
 		const runs = Array.from({ length: 5 }, () =>
 			busy.run({ code: "return (await tools.search({ q: 'x' })).hits[0];", tools, timeoutMs: 20_000 }, held),
 		);
-		await vi.waitFor(() => expect(busy.size()).toBe(2), { timeout: 30_000, interval: 50 });
-		release();
-		const results = await Promise.all(runs);
-		expect(results.every((result) => result.ok)).toBe(true);
-		expect(busy.size()).toBeLessThanOrEqual(2);
-		busy.close();
+		try {
+			// Observe every rejection immediately, including a failure before either worker is ready.
+			await Promise.race([occupied.promise, ...runs]);
+			expect(started).toBe(2);
+			expect(busy.size()).toBe(2);
+			gate.resolve();
+			const results = await Promise.all(runs);
+			expect(results.every((result) => result.ok)).toBe(true);
+			expect(busy.size()).toBeLessThanOrEqual(2);
+		} finally {
+			gate.resolve();
+			busy.close();
+			await Promise.allSettled(runs);
+		}
 	});
 
 	it("retires an executor that stays idle", async () => {

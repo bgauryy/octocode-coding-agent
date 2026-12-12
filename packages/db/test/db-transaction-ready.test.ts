@@ -1,7 +1,7 @@
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type AgentDb, agentEvents, agents, openDatabase, transactionWhenReady, workspaces } from "../src/api.ts";
-import { busyTimeout, isBusy, PATIENT_BUSY_MS } from "../src/sqlite.ts";
+import { busyTimeout, isBusy, PATIENT_BUSY_MS, threadBusyMs } from "../src/sqlite.ts";
 import { holdWrite } from "./hold-write.ts";
 import { tmp } from "./helpers.ts";
 
@@ -41,7 +41,7 @@ describe("transaction admission without blocking", () => {
 			clearTimeout(timer);
 		}
 		expect(work).toHaveBeenCalledTimes(1);
-		expect(busyTimeout(agent.db)).toBe(200);
+		expect(busyTimeout(agent.db)).toBe(threadBusyMs(200));
 	});
 
 	it("restores the timeout before callback, nested work, commit and event listeners", async () => {
@@ -71,7 +71,7 @@ describe("transaction admission without blocking", () => {
 		expect(work).toHaveBeenCalledTimes(1);
 		expect(committed).toHaveBeenCalledTimes(1);
 		expect(appended).toHaveBeenCalledTimes(1);
-		expect(waits).toEqual([200, 200, 200]);
+		expect(waits).toEqual([threadBusyMs(200), threadBusyMs(200), threadBusyMs(200)]);
 		expect(agentEvents.get(agent.db, "fixture", "event")?.sessionId).toBe("actor-fixture");
 	});
 
@@ -87,7 +87,7 @@ describe("transaction admission without blocking", () => {
 		expect(work).toHaveBeenCalledTimes(1);
 		expect(committed).not.toHaveBeenCalled();
 		expect(workspaces.byId(agent.db, "rolled-back")).toBeUndefined();
-		expect(busyTimeout(agent.db)).toBe(200);
+		expect(busyTimeout(agent.db)).toBe(threadBusyMs(200));
 	});
 
 	it("aborts while waiting without entering the callback", async () => {
@@ -102,7 +102,7 @@ describe("transaction admission without blocking", () => {
 			clearTimeout(timer);
 		}
 		expect(work).not.toHaveBeenCalled();
-		expect(busyTimeout(agent.db)).toBe(200);
+		expect(busyTimeout(agent.db)).toBe(threadBusyMs(200));
 	});
 
 	it("rejects thenables before commit and rolls back synchronous changes", async () => {
@@ -116,7 +116,7 @@ describe("transaction admission without blocking", () => {
 		expect(work).toHaveBeenCalledTimes(1);
 		expect(committed).not.toHaveBeenCalled();
 		expect(workspaces.byId(agent.db, "async-misuse")).toBeUndefined();
-		expect(busyTimeout(agent.db)).toBe(200);
+		expect(busyTimeout(agent.db)).toBe(threadBusyMs(200));
 	});
 
 	it("waits the patient deadline past a short busy timeout and never enters on exhaustion", async () => {
@@ -128,7 +128,7 @@ describe("transaction admission without blocking", () => {
 		await expect(transactionWhenReady(agent, work)).rejects.toSatisfy(isBusy);
 		expect(performance.now() - started).toBeGreaterThanOrEqual(PATIENT_BUSY_MS);
 		expect(work).not.toHaveBeenCalled();
-		expect(busyTimeout(agent.db)).toBe(10);
+		expect(busyTimeout(agent.db)).toBe(threadBusyMs(10));
 	}, 20_000);
 
 	it("handles a refused async callback rejection without committing its changes", async () => {

@@ -110,8 +110,13 @@ export class SessionFallback {
 		if (!session.settingsManager.getRetryEnabled())
 			return reason === "usage" ? this.usageLimit.recover(message) : false;
 		const failedKey = keyOf(message.provider, message.model);
+		const failed = this.host.run.failedTargets;
+		const repeated = failed.has(failedKey);
+		failed.add(failedKey);
+		if (reason === "credential") failed.add(keyOf(message.provider, "*"));
 		const current = session.model;
 		if (current && isVirtualModel(current)) {
+			if (repeated) return reason === "usage" ? this.usageLimit.recover(message) : false;
 			// The physical target was rejected. The router can choose again, and target validation prevents retrying it.
 			if (reason === "model")
 				return (
@@ -130,7 +135,6 @@ export class SessionFallback {
 			fallbackSelectors(session.settingsManager, message.provider, message.model, (provider) =>
 				session.modelRuntime.getProviderBilling(provider),
 			),
-			reason === "model" ? failedKey : undefined,
 			session.settingsManager.getRetryFallbackCooldownMs(),
 		);
 		if (!candidate) return reason === "usage" ? this.usageLimit.recover(message) : false;
@@ -178,7 +182,6 @@ export class SessionFallback {
 	/** The first entry that resolves, has credentials, is not exhausted or deprecated and whose window holds the context. */
 	private async pick(
 		selectors: readonly string[],
-		rejectedModel: string | undefined,
 		cooldownMs: number,
 	): Promise<{ model: Model<any>; thinking?: ThinkingLevel } | undefined> {
 		const { session } = this.host;
@@ -187,7 +190,8 @@ export class SessionFallback {
 			const parsed = parseSelector(selector.trim());
 			if (
 				!parsed ||
-				keyOf(parsed.provider, parsed.id) === rejectedModel ||
+				this.host.run.failedTargets.has(keyOf(parsed.provider, parsed.id)) ||
+				this.host.run.failedTargets.has(keyOf(parsed.provider, "*")) ||
 				isExhausted(parsed.provider, parsed.id, cooldownMs)
 			)
 				continue;
@@ -201,7 +205,7 @@ export class SessionFallback {
 			)
 				continue;
 			const model = runtime.getPhysicalModel(parsed.provider, parsed.id);
-			if (!model) continue;
+			if (!model || this.host.run.failedTargets.has(keyOf(model.provider, model.id))) continue;
 			// A window too small would compact first on the exhausted model, which fails on the same limit.
 			const reserve = session.settingsManager.getCompactionReserveTokens(model);
 			if (

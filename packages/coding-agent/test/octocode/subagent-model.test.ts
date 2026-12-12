@@ -369,6 +369,43 @@ describe("capability-safe reasoning tier fallback", () => {
 		expect(route).toMatchObject({ model: "anthropic/sonnet:medium" });
 	});
 
+	it("keeps the profile effort when the caller changes tier without supplying an effort", () => {
+		const input = {
+			preferred: "small:high",
+			available: [opus, sonnet, flash],
+			parent: opus,
+			configured: { medium: "anthropic/sonnet:off" },
+		};
+		expect(routeModel({ ...input, explicit: "medium" })).toMatchObject({ model: "anthropic/sonnet:high" });
+		expect(routeModel({ ...input, explicit: "medium:low" })).toMatchObject({ model: "anthropic/sonnet:low" });
+	});
+
+	it("keeps the level that triggered a reasoning upgrade across a different tier setting", () => {
+		const route = routeModel({
+			preferred: "small",
+			thinking: "low",
+			available: [opus, sonnet, flash],
+			parent: opus,
+			configured: { small: "amd-token-lab/DeepSeek-V4-Flash:high", medium: "anthropic/sonnet:off" },
+		});
+		expect(route).toMatchObject({ model: "anthropic/sonnet:high", setting: "subagents.models.medium" });
+	});
+
+	it("keeps fallback providers in the upgraded band when the configured medium model is missing", () => {
+		const alternate = m("other", "coder", 3, true);
+		const route = routeModel({
+			preferred: "small:medium",
+			available: [opus, sonnet, flash, alternate, m("other2", "weak", 5, false)],
+			parent: opus,
+			configured: { small: "amd-token-lab/DeepSeek-V4-Flash", medium: "gone/missing" },
+		});
+		expect(route).toMatchObject({
+			model: "anthropic/sonnet:medium",
+			fallbackModels: ["other/coder:medium"],
+			skipped: expect.stringContaining("gone/missing"),
+		});
+	});
+
 	it("respects plan-to-metered guard when upgrading small to medium", () => {
 		const plans = new Set(["plan-a"]);
 		const billing = (allowMetered = false) => ({

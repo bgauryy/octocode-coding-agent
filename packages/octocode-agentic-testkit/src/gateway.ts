@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { loopback } from "./loopback.ts";
 import { anthropicMessages, sendAnthropicJson, sendAnthropicSse } from "./anthropic.ts";
 import { Cassette, type CassetteOptions } from "./cassette.ts";
 import { forwardRequest, type Wire } from "./forward.ts";
@@ -355,16 +355,6 @@ export async function startGateway(opts: GatewayOptions = {}): Promise<Gateway> 
 			else res.end();
 		});
 	});
-	await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-	const { port } = server.address() as AddressInfo;
-	return {
-		url: `http://127.0.0.1:${port}`,
-		trace,
-		errors,
-		close: () =>
-			new Promise<void>((resolve) => {
-				server.closeAllConnections();
-				server.close(() => resolve());
-			}),
-	};
+	const http = loopback(server);
+	return { url: await http.listen(), trace, errors, close: http.close };
 }

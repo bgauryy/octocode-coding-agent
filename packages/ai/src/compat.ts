@@ -54,6 +54,7 @@ import type {
 	TranscriptContext,
 } from "./types.ts";
 import type { ApiStreamOptions } from "./types/options.ts";
+import { EventStream } from "./utils/event-stream.ts";
 import { normalizeContext } from "./utils/transcript.ts";
 
 type ApiStreamFunction = (
@@ -252,8 +253,7 @@ export async function complete<TApi extends Api>(
 	context: Context,
 	options?: ProviderStreamOptions,
 ): Promise<AssistantMessage> {
-	const s = stream(model, context, options);
-	return s.result();
+	return EventStream.resultOnly(stream(model, context, options));
 }
 
 export function streamSimple<TApi extends Api>(
@@ -278,6 +278,5 @@ export async function completeSimple<TApi extends Api>(
 	context: Context,
 	options?: SimpleStreamOptions,
 ): Promise<AssistantMessage> {
-	const s = streamSimple(model, context, options);
-	return s.result();
+	return EventStream.resultOnly(streamSimple(model, context, options));
 }

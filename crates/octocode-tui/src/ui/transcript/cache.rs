@@ -7,7 +7,7 @@
 //! length. While a selection drags, layouts are frozen: a cached entry at the same width is reused whatever its
 //! revision, so the text under the pointer does not move (codex `selection.rs`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::store::{Cell, CellId};
@@ -38,6 +38,7 @@ struct Entry {
     height: usize,
     layout: Option<Arc<CellLayout>>,
     text: Option<Arc<RowText>>,
+    text_bytes: usize,
     bytes: usize,
     used: u64,
 }
@@ -45,6 +46,8 @@ struct Entry {
 #[derive(Debug, Default)]
 pub struct LayoutCache {
     entries: HashMap<CellId, Entry>,
+    /// Only entries that still own a layout participate in eviction; historical height records are not candidates.
+    retained_ids: HashSet<CellId>,
     /// Layouts built since the counter was last reset (tests assert only the changed cell rebuilds).
     pub builds: u64,
     /// Animated rows redrawn in place since the counter was last reset.
@@ -146,6 +149,9 @@ impl LayoutCache {
                 if cells::repaint(cell, ctx, width, Arc::make_mut(layout)) {
                     entry.tick = tick;
                     entry.text = None;
+                    self.retained_bytes -= entry.text_bytes;
+                    entry.bytes -= entry.text_bytes;
+                    entry.text_bytes = 0;
                     self.repaints += 1;
                     return layout.clone();
                 }
@@ -167,6 +173,7 @@ impl LayoutCache {
         }
         self.retained += 1;
         self.retained_bytes += bytes;
+        self.retained_ids.insert(cell.id.clone());
         self.entries.insert(
             cell.id.clone(),
             Entry {
@@ -175,6 +182,7 @@ impl LayoutCache {
                 height: layout.height(),
                 layout: Some(layout.clone()),
                 text: None,
+                text_bytes: 0,
                 bytes,
                 used: self.frame,
             },
@@ -186,10 +194,23 @@ impl LayoutCache {
     pub fn text_rows(&mut self, id: &CellId) -> Option<Arc<RowText>> {
         let entry = self.entries.get_mut(id)?;
         let layout = entry.layout.as_ref()?;
-        let text = entry
-            .text
-            .get_or_insert_with(|| Arc::new(cells::text_rows(layout)));
-        Some(text.clone())
+        if let Some(text) = &entry.text {
+            return Some(text.clone());
+        }
+        let text = Arc::new(cells::text_rows(layout));
+        fn storage<T>(items: &Vec<T>) -> usize {
+            items.capacity() * size_of::<T>()
+        }
+        let bytes = storage(&text.text)
+            + text.text.iter().map(String::capacity).sum::<usize>()
+            + storage(&text.opaque)
+            + storage(&text.breaks)
+            + storage(&text.chrome_cols);
+        entry.text_bytes = bytes;
+        entry.bytes += bytes;
+        self.retained_bytes += bytes;
+        entry.text = Some(text.clone());
+        Some(text)
     }
 
     /// Drops layouts past the bounds, least recently used first, never one used this frame or one `keep` names;
@@ -202,12 +223,12 @@ impl LayoutCache {
     ) {
         if self.retained > MAX_ENTRIES || self.retained_bytes > MAX_BYTES {
             let mut order: Vec<(u64, CellId)> = self
-                .entries
+                .retained_ids
                 .iter()
-                .filter(|(id, entry)| {
-                    entry.layout.is_some() && entry.used != self.frame && !keep(id)
+                .filter_map(|id| {
+                    let entry = self.entries.get(id)?;
+                    (entry.used != self.frame && !keep(id)).then(|| (entry.used, id.clone()))
                 })
-                .map(|(id, entry)| (entry.used, id.clone()))
                 .collect();
             order.sort_by_key(|(used, _)| *used);
             for (_, id) in order {
@@ -218,14 +239,17 @@ impl LayoutCache {
                     && entry.layout.take().is_some()
                 {
                     entry.text = None;
+                    entry.text_bytes = 0;
                     self.retained -= 1;
                     self.retained_bytes = self.retained_bytes.saturating_sub(entry.bytes);
                     entry.bytes = 0;
+                    self.retained_ids.remove(&id);
                 }
             }
         }
         if self.entries.len() > live_cells + 256 {
             self.entries.retain(|id, _| alive(id));
+            self.retained_ids.retain(|id| self.entries.contains_key(id));
             self.retained = self
                 .entries
                 .values()
@@ -249,251 +273,4 @@ impl LayoutCache {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::store::transcript::{Notice, SortKey};
-    use crate::store::{CellBody, NoticeLevel, Store};
-    use crate::theme::Theme;
-    use std::time::Instant;
-
-    fn notice_cell(index: u64, text: &str, rev: u64) -> Cell {
-        Cell {
-            id: CellId::Local(index),
-            key: SortKey {
-                order: index,
-                sub: 0,
-            },
-            rev,
-            toggled: false,
-            body: CellBody::Notice(Notice {
-                level: NoticeLevel::Info,
-                text: text.to_string(),
-                status: false,
-            }),
-        }
-    }
-
-    #[test]
-    fn rebuilds_only_the_cell_whose_revision_changed() {
-        let store = Store::new();
-        let theme = Theme::default();
-        let ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
-        let mut cache = LayoutCache::default();
-        let a = notice_cell(1, "alpha", 1);
-        let b = notice_cell(2, "beta", 2);
-        cache.begin_frame(false);
-        cache.get(&a, &ctx, 40);
-        cache.get(&b, &ctx, 40);
-        assert_eq!(cache.builds, 2);
-        cache.begin_frame(false);
-        cache.get(&a, &ctx, 40);
-        cache.get(&b, &ctx, 40);
-        assert_eq!(cache.builds, 2, "unchanged cells are reused");
-        let changed = notice_cell(2, "beta changed", 3);
-        cache.get(&changed, &ctx, 40);
-        assert_eq!(cache.builds, 3);
-        cache.get(&a, &ctx, 20);
-        assert_eq!(cache.builds, 4, "a new width lays out again");
-    }
-
-    fn running_tool_cell(rev: u64) -> Cell {
-        let tool: crate::protocol::Tool = serde_json::from_value(serde_json::json!({
-            "toolCallId": "run1", "toolName": "bash", "status": "running", "text": "", "startedAt": 1000.0,
-            "display": { "title": "Bash", "summary": "cargo test", "blocks": [] }
-        }))
-        .unwrap_or_else(|error| panic!("tool: {error}"));
-        Cell {
-            id: CellId::Tool("run1".to_string()),
-            key: SortKey::default(),
-            rev,
-            toggled: false,
-            body: CellBody::Tool(Box::new(tool)),
-        }
-    }
-
-    fn row_text(layout: &CellLayout, row: usize) -> String {
-        layout.lines[row]
-            .spans
-            .iter()
-            .map(|span| span.content.as_ref())
-            .collect()
-    }
-
-    /// Builds per 200 ms of wall time for one running tool cell: 25 ticks (5 s) at 1 s into the call.
-    fn builds_over_ticks(cell: &Cell, width: u16) -> (u64, String, String) {
-        let store = Store::new();
-        let theme = Theme::default();
-        let mut cache = LayoutCache::default();
-        let mut first = String::new();
-        let mut last = String::new();
-        for tick in 0..25u64 {
-            let ctx = Ctx::new(&store, &theme, Instant::now(), 1000.0 + 200.0 * tick as f64);
-            cache.begin_frame(false);
-            let layout = cache.get(cell, &ctx, width);
-            let fresh = cells::transcript_layout(cell, &ctx, width, &mut StreamCaches::default());
-            assert_eq!(
-                *layout, fresh,
-                "tick {tick}: a patched layout is the layout a rebuild draws"
-            );
-            if tick == 0 {
-                first = row_text(&layout, 0);
-            }
-            last = row_text(&layout, 0);
-        }
-        (cache.builds, first, last)
-    }
-
-    #[test]
-    fn an_animation_tick_patches_the_header_and_builds_nothing() {
-        let cell = running_tool_cell(1);
-        let (builds, first, last) = builds_over_ticks(&cell, 60);
-        eprintln!("running tool, 25 ticks of 200 ms: {builds} layout builds");
-        assert_eq!(builds, 1, "only the first frame lays the cell out");
-        assert_ne!(
-            first, last,
-            "the clock still counts: {first:?} then {last:?}"
-        );
-        assert!(last.contains("4.8s"), "{last:?}");
-    }
-
-    #[test]
-    fn a_tick_that_moves_the_summary_lays_the_cell_out_again() {
-        // At 18 columns the summary is cut to what the clock leaves, so the clock's width decides the row.
-        let cell = running_tool_cell(1);
-        for width in [18, 22, 30] {
-            let (builds, _, _) = builds_over_ticks(&cell, width);
-            assert!(builds >= 1, "width {width}: {builds}");
-        }
-    }
-
-    #[test]
-    fn a_running_bang_card_patches_its_spinner_and_clock() {
-        let message: crate::protocol::Message = serde_json::from_value(serde_json::json!({
-            "id": "b1", "role": "bashExecution", "text": "", "complete": false, "status": "streaming",
-            "content": [
-                { "id": "c0", "type": "text", "text": "$ sleep 9" },
-                { "id": "c1", "type": "text", "text": "line" },
-            ],
-            "timestamp": 1000.0
-        }))
-        .unwrap_or_else(|error| panic!("message: {error}"));
-        let cell = Cell {
-            id: CellId::Message("b1".to_string()),
-            key: SortKey::default(),
-            rev: 1,
-            toggled: false,
-            body: CellBody::Message(Box::new(message)),
-        };
-        let store = Store::new();
-        let theme = Theme::default();
-        let mut cache = LayoutCache::default();
-        let mut shown = std::collections::BTreeSet::new();
-        for tick in 0..25u64 {
-            let ctx = Ctx::new(&store, &theme, Instant::now(), 1000.0 + 200.0 * tick as f64);
-            cache.begin_frame(false);
-            let layout = cache.get(&cell, &ctx, 60);
-            let fresh = cells::transcript_layout(&cell, &ctx, 60, &mut StreamCaches::default());
-            assert_eq!(*layout, fresh, "tick {tick}");
-            shown.insert(row_text(&layout, layout.lines.len() - 1));
-        }
-        eprintln!(
-            "running ! card, 25 ticks: {} builds, {} repaints",
-            cache.builds, cache.repaints
-        );
-        assert!(shown.len() > 5, "the spinner and clock move: {shown:?}");
-        assert!(cache.builds <= 3, "builds: {}", cache.builds);
-    }
-
-    #[test]
-    fn a_known_height_is_returned_without_building() {
-        let store = Store::new();
-        let theme = Theme::default();
-        let ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
-        let mut cache = LayoutCache::default();
-        let a = notice_cell(1, "alpha", 1);
-        cache.begin_frame(false);
-        assert_eq!(cache.cached_height(&a, &ctx, 40), None);
-        let height = cache.height(&a, &ctx, 40);
-        assert_eq!(cache.cached_height(&a, &ctx, 40), Some(height));
-        assert_eq!(cache.builds, 1);
-        cache.height(&a, &ctx, 40);
-        assert_eq!(cache.builds, 1);
-    }
-
-    #[test]
-    fn a_frozen_cache_keeps_the_text_under_a_drag() {
-        let store = Store::new();
-        let theme = Theme::default();
-        let ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
-        let mut cache = LayoutCache::default();
-        let before = notice_cell(1, "alpha", 1);
-        cache.begin_frame(false);
-        cache.get(&before, &ctx, 40);
-        let after = notice_cell(1, "alpha beta gamma", 2);
-        cache.begin_frame(true);
-        cache.get(&after, &ctx, 40);
-        assert_eq!(cache.builds, 1, "the stale layout is shown while selecting");
-        cache.begin_frame(false);
-        cache.get(&after, &ctx, 40);
-        assert_eq!(cache.builds, 2);
-    }
-
-    #[test]
-    fn trims_to_the_bound_but_keeps_this_frames_layouts_and_every_height() {
-        let store = Store::new();
-        let theme = Theme::default();
-        let ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
-        let mut cache = LayoutCache::default();
-        let total = MAX_ENTRIES as u64 + 40;
-        let all: Vec<Cell> = (0..total).map(|i| notice_cell(i, "row", i + 1)).collect();
-        cache.begin_frame(false);
-        for cell in &all {
-            cache.get(cell, &ctx, 40);
-        }
-        cache.begin_frame(false);
-        let recent = &all[all.len() - 1];
-        cache.get(recent, &ctx, 40);
-        cache.trim(all.len(), |_| false, |_| true);
-        assert!(cache.retained() <= MAX_ENTRIES);
-        assert!(cache.peek_layout(&recent.id).is_some());
-        assert!(
-            cache.estimate(&all[0].id).is_some(),
-            "heights outlive layouts"
-        );
-        assert_eq!(cache.len(), all.len());
-        let builds = cache.builds;
-        cache.begin_frame(false);
-        assert!(cache.cached_height(&all[0], &ctx, 40).is_some());
-        assert_eq!(
-            cache.builds, builds,
-            "an evicted cell's height needs no build"
-        );
-    }
-
-    #[test]
-    fn settled_cells_do_not_rebuild_when_session_streaming_flips() {
-        let mut store = Store::new();
-        store.session.streaming = true;
-        let theme = Theme::default();
-        let mut cache = LayoutCache::default();
-        let cell = notice_cell(1, "settled notice", 1);
-
-        {
-            let ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
-            cache.begin_frame(false);
-            cache.get(&cell, &ctx, 40);
-        }
-        assert_eq!(cache.builds, 1);
-
-        store.session.streaming = false;
-        {
-            let ctx = Ctx::new(&store, &theme, Instant::now(), 10.0);
-            cache.begin_frame(false);
-            cache.get(&cell, &ctx, 40);
-        }
-        assert_eq!(
-            cache.builds, 1,
-            "turning off streaming must not invalidate settled cells"
-        );
-    }
-}
+mod tests;

@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { loopback } from "./loopback.ts";
 import { checkGuards, serverCalls, type Guard } from "./guards.ts";
 import { connectMcp, type ClientIdentity, type McpClient, type McpToolInfo } from "./mcp-client.ts";
 import { header, parseMessage, readBody, RPC_ERROR, rpcError, send, type Rpc } from "./mcp-rpc.ts";
@@ -192,19 +192,28 @@ export function recordMcp(opts: RecordMcpOptions): RecordedMcp {
 			});
 	});
 
-	let url: string | undefined;
+	const http = loopback(server, "/mcp");
+	let closing: Promise<void> | undefined;
 	const listen = async (): Promise<string> => {
+		if (closing) throw new Error("Server closed");
 		await ready();
-		if (url) return url;
-		await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-		url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
-		return url;
+		return http.listen();
+	};
+
+	const close = async () => {
+		try {
+			await http.close();
+		} finally {
+			// Initialization may have opened an upstream before tools/list or the HTTP bind failed.
+			await started?.catch(() => undefined);
+			await upstream?.close();
+		}
 	};
 
 	return {
 		name,
 		trace,
-		ready,
+		ready: () => (closing ? Promise.reject(new Error("Server closed")) : ready()),
 		get defs() {
 			return defs;
 		},
@@ -219,15 +228,7 @@ export function recordMcp(opts: RecordMcpOptions): RecordedMcp {
 		}),
 		calls: () => records.map((r) => ({ ...r, args: { ...r.args } })),
 		summary: () => summarize(records),
-		close: async () => {
-			if (url) {
-				server.closeAllConnections();
-				await new Promise<void>((resolve) => server.close(() => resolve()));
-			}
-			// A server that failed to start already rejected `ready`; there is nothing of it left to close.
-			if (started) await started.catch(() => undefined);
-			await upstream?.close();
-		},
+		close: () => (closing ??= close()),
 	};
 }
 

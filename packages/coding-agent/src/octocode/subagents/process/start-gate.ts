@@ -92,14 +92,19 @@ export function withStartSlot<T>(
 	gate: StartGate = childStartGate,
 ): Promise<T> {
 	if (signal?.aborted) return Promise.reject(new Error("Subagent cancelled"));
-	const run = (release: () => void): Promise<T> => {
+	const run = async (release: () => void): Promise<T> => {
 		const timer = setTimeout(release, START_TIMEOUT_MS);
 		timer.unref();
 		const done = () => {
 			clearTimeout(timer);
 			release();
 		};
-		return start(done).finally(done);
+		try {
+			if (signal?.aborted) throw new Error("Subagent cancelled");
+			return await start(done);
+		} finally {
+			done();
+		}
 	};
 	const free = gate.tryAcquire();
 	return free ? run(free) : gate.acquire(signal).then(run);

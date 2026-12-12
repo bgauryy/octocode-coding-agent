@@ -72,7 +72,7 @@ export function portHandlers(run: RunState): RuntimePortHandlers {
 	return {
 		"turn.prepare": (request) => turnPrepare(run, request),
 		"turn.begin": (request) => turnBegin(run, request),
-		"model.stream": (_request, context) => modelStream(run, context),
+		"model.stream": (request, context) => modelStream(run, context, request.maxPendingUpdates),
 		"tool.prepare": (request, context) => toolPrepare(run, request, context),
 		"tool.execute": (request, context) => toolExecute(run, request, context),
 		"turn.finish": (request) => turnFinish(run, request),

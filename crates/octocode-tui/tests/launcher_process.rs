@@ -305,16 +305,20 @@ if (mode === "hang") {
         // Ctrl-C twice within a second is the client's quit; a press the screen spends on a notice or layer does not
         // count, so the user presses again until the program ends, as here.
         let quit_deadline = Instant::now() + Duration::from_secs(20);
-        let mut status = None;
-        while status.is_none() && Instant::now() < quit_deadline {
+        // Once the client leaves the alternate screen it no longer reads input.
+        // A further write can race PTY close while the launcher reaps the host.
+        let restored = |bytes: &[u8]| contains(bytes, b"\x1b[?1049l");
+        let before_quit = run.log.len();
+        while !restored(&run.log[before_quit..]) && Instant::now() < quit_deadline {
             run.send(b"\x03");
-            status = run.wait_exit(Duration::from_millis(400));
+            run.read_until(Duration::from_millis(400), restored);
         }
-        // After the last press the launcher still disposes the host, then stops it.
-        let status = status
-            .or_else(|| run.wait_exit(Duration::from_secs(15)))
+        assert!(
+            restored(&run.log[before_quit..]),
+            "quit restores the terminal"
+        );
+        run.wait_exit(Duration::from_secs(15))
             .expect("the launcher ends after quit");
-        let _ = status;
         let deadline = Instant::now() + Duration::from_secs(5);
         while alive(pid) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));

@@ -1,6 +1,6 @@
-import { recallVectors } from "../../../../../db/src/api.ts";
+import { isBusy, recallVectors } from "../../../../../db/src/api.ts";
 import { sharedAgentDb } from "../../../storage/database.ts";
-import type { Candidate } from "../fuse.ts";
+import type { Candidate, Store } from "../fuse.ts";
 import { abortable, activeEmbedder, embedderFailed, embedderWorked } from "./embedder.ts";
 import { vectorSettings } from "./settings.ts";
 import "./worker-embedder.ts";
@@ -12,7 +12,45 @@ const PER_LIST = 50;
  * query with no near record adds nothing instead of its nearest unrelated ones.
  */
 const MIN_SIMILARITY = 0.3;
-class NotReady extends Error {}
+
+const STORES = new Set<Store>(["archive", "transcript", "summary", "memory", "backlog"]);
+/** Corruption in one cached row must not disable semantic search for the process. */
+function decode(hit: recallVectors.VectorHit): Candidate[] {
+	let value: unknown;
+	try {
+		value = JSON.parse(hit.payload);
+	} catch (error) {
+		if (error instanceof SyntaxError) return [];
+		throw error;
+	}
+	if (!value || typeof value !== "object") return [];
+	const row = value as Partial<Candidate>;
+	if (
+		!row.store ||
+		!STORES.has(row.store) ||
+		row.store !== hit.store ||
+		row.key !== hit.key ||
+		typeof row.title !== "string" ||
+		typeof row.text !== "string" ||
+		!Array.isArray(row.lines) ||
+		!row.lines.every((line) => typeof line === "string") ||
+		(row.id !== undefined && typeof row.id !== "string") ||
+		(row.time !== undefined && !Number.isFinite(row.time))
+	)
+		return [];
+	return [
+		{
+			store: row.store,
+			key: row.key,
+			title: row.title,
+			text: row.text,
+			lines: row.lines,
+			why: "similar meaning",
+			...(row.id !== undefined ? { id: row.id } : {}),
+			...(row.time !== undefined ? { time: row.time } : {}),
+		},
+	];
+}
 
 /** A query waits this long for the model (a cold model is still loading): then recall is by words alone. */
 const QUERY_WAIT_MS = 2_500;
@@ -20,6 +58,8 @@ const QUERY_WAIT_MS = 2_500;
 export interface VectorQueryOptions {
 	/** Limits session-bound hits to these sessions. */
 	sessionIds?: ReadonlySet<string>;
+	summarySessionIds?: ReadonlySet<string>;
+	records?: boolean;
 	signal?: AbortSignal;
 }
 
@@ -34,34 +74,50 @@ export async function vectorHits(
 	keywords: string,
 	options: VectorQueryOptions = {},
 ): Promise<Candidate[]> {
+	options.signal?.throwIfAborted();
 	const embedder = activeEmbedder(vectorSettings());
 	if (!embedder || keywords.trim() === "") return [];
-	const mirror = sharedAgentDb().mirror.db;
-	if (recallVectors.count(mirror, workspace, embedder.model) === 0) return [];
-	let timer: NodeJS.Timeout | undefined;
+	const scope = {
+		workspace,
+		model: embedder.model,
+		...(options.records === false ? { stores: ["summary", "archive", "transcript"] } : {}),
+	};
 	try {
-		const [query] = await Promise.race([
-			abortable(embedder.embed([keywords], "query", options.signal), options.signal),
-			new Promise<never>((_, reject) => {
-				timer = setTimeout(() => reject(new NotReady("The embedding model is not ready.")), QUERY_WAIT_MS);
-			}),
-		]);
+		if (!recallVectors.hasVectors(sharedAgentDb().mirror.db, scope)) return [];
+	} catch (error) {
+		if (isBusy(error)) return [];
+		throw error;
+	}
+	const deadline = new AbortController();
+	const signal = options.signal ? AbortSignal.any([options.signal, deadline.signal]) : deadline.signal;
+	const timer = setTimeout(() => deadline.abort(), QUERY_WAIT_MS);
+	let query: Float32Array;
+	try {
+		[query] = await abortable(embedder.embed([keywords], "query", signal), signal);
+		signal.throwIfAborted();
+		if (!query?.length || !query.every(Number.isFinite))
+			throw new Error("Embedding model returned an invalid query vector.");
 		embedderWorked();
+	} catch (error) {
+		options.signal?.throwIfAborted();
+		if (!deadline.signal.aborted) embedderFailed(error);
+		return [];
+	} finally {
+		clearTimeout(timer);
+	}
+	try {
 		return recallVectors
-			.search(mirror, {
-				workspace,
-				model: embedder.model,
+			.search(sharedAgentDb().mirror.db, {
+				...scope,
 				query,
 				limit: PER_LIST,
 				minScore: MIN_SIMILARITY,
 				...(options.sessionIds ? { sessions: options.sessionIds } : {}),
+				...(options.summarySessionIds ? { summarySessions: options.summarySessionIds } : {}),
 			})
-			.map((hit) => ({ ...(JSON.parse(hit.payload) as Candidate), why: "similar meaning" as const }));
+			.flatMap(decode);
 	} catch (error) {
-		options.signal?.throwIfAborted();
-		if (!(error instanceof NotReady)) embedderFailed(error);
-		return [];
-	} finally {
-		clearTimeout(timer);
+		if (isBusy(error)) return [];
+		throw error;
 	}
 }

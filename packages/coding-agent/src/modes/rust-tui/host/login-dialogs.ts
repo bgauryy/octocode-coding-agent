@@ -17,7 +17,7 @@ import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { InteractiveModeHost } from "./host.ts";
 
 import { completeProviderAuthentication, type LoginSurface, loginProvider } from "./login-core.ts";
-export { completeProviderAuthentication, type LoginSurface, loginProvider };
+export { completeProviderAuthentication };
 
 /** Interactive-mode members used by the provider login dialogs. */
 type LoginDialogsHost = Pick<

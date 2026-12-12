@@ -70,3 +70,52 @@ describe("the runtime's delta lane", () => {
 		expect(listeners.hasDeltaListeners()).toBe(false);
 	});
 });
+
+describe("independent delta subscriptions", () => {
+	for (const layer of ["agent", "listeners"] as const) {
+		it(`keeps each ${layer} registration independent when callbacks are shared`, () => {
+			const state = fixture();
+			const listener = () => {};
+			const unsubscribe = state[layer].subscribe(listener, { deltas: false });
+			const removeLive = state[layer].subscribe(listener);
+			expect(state.wants()).toBe(true);
+			unsubscribe();
+			unsubscribe();
+			expect(state.wants()).toBe(true);
+			removeLive();
+			expect(state.wants()).toBe(false);
+		});
+	}
+	it("ignores stale unsubscribe after clearing a session", () => {
+		const { listeners, wants } = fixture();
+		const listener = () => {};
+		const stale = listeners.subscribe(listener);
+		listeners.clear();
+		listeners.subscribe(listener);
+		stale();
+		expect(wants()).toBe(true);
+	});
+});
+
+it("keeps a stable audience during dispatch and refreshes it for the next event", () => {
+	const listeners = new SessionListeners();
+	const seen: string[] = [];
+	listeners.subscribe(() => {
+		seen.push("first");
+		listeners.clear();
+		listeners.subscribe(() => {
+			seen.push("new");
+		});
+	});
+	listeners.subscribe(() => {
+		seen.push("second");
+	});
+	const stop = listeners.subscribe(() => {
+		seen.push("removed");
+	});
+	stop();
+	listeners.emit({ type: "agent_start" });
+	expect(seen).toEqual(["first", "second"]);
+	listeners.emit({ type: "agent_start" });
+	expect(seen).toEqual(["first", "second", "new"]);
+});

@@ -17,6 +17,7 @@ import {
 	prepareCompaction,
 	type SummaryRequestPolicy,
 } from "../compaction/index.ts";
+import { DEFAULT_SUMMARY_CHARS } from "../compaction/settings.ts";
 import type { FeatureHost } from "../features/index.ts";
 import { providerCooldowns } from "../model-runtime/provider-cooldown.ts";
 import type { SessionEntry, SessionManager } from "../session-manager.ts";
@@ -40,7 +41,12 @@ const targetOf = (model: Model<any>, settings: CompactionSettings, forced?: stri
 	JSON.stringify([
 		model.provider,
 		model.id,
+		model.api,
 		model.contextWindow,
+		model.maxTokens,
+		model.inputLimits?.maxInputTokens,
+		settings.enabled,
+		settings.summaryChars ?? DEFAULT_SUMMARY_CHARS,
 		settings.reserveTokens,
 		settings.maxInputTokens,
 		settings.triggerTokens,
@@ -108,7 +114,7 @@ export class CompactionPrewarm {
 		summaryRequest: SummaryRequestPolicy,
 		thinkingLevel?: string,
 	): void {
-		if (this.plan || !runner.hasHandlers("session_compact_prewarm")) return;
+		if (!settings.enabled || this.plan || !runner.hasHandlers("session_compact_prewarm")) return;
 		if (providerCooldowns.remainingMs(model.provider) > 0) return;
 		const branchEntries = sessionManager.getBranch();
 		const leaf = branchEntries[branchEntries.length - 1];

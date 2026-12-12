@@ -37,11 +37,10 @@ const nap = new Int32Array(new SharedArrayBuffer(4));
 export const RETRY_MS = 1;
 
 /**
- * The longest a synchronous `BEGIN IMMEDIATE` blocks the main thread, which also draws the screen. A lock held longer
- * raises the busy error at once; waiting longer is `transactionWhenReady`'s job (it sleeps on a timer). Workers and child
- * processes keep the connection's whole `busy_timeout`.
+ * Synchronous statements never wait for another connection on the host event loop. A held lock raises SQLITE_BUSY;
+ * callers that need to wait use `transactionWhenReady`, which yields on a timer. Workers retain their busy timeout.
  */
-export const MAIN_THREAD_WAIT_MS = 250;
+export const MAIN_THREAD_WAIT_MS = 0;
 
 /**
  * How long an asynchronous waiter (`transactionWhenReady`, the team store's `patiently`) keeps retrying a peer's write
@@ -51,9 +50,8 @@ export const MAIN_THREAD_WAIT_MS = 250;
 export const PATIENT_BUSY_MS = 5000;
 
 /**
- * The `busy_timeout` a connection on this thread may use for `ms`: on the main thread, which also draws the screen, at
- * most `MAIN_THREAD_WAIT_MS`, so no synchronous statement freezes input while another process writes. Workers and child
- * processes' worker threads keep `ms`; a longer wait on the main thread goes through `transactionWhenReady`.
+ * Main-thread connections fail immediately when busy; waiting belongs to `transactionWhenReady`. Worker connections
+ * keep `ms`, since their SQLite busy handler does not block host input or cancellation.
  */
 export const threadBusyMs = (ms: number): number => (isMainThread ? Math.min(ms, MAIN_THREAD_WAIT_MS) : ms);
 
@@ -89,8 +87,10 @@ export function busyTimeout(db: Sqlite.DatabaseSync): number {
  * the statements inside the transaction keep the connection's timeout, which is restored before this returns.
  */
 export function beginImmediate(db: Sqlite.DatabaseSync): void {
+	// Raw owner SQL may have set a longer timeout: even then admission must not block the host event loop.
+	if (isMainThread) return withBusyTimeout(db, 0, () => db.exec("BEGIN IMMEDIATE"));
 	const configured = busyTimeout(db);
-	const budget = isMainThread ? Math.min(configured, MAIN_THREAD_WAIT_MS) : configured;
+	const budget = configured;
 	if (budget <= 0) {
 		db.exec("BEGIN IMMEDIATE");
 		return;

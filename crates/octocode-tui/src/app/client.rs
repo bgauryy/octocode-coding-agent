@@ -27,6 +27,41 @@ pub struct Client {
     pub inline_replay: bool,
 }
 
+#[cfg(test)]
+mod render_diagnostics_tests {
+    use super::*;
+
+    #[test]
+    fn frame_diagnostics_report_cost_and_counts_without_conversation_text() {
+        let mut store = Store::new();
+        store.transcript.push_notice(
+            crate::store::NoticeLevel::Info,
+            "private conversation fixture",
+        );
+        let (debug, lines) = crate::debug_log::testing::capture();
+        store.debug = debug;
+        let mut client = Client::new(store, ColorMode::default(), None);
+        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        client.render_buffer(area, &mut buf, Instant::now(), 0.0);
+        client.store.debug.flush();
+        let entries = lines();
+        let frame = entries
+            .iter()
+            .find(|line| line.contains(" render.frame "))
+            .expect("frame diagnostics");
+        assert!(frame.contains("cells=1"), "{frame}");
+        assert!(frame.contains("layoutBuilds="), "{frame}");
+        assert!(frame.contains("indexRebuilds="), "{frame}");
+        assert!(frame.contains("renderUs="), "{frame}");
+        assert!(
+            !entries
+                .iter()
+                .any(|line| line.contains("private conversation fixture"))
+        );
+    }
+}
+
 impl Client {
     pub fn new(store: Store, detected: ColorMode, theme_file: Option<Value>) -> Self {
         let (theme, _) = build_theme(&store, detected, theme_file.as_ref());
@@ -236,6 +271,14 @@ impl Client {
     }
 
     fn render_with(&mut self, now: Instant, draw: impl FnOnce(&mut Self) -> DrawReport) -> Drawn {
+        let metrics = self.store.debug.enabled().then(|| {
+            (
+                Instant::now(),
+                self.view.transcript.cache.builds,
+                self.view.transcript.cache.repaints,
+                self.view.transcript.rebuilds,
+            )
+        });
         self.store.now = now;
         let mut drawn = Drawn::default();
         let ticked = self.view.layers.tick(now, &self.store);
@@ -244,6 +287,30 @@ impl Client {
             self.apply(ticked);
         }
         drawn.report = draw(self);
+        if let Some((started, builds, repaints, rebuilds)) = metrics {
+            self.store.debug.record("render.frame", || {
+                vec![
+                    ("renderUs", started.elapsed().as_micros().to_string()),
+                    ("cells", self.store.transcript.cells().len().to_string()),
+                    (
+                        "visibleCells",
+                        self.view.transcript.visible_ids.len().to_string(),
+                    ),
+                    (
+                        "layoutBuilds",
+                        (self.view.transcript.cache.builds - builds).to_string(),
+                    ),
+                    (
+                        "layoutRepaints",
+                        (self.view.transcript.cache.repaints - repaints).to_string(),
+                    ),
+                    (
+                        "indexRebuilds",
+                        (self.view.transcript.rebuilds - rebuilds).to_string(),
+                    ),
+                ]
+            });
+        }
         self.dispatch_requests();
         let wanted: Vec<Action> = self
             .view

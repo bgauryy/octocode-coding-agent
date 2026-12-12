@@ -48,18 +48,14 @@ function labelled(candidate: Candidate, terms: readonly string[], repair: Repair
 
 interface Gathered {
 	hits: Fused[];
-	/** Hits the word stores alone give: the repair of a query's words is judged by these, not by nearby meanings. */
-	byWords?: number;
+	lists: Candidate[][];
 	intro: string[];
 	pending: boolean;
 	files: number;
 	degraded?: string;
 }
 
-/** Hits the word stores gave: all of them when no nearby meaning was added. */
-const wordHits = (found: Gathered): number => found.byWords ?? found.hits.length;
-
-/** Every store's ranked hits for `keywords` in this workspace, fused. */
+/** Rank only lexical candidates here. A repaired query still embeds the original wording exactly once. */
 async function gather(
 	files: readonly HistoryFile[],
 	selected: readonly HistorySession[],
@@ -77,23 +73,13 @@ async function gather(
 		...(options.sessionIds ? { sessionIds: options.sessionIds } : {}),
 	});
 	const records = options.records ? recordHits(options.cwd, keywords) : { backlog: [], memory: [] };
-	// One more ranked list: the records nearest in meaning, from this workspace's own vectors (empty without them).
-	const similar = await vectorHits(workspaceDb(options.cwd).workspace.id, original, {
-		sessionIds: new Set(options.sessionIds ?? selected.map((session) => session.id)),
-		...(options.signal ? { signal: options.signal } : {}),
-	});
 	const terms = wanted(original);
 	const wordLists = [archive.passages, recalled.transcript, recalled.summary, records.backlog, records.memory].map(
 		(list) => list.map((candidate) => labelled(candidate, terms, repair)),
 	);
-	// Without `records`, backlog and memory vectors would surface records the caller did not ask for.
-	const nearby = liveRecords(options.cwd, similar)
-		.filter((candidate) => options.records || (candidate.store !== "backlog" && candidate.store !== "memory"))
-		.map((candidate) => labelled(candidate, terms, repair));
-	const now = Date.now();
 	return {
-		hits: fuse(nearby.length > 0 ? [...wordLists, nearby] : wordLists, now),
-		...(nearby.length > 0 ? { byWords: fuse(wordLists, now).length } : {}),
+		hits: fuse(wordLists, Date.now()),
+		lists: wordLists,
 		intro: archive.intro,
 		pending: recalled.pending,
 		files: ranked?.files ?? 0,
@@ -117,7 +103,7 @@ export async function fusedRank(
 ): Promise<FusedRank> {
 	let found = await gather(files, selected, keywords, options);
 	let notes: string[] = [];
-	if (wordHits(found) < FEW_HITS) {
+	if (found.hits.length < FEW_HITS) {
 		const repair = repairQuery(keywords, options.cwd);
 		if (repair) {
 			const repaired = await gather(
@@ -128,12 +114,20 @@ export async function fusedRank(
 				{ ...repair, words: repair.words.map((word) => termsOf(word)[0]) },
 				keywords,
 			);
-			if (wordHits(repaired) > wordHits(found)) {
+			if (repaired.hits.length > found.hits.length) {
 				notes = repair.notes.map((line) => `${line[0].toUpperCase()}${line.slice(1)}.`);
 				found = repaired;
 			}
 		}
 	}
+	const similar = await vectorHits(workspaceDb(options.cwd).workspace.id, keywords, {
+		sessionIds: new Set(selected.map((session) => session.id)),
+		...(options.sessionIds ? { summarySessionIds: new Set(options.sessionIds) } : {}),
+		records: options.records,
+		...(options.signal ? { signal: options.signal } : {}),
+	});
+	const nearby = options.records ? liveRecords(options.cwd, similar) : similar;
+	if (nearby.length > 0) found.hits = fuse([...found.lists, nearby], Date.now());
 	const shown = renderFused(found.hits, page, { intro: found.intro, pending: found.pending, notes });
 	return {
 		...shown,

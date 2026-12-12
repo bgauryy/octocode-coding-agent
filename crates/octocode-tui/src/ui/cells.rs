@@ -188,14 +188,13 @@ pub fn is_notice(cell: &Cell) -> bool {
 }
 
 /// [`gap_after`] for every cell of `cells`; the last has no next cell and keeps the default.
-pub fn gaps(cells: &[&Cell]) -> Vec<bool> {
-    (0..cells.len())
-        .map(|idx| {
-            cells
-                .get(idx + 1)
-                .is_none_or(|next| gap_after(cells[idx], next))
-        })
-        .collect()
+pub fn gaps<'a>(cells: impl Iterator<Item = &'a Cell>) -> Vec<bool> {
+    let mut cells = cells.peekable();
+    let mut gaps = Vec::with_capacity(cells.size_hint().0);
+    while let Some(cell) = cells.next() {
+        gaps.push(cells.peek().is_none_or(|next| gap_after(cell, next)));
+    }
+    gaps
 }
 
 /// A cell as the transcript draws it: [`layout`] without its leading `Spacer(1)` row. The transcript puts one blank row
@@ -261,7 +260,7 @@ pub fn layout(cell: &Cell, ctx: &Ctx<'_>, width: u16, streams: &mut StreamCaches
 /// heading, a blank row, its Markdown inside the output pad with one blank row above and below it (`Markdown(…, 1, 1)`),
 /// and a closing rule. The rules are `DynamicBorder`s in the theme's rule gradient.
 fn report_layout(report: &Report, ctx: &Ctx<'_>, width: u16) -> CellLayout {
-    let pad = notice::pad_of(ctx);
+    let pad = crate::ui::design::output_pad(ctx, width);
     let rule = || {
         Line::from(
             ctx.theme

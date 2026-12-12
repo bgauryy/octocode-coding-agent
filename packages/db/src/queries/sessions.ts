@@ -160,6 +160,25 @@ export function workspaceOf(db: DatabaseSync, id: string): string | null | undef
 	return row ? row.workspace_id : undefined;
 }
 
+export type RetentionRow = Pick<SessionExtra, "id" | "workspace_id" | "dir" | "pid" | "pid_started"> & {
+	file: string | null;
+};
+const RETENTION_SQL = "SELECT id, workspace_id, dir, pid, pid_started, file FROM sessions";
+
+/** Cleanup needs ownership, location and liveness from one snapshot, never prompt text. */
+export function retentionRows(db: DatabaseSync, ids?: readonly string[]): RetentionRow[] {
+	if (!ids) return allRows<RetentionRow>(keptStatement(db, RETENTION_SQL));
+	if (!ids.length) return [];
+	return allRows<RetentionRow>(
+		keptStatement(db, RETENTION_SQL + " WHERE id IN (SELECT value FROM json_each(?))"),
+		JSON.stringify(ids),
+	);
+}
+
+export function retentionRow(db: DatabaseSync, id: string): RetentionRow | undefined {
+	return keptStatement(db, RETENTION_SQL + " WHERE id=?").get(id) as RetentionRow | undefined;
+}
+
 export function all(db: DatabaseSync): SessionExtra[] {
 	return allRows<SessionExtra>(keptStatement(db, `SELECT ${EXTRA_COLUMNS} FROM sessions`));
 }

@@ -94,6 +94,6 @@ impl TurnQueues {
 
 /// Takes what the `queue-drain` decision says from the front; nothing here is queued `together`.
 fn drain_by_mode(queue: &mut VecDeque<String>, mode: QueueDrainMode) -> Vec<String> {
-    let count = octocode_core_ai::policy::queue_drain::drain_count(mode, &vec![false; queue.len()]);
+    let count = octocode_core_ai::policy::queue_drain::drain_count(mode, queue.len(), 0);
     queue.drain(..count).collect()
 }

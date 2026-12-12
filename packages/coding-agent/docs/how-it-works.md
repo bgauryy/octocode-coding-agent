@@ -584,6 +584,8 @@ sequenceDiagram
 5. **Archive.** Summarized messages become searchable Markdown for the `archive` tool and stay in the session file ([backlog and archive](backlog-and-archive.md)).
 6. **Restore.** Up to five files the agent changed in the summarized part are re-read (whole within 8k characters, else an outline or a window of lines; 20k characters in all); files only read are named in one line; the two most recently loaded skills come back (5,000 tokens each, 10,000 in all); schemas of deferred tools the session called are kept. Hooks `SessionStart` (source `compact`) and `PostCompact` run afterward.
 
+Expand a checkpoint with Ctrl+O to inspect recent tool evidence. When space allows, it lists calls in order with their stated goals or reasons, observed status and available transcript IDs. A returned result alone does not verify success. Ask the agent to use `archive get` with the transcript ID for the original result, then check the current file before acting on an old observation. A missing result means the compacted messages contained no unambiguous match.
+
 A failed or cancelled compaction leaves the history unchanged and gives the event-loop lock back. Navigating the session tree with `/tree` summarizes the branch you leave the same way (`branchSummary.reserveTokens`); if the summary cannot fit, navigation is refused before any model call.
 
 ### Compaction rules

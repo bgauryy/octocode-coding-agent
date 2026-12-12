@@ -38,6 +38,7 @@ export function appendRecords(
 	const written: { entry: SessionEntry; line: string }[] = [];
 	// The file holds bytes past the last written record: no stamp taken now describes exactly the records written.
 	let partial = false;
+	let released = 0;
 	try {
 		for (const entry of pending) {
 			// Stored against the lines before it, and remembered for the lines after it only once it is written.
@@ -53,12 +54,13 @@ export function appendRecords(
 			}
 			state.fileSize = (state.fileSize ?? 0) + Buffer.byteLength(line);
 			state.codec.observe(entry);
-			const held = state.unwritten.indexOf(entry);
-			if (held >= 0) state.unwritten.splice(held, 1);
+			// Pending starts with the held queue, then any new entry. Trim only the successful prefix.
+			if (state.unwritten[released] === entry) released++;
 			written.push({ entry, line });
 			entryWritten(entry);
 		}
 	} finally {
+		if (released) state.unwritten.splice(0, released);
 		if (written.length > 0 && !partial) mirrorAppended(state, file, previous, written, getFileStamp(file));
 	}
 }

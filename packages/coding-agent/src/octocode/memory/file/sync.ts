@@ -310,11 +310,11 @@ export async function syncDeletedMemory(
 	});
 }
 
-/** The notes whose title is a line the prompt already carries (`keys`, normalized), so recall skips them. */
+/** Skip only notes fully represented by a prompt line. A title alone cannot replace a separate body. */
 export function fileMemberIds(store: Pick<MemoryStore, "titles">, keys: ReadonlySet<string>): number[] {
 	if (keys.size === 0) return [];
 	return store
-		.titles()
+		.titles({ titleOnly: true })
 		.filter((memory) => keys.has(normalizeTitle(memory.title)))
 		.map((memory) => memory.id);
 }

@@ -53,8 +53,16 @@ export function ftsQuery(text: string): string | undefined {
  * `relea`), so matches made outside FTS5 roughly agree with its porter tokenizer. Only ever compared with another stem.
  */
 export function stem(word: string): string {
-	const stripped = word.replace(/(?:ing|ed|es|e|s)+$/, "");
-	return stripped.length >= 3 ? stripped : word;
+	// "es" is already covered by "e" followed by "s". Trying both decompositions in a
+	// repeated regex made a non-suffix like "eses...x" take exponential time.
+	let end = word.length;
+	while (end > 0) {
+		if (word.endsWith("ing", end)) end -= 3;
+		else if (word.endsWith("ed", end)) end -= 2;
+		else if (word[end - 1] === "s" || word[end - 1] === "e") end--;
+		else break;
+	}
+	return end >= 3 && end < word.length ? word.slice(0, end) : word;
 }
 
 /** A title compared for duplicates: case, punctuation and spacing ignored (every word kept, so `Step 1` ≠ `Step 2`). */

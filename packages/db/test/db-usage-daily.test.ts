@@ -86,8 +86,9 @@ describe("usageDaily", () => {
 		const writer = new DbWriter(locations);
 		try {
 			await writer.post({ kind: "usage-daily", rows: [row(), row({ cost: 0.75 })] });
+			expect(usageDaily.totals(agent.db, "2026-11-23", "2026-11-23")).toMatchObject([{ requests: 2, cost: 1 }]);
 		} finally {
-			writer.close();
+			await writer.closeAndWait();
 		}
 		expect(usageDaily.totals(agent.db, "2026-11-23", "2026-11-23")).toMatchObject([{ requests: 2, cost: 1 }]);
 	});

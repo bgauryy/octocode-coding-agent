@@ -16,22 +16,21 @@ use std::time::{Duration, Instant};
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use ratatui::layout::Rect;
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 
 use crate::keymap::{KeyContext, cmd};
 use crate::protocol::{TrustRequest, UiAnswer, UiRequest};
 use crate::store::{Action, OverlayAction, Store};
-use crate::text::sanitize::sanitize_terminal_text;
-use crate::text::{WrapOptions, truncate_line, wrap_line};
-use crate::theme::{Token, glyphs};
+use crate::theme::Token;
 use crate::ui::ViewState;
 use crate::ui::component::{Component, Ctx, KeyOutcome, Layer};
 use crate::ui::interact::Target;
 use crate::ui::pointer::PointerEvent;
 
 use super::approval;
-use super::ask::{Content, Hit, content_width, paint_dialog};
-use super::list_kit::{ListRow, RowStyle, VimStep, dialog_hints, row_line, vim_step};
+use super::ask::{Content, content_width, paint_dialog};
+use super::choice_rows::{numbered_rows, paragraph};
+use super::list_kit::{VimStep, dialog_hints, vim_step};
 
 /// The trust dialog layer.
 pub struct TrustLayer {
@@ -41,29 +40,6 @@ pub struct TrustLayer {
     cursor: usize,
     shown_at: Instant,
     answered: bool,
-}
-
-fn inert(text: &str) -> String {
-    sanitize_terminal_text(text).replace(['\r', '\n'], " ")
-}
-
-fn paragraph(content: &mut Content, text: &str, style: ratatui::style::Style, width: u16) {
-    let cleaned = sanitize_terminal_text(text).into_owned();
-    for line in cleaned.split('\n') {
-        let wrapped = wrap_line(
-            &Line::from(Span::styled(line.to_string(), style)),
-            width.saturating_sub(1).max(1),
-            &WrapOptions::default(),
-        );
-        if wrapped.is_empty() {
-            content.lines.push(Line::default());
-        }
-        for row in wrapped {
-            let mut spans = vec![Span::raw(" ")];
-            spans.extend(row.spans);
-            content.lines.push(Line::from(spans));
-        }
-    }
 }
 
 impl TrustLayer {
@@ -151,49 +127,17 @@ impl TrustLayer {
             );
         }
         content.lines.push(Line::default());
-        let style = RowStyle {
-            numbered: true,
-            inline: true,
-            ..RowStyle::default()
-        };
-        let first = content.lines.len();
-        for (index, row) in request.rows.iter().enumerate() {
-            let selected = index == self.cursor;
-            let list_row = ListRow::new(inert(&row.label)).detail(inert(&row.note));
-            let line = row_line(
-                ctx,
-                &list_row,
-                selected,
-                &style,
-                index,
-                usize::from(width).saturating_sub(3),
-                0,
-            );
-            let cursor = if selected {
-                Span::styled(
-                    format!("{} ", glyphs::set().cursor),
-                    theme.style(Token::Accent),
-                )
-            } else {
-                Span::raw("  ")
-            };
-            let mut spans = vec![Span::raw(" "), cursor];
-            spans.extend(line.spans);
-            content
-                .lines
-                .push(truncate_line(&Line::from(spans), usize::from(width)));
-            content.hits.push(Hit {
-                line: first + index,
-                lines: 1,
-                col: 0,
-                width,
-                target: Target::ListRow {
-                    layer: self.id,
-                    index,
-                },
-            });
-        }
-        content.focus = Some((first + self.cursor, first + self.cursor + 1));
+        numbered_rows(
+            &mut content,
+            ctx,
+            width,
+            self.id,
+            self.cursor,
+            request
+                .rows
+                .iter()
+                .map(|row| (row.label.as_str(), row.note.as_str())),
+        );
         if let Some(footnote) = &request.footnote {
             content.lines.push(Line::default());
             paragraph(&mut content, footnote, theme.style(Token::Muted), width);

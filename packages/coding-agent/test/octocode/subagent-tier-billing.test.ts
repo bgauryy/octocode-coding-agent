@@ -23,6 +23,18 @@ const billing = (extra: { background?: boolean; unattended?: (provider: string) 
 });
 
 describe("purposes and the user's plans", () => {
+	it("applies the same spending guard to an unpriced plan parent when size is guessed", () => {
+		const parent = m("kimi-coding", "local-opus", 0, 0);
+		const available = [parent, haiku, sonnet];
+		for (const tier of ["small", "medium"] as const) {
+			expect(resolveTier(tier, available, parent, undefined, billing())).toBeUndefined();
+			expect(
+				resolveTier(tier, available, parent, undefined, { ...billing(), allowPlanToMeteredEscalation: true }),
+			).toBe(tier === "small" ? haiku : sonnet);
+		}
+		expect(resolveTier("medium", [...available, qwen], parent, undefined, billing())).toBe(qwen);
+	});
+
 	it("medium prefers a capable plan-billed model over a pricier metered one; without the facts nothing changes", () => {
 		const available = [opus, sonnet, haiku, kimi];
 		expect(resolveTier("medium", available, opus)).toBe(sonnet);

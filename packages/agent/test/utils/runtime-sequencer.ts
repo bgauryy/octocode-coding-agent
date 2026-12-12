@@ -161,7 +161,7 @@ export class Sequencer {
 		const early = this.spec.earlyStart && !this.signal.aborted ? new EarlyDriver(this.tools) : undefined;
 		let message: any;
 		try {
-			message = this.signal.aborted ? await this.abortedAssistant() : await this.stream(turn, early);
+			message = this.signal.aborted ? await this.abortedAssistant() : await this.stream(early);
 		} catch (error) {
 			early?.discard();
 			throw error;
@@ -219,7 +219,7 @@ export class Sequencer {
 		return message;
 	}
 
-	private async stream(turn: number, early: EarlyDriver | undefined) {
+	private async stream(early: EarlyDriver | undefined) {
 		let queue: Promise<unknown> = Promise.resolve();
 		let started = false;
 		const chunk = ({ event }: { event: AssistantMessageEvent }) => {
@@ -238,7 +238,7 @@ export class Sequencer {
 			});
 			void queue.catch(() => {});
 		};
-		const reply = await this.call("model.stream", { turn }, { chunk });
+		const reply = await this.call("model.stream", {}, { chunk });
 		await queue;
 		const message = reply.message as any;
 		if (!started) await this.event({ type: "message_start", message: { ...message } });

@@ -7,6 +7,7 @@ import type { AgentMessage, StreamFn, ThinkingLevel } from "@octocodeai/octocode
 import type { CachePreferences } from "@octocodeai/octocode-ai/utils/cache-policy";
 import {
 	contentText,
+	EventStream,
 	normalizeContext,
 	type RetryCallbacks,
 	type RetryPolicy,
@@ -93,7 +94,7 @@ export async function completeSummarization(
 	};
 	const produce = async (): Promise<AssistantMessage> =>
 		streamFn
-			? (await streamFn(model, context, requestOptions)).result()
+			? EventStream.resultOnly(await streamFn(model, context, requestOptions))
 			: completeSimple(model, context, requestOptions);
 	return retryAssistantCall(produce, retry, requestOptions.signal, callbacks).catch(rethrowSummaryRequestError);
 }

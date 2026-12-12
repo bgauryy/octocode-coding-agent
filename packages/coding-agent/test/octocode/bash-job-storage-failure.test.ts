@@ -18,7 +18,7 @@ vi.mock("../../src/octocode/shared/process.ts", async (actual) => ({
 }));
 vi.resetModules();
 const { spawnShell } = await import("../../src/utils/shell.ts");
-const { killTree } = await import("../../src/octocode/shared/process.ts");
+const { killTree, KILL_GRACE_MS } = await import("../../src/octocode/shared/process.ts");
 const { BashJobs } = await import("../../src/octocode/files/bash-jobs.ts");
 
 afterEach(() => vi.restoreAllMocks());
@@ -43,7 +43,7 @@ it("stops a spawned tree and closes its pipes when opening the job log fails", a
 		return open(...args);
 	});
 	await expect(jobs.start("server", tmp(), undefined, vi.fn())).rejects.toThrow("disk full");
-	expect(killTree).toHaveBeenCalledWith(running.pid);
+	expect(killTree).toHaveBeenCalledWith(running.pid, KILL_GRACE_MS, running);
 	expect(jobs.running()).toEqual([]);
 	expect([running.stdin, running.stdout, running.stderr].every((pipe) => pipe.destroyed)).toBe(true);
 	expect(running.unref).toHaveBeenCalledOnce();
@@ -60,7 +60,7 @@ it("stops an adopted tree if its storage directory cannot be created", () => {
 			startedAt: Date.now(),
 		}),
 	).toThrow();
-	expect(killTree).toHaveBeenCalledWith(running.pid);
+	expect(killTree).toHaveBeenCalledWith(running.pid, KILL_GRACE_MS, running);
 	expect(jobs.running()).toEqual([]);
 	expect([running.stdin, running.stdout, running.stderr].every((pipe) => pipe.destroyed)).toBe(true);
 });

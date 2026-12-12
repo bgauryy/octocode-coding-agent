@@ -65,7 +65,6 @@ export async function createChildHost(
 			settled: () => scope.run(() => session.settled()),
 			agent: session.agent,
 		};
-		let disposed: Promise<void> | undefined;
 		return {
 			session,
 			env: scope.env,
@@ -83,7 +82,7 @@ export async function createChildHost(
 				return inScope.steer(content, undefined, { source: "rpc" }).then(() => undefined);
 			},
 			followUp: (content) => inScope.followUp(content, undefined, { source: "rpc" }).then(() => undefined),
-			dispose: () => (disposed ??= environment.release()),
+			dispose: environment.release,
 		};
 	} catch (error) {
 		await environment.release();

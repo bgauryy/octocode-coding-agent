@@ -1,3 +1,4 @@
+import type { MirrorRecord } from "../../../../db/src/api.ts";
 import { parseJsonlLine } from "@octocodeai/octocode-common/jsonl";
 
 /**
@@ -20,4 +21,24 @@ export function recordLines(bytes: Buffer, start = 0): { records: unknown[]; lin
 		lines.push(line);
 	}
 	return { records, lines };
+}
+
+/**
+ * The records of a session file's bytes, each with the line that holds it, as `loadEntriesFromFile` reads them: blank,
+ * malformed and `null` lines are skipped, and a file whose first record is not a session header has none.
+ */
+export function fileRecords(bytes: Buffer): { records: unknown[]; lines: string[] } {
+	const { records, lines } = recordLines(bytes);
+	const header = records[0] as { type?: unknown; id?: unknown } | undefined;
+	return header?.type === "session" && typeof header.id === "string" ? { records, lines } : { records: [], lines: [] };
+}
+
+/** A record as the file holds it: `json` is the line without its newline. */
+export function row(record: { id?: unknown; parentId?: unknown; type?: unknown }, json: string): MirrorRecord {
+	return {
+		id: String(record.id),
+		parentId: typeof record.parentId === "string" ? record.parentId : null,
+		type: String(record.type),
+		json,
+	};
 }

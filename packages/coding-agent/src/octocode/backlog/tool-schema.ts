@@ -93,6 +93,21 @@ export const backlogReadFields = {
 /** A work write's optimistic version, from the item or step being changed. */
 export const backlogVersionField = Type.Optional(Type.Integer({ description: "write: version read; stale fails" }));
 
+export const stepFields = {
+	stage: Type.Optional(
+		StringEnum(["start", "done"], { description: "step: start runs before prompts; done (default) reports work" }),
+	),
+	callback: Type.Optional(
+		Type.Object(
+			{
+				phase: StringEnum(["before", "after"]),
+				index: Type.Integer({ minimum: 0 }),
+			},
+			{ additionalProperties: false, description: "step: acknowledge the next prompt with note evidence and version" },
+		),
+	),
+};
+
 /**
  * What a child declares on `backlog`: only what it may do on its coordinator's item (read it, note progress, finish a
  * step). The tool still accepts the rest, so the store's refusal names the coordinator instead of a schema error.
@@ -101,8 +116,9 @@ export const childBacklogParameters = (ops: string) =>
 	Type.Object(
 		{
 			op: StringEnum(["get", "note", "step"], { description: ops }),
-			id: Type.Optional(Type.String({ description: "B12; step: T12" })),
+			id: Type.Optional(Type.String({ description: "get: B12/T12; step: T12" })),
 			note: Type.Optional(Type.String({ description: "step: evidence" })),
+			...stepFields,
 			...backlogReadFields,
 			version: backlogVersionField,
 		},

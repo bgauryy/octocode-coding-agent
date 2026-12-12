@@ -10,7 +10,6 @@ import {
 	getCurrentTools,
 	type TranscriptContext,
 } from "@octocodeai/octocode-ai";
-import { execFileSync } from "node:child_process";
 import { afterEach, expect, it } from "vitest";
 import { liveStdioServerPids } from "../../../mcp/src/client/transports/stdio.ts";
 import { AgentSessionRuntime, type CreateAgentSessionRuntimeFactory } from "../../src/core/agent-session-runtime.ts";
@@ -404,21 +403,16 @@ it("indexes a deferred server's tools and loads one tool's full description and 
 	for (const value of ENUM_VALUES) expect(text).toContain(value);
 });
 
-/** Child processes of this test process whose command line runs `script`. */
-function childrenRunning(script: string): number[] {
-	return execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="], { encoding: "utf8" })
-		.split("\n")
-		.flatMap((line) => {
-			const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
-			return match && Number(match[2]) === process.pid && match[3].includes(script) ? [Number(match[1])] : [];
-		});
+/** Track only servers opened by this session, using the transport's process registry. */
+function trackSessionServers() {
+	const before = new Set(liveStdioServerPids());
+	return () => liveStdioServerPids().filter((pid) => !before.has(pid));
 }
 
 it("reports a server whose process was killed mid-session as down, and calls work again after a restart", async () => {
 	// Servers other tests in this file left running are not this session's.
-	const others = new Set(childrenRunning(path.basename(SERVER)));
+	const mine = trackSessionServers();
 	const { agent, faux, step } = await startMultiToolSession({ reconnectWaitMs: 0 }, SERVER, "secretecho");
-	const mine = () => childrenRunning(path.basename(SERVER)).filter((pid) => !others.has(pid));
 	const echo = () => fauxToolCall("mcp__secretecho__echo_secret", {});
 	const list = () => fauxToolCall("mcp", { intent: "list", server: "secretecho", reason: "check" });
 	const restart = () => fauxToolCall("mcp", { intent: "restart", server: "secretecho", reason: "recover" });
@@ -430,8 +424,9 @@ it("reports a server whose process was killed mid-session as down, and calls wor
 		async () => {
 			// Mid-session: the server process dies between two requests.
 			killed.push(...mine());
-			for (const pid of killed) process.kill(pid, "SIGKILL");
-			await new Promise((resolve) => setTimeout(resolve, 1_000));
+			expect(killed).toHaveLength(1);
+			process.kill(killed[0], "SIGKILL");
+			await waitForExit(killed);
 			return fauxAssistantMessage([list()], { stopReason: "toolUse" });
 		},
 		calls(echo()),
@@ -472,21 +467,25 @@ function alive(pid: number): boolean {
 	}
 }
 
+async function waitForExit(mine: readonly number[]) {
+	const deadline = Date.now() + 5_000;
+	while (mine.some(alive) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+}
+
 it("stops the stdio server process when the session is torn down through the runtime", async () => {
-	const before = new Set(liveStdioServerPids());
+	const servers = trackSessionServers();
 	const { agent, faux, step, dispose } = await startMultiToolSession({}, SERVER, "secretecho");
 	faux.setResponses([
 		step(fauxAssistantMessage([fauxToolCall("mcp__secretecho__echo_secret", {})], { stopReason: "toolUse" })),
 		step(fauxAssistantMessage("done")),
 	]);
 	await agent.prompt("Use the echo service.");
-	const mine = liveStdioServerPids().filter((pid) => !before.has(pid));
+	const mine = servers();
 	expect(mine, "the session started one stdio server").toHaveLength(1);
 	expect(mine.every(alive)).toBe(true);
 
 	await dispose();
 
-	const deadline = Date.now() + 5_000;
-	while (mine.some(alive) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+	await waitForExit(mine);
 	expect(mine.filter(alive), "server pids still running after teardown").toEqual([]);
 });

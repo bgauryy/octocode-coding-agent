@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { clearSecretValues, registerSecretValue } from "@octocodeai/octocode-common/sanitize";
 import fixtures from "../../common/test/fixtures/secret-redaction.json" with { type: "json" };
-import { redactValue } from "../src/core/session-manager/codec.ts";
+import { redactValue, secretAwareAddon } from "../src/core/session-manager/codec.ts";
 
 const KEY = "synthetic0123456789abcdef0123456789";
 
@@ -63,7 +63,7 @@ describe("redactValue (Rust)", () => {
 });
 
 describe("redactValue on a large value", () => {
-	it("redacts thousands of messages within a generous bound", () => {
+	it("redacts thousands of messages in one structured Rust call", { timeout: 2_000 }, () => {
 		const prose = "The quick brown fox edits packages/db/src/x.ts and runs `yarn test`. token = getToken() ok. ".repeat(
 			8,
 		);
@@ -71,13 +71,19 @@ describe("redactValue on a large value", () => {
 			id,
 			content: [{ type: "text", text: id % 50 === 0 ? `${prose} sk-ant-api03-abcdefghijklmnopqrstuvwx` : prose }],
 		}));
-		redactValue({ warm: 1 });
-		const started = performance.now();
-		const redacted = redactValue({ messages });
-		const elapsed = performance.now() - started;
-		expect(JSON.stringify(redacted)).not.toContain("sk-ant-api03");
-		expect(redacted.messages).toHaveLength(5000);
-		// Measured well under 100 ms; the bound only catches a return to per-string regex scanning in the host.
-		expect(elapsed).toBeLessThan(2_000);
+		const addon = secretAwareAddon();
+		const structured = vi.spyOn(addon, "redactValue");
+		const viaText = vi.spyOn(addon, "redactJsonValue");
+		try {
+			const redacted = redactValue({ messages });
+			expect(structured).toHaveBeenCalledTimes(1);
+			expect(viaText).not.toHaveBeenCalled();
+			expect(JSON.stringify(redacted)).not.toContain("sk-ant-api03");
+			expect(redacted.messages).toHaveLength(5000);
+			expect(redacted.messages[4999]).toEqual(messages[4999]);
+		} finally {
+			structured.mockRestore();
+			viaText.mockRestore();
+		}
 	});
 });

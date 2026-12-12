@@ -58,7 +58,12 @@ export async function mayRemoveArchive(
 ): Promise<boolean> {
 	const { days } = resolveRetention(env);
 	if (!days) return false;
-	const names = await fs.promises.readdir(folder).catch((): string[] => []);
+	let names: string[];
+	try {
+		names = await fs.promises.readdir(folder);
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ENOENT";
+	}
 	if (!names.length) return true;
 	try {
 		await new HistoryRepair(agent, env).archive(folder);

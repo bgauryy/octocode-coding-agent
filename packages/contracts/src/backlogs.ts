@@ -50,11 +50,42 @@ export interface Closed extends CloseInput {
 /** Task states: `todo` and `ongoing` are open; `done` and `dropped` are closed. */
 export const TASK_STATES = ["todo", "ongoing", "done", "dropped"] as const;
 export type TaskState = (typeof TASK_STATES)[number];
-/** Whether a task in `state` still has work in it (it blocks closing its item). */
+/** Whether the main work itself is open. Progress also accounts for pending callback receipts. */
 export const isOpenTask = (state: TaskState): boolean => state === "todo" || state === "ongoing";
 
 /** Who a task belongs to: exactly one backlog item (`B12`) or exactly one session. */
 export type TaskOwner = { kind: "item"; ref: string } | { kind: "session"; id: string };
+
+/** Ordered prompts stored on a task; receipts survive delegation and session restarts. */
+export interface TaskCallback {
+	prompt: string;
+	completed?: { result: string; by: string; at: number };
+}
+export interface TaskCallbacks {
+	before: TaskCallback[];
+	after: TaskCallback[];
+}
+export interface TaskCallbackInput {
+	before?: string[];
+	after?: string[];
+}
+export interface TaskCallbackAck {
+	phase: "before" | "after";
+	/** Zero-based position, from the task's next callback. */
+	index: number;
+}
+export interface TaskCallbackFacts {
+	state: TaskState;
+	nextState: TaskState;
+	callbacks: TaskCallbacks;
+	configure?: TaskCallbacks;
+	ack?: TaskCallbackAck & { result: string; by: string; at: number };
+}
+export interface TaskCallbackPlan {
+	callbacks: TaskCallbacks;
+	next?: TaskCallbackAck & { prompt: string };
+	refusal?: "before_pending" | "out_of_order" | "not_running" | "already_started";
+}
 
 /**
  * A task: a small step with a goal and a reason, no triage, no completion record. It lives under one item, or under one
@@ -76,12 +107,22 @@ export interface BacklogTask {
 	assignee?: string;
 	/** What was done or why it was dropped; written when it closes, may be empty. */
 	result: string;
+	callbacks?: TaskCallbacks;
 	createdAt: number;
 	updatedAt: number;
 	/** When it was marked `done`. */
 	doneAt?: number;
 	version: number;
 }
+/** The reported work stays done while the checklist remains in progress until the final receipt. */
+export function taskProgressState(task: Pick<BacklogTask, "state" | "callbacks">): TaskState {
+	if (task.state === "done" && task.callbacks) {
+		const { before, after } = task.callbacks;
+		if (before.some((prompt) => !prompt.completed) || after.some((prompt) => !prompt.completed)) return "ongoing";
+	}
+	return task.state;
+}
+
 export type TaskTally = Record<TaskState, number>;
 /** Priority names in rank order; an item stores the index (`p0` is 0, most urgent). */
 export const PRIORITIES = ["p0", "p1", "p2", "p3"] as const;

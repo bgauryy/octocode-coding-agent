@@ -25,6 +25,7 @@
  * no data (writes skip the fsync), and nothing here throws.
  */
 
+import { processLifetime } from "./process-lifetime.ts";
 import { AGENT_ROLE_ENV, envFlag, SUBAGENT_ENV } from "./env.ts";
 import {
 	countedGroups,
@@ -312,8 +313,8 @@ export class UsageRecorder {
 	#pendingSizes = new Map<string, { group: UsageGroup; name: string; size: ToolSize }>();
 	/** The sizes this recorder wrote (`<bytes> <day>`), so an unchanged one is not written again the same day. */
 	#writtenSizes = new Map<string, string>();
-	/** Whether a last try at process exit is registered for bumps an update could not write. */
-	#retryAtExit = false;
+	/** Unregister the last try at exit as soon as a normal flush succeeds. */
+	#releaseRetry?: () => void;
 
 	constructor(file: () => string, group: () => UsageGroup) {
 		this.#file = file;
@@ -386,13 +387,12 @@ export class UsageRecorder {
 			for (const [key, { size }] of sizes) this.#writtenSizes.set(key, `${size.bytes} ${size.day}`);
 			this.#pending = [];
 			this.#pendingSizes = new Map();
+			this.#releaseRetry?.();
+			this.#releaseRetry = undefined;
 		} catch {
 			// A hint: the bumps wait for the next update (or the process's exit), the oldest dropped past the cap.
 			if (bumps.length > MAX_PENDING) this.#pending = bumps.slice(-MAX_PENDING);
-			if (!this.#retryAtExit) {
-				this.#retryAtExit = true;
-				process.once("exit", () => this.#flush(Date.now()));
-			}
+			this.#releaseRetry ??= processLifetime.acquire("tool usage retry", { atExit: () => this.#flush(Date.now()) });
 		}
 	}
 }

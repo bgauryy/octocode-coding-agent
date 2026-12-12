@@ -17,6 +17,7 @@ import {
 	describeUnrunnable,
 	MODEL_ABILITIES,
 	modelAbilities,
+	modelEfforts,
 	modelLine,
 	modelCatalog,
 	SOURCE_NOTE,
@@ -67,6 +68,7 @@ export function registerModelsTool(
 					size: Type.Optional(
 						StringEnum(["small", "medium", "large"] as const, { description: "Estimated model size" }),
 					),
+					effort: Type.Optional(StringEnum(VALID_THINKING_LEVELS, { description: "Exact supported thinking level" })),
 					ability: Type.Optional(StringEnum(MODEL_ABILITIES, { description: "Ability" })),
 					query: Type.Optional(Type.String({ description: "Text in provider/id or route" })),
 					check: Type.Optional(
@@ -93,40 +95,48 @@ export function registerModelsTool(
 					const matches = (model: ModelRef) =>
 						named(model) &&
 						(!params.size || modelSizeClass(model) === params.size) &&
+						(!params.effort || modelEfforts(model).includes(params.effort)) &&
 						(!params.ability || modelAbilities(model, catalog).includes(params.ability));
-					const all = ctx.modelRegistry
-						.getAvailable()
-						.map((model) => ({ ...model, origin: ctx.modelRegistry.getModelOrigin(model) }));
+					const all = ctx.modelRegistry.getAvailable();
+					const withOrigin = (model: (typeof all)[number]) => ({
+						...model,
+						origin: ctx.modelRegistry.getModelOrigin(model),
+					});
 					const shown = all.filter(matches);
 					const childCanUse = (model: ModelRef) => modelAvailableToChild(ctx.modelRegistry, model);
-					const taskModels = all.filter(childCanUse);
+					let eligible: ModelRef[] | undefined;
+					const taskModels = () => (eligible ??= all.filter(childCanUse).map(withOrigin));
 					const taskParent =
 						ctx.model && modelEnabled(ctx.modelRegistry, ctx.model) && childCanUse(ctx.model) ? ctx.model : undefined;
+					const routes = () =>
+						describeRoutes(
+							taskModels(),
+							taskParent,
+							getProfiles(),
+							catalog,
+							undefined,
+							undefined,
+							registryBilling(ctx.modelRegistry),
+						);
 					const childBlocker = (model: ModelRef) =>
 						sessionOnlyProvider(ctx.modelRegistry, model.provider)
 							? "session only (tasks cannot inherit --api-key)"
 							: "unavailable to the child account";
-					const parentOnlyRows = shown.filter((model) => !childCanUse(model));
-					const parentOnlyNote = parentOnlyRows.length
-						? [
-								`Parent session only:\n${parentOnlyRows.map((model) => `${modelLine(model, ctx.model, catalog)} · ${childBlocker(model)}`).join("\n")}`,
-							]
-						: [];
-					const kinds = providerKinds(ctx.modelRegistry, all);
 					const unconnected = params.scope === "catalog" ? catalogOnly(ctx.modelRegistry, all).filter(matches) : [];
-					const filtered = query || provider || params.ability || params.size;
-					const outside = params.size
-						? []
-						: await externalSection(listExternal, ctx, signal, {
-								query,
-								provider,
-								ability: params.ability,
-							});
+					const filtered = query || provider || params.ability || params.size || params.effort;
+					const outside =
+						params.size || params.effort
+							? []
+							: await externalSection(listExternal, ctx, signal, {
+									query,
+									provider,
+									ability: params.ability,
+								});
 					if (filtered && shown.length === 0 && unconnected.length === 0 && outside.length === 0)
 						return textResult(
 							[
 								sessionHeader(ctx),
-								providerRows(ctx.modelRegistry, all, kinds),
+								providerRows(ctx.modelRegistry, all, providerKinds(ctx.modelRegistry, all)),
 								`No model matches the filters; ${all.length} without them.`,
 							].join("\n\n"),
 						);
@@ -138,7 +148,7 @@ export function registerModelsTool(
 					const footer = `${SOURCE_NOTE}\nPass one as \`model\` ("provider/id") when you start a task; append ${thinkingLevels()} to set its thinking.`;
 
 					const count = shown.length + unconnected.length;
-					if (params.offset !== undefined || (count > 100 && (!filtered || provider || unconnected.length > 0))) {
+					if (params.offset !== undefined || count > 100) {
 						const offset = params.offset ?? 0;
 						const ordered = [...shown, ...unconnected].sort(
 							(a, b) => a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id),
@@ -154,91 +164,70 @@ export function registerModelsTool(
 										  (model.provider === taskParent?.provider && model.id === taskParent.id)
 										? "task model"
 										: "available by exact provider/id";
-							return `${modelLine(model, ctx.model, catalog)} · ${use}`;
+							return `${modelLine(withOrigin(model), ctx.model, catalog)} · ${use}`;
 						});
 						return textResult(
 							[
 								sessionHeader(ctx),
 								...stated,
+								...(offset === 0 && !provider ? [providerIndex(shown, unconnected)] : []),
 								...rows,
 								`${count} matching models. ${offset + page.length < count ? `Continue with offset ${offset + page.length} and the same filters.` : "End of list."}`,
-								...(params.routes
-									? [
-											describeRoutes(
-												taskModels,
-												taskParent,
-												getProfiles(),
-												catalog,
-												undefined,
-												undefined,
-												registryBilling(ctx.modelRegistry),
-											),
-										]
-									: []),
+								...(params.routes ? [routes()] : []),
 								...(offset === 0 ? outside : []),
 								footer,
 							].join("\n"),
 						);
 					}
 
+					const parentOnlyRows = shown.filter((model) => !childCanUse(model)).map(withOrigin);
+					const parentOnlyNote = parentOnlyRows.length
+						? [
+								`Parent session only:\n${parentOnlyRows.map((model) => `${modelLine(model, ctx.model, catalog)} · ${childBlocker(model)}`).join("\n")}`,
+							]
+						: [];
+					const catalogRows = unconnected.length
+						? [
+								[
+									"Not connected (not runnable; the user connects a provider with /providers):",
+									...unconnected.map((model) => modelLine(withOrigin(model), ctx.model, catalog)),
+								].join("\n"),
+							]
+						: [];
 					if (!filtered)
 						return textResult(
 							[
 								sessionHeader(ctx),
 								...stated,
-								`${compactModels(taskModels, catalog)}\n${SOURCE_NOTE}`,
-								...(params.routes
-									? [
-											describeRoutes(
-												taskModels,
-												taskParent,
-												getProfiles(),
-												catalog,
-												undefined,
-												undefined,
-												registryBilling(ctx.modelRegistry),
-											),
-										]
-									: []),
+								`${compactModels(taskModels(), catalog)}\n${SOURCE_NOTE}`,
+								...(params.routes ? [routes()] : []),
 								...parentOnlyNote,
 								...outside,
-								...catalogRows(unconnected),
+								...catalogRows,
 								source,
 							].join("\n\n"),
 						);
-					const credentials = source;
+					const kinds = providerKinds(ctx.modelRegistry, all);
 					// Broad query and ability filters get a provider summary; a provider or short filter lists models.
 					if (!provider && shown.length > LISTING_ROWS) {
-						const kept = filtered ? shown : undefined;
 						return textResult(
 							[
 								sessionHeader(ctx),
 								...stated,
-								providerSummary(ctx.modelRegistry, all, catalog, kept, kinds),
-								...(kept
-									? [`${kept.length} models match; too many to list. Set \`provider\` to list one provider's models.`]
-									: []),
-								describeRoutes(
-									taskModels,
-									taskParent,
-									getProfiles(),
-									catalog,
-									undefined,
-									undefined,
-									registryBilling(ctx.modelRegistry),
-								),
+								providerSummary(ctx.modelRegistry, all, catalog, shown, kinds),
+								`${shown.length} models match; too many to list. Set \`provider\` to list one provider's models or offset 0 to page through matches.`,
+								routes(),
 								...parentOnlyNote,
 								...outside,
-								...(kept ? [] : ["Set `provider` to list one provider's models."]),
-								credentials,
-								...catalogRows(unconnected),
+								source,
+								...catalogRows,
 								footer,
 							].join("\n\n"),
 						);
 					}
 					// Credential status is on the provider rows; the model headings carry none so it is said once.
 					const listing = describeModels(
-						taskModels,
+						taskModels(),
 						taskParent,
 						getProfiles(),
 						catalog,
@@ -248,7 +237,7 @@ export function registerModelsTool(
 						undefined,
 						registryBilling(ctx.modelRegistry),
 					);
-					const unrunnable = describeUnrunnable(taskModels.filter(matches), taskParent, catalog);
+					const unrunnable = describeUnrunnable(taskModels().filter(matches), taskParent, catalog);
 					return textResult(
 						[
 							sessionHeader(ctx),
@@ -258,16 +247,17 @@ export function registerModelsTool(
 							...parentOnlyNote,
 							...outside,
 							...(unrunnable ? [unrunnable] : []),
-							credentials,
-							...catalogRows(unconnected),
+							source,
+							...catalogRows,
 							footer,
 						].join("\n\n"),
 					);
 				},
 			},
 			(params) =>
-				[params.provider, params.query, params.ability, params.check ? "check" : ""].filter(Boolean).join(" ") ||
-				"list",
+				[params.provider, params.query, params.size, params.effort, params.ability, params.check ? "check" : ""]
+					.filter(Boolean)
+					.join(" ") || "list",
 		),
 	);
 	// The quota the tool lists, told once per plan window when the session's provider passes 90 % of it.
@@ -311,7 +301,7 @@ function sessionHeader(ctx: ModelsContext): string {
 }
 
 /** Catalog models of providers that are not connected: what the user could connect, not what a task can run on. */
-function catalogOnly(registry: ModelsContext["modelRegistry"], connected: readonly ModelRef[]): ModelRef[] {
+function catalogOnly(registry: ModelsContext["modelRegistry"], connected: readonly ModelRef[]) {
 	const providers = new Set(connected.map((model) => model.provider));
 	return (registry.getAll?.() ?? []).filter(
 		(model) =>
@@ -319,15 +309,20 @@ function catalogOnly(registry: ModelsContext["modelRegistry"], connected: readon
 	);
 }
 
-function catalogRows(models: readonly ModelRef[]): string[] {
-	if (models.length === 0) return [];
+/** Show providers beyond the first page without expanding their model metadata. */
+function providerIndex(connected: readonly ModelRef[], disconnected: readonly ModelRef[]): string {
+	const counts = (models: readonly ModelRef[]) => {
+		const totals = new Map<string, number>();
+		for (const model of models) totals.set(model.provider, (totals.get(model.provider) ?? 0) + 1);
+		return [...totals]
+			.sort(([a], [b]) => a.localeCompare(b))
+			.map(([id, n]) => id + " (" + n + ")")
+			.join(", ");
+	};
 	return [
-		[
-			"Not connected (not runnable; the user connects a provider with /providers):",
-			...models.map(
-				(model) =>
-					`  ${model.provider}/${model.id}${model.contextWindow ? ` · ${formatTokens(model.contextWindow)} context` : ""}`,
-			),
-		].join("\n"),
-	];
+		connected.length && "Connected: " + counts(connected),
+		disconnected.length && "Not connected: " + counts(disconnected),
+	]
+		.filter(Boolean)
+		.join("\n");
 }

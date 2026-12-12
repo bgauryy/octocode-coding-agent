@@ -1,1 +1,1 @@
-Queue questions or evidence to parent or teammates; replies arrive unasked
+Queue questions or evidence to your parent, direct children or same-lead peers; replies arrive unasked

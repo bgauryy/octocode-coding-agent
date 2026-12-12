@@ -11,7 +11,7 @@ use crate::transcript::{Out, Transcript};
 use crate::wire::Wire;
 use octocode_core_session::js_json::{to_js_json, utf16_len};
 use serde_json::{Map, Value, json};
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// `APPLICATION_PROTOCOL_VERSION`.
 const PROTOCOL_VERSION: u64 = 1;
@@ -247,8 +247,7 @@ impl Projection {
     /// The snapshot a view starts from.
     #[must_use]
     pub fn snapshot(&self) -> Value {
-        let messages: Vec<Value> = self.transcript.messages().cloned().collect();
-        let (messages, tools) = window(messages, self.transcript.tools().collect());
+        let (messages, tools) = window(&self.transcript);
         let (activities, more) = self.activities.window();
         let mut snapshot = Map::new();
         snapshot.insert("sessionId".to_owned(), json!(self.session_id));
@@ -263,8 +262,8 @@ impl Projection {
                 snapshot.insert(key.to_owned(), value.clone());
             }
         }
-        snapshot.insert("messages".to_owned(), json!(messages));
-        snapshot.insert("tools".to_owned(), json!(tools));
+        snapshot.insert("messages".to_owned(), Value::Array(messages));
+        snapshot.insert("tools".to_owned(), Value::Array(tools));
         // The activities page lists `activities`, `activityBefore` and `hasMoreActivities`, in that order.
         snapshot.insert("activities".to_owned(), json!(activities));
         if let Some(first) = activities.first() {
@@ -830,64 +829,132 @@ fn json_len(value: &Value) -> usize {
 
 /// `transcriptWindow`: the newest messages within the window's count and size, with the tools that belong to them
 /// and every tool at or after the first of them, bounded by count and serialized size.
-fn window(all: Vec<Value>, tools: Vec<Value>) -> (Vec<Value>, Vec<Value>) {
-    let count = all.len();
-    let mut messages = all;
-    let skip = count.saturating_sub(WINDOW_MESSAGES);
-    messages.drain(..skip);
-    let total = |values: &[Value]| values.iter().map(json_len).sum::<usize>();
-    while messages.len() > 1 && total(&messages) > MESSAGE_BYTES {
-        messages.remove(0);
-    }
-    let select = |messages: &[Value]| -> Vec<Value> {
-        if messages.len() == count {
-            return tools.clone();
+fn window(transcript: &Transcript) -> (Vec<Value>, Vec<Value>) {
+    // Walk newest first. Once a message no longer fits, no older one can enter the window.
+    // Keep one even when it exceeds the budget, as required for the history cursor.
+    let mut messages = Vec::new();
+    let mut sizes = Vec::new();
+    let mut bytes = 0;
+    let mut complete = true;
+    for message in transcript.messages().rev() {
+        if messages.len() == WINDOW_MESSAGES {
+            complete = false;
+            break;
         }
+        let size = json_len(message);
+        if !messages.is_empty() && bytes + size > MESSAGE_BYTES {
+            complete = false;
+            break;
+        }
+        sizes.push(size);
+        bytes += size;
+        messages.push(message);
+    }
+
+    // The tool order is fixed while shrinking the message window. Normalize and measure
+    // each candidate only once, even when a burst of tools forces many cursor advances.
+    let mut prepared = HashMap::new();
+    loop {
         let cut = messages
-            .first()
-            .and_then(|message| message.get("order"))
-            .and_then(Value::as_f64)
+            .last()
+            .and_then(|m| m["order"].as_f64())
             .unwrap_or(f64::NEG_INFINITY);
-        let ids: Vec<&str> = messages.iter().filter_map(|m| str_at(m, "id")).collect();
-        let calls: Vec<&str> = messages
+        let ids: HashSet<_> = messages.iter().filter_map(|m| str_at(m, "id")).collect();
+        let calls: HashSet<_> = messages
             .iter()
             .filter_map(|m| str_at(m, "toolCallId"))
             .collect();
-        tools
-            .iter()
-            .filter(|tool| {
-                let order = tool
-                    .get("order")
-                    .and_then(Value::as_f64)
-                    .unwrap_or(f64::INFINITY);
-                let owned = str_at(tool, "messageId").is_some_and(|id| ids.contains(&id))
-                    || str_at(tool, "toolCallId").is_some_and(|id| calls.contains(&id));
-                order >= cut || owned
+        let mut tools = Vec::new();
+        let mut total = bytes;
+        let mut overflow = false;
+        for (index, tool) in transcript
+            .tool_rows()
+            .rev()
+            .enumerate()
+            .filter(|(_, tool)| {
+                complete
+                    || tool["order"].as_f64().unwrap_or(f64::INFINITY) >= cut
+                    || str_at(tool, "messageId").is_some_and(|id| ids.contains(id))
+                    || str_at(tool, "toolCallId").is_some_and(|id| calls.contains(id))
             })
-            .cloned()
-            .collect()
-    };
-    let mut shown = select(&messages);
-    let over = |messages: &[Value], tools: &[Value]| {
-        tools.len() > WINDOW_TOOLS || total(messages) + total(tools) > WINDOW_BYTES
-    };
-    while over(&messages, &shown) && messages.len() > 1 {
-        messages.remove(0);
-        shown = select(&messages);
+        {
+            if tools.len() == WINDOW_TOOLS {
+                overflow = true;
+                break;
+            }
+            let (_, size) = prepared.entry(index).or_insert_with(|| {
+                let shown = crate::tools::public_tool(tool);
+                let size = json_len(&shown);
+                (shown, size)
+            });
+            total += *size;
+            if total > WINDOW_BYTES {
+                overflow = true;
+                break;
+            }
+            tools.push(index);
+        }
+        if !overflow || messages.len() <= 1 {
+            let selected = tools
+                .into_iter()
+                .rev()
+                .filter_map(|i| prepared.remove(&i).map(|(tool, _)| tool))
+                .collect();
+            return (messages.into_iter().rev().cloned().collect(), selected);
+        }
+        messages.pop();
+        bytes -= sizes.pop().unwrap_or_default();
+        complete = false;
     }
-    if shown.len() > WINDOW_TOOLS {
-        shown.drain(..shown.len() - WINDOW_TOOLS);
-    }
-    while over(&messages, &shown) && !shown.is_empty() {
-        shown.remove(0);
-    }
-    (messages, shown)
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn a_bounded_snapshot_and_older_pages_partition_long_history() {
+        let mut projection = Projection::new("a", "epoch");
+        for n in 0..120 {
+            projection
+                .hydrate(&[json!({"role":"user", "content":format!("prompt {n}"), "timestamp":n})])
+                .unwrap();
+            projection.receive(&json!({"type":"tool_execution_start","toolCallId":format!("tool{n}"),"toolName":"bash","args":{"command":"pwd"}})).unwrap();
+        }
+        let snapshot = projection.snapshot();
+        assert_eq!(
+            snapshot["messages"].as_array().unwrap().len(),
+            WINDOW_MESSAGES
+        );
+        assert_eq!(snapshot["tools"][0]["toolCallId"], "tool70");
+        let before = snapshot["messages"][0]["id"].as_str().unwrap();
+        let page = projection.history(Some(before), None, Some(10)).unwrap();
+        assert_eq!(page["messages"][0]["text"], "prompt 60");
+        assert_eq!(page["tools"][9]["toolCallId"], "tool69");
+        assert!(page["tools"][0].get("notRun").is_none());
+        assert_eq!(page["hasMore"], true);
+        assert!(projection.history(Some("unknown"), None, None).is_err());
+    }
+
+    #[test]
+    fn excess_tools_keep_the_last_message_and_newest_tools() {
+        let mut projection = Projection::new("a", "epoch");
+        projection
+            .hydrate(&[
+                json!({"role":"user","content":"before"}),
+                json!({"role":"user","content":"after"}),
+            ])
+            .unwrap();
+        for n in 0..53 {
+            projection.receive(&json!({"type":"tool_execution_start","toolCallId":format!("t{n}"),"toolName":"bash","args":{}})).unwrap();
+        }
+        let snapshot = projection.snapshot();
+        assert_eq!(snapshot["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(snapshot["messages"][0]["text"], "after");
+        assert_eq!(snapshot["tools"][0]["toolCallId"], "t3");
+        assert_eq!(snapshot["tools"][49]["toolCallId"], "t52");
+    }
 
     #[test]
     fn a_new_session_forgets_the_status_causes_of_the_last() {

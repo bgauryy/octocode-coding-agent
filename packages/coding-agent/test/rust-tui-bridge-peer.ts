@@ -1,7 +1,7 @@
 /**
  * A scripted peer standing in for the Rust client, for the bridge tests: a small Node program whose fd 3 is the channel
  * the host adopts (the way the launcher's child adopts its fd 3). It relays every host frame from that channel to the
- * test over a private socket, and every line the test sends back, so the test speaks the real protocol over the real
+ * test over a second private pipe (fd 4), and every line the test sends back, so the test speaks the real protocol over the real
  * transport. `{"__exit": n}` makes it exit with code `n`;
  * `{"__closeChannel": true}` closes fd 3 and keeps it running; `{"__together": [frames]}` writes those frames in one write, so the host reads them in one chunk.
  */
@@ -10,7 +10,6 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { Duplex } from "node:stream";
 import { type AdoptClientOptions, adoptClient, type TerminalClient } from "../src/modes/rust-tui/transport.ts";
-import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -25,11 +24,11 @@ import {
 } from "@octocodeai/octocode-contracts";
 import { Value } from "typebox/value";
 
-const PEER = (relay: string) => `#!${process.execPath}
+const PEER = `#!${process.execPath}
 import net from "node:net";
 const at = process.argv.indexOf("--ipc-fd");
 const host = new net.Socket({ fd: Number(process.argv[at + 1]), readable: true, writable: true });
-const relay = net.connect(${JSON.stringify(relay)});
+const relay = new net.Socket({ fd: 4, readable: true, writable: true });
 relay.write(JSON.stringify({ __argv: process.argv.slice(2) }) + "\\n");
 let detached = false;
 host.on("data", (chunk) => relay.write(chunk));
@@ -106,11 +105,11 @@ export class PeerClient {
 	argv: string[] = [];
 	private readonly waiters = new Set<Waiter>();
 	private readonly requests = new Map<string, TerminalRequestType>();
-	private socket: Socket | undefined;
+	private socket: Duplex | undefined;
 	private next = 0;
 	private readonly taken = new Set<string>();
 
-	attach(socket: Socket): void {
+	attach(socket: Duplex): void {
 		this.socket = socket;
 		// A peer that ended first closes its relay: a control line to it has no one to reach.
 		socket.on("error", () => {});
@@ -234,7 +233,7 @@ export class PeerClient {
 }
 
 /**
- * A peer process and the socket it reports to. `client` is the host's end of the peer's fd 3 (created on first use);
+ * A peer process and the pipe it reports to. `client` is the host's end of the peer's fd 3 (created on first use);
  * `connected` resolves with the test's side once the peer is up.
  */
 export function createPeer(options: AdoptClientOptions = {}): {
@@ -243,33 +242,31 @@ export function createPeer(options: AdoptClientOptions = {}): {
 	close(): void;
 } {
 	const dir = mkdtempSync(join(tmpdir(), "rust-tui-bridge-"));
-	const relay = join(dir, "relay.sock");
 	const binary = join(dir, "peer.mjs");
-	writeFileSync(binary, PEER(relay));
+	writeFileSync(binary, PEER);
 	chmodSync(binary, 0o755);
 	const peer = new PeerClient();
-	let server: Server | undefined;
-	const connected = new Promise<PeerClient>((resolve) => {
-		server = createServer((socket) => {
-			peer.attach(socket);
-			resolve(peer);
-		});
-		server.listen(relay);
-	});
+	// Keep the test relay independent of Unix socket path limits and filesystem listeners.
+	const connected = Promise.withResolvers<PeerClient>();
 	let child: ChildProcess | undefined;
 	let client: TerminalClient | undefined;
 	return {
 		get client() {
 			if (!client) {
-				child = spawn(binary, ["--ipc-fd", "3"], { stdio: ["ignore", "ignore", "inherit", "pipe"] });
+				child = spawn(binary, ["--ipc-fd", "3"], { stdio: ["ignore", "ignore", "inherit", "pipe", "pipe"] });
+				const relay = child.stdio[4] as Duplex;
+				peer.attach(relay);
+				relay.once("data", () => connected.resolve(peer));
+				relay.once("close", () => connected.reject(new Error("Peer exited before its greeting")));
+				child.once("error", connected.reject);
 				client = adoptClient({ ...options, channel: child.stdio[3] as Duplex });
 			}
 			return client;
 		},
-		connected,
+		connected: connected.promise,
 		close: () => {
 			child?.kill("SIGKILL");
-			server?.close();
+			child?.stdio[4]?.destroy();
 			rmSync(dir, { recursive: true, force: true });
 		},
 	};

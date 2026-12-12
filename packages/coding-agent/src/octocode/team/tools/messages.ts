@@ -252,17 +252,17 @@ export function registerSendMessageTool(
 			name: "sendMessage",
 			label: "Send message",
 			promptSnippet: renderPrompt("tools/send-message/snippet.md"),
-			// A session that starts no children is told only what it can do: reach its parent and teammates.
+			// A session that starts no children is told its parent is its relay.
 			description: canInterrupt
-				? "Queue steering, questions or evidence to teammates; unread departures are reported. A message resumes your finished non-isolated child (not a runner's) or a lingering one (siblings': via your coordinator)."
-				: "Queue questions or evidence to parent or teammates; runner mail waits.",
+				? "Queue steering, questions or evidence to your parent, direct children or same-lead peers; root coordinators also reach each other. Unread departures are reported. A message resumes your finished non-isolated child (not a runner's) or a lingering one (siblings': via your coordinator)."
+				: "Queue questions or evidence to your parent or same-lead peers; runner mail waits.",
 			promptGuidelines: renderPrompt("tools/send-message/guidelines.md").split("\n"),
 			parameters: Type.Object({
 				to: Type.Optional(
 					Type.Array(Type.String(), {
-						// Only a top-level session has `peers`; a subagent reaches its own session tree (`resolveTarget`).
+						// Only a top-level session has `peers`; agent routing follows direct parent/child edges.
 						description: peers
-							? 'Agent id, role, process name, "parent" or "all" (your tree); exact ids cross trees; "coordinator" in a linked worktree: main checkout; omit with replyTo'
+							? 'Agent id, unique role, process name, "parent" or "all" (parent/direct children/peers); other branches via leads; "coordinator" in a linked worktree: main checkout; omit with replyTo'
 							: 'Agent id, role, "parent" (relays beyond) or "all", one or several; omit with replyTo',
 					}),
 				),

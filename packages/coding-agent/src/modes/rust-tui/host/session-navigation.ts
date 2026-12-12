@@ -15,8 +15,8 @@ import { TreeSelectorComponent } from "./components/tree-selector.ts";
 import { UserMessageSelectorComponent } from "./components/user-message-selector.ts";
 import { prependToEditorDraft } from "./helpers.ts";
 import type { InteractiveModeHost } from "./host.ts";
-import { handleResumeSession, offerForkOfTornSession, type ResumeSessionPort } from "./resume-session.ts";
-export { handleResumeSession, offerForkOfTornSession, type ResumeSessionPort };
+import { handleResumeSession, offerForkOfTornSession } from "./resume-session.ts";
+export { handleResumeSession, offerForkOfTornSession };
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /** Redraws the chat after a /tree navigation and puts the navigated entry's text in the editor when it is empty. */

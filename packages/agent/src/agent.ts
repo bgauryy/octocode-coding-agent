@@ -79,6 +79,8 @@ export abstract class Agent {
 	public nextToolChoice?: ToolChoice;
 	public prepareInput?: PrepareInput;
 	public onInputSelected?: (batch: InputBatch) => void;
+	/** The loop returned uncommitted input to its queue. Session views may now expose it again. */
+	public onInputRestored?: AgentLoopConfig["restoreQueuedMessages"];
 	public prepareNextTurnWithContext?: (
 		context: PrepareNextTurnContext,
 		signal?: AbortSignal,
@@ -141,11 +143,13 @@ export abstract class Agent {
 	 * become idle until all awaited listeners for that event have settled.
 	 */
 	subscribe(listener: AgentEventListener, options: { deltas?: boolean } = {}): () => void {
-		this.listeners.add(listener);
-		if (options.deltas === false) this.deltaBlind.add(listener);
+		// Each subscription owns its delta preference and unsubscribe handle.
+		const registered: AgentEventListener = (event, signal) => listener(event, signal);
+		this.listeners.add(registered);
+		if (options.deltas === false) this.deltaBlind.add(registered);
 		return () => {
-			this.listeners.delete(listener);
-			this.deltaBlind.delete(listener);
+			this.listeners.delete(registered);
+			this.deltaBlind.delete(registered);
 		};
 	}
 

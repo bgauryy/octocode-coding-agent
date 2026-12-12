@@ -3,9 +3,8 @@
 import type { AgentSessionEvent, AgentSessionEventListener } from "./types.ts";
 
 export class SessionListeners {
-	private _eventListeners: AgentSessionEventListener[] = [];
-	/** Listeners that declared `{ deltas: false }`: they ignore streaming deltas. */
-	private readonly _deltaBlind = new Set<AgentSessionEventListener>();
+	private readonly _eventListeners = new Set<{ listener: AgentSessionEventListener; deltas: boolean }>();
+	private _snapshot: AgentSessionEventListener[] | undefined;
 	private _idleWaitPromise: Promise<void> | undefined;
 	private _resolveIdleWait: (() => void) | undefined;
 	private readonly _onError?: (message: string, error: unknown) => void;
@@ -16,29 +15,28 @@ export class SessionListeners {
 
 	/** `deltas: false` declares that the listener ignores `message_update` (the runtime may then take deltas aside). */
 	subscribe(listener: AgentSessionEventListener, options: { deltas?: boolean } = {}): () => void {
-		this._eventListeners.push(listener);
-		if (options.deltas === false) this._deltaBlind.add(listener);
-
-		// Return unsubscribe function for this specific listener
+		const subscription = { listener, deltas: options.deltas !== false };
+		this._eventListeners.add(subscription);
+		this._snapshot = undefined;
 		return () => {
-			const index = this._eventListeners.indexOf(listener);
-			if (index !== -1) {
-				this._eventListeners.splice(index, 1);
-			}
-			if (!this._eventListeners.includes(listener)) this._deltaBlind.delete(listener);
+			if (this._eventListeners.delete(subscription)) this._snapshot = undefined;
 		};
 	}
 
 	/** Whether any listener may read streaming deltas: one that did not subscribe with `deltas: false`. */
 	hasDeltaListeners(): boolean {
-		return this._eventListeners.some((listener) => !this._deltaBlind.has(listener));
+		for (const subscription of this._eventListeners) {
+			if (subscription.deltas) return true;
+		}
+		return false;
 	}
 
 	emit(event: AgentSessionEvent): void {
-		// oxlint-disable-next-line unicorn/no-useless-spread -- snapshot so listeners that unsubscribe during dispatch do not change iteration
-		for (const l of [...this._eventListeners]) {
+		// Reuse the snapshot across streaming updates. Subscription changes apply from the next event.
+		this._snapshot ??= Array.from(this._eventListeners, (entry) => entry.listener);
+		for (const listener of this._snapshot) {
 			try {
-				l(event);
+				listener(event);
 			} catch (error) {
 				const message = `Session event listener error (${event.type}): ${String(error)}`;
 				if (this._onError) this._onError(message, error);
@@ -49,8 +47,8 @@ export class SessionListeners {
 
 	/** Remove all listeners. */
 	clear(): void {
-		this._eventListeners = [];
-		this._deltaBlind.clear();
+		this._eventListeners.clear();
+		this._snapshot = undefined;
 	}
 
 	/** The promise that resolves when the session next becomes idle. */

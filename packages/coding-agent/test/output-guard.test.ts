@@ -108,3 +108,27 @@ process.stderr.write(JSON.stringify({ before, during, after: isRawStdoutWritePen
 	expect(result.status).toBe(0);
 	expect(JSON.parse(result.stderr)).toEqual({ before: false, during: true, after: false });
 });
+
+it("releases a stuck callback and queued output on a stream error, reporting the broken pipe once", () => {
+	const result = run(`let attempts=0;
+process.stdout.write=()=>{attempts++;return false;};
+const {writeRawStdout,writeRawStdoutAsync,onRawStdoutFailure,flushRawStdout,isRawStdoutWritePending}=await import(${JSON.stringify(guard)});
+const errors=[];
+const remove=onRawStdoutFailure(error=>errors.push(error.message));
+writeRawStdout("first");
+const second=writeRawStdoutAsync("queued").catch(error=>error.message);
+await new Promise(resolve=>setImmediate(resolve));
+process.stdout.emit("error",new Error("broken pipe"));
+writeRawStdout("late");
+await flushRawStdout();
+remove();
+process.stderr.write(JSON.stringify({attempts,errors,second:await second,pending:isRawStdoutWritePending()}));`);
+	expect(result.error).toBeUndefined();
+	expect(result.status, result.stderr).toBe(0);
+	expect(JSON.parse(result.stderr)).toEqual({
+		attempts: 1,
+		errors: ["broken pipe"],
+		second: "broken pipe",
+		pending: false,
+	});
+});
