@@ -4,6 +4,7 @@
 {"activity":{"kind":"label","data":{"targetId":"m1","label":"kept"}},"row":false}
 {"activity":{"kind":"custom","data":{"customType":"octocode-team","privateDataStored":true}},"row":false}
 {"activity":{"kind":"custom","data":{"customType":"octocode-turn","ms":4031,"tools":1}},"row":true}
+{"activity":{"kind":"custom","data":{"customType":"octocode-turn","ms":4031,"tools":1,"state":"done","files":{"added":1,"modified":2,"deleted":0,"plus":88,"minus":12},"costText":"≈$0.41"}},"row":true}
 {"activity":{"kind":"custom","data":{"customType":"octocode-backlog-line","privateDataStored":true}},"row":false}
 {"activity":{"kind":"custom","data":{"customType":"octocode-notice-line","kind":"lean"}},"row":true}
 {"activity":{"kind":"custom","data":{"customType":"octocode-memory-pass","pass":"save","trigger":"turn"}},"row":true}

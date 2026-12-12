@@ -9,6 +9,14 @@ import { sessionPhaseOf } from "../shared/session-phase.ts";
 import { TurnRun } from "./turn-run.ts";
 import { registerPhaseFeed } from "./phase-feed.ts";
 import { wakeGateOf } from "../wake/gate.ts";
+import { SessionTally } from "./footer/session-tally.ts";
+
+/** How a job ended, as the entry says it: the terminal client composes its line from this. */
+export type TurnState = "done" | "failed" | "cancelled";
+
+const STATES: readonly TurnState[] = ["done", "failed", "cancelled"];
+const STATE_WORD: Record<TurnState, string> = { done: "Done", failed: "Failed", cancelled: "Cancelled" };
+const STATE_GLYPH: Record<TurnState, string> = { done: "●", failed: "✗", cancelled: "⊘" };
 
 /** The session entry (`api.session.appendEntry`, never sent to the model) that carries one turn's summary line (`dropped`: wake nudges skipped after it). */
 export const TURN_LINE_TYPE = "octocode-turn";
@@ -27,9 +35,15 @@ function entryOpenItems(data: unknown): string[] {
 	return open.filter((ref): ref is string => typeof ref === "string");
 }
 
+/** Files an entry's `files` says the job changed. */
+function fileCount(files: unknown): number {
+	return isRecord(files) ? count(files.added) + count(files.modified) + count(files.deleted) : 0;
+}
+
 /**
- * `✻ Worked 4m02s · waited 10m49s · 7 tools · 3 agents · ≈$4.12 · cache 61%`, or undefined when the entry holds no usable
- * duration. A part that is zero or unknown is left out, so an old entry holding only `{ms, tools}` still reads.
+ * `● Done 4m02s · waited 10m49s · 7 tools · 3 files · 3 agents · ≈$4.12 · cache 61%`, or undefined when the entry holds no usable
+ * duration; the fallback text of a client that composes the line itself from the entry's `state`, `files` and counts (the
+ * terminal UI, `ui/turn_end.rs`). An entry with no `state` keeps the older `✻ Worked …` form. A part that is zero or unknown is left out.
  * `waited` is the job's time with no run of its own; `2 items still open` closes a job that stopped with items ongoing.
  */
 export function turnLineText(data: unknown): string | undefined {
@@ -41,17 +55,20 @@ export function turnLineText(data: unknown): string | undefined {
 	const dropped = count(data.dropped);
 	const waited = count(data.waitedMs);
 	const open = entryOpenItems(data).length;
+	const state = STATES.find((known) => known === data.state);
+	const files = fileCount(data.files);
 	const parts = [
-		`Worked ${formatDuration(data.ms)}`,
+		state ? `${STATE_WORD[state]} ${formatDuration(data.ms)}` : `Worked ${formatDuration(data.ms)}`,
 		waited >= MIN_WAITED_MS ? `waited ${formatDuration(waited)}` : "",
 		tools ? `${tools} tool${tools === 1 ? "" : "s"}` : "",
+		files ? `${files} file${files === 1 ? "" : "s"}` : "",
 		agents ? `${agents} agent${agents === 1 ? "" : "s"}` : "",
 		cost === "cost n/a" ? "" : cost,
 		cache ? `cache ${cache}%` : "",
 		dropped ? `${dropped} nudge${dropped === 1 ? "" : "s"} dropped` : "",
 		open ? `${open} item${open === 1 ? "" : "s"} still open` : "",
 	];
-	return `${GLYPH.turn} ${parts.filter(Boolean).join(" · ")}`;
+	return `${state ? STATE_GLYPH[state] : GLYPH.turn} ${parts.filter(Boolean).join(" · ")}`;
 }
 
 /**
@@ -65,12 +82,20 @@ export function turnLineText(data: unknown): string | undefined {
  * reads so the interrupt is said once.
  */
 export function registerTurnLine(api: FeatureSetup): void {
-	registerPhaseFeed(api);
 	let counting = false;
+	/** The last run of the job was stopped by the user (`agent_settled` `aborted`). */
+	let aborted = false;
+	// Before the phase feed's own handler: the job ends inside it, and its line reads this.
+	api.bus.on("agent_settled", async (event) => {
+		aborted = event.aborted === true;
+	});
+	registerPhaseFeed(api);
 	/** A job is open from its first run until `onJobEnd`; the totals accumulate over all of its runs. */
 	let job = false;
 	let hasUI = false;
 	const run = new TurnRun();
+	/** The files this job's tools changed: the entry's `files`. */
+	const changes = new SessionTally();
 	api.renderers.entry(TURN_LINE_TYPE, (entry, _options, theme) => {
 		const text = turnLineText(entry.data);
 		return text ? new Text(theme.fg(entryOpenItems(entry.data).length > 0 ? "warning" : "dim", text), 1, 0) : undefined;
@@ -92,8 +117,13 @@ export function registerTurnLine(api: FeatureSetup): void {
 		if (!job) {
 			job = true;
 			run.begin(ctx.sessionManager);
+			changes.reset();
+			aborted = false;
 		}
 		setToolInterruptShown(false);
+	});
+	api.bus.on("tool_result", async (event) => {
+		if (job) changes.tool(event);
 	});
 	api.bus.on("tool_execution_start", async (event) => {
 		if (!event.parentToolCallId) run.tool();
@@ -133,14 +163,20 @@ export function registerTurnLine(api: FeatureSetup): void {
 		if (end.workedMs + end.waitedMs < MIN_TURN_MS && tools === 0 && dropped === 0) return;
 		const open =
 			end.phase.state === "stopped" ? end.phase.open : end.phase.state === "failed" ? (end.phase.open ?? []) : [];
+		const costText = formatCost({ cost, unpriced });
+		const state: TurnState = end.phase.state === "failed" ? "failed" : aborted ? "cancelled" : "done";
+		const { changes: files } = changes.state();
 		const totals = {
+			state,
 			ms: end.workedMs,
+			...(files ? { files } : {}),
 			...(end.waitedMs >= MIN_WAITED_MS ? { waitedMs: end.waitedMs } : {}),
 			...(open.length ? { open } : {}),
 			...(dropped ? { dropped } : {}),
 			tools,
 			...(agents ? { agents } : {}),
 			...(cost > 0 ? { cost } : {}),
+			...(costText && costText !== "cost n/a" ? { costText } : {}),
 			...(unpriced ? { unpriced } : {}),
 			...(cache ? { cache } : {}),
 		};

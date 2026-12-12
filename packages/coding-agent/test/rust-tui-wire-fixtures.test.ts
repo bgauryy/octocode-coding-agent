@@ -715,6 +715,10 @@ function hostFrames(application: { history: unknown; asset: unknown; payload: un
 				live: [{ id: "agent-2", parentId: "session-1", cost: 0.3, unpriced: false, billing: "metered" }],
 				quota: { label: "5h", usedFraction: 0.92, resetsAt: NOW + 3600000 },
 				compactions: 1,
+				outputs: { count: 3, last: "report.md" },
+				sources: { web: 12, files: 31, mcp: 4 },
+				agents: { live: 1, done: 3, failed: 1, mergeReady: 1 },
+				changes: { added: 1, modified: 2, deleted: 0, plus: 88, minus: 12 },
 				chip: {
 					icon: "⏵⏵",
 					mode: "full",
@@ -1392,6 +1396,16 @@ describe("rust tui wire fixtures", () => {
 			[false, entry({ type: "label", targetId: "m1", label: "kept" })],
 			[false, custom("octocode-team", { members: 2 })],
 			[true, custom("octocode-turn", { ms: 4031, tools: 1 })],
+			[
+				true,
+				custom("octocode-turn", {
+					state: "done",
+					ms: 4031,
+					tools: 1,
+					costText: "≈$0.41",
+					files: { added: 1, modified: 2, deleted: 0, plus: 88, minus: 12 },
+				}),
+			],
 			[false, custom("octocode-backlog-line", { text: "B-12 done", ref: "B-12", change: "done" })],
 			[true, custom("octocode-notice-line", { text: "Lean prompt on", kind: "lean" })],
 			[true, custom("octocode-memory-pass", { text: "Memory saved 1 note", pass: "save", trigger: "turn" })],

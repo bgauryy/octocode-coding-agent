@@ -546,10 +546,15 @@ pub fn activity_layout(cell: &Cell, activity: &Activity, ctx: &Ctx<'_>, width: u
         return CellLayout::default();
     }
     if let Some(open_items) = turn_summary(activity) {
-        return CellLayout::from_lines(vec![
-            blank(),
-            crate::ui::working::turn_line(ctx, &activity.text, open_items, usize::from(width)),
-        ]);
+        // The structured entry is composed here (`turn_end`); an older one draws the host's text.
+        let line = activity
+            .data
+            .as_ref()
+            .and_then(|data| crate::ui::turn_end::line(ctx, data, usize::from(width)))
+            .unwrap_or_else(|| {
+                crate::ui::working::turn_line(ctx, &activity.text, open_items, usize::from(width))
+            });
+        return CellLayout::from_lines(vec![blank(), line]);
     }
     let repeats = ctx.store.transcript.repeat_count(&cell.id);
     let base_text = activity.text.clone();

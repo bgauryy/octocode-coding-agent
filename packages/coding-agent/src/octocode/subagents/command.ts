@@ -72,6 +72,8 @@ export function agentsCommand(
 	standing?: (id: string) => BudgetStanding | undefined,
 	/** The agents this session started with their lifecycle and prompt cache state; empty when none. */
 	caches?: (ctx: CommandContext) => string,
+	/** Called after a merge or discard, which change which isolated results are waiting. */
+	refsChanged?: () => Promise<void>,
 ): Subcommand {
 	/** Each listed subagent's questions to its parent since it joined, with their answers. */
 	const asksOf = (members: readonly Member[]): Map<string, Ask[]> =>
@@ -146,6 +148,7 @@ export function agentsCommand(
 				ctx.hasUI ? ctx.ui.confirm(`Merge ${id} over reservations?`, listed) : Promise.resolve(false),
 			);
 			say(ctx, result.text, result.reserved ? "warning" : result.ok ? "info" : "error");
+			await refsChanged?.();
 		} catch (error) {
 			say(ctx, errorMessage(error), "error");
 		}
@@ -170,6 +173,7 @@ export function agentsCommand(
 					: Promise.resolve(false),
 			);
 			say(ctx, result.text, result.ok ? "info" : "warning");
+			await refsChanged?.();
 		} catch (error) {
 			say(ctx, errorMessage(error), "error");
 		}

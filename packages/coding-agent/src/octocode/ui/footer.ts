@@ -22,6 +22,9 @@ import {
 } from "../shared/util.ts";
 import { SpendScan } from "../shared/spend.ts";
 import { liveAgentsOf, reportedAgent } from "../shared/team-spend.ts";
+import { runningWorkOf } from "../shared/running-work.ts";
+import { agentTallyOf, tallyCounts } from "../shared/agent-tally.ts";
+import { SessionTally } from "./footer/session-tally.ts";
 import {
 	registerDefaultedModelNotice,
 	registerFallbackNotice,
@@ -63,6 +66,14 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 	// This session's chip and live agents (a process may host several sessions).
 	const chipStore = chipOf(api);
 	const liveAgentsStore = liveAgentsOf(api);
+	const tallyStore = agentTallyOf(api);
+	const work = runningWorkOf(api);
+	const tally = new SessionTally();
+	/** The session's work as the state carries it; a field that has nothing to say is cleared. */
+	const setWork = () => {
+		const { outputs, sources, changes } = tally.state();
+		set({ outputs, sources, changes });
+	};
 	const store = createStore<FooterState>()(() => ({
 		usage: emptyTotals(),
 		reported: new Set<string>(),
@@ -179,7 +190,14 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 			reported: [...(reported ?? [])],
 			chip: chipStore.getState().chip,
 			live: liveAgentsStore.getState().live,
+			...agentsState(),
 		};
+	};
+	/** Subagents by state; absent while there are none, so the client draws nothing for them. */
+	const agentsState = () => {
+		const live = work.agents() ?? liveAgentsStore.getState().live.length;
+		const counts = tallyCounts(tallyStore.getState());
+		return live + counts.done + counts.failed + counts.mergeReady > 0 ? { agents: { live, ...counts } } : {};
 	};
 	/** Stops sending the footer state to the previous session's client. */
 	let stopClient: (() => void) | undefined;
@@ -200,7 +218,13 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 				if (!disposed) send();
 			});
 		};
-		const stops = [store.subscribe(schedule), chipStore.subscribe(schedule), liveAgentsStore.subscribe(schedule)];
+		const stops = [
+			store.subscribe(schedule),
+			chipStore.subscribe(schedule),
+			liveAgentsStore.subscribe(schedule),
+			tallyStore.subscribe(schedule),
+			work.subscribe(schedule),
+		];
 		stopClient = () => {
 			disposed = true;
 			for (const stop of stops) stop();
@@ -223,7 +247,9 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 		stopClient?.();
 		stopClient = undefined;
 		if (!drawn(ctx)) return;
+		tally.reset();
 		set({ running: false, usage: emptyTotals(), planBilled: undefined, reported: new Set() });
+		setWork();
 		followActivity(ctx.sessionManager.getSessionId());
 		scan.reset();
 		compactions = 0;
@@ -292,8 +318,14 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 			};
 		});
 	});
+	api.bus.on("tool_result", async (event, ctx) => {
+		if (!drawn(ctx) || !tally.tool(event)) return;
+		setWork();
+		commit();
+	});
 	api.bus.on("message_end", async (event, ctx) => {
 		if (!drawn(ctx)) return;
+		if (tally.message((event.message as { details?: unknown }).details)) setWork();
 		noteReport(event.message);
 		add(spendOf(event.message), messageEntry(event.message), ctx);
 		// Context usage walks the session: only a reply changes it. A subagent's result or report only adds usage.

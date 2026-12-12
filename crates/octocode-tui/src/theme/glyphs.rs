@@ -135,6 +135,8 @@ pub struct GlyphSet {
     pub caret: &'static str,
     /// Joins the ends of a range: `1–5/20`.
     pub range_dash: &'static str,
+    /// The minus of a removed count: `−12` (`-12` in ASCII).
+    pub minus: &'static str,
     /// Joins parts within a zone or a row (` · ` / ` | `).
     pub sep: &'static str,
     /// Ellipsis (`…` / `...`).
@@ -224,6 +226,7 @@ impl GlyphSet {
             search: "⌕",
             caret: "▏",
             range_dash: "–",
+            minus: "−",
             sep: SEPARATOR,
             ellipsis: ELLIPSIS,
             rule: "─",
@@ -295,6 +298,7 @@ impl GlyphSet {
             search: "?",
             caret: "|",
             range_dash: "-",
+            minus: "-",
             sep: " | ",
             ellipsis: "...",
             rule: "-",
@@ -713,6 +717,7 @@ mod tests {
             g.search,
             g.caret,
             g.range_dash,
+            g.minus,
             g.sep,
             g.ellipsis,
             g.rule,

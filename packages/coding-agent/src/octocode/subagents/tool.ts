@@ -5,12 +5,15 @@ import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts"
 import type { Permission } from "../permission/ask.ts";
 import { type Subcommand, notify } from "../shared/commands.ts";
 import { timedTool } from "../render/rows.ts";
-import { modelLookup, settleWithin } from "../shared/util.ts";
+import { isStaleSessionError, modelLookup, settleWithin } from "../shared/util.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { sessionChildren } from "../child-sessions/session-children.ts";
 import { agentCacheText } from "./agent-cache.ts";
 import { UserQuestions } from "../team/asks.ts";
 import { runningWorkOf } from "../shared/running-work.ts";
 import { liveAgentsOf } from "../shared/team-spend.ts";
+import { agentTallyOf } from "../shared/agent-tally.ts";
+import { MergeReady } from "./merge-ready.ts";
 import { AgentsView } from "../team/panel.ts";
 import type { Team } from "../team/session.ts";
 import { RunningBudgets } from "./budget.ts";
@@ -110,6 +113,12 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 	let current: FeatureContext | undefined; // The current session, for graph wakes and the graph watch.
 	let backlog: Backlog | undefined;
 	const board = () => (backlog ??= current ? openBacklog(current, { isSubagent: false }) : undefined);
+	const mergeReady = new MergeReady(agentTallyOf(api), () => current);
+	/** The merge-ready bookkeeping runs beside the session: a failure is said once, never thrown into the run's end. */
+	const notifyFailure = (error: unknown) => {
+		if (!current?.hasUI || isStaleSessionError(error)) return;
+		notify(current.ui, `The merge-ready check stopped: ${errorMessage(error)}`, "warning");
+	};
 	const items = new Map<string, string>(); // The backlog item each child works on, by child id (`AgentRuns.items`).
 	const runs: AgentRuns = {
 		api,
@@ -128,7 +137,10 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 		limits,
 		session: 0,
 		changed: () => panel.setBackground([...runs.background.keys()]),
-		ended: (id, end) => team.approvals.noteEnd(id, end),
+		ended: (id, end) => {
+			team.approvals.noteEnd(id, end);
+			void mergeReady.ended(id, end.outcome).catch((error: unknown) => notifyFailure(error));
+		},
 		graph: new GraphWake(
 			(content) => void sendGraphNotice(api, GRAPH_NOTICE_TYPE, content),
 			() => {
@@ -284,6 +296,7 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 		if (forked) await tell(forked);
 		await lingering.reopen(ctx);
 		current = ctx;
+		void mergeReady.start().catch((error: unknown) => notifyFailure(error));
 		backlog = undefined;
 		runs.graph?.start();
 		watch.sync();
@@ -369,6 +382,14 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 		cache: cacheOf,
 		stopAll,
 		parked: Lingering.parkedChildren,
-		command: agentsCommand(team, background, runs.foreground, questions, (id) => budgets.usage(id), cacheOf),
+		command: agentsCommand(
+			team,
+			background,
+			runs.foreground,
+			questions,
+			(id) => budgets.usage(id),
+			cacheOf,
+			() => mergeReady.refresh().catch((error: unknown) => notifyFailure(error)),
+		),
 	};
 }

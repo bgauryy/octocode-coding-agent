@@ -418,6 +418,12 @@ fn the_contract_slice_fields_decode() {
 
     assert!(decoded.iter().any(|frame| matches!(frame,
         HostFrame::HostFooter(footer) if footer.state.quota.is_some() && footer.state.chip.is_some())));
+    // The session's work crosses the wire as counts (`TerminalFooterState` `outputs`, `sources`, `agents`, `changes`).
+    assert!(decoded.iter().any(|frame| matches!(frame,
+        HostFrame::HostFooter(footer) if footer.state.agents == Some(FooterAgents { live: 1, done: 3, failed: 1, merge_ready: 1 })
+            && footer.state.changes.as_ref().is_some_and(|changes| changes.plus == 88 && changes.modified == 2)
+            && footer.state.outputs.as_ref().and_then(|outputs| outputs.last.as_deref()) == Some("report.md")
+            && footer.state.sources == Some(FooterSources { web: 12, files: 31, mcp: 4 }))));
     assert!(decoded.iter().any(|frame| matches!(frame,
         HostFrame::HostCommands(commands) if commands.commands.iter().any(|command|
             command.source == CommandSource::Skill && command.triggers.iter().any(|word| word == "research")))));

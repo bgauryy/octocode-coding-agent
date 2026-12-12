@@ -47,7 +47,7 @@ describe("turn line", () => {
 
 	it("appends one entry, outside the model's context, when a run took 3 s or used a tool", async () => {
 		expect((await run(62_000, 5)).entries).toEqual([
-			{ customType: TURN_LINE_TYPE, data: { ms: 62_000, tools: 5, text: "✻ Worked 1m02s · 5 tools" } },
+			{ customType: TURN_LINE_TYPE, data: { state: "done", ms: 62_000, tools: 5, text: "● Done 1m02s · 5 tools" } },
 		]);
 		expect((await run(1_000, 2)).entries).toHaveLength(1);
 		expect((await run(3_000, 0)).entries).toHaveLength(1);
@@ -131,12 +131,14 @@ describe("turn line", () => {
 			{
 				customType: TURN_LINE_TYPE,
 				data: {
+					state: "done",
 					ms: 20_000,
 					tools: 3,
 					agents: 2,
 					cost: 4.25,
+					costText: "≈$4.25",
 					cache: 30,
-					text: "✻ Worked 20s · 3 tools · 2 agents · ≈$4.25 · cache 30%",
+					text: "● Done 20s · 3 tools · 2 agents · ≈$4.25 · cache 30%",
 				},
 			},
 		]);
@@ -156,11 +158,49 @@ describe("turn line", () => {
 		vi.advanceTimersByTime(4_000);
 		pending = false;
 		await fake.emit("agent_settled", { aborted: false }, ctx);
-		expect(fake.entries).toEqual([{ customType: TURN_LINE_TYPE, data: { ms: 8_000, tools: 0, text: "✻ Worked 8s" } }]);
+		expect(fake.entries).toEqual([
+			{ customType: TURN_LINE_TYPE, data: { state: "done", ms: 8_000, tools: 0, text: "● Done 8s" } },
+		]);
 		pending = true;
 		await fake.emit("agent_start", {}, ctx);
 		vi.advanceTimersByTime(4_000);
 		await fake.emit("agent_settled", { aborted: true }, ctx);
 		expect(fake.entries).toHaveLength(2);
+		// A job the user stopped says so, whatever it did.
+		expect(fake.entries[1]).toMatchObject({ data: { state: "cancelled", text: "⊘ Cancelled 4s" } });
+	});
+
+	it("sends the state, the changed files and the cost text for the client to compose, with a glyph that is no longer ✻", async () => {
+		vi.useFakeTimers({ now: 10_000 });
+		const fake = fakeHost();
+		registerTurnLine(fake.api);
+		const ctx = fakeCtx({ cwd: "/x" });
+		await fake.emit("agent_start", {}, ctx);
+		const outcome = (type: string, diff: string, beforeDigest: string | null) => ({
+			ok: true,
+			type,
+			path: `${type}.ts`,
+			diff,
+			receipt: { beforeDigest },
+		});
+		await fake.emit(
+			"tool_result",
+			{
+				toolName: "file",
+				input: {},
+				isError: false,
+				details: { outcomes: [outcome("write", "+a\n+b", null), outcome("edit", "-x\n+y", "d1")] },
+			},
+			ctx,
+		);
+		vi.advanceTimersByTime(5_000);
+		await fake.emit("agent_end", { messages: [] }, ctx);
+		await fake.emit("agent_settled", { aborted: false }, ctx);
+		expect(fake.entries[0]?.data).toMatchObject({
+			state: "done",
+			files: { added: 1, modified: 1, deleted: 0, plus: 3, minus: 1 },
+			text: "● Done 5s · 2 files",
+		});
+		expect(turnLineText({ state: "failed", ms: 5_000, open: ["B1"] })).toBe("✗ Failed 5s · 1 item still open");
 	});
 });

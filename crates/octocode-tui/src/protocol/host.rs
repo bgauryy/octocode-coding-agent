@@ -483,6 +483,43 @@ pub struct SigmaRun {
     pub tone: String,
 }
 
+/// Reports and artifacts saved this session (`TerminalFooterState.outputs`).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct FooterOutputs {
+    pub count: u32,
+    /// The newest one's file name.
+    pub last: Option<String>,
+}
+
+/// Distinct sources the session consulted (`TerminalFooterState.sources`).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct FooterSources {
+    pub web: u32,
+    pub files: u32,
+    pub mcp: u32,
+}
+
+/// Subagents by state (`TerminalFooterState.agents`): `live` now, `done` and `failed` since the session began, and
+/// `merge_ready` isolated results waiting for `/agents merge`.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FooterAgents {
+    pub live: u32,
+    pub done: u32,
+    pub failed: u32,
+    pub merge_ready: u32,
+}
+
+/// Files the session changed, net, and the lines added and removed (`TerminalFooterState.changes`).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct FooterChanges {
+    pub added: u32,
+    pub modified: u32,
+    pub deleted: u32,
+    pub plus: u64,
+    pub minus: u64,
+}
+
 /// `FooterState` (`octocode/ui/footer/state.ts`) serialized: sets become arrays.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -509,6 +546,10 @@ pub struct FooterState {
     /// The `Σ` total as styled runs; empty when nothing was spent (host-composed).
     #[serde(default)]
     pub sigma: Vec<SigmaRun>,
+    pub outputs: Option<FooterOutputs>,
+    pub sources: Option<FooterSources>,
+    pub agents: Option<FooterAgents>,
+    pub changes: Option<FooterChanges>,
 }
 
 /// `host.footer`: the footer's data, resent on every change.
