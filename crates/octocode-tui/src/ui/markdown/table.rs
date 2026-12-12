@@ -3,7 +3,8 @@
 //! row rules appear only when some cell wraps. Where the longest words cannot sit side by side each row becomes
 //! `Header: value` records; where even one cell per column does not fit the table's source is wrapped instead.
 
-use ratatui::style::{Modifier, Style};
+use crate::ui::design::Stress as _;
+use ratatui::style::Style;
 use ratatui::text::Span;
 
 use super::Cx;
@@ -11,11 +12,10 @@ use super::ast::Table;
 use super::inline::{Flat, Row, flatten, wrap};
 use crate::text::{WrapOptions, str_width, wrap_plain};
 use crate::theme::{Token, glyphs};
+use crate::ui::design::space;
 
 /// A word up to this wide never breaks while the columns fit; longer ones wrap inside their cell.
 const MAX_UNBROKEN_WORD_WIDTH: usize = 30;
-/// Continuation rows of a stacked record start this far in.
-const STACKED_INDENT: usize = 2;
 
 fn longest_word(text: &str, cap: usize) -> usize {
     text.split_whitespace()
@@ -119,7 +119,7 @@ pub fn render(cx: &Cx<'_>, table: &Table, width: u16, base: Style) -> Vec<Row> {
     }
 
     let min_total: usize = min_words.iter().sum();
-    if min_total as isize > for_cells && columns > 1 && available > STACKED_INDENT {
+    if min_total as isize > for_cells && columns > 1 && available > space::INDENT {
         return stacked(cx, &header, &body, width, base);
     }
     if for_cells < columns as isize {
@@ -153,7 +153,10 @@ fn border(widths: &[usize], left: &str, mid: &str, right: &str) -> Row {
     let rule = glyphs::set().rule;
     let cells: Vec<String> = widths.iter().map(|w| rule.repeat(*w)).collect();
     Row::plain(
-        format!("{left}{rule}{}{rule}{right}", cells.join(&format!("{rule}{mid}{rule}"))),
+        format!(
+            "{left}{rule}{}{rule}{right}",
+            cells.join(&format!("{rule}{mid}{rule}"))
+        ),
         Style::default(),
     )
 }
@@ -177,7 +180,7 @@ fn compose(cells: &[Vec<Row>], index: usize, widths: &[usize], bold: bool) -> Ro
             for span in &cell.spans {
                 let mut span = span.clone();
                 if bold {
-                    span.style = span.style.add_modifier(Modifier::BOLD);
+                    span.style = span.style.emphasize(crate::ui::design::Emphasis::Strong);
                 }
                 row.spans.push(span);
             }
@@ -252,8 +255,8 @@ fn stacked(cx: &Cx<'_>, header: &[Flat], body: &[Vec<Flat>], width: u16, base: S
         glyphs::set().rule.repeat(usize::from(width).min(40)),
         cx.theme.style(Token::MdHr),
     );
-    let inner = width.saturating_sub(STACKED_INDENT as u16).max(1);
-    let indent = [Span::raw(" ".repeat(STACKED_INDENT))];
+    let inner = width.saturating_sub(space::INDENT as u16).max(1);
+    let indent = [Span::raw(" ".repeat(space::INDENT))];
     let mut rows = Vec::new();
     for (row_index, row) in body.iter().enumerate() {
         if row_index > 0 {
@@ -267,7 +270,7 @@ fn stacked(cx: &Cx<'_>, header: &[Flat], body: &[Vec<Flat>], width: u16, base: S
             let label = header.get(column).map(Flat::text).unwrap_or_default();
             record.pieces.push(super::inline::Piece {
                 text: format!("{label}:"),
-                style: base.add_modifier(Modifier::BOLD),
+                style: base.emphasize(crate::ui::design::Emphasis::Strong),
                 link: None,
             });
             record.pieces.push(super::inline::Piece {

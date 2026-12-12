@@ -115,7 +115,6 @@ const COLUMN_MIN: usize = 12;
 const COLUMN_MAX: usize = 32;
 /// `DEFAULT_PRIMARY_COLUMN_WIDTH`: argument lists (no slash prefix) get no layout, so min and max are both 32.
 const COLUMN_DEFAULT: usize = 32;
-const COLUMN_GAP: usize = 2;
 const MIN_DESCRIPTION: usize = 10;
 /// The indexing row (and a miss waiting for a rebuild) refreshes this often (`INDEXING_REFRESH_MS`).
 const INDEXING_TICK: Duration = Duration::from_millis(150);

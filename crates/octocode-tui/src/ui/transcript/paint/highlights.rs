@@ -60,7 +60,7 @@ pub(in crate::ui::transcript) fn paint_selection(
                     width,
                     height: 1,
                 },
-                Style::default().add_modifier(Modifier::REVERSED),
+                Style::default().emphasize(crate::ui::design::Emphasis::Reverse),
             );
         }
     }
@@ -80,8 +80,9 @@ pub(in crate::ui::transcript) fn paint_search_matches(
     let matched = Style::default()
         .fg(ctx.theme.fg(Token::SearchMatchText))
         .bg(ctx.theme.bg(Token::SearchMatchBg))
-        .add_modifier(Modifier::UNDERLINED);
-    let current_style = Modifier::BOLD | Modifier::REVERSED;
+        .emphasize(crate::ui::design::Emphasis::Underline);
+    let current_style = crate::ui::design::Emphasis::Strong.modifier()
+        | crate::ui::design::Emphasis::Reverse.modifier();
     // The band glows toward the accent in the middle of a match (`searchMatchText`); flat when it cannot blend.
     let gradient = ctx.theme.search_match_gradient();
     let current = st

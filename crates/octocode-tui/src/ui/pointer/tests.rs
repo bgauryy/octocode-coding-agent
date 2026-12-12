@@ -1,6 +1,7 @@
 use super::*;
 use crate::store::TranscriptAction;
 use crate::ui::interact::Region;
+use ratatui::style::Modifier;
 
 fn mouse(kind: MouseEventKind, x: u16, y: u16) -> MouseEvent {
     MouseEvent {

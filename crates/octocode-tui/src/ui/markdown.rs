@@ -16,7 +16,8 @@ pub mod linkify;
 pub mod stream;
 mod table;
 
-use ratatui::style::{Modifier, Style};
+use crate::ui::design::Stress as _;
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use self::ast::{AlertKind, Block, BlockNode, Item, List};
@@ -177,9 +178,9 @@ fn block(cx: &Cx<'_>, block: &Block, width: u16, base: Style) -> Vec<Row> {
             let style = match level {
                 1 => theme
                     .bold(Token::MdHeading)
-                    .add_modifier(Modifier::UNDERLINED),
+                    .emphasize(crate::ui::design::Emphasis::Underline),
                 2 => theme.bold(Token::MdHeading),
-                _ => base.add_modifier(Modifier::BOLD),
+                _ => base.emphasize(crate::ui::design::Emphasis::Strong),
             };
             wrap(&flatten(cx, inline, style), width)
         }
@@ -366,7 +367,10 @@ fn alert_label(kind: AlertKind) -> String {
         AlertKind::Tip => format!("{} Tip", set.alert_tip),
         AlertKind::Important => format!("{} Important", set.alert_important),
         AlertKind::Warning => format!("{} Warning", set.warning),
-        AlertKind::Caution => format!("{} Caution", glyphs::light(&crate::protocol::UiState::Failed)),
+        AlertKind::Caution => format!(
+            "{} Caution",
+            glyphs::light(&crate::protocol::UiState::Failed)
+        ),
     }
 }
 
@@ -376,10 +380,15 @@ fn quote(cx: &Cx<'_>, alert: Option<AlertKind>, children: &[BlockNode], width: u
     let (base, bar) = match alert {
         Some(kind) => (
             Style::default(),
-            (format!("{} ", glyphs::set().bar_heavy), alert_style(theme, kind)),
+            (
+                format!("{} ", glyphs::set().bar_heavy),
+                alert_style(theme, kind),
+            ),
         ),
         None => (
-            theme.style(Token::MdQuote).add_modifier(Modifier::ITALIC),
+            theme
+                .style(Token::MdQuote)
+                .emphasize(crate::ui::design::Emphasis::Italic),
             (
                 format!("{} ", glyphs::set().border_v),
                 theme.style(Token::MdQuoteBorder),
@@ -390,7 +399,7 @@ fn quote(cx: &Cx<'_>, alert: Option<AlertKind>, children: &[BlockNode], width: u
     if let Some(kind) = alert {
         rows.push(Row::plain(
             alert_label(kind),
-            alert_style(theme, kind).add_modifier(Modifier::BOLD),
+            alert_style(theme, kind).emphasize(crate::ui::design::Emphasis::Strong),
         ));
     }
     rows.extend(blocks(cx, children, content, base, true, false));
@@ -436,7 +445,7 @@ fn list_rows(cx: &Cx<'_>, list: &List, depth: usize, width: u16, base: Style) ->
             }
             for row in block(cx, &child.block, item_width, base) {
                 let row = if done && !row.is_blank() {
-                    row.over(Style::default().add_modifier(Modifier::CROSSED_OUT))
+                    row.over(Style::default().emphasize(crate::ui::design::Emphasis::Strike))
                 } else {
                     row
                 };

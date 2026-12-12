@@ -9,6 +9,7 @@
 //! - The wheel moves the cursor one row and never wraps; a click selects a row and a click on the selected row
 //!   confirms where the list allows it (a safe-answer list such as a confirmation only selects).
 
+use crate::ui::design::Stress as _;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Position, Rect};
@@ -77,8 +78,10 @@ pub fn frame(ctx: &Ctx<'_>, rect: Rect, title: &str, border: Token, buf: &mut Bu
     let inner = block.inner(rect);
     block.render(rect, buf);
     Rect {
-        x: inner.x + 1,
-        width: inner.width.saturating_sub(2),
+        x: inner.x + crate::ui::design::space::PAD as u16,
+        width: inner
+            .width
+            .saturating_sub(2 * crate::ui::design::space::PAD as u16),
         ..inner
     }
 }
@@ -733,7 +736,7 @@ pub fn row_line(
         if selected && !style.plain {
             theme.selected_spans(
                 &label,
-                ratatui::style::Style::default().add_modifier(ratatui::style::Modifier::BOLD),
+                ratatui::style::Style::default().emphasize(crate::ui::design::Emphasis::Strong),
             )
         } else {
             vec![Span::styled(label, label_style)]

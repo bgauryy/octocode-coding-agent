@@ -14,20 +14,31 @@ const GLYPH_OWNERS: &[&str] = &[
     "rich/image.rs",
     "editor/skill_words.rs",
 ];
-const COLOR_OWNERS: &[&str] = &["banner.rs", "cells/diff.rs", "mermaid/", "rich/canvas.rs", "rich/image.rs"];
+const COLOR_OWNERS: &[&str] = &[
+    "design.rs",
+    "banner.rs",
+    "cells/diff.rs",
+    "mermaid/",
+    "rich/canvas.rs",
+    "rich/image.rs",
+];
 const MODIFIER_OWNERS: &[&str] = &["design.rs"];
 
 /// Non-ASCII string or char literals outside `GLYPH_OWNERS`.
-const MAX_GLYPH_LITERALS: usize = usize::MAX;
+const MAX_GLYPH_LITERALS: usize = 115;
 /// `Color::` uses outside `COLOR_OWNERS`.
-const MAX_COLOR_LITERALS: usize = usize::MAX;
+const MAX_COLOR_LITERALS: usize = 4;
 /// `Modifier::` uses outside `MODIFIER_OWNERS`.
-const MAX_MODIFIER_USES: usize = usize::MAX;
+const MAX_MODIFIER_USES: usize = 0;
 /// `const *GAP|PAD|INDENT` declarations outside `design.rs`.
-const MAX_PRIVATE_SPACING: usize = usize::MAX;
+const MAX_PRIVATE_SPACING: usize = 1;
 
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
-    let mut entries: Vec<_> = fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).collect();
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
     entries.sort();
     for path in entries {
         if path.is_dir() {
@@ -101,7 +112,11 @@ fn non_ascii_literals(text: &str) -> Vec<String> {
             }
             '\'' => {
                 // A char literal, not a lifetime: `'x'` or `'\n'`.
-                let close = if chars.get(i + 1) == Some(&'\\') { i + 3 } else { i + 2 };
+                let close = if chars.get(i + 1) == Some(&'\\') {
+                    i + 3
+                } else {
+                    i + 2
+                };
                 if chars.get(close) == Some(&'\'') {
                     let literal: String = chars[i..=close].iter().collect();
                     if !literal.is_ascii() {
@@ -118,7 +133,9 @@ fn non_ascii_literals(text: &str) -> Vec<String> {
 }
 
 fn owned(rel: &str, owners: &[&str]) -> bool {
-    owners.iter().any(|owner| rel.ends_with(owner) || rel.contains(owner))
+    owners
+        .iter()
+        .any(|owner| rel.ends_with(owner) || rel.contains(owner))
 }
 
 struct Tally {
@@ -132,16 +149,31 @@ fn tally() -> Tally {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
     let mut files = Vec::new();
     sources(&root, &mut files);
-    let mut tally = Tally { glyphs: vec![], colors: vec![], modifiers: vec![], spacing: vec![] };
+    let mut tally = Tally {
+        glyphs: vec![],
+        colors: vec![],
+        modifiers: vec![],
+        spacing: vec![],
+    };
     for path in files {
-        let rel = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+        let rel = path
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
         let text = production(&fs::read_to_string(&path).unwrap());
         if !owned(&rel, GLYPH_OWNERS) {
+            let text: String = text
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("const HOST_"))
+                .collect::<Vec<_>>()
+                .join("\n");
             for literal in non_ascii_literals(&text) {
                 tally.glyphs.push((rel.clone(), literal));
             }
         }
         for (n, line) in text.lines().enumerate() {
+            // Host protocol text the client only compares against is named `HOST_*`.
             if !owned(&rel, COLOR_OWNERS) && line.contains("Color::") {
                 tally.colors.push(format!("{rel}:{}", n + 1));
             }
@@ -149,9 +181,18 @@ fn tally() -> Tally {
                 tally.modifiers.push(format!("{rel}:{}", n + 1));
             }
             let t = line.trim_start();
-            if rel != "design.rs" && (t.starts_with("const ") || t.starts_with("pub const ") || t.starts_with("pub(super) const ") || t.starts_with("pub(crate) const ")) {
+            if rel != "design.rs"
+                && (t.starts_with("const ")
+                    || t.starts_with("pub const ")
+                    || t.starts_with("pub(super) const ")
+                    || t.starts_with("pub(crate) const "))
+            {
                 let name = t.split(':').next().unwrap_or("");
-                if name.contains("GAP") || name.contains("PAD") || name.contains("INDENT") {
+                let timing = name.ends_with("_MS");
+                if !timing
+                    && !owned(&rel, &["mermaid/"])
+                    && (name.contains("GAP") || name.contains("PAD") || name.contains("INDENT"))
+                {
                     tally.spacing.push(format!("{rel}:{}", n + 1));
                 }
             }
@@ -164,14 +205,40 @@ fn tally() -> Tally {
 fn literal_counts_only_go_down() {
     let t = tally();
     if std::env::var_os("DESIGN_LINT_DUMP").is_some() {
-        for (f, l) in &t.glyphs { eprintln!("GLYPH {f} {l}"); }
-        for l in &t.colors { eprintln!("COLOR {l}"); }
-        for l in &t.modifiers { eprintln!("MOD {l}"); }
-        for l in &t.spacing { eprintln!("SPACE {l}"); }
+        for (f, l) in &t.glyphs {
+            eprintln!("GLYPH {f} {l}");
+        }
+        for l in &t.colors {
+            eprintln!("COLOR {l}");
+        }
+        for l in &t.modifiers {
+            eprintln!("MOD {l}");
+        }
+        for l in &t.spacing {
+            eprintln!("SPACE {l}");
+        }
     }
-    eprintln!("design_lint glyphs={} colors={} modifiers={} spacing={}", t.glyphs.len(), t.colors.len(), t.modifiers.len(), t.spacing.len());
-    assert!(t.glyphs.len() <= MAX_GLYPH_LITERALS, "non-ASCII literals grew: route them through GlyphSet");
-    assert!(t.colors.len() <= MAX_COLOR_LITERALS, "Color:: literals grew: use a Token");
-    assert!(t.modifiers.len() <= MAX_MODIFIER_USES, "Modifier:: uses grew: use design Emphasis");
-    assert!(t.spacing.len() <= MAX_PRIVATE_SPACING, "private spacing constants grew: use design::space");
+    eprintln!(
+        "design_lint glyphs={} colors={} modifiers={} spacing={}",
+        t.glyphs.len(),
+        t.colors.len(),
+        t.modifiers.len(),
+        t.spacing.len()
+    );
+    assert!(
+        t.glyphs.len() <= MAX_GLYPH_LITERALS,
+        "non-ASCII literals grew: route them through GlyphSet"
+    );
+    assert!(
+        t.colors.len() <= MAX_COLOR_LITERALS,
+        "Color:: literals grew: use a Token"
+    );
+    assert!(
+        t.modifiers.len() <= MAX_MODIFIER_USES,
+        "Modifier:: uses grew: use design Emphasis"
+    );
+    assert!(
+        t.spacing.len() <= MAX_PRIVATE_SPACING,
+        "private spacing constants grew: use design::space"
+    );
 }

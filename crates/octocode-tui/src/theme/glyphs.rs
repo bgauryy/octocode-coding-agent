@@ -353,7 +353,9 @@ impl GlyphSet {
     /// The branch stem of a tree connector, without its dash (`├` / `└`; `|` / `` ` `` in ASCII).
     pub fn tree_stem(&self, last: bool) -> &'static str {
         let guide = if last { self.tree_elbow } else { self.tree_tee };
-        guide.get(..guide.chars().next().map_or(0, char::len_utf8)).unwrap_or("")
+        guide
+            .get(..guide.chars().next().map_or(0, char::len_utf8))
+            .unwrap_or("")
     }
 
     /// The state light of a state (`LIGHT_GLYPH[state]`).
@@ -664,6 +666,78 @@ mod tests {
     }
 
     #[test]
+    fn every_ascii_mark_is_ascii() {
+        let g = GlyphSet::ascii();
+        let marks = [
+            g.message,
+            g.warning,
+            g.turn,
+            g.collapsed,
+            g.expanded,
+            g.cursor,
+            g.gutter,
+            g.reason,
+            g.user_bar,
+            g.none,
+            g.thinking,
+            g.tool,
+            g.subagent,
+            g.search,
+            g.caret,
+            g.range_dash,
+            g.sep,
+            g.ellipsis,
+            g.rule,
+            g.border_v,
+            g.corner_tl,
+            g.corner_tr,
+            g.corner_bl,
+            g.corner_br,
+            g.grid_tl,
+            g.grid_tt,
+            g.grid_tr,
+            g.grid_ml,
+            g.grid_mm,
+            g.grid_mr,
+            g.grid_bl,
+            g.grid_bt,
+            g.grid_br,
+            g.fold_closed,
+            g.fold_open,
+            g.tree_pipe,
+            g.tree_tee,
+            g.tree_elbow,
+            g.bar_full,
+            g.bar_empty,
+            g.scroll_thumb,
+            g.scroll_thumb_active,
+            g.bullet,
+            g.star,
+            g.diamond,
+            g.checkbox_done,
+            g.checkbox_todo,
+            g.play,
+            g.hourglass,
+            g.arrow_up,
+            g.arrow_down,
+            g.arrow_left,
+            g.arrow_right,
+            g.alert_note,
+            g.alert_tip,
+            g.alert_important,
+            g.bar_heavy,
+        ];
+        for mark in marks.into_iter().chain(g.lights).chain(g.outcomes) {
+            assert!(mark.is_ascii(), "{mark:?} is not ASCII");
+        }
+        for frames in [g.phase, g.spinner, g.pulse, g.sparkle, g.snake] {
+            assert!(frames.iter().all(|mark| mark.is_ascii()));
+        }
+        assert_eq!(g.tree_stem(true), "`");
+        assert_eq!(GlyphSet::unicode().tree_stem(false), "├");
+    }
+
+    #[test]
     fn the_unicode_set_repeats_no_mark_except_declared_aliases() {
         let g = GlyphSet::unicode();
         let marks = [
@@ -717,7 +791,6 @@ mod tests {
             ("grid_bl", g.grid_bl),
             ("grid_bt", g.grid_bt),
             ("grid_br", g.grid_br),
-
         ];
         for (i, (a, x)) in marks.iter().enumerate() {
             for (b, y) in &marks[i + 1..] {

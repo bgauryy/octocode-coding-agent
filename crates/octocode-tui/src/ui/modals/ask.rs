@@ -53,7 +53,7 @@ pub const SUBMIT_PICKS: &str = "Submit selection";
 /// The line a permission note starts with when it says why the prompt asks.
 const WHY: &str = "why it asks: ";
 /// The widest the dialog grows.
-pub const DIALOG_WIDTH: u16 = 84;
+pub const DIALOG_WIDTH: u16 = crate::ui::design::Overlay::Medium.width();
 
 // ---------------------------------------------------------------------------------------------------------------
 // the card

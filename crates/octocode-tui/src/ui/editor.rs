@@ -13,13 +13,14 @@ pub mod keymap;
 pub mod line;
 pub mod skill_words;
 
+use crate::ui::design::Stress as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
 use ratatui::layout::{Position, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::keymap::{KeyContext, cmd};
@@ -124,7 +125,7 @@ fn max_rows(store: &Store) -> usize {
 
 /// The scroll border: `" ↑ N more "` centred in the active rule glyph, shrinking to `"─── ↑ N more "`, then to an
 /// ellipsis (`createScrollBorder`).
-pub fn scroll_border(direction: char, hidden: usize, width: usize) -> String {
+pub fn scroll_border(direction: &str, hidden: usize, width: usize) -> String {
     let set = glyphs::set();
     let r = set.rule;
     let label = format!(" {direction} {hidden} more ");
@@ -191,14 +192,14 @@ fn rule_line(
     match label {
         Some((text, token)) => {
             let (before, label, after) = labelled_rule(width, text);
-            let mut spans = vec![Span::styled("─".repeat(before), style)];
+            let mut spans = vec![Span::styled(glyphs::set().rule.repeat(before), style)];
             if !label.is_empty() {
                 spans.push(Span::styled(label, ctx.theme.style(token)));
             }
-            spans.push(Span::styled("─".repeat(after), style));
+            spans.push(Span::styled(glyphs::set().rule.repeat(after), style));
             spans
         }
-        None => vec![Span::styled("─".repeat(width), style)],
+        None => vec![Span::styled(glyphs::set().rule.repeat(width), style)],
     }
 }
 
@@ -318,7 +319,7 @@ impl Component for Editor {
                 spans
             } else if scroll > 0 {
                 vec![Span::styled(
-                    scroll_border('↑', scroll, inner),
+                    scroll_border(glyphs::set().arrow_up, scroll, inner),
                     border_style,
                 )]
             } else if geometry.boxed && !super::working::is_active(ctx) {
@@ -332,7 +333,10 @@ impl Component for Editor {
                 rule_line(ctx, border, inner, None)
             };
         let bottom_spans = if below > 0 {
-            vec![Span::styled(scroll_border('↓', below, inner), border_style)]
+            vec![Span::styled(
+                scroll_border(glyphs::set().arrow_down, below, inner),
+                border_style,
+            )]
         } else if geometry.boxed
             && let Some(note) = Self::exit_note(ctx, view).or_else(|| skill_hint(ctx.store))
         {
@@ -425,7 +429,7 @@ impl Component for Editor {
             let cursor_style = if hardware {
                 Style::default()
             } else {
-                Style::default().add_modifier(Modifier::REVERSED)
+                Style::default().emphasize(crate::ui::design::Emphasis::Reverse)
             };
             let mark = |buf: &mut Buffer, from: u16, width: usize, style: Style| {
                 for x in from..from

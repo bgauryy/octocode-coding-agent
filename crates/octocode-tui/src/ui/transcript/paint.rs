@@ -1,6 +1,7 @@
 //! Overlays painted over the rows: selection, search matches, scrollbar, pill, flashes and the search box.
 
 use super::*;
+use crate::ui::design::Stress as _;
 
 mod highlights;
 pub(super) use highlights::{paint_search_matches, paint_selection};
@@ -38,7 +39,15 @@ pub(super) fn paint_scrollbar(
     }
     if mode == "always" && geometry.is_none() {
         // Nothing to scroll: the column is still drawn, with a thumb as long as the track.
-        paint_scrollbar_column(ctx, body, buf, view, column, crate::theme::glyphs::set().scroll_thumb, |_| true);
+        paint_scrollbar_column(
+            ctx,
+            body,
+            buf,
+            view,
+            column,
+            crate::theme::glyphs::set().scroll_thumb,
+            |_| true,
+        );
         view.transcript.scrollbar_visible = true;
         return Some(column);
     }
@@ -209,7 +218,7 @@ pub(super) fn paint_flashes(ctx: &Ctx<'_>, body: Rect, buf: &mut Buffer, view: &
             y,
             &text,
             usize::from(text_width),
-            Style::default().add_modifier(Modifier::REVERSED),
+            Style::default().emphasize(crate::ui::design::Emphasis::Reverse),
         );
     }
 }
@@ -244,7 +253,7 @@ pub(super) fn paint_search_box(ctx: &Ctx<'_>, body: Rect, buf: &mut Buffer, view
         hovered: ctx
             .theme
             .style(Token::Text)
-            .add_modifier(Modifier::UNDERLINED),
+            .emphasize(crate::ui::design::Emphasis::Underline),
     };
     let render = search::render_box(
         rect.width,

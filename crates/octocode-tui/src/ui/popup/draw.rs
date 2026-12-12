@@ -77,7 +77,9 @@ fn command_row(
     };
     if !item.description.is_empty() && width > 40 {
         let effective = column.min(width.saturating_sub(prefix_width + 4)).max(1);
-        let max_primary = effective.saturating_sub(COLUMN_GAP).max(1);
+        let max_primary = effective
+            .saturating_sub(crate::ui::design::space::GAP)
+            .max(1);
         let value = clip(&item.label, max_primary);
         let value_width = str_width(&value);
         let spacing = " ".repeat(effective.saturating_sub(value_width).max(1));
@@ -178,7 +180,7 @@ fn label_column(items: &[PopupItem], slash: bool) -> usize {
     };
     items
         .iter()
-        .map(|item| str_width(&item.label) + COLUMN_GAP)
+        .map(|item| str_width(&item.label) + crate::ui::design::space::GAP)
         .max()
         .unwrap_or(0)
         .clamp(min, max)

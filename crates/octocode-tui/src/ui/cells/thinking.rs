@@ -9,9 +9,9 @@
 //! the user clicked (`thinkingVisibilityOverrides`, keyed by message and run index, cleared by Ctrl+T as
 //! `setHideThinkingBlock` clears its overrides): a message with two runs toggles one run at a time.
 
+use crate::ui::design::Stress as _;
 use std::time::Duration;
 
-use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
 use crate::keymap::cmd;
@@ -127,7 +127,7 @@ pub fn layout_cached(
     if !hidden {
         let italic = theme
             .style(Token::ThinkingText)
-            .add_modifier(Modifier::ITALIC);
+            .emphasize(crate::ui::design::Emphasis::Italic);
         let inner = width.saturating_sub(pad);
         if run.active {
             layout.lines.extend(wrap_plain(
@@ -179,6 +179,7 @@ mod tests {
     use super::super::notice::testing::*;
     use super::*;
     use crate::store::Store;
+    use ratatui::style::Modifier;
 
     fn run<'a>(ids: &'a [&'a str], text: &'a str) -> Run<'a> {
         Run {

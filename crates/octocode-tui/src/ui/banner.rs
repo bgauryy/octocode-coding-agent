@@ -23,11 +23,12 @@
 //! - Identity (version, model, cwd with `~`) is captured once per session, as in Node; a part that arrives after the
 //!   first draw fills its gap once.
 
+use crate::ui::design::Stress as _;
 use std::time::{Duration, Instant};
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
 use crate::protocol::{BacklogCounts, HostMeta, WarningEntry};
@@ -376,7 +377,9 @@ fn strip_lines(theme: &Theme, strip: &Strip, fit: usize) -> Vec<Line<'static>> {
         let mut spans = vec![
             Span::styled(
                 kind.label.clone(),
-                theme.style(Token::MdHeading).add_modifier(Modifier::BOLD),
+                theme
+                    .style(Token::MdHeading)
+                    .emphasize(crate::ui::design::Emphasis::Strong),
             ),
             Span::styled(format!(" {mark}"), theme.style(token)),
         ];
@@ -550,7 +553,7 @@ fn art_row(
     let paint = |rgb: Rgb| {
         Style::default()
             .fg(degrade(Color::Rgb(rgb.0, rgb.1, rgb.2), theme.mode))
-            .add_modifier(Modifier::BOLD)
+            .emphasize(crate::ui::design::Emphasis::Strong)
     };
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut run = String::new();
@@ -968,6 +971,7 @@ mod tests {
     use super::*;
     use crate::protocol::{BacklogStates, StartupInfo, StripEntry, WarningEntry, WarningFix};
     use crate::text::str_width;
+    use ratatui::style::Modifier;
 
     fn store(startup: Option<(&str, bool)>) -> Store {
         let mut store = Store::new();

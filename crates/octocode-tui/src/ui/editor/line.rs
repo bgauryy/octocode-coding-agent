@@ -8,10 +8,11 @@
 //! The owner of the dialog routes keys here and acts on the [`LineEvent`]; drawing needs the theme and says where
 //! the hardware cursor belongs.
 
+use crate::ui::design::Stress as _;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Position, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::keymap::legacy_alias;
@@ -335,7 +336,7 @@ impl LineInput {
         let cursor_style = if focused && !fake_cursor {
             Style::default()
         } else {
-            Style::default().add_modifier(Modifier::REVERSED)
+            Style::default().emphasize(crate::ui::design::Emphasis::Reverse)
         };
         let mark = |buf: &mut Buffer, x: u16, columns: usize| {
             for offset in 0..u16::try_from(columns.max(1)).unwrap_or(1) {
@@ -418,6 +419,7 @@ impl LineInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::style::Modifier;
 
     fn press(input: &mut LineInput, code: KeyCode, mods: KeyModifiers) -> LineEvent {
         input.handle_key(&KeyEvent::new(code, mods), &Keymap::defaults())

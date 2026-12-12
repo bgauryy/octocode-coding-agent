@@ -407,6 +407,91 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_light_freezes_to_its_final_mark_and_never_moves_again() {
+        let set = super::super::glyphs::set();
+        let at = |now_ms: f64, since_ms: Option<f64>| LightOptions {
+            now_ms,
+            since_ms,
+            reduced_motion: false,
+        };
+        // While it runs the light steps through the phase circle.
+        let running: Vec<&str> = (0..4)
+            .map(|step| light_glyph(&UiState::Running, at(step as f64 * 110.0, None)))
+            .collect();
+        assert_eq!(running, set.phase);
+        // The row finishes at t = 1000 ms: the frame is replaced in place by the outcome mark, at every later time.
+        for state in [UiState::Done, UiState::Failed, UiState::Stopped] {
+            let mark = set.light(&state);
+            assert!(!set.phase.contains(&mark), "{state:?}");
+            for now in [1_000.0, 1_110.0, 1_450.0, 60_000.0, 3_600_000.0] {
+                assert_eq!(
+                    light_glyph(&state, at(now, Some(1_000.0))),
+                    mark,
+                    "{state:?} at {now}"
+                );
+            }
+            // Once the 450 ms flash is over (a failed or stopped light never flashes) nothing asks for a frame.
+            assert_eq!(
+                light_frame_in(&state, at(2_000.0, Some(1_000.0))),
+                None,
+                "{state:?}"
+            );
+            assert!(
+                !light_moves(&state, at(2_000.0, Some(1_000.0))),
+                "{state:?}"
+            );
+        }
+        assert_eq!(
+            light_frame_in(&UiState::Failed, at(1_000.0, Some(1_000.0))),
+            None
+        );
+        assert_eq!(
+            light_frame_in(&UiState::Stopped, at(1_000.0, Some(1_000.0))),
+            None
+        );
+        // A stopped row stays Muted, not red.
+        assert_eq!(state_token(&UiState::Stopped), Token::Muted);
+    }
+
+    #[test]
+    fn lights_stay_distinct_without_colour() {
+        let theme = Theme::octocode_dark(ColorMode::NoColor);
+        let options = LightOptions {
+            now_ms: 0.0,
+            since_ms: None,
+            reduced_motion: true,
+        };
+        let states = [
+            UiState::Pending,
+            UiState::Running,
+            UiState::Waiting,
+            UiState::Done,
+            UiState::Failed,
+            UiState::Stopped,
+        ];
+        let marks: Vec<&str> = states
+            .iter()
+            .map(|state| light_glyph(state, options))
+            .collect();
+        let mut unique = marks.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(
+            unique.len(),
+            states.len(),
+            "shape alone tells the states apart"
+        );
+        for state in &states {
+            assert_eq!(
+                light_style(&theme, state, options)
+                    .fg
+                    .unwrap_or(Color::Reset),
+                Color::Reset
+            );
+        }
+    }
+
+    #[test]
     fn a_static_gradient_has_nine_steps_and_only_blends_in_rich_colour() {
         let from = Rgb(0, 0, 0);
         let to = Rgb(255, 255, 255);
