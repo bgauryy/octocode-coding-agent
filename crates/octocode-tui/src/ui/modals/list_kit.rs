@@ -159,7 +159,7 @@ fn hint_width(hint: &Hint) -> usize {
 
 fn hints_width(hints: &[Hint]) -> usize {
     hints.iter().map(hint_width).sum::<usize>()
-        + str_width(glyphs::SEPARATOR) * hints.len().saturating_sub(1)
+        + str_width(glyphs::set().sep) * hints.len().saturating_sub(1)
 }
 
 /// The hints that fit `width` columns, in their original order; the least needed (highest rank, then the later one)

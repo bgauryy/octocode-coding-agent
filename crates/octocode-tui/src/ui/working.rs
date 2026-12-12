@@ -506,7 +506,7 @@ fn compose(ctx: &Ctx<'_>, model: &Model, width: usize) -> Line<'static> {
             spans.push(Span::styled(model.detail.clone(), muted));
             let cancel = hint_spans(ctx, "cancel");
             if model.cancel_hint && !cancel.is_empty() {
-                spans.push(Span::styled(glyphs::SEPARATOR.to_string(), muted));
+                spans.push(Span::styled(glyphs::set().sep.to_string(), muted));
                 spans.extend(cancel);
             }
             truncate_line(&Line::from(spans), width)

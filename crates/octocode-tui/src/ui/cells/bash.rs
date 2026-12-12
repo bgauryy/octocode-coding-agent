@@ -418,7 +418,7 @@ pub fn outcome_parts(header: &str) -> (String, Option<f64>, Option<String>) {
         seconds = Some(value * 1000.0);
         fields.remove(1);
     }
-    let text = fields.join(" · ");
+    let text = fields.join(glyphs::set().sep);
     let path = ["full output: ", "saved output: "]
         .iter()
         .find_map(|label| {
@@ -617,7 +617,7 @@ fn loader_rows(bash: &UserBash, ctx: &Ctx<'_>, width: u16) -> Vec<Line<'static>>
         .keys(cmd::INTERRUPT)
         .into_iter()
         .next()
-        .map(|key| format!(" · {key} cancel"))
+        .map(|key| format!("{}{key} cancel", glyphs::set().sep))
         .unwrap_or_default();
     let message = format!("Running…{elapsed}{hint}");
     let line = Line::from(vec![
@@ -671,10 +671,10 @@ pub fn message_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16)
             .style(color_token)
             .emphasize(crate::ui::design::Emphasis::Strong),
     ));
-    head.push(Span::styled(" · you", theme.style(Token::Dim)));
+    head.push(Span::styled(format!("{}you", glyphs::set().sep), theme.style(Token::Dim)));
     if !running && let Some(ms) = time_ms {
         head.push(Span::styled(
-            format!(" · {}", format_duration_precise(ms_duration(ms))),
+            format!("{}{}", glyphs::set().sep, format_duration_precise(ms_duration(ms))),
             theme.style(Token::Dim),
         ));
     }

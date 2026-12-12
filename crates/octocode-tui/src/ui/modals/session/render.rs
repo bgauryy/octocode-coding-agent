@@ -70,7 +70,7 @@ impl SessionLayer {
                 .iter()
                 .map(|(text, _)| text.as_str())
                 .collect::<Vec<_>>()
-                .join(glyphs::SEPARATOR)
+                .join(glyphs::set().sep)
         };
         while str_width(&join(&parts)) > room {
             let worst = parts
@@ -332,7 +332,7 @@ impl SessionLayer {
             }
         }
         if !details.is_empty() {
-            lines.push(field("Details", details.join(glyphs::SEPARATOR)));
+            lines.push(field("Details", details.join(glyphs::set().sep)));
         }
         lines.push(field("Id", plain(&info.id)));
         lines
@@ -374,7 +374,7 @@ impl Component for SessionLayer {
         let mut spans: Vec<Span<'static>> = Vec::new();
         for (index, (text, token)) in facts.iter().enumerate() {
             if index > 0 {
-                spans.push(Span::styled(glyphs::SEPARATOR, theme.style(Token::Muted)));
+                spans.push(Span::styled(glyphs::set().sep, theme.style(Token::Muted)));
             }
             spans.push(Span::styled(text.clone(), theme.style(*token)));
         }

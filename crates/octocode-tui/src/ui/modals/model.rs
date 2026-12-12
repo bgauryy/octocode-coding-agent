@@ -76,7 +76,7 @@ fn badge_spans(ctx: &Ctx<'_>, model: &ModelOption) -> Vec<Span<'static>> {
         (ModelBadge::Deprecated, "deprecated", Token::Muted),
     ] {
         if model.badges.contains(&badge) {
-            spans.push(Span::styled(glyphs::SEPARATOR, ctx.theme.style(Token::Dim)));
+            spans.push(Span::styled(glyphs::set().sep, ctx.theme.style(Token::Dim)));
             spans.push(Span::styled(word, ctx.theme.style(token)));
         }
     }

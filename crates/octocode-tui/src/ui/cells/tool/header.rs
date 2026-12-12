@@ -217,7 +217,7 @@ pub(super) fn header_content(tool: &Tool, open: bool) -> Header {
         });
         return Header {
             title: clip(&format!("{surface}/{op}"), 60),
-            summary: clip(&hint, limit),
+            summary: clip(&hint.replace('→', glyphs::set().arrow_right), limit),
             meta: meta.filter(|s| !s.is_empty()).map(|s| clip(&s, 60)),
         };
     }

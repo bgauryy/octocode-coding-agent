@@ -7,8 +7,10 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::width::{grapheme_width, line_width, str_width};
 
-/// The ellipsis every truncation uses.
-pub const ELLIPSIS: &str = "…";
+/// The ellipsis every truncation uses: `…`, or `...` in an ASCII locale.
+fn ellipsis() -> &'static str {
+    crate::theme::glyphs::set().ellipsis
+}
 
 /// `text` cut to at most `max` cells, ending in `…` when anything was cut.
 pub fn truncate(text: &str, max: usize) -> Cow<'_, str> {
@@ -18,17 +20,22 @@ pub fn truncate(text: &str, max: usize) -> Cow<'_, str> {
     if max == 0 {
         return Cow::Borrowed("");
     }
+    let mark = ellipsis();
+    let mark_width = str_width(mark);
+    if max <= mark_width {
+        return Cow::Owned(clip(mark, max));
+    }
     let mut out = String::new();
     let mut used = 0usize;
     for grapheme in text.graphemes(true) {
         let width = grapheme_width(grapheme);
-        if used + width + 1 > max {
+        if used + width + mark_width > max {
             break;
         }
         out.push_str(grapheme);
         used += width;
     }
-    out.push_str(ELLIPSIS);
+    out.push_str(mark);
     Cow::Owned(out)
 }
 
@@ -57,6 +64,8 @@ pub fn truncate_line(line: &Line<'_>, max: usize) -> Line<'static> {
                 .map(|span| Span::styled(span.content.to_string(), span.style)),
         );
     } else if max > 0 {
+        let mark = ellipsis();
+        let mark_width = str_width(mark);
         let mut used = 0usize;
         let mut last_style = line
             .spans
@@ -67,7 +76,7 @@ pub fn truncate_line(line: &Line<'_>, max: usize) -> Line<'static> {
             let mut kept = String::new();
             for grapheme in span.content.graphemes(true) {
                 let width = grapheme_width(grapheme);
-                if used + width + 1 > max {
+                if used + width + mark_width > max {
                     if !kept.is_empty() {
                         out.push(Span::styled(kept, span.style));
                     }
@@ -82,7 +91,7 @@ pub fn truncate_line(line: &Line<'_>, max: usize) -> Line<'static> {
                 out.push(Span::styled(kept, span.style));
             }
         }
-        out.push(Span::styled(ELLIPSIS, last_style));
+        out.push(Span::styled(clip(mark, max), last_style));
     }
     let mut result = Line::from(out).style(line.style);
     result.alignment = line.alignment;

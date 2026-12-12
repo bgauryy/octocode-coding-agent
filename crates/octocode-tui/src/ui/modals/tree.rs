@@ -703,7 +703,7 @@ fn wrap_reference(parts: &[String], width: usize) -> Vec<String> {
             Some(line)
                 if crate::text::str_width(line) + 3 + crate::text::str_width(part) <= width =>
             {
-                line.push_str(glyphs::SEPARATOR);
+                line.push_str(glyphs::set().sep);
                 line.push_str(part);
             }
             _ if crate::text::str_width(&indented) <= width => lines.push(indented),

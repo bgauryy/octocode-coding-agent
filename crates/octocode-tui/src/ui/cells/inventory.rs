@@ -333,3 +333,85 @@ fn every_marked_cell_puts_its_body_in_the_same_column_at_80() {
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
+
+/// The column where a prose row's text starts: past the user's `▎` bar (ASCII `|`) and its space.
+fn body_column(row: &str) -> Option<usize> {
+    let bar = [crate::theme::glyphs::set().user_bar, "▎", "|"];
+    let rest = bar
+        .iter()
+        .find_map(|bar| row.strip_prefix(bar))
+        .map_or(row, |rest| rest);
+    let skipped = row.chars().count() - rest.chars().count();
+    first_column(rest).map(|column| column + skipped)
+}
+
+/// Prose stays unmarked, but its text shares one column: user, assistant, thinking and their wrapped rows all start
+/// at column 1, in colour-free ASCII too.
+#[test]
+fn prose_cells_put_their_text_in_column_one_wrapped_or_not() {
+    let long = "word ".repeat(40);
+    let user = message(json!({ "id": "ul", "role": "user", "text": long, "complete": true }));
+    let assistant = message(json!({ "id": "al", "role": "assistant", "text": long, "complete": true,
+        "stopReason": "stop", "content": [{ "type": "thinking", "id": "t", "text": long },
+            { "type": "text", "id": "b", "text": long }] }));
+    let all = samples()
+        .into_iter()
+        .filter(|(name, _)| PROSE.contains(name))
+        .chain([("user long", user), ("assistant long", assistant)]);
+    let mut faults = Vec::new();
+    for (name, mut cell) in all {
+        cell.toggled = true;
+        for ascii in [false, true] {
+            for width in [40u16, 80, 120] {
+                let render = || -> Vec<String> {
+                    lay(&cell, width)
+                        .lines
+                        .iter()
+                        .map(|line| text_of(line).trim_end().to_string())
+                        .filter(|row| !row.trim_start_matches(['▎', '|']).trim().is_empty())
+                        .collect()
+                };
+                let rows = if ascii {
+                    crate::theme::glyphs::with_ascii(render)
+                } else {
+                    render()
+                };
+                for row in rows {
+                    if body_column(&row) != Some(1) {
+                        faults.push(format!("{name} ascii={ascii} w={width}: {row:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// In an ASCII locale no cell draws a non-ASCII character, and none outgrows the terminal, at every audited width.
+#[test]
+fn every_cell_sample_is_ascii_and_fits_at_every_audited_width() {
+    let compaction = message(json!({
+        "id": "cs", "role": "compactionSummary", "complete": true,
+        "text": "**Compacted 120,456 tokens into a ~8k-token summary**\n\nWe fixed the parser.",
+        "details": { "tokensBefore": 120456 }
+    }));
+    let mut faults = Vec::new();
+    for (name, mut cell) in samples().into_iter().chain([("compaction", compaction)]) {
+        for expanded in [false, true] {
+            cell.toggled = expanded;
+            for width in [12u16, 40, 80, 120] {
+                let lines = crate::theme::glyphs::with_ascii(|| lay(&cell, width).lines);
+                for line in lines {
+                    let row = text_of(&line);
+                    // Host-supplied text keeps its own characters; only what the TUI draws must be ASCII.
+                    let host = format!("{cell:?}");
+                    let ours = row.chars().any(|ch| !ch.is_ascii() && !host.contains(ch));
+                    if ours || line.width() > usize::from(width) {
+                        faults.push(format!("{name} open={expanded} w={width}: {row:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}

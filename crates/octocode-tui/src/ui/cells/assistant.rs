@@ -103,7 +103,7 @@ pub fn annotation_source(annotation: &Annotation) -> String {
     .into_iter()
     .flatten()
     .collect::<Vec<_>>()
-    .join(" · ")
+    .join(crate::theme::glyphs::set().sep)
 }
 
 /// Streaming blocks kept: the reply that streams now (and one or two that just finished).

@@ -242,7 +242,7 @@ fn waits(tool: &Tool) -> Option<String> {
         .into_iter()
         .flatten()
         .collect();
-    (!parts.is_empty()).then(|| parts.join(" · "))
+    (!parts.is_empty()).then(|| parts.join(glyphs::set().sep))
 }
 
 /// The header's time parts: the live clock, `waiting`, or the finished duration from one second, then the waits.
