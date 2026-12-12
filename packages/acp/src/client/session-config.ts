@@ -10,7 +10,6 @@ import {
 	type SessionConfigSelectOption,
 } from "@agentclientprotocol/sdk";
 import type { ExternalModels } from "@octocodeai/octocode-contracts/external";
-import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { untilAborted } from "@octocodeai/octocode-common/abort";
 
 /** The models an ACP agent reports, and the config option that selects one when the agent offers it. */
@@ -33,22 +32,10 @@ const values = (option: SelectOption): string[] =>
 		"options" in entry ? entry.options.map((value) => value.value) : [entry.value],
 	);
 
-/**
- * The model state in a `session/new`, `session/load` or `session/set_config_option` response or a `config_option_update`:
- * the stable model config option first, then the unstable `models` field that older adapters still send.
- */
+/** The model state in a `session/new`, `session/load` or `session/set_config_option` response or a `config_option_update`: the model config option. */
 export function acpModels(state: SessionState): AcpModels | undefined {
 	const option = modelOption(state.configOptions);
-	if (option) return { current: option.currentValue, available: values(option), configId: option.id };
-	const legacy = isRecord(state.models) ? state.models : undefined;
-	if (!legacy) return undefined;
-	const available = Array.isArray(legacy.availableModels)
-		? legacy.availableModels.flatMap((model) =>
-				isRecord(model) && typeof model.modelId === "string" ? [model.modelId] : [],
-			)
-		: [];
-	const current = typeof legacy.currentModelId === "string" ? legacy.currentModelId : undefined;
-	return current || available.length ? { ...(current ? { current } : {}), available } : undefined;
+	return option ? { current: option.currentValue, available: values(option), configId: option.id } : undefined;
 }
 
 /** Why a requested model cannot be set, naming what the agent offers; undefined when it can. */

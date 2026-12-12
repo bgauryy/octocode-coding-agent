@@ -31,8 +31,6 @@ function readGeneratorOptions(args: string[]): {
 			if (!providers?.length) throw new Error("--providers requires comma-separated provider IDs");
 			continue;
 		}
-		// Kept for existing build and release commands. A partial response always fails generation.
-		if (arg === "--strict") continue;
 		if (arg === "--data-only") {
 			dataOnly = true;
 			continue;

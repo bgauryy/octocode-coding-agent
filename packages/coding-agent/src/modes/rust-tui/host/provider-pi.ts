@@ -20,7 +20,7 @@ export function piConfigDirs(host: Pick<ProviderManagerHost, "session">): string
 }
 
 /**
- * Why a Pi (or legacy `~/.octocode`) account sign-in for `id` is not used, when the provider has no account sign-in in
+ * Why a Pi account sign-in for `id` is not used, when the provider has no account sign-in in
  * Octocode: Pi's Claude Pro/Max sign-in is one. Undefined when there is none or Pi is off.
  */
 export async function unsupportedPiSignIn(

@@ -20,7 +20,7 @@ export type PurgeKind =
 	| "transcript"
 	/** An entry of `.octocode/agent/session-data` or of the global `agent/sessions`. */
 	| "session-data"
-	/** An entry of `.octocode/agent/temp` (session temp, subagent scratch) or a stale/legacy database backup in `all`. */
+	/** An entry of `.octocode/agent/temp` (session temp, subagent scratch) or a stale database backup in `all`. */
 	| "temp"
 	/** An entry of `<root>/.octocode/agent/tmp`. */
 	| "scratch";
@@ -179,23 +179,6 @@ export async function planPurge(index: SessionIndex, scope: PurgeScope, options:
 			const name = path.basename(entry);
 			if ((name.endsWith(".bak") || name.includes(".v11-empty")) && (await isRemovableFile(entry)))
 				await add("temp", entry, agentState);
-		}
-		const activeDbDir = env.OCTOCODE_AGENT_DB?.trim()
-			? canonicalPath(path.dirname(path.resolve(env.OCTOCODE_AGENT_DB.trim())))
-			: undefined;
-		const canonicalAgentState = canonicalPath(agentState);
-		const legacyDirs = new Set([
-			path.join(paths.home, "agent"),
-			path.join(path.dirname(agentState), "octocodecode", "agent"),
-		]);
-		for (const legacyDir of legacyDirs) {
-			const canonicalLegacy = canonicalPath(legacyDir);
-			if (canonicalLegacy === canonicalAgentState || canonicalLegacy === activeDbDir) continue;
-			for (const entry of await entriesOf(legacyDir)) {
-				const name = path.basename(entry);
-				if ((/\.(?:db(?:$|[-.])|bak$)/.test(name) || name.includes(".v11-empty")) && (await isRemovableFile(entry)))
-					await add("temp", entry, legacyDir);
-			}
 		}
 	}
 

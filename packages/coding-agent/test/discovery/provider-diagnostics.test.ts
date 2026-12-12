@@ -66,7 +66,7 @@ describe("auth check causes", () => {
 
 	it("does not call another provider invalid because one models.json file is unreadable", async () => {
 		write(join(sandbox.agentDir, "models.json"), file({ good: entry("literal-key") }));
-		write(join(sandbox.home, ".octocode", "models.json"), "{ not json");
+		write(join(sandbox.home, ".pi", "models.json"), "{ not json");
 		const rt = await runtime(false);
 		try {
 			expect(rt.getError()).toBeDefined();

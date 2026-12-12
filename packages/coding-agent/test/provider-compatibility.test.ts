@@ -45,13 +45,13 @@ it("composes every registered chat transport and keeps the requested host and mo
 		}
 	}
 });
-it("loads a trusted nested workspace, a legacy home and Pi with matching source labels and precedence", async () => {
+it("loads a trusted nested workspace and Pi with matching source labels and precedence", async () => {
 	const pi = join(box.piAgentDir, "models.json");
-	const legacy = join(box.home, ".octocode", "agent", "models.json");
+	const piRoot = join(box.home, ".pi", "models.json");
 	const before = refreshInputs(own(), project());
 	save(pi, { fromPi: { ...entry, models: [{ id: "pi", contextWindow: 77777 }] } });
 	expect(refreshInputs(own(), project())).not.toBe(before);
-	save(legacy, { shared: { ...entry, models: { one: { maxTokens: 700 } } } });
+	save(piRoot, { shared: { ...entry, models: { one: { maxTokens: 700 } } } });
 	save(nested(), { shared: { host: "https://other.test", authHeader: true, models: ["two"] }, workspace: entry });
 	save(join(box.cwd, ".octocode", "models.json"), { workspace: { name: "preferred" } });
 	const config = await ModelConfig.load(own(), project());
@@ -115,7 +115,7 @@ it.each([
 	expect(config.getError()).not.toContain("secret");
 });
 
-it.each([".pi/agent", ".octocode/agent", ".pi", ".octocode", "workspace", "workspace-agent", "workspace-pi"])(
+it.each([".pi/agent", ".pi", "workspace", "workspace-agent", "workspace-pi"])(
 	"accepts Pi JSON without conversion in %s",
 	async (location) => {
 		const file =
