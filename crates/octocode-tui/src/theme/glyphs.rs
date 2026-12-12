@@ -121,6 +121,8 @@ pub struct GlyphSet {
     pub tool: &'static str,
     /// Subagent mark: `◈`.
     pub subagent: &'static str,
+    /// The git branch mark in the footer: `⎇`.
+    pub branch: &'static str,
     /// Waiting for the first token and thinking: a pulse (`· ∙ • ● • ∙`).
     pub pulse: &'static [&'static str],
     /// The streaming assistant header: a sparkle (`· ✦ ✧ ✦`).
@@ -215,6 +217,7 @@ impl GlyphSet {
             thinking: "∴",
             tool: "▸",
             subagent: "◈",
+            branch: "⎇",
             pulse: &PULSE,
             sparkle: &SPARKLE,
             snake: &SNAKE,
@@ -285,6 +288,7 @@ impl GlyphSet {
             thinking: ":",
             tool: ">",
             subagent: "&",
+            branch: "@",
             pulse: &SPINNER_ASCII,
             sparkle: &SPINNER_ASCII,
             snake: &SPINNER_ASCII,
@@ -705,6 +709,7 @@ mod tests {
             g.thinking,
             g.tool,
             g.subagent,
+            g.branch,
             g.search,
             g.caret,
             g.range_dash,

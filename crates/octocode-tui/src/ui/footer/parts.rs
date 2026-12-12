@@ -151,8 +151,9 @@ pub fn where_part(
     }
     let elided = (segments.len() > 3).then(|| {
         format!(
-            "{}…/{}",
+            "{}{}/{}",
             segments[0],
+            glyphs::set().ellipsis,
             segments[segments.len() - 2..].concat()
         )
     });
@@ -164,7 +165,7 @@ pub fn where_part(
         let mut spans = vec![paint.span(Token::Text, dir.to_string())];
         if let Some(branch) = &shown_branch {
             spans.push(Span::raw(" "));
-            spans.push(paint.span(Token::Muted, format!("⎇ {branch}")));
+            spans.push(paint.span(Token::Muted, format!("{} {branch}", glyphs::set().branch)));
         }
         spans
     };
@@ -204,7 +205,7 @@ pub fn chip_part(paint: &Paint<'_>, chip: Option<&PermissionChip>) -> Part {
         if chip.key.is_empty() {
             String::new()
         } else {
-            format!(" · {}", chip.key)
+            format!("{}{}", glyphs::set().sep, chip.key)
         },
     );
     let icon = if chip.icon.is_empty() {
@@ -438,7 +439,11 @@ pub fn quota_part(paint: &Paint<'_>, state: &FooterState) -> Part {
     let reset = quota.resets_at.filter(|at| *at > paint.wall_ms).map(|at| {
         paint.span(
             Token::Dim,
-            format!(" · resets {}", reset_clock(at, paint.wall_ms)),
+            format!(
+                "{}resets {}",
+                glyphs::set().sep,
+                reset_clock(at, paint.wall_ms)
+            ),
         )
     });
     let mut part = Part::new(

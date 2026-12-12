@@ -183,7 +183,7 @@ pub fn hint_spans(ctx: &Ctx<'_>, hints: &[Hint]) -> Vec<Span<'static>> {
     let mut spans: Vec<Span<'static>> = Vec::new();
     for (index, hint) in hints.iter().enumerate() {
         if index > 0 {
-            spans.push(Span::styled(glyphs::SEPARATOR, ctx.theme.style(Token::Dim)));
+            spans.push(Span::styled(glyphs::set().sep, ctx.theme.style(Token::Dim)));
         }
         if !hint.key.is_empty() {
             spans.push(Span::styled(hint.key.clone(), ctx.theme.style(Token::Dim)));
