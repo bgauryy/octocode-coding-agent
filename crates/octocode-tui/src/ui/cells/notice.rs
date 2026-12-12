@@ -10,6 +10,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::keymap::cmd;
+use crate::protocol::marks;
 use crate::protocol::{Activity, ApplicationError, Message, NoticeLevelWire};
 use crate::store::transcript::{Notice, NoticeLevel};
 use crate::store::{Cell, CellId};
@@ -323,7 +324,7 @@ pub fn notice_rows(
         text
     } else {
         let stripped = text
-            .trim_start_matches(['⚠', '▲', '✗', '✓', '\u{fe0e}', '\u{fe0f}'])
+            .trim_start_matches(|c: char| marks::NOTICE_MARKS.contains(&c) || c == '\u{fe0e}' || c == '\u{fe0f}')
             .trim_start();
         stripped
             .strip_prefix("! ")

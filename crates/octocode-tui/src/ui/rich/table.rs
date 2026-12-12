@@ -12,9 +12,7 @@ use crate::text::str_width;
 use crate::text::wrap::wrap_text;
 use crate::theme::Token;
 use crate::ui::component::Ctx;
-
-/// Space between columns.
-const GAP: u16 = 2;
+use crate::ui::design::space;
 
 /// Column alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -171,7 +169,7 @@ impl TableBlock {
                 words[column] = words[column].max(word);
             }
         }
-        let gaps = usize::from(GAP) * columns.saturating_sub(1);
+        let gaps = space::GAP * columns.saturating_sub(1);
         let available = usize::from(width).saturating_sub(gaps).max(columns);
         let widths = water_fill(&natural, &words, available);
         let rows = all
@@ -260,7 +258,9 @@ impl TableBlock {
                             style,
                         );
                     }
-                    x = x.saturating_add(column_width).saturating_add(GAP);
+                    x = x
+                        .saturating_add(column_width)
+                        .saturating_add(space::GAP as u16);
                 }
             }
             y = y.saturating_add(height);

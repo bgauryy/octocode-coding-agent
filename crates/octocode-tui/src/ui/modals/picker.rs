@@ -8,12 +8,13 @@
 //! cannot change what a picker draws. Selection is an *item* index (not a row index): headings have no item.
 //! Hint ranks follow `fitHints`: a lower rank is kept longer, ties drop the later hint, one hint always stays.
 
+use crate::ui::design::Stress as _;
 use std::cell::{Cell, RefCell};
 
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::keymap::{KeyContext, cmd};
@@ -29,7 +30,7 @@ use super::list_kit::{VimStep, frame, modal_rect, vim_step};
 pub use super::list_kit::{draw_lines, draw_search, hint, hint_line, key_text, move_key, position};
 
 /// The widest picker (this keeps rows readable on a wide terminal).
-pub const MAX_WIDTH: u16 = 110;
+pub const MAX_WIDTH: u16 = crate::ui::design::Overlay::Large.width();
 
 /// Untrusted text (a message, label, name or path) as one row (`plainText`): every terminal control, bidi and
 /// invisible character removed (`sanitizeTerminalText`), line breaks and tabs as spaces, trimmed.
@@ -503,8 +504,9 @@ pub fn draw_rows(
             let mut drawn = truncate_line(&Line::from(spans), width);
             let rect = line_rect(y + offset);
             if is_selected && spec.bold {
-                drawn = drawn
-                    .patch_style(ratatui::style::Style::default().add_modifier(Modifier::BOLD));
+                drawn = drawn.patch_style(
+                    ratatui::style::Style::default().emphasize(crate::ui::design::Emphasis::Strong),
+                );
             }
             if is_selected && spec.fill {
                 let selected = crate::ui::design::selected_row_style(theme);
@@ -833,7 +835,7 @@ fn selected_spans(
         match accent.iter().find(|(target, _)| *target == index) {
             Some(&(_, bold)) => {
                 let base = if bold {
-                    Style::default().add_modifier(Modifier::BOLD)
+                    Style::default().emphasize(crate::ui::design::Emphasis::Strong)
                 } else {
                     Style::default()
                 };
@@ -1228,6 +1230,7 @@ mod tests {
     use super::testing::{draw, key, screen};
     use super::*;
     use crate::text::str_width;
+    use ratatui::style::Modifier;
 
     fn text(line: &Line<'static>) -> String {
         line.spans.iter().map(|s| s.content.as_ref()).collect()

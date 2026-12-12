@@ -8,15 +8,16 @@
 //! `status`. The exit code, the result header, `excludeFromContext` and the saved output path are read from
 //! `message.details` when the host sends them; without them the card still shows the state.
 
+use crate::ui::design::Stress as _;
 use std::time::Duration;
 
-use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
 use crate::keymap::cmd;
 use crate::protocol::display::{
     UiState, clip, is_unified_diff, sanitize_terminal_text, word_boundary_after,
 };
+use crate::protocol::marks;
 use crate::protocol::{ContentBlock, Message, MessageStatus};
 use crate::store::Cell;
 use crate::text::{
@@ -113,7 +114,8 @@ pub fn is_error_line(line: &str) -> bool {
         }
     }
     let mut chars = trimmed.chars();
-    matches!(chars.next(), Some('✗' | '✖' | '×')) && chars.next().is_some_and(char::is_whitespace)
+    matches!(chars.next(), Some(c) if marks::FAILURE.contains(&c))
+        && chars.next().is_some_and(char::is_whitespace)
 }
 
 /// `WARNING_LINE`.
@@ -665,7 +667,9 @@ pub fn message_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16)
     head.extend(state_mark(bash.run, ctx));
     head.push(Span::styled(
         prompt,
-        theme.style(color_token).add_modifier(Modifier::BOLD),
+        theme
+            .style(color_token)
+            .emphasize(crate::ui::design::Emphasis::Strong),
     ));
     head.push(Span::styled(" · you", theme.style(Token::Dim)));
     if !running && let Some(ms) = time_ms {
@@ -697,7 +701,9 @@ pub fn message_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16)
                 spans.push(Span::styled(text[..at].to_string(), theme.style(token)));
                 spans.push(Span::styled(
                     path.to_string(),
-                    theme.style(token).add_modifier(Modifier::UNDERLINED),
+                    theme
+                        .style(token)
+                        .emphasize(crate::ui::design::Emphasis::Underline),
                 ));
                 spans.push(Span::styled(
                     text[at + path.len()..].to_string(),

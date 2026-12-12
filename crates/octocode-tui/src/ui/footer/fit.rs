@@ -11,9 +11,6 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::{grapheme_width, spans_width};
 
-/// Minimum columns between zones. Zones have no separator glyph: the space is the separator.
-pub const ZONE_GAP: usize = 2;
-
 /// Spans of one form of a part.
 pub type Spans = Vec<Span<'static>>;
 
@@ -156,7 +153,7 @@ fn spaces(count: usize) -> Span<'static> {
 }
 
 /// Lays three zone texts in `width` columns: the left at column 0, the right ending at the last column, the centre in
-/// the middle of the free space between them, at least `ZONE_GAP` from each neighbour. A line that does not fit gets
+/// the middle of the free space between them, at least `crate::ui::design::space::GAP` from each neighbour. A line that does not fit gets
 /// the least gaps, so the caller sees by how much it overflows.
 pub fn layout(left: Spans, centre: Spans, right: Spans, width: usize) -> Spans {
     let (left_width, centre_width, right_width) = (
@@ -169,14 +166,26 @@ pub fn layout(left: Spans, centre: Spans, right: Spans, width: usize) -> Spans {
         if right.is_empty() {
             return out;
         }
-        let least = if left_width > 0 { ZONE_GAP } else { 0 };
+        let least = if left_width > 0 {
+            crate::ui::design::space::GAP
+        } else {
+            0
+        };
         let gap = width.saturating_sub(left_width + right_width).max(least);
         out.push(spaces(gap));
         out.extend(right);
         return out;
     }
-    let min_left = if left_width > 0 { ZONE_GAP } else { 0 };
-    let min_right = if right_width > 0 { ZONE_GAP } else { 0 };
+    let min_left = if left_width > 0 {
+        crate::ui::design::space::GAP
+    } else {
+        0
+    };
+    let min_right = if right_width > 0 {
+        crate::ui::design::space::GAP
+    } else {
+        0
+    };
     let used = left_width + centre_width + right_width;
     let free = width.saturating_sub(used);
     if width < used || free < min_left + min_right {
@@ -403,7 +412,7 @@ pub fn fitted_width(fitted: &Fitted) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::style::Modifier;
+    use crate::ui::design::Stress as _;
 
     fn spans(text: &str) -> Spans {
         vec![Span::raw(text.to_string())]
@@ -545,10 +554,13 @@ mod tests {
     fn truncate_spans_keeps_styles() {
         let styled = vec![Span::styled(
             "abcdef",
-            Style::default().add_modifier(Modifier::BOLD),
+            Style::default().emphasize(crate::ui::design::Emphasis::Strong),
         )];
         let cut = truncate_spans(&styled, 4, Style::default());
         assert_eq!(plain(&cut), "abc…");
-        assert_eq!(cut[0].style, Style::default().add_modifier(Modifier::BOLD));
+        assert_eq!(
+            cut[0].style,
+            Style::default().emphasize(crate::ui::design::Emphasis::Strong)
+        );
     }
 }

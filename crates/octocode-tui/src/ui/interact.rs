@@ -14,11 +14,12 @@
 //! Hover tracking (?1003) is requested by the terminal layer only while something reacts, so no component may depend
 //! on hover to be usable.
 
+use crate::ui::design::Stress as _;
 use std::ops::{BitOr, BitOrAssign};
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 
 use crate::store::CellId;
 use crate::theme::{Theme, Token};
@@ -335,7 +336,7 @@ pub fn apply_hover(buf: &mut Buffer, region: &Region, theme: &Theme) {
     let patch = match region.hover {
         HoverStyle::None => return,
         HoverStyle::Bg(token) => Style::default().bg(theme.color(token)),
-        HoverStyle::Underline => Style::default().add_modifier(Modifier::UNDERLINED),
+        HoverStyle::Underline => Style::default().emphasize(crate::ui::design::Emphasis::Underline),
     };
     let area = region.rect.intersection(buf.area);
     buf.set_style(area, patch);
@@ -344,6 +345,7 @@ pub fn apply_hover(buf: &mut Buffer, region: &Region, theme: &Theme) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::style::Modifier;
 
     fn rect(x: u16, y: u16, width: u16, height: u16) -> Rect {
         Rect {

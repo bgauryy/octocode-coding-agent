@@ -1091,7 +1091,7 @@ impl Component for InputLayer {
             .unwrap_or_default();
         let heading = heading_lines(ctx, &self.title, &suffix, width);
         let head = u16::try_from(heading.len()).unwrap_or(1);
-        let rect = modal_rect(area, DIALOG_WIDTH, head + 6);
+        let rect = modal_rect(area, crate::ui::design::Overlay::Small.width(), head + 6);
         view.interact.add(
             Region::scrollable(rect, Target::LayerBody { layer: self.id }).accepts(Accepts::SCROLL),
         );

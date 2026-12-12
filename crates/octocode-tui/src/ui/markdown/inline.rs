@@ -1,9 +1,10 @@
 //! Inline content: rows that carry link spans, inline trees flattened to styled pieces, and word wrapping that keeps
 //! each link's column range on every row it wraps onto.
 
+use crate::ui::design::Stress as _;
 use std::sync::Arc;
 
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
 use super::Cx;
@@ -165,7 +166,7 @@ fn walk(cx: &Cx<'_>, flat: &mut Flat, inlines: &[Inline], style: Style, link: Op
                             let target = flat.link_target(reference);
                             let link_style = style
                                 .patch(theme.style(Token::MdLink))
-                                .add_modifier(Modifier::UNDERLINED);
+                                .emphasize(crate::ui::design::Emphasis::Underline);
                             flat.push(shown, link_style, target);
                             push_href_suffix(cx, flat, style, shown, &href, resolved);
                         }
@@ -199,20 +200,26 @@ fn walk(cx: &Cx<'_>, flat: &mut Flat, inlines: &[Inline], style: Style, link: Op
                 );
             }
             Inline::Strong(children) => {
-                walk(cx, flat, children, style.add_modifier(Modifier::BOLD), link);
+                walk(
+                    cx,
+                    flat,
+                    children,
+                    style.emphasize(crate::ui::design::Emphasis::Strong),
+                    link,
+                );
             }
             Inline::Em(children) => walk(
                 cx,
                 flat,
                 children,
-                style.add_modifier(Modifier::ITALIC),
+                style.emphasize(crate::ui::design::Emphasis::Italic),
                 link,
             ),
             Inline::Del(children) => walk(
                 cx,
                 flat,
                 children,
-                style.add_modifier(Modifier::CROSSED_OUT),
+                style.emphasize(crate::ui::design::Emphasis::Strike),
                 link,
             ),
             Inline::Image(children) => walk(cx, flat, children, style, link),
@@ -223,7 +230,7 @@ fn walk(cx: &Cx<'_>, flat: &mut Flat, inlines: &[Inline], style: Style, link: Op
                 let target = flat.link_target(reference);
                 let link_style = style
                     .patch(theme.style(Token::MdLink))
-                    .add_modifier(Modifier::UNDERLINED);
+                    .emphasize(crate::ui::design::Emphasis::Underline);
                 walk(cx, flat, children, link_style, target.or(link));
                 push_href_suffix(cx, flat, style, &plain_text(children), href, resolved);
             }
@@ -254,15 +261,25 @@ fn push_href_suffix(
     }
 }
 
-/// The marker colour that rides on a span's `underline_color` while the wrapper runs; it never reaches a cell.
-fn marker(index: usize) -> Color {
-    let index = u16::try_from(index).unwrap_or(u16::MAX);
-    Color::Rgb((index >> 8) as u8, (index & 0xff) as u8, 1)
+/// The wrapper only carries `Style`s, so a link's index rides on a span's `underline_color` while it runs; `decode`
+/// strips it and it never reaches a cell. No piece sets an underline colour of its own (`wrap` checks), so an index
+/// cannot be mistaken for a real colour, and an index that does not fit the carrier is dropped, never aliased.
+const LINK_CARRIER_BLUE: u8 = 1;
+
+fn marker(index: usize) -> Option<Color> {
+    let index = u16::try_from(index).ok()?;
+    Some(Color::Rgb(
+        (index >> 8) as u8,
+        (index & 0xff) as u8,
+        LINK_CARRIER_BLUE,
+    ))
 }
 
 fn marker_index(style: &Style) -> Option<usize> {
     match style.underline_color {
-        Some(Color::Rgb(high, low, 1)) => Some((usize::from(high) << 8) | usize::from(low)),
+        Some(Color::Rgb(high, low, LINK_CARRIER_BLUE)) => {
+            Some((usize::from(high) << 8) | usize::from(low))
+        }
         _ => None,
     }
 }
@@ -274,8 +291,12 @@ pub fn wrap(flat: &Flat, width: u16) -> Vec<Row> {
         .iter()
         .map(|piece| {
             let mut style = piece.style;
+            debug_assert!(
+                style.underline_color.is_none(),
+                "a piece's own underline colour would be read as a link"
+            );
             if let Some(link) = piece.link {
-                style.underline_color = Some(marker(link));
+                style.underline_color = marker(link);
             }
             Span::styled(piece.text.clone(), style)
         })
@@ -353,7 +374,7 @@ mod tests {
         let mut flat = flat_of("see ", None);
         flat.pieces.push(Piece {
             text: "the linked words here".into(),
-            style: Style::default().add_modifier(Modifier::UNDERLINED),
+            style: Style::default().emphasize(crate::ui::design::Emphasis::Underline),
             link: Some(0),
         });
         let rows = wrap(&flat, 12);

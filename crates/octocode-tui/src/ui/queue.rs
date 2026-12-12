@@ -6,10 +6,10 @@
 //! `holdQueuedInput` / `releaseQueuedInput`, remove and move use `remove_queued` and `move_queued`. The editor binds Up
 //! on an empty editor to `open_list` and Alt+Up to `restore_last`; both return an `Action` for its key outcome.
 
+use crate::ui::design::Stress as _;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Position, Rect};
-use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Widget};
 use serde_json::{Value, json};
@@ -132,7 +132,7 @@ fn area_lines(ctx: &Ctx<'_>, width: u16) -> Vec<Line<'static>> {
         hints.push(("enter".to_string(), "sends"));
     }
     hints.extend([
-        ("↑".to_string(), "manage"),
+        (glyphs::set().arrow_up.to_string(), "manage"),
         (key_text(store, cmd::MESSAGE_DEQUEUE), "restores last"),
         (key_text(store, cmd::INTERRUPT), "restores all"),
     ]);
@@ -194,7 +194,10 @@ impl Component for QueueArea {
                         Target::QueueItem(index - 2),
                     )
                     .accepts(Accepts::HOVER)
-                    .tooltip("↑ in an empty editor manages queued messages"),
+                    .tooltip(format!(
+                        "{} in an empty editor manages queued messages",
+                        glyphs::set().arrow_up
+                    )),
                 );
             }
         }
@@ -423,7 +426,9 @@ impl QueueListLayer {
                             editing.number,
                             editing.mode.label()
                         ),
-                        theme.style(Token::Accent).add_modifier(Modifier::BOLD),
+                        theme
+                            .style(Token::Accent)
+                            .emphasize(crate::ui::design::Emphasis::Strong),
                     ),
                 ]),
             );
@@ -547,7 +552,9 @@ impl Component for QueueListLayer {
                     Span::raw(" "),
                     Span::styled(
                         if narrow { "Queued" } else { "Queued messages" },
-                        theme.style(Token::Accent).add_modifier(Modifier::BOLD),
+                        theme
+                            .style(Token::Accent)
+                            .emphasize(crate::ui::design::Emphasis::Strong),
                     ),
                     Span::styled(
                         if narrow {
@@ -587,7 +594,9 @@ impl Component for QueueListLayer {
                     Token::Muted
                 };
                 let text_style = if selected {
-                    theme.style(Token::Text).add_modifier(Modifier::BOLD)
+                    theme
+                        .style(Token::Text)
+                        .emphasize(crate::ui::design::Emphasis::Strong)
                 } else {
                     theme.style(Token::Text)
                 };

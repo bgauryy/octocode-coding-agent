@@ -1,4 +1,5 @@
 use super::*;
+use ratatui::style::Modifier;
 mod performance;
 use crate::store::transcript::{Notice, NoticeLevel};
 use crate::store::{CellBody, Effect, reduce};

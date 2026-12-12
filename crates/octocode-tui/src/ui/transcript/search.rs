@@ -7,12 +7,13 @@
 //! indexed; folded blocks are not searched, and the box says so when nothing matched (`No matches · collapsed
 //! blocks not searched`).
 
+use crate::ui::design::Stress as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -777,7 +778,7 @@ fn input_spans(query: &str, cursor: usize, width: usize, base: Style) -> Vec<Spa
     let shown_before = &before[start..];
     let mut spans = vec![Span::styled(shown_before.to_string(), base)];
     let used = str_width(shown_before);
-    let caret_style = base.add_modifier(Modifier::REVERSED);
+    let caret_style = base.emphasize(crate::ui::design::Emphasis::Reverse);
     match under_caret {
         Some(grapheme) => {
             spans.push(Span::styled(grapheme.to_string(), caret_style));
@@ -920,6 +921,7 @@ pub fn box_rect(body: Rect) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::style::Modifier;
 
     fn rows(lines: &[&str]) -> RowText {
         RowText {
@@ -973,8 +975,8 @@ mod tests {
     fn styles() -> BoxStyles {
         BoxStyles {
             base: Style::default(),
-            dim: Style::default().add_modifier(Modifier::DIM),
-            hovered: Style::default().add_modifier(Modifier::UNDERLINED),
+            dim: Style::default().emphasize(crate::ui::design::Emphasis::Dim),
+            hovered: Style::default().emphasize(crate::ui::design::Emphasis::Underline),
         }
     }
 

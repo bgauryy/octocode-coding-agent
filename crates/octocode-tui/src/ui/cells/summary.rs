@@ -267,12 +267,12 @@ fn compaction(message: &Message, ctx: &Ctx<'_>) -> Summary {
             Some(size) => format!(
                 "{} tokens {} {size}-token summary",
                 format_tokens(before),
-                glyphs::set().arrow
+                glyphs::set().arrow_right
             ),
             None => format!(
                 "{} tokens {} summary",
                 format_tokens(before),
-                glyphs::set().arrow
+                glyphs::set().arrow_right
             ),
         });
         paragraphs.remove(0);
@@ -281,7 +281,7 @@ fn compaction(message: &Message, ctx: &Ctx<'_>) -> Summary {
         Some(before) => format!(
             "{} tokens {} summary",
             format_tokens(before),
-            glyphs::set().arrow
+            glyphs::set().arrow_right
         ),
         None => "summary".to_string(),
     });
@@ -961,7 +961,7 @@ mod tests {
         let closed = drawn("agent-report", false, 80);
         assert_eq!(
             closed[1],
-            " \u{25cf} Agent(general-0001 \u{b7} fix login flow) \u{b7} background \u{b7} 3s"
+            " \u{25cf} \u{25c8} Agent(general-0001 \u{b7} fix login flow) \u{b7} background \u{b7} 3s"
         );
         assert!(!closed.join("\n").contains("Fix login"));
         let open = drawn("agent-report", true, 80).join("\n");

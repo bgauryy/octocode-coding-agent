@@ -725,7 +725,7 @@ mod tests {
             !rows.iter().any(|row| row.contains("second run")),
             "{rows:?}"
         );
-        assert!(rows.iter().any(|row| row.contains("▸ Thought")), "{rows:?}");
+        assert!(rows.iter().any(|row| row.contains("▸ ∴ Thought")), "{rows:?}");
     }
 
     #[test]

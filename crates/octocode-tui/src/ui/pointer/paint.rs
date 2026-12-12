@@ -1,6 +1,7 @@
 //! Painting the hover style, the context menu and the tooltip.
 
 use super::*;
+use crate::ui::design::Stress as _;
 
 /// Paints the hovered target's hover style over every region it registered this frame (a card's toggle rows, both
 /// halves of a wrapped link) when the hover policy lets it. Runs after the draw: hover never re-renders a component.
@@ -108,7 +109,8 @@ pub(super) fn draw_menu(ctx: &Ctx<'_>, menu: &ContextMenu, view: &mut ViewState,
             .saturating_sub(str_width(key));
         let is_selected = index == menu.selected;
         let base = if is_selected {
-            text.patch(selected_bg).add_modifier(Modifier::BOLD)
+            text.patch(selected_bg)
+                .emphasize(crate::ui::design::Emphasis::Strong)
         } else {
             text
         };

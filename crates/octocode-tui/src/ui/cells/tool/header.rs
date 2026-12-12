@@ -351,10 +351,16 @@ pub(super) fn header_parts(
     let theme = ctx.theme;
     let header = header_content(tool, open);
     let state = shown_state(tool, ctx);
+    let title =
+        if tool.data.display.as_ref().and_then(|d| d.kind.as_ref()) == Some(&ToolKind::Agent) {
+            format!("{} {}", glyphs::set().subagent, header.title)
+        } else {
+            header.title
+        };
     let left = vec![
         light_span(tool, &state, ctx),
         Span::raw(" "),
-        Span::styled(header.title, theme.bold(Token::ToolTitle)),
+        Span::styled(title, theme.bold(Token::ToolTitle)),
     ];
     let meta = header.meta.map(|meta| {
         Span::styled(

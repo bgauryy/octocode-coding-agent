@@ -38,7 +38,7 @@ use super::list_kit::{ListOutcome, ListState, frame, hint_line, key_text, modal_
 /// Rows of the list window at most (`MAX_ROWS`).
 const MAX_ROWS: usize = 14;
 /// The widest the page grows.
-const MAX_WIDTH: u16 = 100;
+const MAX_WIDTH: u16 = crate::ui::design::Overlay::Large.width();
 /// Below this width the selected row's detail wraps under it (`narrow`).
 const NARROW: usize = 72;
 

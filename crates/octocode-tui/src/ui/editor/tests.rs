@@ -2,6 +2,7 @@ use super::*;
 use crate::store::reduce;
 use crate::theme::Theme;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+use ratatui::style::Modifier;
 
 struct Fixture {
     store: Store,
@@ -305,15 +306,15 @@ fn a_running_status_takes_the_top_border_in_place_of_the_label() {
 #[test]
 fn scroll_borders_shrink_to_fit() {
     assert_eq!(
-        scroll_border('↑', 3, 20),
+        scroll_border("↑", 3, 20),
         format!("{}{}{}", "─".repeat(5), " ↑ 3 more ", "─".repeat(5))
     );
-    assert_eq!(str_width(&scroll_border('↓', 12, 12)), 12);
-    assert!(scroll_border('↓', 12, 12).starts_with("─── ↓ 12"));
-    let tiny = scroll_border('↓', 12, 6);
+    assert_eq!(str_width(&scroll_border("↓", 12, 12)), 12);
+    assert!(scroll_border("↓", 12, 12).starts_with("─── ↓ 12"));
+    let tiny = scroll_border("↓", 12, 6);
     assert_eq!(str_width(&tiny), 6);
     assert!(tiny.ends_with('…'));
-    assert_eq!(scroll_border('↓', 1, 0), "");
+    assert_eq!(scroll_border("↓", 1, 0), "");
 }
 
 #[test]

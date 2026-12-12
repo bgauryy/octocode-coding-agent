@@ -7,7 +7,8 @@
 //! themes that paint tool backgrounds; word emphasis only for equal-sized change blocks of at most 8 lines per side,
 //! never for rewrites (under half the line shared) or pairs over 16 KiB; tabs become three spaces.
 
-use ratatui::style::{Color, Modifier, Style};
+use crate::ui::design::Stress as _;
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
 use crate::protocol::display::{DiffBlock, DiffFile, DiffOperation, clip, is_unified_diff};
@@ -588,7 +589,7 @@ fn changed_line(
         None => spans.extend(overlay_ranges(
             body,
             ranges,
-            Style::default().add_modifier(Modifier::BOLD),
+            Style::default().emphasize(crate::ui::design::Emphasis::Strong),
             Style::default(),
         )),
     }
@@ -636,7 +637,7 @@ pub fn render_diff(text: &str, file_path: Option<&str>, ctx: &Ctx<'_>) -> Vec<Li
                             line.extend(spans.iter().map(|span| {
                                 Span::styled(
                                     span.content.clone(),
-                                    span.style.add_modifier(Modifier::DIM),
+                                    span.style.emphasize(crate::ui::design::Emphasis::Dim),
                                 )
                             }));
                             out.push(Line::from(line));
@@ -736,7 +737,7 @@ pub fn file_head(file: &DiffFile, ctx: &Ctx<'_>) -> StyledLine {
     let from = file
         .from
         .as_deref()
-        .map(|from| format!("{} {} ", clip(from, 200), glyphs::set().arrow))
+        .map(|from| format!("{} {} ", clip(from, 200), glyphs::set().arrow_right))
         .unwrap_or_default();
     let path = clip(&file.path, 200);
     let code = ctx.theme.style(Token::MdCode);
@@ -779,6 +780,7 @@ pub fn block_lines(block: &DiffBlock, ctx: &Ctx<'_>) -> Vec<StyledLine> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::style::Modifier;
     use std::time::Instant;
 
     use ratatui::style::Color;

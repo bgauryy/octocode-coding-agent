@@ -24,7 +24,7 @@
 
 use std::time::Duration;
 
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use serde_json::Value;
 
@@ -994,7 +994,7 @@ fn display_blocks<'a>(
         // The agent host marks its current thought separately from its recent steps.
         shown.retain(|block| {
             !matches!(block, DisplayBlock::Text(text)
-                if text.tone == Some(Tone::Muted) && text.text.starts_with("✻ "))
+                if text.tone == Some(Tone::Muted) && crate::protocol::marks::is_thought(&text.text))
         });
     }
     (shown, notes)

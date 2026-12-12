@@ -53,7 +53,7 @@ pub const SUBMIT_PICKS: &str = "Submit selection";
 /// The line a permission note starts with when it says why the prompt asks.
 const WHY: &str = "why it asks: ";
 /// The widest the dialog grows.
-pub const DIALOG_WIDTH: u16 = 84;
+pub const DIALOG_WIDTH: u16 = crate::ui::design::Overlay::Medium.width();
 
 // ---------------------------------------------------------------------------------------------------------------
 // the card
@@ -428,7 +428,7 @@ pub fn render_card(ctx: &Ctx<'_>, view: &CardView, state: &CardState, width: u16
         for (index, line) in all.iter().take(limit).enumerate() {
             let quoted = vec![
                 Span::raw(" "),
-                Span::styled("│", dim),
+                Span::styled(glyphs::set().border_v, dim),
                 Span::raw(" "),
                 Span::styled(line.clone(), theme.style(Token::Text)),
             ];
@@ -451,7 +451,7 @@ pub fn render_card(ctx: &Ctx<'_>, view: &CardView, state: &CardState, width: u16
             );
         }
     }
-    let note_glyph = glyphs::set().note;
+    let note_glyph = glyphs::set().collapsed;
     if !view.notes.is_empty() && state.expanded {
         for note in &view.notes {
             let token = if note.warning {

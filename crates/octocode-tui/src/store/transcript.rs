@@ -79,6 +79,17 @@ pub enum CellBody {
     Report(Box<Report>),
 }
 
+/// What a run is doing, which picks its spinner family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// Nothing came back yet.
+    FirstToken,
+    /// The reply has content.
+    Streaming,
+    /// A tool call runs.
+    Tools,
+}
+
 /// One transcript item.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cell {
@@ -910,6 +921,29 @@ impl TranscriptSlice {
             self.reports.insert(id, cell.clone());
         }
         cell
+    }
+
+    /// What a run is doing right now, read from the newest cell: a running tool call, a reply that already has
+    /// content, or nothing yet (waiting for the first token).
+    pub fn stage(&self) -> Stage {
+        let Some(cell) = self.cells.last() else {
+            return Stage::FirstToken;
+        };
+        if let Some(tool) = cell.tool()
+            && tool.status == crate::protocol::ToolStatus::Running
+        {
+            return Stage::Tools;
+        }
+        let replying = self.streaming_reply().is_some_and(|cell| {
+            cell.message()
+                .and_then(|message| message.content.as_ref())
+                .is_some_and(|content| !content.is_empty())
+        });
+        if replying {
+            Stage::Streaming
+        } else {
+            Stage::FirstToken
+        }
     }
 
     /// The assistant message whose reply streams now: the newest message cell, when it is an incomplete assistant one.

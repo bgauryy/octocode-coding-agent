@@ -179,7 +179,11 @@ impl Component for LinksLayer {
 
     fn render(&self, ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, view: &mut ViewState) {
         self.record(view);
-        let rect = modal_rect(area, 100, self.desired_height(ctx, area.width));
+        let rect = modal_rect(
+            area,
+            crate::ui::design::Overlay::Large.width(),
+            self.desired_height(ctx, area.width),
+        );
         let inner = frame(ctx, rect, "References", Token::BorderAccent, buf);
         if inner.width == 0 || inner.height < 2 {
             return;

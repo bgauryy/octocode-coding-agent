@@ -1,6 +1,7 @@
 //! Rows under a tool card header: subjects, reason and arguments.
 
 use super::*;
+use crate::ui::design::Stress as _;
 
 // ---------------------------------------------------------------------------------------------------------------
 // Rows under the header
@@ -79,7 +80,7 @@ pub(super) fn reason_rows(
     let style = ctx
         .theme
         .style(Token::ToolReason)
-        .add_modifier(Modifier::ITALIC);
+        .emphasize(crate::ui::design::Emphasis::Italic);
     reason_lines(
         vec![Line::from(Span::styled(text, style))],
         0,
@@ -118,8 +119,11 @@ pub(super) fn query_reason_rows(
     let goal = ctx
         .theme
         .style(Token::ToolReason)
-        .add_modifier(Modifier::ITALIC);
-    let rest = ctx.theme.style(Token::Dim).add_modifier(Modifier::ITALIC);
+        .emphasize(crate::ui::design::Emphasis::Italic);
+    let rest = ctx
+        .theme
+        .style(Token::Dim)
+        .emphasize(crate::ui::design::Emphasis::Italic);
     let mut queries = 0usize;
     let mut hidden = 0usize;
     let mut lines = Vec::new();

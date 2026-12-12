@@ -9,6 +9,7 @@
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
+use crate::protocol::marks;
 use crate::theme::{Theme, Token};
 
 /// The role of a part of a notice.
@@ -218,16 +219,17 @@ pub fn notice_parts(text: &str) -> Vec<Vec<(NoticeRole, String)>> {
                 return Vec::new();
             }
             let trimmed = line.trim_start();
-            if trimmed.starts_with('✗') {
+            if trimmed.starts_with(marks::FAILURE[0]) {
                 return vec![(NoticeRole::Error, (*line).to_string())];
             }
-            if ["⚠", "▲", "Usage:", "Warning:", "Error:"]
+            if marks::WARNING
                 .iter()
+                .chain(&["Usage:", "Warning:", "Error:"])
                 .any(|prefix| trimmed.starts_with(prefix))
             {
                 return vec![(NoticeRole::Warning, (*line).to_string())];
             }
-            if line.starts_with("→ ") {
+            if line.starts_with(marks::HINT) {
                 return vec![(NoticeRole::Hint, (*line).to_string())];
             }
             if index == 0 && lines.len() > 1 && line.ends_with(':') {

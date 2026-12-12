@@ -127,6 +127,76 @@ pub fn tone_str_token(tone: Option<&str>, fallback: Token) -> Token {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Scales
+// ---------------------------------------------------------------------------------------------------------------
+
+/// The spacing scale, in cells: the gap between columns and zones, the padding inside a frame and the indent of
+/// nested content. Surfaces read these instead of keeping private constants.
+pub mod space {
+    /// Between columns, zones and table cells.
+    pub const GAP: usize = 2;
+    /// Inside a frame or a diagram box.
+    pub const PAD: usize = 1;
+    /// Continuation and nested content.
+    pub const INDENT: usize = 2;
+}
+
+/// The overlay width scale (cells): a prompt, a dialog, a picker or page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Overlay {
+    Small,
+    Medium,
+    Large,
+}
+
+impl Overlay {
+    /// The widest this overlay grows; the terminal narrows it.
+    pub const fn width(self) -> u16 {
+        match self {
+            Self::Small => 60,
+            Self::Medium => 84,
+            Self::Large => 110,
+        }
+    }
+}
+
+/// Typography as a token: how a span is stressed, independent of colour. `Emphasis::style` is the one place a
+/// text modifier is chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Emphasis {
+    Strong,
+    Italic,
+    Underline,
+    Strike,
+    Reverse,
+    Dim,
+}
+
+impl Emphasis {
+    pub const fn modifier(self) -> Modifier {
+        match self {
+            Self::Strong => Modifier::BOLD,
+            Self::Italic => Modifier::ITALIC,
+            Self::Underline => Modifier::UNDERLINED,
+            Self::Strike => Modifier::CROSSED_OUT,
+            Self::Reverse => Modifier::REVERSED,
+            Self::Dim => Modifier::DIM,
+        }
+    }
+}
+
+/// Adds an `Emphasis` to a `Style`; the one way surfaces stress text.
+pub trait Stress {
+    fn emphasize(self, emphasis: Emphasis) -> Self;
+}
+
+impl Stress for Style {
+    fn emphasize(self, emphasis: Emphasis) -> Self {
+        self.add_modifier(emphasis.modifier())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Shared chrome primitives
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -190,6 +260,18 @@ mod tests {
         assert_eq!(state_token(&UiState::Done), Token::Success);
         assert_eq!(state_token(&UiState::Failed), Token::Error);
         assert_eq!(state_token(&UiState::Stopped), Token::Muted);
+    }
+
+    #[test]
+    fn scales_are_fixed() {
+        assert_eq!(
+            [Overlay::Small, Overlay::Medium, Overlay::Large].map(Overlay::width),
+            [60, 84, 110]
+        );
+        assert_eq!(
+            Style::default().emphasize(Emphasis::Strong),
+            Style::default().add_modifier(Modifier::BOLD)
+        );
     }
 
     #[test]

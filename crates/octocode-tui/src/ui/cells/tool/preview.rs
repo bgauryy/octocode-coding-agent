@@ -1,5 +1,6 @@
 //! Bounded collapsed previews. Expanded cards use the original ordered blocks.
 use super::*;
+use crate::ui::design::Stress as _;
 
 /// Progress is a single card even when a host emits a long line or a burst
 /// of rows. Remember whether the user can expand or collapse it.
@@ -93,10 +94,10 @@ pub(super) fn activity(
         .iter()
         .map(|block| {
             let text = clip(block.text(), RESULT_SUMMARY_CHARS);
-            let style = if text.starts_with("✻ ") {
+            let style = if crate::protocol::marks::is_thought(&text) {
                 ctx.theme
                     .style(Token::ThinkingText)
-                    .add_modifier(Modifier::ITALIC)
+                    .emphasize(crate::ui::design::Emphasis::Italic)
             } else {
                 ctx.theme.style(Token::Muted)
             };

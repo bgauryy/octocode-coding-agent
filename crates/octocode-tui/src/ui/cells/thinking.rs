@@ -9,9 +9,9 @@
 //! the user clicked (`thinkingVisibilityOverrides`, keyed by message and run index, cleared by Ctrl+T as
 //! `setHideThinkingBlock` clears its overrides): a message with two runs toggles one run at a time.
 
+use crate::ui::design::Stress as _;
 use std::time::Duration;
 
-use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
 use crate::keymap::cmd;
@@ -105,7 +105,10 @@ pub fn layout_cached(
     } else {
         theme.style(Token::ThinkingText)
     };
-    let mut spans = vec![Span::styled(format!("{glyph} {label}"), header_style)];
+    let mut spans = vec![Span::styled(
+        format!("{glyph} {} {label}", glyphs::set().thinking),
+        header_style,
+    )];
     if hidden {
         let hint = reveal_hint(ctx);
         if !hint.is_empty() {
@@ -124,7 +127,7 @@ pub fn layout_cached(
     if !hidden {
         let italic = theme
             .style(Token::ThinkingText)
-            .add_modifier(Modifier::ITALIC);
+            .emphasize(crate::ui::design::Emphasis::Italic);
         let inner = width.saturating_sub(pad);
         if run.active {
             layout.lines.extend(wrap_plain(
@@ -176,6 +179,7 @@ mod tests {
     use super::super::notice::testing::*;
     use super::*;
     use crate::store::Store;
+    use ratatui::style::Modifier;
 
     fn run<'a>(ids: &'a [&'a str], text: &'a str) -> Run<'a> {
         Run {
@@ -203,7 +207,7 @@ mod tests {
             layout(&cell, &run(&["t-body"], "first thought\n\nsecond"), ctx, 40)
         });
         let rows = rows(&layout);
-        assert_eq!(rows[0], " ▾ Thought");
+        assert_eq!(rows[0], " ▾ ∴ Thought");
         assert!(rows.iter().any(|row| row.contains("first thought")));
         // Every row of the run (header and body) toggles it.
         let toggles = layout
@@ -238,7 +242,7 @@ mod tests {
         assert_eq!(hidden_layout.lines.len(), 1);
         assert_eq!(
             rows(&hidden_layout)[0],
-            " ▸ Thought (ctrl+t or click to expand)"
+            " ▸ ∴ Thought (ctrl+t or click to expand)"
         );
         // A click on this message's run shows it again.
         reduce(
@@ -343,11 +347,11 @@ mod tests {
         let mut active = run(&["t-act"], "pondering");
         active.active = true;
         let layout_active = with_ctx(&store, |ctx| layout(&cell, &active, ctx, 40));
-        assert_eq!(rows(&layout_active)[0], " ▾ Thinking…");
+        assert_eq!(rows(&layout_active)[0], " ▾ ∴ Thinking…");
         let mut stopped = run(&["t-stop"], "pondering");
         stopped.interrupted = true;
         let layout_stopped = with_ctx(&store, |ctx| layout(&cell, &stopped, ctx, 40));
-        assert_eq!(rows(&layout_stopped)[0], " ▾ Thinking stopped");
+        assert_eq!(rows(&layout_stopped)[0], " ▾ ∴ Thinking stopped");
         let thinking_fg = layout_active.lines[0].spans[1].style.fg;
         let stopped_fg = layout_stopped.lines[0].spans[1].style.fg;
         assert_ne!(thinking_fg, stopped_fg);
