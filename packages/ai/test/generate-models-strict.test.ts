@@ -201,14 +201,7 @@ describe("strict model generation", () => {
 
 		const result = spawnSync(
 			process.execPath,
-			[
-				"--conditions=source",
-				"--import",
-				pathToFileURL(preloadPath).href,
-				"scripts/generate-models.ts",
-				"--strict",
-				"--live",
-			],
+			["--conditions=source", "--import", pathToFileURL(preloadPath).href, "scripts/generate-models.ts", "--live"],
 			{
 				cwd: isolatedPackageRoot,
 				encoding: "utf8",
