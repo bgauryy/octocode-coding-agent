@@ -32,9 +32,9 @@ const MODIFIER_OWNERS: &[&str] = &[
 ];
 
 /// Non-ASCII string or char literals outside `GLYPH_OWNERS`.
-const MAX_GLYPH_LITERALS: usize = 115;
+const MAX_GLYPH_LITERALS: usize = 106;
 /// `Color::` uses outside `COLOR_OWNERS`.
-const MAX_COLOR_LITERALS: usize = 4;
+const MAX_COLOR_LITERALS: usize = 2;
 /// `Modifier::` uses outside `MODIFIER_OWNERS`.
 const MAX_MODIFIER_USES: usize = 0;
 /// `const *GAP|PAD|INDENT` declarations outside `design.rs`.

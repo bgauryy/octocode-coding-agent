@@ -121,7 +121,10 @@ impl SessionLayer {
         } else if let Some((glyph, _, token)) = shown {
             Span::styled(glyph.to_string(), theme.style(token))
         } else if live.is_some() {
-            Span::styled(glyphs::light(&UiState::Done).to_string(), theme.style(Token::Success))
+            Span::styled(
+                glyphs::light(&UiState::Done).to_string(),
+                theme.style(Token::Success),
+            )
         } else {
             Span::raw(" ")
         };

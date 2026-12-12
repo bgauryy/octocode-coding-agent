@@ -280,7 +280,7 @@ pub fn fold(
 fn mark(level: NoticeLevel, theme: &Theme) -> (String, Style) {
     let set = glyphs::set();
     match level {
-        NoticeLevel::Info => ("System ·".to_string(), theme.style(Token::Accent)),
+        NoticeLevel::Info => (set.bullet.to_string(), theme.style(Token::Accent)),
         NoticeLevel::Success => (
             set.state(&crate::protocol::UiState::Done).to_string(),
             theme.style(Token::Success),
@@ -324,7 +324,9 @@ pub fn notice_rows(
         text
     } else {
         let stripped = text
-            .trim_start_matches(|c: char| marks::NOTICE_MARKS.contains(&c) || c == '\u{fe0e}' || c == '\u{fe0f}')
+            .trim_start_matches(|c: char| {
+                marks::NOTICE_MARKS.contains(&c) || c == '\u{fe0e}' || c == '\u{fe0f}'
+            })
             .trim_start();
         stripped
             .strip_prefix("! ")
@@ -752,7 +754,7 @@ mod tests {
     fn marks_each_level() {
         let store = Store::new();
         for (level, mark) in [
-            (NoticeLevel::Info, " System · hello"),
+            (NoticeLevel::Info, " • hello"),
             (NoticeLevel::Success, " ✓ hello"),
             (NoticeLevel::Warning, " ▲ hello"),
             (NoticeLevel::Error, " ✗ hello"),
@@ -788,7 +790,7 @@ mod tests {
         assert_eq!(rows(&layout), vec!["".to_string(), " Model: x".to_string()]);
         notice.status = false;
         let layout = with_ctx(&store, |ctx| notice_layout(&cell, &notice, ctx, 40));
-        assert_eq!(rows(&layout)[1], " System · Model: x");
+        assert_eq!(rows(&layout)[1], " • Model: x");
     }
 
     #[test]
@@ -887,7 +889,7 @@ mod tests {
         // The spacer stays above the fold: blank, 12 head rows, the label, 6 tail rows.
         assert_eq!(rows.len(), 1 + RESPONSE_HEAD_ROWS + 1 + RESPONSE_TAIL_ROWS);
         assert_eq!(rows[0], "");
-        assert_eq!(rows[1], " System · line 0");
+        assert_eq!(rows[1], " • line 0");
         assert_eq!(rows[12], " line 11");
         assert_eq!(rows[13], " … 62 lines hidden (ctrl+o or click to expand)");
         assert_eq!(rows[14], " line 74");
@@ -1241,12 +1243,12 @@ mod tests {
             NoticeLevel::Info,
             "first part of the message wraps onto the next row cleanly",
         );
-        // Width 36: pad 1 on each side -> inner 34; `System · ` is 9 cells (9*2 = 18 < 34).
+        // Width 36: pad 1 on each side -> inner 34; the mark and its space are 2 cells.
         let layout = with_ctx(&store, |ctx| notice_layout(&cell, &notice, ctx, 36));
         let drawn = rows(&layout);
         assert!(drawn.len() >= 3, "{drawn:?}");
-        assert!(drawn[1].starts_with(" System \u{b7} "), "{drawn:?}");
-        // Continuation row starts with 1 pad + 9 indent = 10 spaces.
-        assert!(drawn[2].starts_with("          "), "{drawn:?}");
+        assert!(drawn[1].starts_with(" \u{2022} "), "{drawn:?}");
+        // Continuation row starts with 1 pad + 2 indent = 3 spaces, under the text.
+        assert!(drawn[2].starts_with("   o"), "{drawn:?}");
     }
 }

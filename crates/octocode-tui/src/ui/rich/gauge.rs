@@ -12,14 +12,12 @@ use ratatui::widgets::{Gauge, Widget};
 use serde::Deserialize;
 
 use crate::protocol::Tone;
-use crate::text::{js_round, str_width, usage_cells};
+use crate::text::{js_round, str_width};
 use crate::theme::Token;
 use crate::ui::component::Ctx;
 
 /// The alarm without a known auto-compact point (`DEFAULT_ALARM_PERCENT`).
 pub const DEFAULT_ALARM_PERCENT: f64 = 81.0;
-pub const FILLED: char = '▰';
-pub const UNFILLED: char = '▱';
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
@@ -106,16 +104,13 @@ impl GaugeBlock {
         if cells == 0 {
             return;
         }
-        let filled = usage_cells(ratio * 100.0, cells);
-        let mut bar = String::new();
-        bar.extend(std::iter::repeat_n(FILLED, filled));
-        buf.set_string(x, area.y, &bar, style);
-        let unfilled: String = std::iter::repeat_n(UNFILLED, cells - filled).collect();
-        let offset = u16::try_from(filled).unwrap_or(0);
+        let (full, empty) = crate::ui::widgets::bar::split(ratio * 100.0, cells);
+        buf.set_string(x, area.y, &full, style);
+        let offset = u16::try_from(str_width(&full)).unwrap_or(0);
         buf.set_string(
             x.saturating_add(offset),
             area.y,
-            &unfilled,
+            &empty,
             ctx.theme.style(Token::Dim),
         );
     }

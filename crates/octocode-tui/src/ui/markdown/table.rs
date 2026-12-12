@@ -13,6 +13,7 @@ use super::inline::{Flat, Row, flatten, wrap};
 use crate::text::{WrapOptions, str_width, wrap_plain};
 use crate::theme::{Token, glyphs};
 use crate::ui::design::space;
+use crate::ui::widgets::table::water_fill;
 
 /// A word up to this wide never breaks while the columns fit; longer ones wrap inside their cell.
 const MAX_UNBROKEN_WORD_WIDTH: usize = 30;
@@ -23,61 +24,6 @@ fn longest_word(text: &str, cap: usize) -> usize {
         .max()
         .unwrap_or(0)
         .min(cap)
-}
-
-/// Shares the spare columns: each column starts at its longest word; a column whose remaining need fits an equal share
-/// of the spare takes it whole (repeatedly); the long columns split the rest in proportion to what each still needs.
-fn water_fill(min_widths: &[usize], natural: &[usize], available: usize) -> Vec<usize> {
-    let mut widths = min_widths.to_vec();
-    let need = |widths: &[usize], i: usize| natural[i].saturating_sub(widths[i]);
-    let mut spare = available as f64 - widths.iter().sum::<usize>() as f64;
-    let mut hungry: Vec<usize> = (0..widths.len())
-        .filter(|i| need(&widths, *i) > 0)
-        .collect();
-    loop {
-        if hungry.is_empty() {
-            break;
-        }
-        let share = spare / hungry.len() as f64;
-        let small: Vec<usize> = hungry
-            .iter()
-            .copied()
-            .filter(|i| need(&widths, *i) as f64 <= share)
-            .collect();
-        if small.is_empty() {
-            break;
-        }
-        for i in small {
-            spare -= need(&widths, i) as f64;
-            widths[i] = natural[i];
-        }
-        hungry.retain(|i| need(&widths, *i) > 0);
-    }
-    let total_need: f64 = hungry.iter().map(|i| need(&widths, *i) as f64).sum();
-    if total_need > 0.0 {
-        let grown: Vec<f64> = hungry
-            .iter()
-            .map(|i| {
-                ((need(&widths, *i) as f64 / total_need) * spare)
-                    .floor()
-                    .max(0.0)
-            })
-            .collect();
-        for (k, i) in hungry.iter().enumerate() {
-            widths[*i] += grown[k] as usize;
-        }
-        let mut leftover = spare - grown.iter().sum::<f64>();
-        let mut order = hungry.clone();
-        order.sort_by_key(|i| natural[*i].saturating_sub(widths[*i]));
-        for i in order {
-            if leftover <= 0.0 {
-                break;
-            }
-            widths[i] += 1;
-            leftover -= 1.0;
-        }
-    }
-    widths
 }
 
 /// Renders `table` at `width`.

@@ -17,6 +17,8 @@ use crate::protocol::{ClientFrame, CommandBody, Reply, decode_host_line};
 use crate::store::{Action, CellId, Effect, OverlayKind, Store, reduce};
 use crate::ui::interact::{Accepts, Target};
 
+#[path = "tests/ascii_surfaces.rs"]
+mod ascii_surfaces;
 #[path = "tests/design_lint.rs"]
 mod design_lint;
 #[path = "tests/visual_capture.rs"]

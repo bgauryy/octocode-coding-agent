@@ -569,7 +569,9 @@ fn changed_line(
     match tints {
         Some(tints) => {
             let line_bg = Style::default().bg(tints.line(added));
-            let word_bg = Style::default().bg(tints.word(added));
+            let word_bg = Style::default()
+                .bg(tints.word(added))
+                .emphasize(crate::ui::design::Emphasis::Strong);
             if str_width(&row.content) == 0 {
                 // A line of only whitespace still shows as changed.
                 spans.push(Span::styled(" ", line_bg));
@@ -850,6 +852,20 @@ mod tests {
                 .map(|span| span.content.as_ref())
                 .collect();
             assert!(word.contains("new_name"), "{word}");
+            let strong: String = tinted
+                .spans
+                .iter()
+                .filter(|span| {
+                    span.style
+                        .add_modifier
+                        .contains(Emphasis::Strong.modifier())
+                })
+                .map(|span| span.content.as_ref())
+                .collect();
+            assert!(
+                strong.contains("new_name") && !strong.contains("let"),
+                "{strong}"
+            );
         });
     }
 
@@ -862,7 +878,11 @@ mod tests {
             let bold: String = lines[1]
                 .spans
                 .iter()
-                .filter(|span| span.style.add_modifier.contains(Emphasis::Strong.modifier()))
+                .filter(|span| {
+                    span.style
+                        .add_modifier
+                        .contains(Emphasis::Strong.modifier())
+                })
                 .map(|span| span.content.as_ref())
                 .collect();
             assert_eq!(bold, "beta");
@@ -873,12 +893,12 @@ mod tests {
     fn rewrites_get_no_word_emphasis() {
         with_ctx(ColorMode::Ansi16, |ctx| {
             let lines = render_diff("-1 alpha beta gamma\n+1 one two three", None, ctx);
-            assert!(
-                lines[1]
-                    .spans
-                    .iter()
-                    .all(|span| !span.style.add_modifier.contains(Emphasis::Strong.modifier()))
-            );
+            assert!(lines[1].spans.iter().all(|span| {
+                !span
+                    .style
+                    .add_modifier
+                    .contains(Emphasis::Strong.modifier())
+            }));
         });
     }
 
@@ -886,12 +906,12 @@ mod tests {
     fn unpaired_blocks_get_no_word_emphasis() {
         with_ctx(ColorMode::Ansi16, |ctx| {
             let lines = render_diff("-1 a b\n+1 a c\n+2 extra", None, ctx);
-            assert!(
-                lines
-                    .iter()
-                    .flat_map(|line| &line.spans)
-                    .all(|span| !span.style.add_modifier.contains(Emphasis::Strong.modifier()))
-            );
+            assert!(lines.iter().flat_map(|line| &line.spans).all(|span| {
+                !span
+                    .style
+                    .add_modifier
+                    .contains(Emphasis::Strong.modifier())
+            }));
         });
     }
 
@@ -993,7 +1013,11 @@ mod tests {
             let bold: String = lines[1]
                 .spans
                 .iter()
-                .filter(|span| span.style.add_modifier.contains(Emphasis::Strong.modifier()))
+                .filter(|span| {
+                    span.style
+                        .add_modifier
+                        .contains(Emphasis::Strong.modifier())
+                })
                 .map(|span| span.content.as_ref())
                 .collect();
             assert_eq!(bold, "ケース");

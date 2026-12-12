@@ -125,6 +125,16 @@ fn samples() -> Vec<(&'static str, Cell)> {
             ),
         ),
         (
+            "bash command",
+            message(json!({
+                "id": "b1", "role": "bashExecution", "text": "", "complete": true, "status": "completed",
+                "content": [
+                    { "id": "c0", "type": "text", "text": "$ cargo test" },
+                    { "id": "c1", "type": "text", "text": "12 passed\nfinished in 2s" },
+                ],
+            })),
+        ),
+        (
             "agent activity",
             tool(
                 json!({"toolCallId":"ag","toolName":"agent","status":"running","startedAt":1_699_999_998_000.0,"text":"",
@@ -258,4 +268,68 @@ fn dump_one_sample_of_every_message_kind() {
         let _ = writeln!(out, "```\n");
     }
     std::fs::write(path, out).expect("write dump");
+}
+
+/// Prose cells draw their text at the transcript's content column and carry no mark: the user's bar and the
+/// assistant's reply (a reply's own footer rows included).
+const PROSE: &[&str] = &[
+    "user",
+    "user with source header",
+    "assistant",
+    "assistant aborted",
+    "assistant thinking",
+];
+
+/// The cell column of the first non-blank character of `row`, counting display width.
+fn first_column(row: &str) -> Option<usize> {
+    row.chars().position(|ch| ch != ' ')
+}
+
+/// Why `rows` break the gutter rule, if they do.
+fn gutter_fault(rows: &[String]) -> Option<String> {
+    let first = rows.first()?;
+    let chars: Vec<char> = first.chars().collect();
+    let marked = chars.first() == Some(&' ')
+        && chars.get(1).is_some_and(|ch| *ch != ' ')
+        && chars.get(2) == Some(&' ')
+        && chars.get(3).is_some_and(|ch| *ch != ' ');
+    if !marked {
+        return Some(format!(
+            "mark in column 1, one space, title at column 3: {first:?}"
+        ));
+    }
+    rows[1..]
+        .iter()
+        .find(|row| first_column(row).is_none_or(|column| column < 3))
+        .map(|row| format!("continuation rows start at column 3 or deeper: {row:?}"))
+}
+
+/// The gutter rule: every marked cell puts its mark in column 1 (column 0 is the transcript pad), then one space,
+/// so its title starts at column 3; continuation and child rows (`⎿`) start at column 3 or deeper.
+#[test]
+fn every_marked_cell_puts_its_body_in_the_same_column_at_80() {
+    let mut faults = Vec::new();
+    let compaction = message(json!({
+        "id": "cs", "role": "compactionSummary", "complete": true,
+        "text": "**Compacted 120,456 tokens into a ~8k-token summary**\n\nWe fixed the parser.",
+        "details": { "tokensBefore": 120456 }
+    }));
+    let all = samples()
+        .into_iter()
+        .chain([("compaction summary", compaction)]);
+    for (name, cell) in all {
+        if PROSE.contains(&name) {
+            continue;
+        }
+        let rows: Vec<String> = lay(&cell, 80)
+            .lines
+            .iter()
+            .map(|line| text_of(line).trim_end().to_string())
+            .filter(|row| !row.is_empty())
+            .collect();
+        if let Some(fault) = gutter_fault(&rows) {
+            faults.push(format!("{name}: {fault}"));
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
 }

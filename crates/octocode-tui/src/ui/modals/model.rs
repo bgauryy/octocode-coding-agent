@@ -169,7 +169,14 @@ impl PickSource for ModelSource {
             Line::from(vec![
                 Span::styled("Provider: ", ctx.theme.style(Token::Muted)),
                 Span::styled(shown, ctx.theme.style(Token::Accent)),
-                Span::styled("  ←/→ switch", ctx.theme.style(Token::Muted)),
+                Span::styled(
+                    format!(
+                        "  {}/{} switch",
+                        crate::theme::glyphs::set().arrow_left,
+                        crate::theme::glyphs::set().arrow_right
+                    ),
+                    ctx.theme.style(Token::Muted),
+                ),
             ]),
         ]
     }

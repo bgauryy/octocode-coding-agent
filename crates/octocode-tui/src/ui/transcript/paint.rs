@@ -99,7 +99,7 @@ pub(super) fn paint_scrollbar(
     Some(column)
 }
 
-/// Draws the scrollbar column: `thumb` says which rows are on the thumb.
+/// The transcript's scrollbar column: the shared widget, leaving image rows whole (`replaceScrollbarCell`).
 fn paint_scrollbar_column(
     ctx: &Ctx<'_>,
     body: Rect,
@@ -109,31 +109,15 @@ fn paint_scrollbar_column(
     glyph: &str,
     thumb_at: impl Fn(u16) -> bool,
 ) {
-    let track = ctx.theme.style(Token::ScrollbarTrack);
-    let thumb = ctx.theme.style(Token::ScrollbarThumb);
-    let track_glyph = crate::theme::glyphs::set().border_v;
-    for y in body.y..body.bottom() {
-        // Image rows stay whole (`replaceScrollbarCell` leaves image lines alone).
-        if is_image_row(&view.transcript, y) {
-            continue;
-        }
-        // A wide character the column cuts is blanked (`cutScrollbarCell` pads it): a terminal would otherwise
-        // draw it over the glyph, and the diff skips the cell it covers.
-        if column > body.x
-            && let Some(cell) = buf.cell_mut((column - 1, y))
-            && str_width(cell.symbol()) > 1
-        {
-            cell.set_symbol(" ");
-        }
-        if let Some(cell) = buf.cell_mut((column, y)) {
-            cell.reset();
-            if thumb_at(y) {
-                cell.set_symbol(glyph).set_style(thumb);
-            } else {
-                cell.set_symbol(track_glyph).set_style(track);
-            }
-        }
-    }
+    crate::ui::widgets::scrollbar::paint_column(
+        ctx.theme,
+        body,
+        buf,
+        column,
+        glyph,
+        thumb_at,
+        |y| is_image_row(&view.transcript, y),
+    );
 }
 
 /// The jump-to-latest label on the last row, centred, when the view left the end.

@@ -20,7 +20,7 @@ use ratatui::text::{Line, Span};
 use crate::keymap::{KeyContext, cmd};
 use crate::store::{Action, OverlayAction, Store};
 use crate::text::truncate_line;
-use crate::theme::{Token};
+use crate::theme::Token;
 use crate::ui::ViewState;
 use crate::ui::component::{Component, Ctx, Hint, KeyOutcome, Layer};
 use crate::ui::interact::{Accepts, Region, Target};

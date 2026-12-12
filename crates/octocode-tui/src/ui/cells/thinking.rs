@@ -226,7 +226,11 @@ mod tests {
                     .iter()
                     .find(|span| span.content.contains("first"))
             });
-        assert!(body.is_some_and(|span| span.style.add_modifier.contains(Emphasis::Italic.modifier())));
+        assert!(body.is_some_and(|span| {
+            span.style
+                .add_modifier
+                .contains(Emphasis::Italic.modifier())
+        }));
     }
 
     #[test]

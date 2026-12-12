@@ -144,7 +144,7 @@ pub fn truncate_spans(spans: &[Span<'static>], max: usize, ellipsis: Style) -> S
             out.push(Span::styled(kept, span.style));
         }
     }
-    out.push(Span::styled("…", ellipsis));
+    out.push(Span::styled(crate::theme::glyphs::set().ellipsis, ellipsis));
     out
 }
 
@@ -277,7 +277,7 @@ fn over(entries: &[Entry], width: usize, dot: &Span<'static>) -> isize {
 /// Fits the zones' parts into `width` columns in one pass over all of them.
 pub fn fit_zones(zones: [Vec<Part>; 3], width: u16, dim: Style) -> Fitted {
     let width = usize::from(width);
-    let dot = Span::styled(" · ", dim);
+    let dot = Span::styled(crate::theme::glyphs::set().sep, dim);
     let mut entries: Vec<Entry> = zones
         .into_iter()
         .enumerate()

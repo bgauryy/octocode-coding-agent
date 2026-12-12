@@ -9,7 +9,7 @@ use ratatui::style::Style;
 use ratatui::text::Span;
 
 use crate::protocol::{ActivityLight, FooterState, PermissionChip, UiState};
-use crate::text::{format_tokens, js_round, truncate, usage_cells};
+use crate::text::{format_tokens, js_round, truncate};
 use crate::theme::effects::LightOptions;
 use crate::theme::{Theme, Token, glyphs};
 
@@ -151,8 +151,9 @@ pub fn where_part(
     }
     let elided = (segments.len() > 3).then(|| {
         format!(
-            "{}…/{}",
+            "{}{}/{}",
             segments[0],
+            glyphs::set().ellipsis,
             segments[segments.len() - 2..].concat()
         )
     });
@@ -164,7 +165,7 @@ pub fn where_part(
         let mut spans = vec![paint.span(Token::Text, dir.to_string())];
         if let Some(branch) = &shown_branch {
             spans.push(Span::raw(" "));
-            spans.push(paint.span(Token::Muted, format!("⎇ {branch}")));
+            spans.push(paint.span(Token::Muted, format!("{} {branch}", glyphs::set().branch)));
         }
         spans
     };
@@ -204,7 +205,7 @@ pub fn chip_part(paint: &Paint<'_>, chip: Option<&PermissionChip>) -> Part {
         if chip.key.is_empty() {
             String::new()
         } else {
-            format!(" · {}", chip.key)
+            format!("{}{}", glyphs::set().sep, chip.key)
         },
     );
     let icon = if chip.icon.is_empty() {
@@ -243,14 +244,9 @@ pub fn usage_percent(percent: f64) -> String {
 /// An 8-cell gauge of the window and its colour: green under half, yellow after, red above `alarm_at`, judged on the
 /// rounded percent the label shows.
 pub fn context_bar(percent: f64, alarm_at: f64) -> (String, Token) {
-    let set = glyphs::set();
     let shown = js_round(percent);
-    let filled = usage_cells(percent, BAR_CELLS);
-    let bar = format!(
-        "{}{}",
-        set.bar_full.repeat(filled),
-        set.bar_empty.repeat(BAR_CELLS - filled)
-    );
+    let (full, empty) = crate::ui::widgets::bar::split(percent, BAR_CELLS);
+    let bar = format!("{full}{empty}");
     let token = if shown > alarm_at {
         Token::Error
     } else if shown >= 50.0 {
@@ -443,7 +439,11 @@ pub fn quota_part(paint: &Paint<'_>, state: &FooterState) -> Part {
     let reset = quota.resets_at.filter(|at| *at > paint.wall_ms).map(|at| {
         paint.span(
             Token::Dim,
-            format!(" · resets {}", reset_clock(at, paint.wall_ms)),
+            format!(
+                "{}resets {}",
+                glyphs::set().sep,
+                reset_clock(at, paint.wall_ms)
+            ),
         )
     });
     let mut part = Part::new(
@@ -584,6 +584,7 @@ mod tests {
     use super::*;
     use crate::protocol::{FooterContext, SigmaRun};
     use crate::protocol::{FooterQuota, TokenTotals};
+    use crate::text::usage_cells;
     use crate::theme::ColorMode;
     use crate::ui::footer::fit::plain;
 
