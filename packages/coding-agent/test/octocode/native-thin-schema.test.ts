@@ -57,7 +57,7 @@ describe("a deferred native tool remembers the schema it declares", () => {
 	it("stores tool.parameters, not the looser validation schema, so a compaction restores the declared item shape", () => {
 		const { thin: tool, full } = thin("backlogPlan");
 		expect(deferredInputSchema(tool.parameters)).toBe(full.parameters);
-		const restored = restoredSchemas([tool as never], ["backlogPlan"], ["backlogPlan"], 100_000);
+		const restored = restoredSchemas([tool], ["backlogPlan"], ["backlogPlan"], 100_000);
 		expect(restored?.content).toContain('"title"');
 	});
 });
@@ -89,7 +89,7 @@ describe("a refused call sends the schema once", () => {
 				.catch(() => undefined);
 		}
 		const { redeclareLoadedNatives } = await import("../../src/octocode/permission/native-deferral.ts");
-		redeclareLoadedNatives(api as never, { model });
+		redeclareLoadedNatives(api, { model });
 		return registered;
 	};
 

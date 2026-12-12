@@ -50,24 +50,23 @@ describe("OpenAI Responses workspace boundary", () => {
 });
 
 describe("Anthropic workspace block marker", () => {
-	const assistantTurn = (at: number): Message =>
-		({
-			role: "assistant",
-			content: [{ type: "text", text: "ok" }],
-			api: "anthropic-messages",
-			provider: "anthropic",
-			model: "claude-opus-5-5",
-			usage: {
-				input: 1,
-				output: 1,
-				cacheRead: 0,
-				cacheWrite: 0,
-				totalTokens: 2,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-			},
-			stopReason: "stop",
-			timestamp: at,
-		}) as Message;
+	const assistantTurn = (at: number): Message => ({
+		role: "assistant",
+		content: [{ type: "text", text: "ok" }],
+		api: "anthropic-messages",
+		provider: "anthropic",
+		model: "claude-opus-5-5",
+		usage: {
+			input: 1,
+			output: 1,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 2,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
+		stopReason: "stop",
+		timestamp: at,
+	});
 	const options = { ...boundaries, instructionWorkspaceBoundary: "project_context" };
 	const marked = (payload: Record<string, any>) =>
 		(payload.system as { text: string; cache_control?: { ttl?: string } }[]).map((block) => block.cache_control?.ttl);

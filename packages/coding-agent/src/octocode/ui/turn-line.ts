@@ -12,7 +12,7 @@ import { wakeGateOf } from "../wake/gate.ts";
 import { SessionTally } from "./footer/session-tally.ts";
 
 /** How a job ended, as the entry says it: the terminal client composes its line from this. */
-export type TurnState = "done" | "failed" | "cancelled";
+type TurnState = "done" | "failed" | "cancelled";
 
 const STATES: readonly TurnState[] = ["done", "failed", "cancelled"];
 const STATE_WORD: Record<TurnState, string> = { done: "Done", failed: "Failed", cancelled: "Cancelled" };
@@ -87,7 +87,7 @@ export function registerTurnLine(api: FeatureSetup): void {
 	let aborted = false;
 	// Before the phase feed's own handler: the job ends inside it, and its line reads this.
 	api.bus.on("agent_settled", async (event) => {
-		aborted = event.aborted === true;
+		aborted = event.aborted;
 	});
 	registerPhaseFeed(api);
 	/** A job is open from its first run until `onJobEnd`; the totals accumulate over all of its runs. */

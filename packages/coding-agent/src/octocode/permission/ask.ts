@@ -17,14 +17,13 @@ import {
 	decide,
 	kindOf,
 	PERMISSION_CYCLE,
-	PERMISSION_MODES,
 	type PermissionMode,
 	parseGrants,
 	reasonAsks,
 	runsUnasked,
 	sessionStartMode,
 	SPAWN_GRANTABLE,
-	startMode,
+	startAllowsFull,
 } from "./mode.ts";
 import type { PermissionRequest } from "./request.ts";
 import { type CheckHost, checkPermission, selectedFileQueries } from "./ask/check.ts";
@@ -161,12 +160,7 @@ export class Permission {
 			...(options.cardBudgetMs === undefined ? {} : { cardBudgetMs: options.cardBudgetMs }),
 			relay: this.#relay,
 			isSubagent: this.#isSubagent,
-			// A subagent never widens itself (its parent's spawn sets its mode); a turn cap would keep judging below `full`.
-			// An exported start mode below `full` (--permission-mode, OCTOCODE_PERMISSION) bounds the dialog's widening too.
-			widenable: () =>
-				!this.#isSubagent &&
-				this.turnCap.active === undefined &&
-				PERMISSION_MODES.indexOf(startMode(this.#env).mode) >= PERMISSION_MODES.indexOf("full"),
+			widenable: () => !this.#isSubagent && this.turnCap.active === undefined && startAllowsFull(this.#env),
 			widen: (ctx) => this.setMode("full", ctx),
 			select: (ctx, request) => this.#select(ctx, request),
 			replacementSourceDecision: (invocation, cwd, indices) => this.replacementSourceDecision(invocation, cwd, indices),

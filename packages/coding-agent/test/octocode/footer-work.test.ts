@@ -45,7 +45,7 @@ describe("session tally", () => {
 
 	it("counts distinct sources and saved reports", () => {
 		const tally = new SessionTally();
-		const call = (toolName: string, input: unknown, details: unknown = undefined) =>
+		const call = (toolName: string, input: unknown, details?: unknown) =>
 			tally.tool({ toolName, input, details, isError: false });
 		call("web", { url: "https://a.dev" });
 		expect(call("web", { url: "https://a.dev" })).toBe(false);

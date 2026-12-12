@@ -5,6 +5,7 @@
  */
 import { streamSimple } from "../../src/compat.ts";
 import { getBuiltinModel } from "../../src/providers/all.ts";
+import type { BedrockOptions } from "../../src/api/bedrock-converse-stream/types.ts";
 import type { Message, Model, StreamOptions, TranscriptContext } from "../../src/types.ts";
 
 export type WireId =
@@ -43,7 +44,7 @@ export interface WireCase {
 	/** The conversation items, oldest first. */
 	history: (payload: Payload) => unknown[];
 	/** Per-request stream options this API needs (the Codex SSE transport). */
-	options?: StreamOptions;
+	options?: StreamOptions & Partial<Pick<BedrockOptions, "credentialProvider">>;
 }
 
 const isLeading = (item: unknown) => ["system", "developer"].includes((item as { role?: string }).role ?? "");

@@ -161,6 +161,13 @@ export function startMode(env: NodeJS.ProcessEnv): { mode: PermissionMode; warni
 }
 
 /**
+ * Whether the exported start mode (--permission-mode, OCTOCODE_PERMISSION) lets "Allow all" widen the session to `full`.
+ * The dialog also never widens a subagent (its spawn sets its mode) or a session under a turn cap.
+ */
+export const startAllowsFull = (env: NodeJS.ProcessEnv): boolean =>
+	PERMISSION_MODES.indexOf(startMode(env).mode) >= PERMISSION_MODES.indexOf("full");
+
+/**
  * The mode the session running in a process left it in, by that process's environment object. `/new`, `/resume`, `/fork`
  * and `/reload` build a new runtime and so a new `Permission`, so a choice the user made has to outlive the instance
  * that holds it.

@@ -226,7 +226,7 @@ describe("cache warming", () => {
 		vi.useFakeTimers();
 		const runtime = fakeRuntime();
 		const { promptCache: _declared, ...gpt5 } = openaiModel;
-		runtime.warmer.start(request(gpt5 as Model<Api>, { cacheRetention: "long" }), current);
+		runtime.warmer.start(request(gpt5, { cacheRetention: "long" }), current);
 		await vi.advanceTimersByTimeAsync(3_600_000);
 		expect(runtime.calls).toHaveLength(0);
 		expect(runtime.warmer.status).toMatchObject({

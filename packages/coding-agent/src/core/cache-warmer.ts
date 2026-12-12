@@ -1,7 +1,7 @@
 import { EventStream, resolveModelCapabilities } from "@octocodeai/octocode-ai";
-import { isCacheTtlControllable } from "@octocodeai/octocode-ai/utils/cache-policy";
 import {
 	effectiveOutputTokens,
+	isCacheTtlControllable,
 	resolveCacheRetention,
 	resolveInstructionCacheRetention,
 } from "@octocodeai/octocode-ai/utils/cache-policy";
