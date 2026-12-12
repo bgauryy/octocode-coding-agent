@@ -566,10 +566,7 @@ impl ListState {
             let y = top + u16::try_from(position - self.scroll).unwrap_or(0);
             let selected = position == self.selected;
             let line = row_line(ctx, row, selected, style, position, row_width, column);
-            let mut spans = vec![crate::ui::list_row::cursor(
-                theme,
-                selected && !style.plain,
-            )];
+            let mut spans = vec![crate::ui::list_row::cursor(theme, selected && !style.plain)];
             spans.extend(line.spans);
             buf.set_line(area.x, y, &Line::from(spans), area.width);
             view.interact.add(crate::ui::list_row::region(

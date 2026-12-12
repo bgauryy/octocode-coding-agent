@@ -9,7 +9,7 @@ use ratatui::style::Style;
 use ratatui::text::Span;
 
 use crate::protocol::{ActivityLight, FooterState, PermissionChip, UiState};
-use crate::text::{format_tokens, js_round, truncate, usage_cells};
+use crate::text::{format_tokens, js_round, truncate};
 use crate::theme::effects::LightOptions;
 use crate::theme::{Theme, Token, glyphs};
 
@@ -243,14 +243,9 @@ pub fn usage_percent(percent: f64) -> String {
 /// An 8-cell gauge of the window and its colour: green under half, yellow after, red above `alarm_at`, judged on the
 /// rounded percent the label shows.
 pub fn context_bar(percent: f64, alarm_at: f64) -> (String, Token) {
-    let set = glyphs::set();
     let shown = js_round(percent);
-    let filled = usage_cells(percent, BAR_CELLS);
-    let bar = format!(
-        "{}{}",
-        set.bar_full.repeat(filled),
-        set.bar_empty.repeat(BAR_CELLS - filled)
-    );
+    let (full, empty) = crate::ui::widgets::bar::split(percent, BAR_CELLS);
+    let bar = format!("{full}{empty}");
     let token = if shown > alarm_at {
         Token::Error
     } else if shown >= 50.0 {
@@ -584,6 +579,7 @@ mod tests {
     use super::*;
     use crate::protocol::{FooterContext, SigmaRun};
     use crate::protocol::{FooterQuota, TokenTotals};
+    use crate::text::usage_cells;
     use crate::theme::ColorMode;
     use crate::ui::footer::fit::plain;
 

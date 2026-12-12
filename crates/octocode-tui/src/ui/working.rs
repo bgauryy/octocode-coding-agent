@@ -20,11 +20,11 @@ use ratatui::text::{Line, Span};
 use crate::keymap::cmd;
 use crate::protocol::{Phase, PhaseScheduled, SessionStatus, UiState};
 use crate::store::status::{CompactionInfo, CompactionReason};
+use crate::store::transcript::Stage;
 use crate::text::{
     format_duration, format_tokens, spans_width, str_width, truncate, truncate_line,
 };
 use crate::theme::Token;
-use crate::store::transcript::Stage;
 use crate::theme::glyphs::{self, Family};
 use crate::ui::ViewState;
 use crate::ui::component::{Component, Ctx};

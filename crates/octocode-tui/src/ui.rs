@@ -32,6 +32,7 @@ pub mod popup;
 pub mod queue;
 pub mod rich;
 pub mod transcript;
+pub mod widgets;
 pub mod working;
 
 use std::sync::Arc;

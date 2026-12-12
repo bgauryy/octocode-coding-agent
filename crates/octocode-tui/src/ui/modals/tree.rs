@@ -807,7 +807,7 @@ impl PickSource for TreeSource {
                             .iter()
                             .find(|(position, _)| *position == level)
                         {
-                            prefix.push_str(if *show { set.tree_pipe } else { "   " });
+                            prefix.push_str(crate::ui::widgets::guide::pipe(*show));
                         } else if connector && level == display_indent - 1 {
                             let fold = if folded {
                                 set.fold_closed
@@ -823,10 +823,16 @@ impl PickSource for TreeSource {
                     }
                     let mut spans = vec![Span::styled(prefix, theme.style(Token::Dim))];
                     if folded && !connector {
-                        spans.push(Span::styled(format!("{} ", set.fold_closed), theme.style(Token::Accent)));
+                        spans.push(Span::styled(
+                            format!("{} ", set.fold_closed),
+                            theme.style(Token::Accent),
+                        ));
                     }
                     if active.contains(&index) {
-                        spans.push(Span::styled(format!("{} ", set.bullet), theme.style(Token::Accent)));
+                        spans.push(Span::styled(
+                            format!("{} ", set.bullet),
+                            theme.style(Token::Accent),
+                        ));
                     }
                     if let Some(label) = &node.label {
                         spans.push(Span::styled(

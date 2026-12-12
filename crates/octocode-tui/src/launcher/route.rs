@@ -263,7 +263,11 @@ mod tests {
 
         // 2. Sibling platform optionalDependency package under node_modules/@octocodeai/
         let sibling_cli = root.join("nm/@octocodeai/octocode-agent/dist/bundle/cli.js");
-        write(&root, "nm/@octocodeai/octocode-agent/dist/bundle/cli.js", "");
+        write(
+            &root,
+            "nm/@octocodeai/octocode-agent/dist/bundle/cli.js",
+            "",
+        );
         let sibling_exe = root.join("nm/@octocodeai/octocode-agent-darwin-arm64/bin/octocode-tui");
         assert_eq!(find_cli(|_| None, &sibling_exe), Some(sibling_cli));
 

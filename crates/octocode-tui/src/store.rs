@@ -573,8 +573,7 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
                 .mouse_capture
                 .then(|| mouse_notice(store, MouseNotice::SelectionHint));
             // A selection copy and ctrl+x confirm with a flash; a typed `/copy` and any other copy with a notice.
-            let (flashed, queued_status) =
-                store.transcript.finish_copy(&result, store.now, hint);
+            let (flashed, queued_status) = store.transcript.finish_copy(&result, store.now, hint);
             let status = queued_status.or_else(|| store.app.copy_status.take());
             if !flashed {
                 match result {
@@ -863,12 +862,14 @@ pub fn copy_last_reply(store: &mut Store, confirm: CopyConfirm) -> Vec<Effect> {
             .transcript
             .pending_copies
             .push_back(transcript::PendingCopy::Flash(amount)),
-        CopyConfirm::Status => store
-            .transcript
-            .pending_copies
-            .push_back(transcript::PendingCopy::Notice(format!(
-                "Copied last agent message to clipboard · {amount}"
-            ))),
+        CopyConfirm::Status => {
+            store
+                .transcript
+                .pending_copies
+                .push_back(transcript::PendingCopy::Notice(format!(
+                    "Copied last agent message to clipboard · {amount}"
+                )))
+        }
     }
     vec![Effect::CopyToClipboard(text)]
 }

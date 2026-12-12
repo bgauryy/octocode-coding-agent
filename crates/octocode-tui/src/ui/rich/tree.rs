@@ -18,6 +18,7 @@ use crate::theme::{Token, glyphs};
 use crate::ui::component::Ctx;
 
 use super::gauge::tone_token;
+use crate::ui::widgets::guide;
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]
@@ -47,19 +48,15 @@ struct Row<'a> {
 }
 
 fn flatten<'a>(nodes: &'a [TreeNode], prefix: &str, root: bool, out: &mut Vec<Row<'a>>) {
-    let set = glyphs::set();
     for (index, node) in nodes.iter().enumerate() {
         let last = index + 1 == nodes.len();
         let (first, rest, child) = if root {
             (String::new(), String::new(), String::new())
         } else {
             (
-                format!(
-                    "{prefix}{}",
-                    if last { set.tree_elbow } else { set.tree_tee }
-                ),
-                format!("{prefix}{}", if last { "   " } else { set.tree_pipe }),
-                format!("{prefix}{}", if last { "   " } else { set.tree_pipe }),
+                format!("{prefix}{}", guide::branch(last)),
+                format!("{prefix}{}", guide::pipe(!last)),
+                format!("{prefix}{}", guide::pipe(!last)),
             )
         };
         out.push(Row { first, rest, node });

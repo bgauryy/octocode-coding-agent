@@ -260,7 +260,11 @@ pub fn build(
     ];
 
     let steps = statuses.text(keys::STEPS);
-    let steps_count = steps.split(HOST_STEP_SEPARATOR).next().unwrap_or("").to_string();
+    let steps_count = steps
+        .split(HOST_STEP_SEPARATOR)
+        .next()
+        .unwrap_or("")
+        .to_string();
     let mut steps_part = Part::new(statuses.spans(keys::STEPS, None), 76)
         .keep()
         .details();

@@ -324,7 +324,9 @@ pub fn notice_rows(
         text
     } else {
         let stripped = text
-            .trim_start_matches(|c: char| marks::NOTICE_MARKS.contains(&c) || c == '\u{fe0e}' || c == '\u{fe0f}')
+            .trim_start_matches(|c: char| {
+                marks::NOTICE_MARKS.contains(&c) || c == '\u{fe0e}' || c == '\u{fe0f}'
+            })
             .trim_start();
         stripped
             .strip_prefix("! ")

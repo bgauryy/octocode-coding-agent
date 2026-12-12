@@ -13,6 +13,7 @@ use crate::text::wrap::wrap_text;
 use crate::theme::Token;
 use crate::ui::component::Ctx;
 use crate::ui::design::space;
+use crate::ui::widgets::table::level_fill;
 
 /// Column alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -74,72 +75,6 @@ fn measure(text: &str) -> (usize, usize) {
     (widest, longest_word)
 }
 
-/// Column widths for `available` cells: natural widths when they fit, else a water-fill. Every column keeps at
-/// least its longest word (capped) while that fits, and the surplus goes to the columns whose content is widest
-/// first, so narrow columns stay whole.
-fn water_fill(natural: &[usize], words: &[usize], available: usize) -> Vec<usize> {
-    if natural.iter().sum::<usize>() <= available {
-        return natural.to_vec();
-    }
-    let floors: Vec<usize> = natural
-        .iter()
-        .zip(words)
-        .map(|(natural, word)| (*natural).min((*word).clamp(1, 12)))
-        .collect();
-    if floors.iter().sum::<usize>() >= available {
-        // Not even the floors fit: shrink the widest columns until the sum is `available` (each at least 1).
-        let mut widths = floors;
-        while widths.iter().sum::<usize>() > available {
-            let Some((index, _)) = widths
-                .iter()
-                .enumerate()
-                .filter(|(_, width)| **width > 1)
-                .max_by_key(|(_, width)| **width)
-            else {
-                break;
-            };
-            widths[index] -= 1;
-        }
-        return widths;
-    }
-    // The highest level `L` where sum(min(natural, max(L, floor))) fits (the sum grows with `L`: binary search,
-    // so a cell holding a long log line costs no more than a short one).
-    let total = |level: usize| -> usize {
-        natural
-            .iter()
-            .zip(&floors)
-            .map(|(natural, floor)| (*natural).min(level.max(*floor)))
-            .sum()
-    };
-    let (mut best, mut high) = (1usize, natural.iter().copied().max().unwrap_or(1));
-    while best < high {
-        let middle = best + (high - best).div_ceil(2);
-        if total(middle) <= available {
-            best = middle;
-        } else {
-            high = middle - 1;
-        }
-    }
-    let mut widths: Vec<usize> = natural
-        .iter()
-        .zip(&floors)
-        .map(|(natural, floor)| (*natural).min(best.max(*floor)))
-        .collect();
-    // Hand the rounding remainder to the widest still-truncated columns.
-    let mut spare = available.saturating_sub(widths.iter().sum());
-    while spare > 0 {
-        let Some(index) = (0..widths.len())
-            .filter(|index| widths[*index] < natural[*index])
-            .max_by_key(|index| natural[*index] - widths[*index])
-        else {
-            break;
-        };
-        widths[index] += 1;
-        spare -= 1;
-    }
-    widths
-}
-
 impl TableBlock {
     fn columns(&self) -> usize {
         self.rows
@@ -171,7 +106,7 @@ impl TableBlock {
         }
         let gaps = space::GAP * columns.saturating_sub(1);
         let available = usize::from(width).saturating_sub(gaps).max(columns);
-        let widths = water_fill(&natural, &words, available);
+        let widths = level_fill(&natural, &words, available);
         let rows = all
             .iter()
             .map(|row| {
@@ -343,7 +278,7 @@ mod tests {
     fn narrow_columns_stay_whole_while_wide_ones_shrink() {
         let natural = [3usize, 40];
         let words = [3usize, 6];
-        let widths = water_fill(&natural, &words, 20);
+        let widths = level_fill(&natural, &words, 20);
         assert_eq!(widths[0], 3);
         assert_eq!(widths.iter().sum::<usize>(), 20);
     }
@@ -410,7 +345,7 @@ mod tests {
             );
         }
         // The long column takes the room; the wide-character column keeps its longest word.
-        let widths = water_fill(&[8, 20_000], &[8, 20_000], 40);
+        let widths = level_fill(&[8, 20_000], &[8, 20_000], 40);
         assert_eq!(widths, vec![8, 32]);
     }
 

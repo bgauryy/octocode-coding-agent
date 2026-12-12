@@ -862,10 +862,19 @@ mod tests {
         assert_eq!(theme.fg(Token::Text), Color::Reset);
         assert_eq!(theme.bg(Token::UserMessageBg), Color::Rgb(0x16, 0x1B, 0x22));
         // Explicit design tokens declared by octocode-dark.json (fallbacks still apply for custom themes omitting them).
-        assert_eq!(theme.fg(Token::ScrollbarTrack), Color::Rgb(0x6E, 0x76, 0x81));
-        assert_eq!(theme.fg(Token::ScrollbarThumb), Color::Rgb(0xA7, 0xB0, 0xBC));
+        assert_eq!(
+            theme.fg(Token::ScrollbarTrack),
+            Color::Rgb(0x6E, 0x76, 0x81)
+        );
+        assert_eq!(
+            theme.fg(Token::ScrollbarThumb),
+            Color::Rgb(0xA7, 0xB0, 0xBC)
+        );
         assert_eq!(theme.bg(Token::SearchMatchBg), Color::Rgb(0x4A, 0x3A, 0x12));
-        assert_eq!(theme.fg(Token::SearchMatchText), Color::Rgb(0xE6, 0xED, 0xF3));
+        assert_eq!(
+            theme.fg(Token::SearchMatchText),
+            Color::Rgb(0xE6, 0xED, 0xF3)
+        );
         assert_eq!(theme.fg(Token::ThinkingMax), Color::Rgb(0xE8, 0x79, 0xF9));
     }
 

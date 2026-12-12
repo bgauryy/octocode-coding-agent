@@ -387,10 +387,10 @@ fn tree_prefix(node: &Node) -> String {
         text.push_str(set.ellipsis);
         text.push(' ');
     }
-    for more in &node.ancestors {
-        text.push_str(if *more { set.tree_pipe } else { "   " });
-    }
-    text.push_str(if node.last { set.tree_elbow } else { set.tree_tee });
+    text.push_str(&crate::ui::widgets::guide::prefix(
+        &node.ancestors,
+        node.last,
+    ));
     text
 }
 
