@@ -1,0 +1,135 @@
+import path from "node:path";
+import { isRecord } from "@octocodeai/octocode-contracts/guards";
+import { isChangeTool } from "../../../core/tools/tool-names.ts";
+import { appliedFileOutcomes, diffStats } from "../../shared/file-outcomes.ts";
+
+/** What the footer says about the session's work, from the tool results it saw. */
+export interface WorkTally {
+	outputs?: { count: number; last?: string };
+	sources?: { web: number; files: number; mcp: number };
+	changes?: { added: number; modified: number; deleted: number; plus: number; minus: number };
+}
+
+/** The part of a `tool_result` event the tally reads. */
+export interface ToolOutcome {
+	toolName: string;
+	input: unknown;
+	details: unknown;
+	isError: boolean;
+}
+
+type Change = "added" | "modified" | "deleted";
+
+/** Tools whose calls read a file by `path`. */
+const READ_TOOLS = new Set(["read"]);
+/** Tools whose results carry the report a child saved (`details.reportArtifact.path`). */
+const REPORT_TOOL = "agent";
+const MCP_PREFIX = "mcp__";
+
+const string = (value: unknown): string | undefined => (typeof value === "string" && value ? value : undefined);
+
+/**
+ * Counts, per session, the files its tools changed (net: a file created and deleted again counts nowhere), the reports
+ * saved, and the pages, files and MCP calls it consulted, each distinct. Tracks facts only: the client decides how to say them.
+ */
+export class SessionTally {
+	private readonly files = new Map<string, Change>();
+	private plus = 0;
+	private minus = 0;
+	private readonly outputs = new Set<string>();
+	private lastOutput: string | undefined;
+	private readonly web = new Set<string>();
+	private readonly read = new Set<string>();
+	private mcp = 0;
+
+	reset(): void {
+		this.files.clear();
+		this.plus = 0;
+		this.minus = 0;
+		this.outputs.clear();
+		this.lastOutput = undefined;
+		this.web.clear();
+		this.read.clear();
+		this.mcp = 0;
+	}
+
+	/** Reads one finished tool call; returns whether the tally changed. */
+	tool(call: ToolOutcome): boolean {
+		if (call.isError) return false;
+		const { toolName: name } = call;
+		const input = isRecord(call.input) ? call.input : {};
+		if (isChangeTool(name)) return this.changed(call.details);
+		if (name === REPORT_TOOL) return this.report(call.details);
+		if (name === "web") {
+			const target = string(input.url) ?? string(input.query);
+			return target !== undefined && this.add(this.web, target);
+		}
+		if (READ_TOOLS.has(name)) {
+			const file = string(input.path);
+			return file !== undefined && this.add(this.read, file);
+		}
+		if (name.startsWith(MCP_PREFIX)) {
+			this.mcp += 1;
+			return true;
+		}
+		return false;
+	}
+
+	/** A report a child saved, named by a message the session received (a background child's report). */
+	message(details: unknown): boolean {
+		return this.report(details);
+	}
+
+	state(): WorkTally {
+		const counts = { added: 0, modified: 0, deleted: 0 };
+		for (const change of this.files.values()) counts[change] += 1;
+		const touched = counts.added + counts.modified + counts.deleted;
+		return {
+			...(this.outputs.size > 0
+				? { outputs: { count: this.outputs.size, ...(this.lastOutput ? { last: this.lastOutput } : {}) } }
+				: {}),
+			...(this.web.size + this.read.size + this.mcp > 0
+				? { sources: { web: this.web.size, files: this.read.size, mcp: this.mcp } }
+				: {}),
+			...(touched > 0 || this.plus + this.minus > 0
+				? { changes: { ...counts, plus: this.plus, minus: this.minus } }
+				: {}),
+		};
+	}
+
+	private add(into: Set<string>, value: string): boolean {
+		if (into.has(value)) return false;
+		into.add(value);
+		return true;
+	}
+
+	private report(details: unknown): boolean {
+		const artifact = isRecord(details) && isRecord(details.reportArtifact) ? details.reportArtifact : undefined;
+		const file = string(artifact?.path);
+		if (file === undefined) return false;
+		this.lastOutput = path.basename(file);
+		this.outputs.add(file);
+		return true;
+	}
+
+	/** The applied outcomes of a `file` or `edit` result: created (a write over nothing), deleted, or modified. */
+	private changed(details: unknown): boolean {
+		const outcomes = appliedFileOutcomes(details);
+		for (const outcome of outcomes) {
+			const stats = typeof outcome.diff === "string" ? diffStats(outcome.diff) : { added: 0, removed: 0 };
+			this.plus += stats.added;
+			this.minus += stats.removed;
+			const before = this.files.get(outcome.path);
+			const receipt = isRecord(outcome.receipt) ? outcome.receipt : undefined;
+			if (outcome.type === "delete") {
+				// Created here and removed again: nothing changed on disk.
+				if (before === "added") this.files.delete(outcome.path);
+				else this.files.set(outcome.path, "deleted");
+			} else if (before === "added") this.files.set(outcome.path, "added");
+			else if (outcome.type === "write" && receipt?.beforeDigest === null)
+				this.files.set(outcome.path, before === "deleted" ? "modified" : "added");
+			else this.files.set(outcome.path, "modified");
+		}
+		return outcomes.length > 0;
+	}
+}

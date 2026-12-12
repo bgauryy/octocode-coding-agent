@@ -16,6 +16,7 @@ use crate::ui::component::Ctx;
 
 use super::fit::{Part, Spans, fit_line_two, fit_zones, plain, truncate_spans};
 use super::parts::{self, Paint, plain_row, priority};
+use super::work;
 
 /// Status keys this footer places itself; any other feature's status is appended to line 2's details.
 pub mod keys {
@@ -186,6 +187,12 @@ pub fn build(
                     .details(),
                     team_alert,
                 ),
+                // What the session produced: files changed, reports saved, sources consulted, children that ended.
+                work::changes_part(paint, state),
+                work::outputs_part(paint, state),
+                work::agents_part(paint, state),
+                work::merge_part(paint, state),
+                work::sources_part(paint, state),
                 // Messages waiting for the run to end: the user should see theirs did not get lost.
                 Part::new(statuses.spans(keys::QUEUED, None), priority::QUEUED)
                     .keep()

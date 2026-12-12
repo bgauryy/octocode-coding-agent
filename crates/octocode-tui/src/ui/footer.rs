@@ -7,6 +7,7 @@
 pub mod fit;
 pub mod parts;
 pub mod rows;
+pub mod work;
 
 use std::time::Duration;
 

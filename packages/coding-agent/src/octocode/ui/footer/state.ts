@@ -3,6 +3,7 @@ import type { ProviderKind } from "../../../core/model-runtime/catalog.ts";
 import type { ChipParts } from "../../permission/mode.ts";
 import type { LiveAgent } from "../../shared/team-spend.ts";
 import type { TokenTotals } from "../../shared/util.ts";
+import type { WorkTally } from "./session-tally.ts";
 
 /** What the footer draws besides the statuses and the git branch, sampled on events (`ui/footer.ts`). */
 export interface FooterState {
@@ -48,4 +49,10 @@ export interface FooterState {
 	sessionName?: string | undefined;
 	/** The permission chip; none until the mode is known. */
 	chip?: ChipParts | undefined;
+	/** The session's work, counted from its tool results (`footer/session-tally.ts`); each is absent until there is something to say. */
+	outputs?: WorkTally["outputs"];
+	sources?: WorkTally["sources"];
+	changes?: WorkTally["changes"];
+	/** Subagents by state (`shared/agent-tally.ts`), added when the state is sent to a client. */
+	agents?: { live: number; done: number; failed: number; mergeReady: number } | undefined;
 }
