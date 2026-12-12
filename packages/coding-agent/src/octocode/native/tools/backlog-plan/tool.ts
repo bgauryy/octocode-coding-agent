@@ -79,6 +79,11 @@ export function registerBacklogPlanTool(
 			defaultActive: !subagent,
 			parameters,
 			validationParameters: withReason(accepted),
+			// A refused `items` names the entry's fields, as an `items` entry the tool itself refuses does.
+			validationHint: (failure) =>
+				failure.properties.some((key) => key === "items" || key.startsWith("items"))
+					? `items takes one entry per item. add: ${SHOWN.add.join(", ")}. edit: ${SHOWN.edit.join(", ")}. Example: items [${EXAMPLE.add}].`
+					: undefined,
 			// A `list` or `stat` runs beside other reads; a write runs alone in its message and after every earlier write.
 			concurrency: (args) => (args.op === "list" || args.op === "stat" ? "shared" : "exclusive"),
 			async execute(_id, params, signal, _onUpdate, ctx) {

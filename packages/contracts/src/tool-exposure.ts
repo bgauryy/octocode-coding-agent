@@ -31,6 +31,7 @@ export const NATIVE_USAGE_ONLY_TOOLS = [
 	"askUser",
 	"compact",
 	"coordinate",
+	"render",
 	"skill",
 	"web",
 ] as const;
