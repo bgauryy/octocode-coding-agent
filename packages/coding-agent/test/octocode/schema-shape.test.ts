@@ -1,5 +1,6 @@
 import { NATIVE_TOOL_TIERS } from "@octocodeai/octocode-contracts/config";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { deferredInputSchema } from "../../../mcp/src/api.ts";
 import octocode from "../../src/octocode/index.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
@@ -101,7 +102,8 @@ describe("tool schemas", () => {
 			}
 			walk(node.items, `${at}[]`);
 		};
-		walk(render?.parameters, "render");
+		// A deferred render declares thin parameters; its full schema, sent on use, is the one that must describe each field.
+		walk(deferredInputSchema(render?.parameters) ?? render?.parameters, "render");
 		expect(bare).toEqual([]);
 	});
 
