@@ -179,7 +179,7 @@ The file is written atomically with private permissions (owner read and write on
 
 ## Use a Pi models file
 
-Leave your existing `~/.pi/agent/models.json` or `~/.octocode/agent/models.json` in place. Octocode reads custom providers automatically with the default home and Pi source enabled. It leaves inherited files unchanged. You can also use the same JSON in a trusted workspace at `.octocode/agent/models.json`. See [provider folders](configuration.md#provider-folders) for precedence.
+Leave your existing `~/.pi/agent/models.json` in place. Octocode reads custom providers automatically with the default home and Pi source enabled. It leaves inherited files unchanged. You can also use the same JSON in a trusted workspace at `.octocode/agent/models.json`. See [provider folders](configuration.md#provider-folders) for precedence.
 
 Run `octocode --list-models` to check the source, then open `/model` and press **Ctrl+S** to save a default. Use `/providers` for subscription sign-in. A provider's account determines which models a subscription can use. If a Pi file redirects an official provider, give the gateway its own provider ID and credentials or set the official host in `/providers`. Inherited credential commands are skipped.
 

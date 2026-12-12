@@ -1,6 +1,5 @@
 /**
- * Surface-agnostic provider login flow (OAuth, API key, keychain storage, pasted-key checks) used by the Rust TUI
- * without dragging in legacy JS-TUI dialog components.
+ * Surface-agnostic provider login flow (OAuth, API key, keychain storage, pasted-key checks) used by the Rust TUI.
  */
 
 import * as path from "node:path";

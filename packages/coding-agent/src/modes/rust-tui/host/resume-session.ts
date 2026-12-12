@@ -1,5 +1,5 @@
 /**
- * Resuming a session and reporting torn session tails without dragging in legacy JS-TUI selector components.
+ * Resuming a session and reporting torn session tails.
  */
 
 import path from "node:path";

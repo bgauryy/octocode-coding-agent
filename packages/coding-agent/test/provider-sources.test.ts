@@ -87,8 +87,6 @@ describe("Pi source", () => {
 	it("loads Octocode and Pi model files with default runtime paths and keeps Octocode on when Pi is disabled", async () => {
 		const roots = [
 			["octocode", join(home, ".octocode", "octocodecode")],
-			["legacy-agent", join(home, ".octocode", "agent")],
-			["legacy-root", join(home, ".octocode")],
 			["pi-agent", join(home, ".pi", "agent")],
 			["pi-root", join(home, ".pi")],
 		] as const;
@@ -117,7 +115,7 @@ describe("Pi source", () => {
 				.map(({ id, baseUrl }) => ({ id, baseUrl })),
 			// One provider in several files merges field by field; each file's models join by id, the narrower file's fields winning.
 		).toEqual(
-			["pi-root", "pi-agent", "legacy-root", "legacy-agent", "octocode"].map((id) => ({
+			["pi-root", "pi-agent", "octocode"].map((id) => ({
 				id: `${id}-model`,
 				baseUrl: "https://octocode.invalid/v1",
 			})),
@@ -129,8 +127,8 @@ describe("Pi source", () => {
 		for (const [id] of roots.slice(1)) expect(providers(registry)).not.toContain(`default-${id}`);
 	});
 
-	it("uses legacy Octocode credentials read-only and hides external sources in an explicit home", async () => {
-		const file = join(home, ".octocode", "agent", "auth.json");
+	it("uses Pi credentials read-only and hides external sources in an explicit home", async () => {
+		const file = join(home, ".pi", "agent", "auth.json");
 		write(file, JSON.stringify({ cerebras: { type: "api_key", key: "fixture-key" } }));
 		const runtime = await createRuntime();
 		expect(providers(new ModelRegistry(runtime))).toContain("cerebras");

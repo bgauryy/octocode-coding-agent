@@ -1,4 +1,4 @@
-/** Settings keys the terminal applies immediately (shared by Rust TUI settings catalog and legacy host appliers). */
+/** Settings keys the terminal applies immediately (shared by the Rust TUI settings catalog and the host appliers). */
 const LIVE_SETTING_KEYS: ReadonlySet<string> = new Set([
 	"theme",
 	"hideThinkingBlock",

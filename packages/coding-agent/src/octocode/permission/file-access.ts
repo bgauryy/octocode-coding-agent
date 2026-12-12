@@ -88,7 +88,7 @@ export function changesOnlyWorkspace(file: string, root: string): boolean {
 	}
 }
 
-/** What Octocode reads from each fallback folder (the older Octocode folders' and Pi's): keys, OAuth tokens, models, settings. */
+/** What Octocode reads from each fallback folder (Pi's): keys, OAuth tokens, models, settings. */
 const FALLBACK_STORE_FILES = ["auth.json", "mcp-auth.json", "models.json", "settings.json"];
 
 /** The global agent state folders (for this process's variables and for a session started without them), whose scratch folders are data. */
@@ -101,7 +101,7 @@ const agentStates = (none: NodeJS.ProcessEnv): string[] => [
  * variables and for one started without them (which reads the default places, so a file planted there reaches it): the
  * Octocode home and the agent directory (`OCTOCODE_CODING_AGENT_DIR`), apart from an isolated child's own worktree
  * (`homes`, listed first); the global agent state and the agents-communication database; and the credential, model and
- * settings files of the fallback folders (`providerFallbackDirs`: `~/.octocode`, `~/.octocode/agent`, Pi's).
+ * settings files of the fallback folders (`providerFallbackDirs`: Pi's).
  */
 function spelledStores(): { paths: string[]; homes: number; always: number } {
 	const none: NodeJS.ProcessEnv = {};
