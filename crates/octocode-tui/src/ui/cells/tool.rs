@@ -408,7 +408,7 @@ fn clip_body_text_exceeded(
             let kept = text[..cut].trim_end_matches('\n');
             let rest = &text[cut..];
             let omitted_bytes = text.len().saturating_sub(kept.len());
-            let mut omitted_lines = rest.as_bytes().iter().filter(|&&b| b == b'\n').count();
+            let mut omitted_lines = rest.matches('\n').count();
             if !rest.trim().is_empty() && !rest.ends_with('\n') {
                 omitted_lines += 1;
             }
@@ -449,7 +449,7 @@ fn clip_body_text_exceeded(
             let kept = &text[start..];
             let skipped = &text[..start];
             let omitted_bytes = skipped.len();
-            let omitted_lines = skipped.as_bytes().iter().filter(|&&b| b == b'\n').count();
+            let omitted_lines = skipped.matches('\n').count();
             (kept, Some((omitted_lines, omitted_bytes)))
         }
     }
@@ -745,14 +745,26 @@ fn draw_rows(rows: Vec<Row>, width: usize) -> (Vec<Line<'static>>, Vec<(usize, L
                 vec![Span::raw(INDENT)],
             );
             let wrapped_rows = wrap_line(&row.line, width_u16, &options);
-            let mut row_metas: Vec<(usize, usize, usize)> = Vec::with_capacity(wrapped_rows.len());
+            let mut row_metas = Vec::new();
             for (idx, wrapped) in wrapped_rows.into_iter().enumerate() {
-                let row_lead = if idx == 0 { lead_width } else { INDENT.len() };
-                let truncated = truncate_line(&wrapped, width);
-                let total_w = line_width(&truncated);
-                let content_w = total_w.saturating_sub(row_lead);
-                row_metas.push((lines.len(), row_lead, content_w));
-                lines.push(truncated);
+                // The wrapper can exceed a very narrow viewport by a single wide grapheme or indent.
+                // Otherwise keep its owned spans and only compute link coordinates for linked rows.
+                let measured = line_width(&wrapped);
+                let fitted = if measured > width {
+                    truncate_line(&wrapped, width)
+                } else {
+                    wrapped
+                };
+                if row.link.is_some() {
+                    let row_lead = if idx == 0 { lead_width } else { INDENT.len() };
+                    let total = if measured > width {
+                        line_width(&fitted)
+                    } else {
+                        measured
+                    };
+                    row_metas.push((lines.len(), row_lead, total.saturating_sub(row_lead)));
+                }
+                lines.push(fitted);
             }
             if let Some(link) = row.link {
                 let mut rem_start = usize::from(link.col);
@@ -1152,7 +1164,7 @@ fn uncoloured<'a>(text: &str, spec: &mut ResultSpec<'a>) -> Option<Body<'a>> {
         let line_count = if trimmed.is_empty() {
             0
         } else {
-            trimmed.as_bytes().iter().filter(|&&b| b == b'\n').count() + 1
+            trimmed.matches('\n').count() + 1
         };
         if line_count <= 1 {
             return None;
