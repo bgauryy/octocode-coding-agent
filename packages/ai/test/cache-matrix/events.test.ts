@@ -25,7 +25,7 @@ function expectMarkers(entry: WireCase, wire: Wire) {
 		expect(wire.body).not.toMatch(/cache/i);
 		return;
 	}
-	if (entry.id === "anthropic" || entry.id === "completions-explicit") {
+	if (entry.id === "anthropic" || entry.id === "bedrock" || entry.id === "completions-explicit") {
 		expect(markerCount(wire)).toBeGreaterThan(0);
 		expect(markerCount(wire)).toBeLessThanOrEqual(4);
 	}

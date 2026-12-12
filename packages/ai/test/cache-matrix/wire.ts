@@ -12,6 +12,7 @@ export type WireId =
 	| "responses"
 	| "completions-explicit"
 	| "completions-plain"
+	| "bedrock"
 	| "google"
 	| "vertex"
 	| "xai";
@@ -108,6 +109,22 @@ export const WIRE_CASES: WireCase[] = [
 		tools: (payload) => payload.tools,
 		instructions: (payload) => leading(payload.messages),
 		history: (payload) => rest(payload.messages),
+	},
+	{
+		id: "bedrock",
+		alt: () => getBuiltinModel("amazon-bedrock", "us.anthropic.claude-sonnet-4-5-20250929-v1:0"),
+		label: "bedrock-converse-stream (Claude)",
+		model: () => getBuiltinModel("amazon-bedrock", "us.anthropic.claude-opus-4-8"),
+		apiKey: "bedrock-test",
+		// The Converse adapter signs with these credentials; the stub fetch answers before anything leaves the process.
+		options: { credentialProvider: async () => ({ accessKeyId: "fixture-key", secretAccessKey: "fixture-secret" }) },
+		tools: (payload) => payload.toolConfig?.tools,
+		instructions: (payload) => payload.system,
+		// Converse merges consecutive user turns into one message: compare the content blocks, one item each.
+		history: (payload) =>
+			(payload.messages ?? []).flatMap((message: { role: string; content: Record<string, unknown>[] }) =>
+				message.content.filter((block) => !block.cachePoint).map((block) => ({ role: message.role, block })),
+			),
 	},
 	{
 		id: "google",

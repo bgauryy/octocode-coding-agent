@@ -41,6 +41,7 @@ const CACHE_OPTIONS = [
 	"instructionCacheRetention",
 	"instructionCacheBoundary",
 	"instructionVolatileBoundary",
+	"instructionWorkspaceBoundary",
 	"toolCacheBoundary",
 	"roleVariantTools",
 ] as const;

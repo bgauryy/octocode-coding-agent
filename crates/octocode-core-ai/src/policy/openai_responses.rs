@@ -65,6 +65,9 @@ pub struct OptionFacts {
 pub struct SplitFacts {
     pub cached: usize,
     pub volatile: bool,
+    /// The last cached block holds the workspace's own sections.
+    #[serde(default)]
+    pub workspace: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -293,10 +296,14 @@ pub fn plan_request(facts: &RequestFacts) -> Result<Value, String> {
             instructions.insert("ttl".into(), json!(ttl));
             instructions.insert("ttlOnBreakpoint".into(), json!(!model.azure));
             if let Some(split) = &context.split {
-                instructions.insert(
-                    "blocks".into(),
-                    json!({ "cached": split.cached, "volatile": split.volatile }),
-                );
+                // The workspace block differs between workspaces: it follows the shared blocks without a breakpoint.
+                let mut blocks = Map::new();
+                blocks.insert("cached".into(), json!(split.cached));
+                blocks.insert("volatile".into(), json!(split.volatile));
+                if split.workspace {
+                    blocks.insert("workspace".into(), json!(true));
+                }
+                instructions.insert("blocks".into(), Value::Object(blocks));
             }
             body.insert("instructions".into(), Value::Object(instructions));
         }

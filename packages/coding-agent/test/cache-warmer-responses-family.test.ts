@@ -48,7 +48,12 @@ describe("Responses API family", () => {
 				modelFor(api),
 				options,
 			);
-		expect(estimate("anthropic-messages")).not.toBe(estimate("openai-responses"));
+		// The workspace block (project instructions) carries no explicit breakpoint: it is not part of the cached prefix.
+		const unsplit = estimateInstructionPrefixTokens({ messages: [leading, task] }, modelFor("openai-responses"), {
+			...options,
+			env: { OCTOCODE_INSTRUCTION_CACHE_SPLIT: "off" },
+		});
+		expect(estimate("openai-responses")).toBeLessThan(unsplit - 10_000);
 		expect(estimate("openresponses")).toBe(estimate("openai-responses"));
 		expect(estimate("azure-openai-responses")).toBe(estimate("openai-responses"));
 	});

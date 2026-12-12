@@ -108,7 +108,7 @@ export function inspectPayloadLayers(model: Model<Api>, context: Context, option
 	const system = getInitialSystemMessage(messages);
 	const conversation = system ? messages.slice(1) : messages;
 	const tools = getCurrentTools(messages);
-	// Only adapters with explicit breakpoints split the instructions; Responses places no workspace breakpoint.
+	// Only adapters with explicit breakpoints split the instructions.
 	const breakpoints = profile.mechanism === "markers" || profile.mechanism === "explicit-breakpoint";
 	const split =
 		system && breakpoints && instructions !== "none"
@@ -116,7 +116,7 @@ export function inspectPayloadLayers(model: Model<Api>, context: Context, option
 					system,
 					options?.instructionCacheBoundary,
 					options?.instructionVolatileBoundary,
-					profile.mechanism === "markers" ? options?.instructionWorkspaceBoundary : undefined,
+					options?.instructionWorkspaceBoundary,
 				)
 			: undefined;
 	const text = system ? getSystemMessageText(system) : "";
@@ -136,9 +136,10 @@ export function inspectPayloadLayers(model: Model<Api>, context: Context, option
 		tools: profile.markers.tools ? tools.length : 0,
 		toolBoundary: tools.findIndex((tool) => tool.name === options?.toolCacheBoundary) > 0,
 	});
-	// Explicit breakpoints go on every cached instruction block and, where the profile caches history, the last turn.
+	// Explicit breakpoints go on every cached instruction block but the workspace block and, where the profile caches history, the last turn.
 	const explicit = profile.mechanism === "explicit-breakpoint";
-	const blockMarked = (index: number) => (explicit ? index < cachedBlocks : plan.blocks[index]);
+	const blockMarked = (index: number) =>
+		explicit ? index < cachedBlocks - (split?.workspace && cachedBlocks > 1 ? 1 : 0) : plan.blocks[index];
 	const anchors = historyAnchors(conversation, explicit ? (tiers.history ? 1 : 0) : plan.history);
 
 	const layers: InspectedLayer[] = [];

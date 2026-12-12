@@ -201,6 +201,18 @@ describe("instruction workspace boundary", () => {
 		expect(findInstructionWorkspaceBoundary(messages)).toBe("project_context");
 		expect(instructionCacheBoundaryOption(messages)).toMatchObject({ instructionWorkspaceBoundary: "project_context" });
 	});
+	it("is the first workspace section when project instructions are absent", () => {
+		expect(
+			findInstructionWorkspaceBoundary(system({ preamble: "p", work: "w", memory: "MEMORY", role: "r", cwd: "c" })),
+		).toBe("memory");
+		expect(findInstructionWorkspaceBoundary(system({ preamble: "p", hooks: "h", role: "r", cwd: "c" }))).toBe("hooks");
+		expect(findInstructionWorkspaceBoundary(system({ preamble: "p", role: "r", cwd: "c" }))).toBe("role");
+		expect(findInstructionWorkspaceBoundary(system({ preamble: "p", memory: "", role: "r", cwd: "c" }))).toBe("role");
+		// Project instructions come first in the prompt, so they still name the boundary.
+		expect(findInstructionWorkspaceBoundary(system({ project_context: "A", memory: "M", cwd: "c" }))).toBe(
+			"project_context",
+		);
+	});
 	it("is absent without project instructions or sections", () => {
 		expect(findInstructionWorkspaceBoundary(system({ preamble: "p", cwd: "c" }))).toBeUndefined();
 		expect(findInstructionWorkspaceBoundary(system())).toBeUndefined();

@@ -36,13 +36,23 @@ export function findInstructionVolatileBoundary(messages: readonly { role: strin
 	return boundary;
 }
 
-/** The section holding the workspace's own instructions (AGENTS.md): the first one that differs between workspaces. */
-const WORKSPACE_SECTION = "project_context";
+/**
+ * The sections that hold the workspace's own instructions, in prompt order: the project's AGENTS.md files, the
+ * workspace MEMORY.md, the configured hooks and the role. The first of them present is the first section that differs
+ * between workspaces.
+ */
+const WORKSPACE_SECTIONS: ReadonlySet<string> = new Set(["project_context", "memory", "hooks", "role"]);
 
-/** `project_context` when the leading system message carries it: a cached block ends before it so other workspaces read the blocks before. */
+/**
+ * The first workspace section the leading system message carries (`project_context`, else `memory`, `hooks`, `role`):
+ * a cached block ends before it so other workspaces read the blocks before.
+ */
 export function findInstructionWorkspaceBoundary(messages: readonly { role: string }[]): string | undefined {
-	const text = getInitialSystemMessage(messages)?.sections?.[WORKSPACE_SECTION];
-	return typeof text === "string" && text.length > 0 ? WORKSPACE_SECTION : undefined;
+	const sections = getInitialSystemMessage(messages)?.sections;
+	if (!sections) return undefined;
+	return Object.entries(sections).find(
+		([name, text]) => WORKSPACE_SECTIONS.has(name) && typeof text === "string" && text.length > 0,
+	)?.[0];
 }
 
 type BoundaryOptions = Pick<

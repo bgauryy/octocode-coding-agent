@@ -51,6 +51,16 @@ export function responsesRequestCases(): PlanCase<ResponsesRequestFacts, Respons
 					first.build(model),
 				),
 			);
+		// The workspace block carries no breakpoint: the plan keeps the shared blocks apart from it.
+		const [, workspaceShape] = SHAPES;
+		cases.push(
+			make(
+				`${modelLabel} | ${workspaceShape.label} | instructions long under short history`,
+				model,
+				{ ...COMMON, ...workspaceShape.options, cacheRetention: "short", instructionCacheRetention: "long" },
+				workspaceShape.build(model),
+			),
+		);
 		for (const shape of otherShapes)
 			for (const [retentionLabel, retention] of RETENTIONS.slice(2, 3))
 				cases.push(
