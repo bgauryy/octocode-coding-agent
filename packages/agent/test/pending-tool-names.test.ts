@@ -79,6 +79,34 @@ describe("pending tool names", () => {
 		expect(removals(agent).map((removed) => removed.name)).toEqual(["slow"]);
 	});
 
+	it("keeps a pending tool's declaration when the executable tool of that name is defined differently", async () => {
+		const pending = new Set<string>();
+		const agent = makeAgent({
+			initialState: { systemPrompt: "x", tools: [tool("a"), tool("b")] },
+			streamFn,
+			pendingToolNames: () => pending,
+		});
+		await agent.prompt("one");
+		const declared = () => getCurrentTools(agent.state.messages).map((t) => [t.name, t.description]);
+		const redefined = { ...tool("b"), description: "b as this session defines it" };
+		agent.state.tools = [tool("a"), redefined];
+
+		pending.add("b");
+		await agent.prompt("two");
+		expect(declared()).toEqual([
+			["a", "a tool"],
+			["b", "b tool"],
+		]);
+
+		// Once the name is no longer pending, the new definition is declared.
+		pending.clear();
+		await agent.prompt("three");
+		expect(declared()).toEqual([
+			["a", "a tool"],
+			["b", "b as this session defines it"],
+		]);
+	});
+
 	it("keeps declaring other missing tools removed while some are pending", async () => {
 		const agent = makeAgent({
 			initialState: { systemPrompt: "x", tools: [tool("a"), tool("b"), tool("c")] },

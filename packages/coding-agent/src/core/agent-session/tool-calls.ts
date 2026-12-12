@@ -29,7 +29,10 @@ export interface ToolCallsHost extends Pick<SessionInternals, "session" | "emit"
 	resolveUndeclaredTool(name: string): AgentTool | undefined;
 	/** Declared MCP tools whose server is still connecting. */
 	pendingToolNames(): ReadonlySet<string>;
-	/** Tools switched off that the transcript still declares (`HeldTools`); a call to one is refused. */
+	/**
+	 * Declarations the transcript keeps as they are (`HeldTools.kept`): tools switched off, whose calls are refused, and a
+	 * fork's inherited declarations.
+	 */
 	heldToolNames?(): ReadonlySet<string>;
 	/** The refusal text for a call to a held tool, after `Tool <name> not found: `. */
 	heldToolRefusal?(name: string): string | undefined;
@@ -116,7 +119,7 @@ export class SessionToolCalls {
 				? unknownToolMessage(this.host.session, name, this.host.pendingToolNames())
 				: `Tool ${name} not found: ${held}`;
 		};
-		// Declared but not executable: servers still connecting and held tools stay declared.
+		// Declarations that stay as they are: servers still connecting, held tools, a fork's inherited declarations.
 		agent.pendingToolNames = () => new Set([...this.host.pendingToolNames(), ...(this.host.heldToolNames?.() ?? [])]);
 		agent.resolveUndeclaredTool = (name) => this.host.resolveUndeclaredTool(name);
 		// `toolExecution.earlyStart`: the features decide which calls may start while the message streams (no dialog).

@@ -283,7 +283,9 @@ flowchart TD
     K2 -.-> M["Mistral: siblings keep their own affinity;<br/>a fork pins to its parent's"]
 ```
 
-A fork sends its parent's request byte for byte, and the routing headers above carry the parent's id, so the fork lands where the parent's prefix is cached. Children of one parent and profile build the same tools and instruction blocks and share one key, so a second child reads what the first wrote (details: [subagent prefixes](#subagent-prefixes)). Each child keeps its own transcript and cancellation. On Mistral a fork pins to its parent's replica, but sibling children keep their own affinity. Disabling caching omits the key and the routing headers.
+A fork sends its parent's request byte for byte, and the routing headers above carry the parent's id, so the fork lands where the parent's prefix is cached. Children of one parent and profile build the same tools and instruction blocks and share one key, so a second child reads what the first wrote (details: [subagent prefixes](#subagent-prefixes)). Each child keeps its own transcript and cancellation.
+
+A child started with `agent({ fork: true })` on its parent's model copies the parent's system messages along with the history, so its requests open with the parent's tools, instructions and history and read them from the parent's cache. Its own prompt follows as an update. Until its first compaction it keeps every tool the parent declared: a call to a tool its profile leaves out is refused when it runs, and a shared tool keeps the parent's declaration while it runs as the child defines it. A fork on another model starts with only the conversation and its own prompt and tools, and pays for the copied history again. On Mistral a fork pins to its parent's replica, but sibling children keep their own affinity. Disabling caching omits the key and the routing headers.
 
 ## Provider-reported miss reasons
 
