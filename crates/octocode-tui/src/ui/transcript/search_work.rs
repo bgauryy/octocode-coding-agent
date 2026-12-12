@@ -71,9 +71,7 @@ pub(super) fn refresh(
         }
         let used = st.search.process_with(&cell.id, fingerprint, &query, || {
             st.cache.get(cell, ctx, width);
-            st.cache
-                .text_rows(&cell.id)
-                .expect("the layout was just cached")
+            st.cache.text_rows(&cell.id).unwrap_or_default()
         });
         cell_budget -= 1;
         byte_budget = byte_budget.saturating_sub(used.max(1));

@@ -26,7 +26,7 @@ impl Estimate {
         for (i, value) in spans.iter().enumerate() {
             let at = i + 1;
             tree[at] += value;
-            let parent = at + (at & at.wrapping_neg());
+            let parent = at + (at.isolate_lowest_one());
             if parent < tree.len() {
                 tree[parent] += tree[at];
             }
@@ -64,7 +64,7 @@ impl Estimate {
         let mut at = idx + 1;
         while at < self.tree.len() {
             self.tree[at] = self.tree[at] - previous + span;
-            at += at & at.wrapping_neg();
+            at += at.isolate_lowest_one();
         }
         true
     }

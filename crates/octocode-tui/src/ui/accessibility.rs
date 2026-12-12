@@ -335,7 +335,7 @@ mod tests {
         }
 
         fn draw(&mut self) -> DrawReport {
-            self.draw_at(Instant::now(), FIXTURE_WALL)
+            self.draw_at(self.store.now, FIXTURE_WALL)
         }
 
         fn rows(&self) -> Vec<String> {
@@ -635,7 +635,7 @@ mod tests {
             let report = rig.draw();
             assert_eq!(report.next_frame_in, None, "{width}x{height}");
             let again = rig.draw_at(
-                Instant::now() + Duration::from_secs(5),
+                rig.store.now + Duration::from_secs(5),
                 FIXTURE_WALL + 5_000.0,
             );
             assert_eq!(again.next_frame_in, None, "{width}x{height}");
