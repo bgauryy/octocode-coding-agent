@@ -12,6 +12,7 @@ const DESCRIPTIONS = {
 	once: "only this one; the next one asks again",
 	session: "later ones like it run unasked until this session ends",
 	kind: "every one of this kind runs unasked until this session ends",
+	all: "switches this session to full mode: routine actions run unasked; /permissions changes it back",
 	deny: "the agent is told you refused",
 	denySession: "later ones like it are refused unasked until this session ends",
 	note: "the agent is told you refused and what to do instead",
@@ -21,6 +22,7 @@ interface Labels {
 	allowOnce: string;
 	session?: string;
 	kind?: string;
+	all?: string;
 	deny: string;
 	denySession?: string;
 	note: string;
@@ -49,6 +51,7 @@ export function permissionView(
 		[labels.allowOnce]: DESCRIPTIONS.once,
 		...(labels.session ? { [labels.session]: DESCRIPTIONS.session } : {}),
 		...(labels.kind ? { [labels.kind]: DESCRIPTIONS.kind } : {}),
+		...(labels.all ? { [labels.all]: DESCRIPTIONS.all } : {}),
 		[labels.deny]: DESCRIPTIONS.deny,
 		...(labels.denySession ? { [labels.denySession]: DESCRIPTIONS.denySession } : {}),
 		[labels.note]: DESCRIPTIONS.note,

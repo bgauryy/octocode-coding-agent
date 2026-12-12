@@ -86,11 +86,12 @@ describe("Question contract", () => {
 	});
 
 	it("names the roles each type decodes", () => {
-		// Contract change: deny_session ("Deny messages from <process> for this session") joined the approval roles.
+		// Contract change: allow_all ("Allow all for this session", the session's mode widened to full) joined the approval roles.
 		expect(ROLES_BY_TYPE.approval).toEqual([
 			"allow_once",
 			"allow_session",
 			"allow_kind",
+			"allow_all",
 			"deny",
 			"deny_session",
 			"deny_note",

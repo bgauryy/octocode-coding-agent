@@ -11,6 +11,7 @@ export const OPTION_ROLES = [
 	"allow_once",
 	"allow_session",
 	"allow_kind",
+	"allow_all",
 	"deny",
 	"deny_session",
 	"deny_note",
@@ -25,7 +26,7 @@ export const ROLES_BY_TYPE = {
 	choice: [],
 	multi: [],
 	confirm: ["yes", "no"],
-	approval: ["allow_once", "allow_session", "allow_kind", "deny", "deny_session", "deny_note"],
+	approval: ["allow_once", "allow_session", "allow_kind", "allow_all", "deny", "deny_session", "deny_note"],
 } as const satisfies Record<(typeof QUESTION_TYPES)[number], readonly (typeof OPTION_ROLES)[number][]>;
 
 /** Bounds, shared by the schemas below and by the sanitizer in front of a question another process sent. */

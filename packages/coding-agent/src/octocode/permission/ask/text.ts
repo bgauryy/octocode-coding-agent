@@ -9,12 +9,14 @@ import {
 	type AskReason,
 	actionNoun,
 	asksIn,
+	decide,
 	kindOf,
 	modeAllowing,
 	runsUnasked,
 	modeAllowingReasons,
 	type PermissionMode,
 	reasonAsks,
+	UNGRANTABLE,
 } from "../mode.ts";
 import type { PermissionRequest } from "../request.ts";
 import { grantableSource } from "../provenance/grant.ts";
@@ -38,6 +40,8 @@ export const kindOption = (action: ActionClass): string | undefined => {
 	const kind = kindOf(action);
 	return kind ? sessionOption(`all ${kind}`) : undefined;
 };
+/** Widens this session to `full` (what `/permissions full` does): offered where `full` would have run the call unasked. */
+export const ALLOW_ALL = "Allow all for this session";
 export const DISMISSED = "Not run: the approval dialog was dismissed.";
 /** Starts every denial for lack of anyone to ask: a parent counts its subagent's refused actions by it. */
 export const NEEDS_APPROVAL = "Not run, needs approval:";
@@ -98,17 +102,33 @@ export function withPurpose<T extends PermissionRequest>(ctx: Asker, request: T)
 	};
 }
 
-/** The default dialog: allow once, allow exactly this for the session (when it can be named), deny, deny exactly this for the session (when the grant is deniable), deny with a note. */
+/**
+ * Whether "Allow all for this session" fits this ask: the session may widen (`widen`: a main session below `full` with no
+ * turn cap), the call is judged by the session's mode (no `asMode` ceiling), no reason forces the ask, and `full` allows
+ * every class of the call, so the answer is exactly what `/permissions full` would have done for it. Always-ask classes,
+ * hook and source asks and credential-store reads never offer it, nor does a class no session grant may cover
+ * (`UNGRANTABLE`: destructive shell or MCP actions, private addresses): a one-off confirm never widens the session.
+ */
+export function allowsAll(request: PermissionRequest, mode: PermissionMode, widen: boolean): boolean {
+	if (!widen || request.asMode !== undefined || runsUnasked(mode) || forcingReasons(mode, request).length > 0)
+		return false;
+	const classes = [...(request.action ? [request.action] : []), ...(request.also ?? [])];
+	return classes.length > 0 && classes.every((each) => decide("full", each) === "allow" && !UNGRANTABLE.has(each));
+}
+
+/** The default dialog: allow once, allow exactly this for the session (when it can be named), allow its kind, allow all (`allowsAll`), deny, deny exactly this for the session (when the grant is deniable), deny with a note. */
 export async function selectAnswer(
 	ctx: Asker,
 	request: PermissionRequest,
 	mode: PermissionMode,
 	relay: boolean,
 	nonce: string,
+	widen = false,
 ): Promise<Answer> {
 	const forcing = forcingReasons(mode, request);
 	const forced = forcing.length > 0;
 	const kind = !forced && request.action && !request.also?.length ? kindOption(request.action) : undefined;
+	const all = allowsAll(request, mode, widen) ? ALLOW_ALL : undefined;
 	// A forced ask has no session answer, but the one a subagent's text names: that source for this session.
 	const grant = forced ? grantableSource(request, forcing) : request.grant;
 	const session = grant ? sessionOption(grant.label) : undefined;
@@ -117,6 +137,7 @@ export async function selectAnswer(
 		ALLOW_ONCE,
 		...(session ? [session] : []),
 		...(kind ? [kind] : []),
+		...(all ? [all] : []),
 		DENY,
 		...(denial ? [denial] : []),
 		DENY_NOTE,
@@ -139,6 +160,7 @@ export async function selectAnswer(
 		[ALLOW_ONCE]: "allow_once",
 		...(kind ? { [kind]: "allow_kind" as const } : {}),
 		...(session ? { [session]: "allow_session" as const } : {}),
+		...(all ? { [all]: "allow_all" as const } : {}),
 		[DENY]: "deny",
 		...(denial ? { [denial]: "deny_session" as const } : {}),
 		[DENY_NOTE]: "deny_note",
@@ -152,6 +174,7 @@ export async function selectAnswer(
 			allowOnce: ALLOW_ONCE,
 			...(session ? { session } : {}),
 			...(kind ? { kind } : {}),
+			...(all ? { all } : {}),
 			deny: DENY,
 			...(denial ? { denySession: denial } : {}),
 			note: DENY_NOTE,

@@ -17,6 +17,9 @@ import { chipOf, publishChip } from "../chip-store.ts";
 import type { Snapshot } from "../snapshot.ts";
 import type { ActionEvent, Decided } from "./types.ts";
 
+/** What painting the chip needs of a context: a command's, or a permission dialog's. */
+export type PaintContext = Pick<FeatureContext, "hasUI" | "ui"> & Partial<Pick<FeatureContext, "mode">>;
+
 /**
  * The record a `Permission` keeps: its audit log, the activity listeners, the footer chip, and a subagent's forwarding
  * of its entries to its parent. Each public method backs the `Permission` method of the same name.
@@ -34,7 +37,7 @@ export class PermissionTrail {
 	readonly #listeners = new Set<(event: ActionEvent) => void>();
 	/** The no-secret note was written. */
 	#unforwarded = false;
-	#paintCtx: Pick<FeatureContext, "hasUI" | "ui" | "mode"> | undefined;
+	#paintCtx: PaintContext | undefined;
 
 	constructor(options: {
 		api: FeatureSetup;
@@ -154,7 +157,7 @@ export class PermissionTrail {
 		this.record({ action: "shell", what: auditLines([command, `cwd: ${cwd}`]), allowed: true, via: "typed" }, false);
 	}
 
-	paint(ctx: Pick<FeatureContext, "hasUI" | "ui" | "mode">): undefined {
+	paint(ctx: PaintContext): undefined {
 		this.#paintCtx = ctx;
 		if (!ctx.hasUI) return undefined;
 		const mode = this.#chipMode();

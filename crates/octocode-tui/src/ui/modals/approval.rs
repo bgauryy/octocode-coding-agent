@@ -2,8 +2,8 @@
 //!
 //! A permission prompt arrives as `select` with
 //! `approval`/`permission` and an `ask` view (drawn by `dialogs::ChoiceLayer` as the ask card with a warning border)
-//! or as `ask` with `approval: true` whose options carry roles (`allow_once`, `allow_session`, `allow_kind`, `deny`,
-//! `deny_session`, `deny_note`); a reply names the option by its id, which is the role. A host without a card sends
+//! or as `ask` with `approval: true` whose options carry roles (`allow_once`, `allow_session`, `allow_kind`,
+//! `allow_all`, `deny`, `deny_session`, `deny_note`); a reply names the option by its id, which is the role. A host without a card sends
 //! the plain title (several lines, targets folded with `⏎`, the system's `▸` effect lines): it is drawn line by
 //! line, sanitized. The guard and permission-mode confirms are plain `confirm` requests.
 //!

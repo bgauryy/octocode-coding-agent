@@ -208,6 +208,7 @@ string_enum! {
         "allow_once" => AllowOnce,
         "allow_session" => AllowSession,
         "allow_kind" => AllowKind,
+        "allow_all" => AllowAll,
         "deny" => Deny,
         "deny_session" => DenySession,
         "deny_note" => DenyNote,

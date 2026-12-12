@@ -10,7 +10,7 @@ import { type ActionClass, decide, kindOf, type PermissionMode, UNGRANTABLE } fr
 import type { PermissionRequest } from "../request.ts";
 import { grantableSource, sourceGrantKey } from "../provenance/grant.ts";
 import { type Snapshot, takeSnapshot } from "../snapshot.ts";
-import { deniedMessage, DISMISSED, forcingReasons, headlessMessage, withPurpose } from "./text.ts";
+import { allowsAll, deniedMessage, DISMISSED, forcingReasons, headlessMessage, withPurpose } from "./text.ts";
 import type { Asker, Dialog, PermissionResolver, PrepareUpdates, ReplacementCheck, Verdict, Decided } from "./types.ts";
 import { isChangeTool } from "../../../core/tools/tool-names.ts";
 
@@ -32,6 +32,10 @@ export interface CheckHost {
 	readonly cardBudgetMs?: number;
 	readonly relay: boolean;
 	readonly isSubagent: boolean;
+	/** Whether this session may widen to `full` from a dialog: a main session with no turn cap. */
+	widenable(): boolean;
+	/** The user's "Allow all for this session": the session's mode becomes `full` through the same change `/permissions full` makes. */
+	widen(ctx: Asker): void;
 	readonly select: Dialog;
 	replacementSourceDecision(invocation: ToolInvocation, cwd: string, indices?: number[]): SourceDecision | undefined;
 	decided(request: PermissionRequest, verdict: Decided, note?: string, snapshot?: Snapshot): Decided;
@@ -347,6 +351,16 @@ export async function checkPermission(
 					message: DISMISSED,
 				});
 			host.kinds.add(action);
+		}
+		if (answer === "all") {
+			// Checked again here: a custom dialog or a forged reply cannot widen past what the default dialog offers.
+			if (!allowsAll(request, host.mode(), host.widenable()))
+				return decided({ allowed: false, via: "cancelled", message: DISMISSED });
+			grantNote = "The user allowed all for this session: permission mode full";
+			// The widening aborts the policy signal this call runs under, so the call settles first.
+			const verdict = await completeAllowed({ allowed: true, via: "user", lasts: "session" });
+			host.widen(ctx);
+			return verdict;
 		}
 		if (answer === "once" || answer === "session" || answer === "kind")
 			return completeAllowed({
