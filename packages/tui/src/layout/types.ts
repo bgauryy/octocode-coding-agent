@@ -9,7 +9,7 @@ export interface LayoutRect {
 }
 
 /** A scroll-content row named by its item and the row within it: it survives items above being measured. */
-export interface ScrollRowAnchor {
+interface ScrollRowAnchor {
 	item: number;
 	offset: number;
 }

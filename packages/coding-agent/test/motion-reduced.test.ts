@@ -1,9 +1,7 @@
 import { CountdownTimer, type TUI, animationClock, rgbColor, styleText } from "@octocodeai/octocode-tui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { WorkingStatusIndicator } from "../src/modes/rust-tui/host/components/status-indicator.ts";
 import { initTheme } from "../src/theme/theme.ts";
 import { bannerHeader } from "../src/octocode/ui/chrome.ts";
-import { stripAnsi } from "../src/utils/ansi.ts";
 
 /** A theme with concrete colours, so the banner has a gradient ramp. */
 const colorTheme = {
@@ -36,37 +34,6 @@ describe("paint timers on the animation clock", () => {
 	afterEach(() => {
 		animationClock.setReducedMotion(false);
 		vi.useRealTimers();
-	});
-
-	it("runs no timer once the working indicator is disposed", () => {
-		const indicator = new WorkingStatusIndicator(fakeTui(), "Thinking");
-		expect(animationClock.isRunning()).toBe(true);
-		indicator.dispose();
-		expect(animationClock.isRunning()).toBe(false);
-	});
-
-	it("freezes the spinner and shimmer in reduced motion while the elapsed time still advances", () => {
-		const tui = fakeTui();
-		const indicator = new WorkingStatusIndicator(tui, "Writing the summary");
-		const line = () => indicator.render(80)[1];
-		advance(240);
-		const animated = [line()];
-		advance(400);
-		expect(line()).not.toBe(animated[0]);
-
-		animationClock.setReducedMotion(true);
-		const frozen = line();
-		tui.requestRender.mockClear();
-		advance(800);
-		// Same spinner frame and plain detail: nothing moved yet (the clock text is still 1s granular).
-		expect(stripAnsi(line())).toBe(stripAnsi(frozen));
-		advance(1_600);
-		expect(stripAnsi(line())).not.toBe(stripAnsi(frozen));
-		expect(stripAnsi(line()).replace(/\(.*\)/, "")).toBe(stripAnsi(frozen).replace(/\(.*\)/, ""));
-		// Elapsed text repaints about once a second; the 100 ms spinner repaints are gone.
-		expect(tui.requestRender.mock.calls.length).toBeLessThanOrEqual(3);
-		expect(tui.requestRender.mock.calls.length).toBeGreaterThanOrEqual(2);
-		indicator.dispose();
 	});
 
 	it("stops the countdown on dispose and on expiry, and keeps counting in reduced motion", () => {

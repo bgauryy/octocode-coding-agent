@@ -5,7 +5,7 @@
  */
 
 import type { Model } from "@octocodeai/octocode-ai/compat";
-import type { Component, MarkdownTheme, TuiAltScreen, TuiMainScreen } from "@octocodeai/octocode-tui";
+import type { Component, MarkdownTheme, TuiMainScreen } from "@octocodeai/octocode-tui";
 import type { CommandContext, MarkdownTransformer, ToolRenderers } from "../../../core/features/index.ts";
 import type { ProviderManagerOptions } from "./provider-options.ts";
 import type { ResourceDiagnostic } from "../../../core/resource-loader.ts";
@@ -101,7 +101,7 @@ interface InteractiveModeMethods
 	isFeatureCommand(text: string): boolean;
 	maybeShowInstallChangeWarning(): boolean;
 	maybeWarnAboutAnthropicSubscriptionAuth(model?: Model<any>): Promise<void>;
-	mountInteractiveTui(tui: TuiMainScreen | TuiAltScreen, components: readonly Component[]): void;
+	mountInteractiveTui(tui: TuiMainScreen, components: readonly Component[]): void;
 	queueCompactionMessage(text: string, mode: "steer" | "followUp"): void;
 	queueInteractiveMessage(text: string, mode: "steer" | "followUp"): Promise<void>;
 	recordCrash(kind: "uncaught_exception" | "fatal_error", error: unknown): boolean;

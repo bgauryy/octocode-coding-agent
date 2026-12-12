@@ -244,7 +244,6 @@ export {
 	interruptKey,
 	keyHint,
 	TOOL_PREVIEW_LINES,
-	rawKeyHint,
 	hintText,
 	hintLine,
 	type RankedHint,

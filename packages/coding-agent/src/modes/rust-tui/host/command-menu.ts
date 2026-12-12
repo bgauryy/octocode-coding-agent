@@ -30,24 +30,6 @@ export function menuRank(name: string, skill: boolean): number {
 	return at >= 0 ? at : SLASH_MENU_ORDER.length;
 }
 
-/** `command` carrying the other names that run it: they match in the menu and its row says "also /name". */
-function withAliases(command: SlashCommand): SlashCommand {
-	const aliases = menuAliasesOf(command.name);
-	if (aliases.length === 0) return command;
-	const also = `also ${aliases.map((alias) => `/${alias}`).join(" ")}`;
-	return { ...command, aliases, description: command.description ? `${command.description} · ${also}` : also };
-}
-
-/** `commands` as the menu lists them: aliases are no rows but match their target, in `SLASH_MENU_ORDER`, others after them, skills last. */
-export function menuCommands(commands: readonly SlashCommand[]): SlashCommand[] {
-	const rank = (command: SlashCommand): number => menuRank(command.name, Boolean(command.skill));
-	// Array.prototype.sort is stable, so equal ranks keep registration order.
-	return commands
-		.filter((command) => command.skill || !MENU_ALIASES.has(command.name))
-		.map((command) => (command.skill ? command : withAliases(command)))
-		.sort((a, b) => rank(a) - rank(b));
-}
-
 /** The command `query` names exactly (with or without its slash), if any. */
 export function findCommand(commands: readonly SlashCommand[], query: string): SlashCommand | undefined {
 	const name = query.trim().replace(/^\//, "");

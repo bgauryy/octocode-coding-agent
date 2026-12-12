@@ -1,7 +1,6 @@
-import { setKeybindings, type TUI, visibleWidth } from "@octocodeai/octocode-tui";
+import { setKeybindings, visibleWidth } from "@octocodeai/octocode-tui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
-import { RetryStatusIndicator } from "../src/modes/rust-tui/host/components/status-indicator.ts";
 import { detailHints, errorHints } from "../src/octocode/harness/picker-hints.ts";
 import { ruleLine } from "../src/theme/dynamic-border.ts";
 import { ManagePageComponent } from "../src/theme/manage-page.ts";
@@ -68,22 +67,5 @@ describe("manage page paging", () => {
 		expect(shown.some((line) => line.includes(`› row ${rowsShown * 2}`))).toBe(true);
 		page.handleInput("\r");
 		expect(selected).toEqual([`r${rowsShown * 2}`]);
-	});
-});
-
-describe("retry status", () => {
-	it("stays one row at 30 columns and reads Retrying… at 0 seconds", () => {
-		vi.useFakeTimers({ now: 0 });
-		const tui = { requestRender: vi.fn(), terminal: { rows: 10 } } as unknown as TUI;
-		const indicator = new RetryStatusIndicator(tui, 1, 3, 1000);
-		const narrow = indicator.render(30);
-		expect(narrow).toHaveLength(2);
-		for (const line of narrow) expect(visibleWidth(line)).toBeLessThanOrEqual(30);
-		vi.setSystemTime(1500);
-		vi.advanceTimersByTime(1500);
-		const text = stripAnsi(indicator.render(80).join("\n"));
-		indicator.dispose();
-		expect(text).toContain("Retrying (1/3)…");
-		expect(text).not.toContain("in 0s");
 	});
 });

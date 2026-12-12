@@ -4,26 +4,12 @@
 
 import { hostChannelFd } from "../host-channel.ts";
 import * as fs from "node:fs";
-import { type AutocompleteItem, type EditorComponent, fuzzyFilter } from "@octocodeai/octocode-tui";
+import { type AutocompleteItem, fuzzyFilter } from "@octocodeai/octocode-tui";
 import { APP_NAME } from "../../../config.ts";
 import type { SessionManager } from "../../../core/session-manager.ts";
 import { type AuthSelectorProvider, formatAuthSelectorProviderType } from "./auth-provider-type.ts";
 
 import type { LoginProviderCompletionOption } from "./types.ts";
-
-/**
- * Put `text` before the unsent draft, a blank line between them (an empty draft leaves just `text`), as queued and
- * refused messages return to the editor. The draft keeps its paste markers; an editor that cannot keep them gets its
- * draft expanded, so a marker never stays as literal text.
- */
-export function prependToEditorDraft(editor: EditorComponent, text: string): void {
-	if (editor.prependText) {
-		editor.prependText(text);
-		return;
-	}
-	const draft = editor.getExpandedText?.() ?? editor.getText();
-	editor.setText([text, draft].filter((part) => part.trim()).join("\n\n"));
-}
 
 function quoteIfNeeded(value: string): string {
 	if (value.length > 0 && !/[^a-zA-Z0-9_\-./~:@]/.test(value)) {

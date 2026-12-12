@@ -2,10 +2,6 @@ import { fuzzyMatch } from "@octocodeai/octocode-tui";
 import type { SessionInfo } from "../../../../core/session-manager.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
-export type SortMode = "threaded" | "recent" | "relevance";
-
-export type NameFilter = "all" | "named";
-
 interface ParsedSearchQuery {
 	mode: "tokens" | "regex";
 	tokens: { kind: "fuzzy" | "phrase"; value: string }[];
@@ -37,11 +33,6 @@ function getSessionTitleText(session: SessionInfo): string {
 /** Whether the user named the session; generated titles and subagent goals do not count. */
 export function hasSessionName(session: SessionInfo): boolean {
 	return Boolean(session.name?.trim()) && session.nameSource === undefined;
-}
-
-function matchesNameFilter(session: SessionInfo, filter: NameFilter): boolean {
-	if (filter === "all") return true;
-	return hasSessionName(session);
 }
 
 function parseSearchQuery(query: string): ParsedSearchQuery {
@@ -161,60 +152,10 @@ function matchSession(
 	return { matches: true, score: totalScore };
 }
 
-/** Why `query` cannot be searched (an invalid `re:` pattern), or undefined when it can. */
-export function searchQueryError(query: string): string | undefined {
-	return query.trim() ? parseSearchQuery(query).error : undefined;
-}
-
 /** Whether `query` finds the session only in its transcript, not in what its row shows. */
 export function isTranscriptOnlyMatch(session: SessionInfo, query: string): boolean {
 	if (!query.trim()) return false;
 	const parsed = parseSearchQuery(query);
 	if (parsed.error) return false;
 	return matchSession(session, parsed).matches && !matchSession(session, parsed, getSessionTitleText(session)).matches;
-}
-
-export function filterAndSortSessions(
-	sessions: SessionInfo[],
-	query: string,
-	sortMode: SortMode,
-	nameFilter: NameFilter = "all",
-): SessionInfo[] {
-	const nameFiltered =
-		nameFilter === "all" ? sessions : sessions.filter((session) => matchesNameFilter(session, nameFilter));
-	const trimmed = query.trim();
-	if (!trimmed) return nameFiltered;
-
-	const parsed = parseSearchQuery(query);
-	if (parsed.error) return [];
-
-	// Recent mode: filter only, keep incoming order.
-	if (sortMode === "recent") {
-		const filtered: SessionInfo[] = [];
-		for (const s of nameFiltered) {
-			const res = matchSession(s, parsed);
-			if (res.matches) filtered.push(s);
-		}
-		return filtered;
-	}
-
-	// Relevance mode: title and name matches first, then by score, tie-break by modified desc.
-	const scored: { session: SessionInfo; score: number; transcriptOnly: boolean }[] = [];
-	for (const s of nameFiltered) {
-		const res = matchSession(s, parsed);
-		if (!res.matches) continue;
-		scored.push({
-			session: s,
-			score: res.score,
-			transcriptOnly: !matchSession(s, parsed, getSessionTitleText(s)).matches,
-		});
-	}
-
-	scored.sort((a, b) => {
-		if (a.transcriptOnly !== b.transcriptOnly) return a.transcriptOnly ? 1 : -1;
-		if (a.score !== b.score) return a.score - b.score;
-		return b.session.modified.getTime() - a.session.modified.getTime();
-	});
-
-	return scored.map((r) => r.session);
 }

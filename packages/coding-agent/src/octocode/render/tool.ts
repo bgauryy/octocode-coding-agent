@@ -1,4 +1,4 @@
-import { Box, type Component, Lines, type Row, Text, stripTerminalSequences } from "@octocodeai/octocode-tui";
+import { type Component, Lines, type Row, stripTerminalSequences } from "@octocodeai/octocode-tui";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import type { Theme } from "../../theme/theme.ts";
 import { styleShellLines } from "../../theme/output-style.ts";

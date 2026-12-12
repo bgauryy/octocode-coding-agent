@@ -2,10 +2,9 @@ import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { queryTarget } from "@octocodeai/octocode-common/clip";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import type { Component } from "@octocodeai/octocode-tui";
-import type { ToolRenderContext, ToolRenderers } from "../../../../../core/features/types.ts";
-import { resultBlock, resultText, toolHeader } from "../../../../../octocode/render/tool.ts";
+import type { ToolRenderContext } from "../../../../../core/features/types.ts";
+import { toolHeader } from "../../../../../octocode/render/tool.ts";
 import { shortToolName } from "../../../../../octocode/ui/activity-model.ts";
-import { outputLanguage } from "../../../../../theme/output-style.ts";
 import type { Theme } from "../../../../../theme/theme.ts";
 import { toolArgsForDisplay } from "../../../../../octocode/ui/reason-row.ts";
 
@@ -60,26 +59,4 @@ export function genericCall(
 		...(server ? { meta: sanitizeTerminalText(server) } : {}),
 		...(lines.length ? { lines } : {}),
 	});
-}
-
-/**
- * `renderers` when it draws the call or its result; else the native `Name(summary)` header and `⎿` result block, so a
- * tool without a renderer (every external MCP tool) looks like every other row.
- */
-export function withGenericRenderers(renderers: ToolRenderers | undefined, toolName: string): ToolRenderers {
-	if (renderers?.renderCall ?? renderers?.renderResult) return renderers;
-	return {
-		...renderers,
-		renderCall: (args, theme, context) => genericCall(toolName, args, theme, context),
-		renderResult: (result, options, theme, context) => {
-			const body = resultText(result);
-			const language = context.isError ? undefined : outputLanguage(body);
-			return resultBlock(theme, context, {
-				summary: "",
-				body,
-				expanded: options.expanded,
-				...(language ? { language } : {}),
-			});
-		},
-	};
 }

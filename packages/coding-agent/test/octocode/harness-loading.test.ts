@@ -1,4 +1,4 @@
-import { TuiAltScreen } from "@octocodeai/octocode-tui";
+import { TuiMainScreen } from "@octocodeai/octocode-tui";
 import type { SessionUI } from "../../src/core/features/index.ts";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { VirtualTerminal } from "../../../tui/test/virtual-terminal.ts";
@@ -51,7 +51,7 @@ it("opens loading immediately, offers retry after failure, then shows empty sect
 	const { command, ctx } = fixture();
 	Object.assign(ctx.ui, {
 		custom: async (factory: Parameters<SessionUI["custom"]>[0]) => {
-			const tui = new TuiAltScreen(new VirtualTerminal(80, 24));
+			const tui = new TuiMainScreen(new VirtualTerminal(80, 24));
 			vi.spyOn(tui, "requestRender").mockImplementation(() => {});
 			const view = await factory(tui, theme, new KeybindingsManager(), () => {});
 			if (!(view instanceof HarnessPicker)) throw new Error("Expected harness picker");
@@ -75,7 +75,7 @@ it.each(["escape", "replacement"])(
 		});
 		vi.spyOn(inventory, "buildInventory").mockReturnValue(pending);
 		const { command, ctx } = fixture();
-		const tui = new TuiAltScreen(new VirtualTerminal(80, 24));
+		const tui = new TuiMainScreen(new VirtualTerminal(80, 24));
 		const redraw = vi.spyOn(tui, "requestRender").mockImplementation(() => {});
 		Object.assign(ctx.ui, {
 			custom: async (factory: Parameters<SessionUI["custom"]>[0]) => {

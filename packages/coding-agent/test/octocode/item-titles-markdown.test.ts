@@ -1,10 +1,5 @@
-import type { AssistantMessage } from "@octocodeai/octocode-ai";
-import { afterEach, describe, expect, it } from "vitest";
-import { AssistantMessageComponent } from "../../src/modes/rust-tui/host/components/assistant-message.ts";
-import { getMarkdownTransformers } from "../../src/modes/rust-tui/host/display.ts";
-import { setItemTitles, withItemTitlesInMarkdown } from "../../src/octocode/render/item-titles.ts";
-import { initTheme } from "../../src/theme/theme.ts";
-import { stripAnsi } from "../../src/utils/ansi.ts";
+import { describe, expect, it } from "vitest";
+import { withItemTitlesInMarkdown } from "../../src/octocode/render/item-titles.ts";
 
 const known: Record<string, string> = { B793: "Fix every failing test and check", B5: "Other work" };
 const titleOf = (ref: string) => known[ref];
@@ -38,38 +33,5 @@ describe("withItemTitlesInMarkdown", () => {
 
 	it("leaves unknown IDs and words that only contain an ID alone", () => {
 		expect(withItemTitlesInMarkdown("B9 and AB793 and B793x", titleOf)).toBe("B9 and AB793 and B793x");
-	});
-});
-
-describe("assistant replies in the terminal", () => {
-	afterEach(() => setItemTitles(new Map()));
-
-	const reply = (text: string): AssistantMessage => ({
-		role: "assistant",
-		content: [{ type: "text", text }],
-		api: "openai-responses",
-		provider: "openai",
-		model: "gpt-4o-mini",
-		usage: {
-			input: 0,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite: 0,
-			totalTokens: 0,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		},
-		stopReason: "stop",
-		timestamp: 0,
-	});
-
-	it("draws a known ID with its title and keeps the stored reply as written", () => {
-		initTheme("dark");
-		setItemTitles(new Map(Object.entries(known)));
-		const transformers = getMarkdownTransformers({ mermaidMarkdownTransformer: (md: string) => md } as never);
-		const message = reply("B793 is still open; it waits on two subagents.");
-		const view = new AssistantMessageComponent(message, true, undefined, 1, transformers);
-		const shown = stripAnsi(view.render(120).join("\n"));
-		expect(shown).toContain("B793 “Fix every failing test and check” is still open");
-		expect(message.content[0]).toEqual({ type: "text", text: "B793 is still open; it waits on two subagents." });
 	});
 });

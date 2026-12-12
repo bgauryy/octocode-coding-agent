@@ -132,8 +132,3 @@ export function trimTrailingBlanks(line: string): string {
 	});
 	return result;
 }
-
-/** Two rows that paint the same cells once erased. */
-export function sameRowAfterErase(a: string, b: string): boolean {
-	return a === b || trimTrailingBlanks(a) === trimTrailingBlanks(b);
-}

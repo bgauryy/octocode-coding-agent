@@ -66,7 +66,6 @@ export const initialInputSlice = (init: Partial<InputSlice> = {}): InputSlice =>
 
 export const selectEscapeAbortedRun = (state: InputState): boolean => state.input.escapeAbortedRun;
 export const selectInterruptAt = (state: InputState): number => state.input.interruptAt;
-export const selectFdPath = (state: InputState): string | undefined => state.input.fdPath;
 
 export function createInputActions(set: Set, get: Get): InputActions {
 	const patch = (next: Partial<InputSlice>) => {

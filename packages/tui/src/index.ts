@@ -14,7 +14,6 @@ export type {
 	CombinedAutocompleteOptions,
 	SlashCommand,
 } from "./autocomplete/types.ts";
-export { CombinedAutocompleteProvider } from "./autocomplete.ts";
 // Colors and styling
 export {
 	backgroundAnsi,
@@ -82,7 +81,6 @@ export { CancellableLoader } from "./components/cancellable-loader.ts";
 export type { EditorWordHighlight, WordRange } from "./components/editor/highlight.ts";
 export type { EditorBorderDecorator, EditorOptions, EditorTheme } from "./components/editor/types.ts";
 export { Editor } from "./components/editor.ts";
-export { HStack } from "./components/h-stack.ts";
 export {
 	Image,
 	type ImageOptions,
@@ -115,7 +113,7 @@ export {
 	type SelectListTheme,
 	type SelectListTruncatePrimaryContext,
 } from "./components/select-list.ts";
-export { type SettingItem, SettingsList, type SettingsListTheme } from "./components/settings-list.ts";
+export type { SettingItem } from "./components/setting-item.ts";
 export {
 	ListView,
 	type ListViewOptions,
@@ -273,11 +271,8 @@ export {
 	type TuiStopOptions,
 	type ViewportTUI,
 } from "./tui/exports.ts";
-export type { ScrollToEndIndicatorLabel, TuiAltScreenOptions } from "./tui-alt-screen/types.ts";
-export { copiedAmount, copiedMessage } from "./tui-alt-screen/selection-copy.ts";
-export { mouseCaptureMessage, terminalSelectionHint } from "./tui-alt-screen/mouse-capture.ts";
+export { mouseCaptureMessage, terminalSelectionHint } from "./mouse-capture.ts";
 export { resolveEscapeTimeoutMs, resolvePasteTimeoutMs } from "./terminal/environment.ts";
-export { TuiAltScreen } from "./tui-alt-screen.ts";
 export type { TuiMainScreenRenderState } from "./tui-main-screen/render-diff.ts";
 export { TuiMainScreen } from "./tui-main-screen.ts";
 // Utilities

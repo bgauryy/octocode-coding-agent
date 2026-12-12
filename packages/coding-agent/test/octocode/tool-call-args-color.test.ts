@@ -1,16 +1,9 @@
-import { Text, type TUI } from "@octocodeai/octocode-tui";
-import { Type } from "typebox";
 import { beforeAll, describe, expect, it } from "vitest";
-import { createMcpToolRenderers } from "../../../mcp/src/tool-definition.ts";
-import type { ToolDefinition } from "../../src/core/features/types.ts";
 import { formatToolCallWithArgs } from "../../src/core/tools/render-utils.ts";
-import { ToolExecutionComponent } from "../../src/modes/rust-tui/host/components/tool-execution.ts";
 import { installMcpRenderPort } from "../../src/octocode/mcp-host/render.ts";
 import { initTheme, theme } from "../../src/theme/theme.ts";
 import { stripAnsi } from "../../src/utils/ansi.ts";
 
-const ui = { requestRender: () => {} } as unknown as TUI;
-const MCP = "mcp__octocode__localSearch";
 const paint = (token: Parameters<typeof theme.fg>[0], text: string) => theme.fg(token, text);
 
 describe("call arguments are coloured like JSON", () => {
@@ -44,25 +37,5 @@ describe("call arguments are coloured like JSON", () => {
 		const text = stripAnsi(formatToolCallWithArgs("tool", { body: "x".repeat(50_000) }, theme, true));
 		expect(text.length).toBeLessThan(4300);
 		expect(text).toContain("…");
-	});
-
-	it("colours the arguments of a generic tool row and an MCP row when expanded", () => {
-		const generic = new ToolExecutionComponent("custom", "c", { limit: 7 }, {}, undefined, ui, process.cwd());
-		generic.setExpanded(true);
-		expect(generic.render(80).join("\n")).toContain(paint("syntaxNumber", "7"));
-		const definition: ToolDefinition = {
-			name: MCP,
-			label: MCP,
-			description: "t",
-			parameters: Type.Any(),
-			execute: async () => ({ content: [], details: {} }),
-			renderCall: createMcpToolRenderers("octocode/localSearch").renderCall as ToolDefinition["renderCall"],
-		};
-		const row = new ToolExecutionComponent(MCP, "c", { queries: [{ limit: 7 }] }, {}, definition, ui, process.cwd());
-		row.setExpanded(true);
-		const rendered = row.render(80).join("\n");
-		expect(rendered).toContain(paint("syntaxNumber", "7"));
-		expect(rendered).toContain(paint("syntaxVariable", '"limit"'));
-		void Text;
 	});
 });

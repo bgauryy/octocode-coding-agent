@@ -1,8 +1,5 @@
-import { getKeybindings } from "../keybindings.ts";
-import { formatKeyText } from "../keys/display.ts";
-
-/** How long the notice of a mouse capture change stays up. */
-export const MOUSE_CAPTURE_FLASH_MS = 4000;
+import { getKeybindings } from "./keybindings.ts";
+import { formatKeyText } from "./keys/display.ts";
 
 /** The first key bound to `tui.altScreen.toggleMouse`, as hints write it; undefined when the action is unbound. */
 function toggleKey(): string | undefined {
@@ -15,7 +12,7 @@ function toggleKey(): string | undefined {
  * iTerm2 and VS Code take Option (VS Code only with `terminal.integrated.macOptionClickForcesSelection`) and
  * Terminal.app takes Fn. Inside a multiplexer the outer terminal is unknown, so it is Shift.
  */
-export function nativeSelectionModifier(
+function nativeSelectionModifier(
 	env: NodeJS.ProcessEnv = process.env,
 	platform: NodeJS.Platform = process.platform,
 ): "shift" | "option" | "fn" {
@@ -40,22 +37,6 @@ export function mouseCaptureMessage(
 	}
 	const key = toggleKey();
 	return `Mouse off: select, copy and scroll with your terminal${key ? ` · ${key} turns it back on` : ""}`;
-}
-
-/** The terminal-selection hint, once per screen and only while the screen holds the mouse. */
-export class TerminalSelectionHint {
-	private shown = false;
-	private readonly mouseCaptured: () => boolean;
-
-	constructor(mouseCaptured: () => boolean) {
-		this.mouseCaptured = mouseCaptured;
-	}
-
-	take(): string | undefined {
-		if (this.shown || !this.mouseCaptured()) return undefined;
-		this.shown = true;
-		return terminalSelectionHint();
-	}
 }
 
 /**

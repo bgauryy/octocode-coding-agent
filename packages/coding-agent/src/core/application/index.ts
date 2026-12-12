@@ -6,5 +6,5 @@ export {
 	getApplicationPortForSession,
 	onApplicationPortOpened,
 } from "./registry.ts";
-export type { ApplicationReceiptStore, ToolOutputProjector } from "./service/types.ts";
+export type { ApplicationReceiptStore } from "./service/types.ts";
 export { getWarningRegistry, resetWarningRegistry } from "./warnings.ts";

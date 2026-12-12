@@ -2,18 +2,14 @@
  * Output highlighting on rendered rows: colour codes sit on the right tokens, and text that is not code, JSON, a diff
  * or a shell message keeps the plain output colour.
  */
-import type { TUI } from "@octocodeai/octocode-tui";
 import { beforeAll, describe, expect, it } from "vitest";
-import type { ToolDisplay } from "@octocodeai/octocode-contracts";
 import { createMcpToolDefinition } from "../../../mcp/src/tool-definition.ts";
-import { BashExecutionComponent } from "../../src/modes/rust-tui/host/components/bash-execution.ts";
-import { displayRenderers } from "../../src/modes/rust-tui/host/components/tool-execution/display.ts";
 import { installMcpUiPort } from "../../src/octocode/mcp-host/ui.ts";
 import { installMcpRenderPort } from "../../src/octocode/mcp-host/render.ts";
 import { renderBashResult } from "../../src/octocode/files/render.ts";
 import { withBuiltInRenderers } from "../../src/octocode/files/built-in-renderers.ts";
 import { renderDiff } from "../../src/theme/diff.ts";
-import { getMarkdownTheme, highlightCode, initTheme, theme } from "../../src/theme/theme.ts";
+import { highlightCode, initTheme, theme } from "../../src/theme/theme.ts";
 import { resolveLanguage } from "../../src/utils/syntax-highlight.ts";
 
 beforeAll(() => {
@@ -132,30 +128,6 @@ describe("unified diffs", () => {
 	});
 });
 
-describe("markdown display blocks", () => {
-	it("render through the markdown theme", () => {
-		const display: ToolDisplay = {
-			title: "skill",
-			blocks: [{ type: "markdown", text: "# Heading\n\nSome **bold** and `code`.\n\n```ts\nconst a = 1;\n```" }],
-		};
-		const renderers = displayRenderers({ display: () => display } as never, () => display)!;
-		const rows = renderers.renderResult!(
-			{ content: [{ type: "text", text: "x" }], details: undefined },
-			{ expanded: true, isPartial: false },
-			theme,
-			{ isPartial: false, isError: false, expanded: true, args: {}, state: {} } as never,
-		).render(80);
-		const text = rows.join("\n");
-		const md = getMarkdownTheme();
-		expect(text).toContain(theme.getFgAnsi("mdHeading"));
-		expect(plain(text)).toContain("Heading");
-		expect(text).toContain(md.code("code"));
-		expect(text).not.toContain("# Heading");
-		expect(text).not.toContain("```");
-		expect(colours(rows.find((row) => plain(row).includes("const a"))!)).toBeGreaterThanOrEqual(2);
-	});
-});
-
 describe("fences", () => {
 	it("knows jsonl, vue, hcl and tf", () => {
 		for (const name of ["jsonl", "ndjson", "vue", "hcl", "tf", "terraform"])
@@ -220,15 +192,5 @@ describe("shell output", () => {
 			.join("\n");
 		expectClassified(row);
 		expect(row).toContain(theme.fg("toolOutput", "all fine here"));
-	});
-
-	it("colours them in a `!` row", () => {
-		const row = new BashExecutionComponent("make", { requestRender: () => {} } as unknown as TUI);
-		row.appendOutput(`${OUTPUT}\n`);
-		row.setComplete(0, false, undefined, undefined, undefined);
-		row.setExpanded(true);
-		const rendered = row.render(100).join("\n");
-		expectClassified(rendered);
-		expect(rendered).toContain(theme.fg("muted", "all fine here"));
 	});
 });

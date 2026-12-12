@@ -20,9 +20,8 @@ import type { MissingSessionCwdError } from "../../../core/session-cwd.ts";
 import type { SessionEntry, UsageEntry } from "../../../core/session-manager.ts";
 import type { Theme } from "../../../theme/theme.ts";
 import type { ToolStatus } from "../../../utils/tools-manager.ts";
-import type { StatusIndicator } from "./components/status-indicator.ts";
 import type { BlockedStatus } from "./program-status-reporter.ts";
-import type { StatusIndicatorRequest } from "./state/status-slice.ts";
+import type { StatusIndicatorKind, StatusIndicatorRequest } from "./state/status-slice.ts";
 import type { AskView } from "../../../octocode/shared/ask-view.ts";
 import type { SessionRenderOptions } from "./session-render-options.ts";
 import type { CompactionCostNotice, RenderSessionItem, StatusText } from "./types.ts";
@@ -60,12 +59,11 @@ export interface ChromeController {
 		handler: (data: string) => { consume?: boolean; data?: string } | undefined,
 	): () => void;
 	clearFeatureTerminalInputListeners(): void;
-	clearStatusIndicator(kind?: StatusIndicator["kind"]): void;
+	clearStatusIndicator(kind?: StatusIndicatorKind): void;
 	rebindFeatureTerminalInputListeners(): void;
 	renderWidgets(): void;
 	resetFeatureUI(): void;
 	setCustomEditorComponent(factory: EditorFactory | undefined): void;
-	setEditorWorkingStatusIndicator(indicator: StatusIndicator | undefined): boolean;
 	setFeatureFooter: SessionUI["setFooter"];
 	setFeatureHeader: SessionUI["setHeader"];
 	setFeatureStatus: SessionUI["setStatus"];

@@ -66,17 +66,6 @@ export function dispatchMouseEvent(component: Component, event: TuiMouseEvent): 
 	};
 }
 
-/** Recreate local coordinates for a previously dispatched mouse target. */
-export function retargetMouseEvent(event: TuiMouseEvent, target: TuiMouseDispatchTarget): TuiMouseEvent {
-	return {
-		...event,
-		x: event.screenX - target.originX,
-		y: event.screenY - target.originY,
-		width: target.width,
-		height: target.height,
-	};
-}
-
 /**
  * Interface for components that can receive focus and display a hardware cursor.
  * When focused, the component should emit CURSOR_MARKER at the cursor position

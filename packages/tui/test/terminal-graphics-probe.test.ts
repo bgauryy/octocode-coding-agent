@@ -11,7 +11,6 @@ import {
 } from "../src/terminal-image/capabilities.ts";
 import { KittyGraphicsProbe } from "../src/terminal-image/probe.ts";
 import { TuiMainScreen } from "../src/tui-main-screen.ts";
-import { TuiAltScreen } from "../src/tui-alt-screen.ts";
 
 const ENV_KEYS = [
 	"TERM",
@@ -238,7 +237,7 @@ describe("ProcessTerminal graphics negotiation", () => {
 			h.cleanup();
 		}
 	});
-	for (const Renderer of [TuiMainScreen, TuiAltScreen]) {
+	for (const Renderer of [TuiMainScreen]) {
 		it(`repaints existing images when ${Renderer.name} learns graphics support`, async () => {
 			const h = setup();
 			const tui = new Renderer(h.terminal);

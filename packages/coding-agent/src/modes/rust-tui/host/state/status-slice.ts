@@ -6,7 +6,14 @@
 
 import type { StoreApi } from "zustand/vanilla";
 import type { WorkingIndicatorOptions } from "../../../../core/features/index.ts";
-import type { CompactionProgress, StatusIndicatorKind } from "../components/status-indicator.ts";
+
+export type StatusIndicatorKind = "working" | "retry" | "compaction" | "branchSummary";
+
+/** What a compaction's summary requests have done so far (`compaction_progress`). */
+interface CompactionProgress {
+	elapsedMs: number;
+	receivedChars: number;
+}
 
 /** The indicator to show, by kind. */
 export type StatusIndicatorRequest =

@@ -1,10 +1,4 @@
-import {
-	CombinedAutocompleteProvider,
-	type EditorTheme,
-	stripTerminalSequences,
-	TuiMainScreen,
-	visibleWidth,
-} from "@octocodeai/octocode-tui";
+import { type EditorTheme, stripTerminalSequences, TuiMainScreen, visibleWidth } from "@octocodeai/octocode-tui";
 import { describe, expect, it, vi } from "vitest";
 import { VirtualTerminal } from "../../../tui/test/virtual-terminal.ts";
 import type { FeatureContext } from "../../src/core/features/index.ts";
@@ -448,29 +442,6 @@ describe("Octocode prompt box", () => {
 		click(editor, x, 1);
 		input("X");
 		expect(editor.getText()).toBe(expected);
-	});
-
-	it("accepts the autocomplete row a click lands on, under the box", async () => {
-		const { editor } = boxed();
-		editor.setAutocompleteProvider(
-			new CombinedAutocompleteProvider(
-				[
-					{ name: "help", description: "Show help" },
-					{ name: "hello", description: "Say hello" },
-				],
-				"/private/tmp/editor",
-			),
-		);
-		editor.setText("");
-		for (const key of "/he") editor.handleInput(key);
-		await vi.waitFor(() => expect(editor.isShowingAutocomplete()).toBe(true));
-		const lines = editor.render(60).map(plain);
-		const row = lines.findIndex((line, index) => index > 2 && line.includes("hello"));
-		expect(row).toBeGreaterThan(2);
-		// Autocomplete rows sit two columns in, aligned with the text above.
-		expect(lines[row].startsWith("  ")).toBe(true);
-		click(editor, lines[row].indexOf("hello"), row);
-		expect(editor.getText()).toMatch(/^\/hello/);
 	});
 
 	it("shows the hint only while `hint()` holds (the conversation has not started)", () => {

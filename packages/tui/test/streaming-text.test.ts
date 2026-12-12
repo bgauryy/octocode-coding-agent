@@ -1,8 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { StreamingText } from "../src/components/markdown/streaming-text.ts";
-import { getSelectionText } from "../src/tui-alt-screen/selection.ts";
-import { withSoftWrapMarks, visibleWidth } from "@octocodeai/octocode-common/terminal-width";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 
 const SOURCE = [
 	"## Plan with **bold** and `code`",
@@ -66,26 +65,5 @@ describe("StreamingText", () => {
 			["ONE", "TWO"],
 		);
 		assert.ok(rows.every((row) => row.includes("\x1b[3m")));
-	});
-
-	it("copies wrapped rows back as the source lines", () => {
-		const line = "- a list item that is long enough to wrap at the narrow width";
-		const streamed = new StreamingText("", 1);
-		streamed.setText(`${line}\n`);
-		streamed.render(20);
-		streamed.setText(`${line}\nnext`);
-		// Scroll-view content renders with soft-wrap marks; rows settled without them are wrapped again.
-		const rows = withSoftWrapMarks(() => streamed.render(20));
-		assert.deepStrictEqual(
-			rows,
-			withSoftWrapMarks(() => fresh(`${line}\nnext`, 20)),
-		);
-		assert.ok(rows.length > 3);
-		const copied = getSelectionText(
-			{ start: { row: 0, col: 0 }, end: { row: rows.length - 1, col: 20 } },
-			rows,
-			undefined,
-		);
-		assert.strictEqual(copied, `${line}\nnext`);
 	});
 });

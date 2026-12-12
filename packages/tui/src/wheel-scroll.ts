@@ -22,7 +22,7 @@ const MAX_PENDING_LINES = MAX_FRAME_LINES * 20;
 
 // Several events closer than this belong to one physical notch (Ghostty emits them ~4 ms apart)
 // or come from a high-resolution source. They move one line each and do not accelerate.
-export const BURST_GAP_MS = 5;
+const BURST_GAP_MS = 5;
 // A pause longer than this ends a scroll gesture.
 const GESTURE_GAP_MS = 200;
 // Average notch gap that maps to one notch's lines per event. Faster notches scale up proportionally.

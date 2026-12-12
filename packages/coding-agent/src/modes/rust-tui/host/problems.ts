@@ -5,7 +5,7 @@
 const problems = new WeakMap<object, number>();
 
 /** How many warnings, errors and cancellations `host` has shown; a command compares it before and after it runs. */
-export function problemsShown(host: object): number {
+function problemsShown(host: object): number {
 	return problems.get(host) ?? 0;
 }
 

@@ -1,5 +1,5 @@
 /** Settings keys the terminal applies immediately (shared by Rust TUI settings catalog and legacy host appliers). */
-export const LIVE_SETTING_KEYS: ReadonlySet<string> = new Set([
+const LIVE_SETTING_KEYS: ReadonlySet<string> = new Set([
 	"theme",
 	"hideThinkingBlock",
 	"editorPaddingX",

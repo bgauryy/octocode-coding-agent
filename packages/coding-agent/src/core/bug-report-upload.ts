@@ -7,7 +7,7 @@ interface UploadBugReportOptions {
 	gatewayUrl?: string;
 }
 
-export const BUG_REPORT_URL_ENV = "OCTOCODE_BUG_REPORT_URL";
+const BUG_REPORT_URL_ENV = "OCTOCODE_BUG_REPORT_URL";
 
 /**
  * The configured report service: `{ url }`, `{ error }` when the value is not an http(s) URL (so callers can say so

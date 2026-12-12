@@ -4,15 +4,11 @@ import { generateDiffString } from "../src/core/tools/edit-diff.ts";
 import { renderDiff } from "../src/theme/diff.ts";
 import { hintLine, hintText } from "../src/theme/theme-tui-helpers.ts";
 import { OAuthSelectorComponent } from "../src/modes/rust-tui/host/components/oauth-selector.ts";
-import { ToolExecutionComponent } from "../src/modes/rust-tui/host/components/tool-execution.ts";
-import { noticeLine } from "../src/modes/rust-tui/host/display.ts";
 import { initTheme, theme } from "../src/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
 
 /** Any SGR that sets or resets a color: 30-37, 38, 39, 40-47, 48, 49, 90-97, 100-107. */
 const COLOR_SGR = /\x1b\[(?:[34][0-9]|9[0-7]|10[0-7])[;m]/;
-
-const fakeTui = { requestRender: () => {} } as never;
 
 function withEnv(overrides: Record<string, string | undefined>): () => void {
 	const saved = Object.fromEntries(Object.keys(overrides).map((name) => [name, process.env[name]]));
@@ -58,22 +54,6 @@ describe.each([
 		expect(theme.bold("x")).toBe("\x1b[1mx\x1b[22m");
 		expect(theme.underline("x")).toBe("\x1b[4mx\x1b[24m");
 		expect(theme.inverse("x")).toBe("\x1b[7mx\x1b[27m");
-	});
-
-	test("notices keep their glyph and words without color", () => {
-		for (const kind of ["success", "warning", "error"] as const) {
-			const rendered = noticeLine(kind, "Something happened", 1).render(80).join("\n");
-			expect(rendered).not.toMatch(COLOR_SGR);
-			expect(stripAnsi(rendered)).toContain("Something happened");
-		}
-	});
-
-	test("a tool row renders without color", () => {
-		const component = new ToolExecutionComponent("tool", "id", { path: "a.ts" }, {}, undefined, fakeTui, process.cwd());
-		component.updateResult({ content: [{ type: "text", text: "all good" }], isError: false });
-		const rendered = component.render(80).join("\n");
-		expect(stripAnsi(rendered)).toContain("all good");
-		expect(rendered).not.toMatch(COLOR_SGR);
 	});
 
 	test("a diff is marked by its signs, with no tint", () => {
