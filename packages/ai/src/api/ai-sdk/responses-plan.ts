@@ -18,7 +18,7 @@ type ResponsesProviderPlan = ResponsesRequestDecision["provider"];
  * whose request-level TTL is the only lifetime).
  */
 export interface ResponsesInstructionPlan extends Omit<ResponsesInstructionDecision, "blocks"> {
-	blocks?: { cached: string[]; volatile?: string };
+	blocks?: { cached: string[]; volatile?: string; workspace?: true };
 }
 
 /** What the adapter changes in the serialized request after the SDK built it. Absent fields change nothing. */
@@ -75,6 +75,7 @@ export function planResponsesRequest(
 								? {
 										blocks: {
 											cached: [...split.cached],
+											...(instructions.blocks.workspace ? { workspace: true as const } : {}),
 											...(split.volatile === undefined ? {} : { volatile: split.volatile }),
 										},
 									}

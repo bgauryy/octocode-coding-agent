@@ -226,14 +226,14 @@ In the default `declared` MCP mode the MCP part of the prefix is fixed for the s
 
 A reconnect with the same catalog, a dropped connection and a state change keep the prefix. In `compact` mode the server's generated file is the block, renewed on the same changes. The `environment` section is checked at every prompt; a new day patches only it.
 
-Octocode sends the start of block 2 as the `instructionCacheBoundary` request option, the start of block 3 (`project_context`) as `instructionWorkspaceBoundary` and the start of block 4 as `instructionVolatileBoundary`; adapters use them only where the provider takes explicit breakpoints:
+Octocode sends the start of block 2 as the `instructionCacheBoundary` request option, the start of block 3 (the first of `project_context`, `memory`, `hooks` and `role` that the prompt carries) as `instructionWorkspaceBoundary` and the start of block 4 as `instructionVolatileBoundary`; adapters use them only where the provider takes explicit breakpoints:
 
 | Adapter                        | Behavior                                                                                                                                                                                         |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Anthropic                      | Markers follow the profile table below: the tools boundary, the end of the last shared block, the last message and the previous request's tail. Blocks 3 and 4 carry none unless a slot is spare |
 | Bedrock                        | The same plan with `cachePoint`s after the marked blocks; the unmarked blocks follow the last point                                                                                              |
 | OpenRouter, Anthropic-format   | Three text parts, the first two marked, when the host takes Anthropic-format markers                                                                                                             |
-| OpenAI and Azure explicit mode | Marks the shared blocks; the rest are parts without a breakpoint                                                                                                                                 |
+| OpenAI and Azure explicit mode | Marks the shared blocks; the workspace block (3) and the volatile block are parts without a breakpoint                                                                                           |
 | Others                         | Ignore both and send the prompt as one text                                                                                                                                                      |
 
 A forced prompt (an extension's `before_agent_start`) has no sections and is never split. `OCTOCODE_INSTRUCTION_CACHE_SPLIT=off` sends one block and no shared-tools marker; a request that already carries `instructionCacheBoundary`, `instructionWorkspaceBoundary`, `instructionVolatileBoundary` or `toolCacheBoundary` keeps that value. MCP connections also cache validated server instructions and tool metadata in memory, separate from provider caching: [MCP catalog caching](mcp.md#catalog-caching).

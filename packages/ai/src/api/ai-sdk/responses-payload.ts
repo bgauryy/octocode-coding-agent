@@ -40,7 +40,12 @@ function applyResponsesInstructions(plan: ResponsesBodyPlan, body: Record<string
 			: item.content.map((part: { text?: string }) => part.text ?? "").join("");
 	item.content = instructions.blocks
 		? [
-				...instructions.blocks.cached.map((block) => cachedBlock(instructions, block)),
+				...instructions.blocks.cached.map((block, index, cached) =>
+					// The workspace block is the last cached block: it differs between workspaces, so it carries no breakpoint.
+					instructions.blocks?.workspace && index === cached.length - 1
+						? { type: "input_text", text: block }
+						: cachedBlock(instructions, block),
+				),
 				...(instructions.blocks.volatile === undefined
 					? []
 					: [{ type: "input_text", text: instructions.blocks.volatile }]),

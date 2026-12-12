@@ -142,13 +142,12 @@ export function estimateInstructionPrefixTokens(
 	const system = getInitialSystemMessage(messages);
 	if (!system) return 0;
 	const boundaries = { ...options, ...instructionCacheBoundaryOption(messages, options) };
-	// Responses places no separate workspace breakpoint. Other marker adapters can split the workspace block out.
 	const responses = isResponsesApi(model?.api);
 	const split = splitSystemMessageIntoBlocks(
 		system,
 		boundaries.instructionCacheBoundary,
 		boundaries.instructionVolatileBoundary,
-		responses ? undefined : boundaries.instructionWorkspaceBoundary,
+		boundaries.instructionWorkspaceBoundary,
 	);
 	const initialTools = system.toolsAdded ?? [];
 	const toolMode = model ? getToolLoadingMode(model) : "none";
@@ -159,7 +158,10 @@ export function estimateInstructionPrefixTokens(
 			? initialTools
 			: resolveTranscriptTools(messages, toolMode === "changes" ? "none" : toolMode).requestTools;
 	let text = split ? split.cached.join("") : getSystemMessageText(system);
-	if (split?.workspace) {
+	if (split?.workspace && responses) {
+		// Explicit breakpoints mark every cached block but the workspace block.
+		text = split.cached.slice(0, -1).join("");
+	} else if (split?.workspace) {
 		// All three marker adapters with separate long instructions share these slots. The workspace block
 		// may lose its marker to the second history anchor, in which case it expires with the history.
 		const toolMarkers =

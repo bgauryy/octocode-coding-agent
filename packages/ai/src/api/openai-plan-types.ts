@@ -79,7 +79,7 @@ export interface ResponsesRequestFacts {
 	};
 	sampling: SamplingFacts;
 	/** Present when the caller rewrites the request body (a context is at hand). */
-	body?: { initialSystem: boolean; split?: { cached: number; volatile: boolean } };
+	body?: { initialSystem: boolean; split?: { cached: number; volatile: boolean; workspace?: true } };
 }
 
 type PromptCacheOptions = { mode?: "implicit" | "explicit"; ttl?: "30m" | "12h" };
@@ -87,7 +87,7 @@ type PromptCacheOptions = { mode?: "implicit" | "explicit"; ttl?: "30m" | "12h" 
 export interface ResponsesInstructionDecision {
 	ttl: "30m" | "12h";
 	ttlOnBreakpoint: boolean;
-	blocks?: { cached: number; volatile: boolean };
+	blocks?: { cached: number; volatile: boolean; workspace?: true };
 }
 
 export interface ResponsesRequestDecision {

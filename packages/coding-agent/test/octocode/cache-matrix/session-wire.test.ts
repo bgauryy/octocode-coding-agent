@@ -22,7 +22,8 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 const expectBudget = (entry: WireCase, wire: Wire) => {
-	if (entry.id === "anthropic" || entry.id === "completions-explicit") expect(markerCount(wire)).toBeLessThanOrEqual(4);
+	if (entry.id === "anthropic" || entry.id === "bedrock" || entry.id === "completions-explicit")
+		expect(markerCount(wire)).toBeLessThanOrEqual(4);
 	if (entry.id === "completions-plain") expect(markerCount(wire)).toBe(0);
 };
 

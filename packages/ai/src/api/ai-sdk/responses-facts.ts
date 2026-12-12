@@ -55,7 +55,12 @@ export function responsesRequestFacts(
 	const initial = context?.messages[0];
 	const split =
 		context && initial?.role === "system"
-			? splitSystemMessageIntoBlocks(initial, options.instructionCacheBoundary, options.instructionVolatileBoundary)
+			? splitSystemMessageIntoBlocks(
+					initial,
+					options.instructionCacheBoundary,
+					options.instructionVolatileBoundary,
+					options.instructionWorkspaceBoundary,
+				)
 			: undefined;
 	const instructionRetention = resolveInstructionCacheRetention(options);
 	const promptCacheKey = resolvePromptCacheKey(options);
@@ -95,7 +100,15 @@ export function responsesRequestFacts(
 			? {
 					body: {
 						initialSystem: initial?.role === "system",
-						...(split ? { split: { cached: split.cached.length, volatile: split.volatile !== undefined } } : {}),
+						...(split
+							? {
+									split: {
+										cached: split.cached.length,
+										volatile: split.volatile !== undefined,
+										...(split.workspace && split.cached.length > 1 ? { workspace: true as const } : {}),
+									},
+								}
+							: {}),
 					},
 				}
 			: {}),

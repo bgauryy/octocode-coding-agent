@@ -6,7 +6,7 @@ const MARKER_KEYS = new Set(["cache_control", "prompt_cache_breakpoint", "cacheP
 /** The value without cache markers: they sit on the tail of each request, so they legitimately move. */
 export const unmarked = (value: unknown): unknown =>
 	JSON.parse(
-		JSON.stringify(value, (key, item) => {
+		JSON.stringify(withoutMarkerBlocks(value), (key, item) => {
 			if (MARKER_KEYS.has(key)) return undefined;
 			// A block that carries the marker is an array of text blocks; once it is not the tail it is a plain string.
 			// The two render the same prompt, so compare them in one form.
@@ -14,6 +14,16 @@ export const unmarked = (value: unknown): unknown =>
 			return item;
 		}) ?? "null",
 	);
+/** Bedrock marks with a block of its own (`{ cachePoint }`) in the content array: drop those blocks. */
+function withoutMarkerBlocks(value: unknown): unknown {
+	if (Array.isArray(value))
+		return value
+			.filter((item) => !(item && typeof item === "object" && Object.keys(item).every((key) => MARKER_KEYS.has(key))))
+			.map(withoutMarkerBlocks);
+	if (value && typeof value === "object")
+		return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withoutMarkerBlocks(item)]));
+	return value;
+}
 export const markerCount = (wire: Wire) =>
 	(wire.body.match(/"(cache_control|prompt_cache_breakpoint|cachePoint)"/g) ?? []).length;
 
