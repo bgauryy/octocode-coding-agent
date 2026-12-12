@@ -80,7 +80,7 @@ fn success_with_a_summary_closes_to_the_summary_and_a_hint() {
     assert_eq!(
         rendered.rows,
         vec![
-            " ◉ Bash(cargo test) · timeout 60s · 3.4s",
+            " ● Bash(cargo test) · timeout 60s · 3.4s",
             "   ⎿  42 passed (ctrl+o or click to expand)",
         ]
     );
@@ -92,7 +92,7 @@ fn expanded_success_hangs_the_body_under_the_gutter() {
     assert_eq!(
         rendered.rows,
         vec![
-            " ◉ Bash(cargo test) · timeout 60s · 3.4s",
+            " ● Bash(cargo test) · timeout 60s · 3.4s",
             "   ⎿  42 passed",
             "      running 42 tests",
             "      ...",
@@ -120,7 +120,7 @@ fn failure_shows_five_tail_lines_with_an_earlier_count() {
         }
     }));
     let rows = render(&cell_of(tool), 80).rows;
-    assert_eq!(rows[0], " ⊗ Bash(make) · 3.4s");
+    assert_eq!(rows[0], " ✗ Bash(make) · 3.4s");
     assert_eq!(rows[1], "   ⎿  Error: exit 2");
     assert!(
         rows[2].contains("… +15 earlier lines (ctrl+o or click to expand)"),
@@ -190,13 +190,14 @@ fn running_light_clock_and_waiting() {
         "display": { "title": "Bash", "summary": "npm test", "blocks": [] }
     });
     let rows = render_with(&cell_of(running.clone()), 60, 4300.0, |_| {}).rows;
-    assert_eq!(rows[0], " ⏺ Bash(npm test) · 3.3s");
+    // 4300 ms is phase step 39 of the 110 ms circle: the fourth frame.
+    assert_eq!(rows[0], " ◒ Bash(npm test) · 3.3s");
     assert_eq!(rows.len(), 1);
     let waiting = json!({
         "toolCallId": "t6", "toolName": "bash", "status": "running", "text": "",
         "display": { "title": "Bash", "blocks": [] }
     });
-    assert_eq!(render(&cell_of(waiting), 60).rows[0], " ◐ Bash · waiting");
+    assert_eq!(render(&cell_of(waiting), 60).rows[0], " ◇ Bash · waiting");
 }
 
 #[test]
@@ -204,7 +205,7 @@ fn fast_calls_show_no_duration_and_waits_follow_the_time() {
     let fast = bash_tool(json!({ "durationMs": 400.0 }));
     assert_eq!(
         render(&cell_of(fast), 80).rows[0],
-        " ◉ Bash(cargo test) · timeout 60s"
+        " ● Bash(cargo test) · timeout 60s"
     );
     let waited = bash_tool(json!({ "details": { "checkMs": 1200.0, "queuedMs": 100.0 } }));
     assert!(render(&cell_of(waited), 80).rows[0].ends_with("· 3.4s · checks 1.2s"));
@@ -214,7 +215,7 @@ fn fast_calls_show_no_duration_and_waits_follow_the_time() {
 fn meta_drops_before_the_summary_is_cut_and_the_time_stays() {
     let tool = bash_tool(json!({}));
     let rows = render(&cell_of(tool.clone()), 34).rows;
-    assert_eq!(rows[0], " ◉ Bash(cargo test) · 3.4s");
+    assert_eq!(rows[0], " ● Bash(cargo test) · 3.4s");
     let long = json!({
         "toolCallId": "t7", "toolName": "bash", "status": "completed", "text": "", "durationMs": 2000.0,
         "display": { "title": "Bash", "summary": "a very long command line that does not fit the row", "meta": ["background"], "blocks": [] }
@@ -339,7 +340,7 @@ fn generic_call_has_a_key_value_header_and_plain_output() {
         "arguments": { "queries": [{ "pattern": "foo", "path": "src" }, { "pattern": "foo", "path": "src" }], "reason": "why" }
     });
     let rows = render(&cell_of(tool.clone()), 70).rows;
-    assert_eq!(rows[0], " ◉ localSearch(foo in src) · octocode");
+    assert_eq!(rows[0], " ● localSearch(foo in src) · octocode");
     assert_eq!(rows[1], "   ⎿  … +2 lines (ctrl+o or click to expand)");
     let open_rows = render(&open(cell_of(tool)), 70).rows;
     assert_eq!(open_rows[1], "   queries: [");
@@ -355,7 +356,7 @@ fn generic_call_has_a_key_value_header_and_plain_output() {
         "toolCallId": "t14", "toolName": "custom", "status": "completed", "text": "", "hint": "x",
         "arguments": { "a": 1, "b": "two" }
     });
-    assert_eq!(render(&cell_of(plain), 70).rows[0], " ◉ custom(a=1 b=two)");
+    assert_eq!(render(&cell_of(plain), 70).rows[0], " ● custom(a=1 b=two)");
 }
 
 #[test]
@@ -373,7 +374,7 @@ fn progress_and_sanitized_text() {
         "toolCallId": "t16", "toolName": "bash", "status": "completed", "text": "",
         "display": { "title": "Ba\u{1b}]0;x\u{7}sh", "summary": "ls\u{1b}[31m red", "blocks": [] }
     });
-    assert_eq!(render(&cell_of(tool), 60).rows[0], " ◉ Bash(ls red)");
+    assert_eq!(render(&cell_of(tool), 60).rows[0], " ● Bash(ls red)");
 }
 
 #[test]
@@ -425,7 +426,7 @@ fn output_pad_and_bands_follow_the_host_settings() {
     let flush = render_with(&cell, 60, 0.0, |store| {
         store.session.meta.settings.output_pad = 0;
     });
-    assert!(flush.rows[0].starts_with("◉ Bash"));
+    assert!(flush.rows[0].starts_with("● Bash"));
     let banded = render_with(&cell, 60, 0.0, |store| {
         store.session.meta.settings.tool_bands = true;
     });
@@ -466,7 +467,7 @@ fn animation_ticks_the_light_or_the_clock() {
     let theme = Theme::octocode_dark(ColorMode::TrueColor);
     let ctx = Ctx::new(&store, &theme, Instant::now(), 1450.0);
     let (tick, next) = animation(tool, &ctx).unwrap_or_else(|| panic!("animates"));
-    assert_eq!((tick, next), (7, Duration::from_millis(150)));
+    assert_eq!((tick, next), (13, Duration::from_millis(90)));
     let mut reduced = ctx;
     reduced.reduced_motion = true;
     let (tick, next) = animation(tool, &reduced).unwrap_or_else(|| panic!("clock"));
@@ -747,14 +748,20 @@ fn the_running_light_ramps_and_other_lights_tick_only_the_clock() {
     }));
     let light = |wall: f64| {
         let ctx = Ctx::new(&store, &theme, Instant::now(), wall);
-        light_span(tool_of(&running), &state(tool_of(&running)), &ctx).style
+        light_span(tool_of(&running), &state(tool_of(&running)), &ctx)
     };
+    assert_eq!(light(100.0).style, theme.style(Token::Accent));
     assert_eq!(
-        light(100.0),
-        theme.style(Token::Success),
-        "the first step is plain"
+        light(500.0).style,
+        light(100.0).style,
+        "the colour never breathes"
     );
-    assert_ne!(light(500.0), light(100.0), "a later step is brighter");
+    assert_eq!(light(0.0).content, "◐");
+    assert_ne!(
+        light(110.0).content,
+        light(0.0).content,
+        "the phase circle steps"
+    );
     let held = cell_of(json!({
         "toolCallId": "r2", "toolName": "ask", "status": "running", "text": "", "startedAt": 0.0,
         "display": { "title": "Ask", "state": "waiting", "blocks": [] }
@@ -898,7 +905,7 @@ fn images_show_after_a_spacer_only_where_the_host_allows_them() {
 fn host_durations_too_large_for_a_duration_do_not_panic() {
     let tool = bash_tool(json!({ "durationMs": 1e300, "details": { "checkMs": 1e308 } }));
     let rows = render(&cell_of(tool), 80).rows;
-    assert!(rows[0].starts_with(" ◉ Bash(cargo test)"), "{rows:?}");
+    assert!(rows[0].starts_with(" ● Bash(cargo test)"), "{rows:?}");
 }
 
 #[test]
@@ -916,7 +923,7 @@ fn cards_draw_into_a_buffer_at_every_width_with_wide_text() {
             let layout = render(&cell, width).layout;
             let buf = draw(&layout, width);
             let first = buffer_row(&buf, 0);
-            assert!(width < 4 || first.starts_with(" ⊗"), "{width}: {first:?}");
+            assert!(width < 4 || first.starts_with(" ✗"), "{width}: {first:?}");
             // A wide character takes two cells: the second is left empty, never a half glyph.
             for y in 0..buf.area.height {
                 for x in 0..buf.area.width {
@@ -934,7 +941,7 @@ fn cards_draw_into_a_buffer_at_every_width_with_wide_text() {
     let buf = draw(&render(&cell_of(tool), 80).layout, 80);
     assert_eq!(
         buffer_row(&buf, 0),
-        " ⊗ 検索(絵文字😀を探す --all) · メタ · 2.5s"
+        " ✗ 検索(絵文字😀を探す --all) · メタ · 2.5s"
     );
     assert_eq!(buffer_row(&buf, 1), "   ⎿  Error: 見つかりません 😀");
     assert_eq!(buf[(3, 0)].symbol(), "検");
@@ -958,7 +965,7 @@ fn a_location_the_summary_names_is_a_click_target_over_the_header() {
     assert!(matches!(&last.target, Target::Path { path, .. } if path == "src/a.rs"));
     let text = &rendered.rows[0];
     let before: String = text.chars().take(usize::from(last.col)).collect();
-    assert_eq!(before, " ◉ File(edit ");
+    assert_eq!(before, " ● File(edit ");
     // Cut out of the drawn summary, the path is not a target.
     let narrow = render(&cell_of(tool), 14);
     assert!(
@@ -1158,7 +1165,7 @@ fn a_display_that_failed_on_the_host_reads_as_a_failed_card_with_the_plain_outpu
             "blocks": [{ "type": "text", "text": "page" }] } });
     let rendered = render(&cell_of(tool), 80);
     let rows = &rendered.rows;
-    assert_eq!(rows[0], " \u{25c9} web");
+    assert_eq!(rows[0], " \u{25cf} web");
     assert_eq!(
         rows[1],
         "   \u{23bf}  web display failed: Error: old shape \u{b7} showing plain output"
@@ -1188,7 +1195,7 @@ fn a_real_subagent_display_reads_agent_goal_model_then_done_with_its_report() {
     let closed = render(&cell, 100).rows;
     assert_eq!(
         closed[0],
-        " \u{25c9} Agent(Audit the retry loop \u{b7} claude-sonnet) \u{b7} 38s"
+        " \u{25cf} Agent(Audit the retry loop \u{b7} claude-sonnet) \u{b7} 38s"
     );
     assert!(
         closed[1]

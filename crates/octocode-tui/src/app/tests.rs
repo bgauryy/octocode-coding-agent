@@ -426,10 +426,10 @@ fn regular_mode_exit_keeps_the_transcript_and_erases_the_editor() {
 #[test]
 fn a_notice_draws_exactly_one_mark_through_the_regular_mode_path() {
     use crate::store::transcript::NoticeLevel;
-    const MARKS: [char; 3] = ['⚠', '✗', '✓'];
+    const MARKS: [char; 3] = ['▲', '✗', '✓'];
     let (mut client, mut inline, mut parser) = inline_demo();
     for (level, mark, text) in [
-        (NoticeLevel::Warning, '⚠', "disk is nearly full"),
+        (NoticeLevel::Warning, '▲', "disk is nearly full"),
         (NoticeLevel::Error, '✗', "server demo failed"),
         (NoticeLevel::Success, '✓', "reloaded 3 skills"),
     ] {

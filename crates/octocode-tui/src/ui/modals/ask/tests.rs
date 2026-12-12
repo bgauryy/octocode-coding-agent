@@ -560,7 +560,7 @@ fn an_approval_ask_draws_the_warning_frame_and_answers_by_role_id() {
             "approval": { "targets": ["ls"] } }]),
         json!({ "approval": true }),
     );
-    assert!(rig.screen().contains("⚠ Permission"), "{}", rig.screen());
+    assert!(rig.screen().contains("▲ Permission"), "{}", rig.screen());
     rig.key(KeyCode::Down);
     rig.key(KeyCode::Enter);
     assert_eq!(

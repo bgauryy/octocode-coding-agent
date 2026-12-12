@@ -112,7 +112,10 @@ impl SessionLayer {
             })
             .flatten();
         let mark = if marked {
-            Span::styled(glyphs::set().failed.to_string(), theme.style(Token::Error))
+            Span::styled(
+                glyphs::light(&UiState::Failed).to_string(),
+                theme.style(Token::Error),
+            )
         } else if current {
             Span::styled("◆", theme.style(Token::Accent))
         } else if let Some((glyph, _, token)) = shown {

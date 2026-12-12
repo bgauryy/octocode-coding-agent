@@ -5,7 +5,7 @@
 //! and for a call without one (generic `Name(key=value)` header and plain output).
 //!
 //! Layout, top to bottom, inside `outputPad` columns of padding on each side:
-//! 1. `<light> Title(summary) · meta · time`: the light by state (`○ ⏺ ◐ ◉ ⊗ ⊘`), the title bold, the summary muted
+//! 1. `<light> Title(summary) · meta · time`: the light by state (`○ ◐ ◐ ● ✗ ⊘`), the title bold, the summary muted
 //!    in parentheses clipped to 120 characters (200 expanded), meta dim, time dim. Meta drops before the summary is
 //!    cut; the light, title and time always stay.
 //! 2. Sub-lines (`subjects`): two spaces in, folded above four to three plus `… +N more (ctrl+o to expand)`.
@@ -38,7 +38,7 @@ use crate::text::{
     WrapOptions, format_duration_precise, line_width, plural, spans_width, str_width, truncate,
     truncate_line, wrap_line,
 };
-use crate::theme::effects::{LightOptions, light_frame_in, light_style, state_token};
+use crate::theme::effects::{LightOptions, light_frame_in, state_token};
 use crate::theme::{ColorMode, Token, ToolBand, glyphs};
 use crate::ui::cells::bash::{
     gutter, join_hint, ms_duration, output_pad, overwrite_carriage_returns, sgr_lines, shell_body,
@@ -204,10 +204,7 @@ fn light_options(tool: &Tool, state: &UiState, ctx: &Ctx<'_>) -> LightOptions {
 /// `success`. A call that just finished settles from bright back to it. The glyph follows the active mark set (ASCII in
 /// an ASCII locale).
 fn light_span(tool: &Tool, state: &UiState, ctx: &Ctx<'_>) -> Span<'static> {
-    Span::styled(
-        glyphs::light(state).to_string(),
-        light_style(ctx.theme, state, light_options(tool, state, ctx)),
-    )
+    crate::ui::design::state_light(ctx.theme, state, light_options(tool, state, ctx))
 }
 
 fn finished(tool: &Tool) -> bool {
@@ -1637,15 +1634,21 @@ pub fn animated_rows(
     let header_line = truncate_line(&Line::from(spans), inner);
     let line = finish_line(header_line, pad, total, band_style(tool, ctx));
     let kept = (rest_len + 1).min(line.spans.len()).min(old[0].spans.len());
+    let phase = glyphs::set().phase;
     let unchanged = line.spans.len() == old[0].spans.len()
         && line.spans[..kept]
             .iter()
             .zip(&old[0].spans[..kept])
-            .all(|(new, old)| new.content == old.content);
+            .all(|(new, old)| {
+                // The running light steps the phase circle: a new frame in the light's cell is the animation itself.
+                new.content == old.content
+                    || (phase.contains(&new.content.as_ref())
+                        && phase.contains(&old.content.as_ref()))
+            });
     unchanged.then(|| vec![line])
 }
 
-/// A running call's header changes on its own: the running light's green ramp every 200 ms while animation runs,
+/// A running call's header changes on its own: the running light's phase circle every 110 ms while animation runs,
 /// else the clock once a second; nothing while it waits for its run to start (no clock). An unfocused terminal slows
 /// the light to `UNFOCUSED_DECOR` and keeps the clock counting. The tick joins the layout cache key.
 pub fn animation(tool: &Tool, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
@@ -1676,8 +1679,13 @@ pub fn animation(tool: &Tool, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
     }
     let started = tool.data.started_at?;
     if let Some(next) = light_frame_in(&light, light_options(tool, &light, ctx)) {
+        let step = if light == UiState::Running {
+            glyphs::PHASE_FRAME.as_millis() as f64
+        } else {
+            interval
+        };
         return Some((
-            (wall / interval) as u64,
+            (wall / step) as u64,
             slowed(next).max(Duration::from_millis(1)),
         ));
     }

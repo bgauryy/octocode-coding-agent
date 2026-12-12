@@ -319,7 +319,7 @@ fn a_tool_left_running_by_a_settled_session_is_not_drawn_as_running() {
     settled.session.session_id = "s1".to_string();
     let rows = rows(&lay_in(&settled, &running, 60)).join("\n");
     assert!(
-        !rows.contains("10s") && !rows.contains("⏺"),
+        !rows.contains("10s") && !rows.contains("◐"),
         "a settled session shows no running tool: {rows}"
     );
     assert!(rows.contains("⊘"), "{rows}");

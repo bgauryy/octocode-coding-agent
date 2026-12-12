@@ -114,7 +114,7 @@ fn a_permission_select_draws_its_ask_card_with_the_warning_border() {
     }));
     rig.draw();
     let screen = rig.screen();
-    assert!(screen.contains("⚠ Permission"), "{screen}");
+    assert!(screen.contains("▲ Permission"), "{screen}");
     assert!(screen.contains("Allow bash?"), "{screen}");
     assert!(screen.contains("1. Allow once ★"), "{screen}");
     assert!(screen.contains("3. Deny with a note ✎"), "{screen}");
@@ -499,7 +499,7 @@ fn a_lone_approval_ask_is_the_selector_card_and_answers_by_option_id() {
         let mut rig = Rig::new(width, height);
         approval_ask(&mut rig, json!({}));
         let screen = rig.screen();
-        assert!(screen.contains("⚠ Permission"), "{screen}");
+        assert!(screen.contains("▲ Permission"), "{screen}");
         assert!(screen.contains("Allow bash?"), "{screen}");
         assert!(screen.contains("1. Allow once"), "{screen}");
         // The selector's card, not the tabbed dialog: no question counter.

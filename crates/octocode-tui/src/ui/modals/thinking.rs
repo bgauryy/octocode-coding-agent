@@ -86,7 +86,10 @@ impl PickSource for ThinkingSource {
                 .enumerate()
                 .map(|(index, level)| {
                     let mark = if Some(level) == current.as_ref() {
-                        format!("{} ", crate::theme::glyphs::set().done)
+                        format!(
+                            "{} ",
+                            crate::theme::glyphs::set().state(&crate::protocol::UiState::Done)
+                        )
                     } else {
                         "  ".to_string()
                     };

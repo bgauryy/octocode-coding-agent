@@ -924,7 +924,7 @@ mod tests {
         assert_eq!(closed[0], "");
         assert_eq!(
             closed[1],
-            " \u{2297} Bash(bash-1: yarn build) \u{b7} background"
+            " \u{2717} Bash(bash-1: yarn build) \u{b7} background"
         );
         assert_eq!(closed[2], "   \u{21b3} Check the build after the refactor");
         assert!(closed[3].starts_with("   \u{23bf}  failed with exit code 1 after 1m01s"));
@@ -944,14 +944,14 @@ mod tests {
         let task = drawn("task", true, 60);
         assert_eq!(
             task[1],
-            " \u{25c9} web__fetch(task-1: fetch the docs) \u{b7} background"
+            " \u{25cf} web__fetch(task-1: fetch the docs) \u{b7} background"
         );
         assert_eq!(task[2], "   \u{23bf}  finished after 3s");
         assert_eq!(task[4], "      second line");
         let timer = drawn("timer", true, 60);
         assert_eq!(
             timer[1],
-            " \u{25c9} \u{23f0} Notify(7: ci is green \u{b7} done)"
+            " \u{25cf} \u{23f0} Notify(7: ci is green \u{b7} done)"
         );
         assert_eq!(timer[2], "   \u{23bf}  check the PR now");
         assert_eq!(timer[3], "      exit 0: all passed");
@@ -962,7 +962,7 @@ mod tests {
         let closed = drawn("agent-report", false, 80);
         assert_eq!(
             closed[1],
-            " \u{25c9} Agent(general-0001 \u{b7} fix login flow) \u{b7} background \u{b7} 3s"
+            " \u{25cf} Agent(general-0001 \u{b7} fix login flow) \u{b7} background \u{b7} 3s"
         );
         assert!(!closed.join("\n").contains("Fix login"));
         let open = drawn("agent-report", true, 80).join("\n");
@@ -975,16 +975,16 @@ mod tests {
     #[test]
     fn stop_hook_external_and_resume_cards_draw_their_text_blocks() {
         let stop = drawn("stop-hook", false, 60);
-        assert_eq!(stop[1], " \u{25c9} \u{2691} Stop hook \u{b7} continuing");
+        assert_eq!(stop[1], " \u{25cf} \u{2691} Stop hook \u{b7} continuing");
         assert_eq!(stop[2], "   \u{23bf}  run the tests before you stop");
         let external = drawn("external", true, 60);
-        assert_eq!(external[1], " \u{25c9} \u{2709} external(says it is cli)");
+        assert_eq!(external[1], " \u{25cf} \u{2709} external(says it is cli)");
         assert_eq!(external[2], "   \u{23bf}  vscode \u{b7} pid 42");
         assert!(external.contains(&"      second line".to_string()));
         let resume = drawn("resume", true, 60);
         assert_eq!(
             resume[1],
-            " \u{25c9} \u{21bb} [resume] Resuming the session"
+            " \u{25cf} \u{21bb} [resume] Resuming the session"
         );
         assert_eq!(resume[3], "      next: tests");
     }
@@ -992,10 +992,10 @@ mod tests {
     #[test]
     fn a_mail_batch_draws_one_card_per_message_wrapped_to_the_width() {
         let wide = drawn("mail", true, 100);
-        assert!(wide[1].starts_with(" \u{25c9} \u{2709} \u{1f419} ink(implementer) \u{2192} kraken \u{b7} #51 \u{b7} request"), "{wide:?}");
+        assert!(wide[1].starts_with(" \u{25cf} \u{2709} \u{1f419} ink(implementer) \u{2192} kraken \u{b7} #51 \u{b7} request"), "{wide:?}");
         assert!(
             wide.iter()
-                .any(|row| row.starts_with(" \u{25c9} \u{2709} kelp \u{2192} kraken \u{b7} #52"))
+                .any(|row| row.starts_with(" \u{25cf} \u{2709} kelp \u{2192} kraken \u{b7} #52"))
         );
         assert_eq!(
             wide.iter().filter(|row| row.contains('\u{2709}')).count(),

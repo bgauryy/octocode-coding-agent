@@ -232,7 +232,7 @@ mod tests {
         let lines = sample().lines(&ctx, 40);
         assert_eq!(
             text(&lines),
-            vec!["⏺ lead · 38s", "├─ ◉ scout", "│  └─ leaf", "└─ ⊗ builder",]
+            vec!["◐ lead · 38s", "├─ ● scout", "│  └─ leaf", "└─ ✗ builder",]
         );
         // The light carries the state colour.
         assert_eq!(lines[3].spans[1].style.fg, Some(theme.fg(Token::Error)));

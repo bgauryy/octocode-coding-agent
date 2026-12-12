@@ -549,7 +549,7 @@ pub fn render_card(ctx: &Ctx<'_>, view: &CardView, state: &CardState, width: u16
             let text = if view.multi && write.is_some_and(|write| index > write) {
                 format!(
                     "{} {label} ({} selected)",
-                    crate::theme::glyphs::set().done,
+                    crate::theme::glyphs::set().state(&crate::protocol::UiState::Done),
                     state.toggled.len()
                 )
             } else if Some(index) == write {
@@ -1264,9 +1264,9 @@ impl AskLayer {
         for index in 0..self.questions.len() {
             let answered = self.answers.contains_key(&index);
             let mark = if answered {
-                glyphs::set().done
+                glyphs::set().state(&crate::protocol::UiState::Done)
             } else {
-                glyphs::set().waiting
+                glyphs::set().state(&crate::protocol::UiState::Waiting)
             };
             let name = format!(" {} ", self.name_of(index));
             let active = index == self.tab;
@@ -1307,7 +1307,10 @@ impl AskLayer {
                 index,
             );
         }
-        let submit = format!(" {} Submit ", crate::theme::glyphs::set().done);
+        let submit = format!(
+            " {} Submit ",
+            crate::theme::glyphs::set().state(&crate::protocol::UiState::Done)
+        );
         let submit_style = if self.tab == self.questions.len() {
             theme.style(Token::Text).patch(selected_bg)
         } else if self.answers.len() == self.questions.len() {

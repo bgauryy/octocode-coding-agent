@@ -285,9 +285,15 @@ fn mark(level: NoticeLevel, theme: &Theme) -> (String, Style) {
     let set = glyphs::set();
     match level {
         NoticeLevel::Info => ("System ·".to_string(), theme.style(Token::Accent)),
-        NoticeLevel::Success => (set.done.to_string(), theme.style(Token::Success)),
+        NoticeLevel::Success => (
+            set.state(&crate::protocol::UiState::Done).to_string(),
+            theme.style(Token::Success),
+        ),
         NoticeLevel::Warning => (set.warning.to_string(), theme.style(Token::Warning)),
-        NoticeLevel::Error => (set.failed.to_string(), theme.style(Token::Error)),
+        NoticeLevel::Error => (
+            set.state(&crate::protocol::UiState::Failed).to_string(),
+            theme.style(Token::Error),
+        ),
     }
 }
 
@@ -322,7 +328,7 @@ pub fn notice_rows(
         text
     } else {
         let stripped = text
-            .trim_start_matches(['⚠', '✗', '✓', '\u{fe0e}', '\u{fe0f}'])
+            .trim_start_matches(['⚠', '▲', '✗', '✓', '\u{fe0e}', '\u{fe0f}'])
             .trim_start();
         stripped
             .strip_prefix("! ")
@@ -752,7 +758,7 @@ mod tests {
         for (level, mark) in [
             (NoticeLevel::Info, " System · hello"),
             (NoticeLevel::Success, " ✓ hello"),
-            (NoticeLevel::Warning, " ⚠ hello"),
+            (NoticeLevel::Warning, " ▲ hello"),
             (NoticeLevel::Error, " ✗ hello"),
         ] {
             let (cell, notice) = notice_cell(level, "hello");
@@ -767,7 +773,7 @@ mod tests {
     fn a_text_that_brings_its_own_mark_shows_one_mark() {
         let store = Store::new();
         for (level, text, mark) in [
-            (NoticeLevel::Warning, "⚠ disk low", " ⚠ disk low"),
+            (NoticeLevel::Warning, "⚠ disk low", " ▲ disk low"),
             (NoticeLevel::Error, "✗ failed", " ✗ failed"),
             (NoticeLevel::Success, "✓ saved", " ✓ saved"),
         ] {
@@ -806,7 +812,7 @@ mod tests {
         let label = warning.lines[1]
             .spans
             .iter()
-            .find(|s| s.content.contains('⚠'));
+            .find(|s| s.content.contains('▲'));
         let body = warning.lines[1]
             .spans
             .iter()
@@ -1022,7 +1028,7 @@ mod tests {
             body: CellBody::Activity(Box::new(activity.clone())),
         };
         let layout = with_ctx(&store, |ctx| activity_layout(&cell, &activity, ctx, 40));
-        assert_eq!(rows(&layout)[1], " ⚠ disk low");
+        assert_eq!(rows(&layout)[1], " ▲ disk low");
         let failed: Activity = serde_json::from_value(serde_json::json!({
             "id": "a2", "kind": "job", "at": 1.0, "text": "job failed",
             "source": "session", "outcome": "failed"

@@ -525,7 +525,7 @@ pub fn activity_word(paint: &Paint<'_>, activity: &ActivityLight) -> Span<'stati
     paint.span(token, activity.label.clone())
 }
 
-/// The identity part: `⏺ needs you · model:effort`, then `⏺ model:effort`, then the cut model.
+/// The identity part: `◐ needs you · model:effort`, then `◐ model:effort`, then the cut model.
 pub fn identity_part(
     paint: &Paint<'_>,
     state: &FooterState,
@@ -795,8 +795,8 @@ mod tests {
             label: "needs you".to_string(),
         };
         let part = identity_part(&paint, &state, &waiting, 90);
-        assert_eq!(plain(&part.text), "◐ needs you · claude-sonnet:high");
-        assert_eq!(plain(part.middle.as_ref().unwrap()), "◐ claude-sonnet:high");
+        assert_eq!(plain(&part.text), "◇ needs you · claude-sonnet:high");
+        assert_eq!(plain(part.middle.as_ref().unwrap()), "◇ claude-sonnet:high");
         assert_eq!(part.priority, 45);
         let idle = ActivityLight {
             tone: "idle".to_string(),

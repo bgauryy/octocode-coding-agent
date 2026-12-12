@@ -319,7 +319,7 @@ fn quotes_and_alerts_use_their_bars_and_labels() {
         theme().style(Token::MdQuoteBorder).fg
     );
     let alert = lay("> [!WARNING]\n> careful now", 40);
-    assert_eq!(text(&alert), ["┃ ⚠ Warning", "┃ careful now"]);
+    assert_eq!(text(&alert), ["┃ ▲ Warning", "┃ careful now"]);
     assert_eq!(style_of(&alert, "careful").fg, None);
     assert_eq!(
         style_of(&alert, "Warning").fg,
@@ -329,7 +329,7 @@ fn quotes_and_alerts_use_their_bars_and_labels() {
         ("NOTE", "ℹ Note"),
         ("TIP", "✦ Tip"),
         ("IMPORTANT", "‼ Important"),
-        ("CAUTION", "⊘ Caution"),
+        ("CAUTION", "✗ Caution"),
     ] {
         assert_eq!(
             rows(&format!("> [!{kind}]\n> x"), 30)[0],
@@ -870,7 +870,7 @@ const NODE_CASES: &[(&str, u16, bool, bool, &[&str])] = &[
         40,
         false,
         false,
-        &["┃ ⚠ Warning", "┃ careful", "", "text"],
+        &["┃ ▲ Warning", "┃ careful", "", "text"],
     ),
     (
         "# Title\n\n- a\n- b\n\n| x | y |\n|---|---|\n| 1 | 2 |\n\nend",

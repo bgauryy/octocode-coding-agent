@@ -491,7 +491,7 @@ fn padded(line: Line<'static>, pad: usize, width: u16) -> Vec<Line<'static>> {
         .collect()
 }
 
-/// `stateMark`: the outcome glyph (`✓ ✗ ◼`, ASCII `+ x #`) in the state's colour; none while it runs.
+/// `stateMark`: the outcome glyph (`✓ ✗ ⊘`, ASCII `+ x #`) in the state's colour; none while it runs.
 fn state_mark(run: Run, ctx: &Ctx<'_>) -> Option<Span<'static>> {
     let (state, token) = match run {
         Run::Running => return None,
@@ -1115,7 +1115,7 @@ mod tests {
         assert_eq!(rows[1], " ".to_string() + &gutter() + "exit 2");
         let stopped = cell_of(bash_message("", json!({ "status": "aborted" })));
         let rows = render(&stopped, 50, 0.0);
-        assert_eq!(rows[0], " ◼ ! cargo test · you");
+        assert_eq!(rows[0], " ⊘ ! cargo test · you");
         assert_eq!(rows[1], " ".to_string() + &gutter() + "interrupted");
         let excluded = cell_of(bash_message(
             "",
@@ -1306,7 +1306,10 @@ mod tests {
         let still = layout_with(&cell, 60, |ctx| ctx.reduced_motion = true);
         let loader = row_text(still.lines.last().unwrap_or(&Line::default()));
         assert!(
-            loader.starts_with(&format!(" {} Running…", glyphs::set().running)),
+            loader.starts_with(&format!(
+                " {} Running…",
+                glyphs::light(&crate::protocol::UiState::Running)
+            )),
             "{loader:?}"
         );
         let store = Store::default();

@@ -150,7 +150,7 @@ mod tests {
     }
 
     #[test]
-    fn the_running_light_ramps_without_focus_and_holds_with_reduced_motion() {
+    fn the_running_light_steps_and_holds_with_reduced_motion() {
         let theme = Theme::octocode_dark(ColorMode::TrueColor);
         let mut store = Store::new();
         store.session.streaming = true;
@@ -161,11 +161,13 @@ mod tests {
             let area = Rect::new(0, 0, 80, Footer.desired_height(&ctx, 80));
             let mut buf = Buffer::empty(area);
             Footer.render(&ctx, area, &mut buf, &mut ViewState::new());
-            assert_eq!(buf[(0, 1)].symbol(), "⏺");
-            buf[(0, 1)].fg
+            let symbol = buf[(0, 1)].symbol().to_string();
+            (symbol, buf[(0, 1)].fg)
         };
-        // Steps of the green ramp differ (unfocused too); reduced motion holds one colour.
-        assert_ne!(style_at(0.0, false, false), style_at(600.0, false, false));
-        assert_eq!(style_at(0.0, true, true), style_at(600.0, true, true));
+        // The phase circle steps (unfocused too) in one colour; reduced motion freezes on `◐`.
+        assert_ne!(style_at(0.0, true, false).0, style_at(110.0, true, false).0);
+        assert_eq!(style_at(0.0, true, false).1, style_at(110.0, true, false).1);
+        assert_eq!(style_at(0.0, true, true), style_at(110.0, true, true));
+        assert_eq!(style_at(110.0, true, true).0, "◐");
     }
 }
