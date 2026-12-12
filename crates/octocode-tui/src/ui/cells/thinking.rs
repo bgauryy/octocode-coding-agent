@@ -179,7 +179,7 @@ mod tests {
     use super::super::notice::testing::*;
     use super::*;
     use crate::store::Store;
-    use ratatui::style::Modifier;
+    use crate::ui::design::Emphasis;
 
     fn run<'a>(ids: &'a [&'a str], text: &'a str) -> Run<'a> {
         Run {
@@ -226,7 +226,7 @@ mod tests {
                     .iter()
                     .find(|span| span.content.contains("first"))
             });
-        assert!(body.is_some_and(|span| span.style.add_modifier.contains(Modifier::ITALIC)));
+        assert!(body.is_some_and(|span| span.style.add_modifier.contains(Emphasis::Italic.modifier())));
     }
 
     #[test]

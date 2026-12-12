@@ -23,6 +23,7 @@ pub mod footer;
 pub mod inline;
 pub mod interact;
 pub mod layers;
+pub mod list_row;
 pub mod markdown;
 pub mod mermaid;
 pub mod modals;

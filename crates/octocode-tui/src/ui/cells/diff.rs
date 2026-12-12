@@ -7,7 +7,7 @@
 //! themes that paint tool backgrounds; word emphasis only for equal-sized change blocks of at most 8 lines per side,
 //! never for rewrites (under half the line shared) or pairs over 16 KiB; tabs become three spaces.
 
-use crate::ui::design::Stress as _;
+use crate::ui::design::{DiffRole, Stress as _};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
@@ -178,18 +178,11 @@ struct DiffRow {
     content: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RawColor {
-    Context,
-    Accent,
-    Muted,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Segment {
     Raw {
         text: String,
-        color: RawColor,
+        role: DiffRole,
         file: Option<String>,
     },
     Context(Vec<DiffRow>),
@@ -259,7 +252,7 @@ fn parse_segments(text: &str) -> Vec<Segment> {
             None => {
                 segments.push(Segment::Raw {
                     text: lines[index].to_string(),
-                    color: RawColor::Context,
+                    role: DiffRole::Context,
                     file: None,
                 });
                 index += 1;
@@ -334,7 +327,7 @@ fn parse_unified(text: &str) -> Vec<Segment> {
             in_hunk = true;
             segments.push(Segment::Raw {
                 text: line.to_string(),
-                color: RawColor::Accent,
+                role: DiffRole::Hunk,
                 file: None,
             });
             index += 1;
@@ -342,7 +335,7 @@ fn parse_unified(text: &str) -> Vec<Segment> {
             in_hunk = false;
             segments.push(Segment::Raw {
                 text: line.to_string(),
-                color: RawColor::Accent,
+                role: DiffRole::Hunk,
                 file: head_file(line),
             });
             index += 1;
@@ -350,7 +343,7 @@ fn parse_unified(text: &str) -> Vec<Segment> {
             let file = line.starts_with("+++ ").then(|| head_file(line)).flatten();
             segments.push(Segment::Raw {
                 text: line.to_string(),
-                color: RawColor::Muted,
+                role: DiffRole::Meta,
                 file,
             });
             index += 1;
@@ -555,26 +548,24 @@ fn changed_line(
     tints: Option<&Tints>,
     ctx: &Ctx<'_>,
 ) -> Line<'static> {
-    let token = if added {
-        Token::ToolDiffAdded
+    let color = ctx.theme.style(if added {
+        DiffRole::Added.token()
     } else {
-        Token::ToolDiffRemoved
-    };
-    let color = ctx.theme.style(token);
+        DiffRole::Removed.token()
+    });
     let sign = if added { '+' } else { '-' };
     let body = match highlighted {
         Some(spans) => spans.clone(),
         None => vec![Span::styled(row.content.clone(), color)],
     };
-    let label = Span::styled(
-        if unified {
-            sign.to_string()
-        } else {
-            format!("{sign}{} ", row.line_num)
-        },
-        color,
-    );
-    let mut spans = vec![label];
+    // The sign carries the role colour; the line number is a dim gutter.
+    let mut spans = vec![Span::styled(sign.to_string(), color)];
+    if !unified {
+        spans.push(Span::styled(
+            format!("{} ", row.line_num),
+            color.emphasize(crate::ui::design::Emphasis::Dim),
+        ));
+    }
     match tints {
         Some(tints) => {
             let line_bg = Style::default().bg(tints.line(added));
@@ -610,17 +601,13 @@ pub fn render_diff(text: &str, file_path: Option<&str>, ctx: &Ctx<'_>) -> Vec<Li
     let mut out: Vec<Line<'static>> = Vec::new();
     for segment in segments {
         match segment {
-            Segment::Raw { text, color, file } => {
+            Segment::Raw { text, role, file } => {
                 if file_path.is_none()
                     && let Some(file) = file
                 {
                     language = language_of_path(&file);
                 }
-                let style = match color {
-                    RawColor::Context => context_style,
-                    RawColor::Accent => ctx.theme.style(Token::Accent),
-                    RawColor::Muted => ctx.theme.style(Token::Muted),
-                };
+                let style = ctx.theme.style(role.token());
                 out.push(Line::from(Span::styled(text, style)));
             }
             Segment::Context(rows) => {
@@ -780,7 +767,7 @@ pub fn block_lines(block: &DiffBlock, ctx: &Ctx<'_>) -> Vec<StyledLine> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::style::Modifier;
+    use crate::ui::design::Emphasis;
     use std::time::Instant;
 
     use ratatui::style::Color;
@@ -875,7 +862,7 @@ mod tests {
             let bold: String = lines[1]
                 .spans
                 .iter()
-                .filter(|span| span.style.add_modifier.contains(Modifier::BOLD))
+                .filter(|span| span.style.add_modifier.contains(Emphasis::Strong.modifier()))
                 .map(|span| span.content.as_ref())
                 .collect();
             assert_eq!(bold, "beta");
@@ -890,7 +877,7 @@ mod tests {
                 lines[1]
                     .spans
                     .iter()
-                    .all(|span| !span.style.add_modifier.contains(Modifier::BOLD))
+                    .all(|span| !span.style.add_modifier.contains(Emphasis::Strong.modifier()))
             );
         });
     }
@@ -903,7 +890,7 @@ mod tests {
                 lines
                     .iter()
                     .flat_map(|line| &line.spans)
-                    .all(|span| !span.style.add_modifier.contains(Modifier::BOLD))
+                    .all(|span| !span.style.add_modifier.contains(Emphasis::Strong.modifier()))
             );
         });
     }
@@ -1006,7 +993,7 @@ mod tests {
             let bold: String = lines[1]
                 .spans
                 .iter()
-                .filter(|span| span.style.add_modifier.contains(Modifier::BOLD))
+                .filter(|span| span.style.add_modifier.contains(Emphasis::Strong.modifier()))
                 .map(|span| span.content.as_ref())
                 .collect();
             assert_eq!(bold, "ケース");
