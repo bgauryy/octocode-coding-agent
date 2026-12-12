@@ -89,12 +89,11 @@ export class ModelRuntime extends ModelCatalog implements Models {
 	/** Why the last provider-registration or live-reload refresh failed; getError shows it until one succeeds. */
 	private readonly reloadErrors = new ReloadErrors();
 	private readonly credentialRefresh = new CredentialNetworkRefresh((o) => this.refresh(o), this.reloadErrors.set);
-	private readonly liveReload: RuntimeLiveReload;
+	private readonly liveReload?: RuntimeLiveReload;
 	private readonly pins: ProviderPins;
 	/** Serves requests whose provider a reload removed. */
 	private readonly requestHost: ModelRequestHost;
-
-	private constructor(parts: ModelRuntimeParts) {
+	private constructor(parts: ModelRuntimeParts, liveReload: boolean) {
 		super();
 		const { credentials, config, modelsPath, modelsStore, providers, project } = parts;
 		this.project = project;
@@ -119,6 +118,7 @@ export class ModelRuntime extends ModelCatalog implements Models {
 			this.refresh({ allowNetwork: false }).then(() => this.reloadErrors.set(undefined), this.reloadErrors.set);
 		});
 		this.rebuildProviders();
+		if (!liveReload) return;
 		this.liveReload = new RuntimeLiveReload({
 			modelsPath,
 			project,
@@ -136,7 +136,7 @@ export class ModelRuntime extends ModelCatalog implements Models {
 	}
 
 	static async create(options: CreateModelRuntimeOptions = {}): Promise<ModelRuntime> {
-		const runtime = new ModelRuntime(await loadModelRuntimeParts(options));
+		const runtime = new ModelRuntime(await loadModelRuntimeParts(options), options.liveReload !== false);
 		try {
 			runtime.rebuildProviders();
 			await refreshOnCreate((refreshOptions) => runtime.refresh(refreshOptions), runtime.modelNetworkEnabled, options);
@@ -150,7 +150,7 @@ export class ModelRuntime extends ModelCatalog implements Models {
 	/** Stop watching models.json and the credential file; requests and the last availability snapshot stay. Idempotent. */
 	dispose(): void {
 		this.credentialRefresh.dispose();
-		this.liveReload.dispose();
+		this.liveReload?.dispose();
 		this.reloadErrors.clearListeners();
 		this.pins.clearListeners();
 	}
@@ -333,7 +333,7 @@ export class ModelRuntime extends ModelCatalog implements Models {
 	}
 
 	refresh(options: RuntimeRefreshOptions = {}): Promise<ModelsRefreshResult> {
-		this.liveReload.syncSources();
+		this.liveReload?.syncSources();
 		return this.applyRefresh(options);
 	}
 

@@ -229,8 +229,11 @@ describe("deferred declaration", () => {
 			parameters: { properties: Record<string, unknown>; required: string[] };
 			validationHint: (failure: { envelope: boolean; properties: string[] }) => string;
 		};
-		// The thin declaration has no schema for an entry.
-		expect(thin.parameters.properties.items).toEqual({ type: "array" });
+		// The thin declaration keeps the stripped entry shape (without field descriptions).
+		expect(thin.parameters.properties.items).toMatchObject({
+			type: "array",
+			items: { type: "object", properties: { title: { type: "string" } } },
+		});
 		expect(thin.parameters.required).toEqual(["op", "reason"]);
 		// A refused call returns the declared schema with its typed entry, not the looser one calls are validated against.
 		const hint = thin.validationHint({ envelope: false, properties: ["op"] });

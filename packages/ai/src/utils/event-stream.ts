@@ -95,6 +95,10 @@ export class EventStream<T, R = T> implements AsyncIterable<T> {
 		return stream.result();
 	}
 
+	protected get resultOnly(): boolean {
+		return this.queue === undefined;
+	}
+
 	result(): Promise<R> {
 		return this.finalResultPromise;
 	}
@@ -130,6 +134,11 @@ export class AssistantMessageEventStream extends EventStream<AssistantMessageEve
 			},
 		);
 		this.delivery = delivery;
+	}
+
+	/** Runtime delivery snapshots the partial on push. A result-only caller discards it altogether. */
+	get canReusePartial(): boolean {
+		return this.delivery !== undefined || this.resultOnly;
 	}
 
 	/** A producer can pause between chunks without imposing any wait on standalone streams. */

@@ -15,6 +15,7 @@ import {
 	SKILL_SNAPSHOT_FILE_ENV,
 	SUBAGENT_ENV,
 } from "@octocodeai/octocode-common/env";
+import { withFilePolling } from "@octocodeai/octocode-common/watch-file";
 import { normalizePath } from "@octocodeai/octocode-common/paths";
 import { normalizeSessionName, parseArgs, printHelp } from "../cli/args.ts";
 import { listModels } from "../cli/list-models.ts";
@@ -73,15 +74,23 @@ interface SessionRunContext {
 }
 
 export function runSession(args: string[], context: SessionRunContext): Promise<void> {
-	return exitOnNoInput(() => runSessionUnguarded(args, context));
+	return exitOnNoInput(() => {
+		const parsed = parseArgs(args);
+		const mode = resolveAppMode(parsed, process.stdin.isTTY, process.stdout.isTTY);
+		const run = () => runSessionUnguarded(args, context, parsed, mode);
+		// Node joins even an unref'ed watcher worker at shutdown. A stalled macOS FSEvents
+		// registration can then trap a finished headless run in uv__fsevents_close.
+		return process.platform === "darwin" && mode !== "interactive" ? withFilePolling(run) : run();
+	});
 }
 
 async function runSessionUnguarded(
 	args: string[],
 	{ cwd, agentDir, offlineMode, nativeFeatures }: SessionRunContext,
+	parsed: ReturnType<typeof parseArgs>,
+	initialMode: ReturnType<typeof resolveAppMode>,
 ): Promise<void> {
 	const crashHandlers = onceInstalledCrashHandlers();
-	const parsed = parseArgs(args);
 	const skillSnapshotFile = process.env[SKILL_SNAPSHOT_FILE_ENV];
 	const skillResourceSnapshot =
 		envFlag(process.env, SUBAGENT_ENV) && skillSnapshotFile
@@ -132,7 +141,7 @@ async function runSessionUnguarded(
 		process.exit(0);
 	}
 
-	let appMode = resolveAppMode(parsed, process.stdin.isTTY, process.stdout.isTTY);
+	let appMode = initialMode;
 	if (appMode !== "interactive" && hostChannelFd() !== undefined) {
 		// The launcher's list of non-interactive starts (`cli/launch-routes.ts`) missed this one: it owns the terminal.
 		console.error(

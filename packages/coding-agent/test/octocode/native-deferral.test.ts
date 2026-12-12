@@ -76,7 +76,14 @@ describe("native tool deferral", () => {
 			properties: {
 				reason: { type: "string" },
 				op: { type: "string", enum: ["search", "fetch"] },
-				queries: { type: "array" },
+				queries: {
+					type: "array",
+					items: {
+						type: "object",
+						properties: { url: { type: "string" } },
+						required: ["url"],
+					},
+				},
 			},
 			required: ["reason", "op"],
 		});

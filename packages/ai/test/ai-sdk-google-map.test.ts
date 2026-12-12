@@ -162,4 +162,22 @@ describe("Gemini SDK migration", () => {
 		expect(observer).toHaveBeenCalledOnce();
 		expect(observer).toHaveBeenCalledWith(event, model);
 	});
+	it("announces the reply with start before its first content event", async () => {
+		const chunk = {
+			candidates: [{ index: 0, content: { role: "model", parts: [{ text: "hi" }] }, finishReason: "STOP" }],
+		};
+		const fetch = vi.fn<typeof globalThis.fetch>(
+			async () =>
+				new Response(`data: ${JSON.stringify(chunk)}\n\n`, { headers: { "content-type": "text/event-stream" } }),
+		);
+		const types: string[] = [];
+		for await (const event of stream(
+			model,
+			normalizeContext({ messages: [{ role: "user", content: "hi", timestamp: 0 }] }),
+			{ apiKey: "test", fetch },
+		))
+			types.push(event.type);
+		expect(types.filter((type) => type === "start")).toHaveLength(1);
+		expect(types.indexOf("start")).toBeLessThan(types.indexOf("text_start"));
+	});
 });

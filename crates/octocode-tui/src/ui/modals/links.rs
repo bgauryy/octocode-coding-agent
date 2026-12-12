@@ -1,10 +1,11 @@
 //! `/links`: the links the client drew in the transcript, newest first. Each frame records the link regions
 //! the base screen registered (`view.interact.links()`, the single source of truth for click rectangles), bottom-most
 //! first, and keeps the ones that scrolled away behind them. Enter asks the host to open the link (`open`); `c`
-//! copies the destination, `m` the Markdown link, `p` the path of a file link. The host owns opening and the
+//! copies the destination, `m` the Markdown link, `p` the file path, and `l` its location. The host owns opening and the
 //! allow-list (it opens only targets it sent).
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
+use std::collections::HashSet;
 
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -24,29 +25,43 @@ use super::list_kit::{ListOutcome, ListRow, ListState, frame, hint_line, key_tex
 /// Links remembered at most.
 const MAX_LINKS: usize = 200;
 
-/// `file:///abs/path#L12` as `(path, line)`.
-fn file_location(url: &str) -> Option<(String, Option<u32>)> {
+/// Match the editor handoff's positive `#Lline[:column]` fragment. Other anchors are not positions.
+fn position(fragment: &str) -> Option<&str> {
+    let value = fragment.strip_prefix('L')?;
+    let (line, column) = value
+        .split_once(':')
+        .map_or((value, None), |(l, c)| (l, Some(c)));
+    let valid = |n: &str| {
+        !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit()) && n.parse::<u32>().is_ok()
+    };
+    (valid(line) && column.is_none_or(valid)).then_some(value)
+}
+
+fn file_location(url: &str, include_position: bool) -> Option<String> {
     let parsed = url::Url::parse(url).ok()?;
     if parsed.scheme() != "file" {
         return None;
     }
-    let path = parsed.to_file_path().ok()?.to_string_lossy().into_owned();
-    let line = parsed
-        .fragment()
-        .and_then(|fragment| fragment.strip_prefix('L'))
-        .and_then(|digits| digits.split(['C', ':']).next())
-        .and_then(|digits| digits.parse().ok());
-    Some((path, line))
+    let mut path = parsed
+        .to_file_path()
+        .ok()?
+        .into_os_string()
+        .into_string()
+        .ok()?;
+    if path.chars().any(char::is_control) {
+        return None;
+    }
+    if include_position && let Some(pos) = parsed.fragment().and_then(position) {
+        path.push(':');
+        path.push_str(pos);
+    }
+    Some(path)
 }
 
-/// How a link reads in the list: a file link as `path:line`, anything else as its URL.
+/// How a link reads in the list: a file link as `path:line:column`, anything else as its URL.
 pub fn display(url: &str) -> String {
-    let text = match file_location(url) {
-        Some((path, Some(line))) => format!("{path}:{line}"),
-        Some((path, None)) => path,
-        None => url.to_string(),
-    };
-    sanitize_terminal_text(&text).into_owned()
+    let location = file_location(url, true);
+    sanitize_terminal_text(location.as_deref().unwrap_or(url)).into_owned()
 }
 
 /// The Markdown link `[label](url)` with the brackets and parentheses escaped as `/links` copies it.
@@ -67,7 +82,6 @@ pub struct LinksLayer {
     list: RefCell<ListState>,
     /// The destination under the cursor, so a reorder keeps the selection on it.
     selected_url: RefCell<Option<String>>,
-    seen_regions: Cell<usize>,
 }
 
 impl LinksLayer {
@@ -77,30 +91,25 @@ impl LinksLayer {
             links: RefCell::new(Vec::new()),
             list: RefCell::new(ListState::default()),
             selected_url: RefCell::new(None),
-            seen_regions: Cell::new(0),
         }
     }
 
     /// Records the link regions of this frame: bottom-most (newest) first, then those no longer on screen.
     fn record(&self, view: &ViewState) {
-        let mut visible: Vec<(u16, u16, String)> = Vec::new();
-        for (rect, url) in view.interact.links() {
-            visible.push((rect.y, rect.x, url.to_string()));
-        }
-        self.seen_regions.set(visible.len());
-        visible.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
-        let mut merged: Vec<String> = Vec::new();
-        for (_, _, url) in visible {
-            if !merged.contains(&url) {
-                merged.push(url);
-            }
-        }
-        for url in self.links.borrow().iter() {
-            if !merged.contains(url) {
-                merged.push(url.clone());
-            }
-        }
-        merged.truncate(MAX_LINKS);
+        let mut visible: Vec<_> = view.interact.links().collect();
+        visible.sort_by_key(|(rect, _)| std::cmp::Reverse((rect.y, rect.x)));
+        // Wrapped fragments share a URL. Deduplicate before copying, and stop at the history cap.
+        let mut seen = HashSet::new();
+        let previous = self.links.borrow();
+        let merged: Vec<_> = visible
+            .into_iter()
+            .map(|(_, url)| url)
+            .chain(previous.iter().map(String::as_str))
+            .filter(|url| seen.insert(*url))
+            .take(MAX_LINKS)
+            .map(str::to_owned)
+            .collect();
+        drop(previous);
         let mut list = self.list.borrow_mut();
         let selected_url = self.selected_url.borrow().clone();
         match selected_url.and_then(|url| merged.iter().position(|candidate| *candidate == url)) {
@@ -151,8 +160,12 @@ impl LinksLayer {
             ));
             hints.push(hint("c", "copy", 1));
             hints.push(hint("m", "markdown", 2));
-            if url.as_deref().and_then(file_location).is_some() {
+            if url
+                .as_deref()
+                .is_some_and(|url| file_location(url, false).is_some())
+            {
                 hints.push(hint("p", "path", 3));
+                hints.push(hint("l", "location", 3));
             }
         }
         hints.push(hint(
@@ -192,7 +205,7 @@ impl Component for LinksLayer {
             height: inner.height - 1,
             ..inner
         };
-        let links = self.links.borrow().clone();
+        let links = self.links.borrow();
         if links.is_empty() {
             buf.set_line(
                 body.x,
@@ -242,8 +255,8 @@ impl Layer for LinksLayer {
             match ch {
                 'c' => return self.copy(url),
                 'm' => return self.copy(markdown_link(&display(&url), &url)),
-                'p' => {
-                    if let Some((path, _)) = file_location(&url) {
+                'p' | 'l' => {
+                    if let Some(path) = file_location(&url, ch == 'l') {
                         return self.copy(path);
                     }
                     return KeyOutcome::consumed();
@@ -363,6 +376,64 @@ mod tests {
     }
 
     #[test]
+    fn distinguishes_columns_and_copies_the_exact_selected_location() {
+        let mut store = Store::new();
+        let id = store.overlay.push(crate::store::OverlayKind::Links);
+        let mut layer = LinksLayer::new(id);
+        let links = [
+            (2, "file:///work/a%20b.rs#L12:3"),
+            (5, "file:///work/a%20b.rs#L12:8"),
+        ];
+        let shown = text(&draw(&layer, &store, &links, 80));
+        assert!(shown.contains("/work/a b.rs:12:3"), "{shown}");
+        assert!(shown.contains("/work/a b.rs:12:8"), "{shown}");
+        layer.handle_key(&press(KeyCode::Down), &store);
+        let effects = run(
+            layer.handle_key(&press(KeyCode::Char('l')), &store),
+            &mut store,
+        );
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::CopyToClipboard(copied)] if copied == "/work/a b.rs:12:3"
+        ));
+    }
+
+    #[test]
+    fn location_matches_editor_fragments_and_rejects_control_characters() {
+        let url = "file:///work/src/a.rs#L12:3";
+        assert_eq!(file_location(url, false).as_deref(), Some("/work/src/a.rs"));
+        assert_eq!(
+            markdown_link(&display(url), url),
+            "[/work/src/a.rs:12:3](file:///work/src/a.rs#L12:3)"
+        );
+        for fragment in ["L0", "L12:0", "L02", "L12:3:4", "notes"] {
+            assert_eq!(
+                display(&format!("file:///work/a.rs#{fragment}")),
+                "/work/a.rs"
+            );
+        }
+        assert!(file_location("file:///work/a%0Ab.rs#L12:3", true).is_none());
+    }
+
+    #[test]
+    fn repeated_regions_count_once_and_only_the_newest_destinations_survive() {
+        let store = Store::new();
+        let layer = LinksLayer::new(1);
+        let urls: Vec<_> = (0..MAX_LINKS + 5)
+            .map(|i| format!("https://example.org/{i}"))
+            .collect();
+        let regions: Vec<_> = urls
+            .iter()
+            .enumerate()
+            .flat_map(|(i, url)| [(u16::try_from(i).expect("row"), url.as_str()); 2])
+            .collect();
+        draw(&layer, &store, &regions, 80);
+        let links = layer.links.borrow();
+        assert_eq!(links.len(), MAX_LINKS);
+        assert!(links.iter().eq(urls.iter().rev().take(MAX_LINKS)));
+    }
+
+    #[test]
     fn enter_sends_open_for_the_selected_link_and_closes() {
         let mut store = Store::new();
         let id = store.overlay.push(crate::store::OverlayKind::Links);
@@ -409,17 +480,19 @@ mod tests {
     }
 
     #[test]
-    fn p_does_nothing_for_a_web_link() {
+    fn file_shortcuts_do_nothing_for_a_web_link() {
         let mut store = Store::new();
         let id = store.overlay.push(crate::store::OverlayKind::Links);
         let mut layer = LinksLayer::new(id);
         draw(&layer, &store, &LINKS, 80);
-        let effects = run(
-            layer.handle_key(&press(KeyCode::Char('p')), &store),
-            &mut store,
-        );
-        assert!(effects.is_empty());
-        assert!(store.overlay.top().is_some());
+        for key in ['l', 'p'] {
+            let effects = run(
+                layer.handle_key(&press(KeyCode::Char(key)), &store),
+                &mut store,
+            );
+            assert!(effects.is_empty());
+            assert!(store.overlay.top().is_some());
+        }
     }
 
     #[test]
@@ -429,7 +502,7 @@ mod tests {
         let mut layer = LinksLayer::new(id);
         draw(&layer, &store, &LINKS, 80);
         for modifiers in [KeyModifiers::ALT, KeyModifiers::SUPER] {
-            for letter in ['c', 'm', 'p'] {
+            for letter in ['c', 'm', 'p', 'l'] {
                 let key = KeyEvent::new(KeyCode::Char(letter), modifiers);
                 let effects = run(layer.handle_key(&key, &store), &mut store);
                 assert!(effects.is_empty(), "{modifiers:?}+{letter}: {effects:?}");

@@ -47,7 +47,12 @@ async function runModelsList(args: string[]): Promise<void> {
 		else throw new Error(`Unknown models list argument: ${arg}`);
 	}
 	const { settings, project } = providerCommandContext(process.cwd());
-	const runtime = await ModelRuntime.create({ allowModelNetwork: false, readOnlyCredentials: true, project });
+	const runtime = await ModelRuntime.create({
+		liveReload: false,
+		allowModelNetwork: false,
+		readOnlyCredentials: true,
+		project,
+	});
 	try {
 		applyProviderVisibility(runtime, settings);
 		const disabled = new Set(settings.getDisabledProviders());
@@ -144,7 +149,7 @@ export async function runModelDiscoveryCommand(args: string[]): Promise<boolean>
 		const signal = AbortSignal.timeout(60_000);
 		// As a session does: the `providerSources` setting decides whether Pi's files are read.
 		const { project } = providerCommandContext(process.cwd());
-		const runtime = await ModelRuntime.create({ allowModelNetwork: false, signal, project });
+		const runtime = await ModelRuntime.create({ liveReload: false, allowModelNetwork: false, signal, project });
 		try {
 			const ids = providerId ? [providerId] : runtime.getProviders().map((provider) => provider.id);
 			// Bound concurrency; vendor failures remain separate results.

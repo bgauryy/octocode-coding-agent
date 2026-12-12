@@ -165,6 +165,19 @@ export function streamSdk(
 			const process = sdkEventProcessor(output, stream, completions.emptyToolInputs);
 			let started = false;
 			let streamError: unknown;
+			// Consumers (the agent loop, the model-wait watch) key a reply on `start`; raw-chunk mappings push content
+			// before the SDK's `start-step`, so the first content event announces the reply itself.
+			const pushEvent = stream.push.bind(stream);
+			const ensureStarted = () => {
+				if (started) return;
+				started = true;
+				output.usage.lowerBound = true;
+				pushEvent({ type: "start", partial: output });
+			};
+			stream.push = (event) => {
+				if (event.type !== "start" && event.type !== "done" && event.type !== "error") ensureStarted();
+				pushEvent(event);
+			};
 			for await (const part of partsOf(result.stream)) {
 				if (stream.pendingDelivery) await stream.pendingDelivery;
 				options.signal?.throwIfAborted();
@@ -173,11 +186,7 @@ export function streamSdk(
 					streamError ??= part.error;
 					continue;
 				}
-				if (part.type === "start-step" && !started) {
-					started = true;
-					output.usage.lowerBound = true;
-					stream.push({ type: "start", partial: output });
-				}
+				if (part.type === "start-step") ensureStarted();
 				if (part.type === "raw") await options.onProviderStreamEvent?.(part.rawValue, model);
 				if (part.type === "finish-step") {
 					output.responseId = part.response.id;

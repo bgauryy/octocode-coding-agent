@@ -138,3 +138,24 @@ export const entryAccepted = Type.Object(
 	},
 	{ additionalProperties: false },
 );
+
+/**
+ * An entry as models send it, read as meant: `parent` is `parentId`, and a priority is `0..3` or `P0..P3` for `p0..p3`.
+ * Run before any field is checked, so one call carries every correction. Anything else is left for the checks to refuse.
+ */
+export function normalizeEntry<T extends Record<string, unknown>>(entry: T): T {
+	if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return entry;
+	const { parent, ...rest } = entry as Record<string, unknown>;
+	const out: Record<string, unknown> = rest;
+	if (parent !== undefined) {
+		if (rest.parentId !== undefined && rest.parentId !== parent)
+			throw new Error("parent and parentId differ. Send parentId only.");
+		out.parentId = parent;
+	}
+	const { priority } = out;
+	if (typeof priority === "number") {
+		if (Number.isInteger(priority) && priority >= 0 && priority < PRIORITIES.length)
+			out.priority = PRIORITIES[priority];
+	} else if (typeof priority === "string" && /^P[0-3]$/.test(priority)) out.priority = priority.toLowerCase();
+	return out as T;
+}

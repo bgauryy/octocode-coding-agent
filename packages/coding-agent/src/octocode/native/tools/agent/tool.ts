@@ -96,7 +96,12 @@ function surfaceOf(tool: ToolDefinition): ToolDefinition {
 			async execute(id, params, signal, onUpdate, ctx) {
 				const { reason, ...fields } = params as Record<string, unknown>;
 				if (fields[TASKS_FIELD] === undefined) return tool.execute(id, params, signal, onUpdate, ctx);
-				return runBatch(tool, id, fields, typeof reason === "string" ? reason : undefined, { signal, onUpdate, ctx });
+				return runBatch(tool, id, fields, typeof reason === "string" ? reason : undefined, {
+					signal,
+					onUpdate,
+					ctx,
+					validationHint: base.validationHint,
+				});
 			},
 			// A batch lists its goals; a single task draws as the task tool does.
 			display(input) {

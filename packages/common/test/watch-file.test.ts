@@ -1,9 +1,10 @@
+import { AsyncResource } from "node:async_hooks";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { watchFileChanges } from "../src/watch-file.ts";
+import { watchFileChanges, withFilePolling } from "../src/watch-file.ts";
 
 // These tests are about when `watchFileChanges` re-arms, polls and backstops, and they drive the native watcher itself
 // (spies, a silent one, an error): so they run it over a watcher made on this thread. The shared pool and its worker are
@@ -219,6 +220,26 @@ describe("watchFileChanges", { timeout: NATIVE_MS + 10_000 }, () => {
 		await settle();
 		expect(native).not.toHaveBeenCalled();
 		expect(onChange).not.toHaveBeenCalled();
+	});
+
+	it("keeps polling scoped to the headless operation across awaits and sees replacements", async () => {
+		const file = path.join(tempDir(), "models.json");
+		fs.writeFileSync(file, "{}");
+		fake = driveNative();
+		const rpc = new AsyncResource("existing RPC channel");
+		const changed = await withFilePolling(async () => {
+			await Promise.resolve();
+			return rpc.runInAsyncScope(() => watch(file, { intervalMs: 20 }));
+		});
+		rpc.emitDestroy();
+		expect(fake.native).not.toHaveBeenCalled();
+		watch(file);
+		expect(fake.native).toHaveBeenCalledOnce();
+		await vi.waitFor(() => expect(changed).toHaveBeenCalled());
+		changed.mockClear();
+		replace(file, '{"updated":true}');
+		await vi.waitFor(() => expect(changed).toHaveBeenCalled());
+		expect(fake.native).toHaveBeenCalledOnce();
 	});
 
 	it("polls from the start where the native watcher is unreliable, replacements included", async () => {

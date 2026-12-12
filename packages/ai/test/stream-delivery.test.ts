@@ -54,6 +54,42 @@ describe("stream delivery", () => {
 		expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
 	});
 
+	it("preserves each offline prefix for a delayed runtime reader across block boundaries", async () => {
+		const { signal } = new AbortController();
+		const delivery = new StreamDelivery(256, signal);
+		const stream = new AssistantMessageEventStream(delivery);
+		const target = message();
+		target.content = Array.from({ length: 40 }, () => ({ type: "text", text: "abcdefgh" }));
+		await streamWithDeltas(stream, target, 1, 1, undefined, signal);
+		let deltas = 0;
+		for await (const event of stream) {
+			delivery.receive(event);
+			if (event.type === "start") expect(event.partial.content).toEqual([]);
+			if (event.type !== "text_delta") continue;
+			expect(event.partial.content).toHaveLength(event.contentIndex + 1);
+			expect(event.partial.content.at(-1)).toEqual({ type: "text", text: deltas++ % 2 === 0 ? "abcd" : "abcdefgh" });
+		}
+		delivery.close();
+		expect(deltas).toBe(80);
+	});
+
+	it("allows cancellation during an unpaced offline burst without a runtime window", async () => {
+		const controller = new AbortController();
+		const stream = new AssistantMessageEventStream();
+		const target = message();
+		target.content = [{ type: "text", text: "abcd".repeat(4096) }];
+		const abort = setImmediate(() => controller.abort());
+		try {
+			await streamWithDeltas(stream, target, 1, 1, undefined, controller.signal);
+			const result = await stream.result();
+			expect(result.stopReason).toBe("aborted");
+			const block = result.content[0];
+			expect(block?.type === "text" && block.text.length).toBeLessThan(4096 * 4);
+		} finally {
+			clearImmediate(abort);
+		}
+	});
+
 	it("pauses the offline provider without prebuilding chunks and aborts its pacing timer", async () => {
 		const controller = new AbortController();
 		const delivery = new StreamDelivery(1, controller.signal);

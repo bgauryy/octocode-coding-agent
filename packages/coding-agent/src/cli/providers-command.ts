@@ -88,6 +88,7 @@ export async function runProvidersCommand(args: string[], context: { cwd: string
 	}
 	const { settings, project } = providerCommandContext(context.cwd);
 	const runtime = await ModelRuntime.create({
+		liveReload: false,
 		allowModelNetwork: false,
 		refreshOnCreate: false,
 		project,

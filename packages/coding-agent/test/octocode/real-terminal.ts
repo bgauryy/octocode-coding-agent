@@ -522,9 +522,15 @@ export async function disposeTerminals(): Promise<void> {
  * The session's own answer to "is anything running?" (`ctx.isIdle()`, the check `/quit` asks before it stops a reply),
  * through its local API; undefined until the API is up. The sandbox's Octocode home is under its `HOME`.
  */
-export async function sessionState(term: Pick<RealTerminal, "box" | "pid">): Promise<string | undefined> {
+export async function sessionState(term: Pick<RealTerminal, "box" | "pid" | "watch">): Promise<string | undefined> {
 	const folder = apiDir({ OCTOCODE_HOME: path.join(term.box.home, ".octocode", "octocodecode") });
-	const instance = listInstances(folder).find((each) => each.pid === term.pid);
+	// In native mode the original CLI waits for the Rust launcher, whose Node child owns the API.
+	// Match only that host in this terminal's process tree, never a subagent or another session.
+	const instance = listInstances(folder).find(({ pid }) => {
+		if (pid === term.pid) return true;
+		const host = term.watch.seen.get(pid);
+		return host !== undefined && term.watch.seen.get(host.ppid)?.ppid === term.pid;
+	});
 	if (!instance) return undefined;
 	try {
 		return (await new ApiClient(instance).call<{ state: string }>("status")).state;

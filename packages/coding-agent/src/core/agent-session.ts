@@ -185,7 +185,9 @@ export class AgentSession extends AgentSessionControl implements AgentSessionApi
 					getSummarizationRequestAuth: (requestModel, requestSignal) =>
 						this._getSummarizationRequestAuth(requestModel, requestSignal),
 					summarizationRetryCallbacks: (source) => this._summarizationRetryCallbacks(source),
-					cooldownWait: (wait) => this._c?.agentEvents.modelWait.cooldown(wait),
+					// Compaction streams emit no agent events, so a finished wait must not arm the silence timer.
+					cooldownWait: (wait) =>
+						wait ? this._c?.agentEvents.modelWait.cooldown(wait) : this._c?.agentEvents.modelWait.stop(),
 				},
 				preparation,
 				model,

@@ -14,6 +14,20 @@ export interface WatchFileOptions {
 	backstopMs?: number;
 }
 
+// Watchers are shared by the whole process. RPC and native callbacks can enter through
+// async resources created before the session, so an async-local flag misses subscriptions.
+let pollingRuns = 0;
+
+/** Use stat polling for new file subscriptions until the last headless run finishes. */
+export async function withFilePolling<T>(run: () => Promise<T>): Promise<T> {
+	pollingRuns++;
+	try {
+		return await run();
+	} finally {
+		pollingRuns--;
+	}
+}
+
 const DEFAULT_BACKSTOP_MS = 10_000;
 
 type Signature = string | undefined;
@@ -39,7 +53,7 @@ export function watchFileChanges(file: string, onChange: () => void, options: Wa
 	const backstopMs = options.backstopMs ?? DEFAULT_BACKSTOP_MS;
 	let watcher: (() => void) | undefined;
 	let polling = false;
-	let unreliable = options.poll === true;
+	let unreliable = options.poll === true || pollingRuns > 0;
 	let stopped = false;
 	let settle: ReturnType<typeof setTimeout> | undefined;
 	let pollTimer: ReturnType<typeof setTimeout> | undefined;

@@ -59,6 +59,7 @@ async function missingProviderStep(cwd: string, settingsManager: SettingsManager
 	providerSourceGate.set(settingsManager.getProviderSources());
 	const agentDir = getAgentDir();
 	const runtime = await ModelRuntime.create({
+		liveReload: false,
 		authPath: join(agentDir, "auth.json"),
 		modelsPath: join(agentDir, "models.json"),
 		project: { cwd, isTrusted: () => false },

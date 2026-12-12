@@ -40,6 +40,7 @@ struct AwkCall {
     program: Word,
     has_program: bool,
     option: Option<String>,
+    dynamic_option: Option<String>,
     in_place: bool,
     files: Vec<Word>,
 }
@@ -59,6 +60,7 @@ fn test(re: &LazyLock<Option<Regex>>, word: &str) -> bool {
 fn read_call(words: &[Word]) -> AwkCall {
     let mut in_place = false;
     let mut option: Option<String> = None;
+    let mut dynamic_option: Option<String> = None;
     let mut program_file = false;
     let mut at = 0;
     while at < words.len() {
@@ -72,8 +74,8 @@ fn read_call(words: &[Word]) -> AwkCall {
         };
         if word == "-F" || word == "-v" {
             at += 1;
-            if words.get(at).is_none_or(Option::is_none) && option.is_none() {
-                option = Some(word.to_owned());
+            if words.get(at).is_none_or(Option::is_none) && dynamic_option.is_none() {
+                dynamic_option = Some(word.to_owned());
             }
             at += 1;
             continue;
@@ -104,6 +106,7 @@ fn read_call(words: &[Word]) -> AwkCall {
             program: None,
             has_program: false,
             option,
+            dynamic_option,
             in_place,
             files: words[at..].to_vec(),
         };
@@ -112,16 +115,72 @@ fn read_call(words: &[Word]) -> AwkCall {
         program: words.get(at).cloned().flatten(),
         has_program: at < words.len(),
         option,
+        dynamic_option,
         in_place,
         files: words.iter().skip(at + 1).cloned().collect(),
     }
+}
+
+/// Returns true if `program` contains a `>` that could be an output redirection
+/// (`>>`, any `>` at parenthesis depth 0, or any `>` in a program with unbalanced
+/// parens / unclosed strings). In POSIX/GNU AWK, a single `>` inside `(...)` is
+/// always a relational comparison, never a file redirect.
+fn has_possible_redirect(program: &str) -> bool {
+    let bytes = program.as_bytes();
+    let mut i = 0;
+    let mut paren_depth: usize = 0;
+    let mut in_string = false;
+    let mut saw_gt = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_string {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'#' => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            b'\\' => {
+                i += 2;
+                continue;
+            }
+            b'"' => in_string = true,
+            b'(' => paren_depth += 1,
+            b')' => {
+                if paren_depth == 0 {
+                    return program.contains('>');
+                }
+                paren_depth -= 1;
+            }
+            b'>' => {
+                saw_gt = true;
+                if bytes.get(i + 1) == Some(&b'>') || paren_depth == 0 {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    saw_gt && (in_string || paren_depth != 0)
 }
 
 /// Text that makes an awk program uncertain, in the order the TypeScript list checks it.
 fn unread_reason(program: &str) -> Option<&'static str> {
     if program.contains("\\\n") || program.contains("\\\r\n") {
         Some("continues a line with a backslash-newline")
-    } else if program.contains('>') {
+    } else if has_possible_redirect(program) {
         Some("has `>` (`print > f` writes a file; the guard does not tell a comparison apart)")
     } else if program.contains('|') {
         Some(
@@ -144,6 +203,11 @@ fn awk_uncertainty(call: &AwkCall) -> Option<String> {
     if let Some(option) = &call.option {
         return Some(format!(
             "awk's program runs with `{option}`, outside the options the guard reads (`-F`, `-v`, `--`)"
+        ));
+    }
+    if let Some(option) = &call.dynamic_option {
+        return Some(format!(
+            "awk's `{option}` value is missing or an unquoted/dynamic expansion the guard cannot read"
         ));
     }
     if !call.has_program {
@@ -248,6 +312,23 @@ mod tests {
                     .is_some_and(|why| why.contains("outside the options the guard reads"))
             );
         }
+    }
+
+    #[test]
+    fn parenthesized_gt_comparisons_are_allowed_and_redirects_are_refused() {
+        // Parenthesized comparisons are guaranteed relational in POSIX/GNU AWK.
+        assert!(awk_effect("awk", &w(&["{k=($3>0&&$4==0)?\"A\":\"B\"; print k}", "f"])).is_none());
+        assert!(awk_effect("awk", &w(&["{if ($1 > 10) print $1}", "f"])).is_none());
+        assert!(awk_effect("awk", &w(&["{print ($1 > $2)}", "f"])).is_none());
+
+        // Top-level redirects, append redirects, and spoofed parens stay refused.
+        assert!(awk_effect("awk", &w(&["{print $1 > \"out\"}", "f"])).is_some());
+        assert!(awk_effect("awk", &w(&["{printf(\"%s\", $1) > \"out\"}", "f"])).is_some());
+        assert!(awk_effect("awk", &w(&["{print (\"(\") > \"out\"}", "f"])).is_some());
+        assert!(awk_effect("awk", &w(&["{print $1 >> \"out\"}", "f"])).is_some());
+        assert!(awk_effect("awk", &w(&["{($1 >> \"out\")}", "f"])).is_some());
+        assert!(awk_effect("awk", &w(&["/\\(/ {print $1 > \"out\"} /\\)/", "f"])).is_some());
+        assert!(awk_effect("awk", &w(&["# (\n{print $1 > \"out\"}", "f"])).is_some());
     }
 
     #[test]

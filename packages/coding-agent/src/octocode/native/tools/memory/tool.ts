@@ -89,7 +89,7 @@ function withItems<T extends TObject>(parameters: T): T {
 	const items = {
 		type: "array",
 		items: { type: "object" },
-		description: "set/delete: batch entries",
+		description: "set/delete: [{title, body, ...}] or [{id}], no op",
 	};
 	return { ...parameters, properties: { ...parameters.properties, items } };
 }
@@ -211,7 +211,7 @@ export function createMemoryTool(
 		promptSnippet: renderPrompt("tools/memory/snippet.md"),
 		// One description for every role (it leads the cached tool list); `op` and the field texts say what this one may do.
 		description:
-			"Saved notes (past sessions, summaries: archive). Scopes: session (survives compaction) or workspace/project/global for later sessions; list shows pinned first. A near-duplicate is refused: update it. Global or pinned changes ask the user.",
+			"Saved notes (archive: past sessions). Scopes: session or workspace/project/global; list pins first. Update near-duplicates; global/pinned ask user. Batch set/delete: items [{title, body, kind?, scope?}] or [{id}].",
 		promptGuidelines: renderPrompt("tools/memory/guidelines.md", { subagent }).split("\n"),
 		// The main session's `items` batches set or delete; each entry is held to the single call's write fields.
 		parameters: subagent ? parameters : withItems(parameters),

@@ -62,7 +62,7 @@ export function backlogPlanPrompt(): {
 	return {
 		promptSnippet: renderPrompt("tools/backlog-plan/snippet.md"),
 		description:
-			"add/edit use items: [{title, goal, why, steps?}] or [{id, priority}]. list/stat filters (states, query, underEpic, touchingPaths, ofType) go top-level, never in items. Item work: backlog.",
+			'add/edit use items: [{title, goal, why, parentId?, steps?}] or [{id, priority: "p0"-"p3"}]. list/stat filters (states, query, underEpic, touchingPaths, ofType) go top-level, never in items. Item work: backlog.',
 		ops: "add: propose items; edit: change fields; list: follow Next; stat: counts by state/priority/type",
 	};
 }

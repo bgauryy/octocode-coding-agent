@@ -82,7 +82,12 @@ export async function runBatch(
 	id: string,
 	fields: Fields,
 	reason: string | undefined,
-	call: { signal: AbortSignal | undefined; onUpdate: Parameters<Execute>[3]; ctx: Parameters<Execute>[4] },
+	call: {
+		signal: AbortSignal | undefined;
+		onUpdate: Parameters<Execute>[3];
+		ctx: Parameters<Execute>[4];
+		validationHint?: ToolDefinition["validationHint"];
+	},
 ): Promise<Result> {
 	const batch = agentTaskBatch(fields);
 	if (!batch) throw new Error("tasks must be a non-empty array of task objects.");
@@ -109,7 +114,12 @@ export async function runBatch(
 		let input: Fields;
 		try {
 			input = validateToolArguments(
-				{ name: "agent", description: tool.description, parameters: tool.parameters },
+				{
+					name: "agent",
+					description: tool.description,
+					parameters: tool.parameters,
+					validationHint: call.validationHint ?? tool.validationHint,
+				},
 				{ type: "toolCall", id: entryId, name: "agent", arguments: own as JsonObject },
 			);
 		} catch (error) {

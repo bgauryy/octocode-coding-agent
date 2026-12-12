@@ -10,6 +10,11 @@ try {
 	// An unwritable cache folder costs only the speed-up.
 }
 
+// The native launcher starts Node again with the entry path alone, dropping the original --import.
+// A source host needs the same workspace aliases and TSX loader. An earlier preload is cached by URL.
+if (import.meta.url.endsWith("/src/cli.ts"))
+	await import(new URL("../scripts/source-resolver.ts", import.meta.url).href);
+
 const args = process.argv.slice(2);
 /** A start that may be a terminal session runs under the native program, which starts this entry again as its host. */
 async function handedOver(argv: string[]): Promise<boolean> {

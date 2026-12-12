@@ -7,7 +7,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::width::{expand_tabs_from, grapheme_width, line_width};
+use super::width::{expand_tabs_from, grapheme_width, spans_width};
 
 /// How a visual row relates to the row immediately above it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -70,16 +70,15 @@ struct Item<'a> {
 fn items_of<'a>(spans: &'a [Span<'a>], out: &mut Vec<Item<'a>>) {
     for span in spans {
         for grapheme in span.content.graphemes(true) {
+            if grapheme == "\r" {
+                continue;
+            }
             let newline = grapheme == "\n" || grapheme == "\r\n";
             let space = !newline && grapheme.chars().all(char::is_whitespace);
             out.push(Item {
                 text: grapheme,
                 style: span.style,
-                width: if newline || grapheme == "\r" {
-                    0
-                } else {
-                    grapheme_width(grapheme)
-                },
+                width: if newline { 0 } else { grapheme_width(grapheme) },
                 space,
                 newline,
             });
@@ -192,44 +191,43 @@ pub fn wrap_line_with_breaks(
     options: &WrapOptions,
 ) -> Vec<(Line<'static>, RowBreak)> {
     let width = usize::from(width);
-    let mut tab_col = 0usize;
-    let expanded: Vec<Span<'_>> = line
-        .spans
-        .iter()
-        .map(|span| {
-            Span::styled(
-                expand_tabs_from(&span.content, 4, &mut tab_col).into_owned(),
-                span.style,
-            )
-        })
-        .collect();
+    let first_indent = spans_width(&options.initial_indent);
+    let rest_indent = spans_width(&options.subsequent_indent);
+    // Most output rows already fit. Skip both the grapheme table and the second copy of every
+    // item in that case. Keep the normal path for control characters, tabs and styled runs.
+    if let [span] = line.spans.as_slice()
+        && first_indent + span.content.len() <= width
+        && span.content.bytes().all(|b| (b' '..=b'~').contains(&b))
+    {
+        let mut spans = options.initial_indent.clone();
+        if !span.content.is_empty() {
+            spans.push(Span::styled(span.content.to_string(), span.style));
+        }
+        let mut row = Line::from(spans).style(line.style);
+        row.alignment = line.alignment;
+        return vec![(row, RowBreak::Hard)];
+    }
     let mut items = Vec::new();
-    items_of(&expanded, &mut items);
-    let first_indent = line_width(&Line::from(options.initial_indent.clone()));
-    let rest_indent = line_width(&Line::from(options.subsequent_indent.clone()));
+    let expanded;
+    if line.spans.iter().any(|span| span.content.contains('\t')) {
+        let mut tab_col = 0usize;
+        expanded = line
+            .spans
+            .iter()
+            .map(|span| Span::styled(expand_tabs_from(&span.content, 4, &mut tab_col), span.style))
+            .collect::<Vec<_>>();
+        items_of(&expanded, &mut items);
+    } else {
+        items_of(&line.spans, &mut items);
+    }
     let first_avail = width.saturating_sub(first_indent);
     let rest_avail = width.saturating_sub(rest_indent);
 
     let mut out = Vec::new();
-    let mut segment_start = 0usize;
-    let mut segments: Vec<&[Item<'_>]> = Vec::new();
-    for (index, item) in items.iter().enumerate() {
-        if item.newline {
-            segments.push(&items[segment_start..index]);
-            segment_start = index + 1;
-        }
-    }
-    segments.push(&items[segment_start..]);
-
-    for segment in segments {
-        let segment: Vec<Item<'_>> = segment
-            .iter()
-            .copied()
-            .filter(|item| item.text != "\r")
-            .collect();
+    for segment in items.split(|item| item.newline) {
         let first = out.is_empty();
         let rows = break_rows(
-            &segment,
+            segment,
             if first { first_avail } else { rest_avail },
             rest_avail,
         );
@@ -294,7 +292,7 @@ pub fn wrap_text(text: &str, width: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::width::str_width;
+    use crate::text::width::{line_width, str_width};
     use ratatui::style::{Color, Modifier};
 
     fn plain(lines: &[Line<'static>]) -> Vec<String> {
@@ -307,6 +305,31 @@ mod tests {
                     .collect()
             })
             .collect()
+    }
+
+    #[test]
+    fn fitting_ascii_matches_split_spans_with_indent_styles_and_trailing_spaces() {
+        let options = WrapOptions::hanging(Span::raw("> "));
+        let style = Style::default().fg(Color::Red);
+        for text in [
+            "",
+            "  ",
+            "abc  ",
+            "line 00000: output",
+            "x\ty",
+            "a\rb",
+            "\r\n",
+        ] {
+            let single = Line::from(Span::styled(text, style)).right_aligned();
+            let split = Line::from(vec![Span::raw(""), Span::styled(text, style)]).right_aligned();
+            for width in [0, 1, 2, 3, 5, 7, 20, 80] {
+                assert_eq!(
+                    wrap_line_with_breaks(&single, width, &options),
+                    wrap_line_with_breaks(&split, width, &options),
+                    "{text:?} at {width}"
+                );
+            }
+        }
     }
 
     #[test]

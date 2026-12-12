@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -25,6 +26,28 @@ afterEach(() => {
 });
 
 describe("native Rust binary and addon resolution", () => {
+	it("loads workspace source when the launcher restarts the TypeScript entry without --import", () => {
+		const entry = new URL("../src/cli.ts", import.meta.url).href;
+		const home = makeTree({});
+		const script = `import { registerHooks } from "node:module";
+			const loaded = [];
+			registerHooks({ load(url, context, next) {
+				if (url.includes("/packages/common/")) loaded.push(url);
+				return next(url, context);
+			} });
+			await import(${JSON.stringify(entry)});
+			process.stderr.write(JSON.stringify(loaded));`;
+		const result = spawnSync(process.execPath, ["--input-type=module", "-e", script, "--", entry, "--version"], {
+			cwd: home,
+			env: { ...process.env, OCTOCODE_HOME: home, OCTOCODE_NATIVE_LAUNCHER: "1" },
+			encoding: "utf8",
+			timeout: 60_000,
+		});
+		expect(result.status, result.stderr).toBe(0);
+		expect(result.stderr).toContain("/packages/common/src/paths.ts");
+		expect(result.stderr).not.toContain("/packages/common/dist/");
+	});
+
 	it("computes the platform optionalDependency package name", () => {
 		expect(platformPackageName("darwin", "arm64")).toBe("@octocodeai/octocode-agent-darwin-arm64");
 		expect(platformPackageName("linux", "x64")).toBe("@octocodeai/octocode-agent-linux-x64");

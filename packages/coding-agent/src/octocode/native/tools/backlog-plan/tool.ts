@@ -9,6 +9,7 @@ import {
 	EDIT_ENTRY_FIELDS,
 	entryAccepted,
 	ITEM_FIELDS,
+	normalizeEntry,
 	type PLAN_OPS,
 	planAccepted,
 	planParameters,
@@ -89,7 +90,11 @@ export function registerBacklogPlanTool(
 			async execute(_id, params, signal, _onUpdate, ctx) {
 				signal?.throwIfAborted();
 				// `reason` is every native call's purpose (`shared/reason.ts`), never the item's why.
-				const { reason: _reason, ...args } = parseJsonStrings(params as Params & { reason?: string });
+				const { reason: _reason, ...parsed } = parseJsonStrings(params as Params & { reason?: string });
+				const args =
+					parsed.op === "add" || parsed.op === "edit"
+						? (normalizeEntry(parsed as Record<string, unknown>) as Params)
+						: parsed;
 				const given = Object.entries(args)
 					.filter(([key, value]) => key !== "op" && value !== undefined)
 					.map(([key]) => key);
@@ -160,8 +165,9 @@ export function registerBacklogPlanTool(
 		const entry = (fields: Record<string, unknown>) =>
 			checkedEntry(entryAccepted, parseJsonStrings({ ...defaults, ...fields })) as Entry;
 		if (items.length === 1) {
-			refuseUnknown(items[0], allowed, "items", SHOWN[op]);
-			return backlog.store.transactionWhenReady(() => write(backlog, op, entry(items[0])), signal);
+			const normalized = normalizeEntry(items[0]);
+			refuseUnknown(normalized, allowed, "items", SHOWN[op]);
+			return backlog.store.transactionWhenReady(() => write(backlog, op, entry(normalized)), signal);
 		}
 		return op === "add"
 			? batchAdd(
@@ -172,6 +178,7 @@ export function registerBacklogPlanTool(
 						backlog.store.transactionWhenReady(() => write(backlog, op, earlier(entry(fields))), signal),
 					SHOWN[op],
 					signal,
+					normalizeEntry,
 				)
 			: batchUpdate(
 					items,
@@ -180,6 +187,8 @@ export function registerBacklogPlanTool(
 					(fields) => backlog.store.transactionWhenReady(() => write(backlog, op, entry(fields)), signal),
 					SHOWN[op],
 					signal,
+					undefined,
+					normalizeEntry,
 				);
 	}
 

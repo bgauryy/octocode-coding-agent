@@ -80,14 +80,16 @@ System notifications appear as separate messages in the transcript. Expand a wak
 
 ## References and copying
 
-`/links [query]` opens a searchable reference picker for the last answer. `/links message [query]` first chooses an answer, newest first; `/links all [query]` searches the session. Enter chooses a reference and then an action; Escape cancels. Full destinations remain available to inspect or copy even when the picker clips a long label.
+`/links` lists links on screen, newest first, and keeps up to 200 destinations while the picker is open. Use the arrow keys to select a link. Enter opens it, `c` copies the destination, and `m` copies a Markdown link. For a file, `p` copies the path and `l` copies the location including any line and column. Escape closes the picker.
+
+`/links <query>` filters the last answer. `/links message [query]` first lets you choose an answer, newest first. `/links all [query]` searches the session. In these searchable pickers, Enter chooses a reference and then an action. You can inspect or copy the full destination even when the picker clips its label.
 
 | Action                           | Result                                                                                                        |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | Open                             | Web URLs use the platform handler; local files use `referenceOpener`; backlog links retain their item handler |
 | Inspect destination              | Show the full destination in the transcript                                                                   |
 | Copy destination / Markdown link | Preserve the complete target                                                                                  |
-| Copy location / path             | Preserve the absolute file path and available line and column                                                 |
+| Copy location / path             | Copy the absolute path with the position (location) or without it (path)                                      |
 | Reveal parent folder             | Ask the platform file handler to show its parent directory                                                    |
 
 References retain their session directory, including worktree paths. `src/a.ts:12:3` keeps line 12 and column 3. In fullscreen, activation routes through Octocode; in regular mode, the terminal's native link handler controls clicks, so use `/links` for exact editor handoff. No mouse, OSC 8, VS Code or GUI is required for the picker or copy commands. If a clipboard writer fails, Octocode reports it and the source remains in the transcript. Remote OSC 52 clipboard delivery cannot be acknowledged by the application.
@@ -122,7 +124,7 @@ Inside an IDE terminal, Octocode finds the IDE's own CLI from the terminal's env
 
 For Ctrl+G, a Code-family editor, Zed or Sublime Text gets `--wait` when the command lacks it, so Octocode resumes after you close the tab. In SSH, WSL or containers without an IDE terminal, configure an editor in that environment: Octocode does not infer a remote URI from a local path. You can always copy the location for another application.
 
-VS Code also offers **Terminal: Open Detected Link**, **Open Accessible View**, and accessible terminal navigation. Native detection depends on the current buffer; `/links` reads message source in either display mode. If VS Code intercepts a shortcut, inspect its terminal keybinding routing and use the narrow [Shift+Enter recipe](keybindings.md#shiftenter-and-new-lines), or rebind the Octocode action. Avoid routing every IDE shortcut to the shell. Terminal-tab progress uses the existing progress integration when supported by the host. Ordinary terminals keep the same working line and cancellation controls.
+VS Code also offers **Terminal: Open Detected Link**, **Open Accessible View**, and accessible terminal navigation. Native detection depends on the current buffer. `/links all` reads assistant messages in either display mode. If VS Code intercepts a shortcut, inspect its terminal keybinding routing and use the narrow [Shift+Enter recipe](keybindings.md#shiftenter-and-new-lines), or rebind the Octocode action. Avoid routing every IDE shortcut to the shell. Terminal-tab progress uses the existing progress integration when supported by the host. Ordinary terminals keep the same working line and cancellation controls.
 
 ## Highlighting and activity
 
@@ -256,13 +258,13 @@ octocode          # Rust terminal UI
 
 When the Rust UI cannot run, Octocode prints the reason and exits with code 1, pointing at `yarn build:rust` and print mode:
 
-| Situation                                                              | What happens                                                                    |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| Windows                                                                | The Rust UI needs a Unix terminal; use print mode                               |
-| The binary is not found, or `OCTOCODE_RUST_TUI_BIN` names no file      | Build it with `yarn build:rust`, or set `OCTOCODE_RUST_TUI_BIN` to the binary   |
-| Node is missing or the bundle is not built                             | The UI prints the reason and exits 1                                            |
-| Node crashes while the UI runs                                         | The terminal is restored, then Node's last output and exit code are printed     |
-| The Rust UI crashes                                                    | Open questions close with their safe default and Octocode exits with the reason |
+| Situation                                                         | What happens                                                                    |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Windows                                                           | The Rust UI needs a Unix terminal; use print mode                               |
+| The binary is not found, or `OCTOCODE_RUST_TUI_BIN` names no file | Build it with `yarn build:rust`, or set `OCTOCODE_RUST_TUI_BIN` to the binary   |
+| Node is missing or the bundle is not built                        | The UI prints the reason and exits 1                                            |
+| Node crashes while the UI runs                                    | The terminal is restored, then Node's last output and exit code are printed     |
+| The Rust UI crashes                                               | Open questions close with their safe default and Octocode exits with the reason |
 
 The session itself is the same: prompts, tools, permissions, queued messages, `/` commands and `!` commands run in Octocode, and the Rust UI only draws and sends what you type. Questions asked before the session starts (trusting the starting folder, first-time setup) use the Rust UI's start screen (plain prompts without a terminal); after that the Rust UI draws everything until it exits. It draws both modes: fullscreen, and regular with `--tui-mode regular` or `"tuiMode": "regular"`. In regular mode it stays on your terminal's main screen: each message, once finished, is written into the terminal's scrollback, and only the reply still streaming, the editor and the footer are redrawn below it. A resize, a theme change or a session switch clears the screen and scrollback and writes the transcript again. Images show as text there, and the terminal keeps the mouse, so `/mouse` changes nothing. `OCTOCODE_TUI_INLINE` is ignored with a warning. While it runs, Octocode's own console output goes to `octocode-console.log` in the agent folder instead of over the screen. On exit from fullscreen it prints the transcript or the resume command as `fullscreenExitOutput` says; in regular mode the transcript is already in scrollback, and the rest of it (a reply cut short included) is written there. Both then print `To resume this session: …`.
 

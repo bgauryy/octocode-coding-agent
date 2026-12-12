@@ -3,7 +3,7 @@
 
 use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 /// Width of one grapheme cluster. Tabs count as one cell (callers expand tabs first, see `expand_tabs`).
 pub fn grapheme_width(grapheme: &str) -> usize {
@@ -16,17 +16,11 @@ pub fn grapheme_width(grapheme: &str) -> usize {
 /// Width of a string in cells.
 pub fn str_width(text: &str) -> usize {
     if text.is_ascii() {
-        // Fast path: every ASCII grapheme is one char (except `\r\n`, which has no width either way).
+        // No wide or combining characters. Tabs count as one until the caller expands them.
         return text
-            .chars()
-            .map(|ch| {
-                if ch == '\t' {
-                    1
-                } else {
-                    UnicodeWidthChar::width(ch).unwrap_or(0)
-                }
-            })
-            .sum();
+            .bytes()
+            .filter(|&b| b == b'\t' || !b.is_ascii_control())
+            .count();
     }
     text.graphemes(true).map(grapheme_width).sum()
 }
@@ -74,6 +68,10 @@ pub fn pad_start(text: &str, width: usize) -> String {
 
 /// Replaces each tab with spaces up to the next multiple of `tab_width` columns.
 pub fn expand_tabs(text: &str, tab_width: usize) -> std::borrow::Cow<'_, str> {
+    // Standalone strings do not need a final column for the next span.
+    if !text.contains('\t') {
+        return std::borrow::Cow::Borrowed(text);
+    }
     let mut column = 0usize;
     expand_tabs_from(text, tab_width, &mut column)
 }
@@ -131,6 +129,19 @@ mod tests {
         assert_eq!(str_width("e\u{301}"), 1);
         assert_eq!(str_width("🦀"), 2);
         assert_eq!(str_width(""), 0);
+    }
+
+    #[test]
+    fn ascii_width_matches_unicode_width_with_one_cell_tabs() {
+        for byte in 0..=127u8 {
+            let ch = char::from(byte);
+            let expected = if ch == '\t' {
+                1
+            } else {
+                unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0)
+            };
+            assert_eq!(str_width(&ch.to_string()), expected, "{ch:?}");
+        }
     }
 
     #[test]

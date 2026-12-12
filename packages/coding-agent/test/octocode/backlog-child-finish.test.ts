@@ -97,8 +97,16 @@ describe("the backlog guideline", () => {
 		expect(child).toMatch(/`step`/);
 	});
 
-	it("keeps the main session's backlog guideline to one line", () => {
-		const main = renderPrompt("tools/backlog/guidelines.md", { subagent: false });
-		expect(main.trim().split("\n")).toHaveLength(1);
+	it.each([false, true])("keeps one work guideline and appends the ordered task protocol (child %s)", (subagent) => {
+		const prompt = renderPrompt("tools/backlog/guidelines.md", { subagent });
+		const lines = prompt.trim().split("\n").filter(Boolean);
+		expect(lines).toHaveLength(2);
+		const [work, callbacks] = lines;
+		expect(work).toContain(subagent ? "your coordinator marks it done" : "load octocode-backlog");
+		expect(callbacks).toMatch(
+			/stage start.*callback \{phase,index\}.*note evidence.*task version.*stage done.*after prompts/,
+		);
+		expect(callbacks).toContain("Get a task by T id to recover its next prompt");
+		expect(callbacks).toContain("unfinished callbacks block the item's completion");
 	});
 });

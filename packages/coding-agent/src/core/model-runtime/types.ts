@@ -45,6 +45,8 @@ export interface CreateModelRuntimeOptions {
 	catalogBaseUrl?: string;
 	/** Optional caller cancellation for initial cache restoration and availability checks. */
 	signal?: AbortSignal;
+	/** Follow changes to model and credential files. One-shot commands can skip native directory watchers. */
+	liveReload?: boolean;
 	/** Skip initial catalog and availability refresh. Static models remain available. */
 	refreshOnCreate?: boolean;
 }

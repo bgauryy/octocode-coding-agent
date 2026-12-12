@@ -90,7 +90,7 @@ describe("the agent tools' schemas", () => {
 		).toThrow();
 	});
 
-	it("answers a rejected hidden field with its schema", async () => {
+	it("answers a rejected hidden field with its schema (single and tasks batch)", async () => {
 		const tools = await session();
 		const agent = tools.get("agent")!;
 		try {
@@ -103,7 +103,17 @@ describe("the agent tools' schemas", () => {
 			throw new Error("accepted");
 		} catch (error) {
 			expect(String(error)).toContain("servers");
+			expect(String(error)).toContain("Field schema (JSON Schema):");
 		}
+		await expect(
+			agent.execute(
+				"b1",
+				{ reason: "r", tasks: [{ goal: "g", task: "t", servers: { a: 1 } }] },
+				undefined,
+				undefined,
+				{},
+			),
+		).rejects.toThrow(/Field schema \(JSON Schema\):.*"servers"/s);
 	});
 
 	it("keeps the main declaration of the family within its measured size (4_467 chars)", async () => {

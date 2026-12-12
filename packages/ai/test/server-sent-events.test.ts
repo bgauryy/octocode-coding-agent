@@ -36,6 +36,50 @@ describe("shared provider SSE framing", () => {
 		const events = await collect(iterateSseMessages(body("event: ignored\n\n: ping\n\ndata: ok\n\n", 10)));
 		expect(events).toEqual([{ event: null, data: "ok" }]);
 	});
+	it("drains a coalesced response in order across Unicode, line and frame boundaries", async () => {
+		const messages = Array.from({ length: 4096 }, (_, i) => ({ event: null, data: `שלום 🌍 ${i}` }));
+		const text = messages.map(({ data }) => `data: ${data}`).join("\r\n\r\n");
+		expect(await collect(iterateSseMessages(body(text, text.length * 4)))).toEqual(messages);
+	});
+	it.each(["batch", "single", "heartbeat"])("lets a scheduled abort interrupt a buffered %s stream", async (mode) => {
+		const controller = new AbortController();
+		const count = 2048;
+		const bytes = new TextEncoder().encode(
+			mode === "heartbeat" ? ": ping\n\n" : "data: ok\n\n".repeat(mode === "batch" ? count : 1),
+		);
+		let reads = 0;
+		let seen = 0;
+		let cancelled = 0;
+		const stream = new ReadableStream<Uint8Array>({
+			pull(source) {
+				if (reads++ === (mode === "batch" ? 1 : count)) source.close();
+				else source.enqueue(bytes);
+			},
+			cancel() {
+				cancelled++;
+			},
+		});
+		const abort = setImmediate(() => controller.abort(new Error("scheduled cancellation")));
+		try {
+			const drain = async () => {
+				for await (const _event of iterateSseMessages(stream, controller.signal)) seen++;
+			};
+			await expect(drain()).rejects.toThrow("scheduled cancellation");
+			expect(seen).toBeLessThan(count);
+			expect(reads).toBeLessThan(count);
+			expect(stream.locked).toBe(false);
+			if (mode !== "batch") expect(cancelled).toBe(1);
+		} finally {
+			clearImmediate(abort);
+		}
+	});
+	it("stops between two already decoded events when the consumer aborts", async () => {
+		const controller = new AbortController();
+		const events = iterateSseMessages(body("data: one\n\ndata: two\n\n", 100), controller.signal);
+		expect((await events.next()).value).toMatchObject({ data: "one" });
+		controller.abort(new Error("stop here"));
+		await expect(events.next()).rejects.toThrow("stop here");
+	});
 	it("aborts a stalled read and releases its body", async () => {
 		let cancelled = false;
 		const stream = new ReadableStream<Uint8Array>({

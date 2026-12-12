@@ -1,3 +1,5 @@
+import { useDirWatchThread } from "@octocodeai/octocode-common/dir-watch";
+import { runModelDiscoveryCommand } from "../src/main/model-discovery.ts";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runProvidersCommand } from "../src/cli/providers-command.ts";
@@ -23,6 +25,21 @@ function capture() {
 const run = (args: string[]) => runProvidersCommand(args, { cwd: sandbox.cwd });
 
 describe("octocode providers", () => {
+	it("lists and discovers providers without starting a file watcher for a one-shot command", async () => {
+		write(join(sandbox.agentDir, "models.json"), JSON.stringify({ providers: {} }));
+		const start = vi.fn(() => ({ post: () => {} }));
+		useDirWatchThread(start);
+		try {
+			capture();
+			expect(await run(["list", "--json"])).toBe(0);
+			expect(await runModelDiscoveryCommand(["models", "list", "--json"])).toBe(true);
+			expect(await runModelDiscoveryCommand(["models", "discover", "--offline", "--json"])).toBe(true);
+			expect(start).not.toHaveBeenCalled();
+		} finally {
+			useDirWatchThread(undefined);
+		}
+	});
+
 	it("prints usage with status 0 for no arguments, help and --help", async () => {
 		for (const args of [[], ["help"], ["--help"], ["list", "-h"]]) {
 			const out = capture();

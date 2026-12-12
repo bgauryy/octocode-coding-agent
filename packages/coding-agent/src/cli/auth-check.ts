@@ -172,6 +172,7 @@ export async function createAuthCheckModelRuntime(
 	project?: ModelsProject,
 ): Promise<ModelRuntime> {
 	return ModelRuntime.create({
+		liveReload: false,
 		credentials,
 		...(project ? { project } : {}),
 		modelsStore: new InMemoryModelsStore(),

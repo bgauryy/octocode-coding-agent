@@ -2,7 +2,7 @@ import { GLYPH } from "@octocodeai/octocode-tui";
 import { textResultDisplay } from "../../../render/display.ts";
 import { renderPrompt } from "../../../../core/prompt-template.ts";
 import { StringEnum } from "@octocodeai/octocode-ai";
-import { Type } from "typebox";
+import { type Static, Type } from "typebox";
 import type { FeatureSetup } from "../../../../core/features/index.ts";
 import { STATE_COLOR, stateMark, type UiState } from "../../../../theme/status.ts";
 import { resultBlock, toolHeader } from "../../../render/tool.ts";
@@ -49,6 +49,69 @@ export function formatAnswers(result: AskResult): string {
 /** Where a forwarded question is read from: the team's stored message, with its access check. */
 type StoredQuestion = (id: number) => { from: string; text: string } | { error: string };
 
+const STRING_OPTION = /^(.+?)(?:\s*(?:—|--)\s+|\s+-\s+|:\s+)(.+)$/s;
+
+function normalizeStringOption(option: unknown): unknown {
+	if (typeof option !== "string") return option;
+	const match = STRING_OPTION.exec(option.trim());
+	return match ? { label: match[1].trim(), description: match[2].trim() } : { label: option, description: "" };
+}
+
+const AskUserParameters = Type.Object({
+	forward: Type.Optional(
+		Type.Number({
+			description: "Child message #: its question leads yours",
+		}),
+	),
+	timeout: Type.Optional(
+		Type.Integer({
+			description: `Routine only, each recommends an option: 1–${MAX_TIMEOUT} s; omit to wait`,
+		}),
+	),
+	questions: Type.Array(
+		Type.Object({
+			question: Type.String({ description: "One sentence" }),
+			header: Type.Optional(
+				Type.String({
+					description: "Tab label",
+				}),
+			),
+			options: Type.Optional(
+				Type.Array(
+					Type.Object({
+						label: Type.String({ description: "Few words" }),
+						description: Type.String({
+							description: "Trade-off, evidence",
+						}),
+					}),
+				),
+			),
+			type: Type.Optional(
+				StringEnum(QUESTION_TYPES, {
+					description: "text: free; choice: one option; multi: several. Omit: from options",
+				}),
+			),
+		}),
+	),
+});
+
+type AskUserParams = Static<typeof AskUserParameters>;
+
+function prepareAskUserArguments(raw: unknown): AskUserParams {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return raw as AskUserParams;
+	const record = raw as Record<string, unknown>;
+	if (!Array.isArray(record.questions)) return raw as AskUserParams;
+	let changed = false;
+	const questions = record.questions.map((question) => {
+		if (typeof question !== "object" || question === null || Array.isArray(question)) return question;
+		const q = question as Record<string, unknown>;
+		if (!Array.isArray(q.options) || !q.options.some((opt) => typeof opt === "string")) return question;
+		changed = true;
+		return { ...q, options: q.options.map(normalizeStringOption) };
+	});
+	return (changed ? { ...record, questions } : raw) as AskUserParams;
+}
+
 export function registerAskUser(api: FeatureSetup, storedQuestion?: StoredQuestion): void {
 	api.tools.register(
 		timedTool({
@@ -56,44 +119,9 @@ export function registerAskUser(api: FeatureSetup, storedQuestion?: StoredQuesti
 			roleVariant: true,
 			label: "Ask user",
 			promptSnippet: renderPrompt("tools/ask-user/snippet.md"),
-			description: `Ask for decisions, approvals or facts; answers arrive this turn. Group up to ${MAX_QUESTIONS} questions. Decisions: 2-${MAX_OPTIONS} options with trade-offs, first ' (Recommended)'. The UI adds write-in. Only routine questions may time out to the recommendation.`,
-			parameters: Type.Object({
-				forward: Type.Optional(
-					Type.Number({
-						description: "Child message #: its question leads yours",
-					}),
-				),
-				timeout: Type.Optional(
-					Type.Integer({
-						description: `Routine only, each recommends an option: 1–${MAX_TIMEOUT} s; omit to wait`,
-					}),
-				),
-				questions: Type.Array(
-					Type.Object({
-						question: Type.String({ description: "One sentence" }),
-						header: Type.Optional(
-							Type.String({
-								description: "Tab label",
-							}),
-						),
-						options: Type.Optional(
-							Type.Array(
-								Type.Object({
-									label: Type.String({ description: "Few words" }),
-									description: Type.String({
-										description: "Trade-off, evidence",
-									}),
-								}),
-							),
-						),
-						type: Type.Optional(
-							StringEnum(QUESTION_TYPES, {
-								description: "text: free; choice: one option; multi: several. Omit: from options",
-							}),
-						),
-					}),
-				),
-			}),
+			description: `Ask for decisions, approvals or facts; answers arrive this turn. Up to ${MAX_QUESTIONS} questions ({question, header?, options?, type?}); choices take 2-${MAX_OPTIONS} options ({label, description}), first ' (Recommended)', write-in automatic. Timeout: routine only.`,
+			prepareArguments: prepareAskUserArguments,
+			parameters: AskUserParameters,
 			async execute(_id, params, signal, _onUpdate, ctx) {
 				// `type` text, or no options, is a free-text question that opens its editor directly; multi means nothing without options.
 				let skippedOptions = 0;

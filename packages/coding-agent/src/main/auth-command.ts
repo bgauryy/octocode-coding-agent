@@ -65,7 +65,7 @@ export async function runAuthCommand(args: string[]): Promise<boolean> {
 		const { project } = providerCommandContext(process.cwd());
 		const signal = AbortSignal.timeout(15_000);
 		if (command.kind !== "check") {
-			modelRuntime = await ModelRuntime.create({ allowModelNetwork: false, signal });
+			modelRuntime = await ModelRuntime.create({ liveReload: false, allowModelNetwork: false, signal });
 			const credential = await resolveCredentialForPrint(
 				parsed,
 				modelRuntime,

@@ -160,10 +160,10 @@ Schema: `{"type":"object","required":["intent","reason"],"properties":{"reason":
 ### notify
 
 ```text
-Scheduled or event notices. set: timer (after, every, cron). on: event + filter keys: agent.ended agent; item.state ref, state (or items: [B12]); item.changed ref|epic|path, change; peer.landed ref, path, agent; path.unlocked path; machine.load perCoreBelow|perCoreAbove, for; check.result command (free poll; check: paid model). list; off cancels by id.
+Timer or event notices (jobs/children wake unasked). set: after, every, cron. on: event + filter (agent.ended agent; item.state ref, state or items:[B12]; item.changed ref|epic|path, change; peer.landed ref, path, agent; path.unlocked path; machine.load perCoreBelow|perCoreAbove, for; check.result command, check). Batch: items:[entries]. list; off: id.
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"op":{"type":"string","enum":["set","on","off","list"]},"note":{"type":"string"},"after":{"type":"number"},"every":{"type":"number"},"event":{"type":"string","enum":["agent.ended","item.state","item.changed","peer.landed","path.unlocked","machine.load","check.result"]},"filter":{"type":"object"},"check":{"type":"string"},"cron":{"type":"string"},"tz":{"type":"string"},"once":{"type":"boolean"},"maxRuns":{"type":"integer"},"deadline":{"type":"number"},"id":{"type":"integer"},"all":{"type":"boolean"},"items":{"type":"array"}},"required":["op","reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"op":{"type":"string","enum":["set","on","off","list"]},"note":{"type":"string"},"after":{"type":"number"},"every":{"type":"number"},"event":{"type":"string","enum":["agent.ended","item.state","item.changed","peer.landed","path.unlocked","machine.load","check.result"]},"filter":{"type":"object","properties":{"ref":{"type":"string"},"state":{"type":"string"},"path":{"type":"string"},"agent":{"type":"string"},"epic":{"type":"string"},"change":{"type":"string"},"command":{"type":"string"},"perCoreBelow":{"type":"number"},"perCoreAbove":{"type":"number"},"for":{"type":"integer"}},"additionalProperties":false},"check":{"type":"string"},"cron":{"type":"string"},"tz":{"type":"string"},"once":{"type":"boolean"},"maxRuns":{"type":"integer"},"deadline":{"type":"number"},"id":{"type":"integer"},"all":{"type":"boolean"},"items":{"type":"array"}},"required":["op","reason"]}`
 
 ### coordinate
 

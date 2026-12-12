@@ -132,7 +132,7 @@ export function registerBacklogTool(
 				Type.Unsafe<Record<string, unknown>[]>({
 					type: "array",
 					items: { type: "object" },
-					description: "Batch: entries",
+					description: "Batch: single-write entries (no op)",
 				}),
 			),
 		},

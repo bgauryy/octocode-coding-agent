@@ -1,3 +1,4 @@
+import { streamTurn } from "../../utils/stream-turn.ts";
 import { createAbortError, sleepUnlessAborted } from "../../utils/abort.ts";
 import type { AssistantMessage, AssistantMessageEventStream } from "../../types.ts";
 import { createAbortedMessage, estimateTokens } from "./messages.ts";
@@ -29,28 +30,36 @@ export async function streamWithDeltas(
 		return true;
 	};
 	if (stopped()) return;
-	stream.push({ type: "start", partial: { ...partial } });
+	// Keep a stable array for indexed runtime snapshots. Standalone readers keep the live blocks
+	// of their current prefix, so only those readers need a fresh array when a block starts.
+	const reuse = stream.canReusePartial;
+	const currentPartial = () => (reuse ? partial : { ...partial });
+	stream.push({ type: "start", partial: currentPartial() });
 
+	let work = 0;
 	for (let index = 0; index < message.content.length; index++) {
+		const turn = streamTurn(++work);
+		if (turn) await turn;
 		if (stream.pendingDelivery) await stream.pendingDelivery;
 		if (stopped()) return;
+		if (!reuse) partial.content = partial.content.slice();
 		const block = message.content[index];
 		let input: string;
 		if (block.type === "thinking") {
-			partial.content = [...partial.content, { type: "thinking", thinking: "" }];
-			stream.push({ type: "thinking_start", contentIndex: index, partial: { ...partial } });
+			partial.content.push({ type: "thinking", thinking: "" });
+			stream.push({ type: "thinking_start", contentIndex: index, partial: currentPartial() });
 			input = block.thinking;
 		} else if (block.type === "text") {
-			partial.content = [...partial.content, { type: "text", text: "" }];
-			stream.push({ type: "text_start", contentIndex: index, partial: { ...partial } });
+			partial.content.push({ type: "text", text: "" });
+			stream.push({ type: "text_start", contentIndex: index, partial: currentPartial() });
 			input = block.text;
 		} else if (block.type === "toolCall") {
-			partial.content = [...partial.content, { type: "toolCall", id: block.id, name: block.name, arguments: {} }];
-			stream.push({ type: "toolcall_start", contentIndex: index, partial: { ...partial } });
+			partial.content.push({ type: "toolCall", id: block.id, name: block.name, arguments: {} });
+			stream.push({ type: "toolcall_start", contentIndex: index, partial: currentPartial() });
 			input = JSON.stringify(block.arguments);
 		} else {
-			partial.content = [...partial.content, block];
-			stream.push({ type: "content_update", contentIndex: index, partial: { ...partial } });
+			partial.content.push(block);
+			stream.push({ type: "content_update", contentIndex: index, partial: currentPartial() });
 			continue;
 		}
 		const current = partial.content[index];
@@ -64,7 +73,7 @@ export async function streamWithDeltas(
 					if (!stopped()) throw error;
 					return;
 				}
-			} else await new Promise<void>((resolve) => queueMicrotask(resolve));
+			} else await streamTurn(++work);
 			if (stopped()) return;
 			if (current.type === "text") current.text += delta;
 			else if (current.type === "thinking") current.thinking += delta;
@@ -72,20 +81,20 @@ export async function streamWithDeltas(
 				type: block.type === "thinking" ? "thinking_delta" : block.type === "text" ? "text_delta" : "toolcall_delta",
 				contentIndex: index,
 				delta,
-				partial: { ...partial },
+				partial: currentPartial(),
 			});
 		}
 		if (stream.pendingDelivery) await stream.pendingDelivery;
 		if (stopped()) return;
 		if (block.type === "toolCall") {
 			if (current.type === "toolCall") current.arguments = block.arguments;
-			stream.push({ type: "toolcall_end", contentIndex: index, toolCall: block, partial: { ...partial } });
+			stream.push({ type: "toolcall_end", contentIndex: index, toolCall: block, partial: currentPartial() });
 		} else {
 			stream.push({
 				type: block.type === "text" ? "text_end" : "thinking_end",
 				contentIndex: index,
 				content: input,
-				partial: { ...partial },
+				partial: currentPartial(),
 			});
 		}
 	}

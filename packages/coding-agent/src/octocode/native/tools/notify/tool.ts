@@ -265,7 +265,7 @@ export function timerTool(host: TimerHost): ToolDefinition<typeof parameters, Ti
 		label: "Notify",
 		promptSnippet: renderPrompt("tools/notify/snippet.md"),
 		description:
-			"Scheduled or event notices. set: timer (after, every, cron). on: event + filter keys: agent.ended agent; item.state ref, state (or items: [B12]); item.changed ref|epic|path, change; peer.landed ref, path, agent; path.unlocked path; machine.load perCoreBelow|perCoreAbove, for; check.result command (free poll; check: paid model). list; off cancels by id.",
+			"Timer or event notices (jobs/children wake unasked). set: after, every, cron. on: event + filter (agent.ended agent; item.state ref, state or items:[B12]; item.changed ref|epic|path, change; peer.landed ref, path, agent; path.unlocked path; machine.load perCoreBelow|perCoreAbove, for; check.result command, check). Batch: items:[entries]. list; off: id.",
 		parameters,
 		validationParameters: validation,
 		async execute(toolCallId, called: Params, signal, _onUpdate, ctx) {

@@ -18,7 +18,9 @@ export function stepGoals(value: unknown): Step[] {
 			!entry.goal.trim() ||
 			Object.keys(entry).some((key) => !["goal", "callbacks"].includes(key))
 		)
-			throw new Error("Each step needs a non-empty goal; optional callbacks contains before/after prompt arrays.");
+			throw new Error(
+				"steps takes step goals as non-empty strings or objects with a goal and optional before/after callback arrays.",
+			);
 		if (entry.callbacks !== undefined) callbackQueue(entry.callbacks);
 		return entry as Step;
 	});

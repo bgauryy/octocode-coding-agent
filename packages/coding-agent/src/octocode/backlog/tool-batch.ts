@@ -45,16 +45,18 @@ export async function batchUpdate(
 	signal?: AbortSignal,
 	/** What the batch does, for its receipt and head line: `done` and `Done`, not the generic `edit` and `Updated`. */
 	words: { operation: string; verb: string } = { operation: "edit", verb: "Updated" },
+	normalize?: <T extends Record<string, unknown>>(entry: T) => T,
 ): Promise<Batch> {
 	const rows: EntryOutcome[] = [];
-	for (const [index, entry] of entries.entries()) {
-		const label = typeof entry.id === "string" && entry.id.trim() ? entry.id : `${name}[${index}]`;
+	for (const [index, raw] of entries.entries()) {
+		const label = typeof raw.id === "string" && raw.id.trim() ? raw.id : `${name}[${index}]`;
 		await appendWrite(
 			rows,
 			words.operation,
 			entries.length,
 			label,
 			() => {
+				const entry = normalize ? normalize(raw) : raw;
 				refuseUnknown(entry, allowed, name, shown);
 				return one(entry, index);
 			},
@@ -83,6 +85,7 @@ export async function batchAdd(
 	one: (entry: Record<string, unknown>, earlier: EarlierTitles) => Result | Promise<Result>,
 	shown?: readonly string[],
 	signal?: AbortSignal,
+	normalize?: <T extends Record<string, unknown>>(entry: T) => T,
 ): Promise<Batch> {
 	const added = new Map<string, string>();
 	// A value that reads as an item id (`B2`, `#2`, `2`) names that item, even when an earlier entry is titled so.
@@ -94,14 +97,15 @@ export async function batchAdd(
 		...(typeof params.parentId === "string" ? { parentId: titleRef(params.parentId) } : {}),
 	});
 	const rows: EntryOutcome[] = [];
-	for (const [index, entry] of entries.entries()) {
-		const named = [entry.title, entry.goal].find((v): v is string => typeof v === "string" && v.trim() !== "");
+	for (const [index, raw] of entries.entries()) {
+		const named = [raw.title, raw.goal].find((v): v is string => typeof v === "string" && v.trim() !== "");
 		await appendWrite(
 			rows,
 			"add",
 			entries.length,
 			named ? `"${named.trim().slice(0, 60)}"` : `${name}[${index}]`,
 			async () => {
+				const entry = normalize ? normalize(raw) : raw;
 				refuseUnknown(entry, allowed, name, shown);
 				const result = await one(entry, earlier);
 				const item = (result.details as { item?: { ref?: unknown; title?: unknown } } | undefined)?.item;

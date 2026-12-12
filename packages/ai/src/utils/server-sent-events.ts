@@ -1,6 +1,11 @@
+import { streamTurn } from "./stream-turn.ts";
 import { readWithIdleTimeout, streamIdleError } from "../api/ai-sdk/stream-idle.ts";
 import { raceWithAbortSignal } from "./abort.ts";
 import { createSseDecoder } from "./sse-decoder.ts";
+
+// A proxy can coalesce thousands of frames. Bound the synchronous native decode and JS object
+// creation before the consumer can pause, cancel, or return early.
+const DECODE_BYTES = 8 * 1024;
 
 export interface ServerSentEvent {
 	event: string | null;
@@ -23,8 +28,8 @@ export function throwOnSseErrorEvent(event: ServerSentEvent): void {
 
 /**
  * Reads the body and decodes it with the registered SSE decoder (the Rust one in the app: framing, field parsing,
- * incremental UTF-8 and the 16 MiB bound are its). Each network chunk makes one decoder call, so the cost per event
- * stays small. Some compatible endpoints omit the final blank line, so the decoder finishes that frame at EOF.
+ * incremental UTF-8 and the 16 MiB bound are its). Large chunks are fed in zero-copy slices.
+ * Some compatible endpoints omit the final blank line, so the decoder finishes that frame at EOF.
  * The body is released on every exit; `maxEventIdleMs` bounds the wait for the next event across any number of
  * comment-only chunks.
  */
@@ -38,6 +43,7 @@ export async function* iterateSseMessages(
 	const maxIdle = options?.maxEventIdleMs;
 	try {
 		let waitStart = Date.now();
+		let work = 0;
 		for (;;) {
 			signal?.throwIfAborted();
 			const remaining = maxIdle === undefined ? undefined : Math.max(1, maxIdle - (Date.now() - waitStart));
@@ -45,11 +51,25 @@ export async function* iterateSseMessages(
 				streamIdleError(maxIdle!, options?.url ?? ""),
 			);
 			signal?.throwIfAborted();
-			const events = done ? decoder.finish() : decoder.push(value);
-			for (const event of events) {
-				yield { event: event.event ?? null, data: event.data };
-				waitStart = Date.now();
-			}
+			let offset = 0;
+			do {
+				const events = done
+					? decoder.finish()
+					: decoder.push(value.length <= DECODE_BYTES ? value : value.subarray(offset, offset + DECODE_BYTES));
+				offset += DECODE_BYTES;
+				if (!events.length && !done) {
+					const turn = streamTurn(++work);
+					if (turn) await turn;
+					signal?.throwIfAborted();
+				}
+				for (const event of events) {
+					const turn = streamTurn(++work);
+					if (turn) await turn;
+					signal?.throwIfAborted();
+					yield { event: event.event ?? null, data: event.data };
+					waitStart = Date.now();
+				}
+			} while (!done && offset < value.length);
 			if (done) return;
 			if (maxIdle !== undefined && Date.now() - waitStart >= maxIdle)
 				throw streamIdleError(maxIdle, options?.url ?? "");

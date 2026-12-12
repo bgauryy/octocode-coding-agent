@@ -397,7 +397,7 @@ describe("a call in the shape backlog had before backlogPlan", () => {
 	it("names the fields an operation takes when a call sends another tool's", async () => {
 		const { call } = await former();
 		await expect(call({ op: "claim", id: "B1", paths: ["a"] })).rejects.toThrow(
-			"Unknown backlog fields: paths: backlog takes id, note, why, goal, completion, close, version; other fields change with backlogPlan op edit.",
+			"Unknown backlog fields: paths: backlog takes id, note, why, goal, completion, close, version, stage, callback; other fields change with backlogPlan op edit.",
 		);
 		await expect(call({ op: "note", id: "B1", note: "n", goal: "g" })).rejects.toThrow(
 			"note does not take goal: it takes id, note, version.",
@@ -475,8 +475,26 @@ describe("the declarations support history reads and versioned writes", () => {
 		registerBacklog(fake.api, { commands: new Subcommands(), isSubagent: true });
 		const child = fake.tools.get("backlog");
 		const properties = child.parameters.properties as Record<string, { enum?: string[] }>;
-		expect(Object.keys(properties)).toEqual(["op", "id", "note", "limit", "offset", "changes", "version"]);
+		expect(Object.keys(properties)).toEqual([
+			"op",
+			"id",
+			"note",
+			"stage",
+			"callback",
+			"limit",
+			"offset",
+			"changes",
+			"version",
+		]);
 		expect(properties.op.enum).toEqual(["get", "note", "step"]);
+		const receipt = { op: "step", id: "T1", note: "checked", version: 2 };
+		expect(Value.Check(child.parameters, { ...receipt, stage: "start" })).toBe(true);
+		expect(Value.Check(child.parameters, { ...receipt, stage: "skip" })).toBe(false);
+		for (const phase of ["before", "after"]) {
+			expect(Value.Check(child.parameters, { ...receipt, callback: { phase, index: 0 } })).toBe(true);
+			expect(Value.Check(child.parameters, { ...receipt, callback: { phase, index: -1 } })).toBe(false);
+		}
+		expect(Value.Check(child.parameters, { ...receipt, callback: { phase: "during", index: 0 } })).toBe(false);
 		const args = validateToolArguments(child, {
 			type: "toolCall",
 			id: "t",
@@ -509,5 +527,68 @@ describe("steps given with a backlogPlan entry", () => {
 		await expect(text({ op: "add", items: [{ title: "x", goal: "g", why: "w", steps: [""] }] })).rejects.toThrow(
 			/steps takes step goals/,
 		);
+	});
+});
+
+describe("parent and numeric priority in a backlogPlan call", () => {
+	const fields = (n: string) => ({ title: n, goal: `${n} done`, why: `${n} needed` });
+	const shown = async (text: (p: Record<string, unknown>) => Promise<string>, id: string) =>
+		text({ op: "list", ids: [id] });
+
+	const epic = (text: (p: Record<string, unknown>) => Promise<string>) =>
+		text({ op: "add", items: [{ ...fields("epic"), type: "epic" }] });
+
+	it("adds a batch and a single entry with parent and priority 1 on the first call", async () => {
+		const { text } = await setup();
+		await epic(text);
+		await text({
+			op: "add",
+			items: [
+				{ ...fields("a"), parent: "B4", priority: 1 },
+				{ ...fields("b"), parent: "B4", priority: 1 },
+			],
+		});
+		await text({ op: "add", items: [{ ...fields("c"), parent: "B4", priority: 1 }] });
+		for (const id of ["B5", "B6", "B7"]) {
+			const row = await shown(text, id);
+			expect(row).toContain("p1");
+			expect(row).toContain("B4");
+		}
+	});
+
+	it("edits with parent and priority in one entry", async () => {
+		const { text } = await setup();
+		await epic(text);
+		await text({ op: "edit", items: [{ id: "B2", parent: "B4", priority: 0 }] });
+		expect(await shown(text, "B2")).toContain("p0");
+	});
+
+	it("reads parent and priority beside items as every entry's defaults", async () => {
+		const { text } = await setup();
+		await epic(text);
+		await text({ op: "add", parent: "B4", priority: 0, items: [fields("d"), fields("e")] });
+		for (const id of ["B5", "B6"]) expect(await shown(text, id)).toContain("p0");
+	});
+
+	it("accepts P1, refuses out-of-range priorities, and isolates a parent/parentId conflict to its batch row", async () => {
+		const { text } = await setup();
+		await epic(text);
+		await text({ op: "add", items: [{ ...fields("f"), priority: "P1" }] });
+		expect(await shown(text, "B5")).toContain("p1");
+		for (const priority of [9, -1, 1.5])
+			await expect(text({ op: "add", items: [{ ...fields("g"), priority }] })).rejects.toThrow(/priority/);
+		await expect(text({ op: "add", items: [{ ...fields("h"), parent: "B4", parentId: "B2" }] })).rejects.toThrow(
+			/parent and parentId differ/,
+		);
+		const partial = await text({
+			op: "add",
+			items: [
+				{ ...fields("good-row"), parent: "B4", priority: 2 },
+				{ ...fields("bad-row"), parent: "B4", parentId: "B2", priority: 2 },
+			],
+		});
+		expect(partial).toContain("Added 1 of 2; 1 refused.");
+		expect(partial).toContain("parent and parentId differ");
+		expect(await shown(text, "B6")).toContain("good-row");
 	});
 });

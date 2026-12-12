@@ -2,6 +2,7 @@ import { CURSOR_MARKER, visibleWidth } from "@octocodeai/octocode-tui";
 import { describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../../src/core/keybindings.ts";
 import { showAskDialog } from "./ask-dialog-helper.ts";
+import { validateToolArguments } from "@octocodeai/octocode-ai";
 import { formatAnswers, registerAskUser } from "../../src/octocode/native/tools/ask-user/tool.ts";
 import { promptTitle, withDialog } from "../../src/octocode/shared/locks.ts";
 import { fakeCtx, fakeHost, rendered, theme } from "./fake-host.ts";
@@ -736,5 +737,37 @@ describe("askUser tool", () => {
 			).rejects.toThrow("Cannot forward message #9: no message #9 that you can read");
 			expect(asked).toBe(false);
 		});
+	});
+
+	it("normalizes string options from thin-schema callers into {label, description}", async () => {
+		const prepared = tool.prepareArguments!({
+			questions: [
+				{
+					question: "Which scope?",
+					options: ["Wave 1 (Recommended): unify glyphs and spacing", "Full plan — 16 items including diff cells"],
+				},
+			],
+		});
+		const validated = validateToolArguments(tool as never, {
+			type: "toolCall",
+			id: "c1",
+			name: "askUser",
+			arguments: prepared as never,
+		});
+		const ctx = fakeCtx({
+			cwd: ".",
+			mode: "rpc",
+			ui: { selects: ["1. Wave 1 (Recommended) — unify glyphs and spacing"] },
+		});
+		const result = await tool.execute("c1", validated as never, undefined, undefined, ctx);
+		expect(result.content[0].text).toBe('"Which scope?" → Wave 1 (Recommended)');
+
+		const bare = tool.prepareArguments!({
+			questions: [{ question: "Which?", options: ["OnlyLabelA", "OnlyLabelB"] }],
+		}) as { questions: Array<{ options: Array<{ label: string; description: string }> }> };
+		expect(bare.questions[0].options).toEqual([
+			{ label: "OnlyLabelA", description: "" },
+			{ label: "OnlyLabelB", description: "" },
+		]);
 	});
 });
