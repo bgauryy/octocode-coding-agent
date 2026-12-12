@@ -391,6 +391,25 @@ fn footer_rows(text: &str, style: Style, ctx: &Ctx<'_>, width: u16) -> Vec<Line<
     )
 }
 
+/// A footer that names a failure or a retry: the state mark in the gutter, then the text hanging under its start.
+fn marked_footer_rows(
+    mark: &str,
+    text: &str,
+    style: Style,
+    ctx: &Ctx<'_>,
+    width: u16,
+) -> Vec<Line<'static>> {
+    let pad = crate::ui::design::output_pad(ctx, width);
+    let indent = " ".repeat(crate::text::str_width(mark) + 1);
+    let rows = wrap_plain(
+        &sanitize(&format!("{mark} {text}")),
+        style,
+        width.saturating_sub(pad.saturating_mul(2)).max(1),
+        &WrapOptions::with(Vec::new(), vec![ratatui::text::Span::raw(indent)]),
+    );
+    with_pad(rows, pad)
+}
+
 /// The blocks to draw: the content, else the text as one block.
 enum Piece<'a> {
     Block(&'a ContentBlock),
@@ -535,15 +554,21 @@ pub fn layout(
                 detail
             };
             let retried = ctx.store.transcript.retried.contains(&message.id);
-            let (text, style) = if retried {
+            let set = crate::theme::glyphs::set();
+            let (text, style, mark) = if retried {
                 (
                     format!("Retried after error: {detail}"),
                     theme.style(Token::Dim),
+                    set.warning,
                 )
             } else {
-                (format!("Error: {detail}"), theme.style(Token::Error))
+                (
+                    format!("Error: {detail}"),
+                    theme.style(Token::Error),
+                    set.state(&crate::protocol::UiState::Failed),
+                )
             };
-            let rows = CellLayout::from_lines(footer_rows(&text, style, ctx, width));
+            let rows = CellLayout::from_lines(marked_footer_rows(mark, &text, style, ctx, width));
             layout.lines.push(blank());
             layout.append(fold(rows, &cell.id, ctx, open, RESPONSE_FOLD_ROWS, width));
         }
@@ -773,12 +798,12 @@ mod tests {
         );
         assert_eq!(
             rows(&lay(&failed, &store, 60)).last().map(String::as_str),
-            Some(" Error: 502 bad gateway")
+            Some(" ✗ Error: 502 bad gateway")
         );
         let unknown = assistant(content.clone(), json!({"stopReason": "error"}));
         assert_eq!(
             rows(&lay(&unknown, &store, 60)).last().map(String::as_str),
-            Some(" Error: Unknown error")
+            Some(" ✗ Error: Unknown error")
         );
 
         let mut retried_store = Store::new();
@@ -786,7 +811,7 @@ mod tests {
         let layout = lay(&failed, &retried_store, 60);
         assert_eq!(
             rows(&layout).last().map(String::as_str),
-            Some(" Retried after error: 502 bad gateway")
+            Some(" ▲ Retried after error: 502 bad gateway")
         );
         let dim = layout
             .lines
@@ -851,8 +876,8 @@ mod tests {
         let rows = rows(&lay(&cell, &store, 60));
         // No content: no leading blank; the footer's spacer, then 12 head rows of the error.
         assert_eq!(rows[0], "");
-        assert_eq!(rows[1], " Error: cause 0");
-        assert_eq!(rows[12], " cause 11");
+        assert_eq!(rows[1], " ✗ Error: cause 0");
+        assert_eq!(rows[12], "   cause 11");
         assert!(rows[13].contains("… 22 lines hidden"), "{rows:?}");
         assert_eq!(rows.len(), 1 + RESPONSE_HEAD_ROWS + 1 + 6);
     }

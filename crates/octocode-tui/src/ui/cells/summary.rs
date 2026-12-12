@@ -78,7 +78,7 @@ pub fn clip_chars(text: &str, max: usize) -> String {
 
 fn label_span(label: &str, ctx: &Ctx<'_>) -> Span<'static> {
     Span::styled(
-        format!("[{label}]"),
+        format!("{} [{label}]", glyphs::set().bullet),
         ctx.theme.bold(Token::CustomMessageLabel),
     )
 }
@@ -663,7 +663,7 @@ fn custom_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16) -> C
             let wrapped = crate::text::wrap::wrap_line_with_breaks(
                 &Line::from(spans),
                 inner_width,
-                &WrapOptions::default(),
+                &WrapOptions::with(Vec::new(), vec![Span::raw("  ")]),
             );
             let mut row_widths: Vec<usize> = Vec::with_capacity(wrapped.len());
             for (line, brk) in wrapped {
@@ -773,7 +773,7 @@ mod tests {
         assert_eq!(rows[1], "");
         assert_eq!(
             rows[2],
-            " [compaction] 120k tokens → 8k-token summary (ctrl+o or click to expand)"
+            " • [compaction] 120k tokens → 8k-token summary (ctrl+o or click to expand)"
         );
         assert_eq!(rows[3], " archive: segment 3 · .octocode/archive");
         assert_eq!(rows.len(), 4, "{rows:?}");
@@ -852,7 +852,7 @@ mod tests {
         }));
         let collapsed = rows(&lay(&cell, &store, 100));
         assert_eq!(collapsed[0], "");
-        assert!(collapsed[2].starts_with(" [branch] Summary of the branch you left"));
+        assert!(collapsed[2].starts_with(" • [branch] Summary of the branch you left"));
         let mut open = cell;
         open.toggled = true;
         let rows_open = rows(&lay(&open, &store, 100));
@@ -1077,7 +1077,7 @@ mod tests {
             "id": "m1", "role": "custom", "customType": "notes", "complete": true,
             "text": "plain", "cards": []
         }));
-        assert_eq!(rows(&lay(&cell, &store, 60)), vec!["", " [notes] plain"]);
+        assert_eq!(rows(&lay(&cell, &store, 60)), vec!["", " • [notes] plain"]);
     }
 
     #[test]
@@ -1088,13 +1088,13 @@ mod tests {
             "text": "check **now**"
         }));
         let rows_one = rows(&lay(&one, &store, 60));
-        assert_eq!(rows_one, vec!["", " [timer wake] check now"]);
+        assert_eq!(rows_one, vec!["", " • [timer wake] check now"]);
         let many = message_cell(json!({
             "id": "m2", "role": "custom", "customType": "notes", "complete": true,
             "text": "first\nsecond"
         }));
         let rows_many = rows(&lay(&many, &store, 60));
-        assert_eq!(rows_many[1], " [notes]");
+        assert_eq!(rows_many[1], " • [notes]");
         assert!(rows_many.iter().any(|row| row.contains("second")));
     }
 
@@ -1118,7 +1118,7 @@ mod tests {
         }));
         let rows_fifty = rows(&lay(&fifty, &store, 60));
         assert_eq!(rows_fifty[0], "");
-        assert_eq!(rows_fifty[1], " [report]");
+        assert_eq!(rows_fifty[1], " • [report]");
         assert!(
             rows_fifty[13].contains("… 33 lines hidden"),
             "{rows_fifty:?}"
