@@ -5,7 +5,7 @@
 //! and for a call without one (generic `Name(key=value)` header and plain output).
 //!
 //! Layout, top to bottom, inside `outputPad` columns of padding on each side:
-//! 1. `<light> Title(summary) · meta · time`: the light by state (`○ ⏺ ◐ ◉ ⊗ ⊘`), the title bold, the summary muted
+//! 1. `<light> Title(summary) · meta · time`: the light by state (`○ ◐ ◐ ● ✗ ⊘`), the title bold, the summary muted
 //!    in parentheses clipped to 120 characters (200 expanded), meta dim, time dim. Meta drops before the summary is
 //!    cut; the light, title and time always stay.
 //! 2. Sub-lines (`subjects`): two spaces in, folded above four to three plus `… +N more (ctrl+o to expand)`.
@@ -1597,15 +1597,21 @@ pub fn animated_rows(
     let header_line = truncate_line(&Line::from(spans), inner);
     let line = finish_line(header_line, pad, total, band_style(tool, ctx));
     let kept = (rest_len + 1).min(line.spans.len()).min(old[0].spans.len());
+    let phase = glyphs::set().phase;
     let unchanged = line.spans.len() == old[0].spans.len()
         && line.spans[..kept]
             .iter()
             .zip(&old[0].spans[..kept])
-            .all(|(new, old)| new.content == old.content);
+            .all(|(new, old)| {
+                // The running light steps the phase circle: a new frame in the light's cell is the animation itself.
+                new.content == old.content
+                    || (phase.contains(&new.content.as_ref())
+                        && phase.contains(&old.content.as_ref()))
+            });
     unchanged.then(|| vec![line])
 }
 
-/// A running call's header changes on its own: the running light's green ramp every 200 ms while animation runs,
+/// A running call's header changes on its own: the running light's phase circle every 110 ms while animation runs,
 /// else the clock once a second; nothing while it waits for its run to start (no clock). An unfocused terminal slows
 /// the light to `UNFOCUSED_DECOR` and keeps the clock counting. The tick joins the layout cache key.
 pub fn animation(tool: &Tool, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
@@ -1636,8 +1642,13 @@ pub fn animation(tool: &Tool, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
     }
     let started = tool.data.started_at?;
     if let Some(next) = design::state_light_frame_in(&light, light_options(tool, &light, ctx)) {
+        let step = if light == UiState::Running {
+            glyphs::PHASE_FRAME.as_millis() as f64
+        } else {
+            interval
+        };
         return Some((
-            (wall / interval) as u64,
+            (wall / step) as u64,
             slowed(next).max(Duration::from_millis(1)),
         ));
     }

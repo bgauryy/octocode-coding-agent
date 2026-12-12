@@ -122,7 +122,7 @@ mod tests {
     fn an_approval_gets_the_warning_border_and_mark() {
         assert_eq!(
             decorate("Permission", true),
-            ("⚠ Permission".to_string(), Token::Warning)
+            ("▲ Permission".to_string(), Token::Warning)
         );
         assert_eq!(
             decorate("Select", false),

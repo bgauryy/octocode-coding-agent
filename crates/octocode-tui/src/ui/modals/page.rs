@@ -56,9 +56,9 @@ fn clean_line(text: &str) -> String {
 /// The badge of a legend state (`BADGES` in `page-kit.ts`): `✓ ready`, `⚠ needs action`, `✗ broken`, `∅ off` (`- off` in an ASCII locale).
 fn legend_badge(state: &str, set: &GlyphSet) -> Option<String> {
     Some(match state {
-        "ready" => format!("{} ready", set.done),
+        "ready" => format!("{} ready", set.state(&crate::protocol::UiState::Done)),
         "attention" => format!("{} needs action", set.warning),
-        "broken" => format!("{} broken", set.failed),
+        "broken" => format!("{} broken", set.state(&crate::protocol::UiState::Failed)),
         "off" => format!("{} off", set.none),
         _ => return None,
     })

@@ -230,7 +230,7 @@ impl PickSource for ModelSource {
             });
             last = Some(model.provider.as_str());
             let mark = if is_current(store, model) {
-                format!("{} ", glyphs::set().done)
+                format!("{} ", glyphs::set().state(&crate::protocol::UiState::Done))
             } else {
                 "  ".to_string()
             };

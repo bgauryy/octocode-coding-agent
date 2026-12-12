@@ -252,7 +252,7 @@ fn unmarked(title: &str) -> String {
     let clean = sanitized(title);
     clean
         .trim_start_matches(|c: char| {
-            matches!(c, '⚠' | '✗' | '✓' | '!' | '\u{fe0e}' | '\u{fe0f}') || c.is_whitespace()
+            matches!(c, '⚠' | '▲' | '✗' | '✓' | '!' | '\u{fe0e}' | '\u{fe0f}') || c.is_whitespace()
         })
         .to_string()
 }
@@ -296,7 +296,7 @@ fn summary_lines(theme: &Theme, summary: &Summary, fit: usize) -> Vec<Line<'stat
     let wrap_w = u16::try_from(fit).unwrap_or(u16::MAX);
     for row in &summary.rows {
         let (mark, token) = if row.error {
-            (set.failed, Token::Error)
+            (set.state(&crate::protocol::UiState::Failed), Token::Error)
         } else {
             (set.warning, Token::Warning)
         };
@@ -368,10 +368,10 @@ fn strip_lines(theme: &Theme, strip: &Strip, fit: usize) -> Vec<Line<'static>> {
     let dim = theme.style(Token::Dim);
     let kind_spans = |kind: &StripKind| {
         let (mark, token) = match kind.state.as_str() {
-            "broken" => (set.failed, Token::Error),
+            "broken" => (set.state(&crate::protocol::UiState::Failed), Token::Error),
             "attention" => (set.warning, Token::Warning),
             "off" => (set.none, Token::Dim),
-            _ => (set.done, Token::Success),
+            _ => (set.state(&crate::protocol::UiState::Done), Token::Success),
         };
         let mut spans = vec![
             Span::styled(
@@ -644,7 +644,12 @@ fn backlog_line(theme: &Theme, row: &BacklogRow) -> Line<'static> {
         (row.todo, Token::Text, set.checkbox_todo, "to do"),
         (row.proposed, Token::Muted, set.hourglass, "proposed"),
         (row.epics, Token::MdLink, set.diamond, epics),
-        (row.done, Token::Success, set.done, "done"),
+        (
+            row.done,
+            Token::Success,
+            set.state(&crate::protocol::UiState::Done),
+            "done",
+        ),
     ];
     let mut spans = vec![Span::styled("Backlog ", dim), Span::raw(" ")];
     for (index, (count, token, glyph, label)) in parts
@@ -1104,12 +1109,12 @@ mod tests {
         assert_eq!(rows.len(), 8, "{rows:#?}");
         assert!(rows[3].starts_with("v1.3.0"), "{rows:#?}");
         assert_eq!(
-            rows[5], "⚠ 3 warnings · /warnings · ctrl+o details",
+            rows[5], "▲ 3 warnings · /warnings · ctrl+o details",
             "{rows:#?}"
         );
         // errors first, a single mark when the title brings its own, and the fix command after the title
         assert_eq!(rows[6], "  ✗ settings broken · /settings", "{rows:#?}");
-        assert_eq!(rows[7], "  ⚠ skill clash · /skills", "{rows:#?}");
+        assert_eq!(rows[7], "  ▲ skill clash · /skills", "{rows:#?}");
     }
 
     fn with_strip(store: &mut Store) {
@@ -1134,7 +1139,7 @@ mod tests {
         let rows = rows_of(&store, 120);
         assert_eq!(rows.len(), 5, "{rows:#?}");
         assert_eq!(
-            rows[4], "Context ✓ · Skills ✓ 17 · Keys ⚠ 2 · Model ✓",
+            rows[4], "Context ✓ · Skills ✓ 17 · Keys ▲ 2 · Model ✓",
             "{rows:#?}"
         );
         store.transcript.expand_all = true;
@@ -1156,7 +1161,7 @@ mod tests {
         let rows = rows_of(&store, 120);
         assert!(rows.len() <= 11, "{rows:#?}");
         assert_eq!(rows.len(), 4 + 1 + 3, "{rows:#?}");
-        assert!(rows[5].starts_with("⚠ 3 warnings"), "{rows:#?}");
+        assert!(rows[5].starts_with("▲ 3 warnings"), "{rows:#?}");
         let narrow = rows_of(&store, 30);
         assert!(narrow.iter().all(|row| str_width(row) <= 30), "{narrow:#?}");
     }
@@ -1175,7 +1180,7 @@ mod tests {
         store.session.meta.warnings = vec![entry("warning", "late", Some("/fix"), 1.0)];
         assert_eq!(
             rows_of(&store, 120)[4],
-            "⚠ 1 warning · /warnings · ctrl+o details"
+            "▲ 1 warning · /warnings · ctrl+o details"
         );
         store
             .session
@@ -1184,7 +1189,7 @@ mod tests {
             .push(entry("warning", "plain", None, 2.0));
         assert_eq!(
             rows_of(&store, 120)[4],
-            "⚠ 2 warnings · /warnings · ctrl+o details"
+            "▲ 2 warnings · /warnings · ctrl+o details"
         );
         store.transcript.expand_all = true;
         let rows = rows_of(&store, 120);

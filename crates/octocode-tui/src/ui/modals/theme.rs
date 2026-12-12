@@ -211,7 +211,7 @@ impl ThemeSource {
             .enumerate()
             .map(|(id, name)| {
                 let mark = if *name == marked {
-                    format!("{} ", glyphs::set().done)
+                    format!("{} ", glyphs::set().state(&crate::protocol::UiState::Done))
                 } else {
                     "  ".to_string()
                 };

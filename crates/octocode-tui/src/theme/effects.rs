@@ -245,29 +245,19 @@ impl BrandRamp {
 // State lights
 // ---------------------------------------------------------------------------------------------------------------
 
-/// Steps of the running light's green ramp.
-const RAMP_STEPS: u32 = 4;
-/// How far the brightest ramp step sits from `success` toward the bright green.
+/// How far the brightest settle step sits from `success` toward the bright green.
 const RAMP_REACH: f32 = 0.55;
 
-/// `STATE_COLOR`: the colour role of each state (outcome marks).
+/// `STATE_COLOR`, the one colour role of each state on every surface (lights and outcome marks): pending dim,
+/// running accent, waiting the attention hue (warning), done success, failed error, stopped/cancelled muted.
 pub fn state_token(state: &UiState) -> Token {
     match state {
         UiState::Pending | UiState::Other(_) => Token::Dim,
         UiState::Running => Token::Accent,
         UiState::Waiting => Token::Warning,
         UiState::Done => Token::Success,
-        UiState::Failed | UiState::Stopped => Token::Error,
-    }
-}
-
-/// `LIGHT_COLOR`: the colour role of each state on the state light.
-pub fn light_token(state: &UiState) -> Token {
-    match state {
-        UiState::Pending | UiState::Other(_) => Token::Dim,
-        UiState::Running | UiState::Done => Token::Success,
-        UiState::Waiting => Token::Warning,
-        UiState::Failed | UiState::Stopped => Token::Error,
+        UiState::Failed => Token::Error,
+        UiState::Stopped => Token::Muted,
     }
 }
 
@@ -281,24 +271,31 @@ pub struct LightOptions {
     pub reduced_motion: bool,
 }
 
-impl LightOptions {}
-
-/// How far toward the bright green a light is drawn (0 = the role colour): a running light steps through four
-/// levels, one per 200 ms; a fresh `done` light settles from 1 to 0 over 450 ms.
+/// How far toward the bright green a light is drawn (0 = the role colour): a fresh `done` light settles from 1 to 0
+/// over 450 ms. Nothing else breathes.
 pub fn light_ramp(state: &UiState, options: LightOptions) -> f32 {
     if options.reduced_motion {
         return 0.0;
     }
     match state {
-        UiState::Running => {
-            let step = (options.now_ms / super::glyphs::SPINNER_INTERVAL.as_millis() as f64).floor()
-                as i64;
-            step.rem_euclid(i64::from(RAMP_STEPS)) as f32 / (RAMP_STEPS - 1) as f32
-        }
         UiState::Done => options.since_ms.map_or(0.0, |since| {
             super::glyphs::settle(options.now_ms, since, super::glyphs::FLASH)
         }),
         _ => 0.0,
+    }
+}
+
+/// The glyph of a state's light: a running light steps the phase circle `◐◓◑◒` every 110 ms; with reduced motion it
+/// freezes on `◐`. Waiting never animates.
+pub fn light_glyph(state: &UiState, options: LightOptions) -> &'static str {
+    let set = super::glyphs::set();
+    match state {
+        UiState::Running if !options.reduced_motion => {
+            super::glyphs::frame_at(set.phase, options.now_ms, super::glyphs::PHASE_FRAME)
+                .copied()
+                .unwrap_or_else(|| set.light(state))
+        }
+        _ => set.light(state),
     }
 }
 
@@ -316,17 +313,17 @@ pub fn light_moves(state: &UiState, options: LightOptions) -> bool {
     }
 }
 
-/// When a light next changes (for `next_frame_in`): a running light at its next 200 ms step, a settling done light
+/// When a light next changes (for `next_frame_in`): a running light at its next phase step, a settling done light
 /// every 200 ms (`MOTION.glowFrameMs`) and once more when the flash ends; `None` while it is still.
 pub fn light_frame_in(state: &UiState, options: LightOptions) -> Option<Duration> {
     if !light_moves(state, options) {
         return None;
     }
     match state {
-        UiState::Running => {
-            let interval = super::glyphs::SPINNER_INTERVAL.as_millis() as f64;
-            Some(millis(interval - options.now_ms.rem_euclid(interval)))
-        }
+        UiState::Running => Some(super::glyphs::next_step(
+            options.now_ms,
+            super::glyphs::PHASE_FRAME,
+        )),
         _ => {
             let since = options.since_ms.unwrap_or(options.now_ms);
             let left = super::glyphs::FLASH.as_millis() as f64 - (options.now_ms - since);
@@ -369,12 +366,12 @@ fn glow(theme: &Theme, token: Token, toward: Rgb, amount: f32) -> Style {
     Style::default().fg(color_of(mixed, theme.mode))
 }
 
-/// The style of a state's light (`stateLight`): its role colour, a running light stepping up the green ramp.
+/// The style of a state's light (`stateLight`): its role colour; a fresh done light settles from bright green.
 pub fn light_style(theme: &Theme, state: &UiState, options: LightOptions) -> Style {
     let ramp = light_ramp(state, options);
     glow(
         theme,
-        light_token(state),
+        state_token(state),
         bright_green(theme),
         ramp * RAMP_REACH,
     )
@@ -548,42 +545,41 @@ mod tests {
     }
 
     #[test]
-    fn state_lights_use_the_light_colour_roles() {
-        assert_eq!(light_token(&UiState::Running), Token::Success);
-        assert_eq!(light_token(&UiState::Done), Token::Success);
-        assert_eq!(light_token(&UiState::Waiting), Token::Warning);
-        assert_eq!(light_token(&UiState::Failed), Token::Error);
-        assert_eq!(light_token(&UiState::Stopped), Token::Error);
-        assert_eq!(light_token(&UiState::Pending), Token::Dim);
+    fn state_lights_use_one_colour_role_per_state() {
         assert_eq!(state_token(&UiState::Running), Token::Accent);
         assert_eq!(state_token(&UiState::Done), Token::Success);
         assert_eq!(state_token(&UiState::Waiting), Token::Warning);
-        assert_eq!(state_token(&UiState::Stopped), Token::Error);
+        assert_eq!(state_token(&UiState::Failed), Token::Error);
+        assert_eq!(state_token(&UiState::Stopped), Token::Muted);
         assert_eq!(state_token(&UiState::Pending), Token::Dim);
     }
 
     #[test]
-    fn a_running_light_steps_through_four_green_levels() {
-        let opts = |now_ms: f64| LightOptions {
+    fn a_running_light_steps_the_phase_circle_and_freezes_still() {
+        let opts = |now_ms: f64, reduced_motion: bool| LightOptions {
             now_ms,
             since_ms: None,
-            reduced_motion: false,
+            reduced_motion,
         };
-        let ramps: Vec<f32> = [0.0, 200.0, 400.0, 600.0, 800.0]
+        let frames: Vec<&str> = [0.0, 110.0, 220.0, 330.0, 440.0]
             .iter()
-            .map(|now| light_ramp(&UiState::Running, opts(*now)))
+            .map(|now| light_glyph(&UiState::Running, opts(*now, false)))
             .collect();
-        assert_eq!(ramps, vec![0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0, 0.0]);
-        assert!(light_moves(&UiState::Running, opts(0.0)));
-        assert!(!light_moves(&UiState::Waiting, opts(0.0)));
+        assert_eq!(frames, ["◐", "◓", "◑", "◒", "◐"]);
+        assert_eq!(light_glyph(&UiState::Running, opts(110.0, true)), "◐");
+        assert!(light_moves(&UiState::Running, opts(0.0, false)));
+        assert!(!light_moves(&UiState::Running, opts(0.0, true)));
+        // Waiting on the user never animates and never changes colour.
+        assert!(!light_moves(&UiState::Waiting, opts(0.0, false)));
+        assert_eq!(light_glyph(&UiState::Waiting, opts(110.0, false)), "◇");
         let theme = Theme::default();
-        assert_ne!(
-            light_style(&theme, &UiState::Running, opts(600.0)),
-            light_style(&theme, &UiState::Running, opts(0.0))
+        assert_eq!(
+            light_style(&theme, &UiState::Running, opts(330.0, false)),
+            theme.style(Token::Accent)
         );
         assert_eq!(
-            light_style(&theme, &UiState::Running, opts(0.0)),
-            theme.style(Token::Success)
+            light_frame_in(&UiState::Running, opts(50.0, false)),
+            Some(Duration::from_millis(60))
         );
     }
 
@@ -605,7 +601,9 @@ mod tests {
         };
         let cb_base = super::super::oklab::rgb_to_oklch(cb.concrete(Token::Success));
         let cb_glow = super::super::oklab::rgb_to_oklch(bright_green(&cb));
-        let hue_diff = (cb_glow.h - cb_base.h).abs().min(360.0 - (cb_glow.h - cb_base.h).abs());
+        let hue_diff = (cb_glow.h - cb_base.h)
+            .abs()
+            .min(360.0 - (cb_glow.h - cb_base.h).abs());
         assert!(
             hue_diff < 15.0,
             "colorblind success glow must preserve its blue hue (diff={hue_diff})"

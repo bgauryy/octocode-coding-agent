@@ -336,7 +336,7 @@ pub fn build(
     };
     if details_hidden {
         let mut with_route = right;
-        // Keep `/status` route below `identity_part` floor (94) so narrow viewports never cut the model name to `⏺…`.
+        // Keep `/status` route below `identity_part` floor (94) so narrow viewports never cut the model name to `◐…`.
         with_route.push(Part::new(vec![paint.span(Token::Dim, &route_text)], 85).keep());
         bottom = fit_line_two(identity, with_route, width, dim);
     }
@@ -493,16 +493,26 @@ fn github_part(paint: &Paint<'_>, token: Option<bool>, set: &glyphs::GlyphSet) -
     match token {
         None => Part::empty(0),
         Some(true) => Part::new(
-            vec![paint.span(Token::Success, format!("{} GitHub", set.done))],
+            vec![paint.span(
+                Token::Success,
+                format!("{} GitHub", set.state(&crate::protocol::UiState::Done)),
+            )],
             30,
         ),
         Some(false) => Part::new(
-            vec![paint.span(Token::Error, format!("{} GitHub token", set.failed))],
+            vec![paint.span(
+                Token::Error,
+                format!(
+                    "{} GitHub token",
+                    set.state(&crate::protocol::UiState::Failed)
+                ),
+            )],
             60,
         )
-        .short(vec![
-            paint.span(Token::Error, format!("{} GitHub", set.failed)),
-        ]),
+        .short(vec![paint.span(
+            Token::Error,
+            format!("{} GitHub", set.state(&crate::protocol::UiState::Failed)),
+        )]),
     }
 }
 
@@ -586,10 +596,16 @@ mod tests {
                 .map(|span| span.content.to_string())
                 .collect()
         };
-        assert_eq!(shown(Some(true), &ascii), format!("{} GitHub", ascii.done));
+        assert_eq!(
+            shown(Some(true), &ascii),
+            format!("{} GitHub", ascii.state(&crate::protocol::UiState::Done))
+        );
         assert_eq!(
             shown(Some(false), &ascii),
-            format!("{} GitHub token", ascii.failed)
+            format!(
+                "{} GitHub token",
+                ascii.state(&crate::protocol::UiState::Failed)
+            )
         );
         assert_ne!(
             shown(Some(true), &ascii),
@@ -623,7 +639,7 @@ mod tests {
         assert!(rows[0].contains("12 actions · 2 ⚠"));
         assert!(rows[0].trim_end().ends_with("Σ ≈$1.24"), "{rows:?}");
         assert!(
-            rows[1].starts_with("⏺ working · claude-sonnet:high"),
+            rows[1].starts_with("◐ working · claude-sonnet:high"),
             "{rows:?}"
         );
         assert!(rows[1].contains("subscription"));

@@ -162,7 +162,7 @@ describe("a streamed delta crosses the host port without the whole message", () 
 	});
 });
 
-function burst(count: number) {
+function burst(count: number, rich = false) {
 	let providerSignal: AbortSignal | undefined;
 	const config: AgentLoopConfig = { model, convertToLlm: () => [] };
 	const context = { messages: [], tools: [] };
@@ -177,7 +177,10 @@ function burst(count: number) {
 			stopReason: "stop",
 		} as AssistantMessage;
 		stream.push({ type: "start", partial });
-		for (let i = 0; i < count; i++) stream.push({ type: "text_delta", contentIndex: 0, delta: "x", partial });
+		for (let i = 0; i < count; i++) {
+			if (rich && i % 3 === 2) stream.push({ type: "content_update", contentIndex: 0, partial });
+			else stream.push({ type: "text_delta", contentIndex: 0, delta: "x", partial });
+		}
 		stream.push({ type: "done", reason: "stop", message: partial });
 		return stream;
 	};
@@ -239,4 +242,33 @@ it("cancelling just the port wakes a stalled producer and still returns the prov
 	expect(run.signal.aborted).toBe(false);
 	expect(sent).toBe(5);
 	expect(reply.normalized.text).toBe("x");
+});
+
+it("counts full content updates in the same window as lane skips without retaining another message", async () => {
+	const { run } = burst(9, true);
+	let sent = 0;
+	let full: unknown;
+	const done = modelStream(
+		run,
+		{
+			signal: new AbortController().signal,
+			chunk: ({ event }) => {
+				const type = (event as { type: string }).type;
+				if (type === "text_delta" || type === "content_update") sent++;
+				if (type === "content_update") full = event;
+			},
+		},
+		3,
+	);
+	for (const expected of [3, 6, 9]) {
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		expect(sent).toBe(expected);
+		expect(run.streamingDeltas.at(-1)).toEqual({ type: "content_update", contentIndex: 0 });
+		await deliverRuntimeEvent(run, {
+			ack: true,
+			event: { type: "message_update", assistantMessageEvent: full, laneSkipped: 2 },
+		});
+	}
+	await done;
+	expect(run.streamingDeltas).toHaveLength(0);
 });

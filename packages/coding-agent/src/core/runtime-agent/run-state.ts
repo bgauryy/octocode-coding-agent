@@ -48,11 +48,11 @@ export class RunState {
 	/** The partial assistant message at the end of `context.messages` while a message streams. */
 	partialInContext = false;
 	/**
-	 * The deltas the host forwarded without their message, oldest first, each with the message as it stood then. The
-	 * runtime's `message_update` for each comes back in the same order and takes its entry.
+	 * Each outstanding update occupies one slot until its runtime echo or a lane skip. Only slim events
+	 * need a saved message. A full update already carries its message through the port.
 	 */
 	readonly streamingDeltas: Array<
-		{ type: AssistantMessageEvent["type"]; contentIndex: number; message: AssistantMessage } | undefined
+		{ type: AssistantMessageEvent["type"]; contentIndex: number; message?: AssistantMessage } | undefined
 	> = [];
 	/** Index of the next entry of `streamingDeltas` to hand out; taken entries are cleared, not shifted off. */
 	streamingRead = 0;

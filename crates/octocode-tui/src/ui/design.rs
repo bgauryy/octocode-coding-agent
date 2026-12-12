@@ -63,18 +63,18 @@ pub fn panel_budget(available: u16, editor: u16, popup: u16, working: u16, queue
 
 /// The one semantic colour token for a run state across every surface:
 /// - `Pending` / unknown → `Dim`
-/// - `Running` / `Done` → `Success`
-/// - `Waiting` → `Warning`
-/// - `Failed` / `Stopped` → `Error`
+/// - `Running` → `Accent`, `Done` → `Success`
+/// - `Waiting` → `Warning` (the attention hue)
+/// - `Failed` → `Error`, `Stopped` → `Muted`
 pub fn state_token(state: &UiState) -> Token {
-    effects::light_token(state)
+    effects::state_token(state)
 }
 
-/// The state light span (`○ ⏺ ◐ ◉ ⊗ ⊘` in Unicode, `o * ? + x #` in ASCII) styled with the shared green ramp /
-/// settle animation (`effects::light_style`).
+/// The state light span (`○ ◐ ◇ ● ✗ ⊘` in Unicode, `o * ? + x #` in ASCII); a running light steps the phase circle,
+/// a fresh done light settles (`effects::light_style`). The one light of footer, tool, agent, work and page rows.
 pub fn state_light(theme: &Theme, state: &UiState, options: LightOptions) -> Span<'static> {
     Span::styled(
-        glyphs::light(state),
+        effects::light_glyph(state, options),
         effects::light_style(theme, state, options),
     )
 }
@@ -185,11 +185,11 @@ mod tests {
     #[test]
     fn state_token_is_consistent_for_all_six_states() {
         assert_eq!(state_token(&UiState::Pending), Token::Dim);
-        assert_eq!(state_token(&UiState::Running), Token::Success);
+        assert_eq!(state_token(&UiState::Running), Token::Accent);
         assert_eq!(state_token(&UiState::Waiting), Token::Warning);
         assert_eq!(state_token(&UiState::Done), Token::Success);
         assert_eq!(state_token(&UiState::Failed), Token::Error);
-        assert_eq!(state_token(&UiState::Stopped), Token::Error);
+        assert_eq!(state_token(&UiState::Stopped), Token::Muted);
     }
 
     #[test]

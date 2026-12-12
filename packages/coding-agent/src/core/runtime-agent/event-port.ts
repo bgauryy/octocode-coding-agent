@@ -223,17 +223,15 @@ function withStreamingMessage(run: RunState, incoming: AgentEvent): AgentEvent {
 	const at = run.streamingRead + skipped;
 	if (!Number.isSafeInteger(skipped) || skipped < 0 || at > run.streamingDeltas.length)
 		throw new Error("The runtime's lane took a delta the host did not stream");
-	if ((event as { message?: AgentMessage | null }).message != null) {
-		run.consumeStreamingDeltas(skipped);
-		return event;
-	}
 	const update = event.assistantMessageEvent as { type: string; contentIndex?: number; partial?: AgentMessage };
-	if (update.partial) {
-		run.consumeStreamingDeltas(skipped);
-		return { ...event, message: { ...update.partial } };
-	}
 	const kept = run.streamingDeltas[at];
-	if (!kept || kept.type !== update.type || kept.contentIndex !== update.contentIndex)
+	const matched = kept && kept.type === update.type && kept.contentIndex === update.contentIndex;
+	if ((event as { message?: AgentMessage | null }).message != null || update.partial) {
+		// An independent host event may include a full message without a preceding model.stream chunk.
+		run.consumeStreamingDeltas(skipped + (matched && !kept.message ? 1 : 0));
+		return event.message != null ? event : { ...event, message: { ...update.partial! } };
+	}
+	if (!matched || !kept.message)
 		throw new Error(
 			`The runtime sent a ${update.type} update the host did not stream (expected ${
 				kept ? `${kept.type}#${kept.contentIndex ?? "?"}` : "none"

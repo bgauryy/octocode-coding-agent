@@ -27,7 +27,7 @@ pub const CURSOR: &str = "›";
 /// `GLYPH.userBar`: user message bar.
 pub const USER_BAR: &str = "▎";
 /// `GLYPH.warning`.
-pub const WARNING: &str = "⚠";
+pub const WARNING: &str = "▲";
 /// `GLYPH.turn`.
 pub const TURN: &str = "✻";
 /// `GLYPH.message`.
@@ -38,15 +38,15 @@ pub const LIVE: &str = "●";
 pub const ARROW: &str = "→";
 /// `GLYPH.note`: leads a line of notes under a card.
 pub const NOTE: &str = "▸";
-/// Outcome marks (`GLYPH.done`, `GLYPH.failed`, `GLYPH.stopped`).
-pub const DONE: &str = "✓";
-pub const FAILED: &str = "✗";
-pub const STOPPED: &str = "◼";
 /// The ellipsis.
 pub const ELLIPSIS: &str = "…";
 
 /// `SPINNER.braille`: 10 frames.
 pub const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+/// The phase circle of a running light (plan steps and task lists).
+pub const PHASE: [&str; 4] = ["◐", "◓", "◑", "◒"];
+/// Step of the phase circle: 10 Hz, inside the 10–16 Hz ceiling.
+pub const PHASE_FRAME: Duration = Duration::from_millis(110);
 /// `SPINNER.braille` in an ASCII locale.
 pub const SPINNER_ASCII: [&str; 4] = ["|", "/", "-", "\\"];
 
@@ -91,12 +91,6 @@ pub fn is_ascii_locale(env: impl Fn(&str) -> Option<String>) -> bool {
 /// Every mark of `GLYPH` and `LIGHT_GLYPH`, `SPINNER`, `TONE` and the title glyph, as one set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GlyphSet {
-    pub pending: &'static str,
-    pub running: &'static str,
-    pub waiting: &'static str,
-    pub done: &'static str,
-    pub failed: &'static str,
-    pub stopped: &'static str,
     pub live: &'static str,
     pub message: &'static str,
     pub warning: &'static str,
@@ -111,8 +105,12 @@ pub struct GlyphSet {
     pub user_bar: &'static str,
     /// `GLYPH.none`: the mark of a feature that is off.
     pub none: &'static str,
-    /// The state lights, in the order pending, running, waiting, done, failed, stopped.
+    /// The state table, in the order pending, running, waiting, done, failed, stopped: the one owner of state marks.
+    /// `lights` are the timeline marks of rows and footers; `outcomes` the assertion marks of finished results.
     pub lights: [&'static str; 6],
+    pub outcomes: [&'static str; 6],
+    /// The phase circle a running light steps through (`◐◓◑◒`; the ASCII spinner in an ASCII locale).
+    pub phase: &'static [&'static str],
     pub spinner: &'static [&'static str],
     pub tone_problem: &'static str,
     pub title: &'static str,
@@ -177,12 +175,6 @@ impl GlyphSet {
     /// The Unicode set.
     pub const fn unicode() -> Self {
         Self {
-            pending: "○",
-            running: "⏺",
-            waiting: "◇",
-            done: DONE,
-            failed: FAILED,
-            stopped: STOPPED,
             live: LIVE,
             message: MESSAGE,
             warning: WARNING,
@@ -196,7 +188,9 @@ impl GlyphSet {
             arrow: ARROW,
             user_bar: USER_BAR,
             none: "∅",
-            lights: ["○", "⏺", "◐", "◉", "⊗", "⊘"],
+            lights: ["○", "◐", "◇", "●", "✗", "⊘"],
+            outcomes: ["○", "◐", "◇", "✓", "✗", "⊘"],
+            phase: &PHASE,
             spinner: &SPINNER,
             tone_problem: "◆",
             title: "◈",
@@ -233,8 +227,8 @@ impl GlyphSet {
             alert_note: "ℹ",
             alert_tip: "✦",
             alert_important: "‼",
-            alert_warning: "⚠",
-            alert_caution: "⊘",
+            alert_warning: "▲",
+            alert_caution: "✗",
             bar_heavy: "┃",
         }
     }
@@ -242,12 +236,6 @@ impl GlyphSet {
     /// One ASCII stand-in per mark, so every state keeps its own.
     pub const fn ascii() -> Self {
         Self {
-            pending: "o",
-            running: "*",
-            waiting: "?",
-            done: "+",
-            failed: "x",
-            stopped: "#",
             live: "@",
             message: "=",
             warning: "!",
@@ -262,6 +250,8 @@ impl GlyphSet {
             user_bar: "|",
             none: "-",
             lights: ["o", "*", "?", "+", "x", "#"],
+            outcomes: ["o", "*", "?", "+", "x", "#"],
+            phase: &SPINNER_ASCII,
             spinner: &SPINNER_ASCII,
             tone_problem: "!",
             title: "*",
@@ -314,28 +304,26 @@ impl GlyphSet {
         }
     }
 
-    /// The outcome glyph of a state (`GLYPH[state]`).
+    /// The outcome glyph of a state (`GLYPH[state]`): `✓ ✗ ⊘`; waiting is `◇`.
     pub fn state(&self, state: &UiState) -> &'static str {
-        match state {
-            UiState::Pending | UiState::Other(_) => self.pending,
-            UiState::Running => self.running,
-            UiState::Waiting => self.waiting,
-            UiState::Done => self.done,
-            UiState::Failed => self.failed,
-            UiState::Stopped => self.stopped,
-        }
+        self.outcomes[state_index(state)]
     }
 
     /// The state light of a state (`LIGHT_GLYPH[state]`).
     pub fn light(&self, state: &UiState) -> &'static str {
-        match state {
-            UiState::Pending | UiState::Other(_) => self.lights[0],
-            UiState::Running => self.lights[1],
-            UiState::Waiting => self.lights[2],
-            UiState::Done => self.lights[3],
-            UiState::Failed => self.lights[4],
-            UiState::Stopped => self.lights[5],
-        }
+        self.lights[state_index(state)]
+    }
+}
+
+/// A state's row in the state table (`GlyphSet::lights`).
+const fn state_index(state: &UiState) -> usize {
+    match state {
+        UiState::Pending | UiState::Other(_) => 0,
+        UiState::Running => 1,
+        UiState::Waiting => 2,
+        UiState::Done => 3,
+        UiState::Failed => 4,
+        UiState::Stopped => 5,
     }
 }
 
@@ -424,7 +412,7 @@ pub fn spinner_frame(now_ms: f64) -> &'static str {
 /// - `age`: time since the loader started; a moving indicator stays hidden for `delay` (`MOTION.spinnerDelayMs`
 ///   for the working row, zero for a plain loader).
 /// - `still`: reduced motion (`!motion_allowed(ctx)` in Rust; an unfocused terminal only slows, see `decor_every`): the default spinner
-///   shows the running mark `⏺` (ASCII `*`), custom frames their first.
+///   shows the running mark `◐` (ASCII `*`), custom frames their first.
 /// - `screen_reader`: a screen reader hears the message, not a glyph.
 pub fn loader_indicator(
     custom: Option<&[String]>,
@@ -447,7 +435,7 @@ pub fn loader_indicator(
         interval
     };
     match custom {
-        None if still => glyphs.running,
+        None if still => glyphs.light(&UiState::Running),
         None => frame_at(glyphs.spinner, now_ms, interval)
             .copied()
             .unwrap_or(""),
@@ -467,7 +455,7 @@ pub fn light(state: &UiState) -> &'static str {
     set().light(state)
 }
 
-/// `GLYPH[state]`: the outcome mark of a state (`✓ ✗ ◼`; waiting is `◇`).
+/// `GLYPH[state]`: the outcome mark of a state (`✓ ✗ ⊘`; waiting is `◇`).
 pub fn state_glyph(state: &UiState) -> &'static str {
     set().state(state)
 }
@@ -524,7 +512,7 @@ mod tests {
         assert_eq!(show(None, 400.0, 50, false, false), "");
         assert_eq!(show(None, 400.0, 200, false, false), "⠹");
         // Reduced motion: the running mark, never hidden.
-        assert_eq!(show(None, 400.0, 50, true, false), "⏺");
+        assert_eq!(show(None, 400.0, 50, true, false), "◐");
         // Custom frames: their own cycle on the same clock, their first frame when still.
         assert_eq!(show(Some(&custom), 600.0, 500, false, false), "◒");
         assert_eq!(show(Some(&custom), 600.0, 500, true, false), "◐");
@@ -574,10 +562,23 @@ mod tests {
             UiState::Stopped,
         ];
         let lights: Vec<&str> = states.iter().map(|state| glyphs.light(state)).collect();
-        assert_eq!(lights, ["○", "⏺", "◐", "◉", "⊗", "⊘"]);
+        assert_eq!(lights, ["○", "◐", "◇", "●", "✗", "⊘"]);
         let outcomes: Vec<&str> = states.iter().map(|state| glyphs.state(state)).collect();
-        assert_eq!(outcomes, ["○", "⏺", "◇", "✓", "✗", "◼"]);
-        assert_eq!(light(&UiState::Done), "◉");
+        assert_eq!(outcomes, ["○", "◐", "◇", "✓", "✗", "⊘"]);
+        assert_eq!(light(&UiState::Done), "●");
+        // Every mark is one cell and every state is distinct (legible under NO_COLOR).
+        for marks in [&glyphs.lights, &glyphs.outcomes] {
+            for mark in marks.iter() {
+                assert_eq!(crate::text::str_width(mark), 1, "{mark}");
+            }
+        }
+        for mark in glyphs.phase {
+            assert_eq!(crate::text::str_width(mark), 1, "{mark}");
+        }
+        let mut unique = glyphs.lights.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), 6);
         assert_eq!(state_glyph(&UiState::Waiting), "◇");
     }
 

@@ -7,7 +7,7 @@
 //! retry countdown, the offline retry row, the compaction line and the phase line (`phase-line-view.ts`) while the
 //! session waits on agents, bash, a wake or a timer with no run of its own. The working spinner walks the brand ramp
 //! (`Theme::brand_spinner_style`); a feature's frames (`setWorkingIndicator`) replace it. Decoration (the spinner)
-//! freezes with reduced motion (the still `⏺`) and steps every 500 ms without focus; the second counters tick either
+//! freezes with reduced motion (the still `◐`) and steps every 500 ms without focus; the second counters tick either
 //! way. An idle screen requests no frame.
 
 use std::time::Duration;
@@ -49,7 +49,7 @@ enum Kind {
 /// The mark of a phase row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PhaseMark {
-    /// Running work: the brand spinner, or the solid green light.
+    /// Running work: the brand spinner, or the still accent light.
     Running,
     /// Nothing runs: the amber needs-you light.
     Waiting,
@@ -326,9 +326,12 @@ fn spinner_span(ctx: &Ctx<'_>, paint: SpinnerPaint) -> Span<'static> {
     Span::styled(glyph.to_string(), style)
 }
 
-/// The still mark of reduced motion: the running light `⏺` (ASCII `*`) in `token`.
+/// The still mark of reduced motion: the running light `◐` (ASCII `*`) in `token`.
 fn still_mark(ctx: &Ctx<'_>, token: Token) -> Span<'static> {
-    Span::styled(glyphs::set().running.to_string(), ctx.theme.style(token))
+    Span::styled(
+        glyphs::light(&UiState::Running).to_string(),
+        ctx.theme.style(token),
+    )
 }
 
 /// The working indicator's age: how long the run has lasted (the spinner stays hidden for its first 200 ms).
@@ -356,7 +359,7 @@ fn mark_span(ctx: &Ctx<'_>, model: &Model) -> Span<'static> {
         Kind::Offline => Span::styled(
             format!(
                 "{} {}",
-                set.failed,
+                set.light(&UiState::Failed),
                 glyphs::problem_mark(ctx.store.session.meta.settings.emoji_marks)
             ),
             ctx.theme.style(Token::Error),
@@ -369,7 +372,7 @@ fn mark_span(ctx: &Ctx<'_>, model: &Model) -> Span<'static> {
             PhaseMark::Running if moving => spinner_span(ctx, SpinnerPaint::Brand),
             PhaseMark::Running => Span::styled(
                 set.light(&UiState::Running).to_string(),
-                ctx.theme.style(Token::Success),
+                ctx.theme.style(Token::Accent),
             ),
         },
         Kind::Working => {
@@ -830,7 +833,7 @@ mod tests {
     fn reduced_motion_shows_the_still_mark_and_no_focus_slows_the_spinner() {
         let (store, now) = working_store(3);
         let (rows, _) = draw(&store, now, 60, 400.0, true);
-        assert_eq!(rows[1], "⏺ Working (3s)");
+        assert_eq!(rows[1], "◐ Working (3s)");
         let theme = theme();
         let mut ctx = Ctx::new(&store, &theme, now, 400.0);
         ctx.focused = false;
@@ -964,7 +967,7 @@ mod tests {
             words: Some("Reading \u{1b}[31ma.ts\u{1b}[0m\nthen b.ts".to_string()),
         }));
         let (rows, _) = draw(&store, now, 80, 0.0, true);
-        assert_eq!(rows[1], "⏺ Reading a.ts then b.ts (3s)");
+        assert_eq!(rows[1], "◐ Reading a.ts then b.ts (3s)");
     }
 
     #[test]
@@ -973,10 +976,10 @@ mod tests {
         let overrides = std::iter::once((cmd::INTERRUPT.to_string(), Vec::new())).collect();
         store.keymap = std::sync::Arc::new(crate::keymap::Keymap::with_overrides(&overrides));
         let (rows, _) = draw(&store, now, 60, 0.0, true);
-        assert_eq!(rows[1], "⏺ Working (3s)");
+        assert_eq!(rows[1], "◐ Working (3s)");
         store.session.status = SessionStatus::Compacting;
         let (rows, _) = draw(&store, now, 60, 0.0, true);
-        assert_eq!(rows[1], "⏺ Compacting context…");
+        assert_eq!(rows[1], "◐ Compacting context…");
     }
 
     #[test]
@@ -1077,11 +1080,11 @@ mod tests {
         });
         store.session.status_until = Some(7_000.0);
         let (rows, _) = draw(&store, Instant::now(), 80, 0.0, true);
-        assert_eq!(rows[1], "⏺ Retrying (2/5) in 7s… · esc cancel");
+        assert_eq!(rows[1], "◐ Retrying (2/5) in 7s… · esc cancel");
         let (rows, _) = draw(&store, Instant::now(), 80, 6_500.0, true);
-        assert_eq!(rows[1], "⏺ Retrying (2/5) in 1s… · esc cancel");
+        assert_eq!(rows[1], "◐ Retrying (2/5) in 1s… · esc cancel");
         let (rows, _) = draw(&store, Instant::now(), 80, 8_000.0, true);
-        assert_eq!(rows[1], "⏺ Retrying (2/5)… · esc cancel");
+        assert_eq!(rows[1], "◐ Retrying (2/5)… · esc cancel");
         let theme = theme();
         let ctx = Ctx::new(&store, &theme, Instant::now(), 6_500.0);
         // 500 ms to the next whole second of the countdown.
@@ -1126,7 +1129,7 @@ mod tests {
         });
         store.session.status_until = Some(30_000.0);
         let (rows, _) = draw(&store, now, 100, 0.0, true);
-        assert_eq!(rows[1], "⏺ Waiting out openai rate limit (30s) (5s)");
+        assert_eq!(rows[1], "◐ Waiting out openai rate limit (30s) (5s)");
     }
 
     #[test]
@@ -1134,7 +1137,7 @@ mod tests {
         let mut store = Store::new();
         store.session.status = SessionStatus::Compacting;
         let (rows, _) = draw(&store, Instant::now(), 80, 0.0, true);
-        assert_eq!(rows[1], "⏺ Compacting context… · esc cancel");
+        assert_eq!(rows[1], "◐ Compacting context… · esc cancel");
         store.status.compaction = Some(CompactionInfo {
             reason: CompactionReason::Overflow,
             elapsed_ms: 65_000.0,
@@ -1143,7 +1146,7 @@ mod tests {
         let (rows, _) = draw(&store, Instant::now(), 120, 0.0, true);
         assert_eq!(
             rows[1],
-            "⏺ Context overflow detected, Auto-compacting… 1m05s · ~3.2k tokens received · esc cancel"
+            "◐ Context overflow detected, Auto-compacting… 1m05s · ~3.2k tokens received · esc cancel"
         );
     }
 
@@ -1168,7 +1171,7 @@ mod tests {
             rows,
             [
                 "",
-                " ⏺ Waiting on 4 agents (fix report, lock status) · 1 bash (4m02s)"
+                " ◐ Waiting on 4 agents (fix report, lock status) · 1 bash (4m02s)"
             ]
         );
         store.session.phase = Some(Phase::Scheduled(PhaseScheduled {
@@ -1180,7 +1183,7 @@ mod tests {
         }));
         let (rows, _) = phase_rows(&store, 100, 0.0, false);
         assert!(
-            rows[1].starts_with(" ◐ Waiting for deploy · timer t1 · in 5m"),
+            rows[1].starts_with(" ◇ Waiting for deploy · timer t1 · in 5m"),
             "{:?}",
             rows[1]
         );
@@ -1371,7 +1374,7 @@ mod tests {
             Some(now_ms - 14.0 * 3600.0 * 1_000.0 - 32.0 * 60.0 * 1_000.0);
         store.session.wait_started_at = Some(started);
         let (rows_0, _) = draw(&store, started, 80, now_ms, true);
-        assert_eq!(rows_0[1], "⏺ Waiting on 1 agent (0s)");
+        assert_eq!(rows_0[1], "◐ Waiting on 1 agent (0s)");
         let (rows_5, _) = draw(
             &store,
             started + Duration::from_secs(5),
@@ -1379,6 +1382,6 @@ mod tests {
             now_ms + 5_000.0,
             true,
         );
-        assert_eq!(rows_5[1], "⏺ Waiting on 1 agent (5s)");
+        assert_eq!(rows_5[1], "◐ Waiting on 1 agent (5s)");
     }
 }

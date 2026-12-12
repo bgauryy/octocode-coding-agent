@@ -359,13 +359,14 @@ fn alert_style(theme: &Theme, kind: AlertKind) -> Style {
     })
 }
 
-fn alert_label(kind: AlertKind) -> &'static str {
+fn alert_label(kind: AlertKind) -> String {
+    let set = crate::theme::glyphs::set();
     match kind {
-        AlertKind::Note => "ℹ Note",
-        AlertKind::Tip => "✦ Tip",
-        AlertKind::Important => "‼ Important",
-        AlertKind::Warning => "⚠ Warning",
-        AlertKind::Caution => "⊘ Caution",
+        AlertKind::Note => format!("{} Note", set.alert_note),
+        AlertKind::Tip => format!("{} Tip", set.alert_tip),
+        AlertKind::Important => format!("{} Important", set.alert_important),
+        AlertKind::Warning => format!("{} Warning", set.alert_warning),
+        AlertKind::Caution => format!("{} Caution", set.alert_caution),
     }
 }
 

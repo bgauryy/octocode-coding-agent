@@ -221,7 +221,7 @@ pub fn notice_parts(text: &str) -> Vec<Vec<(NoticeRole, String)>> {
             if trimmed.starts_with('✗') {
                 return vec![(NoticeRole::Error, (*line).to_string())];
             }
-            if ["⚠", "Usage:", "Warning:", "Error:"]
+            if ["⚠", "▲", "Usage:", "Warning:", "Error:"]
                 .iter()
                 .any(|prefix| trimmed.starts_with(prefix))
             {
