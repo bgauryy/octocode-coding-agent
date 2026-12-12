@@ -102,25 +102,29 @@ const leftOnDemand = (name: string, settings: ExposureSettings): boolean =>
 
 /**
  * The thin parameters of a deferred native tool: each top-level field with its JSON type and the few values it
- * allows, and the fields it requires (`reason` among them). No nested names: the tool's own description names them.
+ * allows, the fields it requires (`reason` among them), and the field names of an object or an array's items
+ * (`questions[].options`), so a first call has the shape without a refusal.
  */
-const thinNativeParameters = (parameters: TSchema): TSchema => thinParameters(parameters, { nested: false });
+const thinNativeParameters = (parameters: TSchema): TSchema => thinParameters(parameters);
 
 /**
  * `tool` declared deferred: thin parameters, validation as before, and the schema it declares when direct in a refusal
  * (a tool may validate more loosely than it declares, to answer an old call shape in its own words).
  */
-function deferred<P extends TSchema, D, S>(tool: ToolDefinition<P, D, S>, load: () => void): ToolDefinition<P, D, S> {
-	const full = tool.validationParameters ?? tool.parameters;
+function deferred<P extends TSchema, D, S>(
+	tool: ToolDefinition<P, D, S>,
+	load: (refused?: boolean) => void,
+): ToolDefinition<P, D, S> {
 	return {
 		...tool,
-		parameters: deferredParameters(thinNativeParameters(tool.parameters), full) as P,
-		validationParameters: full,
+		// The schema a refusal prints (`tool.parameters`) is the one a compaction restores and finds in results.
+		parameters: deferredParameters(thinNativeParameters(tool.parameters), tool.parameters) as P,
+		validationParameters: tool.validationParameters ?? tool.parameters,
 		validationHint: (failure) => {
 			// A call this declaration's schema rejected is demand for its full declaration (`usage-counts.ts`).
 			usage.record("refused", [keyOf(tool.name)]);
 			usage.record("called", [keyOf(tool.name)]);
-			load();
+			load(true);
 			const own = tool.validationHint?.(failure);
 			return [own, `Input schema (JSON Schema):\n${JSON.stringify(tool.parameters)}`].filter(Boolean).join("\n\n");
 		},
@@ -184,9 +188,13 @@ export function withNativeDeferral<P extends TSchema, D, S>(
 	let registry = registrations.get(api);
 	if (!registry) registrations.set(api, (registry = { forms: new Map(), pending: new Set() }));
 	const { pending } = registry;
-	const load = (): void => {
+	// A refusal prints the schema in its result: redeclaring it in place would send it twice.
+	let inResult = false;
+	const load = (refused = false): void => {
 		forms.used = true;
-		if (forms.isDeferred && !forms.redeclared) pending.add(tool.name);
+		if (refused) inResult = true;
+		if (forms.isDeferred && !forms.redeclared && !inResult) pending.add(tool.name);
+		else pending.delete(tool.name);
 	};
 	const recorded: ToolDefinition<P, D, S> = {
 		...tool,

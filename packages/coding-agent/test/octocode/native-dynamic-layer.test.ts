@@ -169,11 +169,12 @@ describe("a deferred native tool after it is loaded", () => {
 		expect(s.registered()).toBe(s.thin);
 	});
 
-	it("is declared in full after a refused call and after a first call", async () => {
+	it("is declared in full after a first call, and stays thin after a refused one that printed its schema", async () => {
 		const refused = await session();
-		refused.thin?.validationHint?.({ envelope: false, properties: ["op"] });
+		const hint = refused.thin?.validationHint?.({ envelope: false, properties: ["op"] });
+		expect(hint).toContain("Input schema (JSON Schema)");
 		await refused.ended(TOOL);
-		expect(refused.registered()?.parameters).toBe(refused.full.parameters);
+		expect(refused.registered()?.parameters).toBe(refused.thin?.parameters);
 
 		const first = await session();
 		await first.thin?.execute("id", { reason: "r", op: "search" }, undefined, undefined, first.ctx);
