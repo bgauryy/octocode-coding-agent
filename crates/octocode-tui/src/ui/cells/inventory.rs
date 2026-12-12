@@ -282,14 +282,7 @@ const PROSE: &[&str] = &[
 
 /// The cell column of the first non-blank character of `row`, counting display width.
 fn first_column(row: &str) -> Option<usize> {
-    let mut column = 0;
-    for ch in row.chars() {
-        if ch != ' ' {
-            return Some(column);
-        }
-        column += 1;
-    }
-    None
+    row.chars().position(|ch| ch != ' ')
 }
 
 /// Why `rows` break the gutter rule, if they do.
