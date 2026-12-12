@@ -98,7 +98,11 @@ pub fn message_head(
     let hint_rows: Vec<Line<'static>> = if hint.is_empty() {
         Vec::new()
     } else {
-        vec![Line::from(Span::styled(hint.to_string(), dim))]
+        wrap_line(
+            &Line::from(Span::styled(hint.to_string(), dim)),
+            width.max(1),
+            &WrapOptions::default(),
+        )
     };
     let mut with_detail = head.clone();
     if let Some(detail) = &detail {
@@ -760,6 +764,24 @@ mod tests {
             "text": "**Compacted 120,456 tokens into a ~8k-token summary**\n\nWe fixed the parser and added tests.\n\n- archive: segment 3 · /work/proj/.octocode/archive\n- transcript: /work/proj/.octocode/t.jsonl\n\nKept 2 user messages word for word:\n- first ask\n- second ask",
             "details": {"tokensBefore": 120456}
         }))
+    }
+
+    #[test]
+    fn compaction_rows_never_overflow_narrow_widths() {
+        let mut store = Store::new();
+        store.session.meta.cwd = "/work/proj".to_string();
+        for width in [12u16, 20, 40, 80, 120] {
+            for toggled in [false, true] {
+                let mut cell = compaction_cell();
+                cell.toggled = toggled;
+                for row in rows(&lay(&cell, &store, width)) {
+                    assert!(
+                        str_width(&row) <= usize::from(width),
+                        "width {width} toggled {toggled}: {row:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
