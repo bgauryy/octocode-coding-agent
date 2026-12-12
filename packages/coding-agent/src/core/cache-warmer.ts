@@ -1,4 +1,5 @@
 import { EventStream, resolveModelCapabilities } from "@octocodeai/octocode-ai";
+import { isCacheTtlControllable } from "@octocodeai/octocode-ai/utils/cache-policy";
 import {
 	effectiveOutputTokens,
 	resolveCacheRetention,
@@ -135,7 +136,8 @@ export class CacheWarmer {
 			return;
 		}
 		// A local runner, or a model that opts out with `promptCache: false`: there is no entry to keep.
-		if (resolveModelCapabilities(request.model, request.options.env).cache.mechanism === "none") {
+		const { mechanism } = resolveModelCapabilities(request.model, request.options.env).cache;
+		if (mechanism === "none") {
 			this.stop("model does not cache prompts");
 			return;
 		}
@@ -159,6 +161,13 @@ export class CacheWarmer {
 			this.stop(
 				request.options.cacheRetention === "none" ? "request disabled prompt caching" : "cache lifetime unavailable",
 			);
+			return;
+		}
+		// Key routing and implicit caching leave retention to the provider, so a read guarantees nothing; only a lifetime
+		// declared for the model (`promptCache`) says a keep-alive is wanted there.
+		const declared = request.model.promptCache || undefined;
+		if (!isCacheTtlControllable(mechanism) && declared?.short === undefined && declared?.long === undefined) {
+			this.stop("the provider decides how long it keeps the cache");
 			return;
 		}
 		if (!isCacheWarmingRefreshable(lifetime)) {

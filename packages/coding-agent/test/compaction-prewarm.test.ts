@@ -5,6 +5,7 @@ import { providerCooldowns } from "../src/core/model-runtime/provider-cooldown.t
 import type { SessionCompactPrewarmEvent } from "../src/core/features/index.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
 import { prepareCompaction } from "../src/core/compaction/index.ts";
+import { compactionStopTokens } from "../src/core/compaction/boundary-stop.ts";
 
 const model = { provider: "p", id: "m", contextWindow: 100_000 } as never;
 const settings = { enabled: true, reserveTokens: 1_000, keepRecentTokens: 500 };
@@ -69,6 +70,16 @@ describe("compaction prewarm", () => {
 		prewarm.reset();
 		expect(events[0].signal.aborted).toBe(true);
 		expect(prewarm.due(threshold - 1, model, settings)).toBe(true);
+	});
+
+	it("drops a plan whose kept tail grew past what a fresh cut keeps, so the compaction cuts afresh", () => {
+		const { events, start, take, turn } = setup();
+		start();
+		// A little growth keeps the plan (above); a run that adds over half the threshold does not.
+		const stop = compactionStopTokens(100_000, settings);
+		for (let i = 0; i < Math.ceil((stop * 0.6) / 1_000); i++) turn(`big ${i} ${"y".repeat(4_000)}`);
+		expect(take()).toBeUndefined();
+		expect(events[0].signal.aborted).toBe(true);
 	});
 
 	it("plans nothing while the model's provider cools down from a rate limit, and plans once it is over", () => {

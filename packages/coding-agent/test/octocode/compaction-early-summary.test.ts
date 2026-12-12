@@ -298,15 +298,31 @@ describe("early compaction summary", () => {
 
 		const manual = setup();
 		startEarlySummary(manual.api, manual.prewarm, manual.ctx, false);
-		await writeSummary(manual.api, manual.compaction({ reason: "manual" }), manual.ctx);
+		await writeSummary(
+			manual.api,
+			manual.compaction({ reason: "manual", requestedBy: "user", customInstructions: "x" }),
+			manual.ctx,
+		);
 		expect(manual.calls).toHaveLength(2);
-		expect(manual.notes).toContainEqual(expect.stringMatching(/discarded .*the user asked for this compaction/));
+		expect(manual.notes).toContainEqual(expect.stringMatching(/discarded .*the user's compaction has its own focus/));
 
 		const focused = setup();
 		startEarlySummary(focused.api, focused.prewarm, focused.ctx, false);
 		await writeSummary(focused.api, focused.compaction({ customInstructions: "only the parser" }), focused.ctx);
 		expect(focused.calls).toHaveLength(2);
 		expect(focused.notes).toContainEqual(expect.stringMatching(/discarded .*its own instructions/));
+	});
+
+	it.each(["manual", "overflow"] as const)("is used by an unfocused %s compaction of the same plan", async (reason) => {
+		const { calls, api, ctx, prewarm, compaction } = setup();
+		startEarlySummary(api, prewarm, ctx, false);
+		const written = await writeSummary(
+			api,
+			compaction({ reason, requestedBy: reason === "manual" ? "user" : undefined }),
+			ctx,
+		);
+		expect(calls).toHaveLength(1);
+		expect(summaryOf(written)).toContain("summary 1");
 	});
 
 	it("is not requested while the session's cache is cold or after its plan was dropped", async () => {

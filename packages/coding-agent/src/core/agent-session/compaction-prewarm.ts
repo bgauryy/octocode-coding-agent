@@ -18,6 +18,7 @@ import {
 	type SummaryRequestPolicy,
 } from "../compaction/index.ts";
 import { DEFAULT_SUMMARY_CHARS } from "../compaction/settings.ts";
+import { estimateTokens } from "../compaction/tokens.ts";
 import type { FeatureHost } from "../features/index.ts";
 import { providerCooldowns } from "../model-runtime/provider-cooldown.ts";
 import type { SessionEntry, SessionManager } from "../session-manager.ts";
@@ -72,6 +73,27 @@ function holds(
 		branchEntries.some((entry) => entry.id === plan.preparation.firstKeptEntryId) &&
 		hasUnchangedContextPrefix(newestFirst(branchEntries), plan.leafId)
 	);
+}
+
+/**
+ * Whether what the branch keeps from the plan's cut on is still about what a fresh cut would keep: the plan's tail
+ * grows with the run, and one that outgrew the lead before the threshold several times over would leave a context that compacts again at once.
+ */
+function tailIsBounded(
+	plan: Plan,
+	branchEntries: readonly SessionEntry[],
+	model: Model<any>,
+	settings: CompactionSettings,
+): boolean {
+	const bound = settings.keepRecentTokens + 3 * prewarmLeadTokens(model.contextWindow);
+	const start = branchEntries.findIndex((entry) => entry.id === plan.preparation.firstKeptEntryId);
+	let tokens = 0;
+	for (let i = branchEntries.length - 1; i >= start && start >= 0; i--) {
+		const entry = branchEntries[i];
+		if (entry.type === "message") tokens += estimateTokens(entry.message, model);
+		if (tokens > bound) return false;
+	}
+	return true;
 }
 
 /** A plan taken out for a manual compaction (`detach`): its summary request runs on until `release`. */
@@ -155,7 +177,10 @@ export class CompactionPrewarm {
 	): CompactionPreparation | undefined {
 		const plan = this.plan;
 		if (!plan) return undefined;
-		if (!holds(plan, branchEntries, sessionId, model, settings, forcedSystemPrompt, thinkingLevel)) {
+		if (
+			!holds(plan, branchEntries, sessionId, model, settings, forcedSystemPrompt, thinkingLevel) ||
+			!tailIsBounded(plan, branchEntries, model, settings)
+		) {
 			this.drop();
 			return undefined;
 		}

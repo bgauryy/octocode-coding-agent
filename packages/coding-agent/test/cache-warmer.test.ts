@@ -222,6 +222,27 @@ describe("cache warming", () => {
 		expect(isReplayable(bedrock, {})).toBe(true);
 	});
 
+	it("sends no keep-alive where the provider keeps the entry (key routing) and says why", async () => {
+		vi.useFakeTimers();
+		const runtime = fakeRuntime();
+		const { promptCache: _declared, ...gpt5 } = openaiModel;
+		runtime.warmer.start(request(gpt5 as Model<Api>, { cacheRetention: "long" }), current);
+		await vi.advanceTimersByTimeAsync(3_600_000);
+		expect(runtime.calls).toHaveLength(0);
+		expect(runtime.warmer.status).toMatchObject({
+			state: "inactive",
+			reason: expect.stringContaining("provider"),
+		});
+	});
+
+	it("plans an OpenAI key model at the lifetime its wire sends when only the instructions are long", () => {
+		const { promptCache: _declared, ...gpt5 } = openaiModel;
+		expect([
+			getPromptCacheTtlMs(gpt5 as Model<Api>, { cacheRetention: "short", instructionCacheRetention: "long" }),
+			getPromptCacheTtlMs(gpt5 as Model<Api>, { cacheRetention: "short", instructionCacheRetention: "short" }),
+		]).toEqual([1_800_000, undefined]);
+	});
+
 	it("does not treat a large uncached tail as a reusable prefix", async () => {
 		vi.useFakeTimers();
 		const branch = branchWithPrompt(100);
@@ -542,16 +563,16 @@ describe("cache warming", () => {
 		runtime.warmer.start(request(), current);
 		await vi.advanceTimersByTimeAsync(270_000);
 		expect(runtime.calls).toHaveLength(1);
-		runtime.usageManager.appendModelChange(openaiModel.provider, openaiModel.id);
+		runtime.usageManager.appendModelChange(budgetModel.provider, budgetModel.id);
 		runtime.state.branch = runtime.usageManager.getBranch();
-		runtime.warmer.start(request(openaiModel), current);
+		runtime.warmer.start(request(budgetModel), current);
 		expect(runtime.calls[0].options?.signal?.aborted).toBe(true);
 		releaseResponse();
 		await vi.waitFor(() => expect(runtime.appendUsage).toHaveBeenCalledTimes(1));
 		await vi.advanceTimersByTimeAsync(270_000);
 		expect(runtime.calls).toHaveLength(2);
-		expect(runtime.calls[1].model).toBe(openaiModel);
-		expect(runtime.warmedEntries.map((entry) => entry.model)).toEqual([adaptiveModel.id, openaiModel.id]);
+		expect(runtime.calls[1].model).toBe(budgetModel);
+		expect(runtime.warmedEntries.map((entry) => entry.model)).toEqual([adaptiveModel.id, budgetModel.id]);
 		expect(
 			runtime.warmedEntries.every(
 				(entry) =>

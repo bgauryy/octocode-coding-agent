@@ -94,8 +94,12 @@ export function getPromptCacheLifetime(
 	// A marker adapter also sends long history at the short lifetime where the endpoint has no long tier, and OpenAI
 	// explicit mode keeps the history on the request's short TTL (its long tier is for instruction breakpoints).
 	const azureExplicit = model.api === "azure-openai-responses" && azureSupportsExplicitPromptCacheMode(model);
+	// Key routing on the Responses API sends one retention for the whole request: long instructions lift the history to it.
+	const keyRetainsLong = mechanism === "key" && isResponsesApi(model.api) && instructions === "long";
 	const history =
-		azureExplicit && validSeconds(lifetimes.long) && (retention === "long" || instructions === "long")
+		(azureExplicit || keyRetainsLong) &&
+		validSeconds(lifetimes.long) &&
+		(retention === "long" || instructions === "long")
 			? "long"
 			: (instructions === "short" && retention === "long") ||
 				  (mechanism === "markers" && lifetimes.long === undefined) ||

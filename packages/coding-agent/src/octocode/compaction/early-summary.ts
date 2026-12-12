@@ -69,8 +69,8 @@ function skipReason(
 ): string {
 	if (paidAlready) return "a summary of the same input was already paid for";
 	if (downshift) return "the compaction summarizes on the model before a downshift";
-	if (event.reason === "manual" && event.requestedBy !== "agent" && event.requestedBy !== "item")
-		return event.customInstructions ? "the user's compaction has its own focus" : "the user asked for this compaction";
+	if (event.customInstructions && event.reason === "manual" && event.requestedBy === "user")
+		return "the user's compaction has its own focus";
 	if (event.customInstructions) return "the compaction has its own instructions";
 	return `the compaction is ${event.reason}, not at the threshold`;
 }
@@ -280,7 +280,7 @@ export async function earlySummaryFor(
 	const eligible =
 		!options.paidAlready &&
 		!options.downshift &&
-		(event.reason === "threshold" ? !event.customInstructions || items : agent);
+		(event.reason === "threshold" ? !event.customInstructions || items : agent || !event.customInstructions);
 	if (!eligible) {
 		discardEarlySummary(ctx.sessionManager, skipReason(options.paidAlready, options.downshift, event), note);
 		return undefined;

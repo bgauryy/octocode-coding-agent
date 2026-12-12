@@ -84,3 +84,13 @@ it("cuts afresh for the user's /compact, ending the plan made ahead", async () =
 	// The focus itself is never stored, only its length and hash.
 	expect(JSON.stringify(result.details)).not.toContain("keep the release notes");
 });
+
+it("runs the plan made ahead for the user's /compact without a focus, so its summary is not paid for twice", async () => {
+	const { harness: session, planned, compacted, aborted } = await plannedSession();
+	await session.session.compact();
+	expect(compacted).toHaveLength(1);
+	expect(compacted[0].preparation).toBe(planned[0]);
+	expect(compacted[0]).toMatchObject({ reason: "manual", requestedBy: "user" });
+	// The plan's request ends with the compaction that used it, not before.
+	expect(aborted).toEqual([true]);
+});
