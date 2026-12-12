@@ -3,14 +3,17 @@ import { PERMISSION_RELAY_ENV } from "@octocodeai/octocode-common/env";
 import type { Question } from "@octocodeai/octocode-contracts";
 import { permissionAnswer } from "../../src/octocode/ask/decode.ts";
 import { Permission } from "../../src/octocode/permission/ask.ts";
-import { ALLOW_ALL, allowsAll, revertedNotice } from "../../src/octocode/permission/ask/text.ts";
+import { ALLOW_ALL, allowsAll } from "../../src/octocode/permission/ask/text.ts";
 import { PERMISSION_ID } from "../../src/octocode/permission/mode.ts";
 import type { PermissionRequest } from "../../src/octocode/permission/request.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
 
-/** A session started in `mode` whose dialog answers are scripted and whose choices are recorded. */
-function session(answers: Array<string | undefined>, env: NodeJS.ProcessEnv = { OCTOCODE_PERMISSION: "manual" }) {
+/**
+ * A session the user narrowed to manual with /permissions (no exported start mode), whose dialog answers are scripted
+ * and whose choices are recorded. An `env` exporting a start mode starts there instead.
+ */
+function session(answers: Array<string | undefined>, env: NodeJS.ProcessEnv = {}) {
 	const fake = fakeHost();
 	const permission = new Permission({ api: fake.api, env, isSubagent: false });
 	const asked: string[][] = [];
@@ -22,6 +25,7 @@ function session(answers: Array<string | undefined>, env: NodeJS.ProcessEnv = { 
 		},
 	});
 	permission.start(ctx);
+	if (env.OCTOCODE_PERMISSION === undefined) permission.setMode("manual", ctx);
 	return { permission, ctx, asked, fake, env };
 }
 
@@ -89,15 +93,11 @@ describe("Allow all for this session", () => {
 		expect(permission.mode).toBe("manual");
 	});
 
-	it("stays bounded by the start mode: a later session start reverts it with the notice", async () => {
-		const { permission, ctx } = session([ALLOW_ALL]);
-		await permission.check(ctx, shell("npm test"));
-		expect(permission.mode).toBe("full");
-		permission.start(ctx, "new");
+	it("is never offered under an exported start mode below full, which bounds the session", async () => {
+		const { permission, ctx, asked } = session(["Allow once"], { OCTOCODE_PERMISSION: "manual" });
+		expect(await permission.check(ctx, shell("npm test"))).toMatchObject({ allowed: true });
+		expect(offersAll(asked[0] ?? [])).toBe(false);
 		expect(permission.mode).toBe("manual");
-		expect((ctx.ui as unknown as { notes: Array<{ message: string }> }).notes.map((note) => note.message)).toContain(
-			revertedNotice("manual", "full"),
-		);
 	});
 
 	it("is never offered where full would still ask, nor in full itself", async () => {
