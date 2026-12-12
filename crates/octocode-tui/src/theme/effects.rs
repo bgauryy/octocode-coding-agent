@@ -291,9 +291,7 @@ pub fn light_glyph(state: &UiState, options: LightOptions) -> &'static str {
     let set = super::glyphs::set();
     match state {
         UiState::Running if !options.reduced_motion => {
-            super::glyphs::frame_at(set.phase, options.now_ms, super::glyphs::PHASE_FRAME)
-                .copied()
-                .unwrap_or_else(|| set.light(state))
+            super::glyphs::Family::Phase.frame(options.now_ms, false)
         }
         _ => set.light(state),
     }
@@ -320,10 +318,7 @@ pub fn light_frame_in(state: &UiState, options: LightOptions) -> Option<Duration
         return None;
     }
     match state {
-        UiState::Running => Some(super::glyphs::next_step(
-            options.now_ms,
-            super::glyphs::PHASE_FRAME,
-        )),
+        UiState::Running => super::glyphs::Family::Phase.frame_in(options.now_ms, false),
         _ => {
             let since = options.since_ms.unwrap_or(options.now_ms);
             let left = super::glyphs::FLASH.as_millis() as f64 - (options.now_ms - since);

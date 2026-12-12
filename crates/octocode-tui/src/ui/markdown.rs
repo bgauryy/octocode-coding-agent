@@ -22,7 +22,7 @@ use ratatui::text::{Line, Span};
 use self::ast::{AlertKind, Block, BlockNode, Item, List};
 use self::inline::{Row, flatten, wrap};
 use crate::text::{WrapOptions, line_width, str_width};
-use crate::theme::{Theme, Token};
+use crate::theme::{Theme, Token, glyphs};
 use crate::ui::cells::{CellLayout, CellRegion};
 use crate::ui::component::Ctx;
 use crate::ui::interact::{HoverStyle, Target};
@@ -365,8 +365,8 @@ fn alert_label(kind: AlertKind) -> String {
         AlertKind::Note => format!("{} Note", set.alert_note),
         AlertKind::Tip => format!("{} Tip", set.alert_tip),
         AlertKind::Important => format!("{} Important", set.alert_important),
-        AlertKind::Warning => format!("{} Warning", set.alert_warning),
-        AlertKind::Caution => format!("{} Caution", set.alert_caution),
+        AlertKind::Warning => format!("{} Warning", set.warning),
+        AlertKind::Caution => format!("{} Caution", glyphs::light(&crate::protocol::UiState::Failed)),
     }
 }
 
@@ -374,10 +374,16 @@ fn quote(cx: &Cx<'_>, alert: Option<AlertKind>, children: &[BlockNode], width: u
     let theme = cx.theme;
     let content = width.saturating_sub(2).max(1);
     let (base, bar) = match alert {
-        Some(kind) => (Style::default(), ("┃ ", alert_style(theme, kind))),
+        Some(kind) => (
+            Style::default(),
+            (format!("{} ", glyphs::set().bar_heavy), alert_style(theme, kind)),
+        ),
         None => (
             theme.style(Token::MdQuote).add_modifier(Modifier::ITALIC),
-            ("│ ", theme.style(Token::MdQuoteBorder)),
+            (
+                format!("{} ", glyphs::set().border_v),
+                theme.style(Token::MdQuoteBorder),
+            ),
         ),
     };
     let mut rows = Vec::new();

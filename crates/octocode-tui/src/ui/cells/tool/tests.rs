@@ -1195,7 +1195,7 @@ fn a_real_subagent_display_reads_agent_goal_model_then_done_with_its_report() {
     let closed = render(&cell, 100).rows;
     assert_eq!(
         closed[0],
-        " \u{25cf} Agent(Audit the retry loop \u{b7} claude-sonnet) \u{b7} 38s"
+        " \u{25cf} \u{25c8} Agent(Audit the retry loop \u{b7} claude-sonnet) \u{b7} 38s"
     );
     assert!(
         closed[1]

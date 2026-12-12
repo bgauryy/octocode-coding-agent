@@ -93,7 +93,7 @@ pub(super) fn activity(
         .iter()
         .map(|block| {
             let text = clip(block.text(), RESULT_SUMMARY_CHARS);
-            let style = if text.starts_with("✻ ") {
+            let style = if crate::protocol::marks::is_thought(&text) {
                 ctx.theme
                     .style(Token::ThinkingText)
                     .add_modifier(Modifier::ITALIC)

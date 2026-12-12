@@ -24,7 +24,8 @@ use crate::text::{
     format_duration, format_tokens, spans_width, str_width, truncate, truncate_line,
 };
 use crate::theme::Token;
-use crate::theme::glyphs;
+use crate::store::transcript::Stage;
+use crate::theme::glyphs::{self, Family};
 use crate::ui::ViewState;
 use crate::ui::component::{Component, Ctx};
 use crate::ui::footer::parts::plain_row;
@@ -68,6 +69,8 @@ struct Model {
     /// Whether the cancel hint closes the message (retry, compaction).
     cancel_hint: bool,
     phase_mark: PhaseMark,
+    /// The spinner family of this indicator.
+    family: Family,
 }
 
 /// Milliseconds as a `Duration`: zero for a negative or non-finite value, the longest one for a value too large.
@@ -156,11 +159,13 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
         until: None,
         cancel_hint: false,
         phase_mark: PhaseMark::Running,
+        family: stage_family(store.transcript.stage()),
     };
     match &session.status {
         SessionStatus::Compacting => {
             return Some(Model {
                 kind: Kind::Compaction,
+                family: Family::Snake,
                 detail: compaction_message(store.status.compaction.as_ref()),
                 elapsed: None,
                 cancel_hint: true,
@@ -218,6 +223,7 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
             };
             return Some(Model {
                 kind: Kind::Retry,
+                family: Family::Pulse,
                 detail: counted,
                 elapsed: None,
                 until: session.status_until,
@@ -283,6 +289,7 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
     };
     Some(Model {
         kind: Kind::Phase,
+        family: Family::Snake,
         detail: format!("{words}{left}{clock}"),
         elapsed: None,
         phase_mark: mark,
@@ -308,11 +315,21 @@ enum SpinnerPaint {
     Tone(Token),
 }
 
-/// The spinner frame of the shared decoration clock (braille, ASCII `|/-\` in an ASCII locale).
-fn spinner_span(ctx: &Ctx<'_>, paint: SpinnerPaint) -> Span<'static> {
-    let frames = glyphs::set().spinner;
+/// The family a run stage animates: a pulse before the first token, a sparkle while the reply streams, braille
+/// while tools run.
+fn stage_family(stage: Stage) -> Family {
+    match stage {
+        Stage::FirstToken => Family::Pulse,
+        Stage::Streaming => Family::Sparkle,
+        Stage::Tools => Family::Braille,
+    }
+}
+
+/// The spinner frame of the shared decoration clock (ASCII `|/-\` in an ASCII locale).
+fn spinner_span(ctx: &Ctx<'_>, paint: SpinnerPaint, family: Family) -> Span<'static> {
+    let frames = family.frames(glyphs::set());
     let count = frames.len().max(1);
-    let step = (ctx.wall_ms / glyphs::SPINNER_INTERVAL.as_secs_f64() / 1000.0).floor();
+    let step = (ctx.wall_ms / family.interval().as_secs_f64() / 1000.0).floor();
     let index = if step.is_finite() {
         step.rem_euclid(count as f64) as usize
     } else {
@@ -369,7 +386,7 @@ fn mark_span(ctx: &Ctx<'_>, model: &Model) -> Span<'static> {
                 set.light(&UiState::Waiting).to_string(),
                 ctx.theme.style(Token::Warning),
             ),
-            PhaseMark::Running if moving => spinner_span(ctx, SpinnerPaint::Brand),
+            PhaseMark::Running if moving => spinner_span(ctx, SpinnerPaint::Brand, model.family),
             PhaseMark::Running => Span::styled(
                 set.light(&UiState::Running).to_string(),
                 ctx.theme.style(Token::Accent),
@@ -398,21 +415,21 @@ fn mark_span(ctx: &Ctx<'_>, model: &Model) -> Span<'static> {
                 return Span::raw(" ");
             }
             if moving {
-                spinner_span(ctx, SpinnerPaint::Brand)
+                spinner_span(ctx, SpinnerPaint::Brand, model.family)
             } else {
                 still_mark(ctx, Token::Accent)
             }
         }
         Kind::Compaction => {
             if moving {
-                spinner_span(ctx, SpinnerPaint::Tone(Token::Accent))
+                spinner_span(ctx, SpinnerPaint::Tone(Token::Accent), model.family)
             } else {
                 still_mark(ctx, Token::Accent)
             }
         }
         Kind::Retry => {
             if moving {
-                spinner_span(ctx, SpinnerPaint::Tone(Token::Muted))
+                spinner_span(ctx, SpinnerPaint::Tone(Token::Muted), model.family)
             } else {
                 still_mark(ctx, Token::Muted)
             }
@@ -544,7 +561,7 @@ fn decor_cadence(ctx: &Ctx<'_>, model: &Model) -> Option<Duration> {
     let every = if model.kind == Kind::Working && ctx.store.status.working_frames.is_some() {
         custom_interval(ctx)
     } else {
-        glyphs::SPINNER_INTERVAL
+        model.family.interval()
     };
     moves.then(|| glyphs::decor_every(ctx.focused, every))
 }
@@ -790,7 +807,7 @@ mod tests {
         }));
         let (rows, height) = draw(&store, now, 80, 400.0, false);
         assert_eq!(height, 0, "the border holds the status");
-        assert_eq!(rows[1], "⠹ Reading src/app.ts (12s)");
+        assert_eq!(rows[1], "• Reading src/app.ts (12s)");
     }
 
     /// Node paints the detail in the border `muted` (`StatusIndicator.renderInBorder`), never with the shimmer band its
@@ -844,7 +861,7 @@ mod tests {
             Some(Duration::from_millis(100))
         );
         assert!(
-            status_text(&ctx, 60).starts_with("⠹ "),
+            status_text(&ctx, 60).starts_with("• "),
             "{:?}",
             status_text(&ctx, 60)
         );
@@ -863,8 +880,8 @@ mod tests {
         let theme = theme();
         let ctx = Ctx::new(&store, &theme, now, 1_050.0);
         let delay = WorkingRow.next_frame_in(&ctx, &ViewState::new());
-        // 150 ms to the next spinner frame.
-        assert_eq!(delay, Some(Duration::from_millis(150)));
+        // 70 ms to the next pulse frame (140 ms steps).
+        assert_eq!(delay, Some(Duration::from_millis(70)));
         let mut reduced = ctx;
         reduced.reduced_motion = true;
         // `3s` turns to `4s` at 3.5 s: the clock rounds to the second.
@@ -1270,17 +1287,17 @@ mod tests {
         let ctx = Ctx::new(&store, &theme, now, 400.0);
         let wide = border(&ctx, 50, 0).unwrap_or_default();
         assert!(
-            wide.starts_with("── ⠹ Reading src/app.ts (12s) ─"),
+            wide.starts_with("── • Reading src/app.ts (12s) ─"),
             "{wide:?}"
         );
         // Too narrow for the label: the status is cut, the clock kept; then the spinner alone in the rule.
         let medium = border(&ctx, 20, 0).unwrap_or_default();
         assert!(
-            medium.starts_with("── ⠹ ") && medium.contains("(12s)"),
+            medium.starts_with("── • ") && medium.contains("(12s)"),
             "{medium:?}"
         );
         // Three columns: a short lead, then the spinner (`renderTopBorder`'s last branch).
-        assert_eq!(border(&ctx, 3, 0).as_deref(), Some("──⠹"));
+        assert_eq!(border(&ctx, 3, 0).as_deref(), Some("──•"));
         assert!(border(&ctx, 0, 0).is_none());
         // Idle: the plain rule draws.
         let idle = Store::new();
@@ -1312,7 +1329,7 @@ mod tests {
             tight.contains(" ↑ 3 more ") && !tight.contains("Reading"),
             "{tight:?}"
         );
-        assert!(tight.starts_with("── ⠹ ─"), "{tight:?}");
+        assert!(tight.starts_with("── • ─"), "{tight:?}");
     }
 
     #[test]

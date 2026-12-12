@@ -38,7 +38,7 @@ pub(super) fn paint_scrollbar(
     }
     if mode == "always" && geometry.is_none() {
         // Nothing to scroll: the column is still drawn, with a thumb as long as the track.
-        paint_scrollbar_column(ctx, body, buf, view, column, "┃", |_| true);
+        paint_scrollbar_column(ctx, body, buf, view, column, crate::theme::glyphs::set().scroll_thumb, |_| true);
         view.transcript.scrollbar_visible = true;
         return Some(column);
     }
@@ -102,7 +102,7 @@ fn paint_scrollbar_column(
 ) {
     let track = ctx.theme.style(Token::ScrollbarTrack);
     let thumb = ctx.theme.style(Token::ScrollbarThumb);
-    let track_glyph = crate::theme::glyphs::set().scroll_track;
+    let track_glyph = crate::theme::glyphs::set().border_v;
     for y in body.y..body.bottom() {
         // Image rows stay whole (`replaceScrollbarCell` leaves image lines alone).
         if is_image_row(&view.transcript, y) {

@@ -381,14 +381,16 @@ fn tree_prefix(node: &Node) -> String {
     if node.depth == 0 {
         return String::new();
     }
+    let set = glyphs::set();
     let mut text = String::new();
     if node.depth > node.ancestors.len() {
-        text.push_str("… ");
+        text.push_str(set.ellipsis);
+        text.push(' ');
     }
     for more in &node.ancestors {
-        text.push_str(if *more { "│  " } else { "   " });
+        text.push_str(if *more { set.tree_pipe } else { "   " });
     }
-    text.push_str(if node.last { "└─ " } else { "├─ " });
+    text.push_str(if node.last { set.tree_elbow } else { set.tree_tee });
     text
 }
 

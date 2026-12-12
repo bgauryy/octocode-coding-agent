@@ -32,12 +32,6 @@ pub const WARNING: &str = "▲";
 pub const TURN: &str = "✻";
 /// `GLYPH.message`.
 pub const MESSAGE: &str = "✉";
-/// `GLYPH.live`.
-pub const LIVE: &str = "●";
-/// `GLYPH.arrow`.
-pub const ARROW: &str = "→";
-/// `GLYPH.note`: leads a line of notes under a card.
-pub const NOTE: &str = "▸";
 /// The ellipsis.
 pub const ELLIPSIS: &str = "…";
 
@@ -47,6 +41,18 @@ pub const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦"
 pub const PHASE: [&str; 4] = ["◐", "◓", "◑", "◒"];
 /// Step of the phase circle: 10 Hz, inside the 10–16 Hz ceiling.
 pub const PHASE_FRAME: Duration = Duration::from_millis(110);
+/// The pulse of waiting for a first token and of thinking.
+pub const PULSE: [&str; 6] = ["·", "∙", "•", "●", "•", "∙"];
+/// Step of the pulse.
+pub const PULSE_FRAME: Duration = Duration::from_millis(140);
+/// The sparkle of a streaming assistant header.
+pub const SPARKLE: [&str; 4] = ["·", "✦", "✧", "✦"];
+/// Step of the sparkle.
+pub const SPARKLE_FRAME: Duration = Duration::from_millis(160);
+/// The braille snake of indexing, LSP and background search.
+pub const SNAKE: [&str; 10] = ["⠋", "⠙", "⠚", "⠞", "⠖", "⠦", "⠴", "⠲", "⠳", "⠓"];
+/// Step of the snake.
+pub const SNAKE_FRAME: Duration = Duration::from_millis(80);
 /// `SPINNER.braille` in an ASCII locale.
 pub const SPINNER_ASCII: [&str; 4] = ["|", "/", "-", "\\"];
 
@@ -91,7 +97,6 @@ pub fn is_ascii_locale(env: impl Fn(&str) -> Option<String>) -> bool {
 /// Every mark of `GLYPH` and `LIGHT_GLYPH`, `SPINNER`, `TONE` and the title glyph, as one set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GlyphSet {
-    pub live: &'static str,
     pub message: &'static str,
     pub warning: &'static str,
     pub turn: &'static str,
@@ -100,8 +105,6 @@ pub struct GlyphSet {
     pub cursor: &'static str,
     pub gutter: &'static str,
     pub reason: &'static str,
-    pub note: &'static str,
-    pub arrow: &'static str,
     pub user_bar: &'static str,
     /// `GLYPH.none`: the mark of a feature that is off.
     pub none: &'static str,
@@ -112,8 +115,18 @@ pub struct GlyphSet {
     /// The phase circle a running light steps through (`◐◓◑◒`; the ASCII spinner in an ASCII locale).
     pub phase: &'static [&'static str],
     pub spinner: &'static [&'static str],
-    pub tone_problem: &'static str,
-    pub title: &'static str,
+    /// Thinking (reasoning) mark: `∴`.
+    pub thinking: &'static str,
+    /// Tool, MCP or shell call mark: `▸`.
+    pub tool: &'static str,
+    /// Subagent mark: `◈`.
+    pub subagent: &'static str,
+    /// Waiting for the first token and thinking: a pulse (`· ∙ • ● • ∙`).
+    pub pulse: &'static [&'static str],
+    /// The streaming assistant header: a sparkle (`· ✦ ✧ ✦`).
+    pub sparkle: &'static [&'static str],
+    /// Indexing, LSP and background search: a braille snake.
+    pub snake: &'static [&'static str],
     /// The search field's mark (`⌕`).
     pub search: &'static str,
     /// The text caret drawn at the end of a typed query (`▏`).
@@ -126,13 +139,26 @@ pub struct GlyphSet {
     pub ellipsis: &'static str,
     /// Horizontal rule (`─` / `-`).
     pub rule: &'static str,
-    /// Vertical bar (`│` / `|`).
+    /// Vertical bar: box sides, scrollbar track and quote continuation (`│` / `|`).
     pub border_v: &'static str,
     /// Box corners (rounded in Unicode, `+` in ASCII).
     pub corner_tl: &'static str,
     pub corner_tr: &'static str,
     pub corner_bl: &'static str,
     pub corner_br: &'static str,
+    /// Square table grid: corners, tees and crossing (`┌┬┐├┼┤└┴┘`; `+` in ASCII).
+    pub grid_tl: &'static str,
+    pub grid_tt: &'static str,
+    pub grid_tr: &'static str,
+    pub grid_ml: &'static str,
+    pub grid_mm: &'static str,
+    pub grid_mr: &'static str,
+    pub grid_bl: &'static str,
+    pub grid_bt: &'static str,
+    pub grid_br: &'static str,
+    /// Tree fold marks: a folded branch and a foldable open one (`⊞` / `⊟`; `+` / `-`).
+    pub fold_closed: &'static str,
+    pub fold_open: &'static str,
     /// Tree branch guides (`│  `, `├─ `, `└─ `).
     pub tree_pipe: &'static str,
     pub tree_tee: &'static str,
@@ -140,8 +166,7 @@ pub struct GlyphSet {
     /// Progress/gauge fill and track segments (`▰`, `▱`).
     pub bar_full: &'static str,
     pub bar_empty: &'static str,
-    /// Scrollbar track, thumb, and hovered/dragged thumb (`│`, `┃`, `█`).
-    pub scroll_track: &'static str,
+    /// Scrollbar hovered/dragged thumb (`█`); the track is `border_v`; the resting thumb (`┃` / `#`) repeats `bar_heavy` in Unicode only.
     pub scroll_thumb: &'static str,
     pub scroll_thumb_active: &'static str,
     /// List bullet (`•` / `*`).
@@ -165,9 +190,7 @@ pub struct GlyphSet {
     pub alert_note: &'static str,
     pub alert_tip: &'static str,
     pub alert_important: &'static str,
-    pub alert_warning: &'static str,
-    pub alert_caution: &'static str,
-    /// Heavy vertical quote bar (`┃` / `|`).
+    /// Heavy vertical alert bar (`┃` / `|`).
     pub bar_heavy: &'static str,
 }
 
@@ -175,7 +198,6 @@ impl GlyphSet {
     /// The Unicode set.
     pub const fn unicode() -> Self {
         Self {
-            live: LIVE,
             message: MESSAGE,
             warning: WARNING,
             turn: TURN,
@@ -184,16 +206,18 @@ impl GlyphSet {
             cursor: CURSOR,
             gutter: GUTTER,
             reason: REASON,
-            note: NOTE,
-            arrow: ARROW,
             user_bar: USER_BAR,
             none: "∅",
             lights: ["○", "◐", "◇", "●", "✗", "⊘"],
             outcomes: ["○", "◐", "◇", "✓", "✗", "⊘"],
             phase: &PHASE,
             spinner: &SPINNER,
-            tone_problem: "◆",
-            title: "◈",
+            thinking: "∴",
+            tool: "▸",
+            subagent: "◈",
+            pulse: &PULSE,
+            sparkle: &SPARKLE,
+            snake: &SNAKE,
             search: "⌕",
             caret: "▏",
             range_dash: "–",
@@ -205,12 +229,22 @@ impl GlyphSet {
             corner_tr: "╮",
             corner_bl: "╰",
             corner_br: "╯",
+            grid_tl: "┌",
+            grid_tt: "┬",
+            grid_tr: "┐",
+            grid_ml: "├",
+            grid_mm: "┼",
+            grid_mr: "┤",
+            grid_bl: "└",
+            grid_bt: "┴",
+            grid_br: "┘",
+            fold_closed: "⊞",
+            fold_open: "⊟",
             tree_pipe: "│  ",
             tree_tee: "├─ ",
             tree_elbow: "└─ ",
             bar_full: "▰",
             bar_empty: "▱",
-            scroll_track: "│",
             scroll_thumb: "┃",
             scroll_thumb_active: "█",
             bullet: "•",
@@ -227,8 +261,6 @@ impl GlyphSet {
             alert_note: "ℹ",
             alert_tip: "✦",
             alert_important: "‼",
-            alert_warning: "▲",
-            alert_caution: "✗",
             bar_heavy: "┃",
         }
     }
@@ -236,7 +268,6 @@ impl GlyphSet {
     /// One ASCII stand-in per mark, so every state keeps its own.
     pub const fn ascii() -> Self {
         Self {
-            live: "@",
             message: "=",
             warning: "!",
             turn: "~",
@@ -245,16 +276,18 @@ impl GlyphSet {
             cursor: ">",
             gutter: "|",
             reason: "L",
-            note: ">",
-            arrow: "->",
             user_bar: "|",
             none: "-",
             lights: ["o", "*", "?", "+", "x", "#"],
             outcomes: ["o", "*", "?", "+", "x", "#"],
             phase: &SPINNER_ASCII,
             spinner: &SPINNER_ASCII,
-            tone_problem: "!",
-            title: "*",
+            thinking: ":",
+            tool: ">",
+            subagent: "&",
+            pulse: &SPINNER_ASCII,
+            sparkle: &SPINNER_ASCII,
+            snake: &SPINNER_ASCII,
             search: "?",
             caret: "|",
             range_dash: "-",
@@ -266,12 +299,22 @@ impl GlyphSet {
             corner_tr: "+",
             corner_bl: "+",
             corner_br: "+",
+            grid_tl: "+",
+            grid_tt: "+",
+            grid_tr: "+",
+            grid_ml: "+",
+            grid_mm: "+",
+            grid_mr: "+",
+            grid_bl: "+",
+            grid_bt: "+",
+            grid_br: "+",
+            fold_closed: "+",
+            fold_open: "-",
             tree_pipe: "|  ",
             tree_tee: "|- ",
             tree_elbow: "`- ",
             bar_full: "#",
             bar_empty: "-",
-            scroll_track: "|",
             scroll_thumb: "#",
             scroll_thumb_active: "#",
             bullet: "*",
@@ -288,8 +331,6 @@ impl GlyphSet {
             alert_note: "i",
             alert_tip: "*",
             alert_important: "!",
-            alert_warning: "!",
-            alert_caution: "x",
             bar_heavy: "|",
         }
     }
@@ -307,6 +348,12 @@ impl GlyphSet {
     /// The outcome glyph of a state (`GLYPH[state]`): `✓ ✗ ⊘`; waiting is `◇`.
     pub fn state(&self, state: &UiState) -> &'static str {
         self.outcomes[state_index(state)]
+    }
+
+    /// The branch stem of a tree connector, without its dash (`├` / `└`; `|` / `` ` `` in ASCII).
+    pub fn tree_stem(&self, last: bool) -> &'static str {
+        let guide = if last { self.tree_elbow } else { self.tree_tee };
+        guide.get(..guide.chars().next().map_or(0, char::len_utf8)).unwrap_or("")
     }
 
     /// The state light of a state (`LIGHT_GLYPH[state]`).
@@ -357,7 +404,7 @@ pub fn set() -> &'static GlyphSet {
 /// The mark beside a failed state: `◆` (ASCII `!`), or `🦈` with `emoji` (`host.meta.settings.emojiMarks`, off by
 /// default; emoji width varies by terminal).
 pub fn problem_mark(emoji: bool) -> &'static str {
-    if emoji { "🦈" } else { set().tone_problem }
+    if emoji { "🦈" } else { set().diamond }
 }
 
 /// The cadence of a decoration that steps every `every`: no faster than `UNFOCUSED_DECOR` without terminal focus.
@@ -403,6 +450,57 @@ pub fn spinner_frame(now_ms: f64) -> &'static str {
     frame_at(set().spinner, now_ms, SPINNER_INTERVAL)
         .copied()
         .unwrap_or("")
+}
+
+/// A spinner family: which motion a phase of work uses (spec: braille for tools, phase circle for plan steps, pulse
+/// while waiting for the first token or thinking, sparkle on the streaming header, snake for indexing and search).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Family {
+    Braille,
+    Phase,
+    Pulse,
+    Sparkle,
+    Snake,
+}
+
+impl Family {
+    /// The frames of this family in `set`.
+    pub fn frames(self, set: &GlyphSet) -> &'static [&'static str] {
+        match self {
+            Self::Braille => set.spinner,
+            Self::Phase => set.phase,
+            Self::Pulse => set.pulse,
+            Self::Sparkle => set.sparkle,
+            Self::Snake => set.snake,
+        }
+    }
+
+    /// The step of this family, at most 16 Hz.
+    pub const fn interval(self) -> Duration {
+        match self {
+            Self::Braille => SPINNER_INTERVAL,
+            Self::Phase => PHASE_FRAME,
+            Self::Pulse => PULSE_FRAME,
+            Self::Sparkle => SPARKLE_FRAME,
+            Self::Snake => SNAKE_FRAME,
+        }
+    }
+
+    /// The frame at `now_ms` on the shared clock; `still` (reduced motion) holds the first frame.
+    pub fn frame(self, now_ms: f64, still: bool) -> &'static str {
+        let frames = self.frames(set());
+        if still {
+            return frames.first().copied().unwrap_or("");
+        }
+        frame_at(frames, now_ms, self.interval())
+            .copied()
+            .unwrap_or("")
+    }
+
+    /// Time to the next frame, `None` while still.
+    pub fn frame_in(self, now_ms: f64, still: bool) -> Option<Duration> {
+        (!still).then(|| next_step(now_ms, self.interval()))
+    }
 }
 
 /// What a loader draws in its indicator cell (`Loader.getRenderedIndicator`).
@@ -538,11 +636,113 @@ mod tests {
     }
 
     #[test]
+    fn spinner_families_step_single_cells_within_16_hz() {
+        let set = GlyphSet::unicode();
+        for family in [
+            Family::Braille,
+            Family::Phase,
+            Family::Pulse,
+            Family::Sparkle,
+            Family::Snake,
+        ] {
+            assert!(family.interval() >= Duration::from_millis(62), "{family:?}");
+            for mark in family.frames(&set) {
+                assert_eq!(crate::text::str_width(mark), 1, "{family:?} {mark}");
+            }
+            assert_eq!(family.frame(1e9, true), family.frames(&set)[0]);
+            assert!(family.frame_in(1e9, true).is_none());
+            assert!(family.frame_in(1e9, false).is_some());
+        }
+        assert_eq!(Family::Pulse.frame(0.0, false), "·");
+        assert_eq!(Family::Pulse.frame(420.0, false), "●");
+        assert_eq!(Family::Sparkle.frame(160.0, false), "✦");
+        assert_eq!(Family::Snake.frame(160.0, false), "⠚");
+        let ascii = GlyphSet::ascii();
+        for family in [Family::Pulse, Family::Sparkle, Family::Snake] {
+            assert!(family.frames(&ascii).iter().all(|mark| mark.is_ascii()));
+        }
+    }
+
+    #[test]
+    fn the_unicode_set_repeats_no_mark_except_declared_aliases() {
+        let g = GlyphSet::unicode();
+        let marks = [
+            ("message", g.message),
+            ("warning", g.warning),
+            ("turn", g.turn),
+            ("collapsed", g.collapsed),
+            ("expanded", g.expanded),
+            ("cursor", g.cursor),
+            ("gutter", g.gutter),
+            ("reason", g.reason),
+            ("user_bar", g.user_bar),
+            ("none", g.none),
+            ("thinking", g.thinking),
+            ("subagent", g.subagent),
+            ("search", g.search),
+            ("caret", g.caret),
+            ("range_dash", g.range_dash),
+            ("ellipsis", g.ellipsis),
+            ("rule", g.rule),
+            ("border_v", g.border_v),
+            ("tree_pipe", g.tree_pipe),
+            ("tree_tee", g.tree_tee),
+            ("tree_elbow", g.tree_elbow),
+            ("bar_full", g.bar_full),
+            ("bar_empty", g.bar_empty),
+            ("scroll_thumb_active", g.scroll_thumb_active),
+            ("bullet", g.bullet),
+            ("star", g.star),
+            ("diamond", g.diamond),
+            ("checkbox_done", g.checkbox_done),
+            ("checkbox_todo", g.checkbox_todo),
+            ("play", g.play),
+            ("hourglass", g.hourglass),
+            ("arrow_up", g.arrow_up),
+            ("arrow_down", g.arrow_down),
+            ("arrow_left", g.arrow_left),
+            ("arrow_right", g.arrow_right),
+            ("alert_note", g.alert_note),
+            ("alert_tip", g.alert_tip),
+            ("alert_important", g.alert_important),
+            ("bar_heavy", g.bar_heavy),
+            ("fold_closed", g.fold_closed),
+            ("fold_open", g.fold_open),
+            ("grid_tl", g.grid_tl),
+            ("grid_tt", g.grid_tt),
+            ("grid_tr", g.grid_tr),
+            ("grid_ml", g.grid_ml),
+            ("grid_mm", g.grid_mm),
+            ("grid_mr", g.grid_mr),
+            ("grid_bl", g.grid_bl),
+            ("grid_bt", g.grid_bt),
+            ("grid_br", g.grid_br),
+
+        ];
+        for (i, (a, x)) in marks.iter().enumerate() {
+            for (b, y) in &marks[i + 1..] {
+                assert_ne!(x, y, "{a} and {b} are one mark");
+            }
+        }
+        // The one alias the spec requires: a tool call and a collapsed block share `▸`.
+        assert_eq!(g.tool, g.collapsed);
+        // The scrollbar thumb keeps its own field because ASCII needs `#` where the alert bar is `|`.
+        assert_eq!(g.scroll_thumb, g.bar_heavy);
+        // No mark repeats a state light or outcome.
+        for (name, mark) in &marks {
+            assert!(
+                !g.lights.contains(mark) && !g.outcomes.contains(mark),
+                "{name} repeats a state mark"
+            );
+        }
+    }
+
+    #[test]
     fn the_tones_follow_the_emoji_setting() {
         assert_eq!(problem_mark(false), "◆");
         assert_eq!(problem_mark(true), "🦈");
         // Every glyph mark is one cell; the emoji take two.
-        for mark in ["◆", "◈"] {
+        for mark in ["◆", "◈", "∴", "▸"] {
             assert_eq!(crate::text::str_width(mark), 1, "{mark}");
         }
         for mark in ["🐚", "🦀", "🦈", "🦑"] {
@@ -592,8 +792,8 @@ mod tests {
         unique.dedup();
         assert_eq!(unique.len(), 6);
         assert_eq!(glyphs.spinner, ["|", "/", "-", "\\"]);
-        assert_eq!(glyphs.arrow, "->");
-        assert_eq!(glyphs.tone_problem, "!");
+        assert_eq!(glyphs.arrow_right, ">");
+        assert_eq!(glyphs.diamond, "*");
         // Every ASCII mark is plain ASCII and one cell wide, except the arrow.
         for mark in [
             glyphs.gutter,
@@ -602,11 +802,12 @@ mod tests {
             glyphs.cursor,
             glyphs.collapsed,
             glyphs.expanded,
-            glyphs.live,
             glyphs.message,
             glyphs.warning,
             glyphs.turn,
-            glyphs.title,
+            glyphs.thinking,
+            glyphs.tool,
+            glyphs.subagent,
         ] {
             assert!(mark.is_ascii() && mark.len() == 1, "{mark}");
         }

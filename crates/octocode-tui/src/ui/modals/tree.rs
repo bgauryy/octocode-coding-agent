@@ -146,7 +146,7 @@ fn content_text(entry: &TreeEntry) -> String {
 fn cut(text: &str, max: usize) -> String {
     let mut out: String = text.chars().take(max).collect();
     if text.chars().nth(max).is_some() {
-        out.push('…');
+        out.push_str(glyphs::set().ellipsis);
     }
     out
 }
@@ -679,10 +679,10 @@ fn help_keys(store: &Store, commands: &[&str]) -> String {
         .map(|key| {
             key.split('+')
                 .map(|part| match part {
-                    "up" => "↑",
-                    "down" => "↓",
-                    "left" => "←",
-                    "right" => "→",
+                    "up" => glyphs::set().arrow_up,
+                    "down" => glyphs::set().arrow_down,
+                    "left" => glyphs::set().arrow_left,
+                    "right" => glyphs::set().arrow_right,
                     other => other,
                 })
                 .collect::<Vec<_>>()
@@ -799,6 +799,7 @@ impl PickSource for TreeSource {
                     let connector = layout.connector && !layout.virtual_root_child;
                     let folded = self.folded.contains(&index) && visible.foldable(index);
                     let foldable = visible.foldable(index);
+                    let set = glyphs::set();
                     let mut prefix = String::new();
                     for level in 0..display_indent {
                         if let Some((_, show)) = layout
@@ -806,29 +807,26 @@ impl PickSource for TreeSource {
                             .iter()
                             .find(|(position, _)| *position == level)
                         {
-                            prefix.push_str(if *show { "│  " } else { "   " });
+                            prefix.push_str(if *show { set.tree_pipe } else { "   " });
                         } else if connector && level == display_indent - 1 {
                             let fold = if folded {
-                                "⊞"
+                                set.fold_closed
                             } else if foldable {
-                                "⊟"
+                                set.fold_open
                             } else {
-                                "─"
+                                set.rule
                             };
-                            prefix.push_str(&format!(
-                                "{}{fold} ",
-                                if layout.last { "└" } else { "├" }
-                            ));
+                            prefix.push_str(&format!("{}{fold} ", set.tree_stem(layout.last)));
                         } else {
                             prefix.push_str("   ");
                         }
                     }
                     let mut spans = vec![Span::styled(prefix, theme.style(Token::Dim))];
                     if folded && !connector {
-                        spans.push(Span::styled("⊞ ", theme.style(Token::Accent)));
+                        spans.push(Span::styled(format!("{} ", set.fold_closed), theme.style(Token::Accent)));
                     }
                     if active.contains(&index) {
-                        spans.push(Span::styled("• ", theme.style(Token::Accent)));
+                        spans.push(Span::styled(format!("{} ", set.bullet), theme.style(Token::Accent)));
                     }
                     if let Some(label) = &node.label {
                         spans.push(Span::styled(

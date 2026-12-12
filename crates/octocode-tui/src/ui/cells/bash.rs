@@ -17,6 +17,7 @@ use crate::keymap::cmd;
 use crate::protocol::display::{
     UiState, clip, is_unified_diff, sanitize_terminal_text, word_boundary_after,
 };
+use crate::protocol::marks;
 use crate::protocol::{ContentBlock, Message, MessageStatus};
 use crate::store::Cell;
 use crate::text::{
@@ -113,7 +114,7 @@ pub fn is_error_line(line: &str) -> bool {
         }
     }
     let mut chars = trimmed.chars();
-    matches!(chars.next(), Some('✗' | '✖' | '×')) && chars.next().is_some_and(char::is_whitespace)
+    matches!(chars.next(), Some(c) if marks::FAILURE.contains(&c)) && chars.next().is_some_and(char::is_whitespace)
 }
 
 /// `WARNING_LINE`.

@@ -110,7 +110,7 @@ async fn the_assembled_ui_sleeps_when_idle_and_wakes_only_while_something_moves(
     .await;
     assert_eq!(idle, 1, "an idle screen draws once and sleeps");
 
-    // A run animates the working row: frames keep coming, but no faster than the spinner's 200 ms step.
+    // A run animates the working row: frames keep coming, but no faster than its spinner family's step (80 ms at most).
     let (now, _) = clock.now();
     let batch = client.batch(
         vec![event(1, json!({ "type": "run.started", "runId": "r" }))],
@@ -129,8 +129,8 @@ async fn the_assembled_ui_sleeps_when_idle_and_wakes_only_while_something_moves(
     )
     .await;
     assert!(
-        (18..=26).contains(&running),
-        "the working row steps every 200 ms: {running} draws in 4 s"
+        (18..=52).contains(&running),
+        "the working row steps no faster than its family's 80 ms: {running} draws in 4 s"
     );
 
     // Unfocused, decoration slows to the 500 ms grid; the run clock still ticks.

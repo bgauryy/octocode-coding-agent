@@ -736,7 +736,7 @@ pub fn file_head(file: &DiffFile, ctx: &Ctx<'_>) -> StyledLine {
     let from = file
         .from
         .as_deref()
-        .map(|from| format!("{} {} ", clip(from, 200), glyphs::set().arrow))
+        .map(|from| format!("{} {} ", clip(from, 200), glyphs::set().arrow_right))
         .unwrap_or_default();
     let path = clip(&file.path, 200);
     let code = ctx.theme.style(Token::MdCode);

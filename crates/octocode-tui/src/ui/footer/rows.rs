@@ -37,8 +37,8 @@ const HINTS: &str = "/model · /resume";
 const HINTS_PRIORITY: u16 = 2;
 /// Line-1 details moved to line 2 rank just above the hints, below every detail of line 2's own.
 const MOVED: u16 = HINTS_PRIORITY + 1;
-/// `STEP_SEPARATOR` of the backlog progress status.
-const STEP_SEPARATOR: &str = " · ▶ ";
+/// The separator the host writes between the steps count and the current step (host protocol text, not a glyph choice).
+const HOST_STEP_SEPARATOR: &str = " · ▶ ";
 /// Alert rows below the two base lines.
 const ALERT_ROWS: usize = 2;
 
@@ -260,7 +260,7 @@ pub fn build(
     ];
 
     let steps = statuses.text(keys::STEPS);
-    let steps_count = steps.split(STEP_SEPARATOR).next().unwrap_or("").to_string();
+    let steps_count = steps.split(HOST_STEP_SEPARATOR).next().unwrap_or("").to_string();
     let mut steps_part = Part::new(statuses.spans(keys::STEPS, None), 76)
         .keep()
         .details();
