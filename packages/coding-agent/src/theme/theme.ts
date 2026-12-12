@@ -4,7 +4,7 @@ import { colorToHex, indexedColor, parseColor } from "@octocodeai/octocode-commo
 import { getCustomThemesDir } from "../config.ts";
 import { closeWatcher, type StopWatching, watchWithErrorHandler } from "../utils/fs-watch.ts";
 import { SYSTEM_THEME_NAME } from "./system-theme.ts";
-import { resolveVarRefs, type Theme } from "./theme-class.ts";
+import { resolveVarRefs } from "./theme-class.ts";
 import { setGlobalTheme } from "./theme-global.ts";
 import { getBuiltinThemes, loadTheme, loadThemeFromPath, loadThemeJson, registeredThemes } from "./theme-loader.ts";
 import type { ThemeColorValue } from "./theme-schema.ts";
@@ -12,7 +12,7 @@ import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 // Types & Schema
 
-export type { ThemeAppearance, ThemeToken } from "./theme-types.ts";
+export type { ThemeToken } from "./theme-types.ts";
 export { Theme } from "./theme-class.ts";
 export { theme } from "./theme-global.ts";
 export {
@@ -26,11 +26,8 @@ export {
 export {
 	detectColorFgBgTheme,
 	detectTerminalTheme,
-	getTerminalTheme,
-	markTerminalColorsPending,
 	parseAutoThemeSetting,
 	resolveThemeSetting,
-	setTerminalColorScheme,
 	setTerminalColors,
 } from "./theme-terminal.ts";
 export {
@@ -81,12 +78,6 @@ export function setTheme(name: string, enableWatcher: boolean = false): { succes
 			error: errorMessage(error),
 		};
 	}
-}
-
-export function setThemeInstance(themeInstance: Theme): void {
-	setGlobalTheme(themeInstance);
-	currentThemeName = "<in-memory>";
-	stopThemeWatcher(); // Can't watch a direct instance
 }
 
 function startThemeWatcher(): void {

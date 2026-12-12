@@ -17,5 +17,3 @@ export const END_SYNCHRONIZED_OUTPUT = "\x1b[?2026l";
 export const FORCED_EXIT_SEQUENCE_RESET = `\x18\x1b\\\x1b[0m\x1b]8;;\x1b\\${END_SYNCHRONIZED_OUTPUT}`;
 /** Leading OSC 133 prompt, command and output marks of a row (BEL or ST terminated). */
 export const OSC133_ZONE_PREFIX = /^(?:\x1b\]133;[ABC](?:\x07|\x1b\\))+/;
-/** An OSC 133 prompt-start mark at the start of a row. */
-export const OSC133_PROMPT_START = /^\x1b\]133;A(?:\x07|\x1b\\)/;

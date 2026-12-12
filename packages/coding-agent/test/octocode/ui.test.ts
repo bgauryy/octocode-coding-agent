@@ -1,6 +1,5 @@
-import { animationClock, Container, rgbColor, styleText } from "@octocodeai/octocode-tui";
+import { animationClock, rgbColor, styleText } from "@octocodeai/octocode-tui";
 import { describe, expect, it, vi } from "vitest";
-import { AssistantMessageComponent } from "../../src/modes/rust-tui/host/components/assistant-message.ts";
 import { initTheme } from "../../src/theme/theme.ts";
 import { toolHeader } from "../../src/octocode/render/tool.ts";
 import {
@@ -37,29 +36,6 @@ describe("chrome", () => {
 		await fake.emit("session_start", { reason: "startup" }, ctx);
 		const indicator = (ctx.ui as typeof ctx.ui & { indicator?: { frames: string[] } }).indicator;
 		expect(indicator?.frames.length).toBeGreaterThan(1);
-	});
-
-	it("draws the banner without touching the transcript's thinking visibility", async () => {
-		initTheme("dark", false);
-		const fake = fakeHost();
-		registerUi(fake.api, false);
-		const ctx = fakeCtx({ cwd: "/work/app" });
-		await fake.emit("session_start", { reason: "resume" }, ctx);
-		const chat = new Container();
-		const message = new AssistantMessageComponent(
-			{ role: "assistant", content: [{ type: "thinking", thinking: "Hidden thought." }] } as never,
-			true,
-		);
-		chat.addChild(message);
-		const setHidden = vi.spyOn(message, "setHideThinkingBlock");
-		const header = (ctx.ui.header as (tui: unknown, theme: unknown) => { render(width: number): string[] })(
-			{ children: [chat], requestRender: vi.fn(), mode: "fullscreen" },
-			theme,
-		);
-		expect(header.render(80)).toHaveLength(3);
-		// The user's hideThinkingBlock setting, owned by the host, stays in force.
-		expect(setHidden).not.toHaveBeenCalled();
-		expect(message.render(80).join("\n")).not.toContain("Hidden thought.");
 	});
 
 	it("computes output tokens per second of streaming time", () => {

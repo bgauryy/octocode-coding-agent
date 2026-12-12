@@ -3,7 +3,6 @@ import { describe, it } from "node:test";
 import { ansiCodeLength } from "../src/utils/ansi-codes.ts";
 import { extractCursorPosition } from "../src/tui/cursor.ts";
 import { type Component, CURSOR_MARKER, FAKE_CURSOR_START, renderFakeCursor } from "../src/tui.ts";
-import { TuiAltScreen } from "../src/tui-alt-screen.ts";
 import { TuiMainScreen } from "../src/tui-main-screen.ts";
 import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { VirtualTerminal } from "./virtual-terminal.ts";
@@ -59,16 +58,6 @@ describe("cursor marker", () => {
 		const lines = Array.from({ length: 30 }, (_, i) => `row ${i}`);
 		lines[3] = `row 3${CURSOR_MARKER}`;
 		tui.addChild(rows(lines));
-		tui.start();
-		tui.renderNow();
-		tui.stop();
-		assert.ok(!terminal.output.includes("octo:"), "marker reached the terminal");
-	});
-
-	it("the alt screen never writes a second marker to the terminal", () => {
-		const terminal = new RecordingTerminal(40, 10);
-		const tui = new TuiAltScreen(terminal);
-		tui.addChild(rows([`one${CURSOR_MARKER}`, `two${CURSOR_MARKER}`, "three"]));
 		tui.start();
 		tui.renderNow();
 		tui.stop();

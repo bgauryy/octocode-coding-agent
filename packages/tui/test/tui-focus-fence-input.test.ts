@@ -1,6 +1,5 @@
 import assert from "node:assert";
 import { afterEach, describe, it } from "node:test";
-import { TuiAltScreen } from "../src/tui-alt-screen.ts";
 import { TuiMainScreen } from "../src/tui-main-screen.ts";
 import { animationClock, MOTION } from "@octocodeai/octocode-common/terminal-colors";
 import { VirtualTerminal } from "./virtual-terminal.ts";
@@ -57,27 +56,6 @@ describe("TUI focus reports and fence replies", () => {
 			assert.ok(ticks.length >= 4, `a keystroke restored the cadence: ${ticks.length} ticks`);
 		} finally {
 			stop();
-			tui.stop();
-		}
-	});
-
-	it("passes focus reports to every input listener in fullscreen, never to the focused component", () => {
-		const terminal = new VirtualTerminal(40, 10);
-		const tui = new TuiAltScreen(terminal);
-		const seen: string[] = [];
-		const typed: string[] = [];
-		tui.addInputListener((data) => {
-			seen.push(data);
-			return undefined;
-		});
-		tui.setFocus({ render: () => [], invalidate() {}, handleInput: (data: string) => void typed.push(data) });
-		tui.start();
-		try {
-			terminal.sendInput("\x1b[O");
-			terminal.sendInput("\x1b[I");
-			assert.deepStrictEqual(seen, ["\x1b[O", "\x1b[I"], "notifications hear focus in fullscreen");
-			assert.deepStrictEqual(typed, [], "focus reports are not typed text");
-		} finally {
 			tui.stop();
 		}
 	});

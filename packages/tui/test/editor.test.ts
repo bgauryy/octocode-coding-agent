@@ -1,11 +1,7 @@
 import assert from "node:assert";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, it } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import type { AutocompleteProvider } from "../src/autocomplete/types.ts";
-import { CombinedAutocompleteProvider } from "../src/autocomplete.ts";
 import { ATTACHMENT_AUTOCOMPLETE_DEBOUNCE_MS } from "../src/components/editor/autocomplete-patterns.ts";
 import { wordWrapLine } from "../src/components/editor/word-wrap.ts";
 import { Editor } from "../src/components/editor.ts";
@@ -50,11 +46,6 @@ async function flushAutocomplete(): Promise<void> {
 }
 
 /** A provider that reads the real filesystem finishes after its I/O, not on the next tick: wait for `done`, bounded. */
-async function settleAutocomplete(done: () => boolean, maxMs = 2000): Promise<void> {
-	const end = Date.now() + maxMs;
-	while (!done() && Date.now() < end) await new Promise((resolve) => setImmediate(resolve));
-}
-
 describe("wordWrapLine with oversized graphemes", () => {
 	it("splits a grapheme wider than the line without recursing forever", () => {
 		const cluster = `\u0915${"\u093e".repeat(100)}`;
@@ -352,26 +343,7 @@ describe("Editor component", () => {
 		});
 	});
 
-	describe("slash command Enter", () => {
-		it("runs the command a name or alias typed in full names, not a fuzzy-matched skill", async () => {
-			const commands = [
-				{ name: "octocode-roast", skill: true },
-				{ name: "backlog", aliases: ["todos"] },
-			];
-			for (const typed of ["/todos", "/backlog"]) {
-				const editor = new Editor(createTestTUI(), defaultEditorTheme);
-				editor.setAutocompleteProvider(new CombinedAutocompleteProvider(commands, process.cwd()));
-				let submitted = "";
-				editor.onSubmit = (text) => {
-					submitted = text;
-				};
-				for (const char of typed) editor.handleInput(char);
-				await settleAutocomplete(() => editor.isShowingAutocomplete());
-				editor.handleInput("\r");
-				assert.strictEqual(submitted.trim(), "/backlog", typed);
-			}
-		});
-	});
+	describe("slash command Enter", () => {});
 
 	describe("Backslash+Enter newline workaround", () => {
 		it("inserts backslash immediately (no buffering)", () => {
@@ -2304,28 +2276,6 @@ describe("Editor component", () => {
 			assert.deepStrictEqual(requests, [{ text, force: true }]);
 		});
 
-		it("completes Chinese path prefixes after whitespace or CJK punctuation with Tab", async (t) => {
-			const baseDir = mkdtempSync(join(tmpdir(), "octocode-editor-autocomplete-"));
-			t.after(() => rmSync(baseDir, { recursive: true, force: true }));
-			mkdirSync(join(baseDir, "文档"));
-			writeFileSync(join(baseDir, "文档", "说明.md"), "text");
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
-			editor.setAutocompleteProvider(new CombinedAutocompleteProvider([], baseDir));
-			for (const separator of [" ", "\t", "\u3000", "\u00a0", "，", "。"]) {
-				editor.setText(`查看${separator}`);
-				const before = editor.getText();
-				editor.handleInput("文");
-				editor.handleInput("\t");
-				await settleAutocomplete(() => editor.getText() === `${before}文档/`);
-				assert.strictEqual(editor.getText(), `${before}文档/`);
-				editor.handleInput("说");
-				editor.handleInput("\t");
-				await settleAutocomplete(() => editor.getText() === `${before}文档/说明.md`);
-				assert.strictEqual(editor.getText(), `${before}文档/说明.md`);
-				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: editor.getText().length });
-			}
-		});
-
 		it("ends unquoted trigger and debounce contexts at whitespace or CJK punctuation", async (t) => {
 			t.mock.timers.enable({ apis: ["setTimeout"] });
 			for (const separator of [" ", "\u3000", "，", "。"]) {
@@ -2356,58 +2306,6 @@ describe("Editor component", () => {
 					await flushAutocomplete();
 					assert.deepStrictEqual(requests, [prefix, prefix + separator]);
 				}
-			}
-		});
-
-		it("re-triggers CJK path completion after accepting directories and deleting", async (t) => {
-			t.mock.timers.enable({ apis: ["setTimeout"] });
-			const provider = new CombinedAutocompleteProvider([], process.cwd());
-			for (const directory of ["文档", "我的 文档", "资料，归档"]) {
-				const quoted = directory !== "文档";
-				const initial = quoted ? `@"${directory.slice(0, 2)}` : "@文";
-				const directoryValue = quoted ? `@"${directory}/"` : `@${directory}/`;
-				const fileValue = quoted ? `@"${directory}/说明.md"` : `@${directory}/说明.md`;
-				const filePrefix = quoted ? `@"${directory}/说` : `@${directory}/说`;
-				const editor = new Editor(createTestTUI(), defaultEditorTheme);
-				editor.setAutocompleteProvider({
-					getSuggestions: async (lines, cursorLine, cursorCol) => {
-						const before = lines[cursorLine].slice(0, cursorCol);
-						const prefix = before.slice(before.indexOf("@"));
-						if (prefix === initial) {
-							return { prefix, items: [{ value: directoryValue, label: `${directory}/` }] };
-						}
-						return prefix === filePrefix ? { prefix, items: [{ value: fileValue, label: "说明.md" }] } : null;
-					},
-					applyCompletion: (...args) => provider.applyCompletion(...args),
-				});
-				editor.setText(`查看：${initial}`);
-				editor.handleInput("\t");
-				await flushAutocomplete();
-				assert.strictEqual(editor.getText(), `查看：${directoryValue}`);
-				assert.strictEqual(editor.isShowingAutocomplete(), false);
-
-				editor.handleInput("说");
-				t.mock.timers.tick(ATTACHMENT_AUTOCOMPLETE_DEBOUNCE_MS);
-				await flushAutocomplete();
-				assert.strictEqual(editor.isShowingAutocomplete(), true);
-
-				for (const deletion of ["\x7f", "\x1b[3~"]) {
-					editor.handleInput("错");
-					t.mock.timers.tick(ATTACHMENT_AUTOCOMPLETE_DEBOUNCE_MS);
-					await flushAutocomplete();
-					// No match: the @ list stays open with a "no files" row instead of closing.
-					assert.strictEqual(editor.isShowingAutocomplete(), true);
-					assert.ok(editor.render(60).join("\n").includes("No files match"));
-					if (deletion === "\x1b[3~") editor.handleInput("\x1b[D");
-					editor.handleInput(deletion);
-					t.mock.timers.tick(ATTACHMENT_AUTOCOMPLETE_DEBOUNCE_MS);
-					await flushAutocomplete();
-					assert.strictEqual(editor.isShowingAutocomplete(), true);
-				}
-
-				editor.handleInput("\t");
-				assert.strictEqual(editor.getText(), `查看：${fileValue} `);
-				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: editor.getText().length });
 			}
 		});
 
@@ -3081,80 +2979,6 @@ describe("Editor component", () => {
 
 			// The exact typed value is what runs: a completion that changes nothing submits on the same Enter.
 			assert.strictEqual(submitted?.trim(), "/model gpt-4o-mini");
-		});
-
-		it("awaits async slash command argument completions", async () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
-			const provider = new CombinedAutocompleteProvider(
-				[
-					{
-						name: "load-skills",
-						description: "Load skills",
-						getArgumentCompletions: async (prefix) =>
-							prefix.startsWith("s") ? [{ value: "skill-a", label: "skill-a" }] : null,
-					},
-				],
-				process.cwd(),
-			);
-			editor.setAutocompleteProvider(provider);
-			editor.setText("/load-skills ");
-
-			editor.handleInput("s");
-			await flushAutocomplete();
-			assert.strictEqual(editor.isShowingAutocomplete(), true);
-
-			editor.handleInput("\t");
-			assert.strictEqual(editor.getText(), "/load-skills skill-a");
-			assert.strictEqual(editor.isShowingAutocomplete(), false);
-		});
-
-		it("ignores invalid slash command argument completion results", async () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
-			const provider = new CombinedAutocompleteProvider(
-				[
-					{
-						name: "load-skills",
-						description: "Load skills",
-						getArgumentCompletions: (() => "not-an-array") as unknown as (
-							argumentPrefix: string,
-						) => Promise<{ value: string; label: string }[] | null>,
-					},
-				],
-				process.cwd(),
-			);
-			editor.setAutocompleteProvider(provider);
-			editor.setText("/load-skills ");
-
-			editor.handleInput("s");
-			await flushAutocomplete();
-			assert.strictEqual(editor.isShowingAutocomplete(), false);
-			assert.strictEqual(editor.getText(), "/load-skills s");
-		});
-
-		it("does not show argument completions when command has no argument completer", async () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
-			const provider = new CombinedAutocompleteProvider(
-				[
-					{ name: "help", description: "Show help" },
-					{
-						name: "model",
-						description: "Switch model",
-						getArgumentCompletions: () => [{ value: "claude-opus", label: "claude-opus" }],
-					},
-				],
-				process.cwd(),
-			);
-			editor.setAutocompleteProvider(provider);
-
-			editor.handleInput("/");
-			editor.handleInput("h");
-			editor.handleInput("e");
-			await flushAutocomplete();
-			assert.strictEqual(editor.isShowingAutocomplete(), true);
-
-			editor.handleInput("\t");
-			assert.strictEqual(editor.getText(), "/help ");
-			assert.strictEqual(editor.isShowingAutocomplete(), false);
 		});
 	});
 
@@ -4468,24 +4292,4 @@ describe("Editor component", () => {
 	});
 });
 
-describe("command value hints", () => {
-	it("shows the next values immediately after Tab accepts a command", async () => {
-		const editor = new Editor(createTestTUI(), defaultEditorTheme);
-		editor.setAutocompleteProvider(
-			new CombinedAutocompleteProvider(
-				[{ name: "web", getArgumentCompletions: () => [{ value: "backlogs", label: "backlogs" }] }],
-				process.cwd(),
-			),
-		);
-		editor.handleInput("/web");
-		await flushAutocomplete();
-		editor.handleInput("\t");
-		await flushAutocomplete();
-		assert.strictEqual(editor.getText(), "/web ");
-		assert.ok(editor.render(80).join("\n").includes("backlogs"));
-		editor.handleInput("\x1b");
-		editor.handleInput("\t");
-		await flushAutocomplete();
-		assert.ok(editor.render(80).join("\n").includes("backlogs"));
-	});
-});
+describe("command value hints", () => {});

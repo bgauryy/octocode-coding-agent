@@ -1,4 +1,4 @@
-import { Box, type Component } from "@octocodeai/octocode-tui";
+import { type Component } from "@octocodeai/octocode-tui";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import type { ToolRenderContext } from "../../../../../core/features/types.ts";
 import { resultBlock } from "../../../../../octocode/render/tool.ts";
@@ -47,18 +47,4 @@ export function rendererFailure(label: string, error: unknown, output: string, c
 		stopped: false,
 		expanded: context.expanded,
 	});
-}
-
-/** A row whose components threw while drawing: the generic header and the failure outcome, padded like a tool row. */
-export function rendererFailureRow(
-	error: unknown,
-	toolName: string,
-	context: ToolRenderContext,
-	output: string,
-	pad: number,
-): Component {
-	const box = new Box(pad, 0);
-	box.addChild(callFallback(toolName, context.args, { ...context, lastComponent: undefined }));
-	box.addChild(rendererFailure(toolName, error, output, { ...context, lastComponent: undefined }));
-	return box;
 }

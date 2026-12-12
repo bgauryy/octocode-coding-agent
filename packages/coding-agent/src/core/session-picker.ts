@@ -22,7 +22,7 @@ export interface SessionExtras {
 }
 
 /** A host action listed in the menu behind `app.session.actions`. The picker knows no action by name. */
-export interface SessionAction {
+interface SessionAction {
 	label: string;
 	run(session: SessionInfo): void | Promise<void>;
 }
@@ -38,7 +38,7 @@ export interface SessionRemoval {
 }
 
 /** What a host supplies to the session picker. */
-export interface SessionPickerPorts {
+interface SessionPickerPorts {
 	/** A fast first page (a catalog); the full transcript listing replaces it when it arrives. */
 	quickList?(scope: SessionScope, signal: AbortSignal): Promise<SessionInfo[]>;
 	/** Per-session extras by session id. Synchronous: hosts read a local index. */

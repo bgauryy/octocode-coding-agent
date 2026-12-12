@@ -26,11 +26,6 @@ export function setTerminalColorScheme(scheme: ThemeAppearance | undefined): voi
 	terminalColorScheme = scheme;
 }
 
-/** Render the system theme in grayscale until `setTerminalColors()` reports the terminal's colors. */
-export function markTerminalColorsPending(): void {
-	terminalColorsPending = true;
-}
-
 /** The terminal's reported colors; the same object until `setTerminalColors()` replaces it. */
 export function getTerminalColors(): TerminalColors {
 	return terminalColors;

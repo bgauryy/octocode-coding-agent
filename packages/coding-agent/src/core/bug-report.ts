@@ -41,7 +41,7 @@ export function redactUrl(value: string): string {
 }
 
 /** Copy a JSON value while removing values that may contain credentials. */
-export function redactJsonValue(value: unknown): unknown {
+function redactJsonValue(value: unknown): unknown {
 	if (value === undefined) return undefined;
 	return JSON.parse(
 		JSON.stringify(value, (key, child: unknown) => {

@@ -1,19 +1,7 @@
 import { isImageLine } from "../terminal-image.ts";
 import { sliceByColumn } from "../utils/columns.ts";
 import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
-import { applyLineReset } from "./composite.ts";
 import { arrayWithPrefix } from "./row-arrays.ts";
-
-/** Line reset + width clipping for one terminal row. */
-export const finishScreenRow = (line: string, width: number): string => clipLineToWidth(applyLineReset(line), width);
-
-/**
- * Clip rows wider than the terminal. A component that returns an over-wide row (an extension, a custom
- * component) must not wrap the terminal row or crash the renderer. Image rows carry their own sizing and stay.
- */
-export function clipLinesToWidth(lines: string[], width: number): string[] {
-	return lines.map((line) => clipLineToWidth(line, width));
-}
 
 /** One row of `clipLinesToWidth`. */
 export function clipLineToWidth(line: string, width: number): string {

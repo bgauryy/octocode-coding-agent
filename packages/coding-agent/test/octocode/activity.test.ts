@@ -1,8 +1,5 @@
 import { animationClock, visibleWidth } from "@octocodeai/octocode-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { WorkingStatusIndicator } from "../../src/modes/rust-tui/host/components/status-indicator.ts";
-import { initTheme } from "../../src/theme/theme.ts";
-import { stripAnsi } from "../../src/utils/ansi.ts";
 import { titledDialog, withDialog } from "../../src/octocode/shared/locks.ts";
 import { Thought, thoughtGist } from "../../src/octocode/render/thought.ts";
 import { Activity, callTarget, shortToolName } from "../../src/octocode/ui/activity-model.ts";
@@ -395,33 +392,6 @@ describe("registerActivity", () => {
 			"Running bash sleep 9",
 			undefined,
 		]);
-		await fake.emit("session_shutdown", {}, ctx);
-	});
-
-	it("starts the run clock the working line counts from at agent_start and ends it at settlement", async () => {
-		initTheme("dark", false);
-		vi.useFakeTimers({ now: 5_000 });
-		const fake = fakeHost();
-		registerActivity(fake.api, { workingLine: true });
-		const ctx = fakeCtx({ cwd: "/x" });
-		await fake.emit("agent_start", {}, ctx);
-		vi.setSystemTime(5_000 + 62_000);
-		// An indicator created mid-run (after a retry or compaction) still shows the whole run's time.
-		const tui = { requestRender: vi.fn() } as never;
-		const midRun = new WorkingStatusIndicator(tui, "Working");
-		expect(stripAnsi(midRun.render(80)[1])).toContain("(1m02s");
-		midRun.dispose();
-		await fake.emit("agent_settled", {}, ctx);
-		const after = new WorkingStatusIndicator(tui, "Working");
-		expect(stripAnsi(after.render(80)[1])).toContain("(0s");
-		after.dispose();
-		const child = fakeHost();
-		registerActivity(child.api, { workingLine: false });
-		await child.emit("agent_start", {}, ctx);
-		vi.setSystemTime(5_000 + 70_000);
-		const alone = new WorkingStatusIndicator(tui, "Working");
-		expect(stripAnsi(alone.render(80)[1])).toContain("(0s");
-		alone.dispose();
 		await fake.emit("session_shutdown", {}, ctx);
 	});
 

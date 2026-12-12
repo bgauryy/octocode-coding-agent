@@ -5,8 +5,6 @@ export {
 	type Focusable,
 	isFocusable,
 	type TuiMouseButton,
-	type TuiMouseDispatchResult,
-	type TuiMouseDispatchTarget,
 	type TuiMouseEvent,
 	type TuiMouseEventResult,
 	type TuiMouseEventType,
@@ -35,4 +33,4 @@ export {
 	settleRender,
 	trackRenderChanges,
 } from "./render-signal.ts";
-export { isViewportTUI, type TUI, type TuiMode, type TuiStopOptions, VIEWPORT_TUI, type ViewportTUI } from "./types.ts";
+export { isViewportTUI, type TUI, type TuiMode, type TuiStopOptions, type ViewportTUI } from "./types.ts";

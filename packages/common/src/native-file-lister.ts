@@ -1,6 +1,6 @@
 /**
  * Optional native workspace file lister shared between headless registration (`rust-pool`) and
- * the interactive TUI `@` file-index fallback (`packages/tui/src/autocomplete/file-index.ts`).
+ * the interactive `@` file-index fallback.
  */
 export type NativeFileLister = (root: string, maxEntries: number) => Promise<readonly string[] | undefined>;
 

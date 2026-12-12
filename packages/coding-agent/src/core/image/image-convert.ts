@@ -1,4 +1,3 @@
-import { getCapabilities, setImageTranscoder } from "@octocodeai/octocode-common/terminal-capabilities";
 import type { ImageTranscoder } from "@octocodeai/octocode-common/terminal-types";
 import { requireRustCoreNapi } from "../rust-core/napi-bridge.ts";
 
@@ -38,18 +37,4 @@ export function loadPngTranscoder(): ImageTranscoder {
 		const pngBytes = addon.imageToPngSync(new Uint8Array(Buffer.from(base64Data, "base64")));
 		return pngBytes ? Buffer.from(pngBytes).toString("base64") : null;
 	};
-}
-
-let pngTranscoderRegistered = false;
-
-/**
- * On Kitty-protocol terminals, register the native PNG converter as octocode-tui's image transcoder so non-PNG
- * images render. `onRegistered` runs once after registration so callers can re-render images that showed text
- * fallbacks; it is not called if the transcoder was already registered.
- */
-export function ensurePngTranscoder(onRegistered: () => void): void {
-	if (pngTranscoderRegistered || getCapabilities().images !== "kitty") return;
-	setImageTranscoder(loadPngTranscoder());
-	pngTranscoderRegistered = true;
-	onRegistered();
 }

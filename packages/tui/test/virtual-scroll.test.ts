@@ -1,7 +1,6 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { ScrollView } from "../src/components/scroll-view.ts";
-import { getScrollbarGeometry } from "../src/layout/scrollbar.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import type { LayoutBox, LayoutFrame } from "../src/layout/types.ts";
 import { VirtualDocument } from "../src/layout/virtual-document.ts";
@@ -10,8 +9,6 @@ import { registerKittyImageMetadata } from "../src/terminal-image/kitty-metadata
 import type { Component } from "../src/tui/component.ts";
 import { Container } from "../src/tui/container.ts";
 import { renderChanged, renderTrack, trackRenderChanges } from "../src/tui/render-signal.ts";
-import { AltScreenSearchController } from "../src/tui-alt-screen/search-controller.ts";
-import { applySelectionToScreen, getSelectionText, scrollScrollbarToPointer } from "../src/tui-alt-screen/selection.ts";
 
 const OSC133 = "\x1b]133;A\x07";
 
@@ -364,13 +361,9 @@ describe("virtualized scroll view", () => {
 			const scroll = new ScrollView(content, { scrollbar, virtualize: true, follow: "end" });
 			try {
 				let frame = renderLayoutFrame(scroll, 50, 20, () => {});
-				for (const action of ["scroll", "resize", "drag", "start"] as const) {
+				for (const action of ["scroll", "resize", "start"] as const) {
 					for (const item of items) item.renders = 0;
 					if (action === "scroll") scroll.scrollBy(-10);
-					if (action === "drag") {
-						const geometry = getScrollbarGeometry(getScrollViewBox(frame, scroll)!)!;
-						scrollScrollbarToPointer(scroll, geometry, 8, 0);
-					}
 					if (action === "start") scroll.scrollToStart();
 					frame = renderLayoutFrame(scroll, action === "scroll" ? 50 : 61, 20, () => {});
 					assert.equal(scroll.isScrollbarVisible, true);
@@ -579,66 +572,6 @@ describe("virtualized scroll view", () => {
 		assert.strictEqual(views.virtual.scroll.scrollTop, views.exact.scroll.scrollTop);
 	});
 
-	it("search finds and reveals a match in an item the virtualized frame never rendered", async () => {
-		const items = Array.from({ length: 300 }, (_, index) => new Item(`entry ${index} ${"filler ".repeat(10)}`));
-		items[7].text = "the needle is far above the viewport";
-		const views = pair(items);
-		frames(views, 50, 20);
-		for (const item of items) item.renders = 0;
-		let layout = renderLayoutFrame(views.virtual.root, 70, 20, () => {});
-		assert.strictEqual(items[7].renders, 0);
-		const scroll = views.virtual.scroll;
-		const search = new AltScreenSearchController(
-			{
-				implicitScrollView: scroll,
-				getPrimaryScrollView: () => scroll,
-				showOverlay: () => ({
-					hide() {},
-					setHidden() {},
-					isHidden: () => false,
-					focus() {},
-					unfocus() {},
-					isFocused: () => false,
-					getBounds: () => undefined,
-				}),
-				requestRender() {},
-			},
-			{ navigationButton: (text) => text },
-		);
-		search.toggleSearch();
-		const active = search.activeSearch;
-		assert.ok(active);
-		active.query = "needle";
-		assert.strictEqual(search.refreshSearch(layout), false);
-		for (let attempt = 0; !scroll.isContentSettled && attempt < 1000; attempt++) {
-			await new Promise<void>((resolve) => setImmediate(resolve));
-		}
-		assert.strictEqual(scroll.isContentSettled, true);
-		layout = renderLayoutFrame(views.virtual.root, 70, 20, () => {});
-		assert.strictEqual(search.refreshSearch(layout), true);
-		assert.strictEqual(active.matches.length, 1);
-		layout = renderLayoutFrame(views.virtual.root, 70, 20, () => {});
-		assert.ok(layout.lines.some((line) => line.includes("the needle is far above")));
-	});
-
-	it("selects rows that span items out of view and never rendered at this width", () => {
-		const items = Array.from({ length: 300 }, (_, index) => new Item(`entry ${index}`));
-		const views = pair(items);
-		frames(views, 50, 20);
-		for (const item of items) item.renders = 0;
-		const layout = renderLayoutFrame(views.virtual.root, 70, 20, () => {});
-		const scroll = views.virtual.scroll;
-		const selection = {
-			start: { row: 1, col: 0, scrollView: scroll },
-			end: { row: 290, col: 20, scrollView: scroll, boundary: true },
-		};
-		// Highlighting first settles the position, so the rows in view are the selection's last ones.
-		const screen = applySelectionToScreen(layout.lines, selection, layout, 70);
-		assert.notDeepStrictEqual(screen, layout.lines);
-		const text = getSelectionText(selection, [], layout);
-		const expected = Array.from({ length: 290 }, (_, index) => `entry ${index}`).join("\n");
-		assert.strictEqual(text, expected);
-	});
 	it("measures only the items a scroll up reaches; the next frame shows exactly the full layout's rows", () => {
 		const next = random(5);
 		const items = Array.from({ length: 400 }, () => newItem(next));

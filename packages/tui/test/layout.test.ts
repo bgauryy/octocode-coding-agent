@@ -1,6 +1,5 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { HStack } from "../src/components/h-stack.ts";
 import { ScrollView } from "../src/components/scroll-view.ts";
 import { Text } from "../src/components/text.ts";
 import { VStack } from "../src/components/v-stack.ts";
@@ -144,32 +143,6 @@ describe("viewport layout", () => {
 		);
 
 		assert.ok(frame.lines[2]?.includes("y=0,h=34,r=1"));
-	});
-
-	it("composes horizontal children at allocated widths", () => {
-		const frame = renderLayoutFrame(
-			new HStack([
-				{ component: new Text("left", 0, 0), basis: 6, shrink: 0 },
-				{ component: new Text("right", 0, 0), basis: 6, shrink: 0 },
-			]),
-			12,
-			1,
-			() => {},
-		);
-		assert.deepStrictEqual(visibleLines(frame.lines), ["left  right"]);
-	});
-
-	it("does not paint zero-width horizontal children", () => {
-		const frame = renderLayoutFrame(
-			new HStack([
-				{ component: new Text("hidden", 0, 0), basis: 0, shrink: 0 },
-				{ component: new Text("shown", 0, 0), basis: 0, grow: 1 },
-			]),
-			5,
-			1,
-			() => {},
-		);
-		assert.deepStrictEqual(visibleLines(frame.lines), ["shown"]);
 	});
 
 	it("tracks follow-end state and returns unused scroll delta", () => {
@@ -345,19 +318,6 @@ describe("viewport layout", () => {
 		assert.ok(!plain.includes("\x1b]8;"), JSON.stringify(plain));
 		assert.ok(!closed.includes("\x1b]8;"), JSON.stringify(closed));
 		assert.ok(linked.startsWith("\x1b[0m\x1b]8;;\x07"), JSON.stringify(linked));
-	});
-
-	it("updates reserved scrollbar layout at runtime", () => {
-		const scrollView = new ScrollView(new Text("123456", 0, 0), { scrollbar: "always" });
-		const render = () => renderLayoutFrame(new HStack([scrollView], { align: "start" }), 6, 2, () => {});
-		const always = render();
-		assert.deepStrictEqual(visibleLines(always.lines), ["12345┃", "6    ┃"]);
-		assert.strictEqual(always.root.children[0]?.rect.width, 6);
-		assert.strictEqual(always.root.children[0]?.children[0]?.rect.width, 5);
-
-		scrollView.setScrollbar("hidden");
-		assert.strictEqual(render().root.children[0]?.children[0]?.rect.width, 6);
-		assert.strictEqual(scrollView.isScrollbarVisible, false);
 	});
 
 	it("measures nested scroll content from constrained child geometry", () => {

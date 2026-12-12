@@ -12,7 +12,7 @@ import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 type Discovery = Awaited<ReturnType<typeof discoverProviderModels>>;
 
 /** The text report of `models discover`; vendor ids, notes and links come from a remote `/models` response, so control sequences are stripped. */
-export function discoveryLines(results: Discovery[]): string[] {
+function discoveryLines(results: Discovery[]): string[] {
 	const clean = (value: string) => sanitizeTerminalText(value);
 	const lines: string[] = [];
 	for (const result of results) {

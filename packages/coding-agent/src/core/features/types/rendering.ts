@@ -11,7 +11,7 @@ import type { CommandContext } from "./context.ts";
 // Message and Entry Rendering
 // ============================================================================
 
-export interface MarkdownTransformContext {
+interface MarkdownTransformContext {
 	messageType: "user" | "assistant" | "assistant-thinking";
 	isStreaming: boolean;
 	availableWidth: number;

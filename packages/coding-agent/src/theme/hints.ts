@@ -36,7 +36,7 @@ export function keyHint(keybinding: Keybinding, description: string): string {
 /** Result lines a collapsed tool row shows before its fold hint. */
 export const TOOL_PREVIEW_LINES = 5;
 
-export function rawKeyHint(key: string, description: string): string {
+function rawKeyHint(key: string, description: string): string {
 	return theme.fg("dim", formatKeyText(key)) + theme.fg("muted", ` ${description}`);
 }
 

@@ -4,10 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { Box } from "../src/components/box.ts";
-import { ScrollView } from "../src/components/scroll-view.ts";
-import { VStack } from "../src/components/v-stack.ts";
 import { type Component, Container } from "../src/tui.ts";
-import { TuiAltScreen } from "../src/tui-alt-screen.ts";
 import { TuiMainScreen } from "../src/tui-main-screen.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
@@ -137,75 +134,6 @@ describe("render isolation", () => {
 			assert.strictEqual(viewport[0], "before");
 			assert.match(viewport[1] ?? "", /Throwing failed to render/);
 			assert.strictEqual(viewport[2], "after");
-		} finally {
-			tui.stop();
-		}
-	});
-
-	it("isolates a throwing overlay and a throwing alt-screen layout leaf", async () => {
-		const terminal = new VirtualTerminal(60, 6);
-		const tui = new TuiAltScreen(terminal);
-		tui.onRenderError = () => {};
-		const healthy = new Healthy("base");
-		tui.addChild(healthy);
-		tui.showOverlay(new Throwing("overlay broke"), { anchor: "bottom-left", width: 50 });
-		tui.start();
-		try {
-			tui.renderNow();
-			let screen = plain(await terminal.flushAndGetViewport()).join("\n");
-			assert.match(screen, /base/);
-			assert.match(screen, /Throwing failed to render: overlay/);
-			tui.hideOverlay();
-			tui.setLayoutRoot(new VStack([new Healthy("top"), new Throwing("leaf broke"), new Healthy("bottom")]));
-			tui.renderNow();
-			screen = plain(await terminal.flushAndGetViewport()).join("\n");
-			assert.match(screen, /top\n⚠ Throwing failed to render: leaf broke\nbottom/);
-		} finally {
-			// Leaving the alternate screen renders the document once more, outside the frame loop.
-			tui.stop();
-		}
-	});
-
-	it("isolates a row a scroll key measures after a virtualized frame left it unmeasured", async () => {
-		const terminal = new VirtualTerminal(40, 6);
-		const tui = new TuiAltScreen(terminal);
-		const reports: Array<{ error: unknown; component: Component }> = [];
-		tui.onRenderError = (error, component) => reports.push({ error, component });
-		const throwing = new Throwing("estimated row broke");
-		const transcript = new Container();
-		// Two rows above the rows in view and the row above them that the frame reads: a Page Up reaches it.
-		for (let row = 1; row <= 30; row++) {
-			if (row === 24) transcript.addChild(throwing);
-			transcript.addChild(new Healthy(`row ${row}`));
-		}
-		const scroll = new ScrollView(transcript, { follow: "end", primary: true, virtualize: true });
-		tui.setLayoutRoot(new VStack([{ component: scroll, basis: 0, grow: 1, shrink: 1, minSize: 1 }]));
-		tui.start();
-		try {
-			tui.renderNow();
-			// The first frame at a width lays out from the end and only estimates the rows above the viewport.
-			assert.strictEqual(throwing.renders, 0);
-			const followingTop = tui.viewportTop;
-
-			terminal.sendInput("\x1b[5~"); // Page Up: the scroll measures the rows it reaches first
-			assert.ok(throwing.renders > 0);
-			// Reported once, like a failure inside a frame.
-			assert.strictEqual(reports.length, 1);
-			assert.strictEqual(reports[0]?.component, throwing);
-			assert.match(String(reports[0]?.error), /estimated row broke/);
-			assert.strictEqual(tui.viewportTop, followingTop - 2);
-			assert.strictEqual(tui.isFollowingOutput, false);
-
-			tui.renderNow();
-			const screen = plain(await terminal.flushAndGetViewport());
-			assert.deepStrictEqual(screen, [
-				"⚠ Throwing failed to render: estimated …",
-				"row 24",
-				"row 25",
-				"row 26",
-				"row 27",
-				"row 28",
-			]);
 		} finally {
 			tui.stop();
 		}

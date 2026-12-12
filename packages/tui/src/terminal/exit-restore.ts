@@ -11,16 +11,6 @@
 import { setTerminalOutputBlocking } from "./output.ts";
 import type { Terminal } from "./types.ts";
 
-function writeTerminalRestore(terminal: Terminal, data: string): void {
-	if (terminal.writeOnExit) terminal.writeOnExit(data);
-	else terminal.write(data);
-}
-
-/** Capture the terminal and restore bytes, never the renderer graph whose lifecycle is ending. */
-export function registerTerminalRestore(terminal: Terminal, data: string): () => void {
-	return registerExitRestore(() => writeTerminalRestore(terminal, data));
-}
-
 /** Queued normal cleanup still needs a forced-exit fallback until those bytes have actually drained. */
 export function unregisterAfterOutput(terminal: Terminal, dispose: () => void): void {
 	if ((terminal.pendingOutputBytes ?? 0) > 0 && terminal.drainOutput)
