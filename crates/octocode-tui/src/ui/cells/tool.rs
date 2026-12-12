@@ -242,7 +242,7 @@ fn waits(tool: &Tool) -> Option<String> {
         .into_iter()
         .flatten()
         .collect();
-    (!parts.is_empty()).then(|| parts.join(" · "))
+    (!parts.is_empty()).then(|| parts.join(glyphs::set().sep))
 }
 
 /// The header's time parts: the live clock, `waiting`, or the finished duration from one second, then the waits.
@@ -460,20 +460,28 @@ fn budget_notice_text(omitted_lines: usize, omitted_bytes: usize, preview: Previ
     match (preview, omitted_lines > 0) {
         (Preview::Tail, true) => {
             format!(
-                "… +{omitted_lines} earlier {} ({kib} KiB) omitted for frame budget",
-                if omitted_lines == 1 { "line" } else { "lines" }
+                "{ell} +{omitted_lines} earlier {} ({kib} KiB) omitted for frame budget",
+                if omitted_lines == 1 { "line" } else { "lines" },
+                ell = crate::theme::glyphs::set().ellipsis
             )
         }
         (Preview::Tail, false) => {
-            format!("… +{kib} KiB earlier output omitted for frame budget")
+            format!(
+                "{ell} +{kib} KiB earlier output omitted for frame budget",
+                ell = crate::theme::glyphs::set().ellipsis
+            )
         }
         (Preview::Head, true) => {
             format!(
-                "… +{omitted_lines} later {} ({kib} KiB) omitted for frame budget",
-                if omitted_lines == 1 { "line" } else { "lines" }
+                "{ell} +{omitted_lines} later {} ({kib} KiB) omitted for frame budget",
+                if omitted_lines == 1 { "line" } else { "lines" },
+                ell = crate::theme::glyphs::set().ellipsis
             )
         }
-        (Preview::Head, false) => format!("… +{kib} KiB later output omitted for frame budget"),
+        (Preview::Head, false) => format!(
+            "{ell} +{kib} KiB later output omitted for frame budget",
+            ell = crate::theme::glyphs::set().ellipsis
+        ),
     }
 }
 
@@ -954,7 +962,11 @@ fn collapsed_changes(shown: &[&DisplayBlock], spec: &mut ResultSpec<'_>, ctx: &C
         .collect();
     rows.extend(failures.iter().flat_map(|item| list_item_lines(item, ctx)));
     if diff_lines > 0 {
-        let more = format!("… +{}", plural(diff_lines, "diff line"));
+        let more = format!(
+            "{ell} +{}",
+            plural(diff_lines, "diff line"),
+            ell = crate::theme::glyphs::set().ellipsis
+        );
         rows.push(StyledLine::plain(Line::from(Span::styled(
             join_hint(&more, &tools_expand(ctx, "expand")),
             ctx.theme.style(Token::Dim),

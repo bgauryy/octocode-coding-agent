@@ -61,7 +61,8 @@ pub fn clip_chars(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
     }
-    let room = max - 1;
+    let mark = glyphs::set().ellipsis;
+    let room = max.saturating_sub(mark.chars().count());
     let mut kept = String::new();
     let mut used = 0usize;
     for grapheme in text.graphemes(true) {
@@ -72,7 +73,7 @@ pub fn clip_chars(text: &str, max: usize) -> String {
         kept.push_str(grapheme);
         used += count;
     }
-    kept.push('…');
+    kept.push_str(mark);
     kept
 }
 
@@ -98,11 +99,15 @@ pub fn message_head(
     let hint_rows: Vec<Line<'static>> = if hint.is_empty() {
         Vec::new()
     } else {
-        vec![Line::from(Span::styled(hint.to_string(), dim))]
+        wrap_line(
+            &Line::from(Span::styled(hint.to_string(), dim)),
+            width.max(1),
+            &WrapOptions::default(),
+        )
     };
     let mut with_detail = head.clone();
     if let Some(detail) = &detail {
-        with_detail.push(Span::styled(glyphs::SEPARATOR, dim));
+        with_detail.push(Span::styled(glyphs::set().sep, dim));
         with_detail.extend(detail.clone());
     }
     let measure = |spans: &[Span<'static>]| -> usize {
@@ -331,7 +336,7 @@ fn compaction(message: &Message, ctx: &Ctx<'_>) -> Summary {
 /// `archive: segment 3 · /home/x/.octocode/archive` with its folder as `shortPath`.
 fn shorten_record(record: &str, cwd: &str, home: Option<&str>) -> String {
     if let Some((head, path)) = record.split_once(" · ") {
-        return format!("{head} · {}", short_path(path, cwd, home));
+        return format!("{head}{}{}", glyphs::set().sep, short_path(path, cwd, home));
     }
     match record.split_once(": ") {
         Some((kind, path)) => format!("{kind}: {}", short_path(path, cwd, home)),
@@ -404,7 +409,10 @@ pub fn skill_layout(cell: &Cell, block: &SkillBlock, ctx: &Ctx<'_>, width: u16) 
             theme.bold(Token::CustomMessageLabel),
         ),
         Span::styled(sanitize(&block.name), theme.style(Token::CustomMessageText)),
-        Span::styled(format!(" · {}", plural(lines, "line")), dim),
+        Span::styled(
+            format!("{}{}", glyphs::set().sep, plural(lines, "line")),
+            dim,
+        ),
     ];
     let path = Span::styled(
         sanitize(&short_path(
@@ -480,7 +488,10 @@ fn context_row(
             .unwrap_or("");
         // A notice keeps to one row (the preview ends in `…` where the row does); a context row wraps its preview.
         let room = usize::from(inner)
-            .saturating_sub(str_width(&format!("· {label}: ")))
+            .saturating_sub(str_width(&format!(
+                "{} {label}: ",
+                glyphs::set().sep.trim()
+            )))
             .max(8);
         let limit = if one_row {
             CONTEXT_PREVIEW.min(room)
@@ -490,7 +501,7 @@ fn context_row(
         clip_chars(preview.replace('\t', " ").trim(), limit)
     };
     let rows = wrap_plain(
-        &format!("· {label}: {shown}"),
+        &format!("{} {label}: {shown}", glyphs::set().sep.trim()),
         dim,
         inner,
         &WrapOptions::default(),
@@ -555,7 +566,12 @@ fn notice_group_layout(names: &[String], cell: &Cell, ctx: &Ctx<'_>, width: u16)
     } else {
         format!(" {}", tools_expand_hint(ctx))
     };
-    let head = format!("· {} notices: {}{hint}", cells.len(), names.join(", "));
+    let head = format!(
+        "{} {} notices: {}{hint}",
+        glyphs::set().sep.trim(),
+        cells.len(),
+        names.join(", ")
+    );
     let mut rows = wrap_plain(&head, dim, inner, &WrapOptions::default());
     if open {
         for member in &cells {
@@ -568,7 +584,7 @@ fn notice_group_layout(names: &[String], cell: &Cell, ctx: &Ctx<'_>, width: u16)
                 .unwrap_or_else(|| sanitize(message.custom_type.as_deref().unwrap_or("custom")));
             let body = custom_body(message).trim().to_string();
             rows.extend(wrap_plain(
-                &format!("  · {label}: {body}"),
+                &format!("  {} {label}: {body}", glyphs::set().sep.trim()),
                 dim,
                 inner,
                 &WrapOptions::default(),
@@ -760,6 +776,24 @@ mod tests {
             "text": "**Compacted 120,456 tokens into a ~8k-token summary**\n\nWe fixed the parser and added tests.\n\n- archive: segment 3 · /work/proj/.octocode/archive\n- transcript: /work/proj/.octocode/t.jsonl\n\nKept 2 user messages word for word:\n- first ask\n- second ask",
             "details": {"tokensBefore": 120456}
         }))
+    }
+
+    #[test]
+    fn compaction_rows_never_overflow_narrow_widths() {
+        let mut store = Store::new();
+        store.session.meta.cwd = "/work/proj".to_string();
+        for width in [12u16, 20, 40, 80, 120] {
+            for toggled in [false, true] {
+                let mut cell = compaction_cell();
+                cell.toggled = toggled;
+                for row in rows(&lay(&cell, &store, width)) {
+                    assert!(
+                        str_width(&row) <= usize::from(width),
+                        "width {width} toggled {toggled}: {row:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

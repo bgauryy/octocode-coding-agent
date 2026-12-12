@@ -322,8 +322,10 @@ pub fn health_parts(paint: &Paint<'_>, state: &FooterState) -> Vec<Part> {
         let breakdown = paint.span(
             Token::Dim,
             format!(
-                "(↑{} ↓{})",
+                "({}{} {}{})",
+                glyphs::set().arrow_up,
                 format_tokens(fresh),
+                glyphs::set().arrow_down,
                 format_tokens(usage.output)
             ),
         );

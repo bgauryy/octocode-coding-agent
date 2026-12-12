@@ -703,7 +703,7 @@ fn wrap_reference(parts: &[String], width: usize) -> Vec<String> {
             Some(line)
                 if crate::text::str_width(line) + 3 + crate::text::str_width(part) <= width =>
             {
-                line.push_str(glyphs::SEPARATOR);
+                line.push_str(glyphs::set().sep);
                 line.push_str(part);
             }
             _ if crate::text::str_width(&indented) <= width => lines.push(indented),
@@ -800,27 +800,31 @@ impl PickSource for TreeSource {
                     let folded = self.folded.contains(&index) && visible.foldable(index);
                     let foldable = visible.foldable(index);
                     let set = glyphs::set();
-                    let mut prefix = String::new();
-                    for level in 0..display_indent {
-                        if let Some((_, show)) = layout
-                            .gutters
-                            .iter()
-                            .find(|(position, _)| *position == level)
-                        {
-                            prefix.push_str(crate::ui::widgets::guide::pipe(*show));
-                        } else if connector && level == display_indent - 1 {
-                            let fold = if folded {
-                                set.fold_closed
-                            } else if foldable {
-                                set.fold_open
+                    let prefix =
+                        crate::ui::widgets::guide::build((0..display_indent).map(|level| {
+                            use crate::ui::widgets::guide::Level;
+                            if let Some((_, show)) = layout
+                                .gutters
+                                .iter()
+                                .find(|(position, _)| *position == level)
+                            {
+                                Level::Pipe(*show)
+                            } else if connector && level == display_indent - 1 {
+                                let mark = if folded {
+                                    set.fold_closed
+                                } else if foldable {
+                                    set.fold_open
+                                } else {
+                                    set.rule
+                                };
+                                Level::Connector {
+                                    last: layout.last,
+                                    mark,
+                                }
                             } else {
-                                set.rule
-                            };
-                            prefix.push_str(&format!("{}{fold} ", set.tree_stem(layout.last)));
-                        } else {
-                            prefix.push_str("   ");
-                        }
-                    }
+                                Level::Blank
+                            }
+                        }));
                     let mut spans = vec![Span::styled(prefix, theme.style(Token::Dim))];
                     if folded && !connector {
                         spans.push(Span::styled(

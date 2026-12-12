@@ -159,7 +159,7 @@ fn hint_width(hint: &Hint) -> usize {
 
 fn hints_width(hints: &[Hint]) -> usize {
     hints.iter().map(hint_width).sum::<usize>()
-        + str_width(glyphs::SEPARATOR) * hints.len().saturating_sub(1)
+        + str_width(glyphs::set().sep) * hints.len().saturating_sub(1)
 }
 
 /// The hints that fit `width` columns, in their original order; the least needed (highest rank, then the later one)
@@ -284,7 +284,15 @@ pub fn draw_search(
 /// `a–b/total` while the list scrolls (1-based positions).
 pub fn position(range: Option<(usize, usize)>, total: usize) -> Option<String> {
     let (low, high) = range?;
-    (high + 1 - low < total).then(|| format!("{}–{}/{}", low + 1, high + 1, total))
+    (high + 1 - low < total).then(|| {
+        format!(
+            "{}{}{}/{}",
+            low + 1,
+            crate::theme::glyphs::set().range_dash,
+            high + 1,
+            total
+        )
+    })
 }
 
 // ---------------------------------------------------------------------------------------------------------------

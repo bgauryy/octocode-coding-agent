@@ -584,7 +584,7 @@ impl Component for PageLayer {
                     ),
                     theme.style(Token::Muted),
                 ),
-                Span::styled(glyphs::SEPARATOR, theme.style(Token::Dim)),
+                Span::styled(glyphs::set().sep, theme.style(Token::Dim)),
                 Span::styled(
                     format!(
                         "{}/{}",

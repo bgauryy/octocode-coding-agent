@@ -120,7 +120,7 @@ fn build_menu(catalog: &[CommandEntry]) -> Vec<MenuCommand> {
                 name: entry.name.clone(),
                 label: clean_line(&entry.name),
                 aliases: entry.aliases.clone(),
-                detail: parts.join(" · "),
+                detail: parts.join(crate::theme::glyphs::set().sep),
                 skill,
             })
         })

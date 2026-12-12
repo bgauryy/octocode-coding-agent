@@ -1051,7 +1051,15 @@ impl<S: PickSource> Component for PickerLayer<S> {
             }
             let mut range = None;
             match entries {
-                None => draw_lines(areas.body, &[empty_line(ctx, "Loading…", None)], buf),
+                None => draw_lines(
+                    areas.body,
+                    &[empty_line(
+                        ctx,
+                        &format!("Loading{}", crate::theme::glyphs::set().ellipsis),
+                        None,
+                    )],
+                    buf,
+                ),
                 Some([]) => {
                     let (text, recover) = self.source.empty(ctx.store, &self.query);
                     let recover = recover.or_else(|| {

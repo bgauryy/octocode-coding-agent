@@ -407,7 +407,7 @@ fn strip_lines(theme: &Theme, strip: &Strip, fit: usize) -> Vec<Line<'static>> {
     let mut spans = Vec::new();
     for (index, kind) in strip.kinds.iter().enumerate() {
         if index > 0 {
-            spans.push(Span::styled(glyphs::SEPARATOR, dim));
+            spans.push(Span::styled(glyphs::set().sep, dim));
         }
         spans.extend(kind_spans(kind));
     }
@@ -603,14 +603,14 @@ fn identity_row(
     let form = |with_cwd: bool, with_model: bool, with_label: bool| {
         let mut spans = vec![Span::styled(beta.clone(), theme.style(Token::Warning))];
         if let (true, Some(model)) = (with_model, model) {
-            spans.push(Span::styled(glyphs::SEPARATOR, muted));
+            spans.push(Span::styled(glyphs::set().sep, muted));
             spans.push(Span::styled(model.to_string(), muted));
         }
         if with_cwd && !identity.cwd.is_empty() {
-            spans.push(Span::styled(glyphs::SEPARATOR, muted));
+            spans.push(Span::styled(glyphs::set().sep, muted));
             spans.push(Span::styled(identity.cwd.clone(), muted));
         }
-        spans.push(Span::styled(glyphs::SEPARATOR, muted));
+        spans.push(Span::styled(glyphs::set().sep, muted));
         if with_label {
             spans.push(Span::styled("report issues:", muted));
             spans.push(Span::raw(" "));

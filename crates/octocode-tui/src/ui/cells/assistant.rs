@@ -103,7 +103,7 @@ pub fn annotation_source(annotation: &Annotation) -> String {
     .into_iter()
     .flatten()
     .collect::<Vec<_>>()
-    .join(" · ")
+    .join(crate::theme::glyphs::set().sep)
 }
 
 /// Streaming blocks kept: the reply that streams now (and one or two that just finished).
@@ -319,11 +319,15 @@ fn text_layout(
         };
         let notice = if omitted_lines > 0 {
             format!(
-                "… +{omitted_lines} earlier {} ({kib} KiB) omitted {reason}",
-                if omitted_lines == 1 { "line" } else { "lines" }
+                "{ell} +{omitted_lines} earlier {} ({kib} KiB) omitted {reason}",
+                if omitted_lines == 1 { "line" } else { "lines" },
+                ell = crate::theme::glyphs::set().ellipsis
             )
         } else {
-            format!("… +{kib} KiB earlier output omitted {reason}")
+            format!(
+                "{ell} +{kib} KiB earlier output omitted {reason}",
+                ell = crate::theme::glyphs::set().ellipsis
+            )
         };
         let notice_rows = wrap_plain(
             &notice,

@@ -47,16 +47,19 @@ struct Row<'a> {
     node: &'a TreeNode,
 }
 
-fn flatten<'a>(nodes: &'a [TreeNode], prefix: &str, root: bool, out: &mut Vec<Row<'a>>) {
+/// `ancestors[i]` is whether the ancestor at depth `i` has later siblings (its pipe column).
+fn flatten<'a>(nodes: &'a [TreeNode], ancestors: &[bool], root: bool, out: &mut Vec<Row<'a>>) {
     for (index, node) in nodes.iter().enumerate() {
         let last = index + 1 == nodes.len();
         let (first, rest, child) = if root {
-            (String::new(), String::new(), String::new())
+            (String::new(), String::new(), Vec::new())
         } else {
+            let mut child = ancestors.to_vec();
+            child.push(!last);
             (
-                format!("{prefix}{}", guide::branch(last)),
-                format!("{prefix}{}", guide::pipe(!last)),
-                format!("{prefix}{}", guide::pipe(!last)),
+                guide::prefix(ancestors, last),
+                guide::continuation(ancestors, last),
+                child,
             )
         };
         out.push(Row { first, rest, node });
@@ -104,7 +107,7 @@ fn label_lines(row: &Row<'_>, width: u16) -> Vec<String> {
 impl TreeBlock {
     fn rows(&self) -> Vec<Row<'_>> {
         let mut out = Vec::new();
-        flatten(&self.nodes, "", true, &mut out);
+        flatten(&self.nodes, &[], true, &mut out);
         out
     }
 

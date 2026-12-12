@@ -177,3 +177,49 @@ fn a_markdown_table_is_ascii_and_colourless() {
         assert_lines_plain("markdown table", &rendered.lines);
     });
 }
+
+/// Every overlay at the audited widths, in an ASCII locale under `NO_COLOR`: nothing non-ASCII that the TUI itself
+/// draws, and no colour. Text the host or the demo session supplies keeps its own characters.
+#[test]
+fn every_overlay_is_ascii_and_colourless_at_every_audited_width() {
+    let kinds = [
+        OverlayKind::ModelPicker,
+        OverlayKind::ThinkingPicker,
+        OverlayKind::TreePicker,
+        OverlayKind::ForkPicker,
+        OverlayKind::SettingsPicker,
+        OverlayKind::ThemePicker,
+        OverlayKind::Hotkeys,
+        OverlayKind::QueueList,
+        OverlayKind::Commands { query: None },
+        OverlayKind::Links,
+    ];
+    let mut faults = Vec::new();
+    for kind in kinds {
+        for width in [40u16, 80, 120] {
+            glyphs::with_ascii(|| {
+                let store = demo_store();
+                let host = format!("{:?}", store.session);
+                let mut harness = plain_harness(store);
+                harness.store.app.cols = width;
+                harness.terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();
+                harness.apply(vec![Action::Overlay(crate::store::OverlayAction::Open(
+                    kind.clone(),
+                ))]);
+                harness.draw();
+                for row in frame_rows(&harness) {
+                    if row.chars().any(|ch| !ch.is_ascii() && !host.contains(ch)) {
+                        faults.push(format!("{kind:?} w={width}: non-ASCII in {row:?}"));
+                    }
+                }
+                for cell in &harness.terminal.backend().buffer().content {
+                    if cell.fg != Color::Reset || cell.bg != Color::Reset {
+                        faults.push(format!("{kind:?} w={width}: colour {cell:?}"));
+                        break;
+                    }
+                }
+            });
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}

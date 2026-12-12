@@ -358,7 +358,7 @@ impl SessionLayer {
             .into_iter()
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
-            .join(glyphs::SEPARATOR);
+            .join(glyphs::set().sep);
         self.status = (!text.is_empty()).then(|| {
             if removal.problems.is_empty() {
                 Status::info(text)

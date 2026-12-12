@@ -198,11 +198,16 @@ pub(super) fn reason_lines(
     if hidden > 0 || cut > 0 {
         let note = if hidden > 0 {
             format!(
-                "… +{hidden} more quer{}",
-                if hidden == 1 { "y" } else { "ies" }
+                "{ell} +{hidden} more quer{}",
+                if hidden == 1 { "y" } else { "ies" },
+                ell = crate::theme::glyphs::set().ellipsis
             )
         } else {
-            format!("… +{}", plural(cut, "char"))
+            format!(
+                "{ell} +{}",
+                plural(cut, "char"),
+                ell = crate::theme::glyphs::set().ellipsis
+            )
         };
         let hint = tools_expand(ctx, "expand");
         let mut spans = vec![Span::styled(note, ctx.theme.style(Token::Muted))];
