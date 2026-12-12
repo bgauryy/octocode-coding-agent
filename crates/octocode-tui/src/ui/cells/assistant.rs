@@ -319,11 +319,15 @@ fn text_layout(
         };
         let notice = if omitted_lines > 0 {
             format!(
-                "… +{omitted_lines} earlier {} ({kib} KiB) omitted {reason}",
-                if omitted_lines == 1 { "line" } else { "lines" }
+                "{ell} +{omitted_lines} earlier {} ({kib} KiB) omitted {reason}",
+                if omitted_lines == 1 { "line" } else { "lines" },
+                ell = crate::theme::glyphs::set().ellipsis
             )
         } else {
-            format!("… +{kib} KiB earlier output omitted {reason}")
+            format!(
+                "{ell} +{kib} KiB earlier output omitted {reason}",
+                ell = crate::theme::glyphs::set().ellipsis
+            )
         };
         let notice_rows = wrap_plain(
             &notice,

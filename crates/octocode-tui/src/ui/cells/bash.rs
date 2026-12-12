@@ -671,10 +671,17 @@ pub fn message_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16)
             .style(color_token)
             .emphasize(crate::ui::design::Emphasis::Strong),
     ));
-    head.push(Span::styled(format!("{}you", glyphs::set().sep), theme.style(Token::Dim)));
+    head.push(Span::styled(
+        format!("{}you", glyphs::set().sep),
+        theme.style(Token::Dim),
+    ));
     if !running && let Some(ms) = time_ms {
         head.push(Span::styled(
-            format!("{}{}", glyphs::set().sep, format_duration_precise(ms_duration(ms))),
+            format!(
+                "{}{}",
+                glyphs::set().sep,
+                format_duration_precise(ms_duration(ms))
+            ),
             theme.style(Token::Dim),
         ));
     }
@@ -722,8 +729,9 @@ pub fn message_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16)
     // Collapsed, the count of hidden lines leads the tail.
     if !open && hidden > 0 && !running {
         let earlier = format!(
-            "… +{hidden} earlier {}",
-            if hidden == 1 { "line" } else { "lines" }
+            "{ell} +{hidden} earlier {}",
+            if hidden == 1 { "line" } else { "lines" },
+            ell = crate::theme::glyphs::set().ellipsis
         );
         let text = join_hint(&earlier, &tools_expand(ctx, "expand"));
         lines.extend(padded(

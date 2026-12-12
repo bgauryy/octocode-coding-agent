@@ -351,9 +351,11 @@ fn body_column(row: &str) -> Option<usize> {
 fn prose_cells_put_their_text_in_column_one_wrapped_or_not() {
     let long = "word ".repeat(40);
     let user = message(json!({ "id": "ul", "role": "user", "text": long, "complete": true }));
-    let assistant = message(json!({ "id": "al", "role": "assistant", "text": long, "complete": true,
+    let assistant = message(
+        json!({ "id": "al", "role": "assistant", "text": long, "complete": true,
         "stopReason": "stop", "content": [{ "type": "thinking", "id": "t", "text": long },
-            { "type": "text", "id": "b", "text": long }] }));
+            { "type": "text", "id": "b", "text": long }] }),
+    );
     let all = samples()
         .into_iter()
         .filter(|(name, _)| PROSE.contains(name))

@@ -138,7 +138,13 @@ impl QueueView {
     /// `… N more queued` past the shown previews.
     pub fn overflow(&self) -> Option<String> {
         let total = self.total();
-        (total > PREVIEWS).then(|| format!("… {} more queued", total - PREVIEWS))
+        (total > PREVIEWS).then(|| {
+            format!(
+                "{ell} {} more queued",
+                total - PREVIEWS,
+                ell = crate::theme::glyphs::set().ellipsis
+            )
+        })
     }
 }
 

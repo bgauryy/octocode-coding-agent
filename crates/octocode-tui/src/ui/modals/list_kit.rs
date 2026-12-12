@@ -284,7 +284,15 @@ pub fn draw_search(
 /// `a–b/total` while the list scrolls (1-based positions).
 pub fn position(range: Option<(usize, usize)>, total: usize) -> Option<String> {
     let (low, high) = range?;
-    (high + 1 - low < total).then(|| format!("{}–{}/{}", low + 1, high + 1, total))
+    (high + 1 - low < total).then(|| {
+        format!(
+            "{}{}{}/{}",
+            low + 1,
+            crate::theme::glyphs::set().range_dash,
+            high + 1,
+            total
+        )
+    })
 }
 
 // ---------------------------------------------------------------------------------------------------------------

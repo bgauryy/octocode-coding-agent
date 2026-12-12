@@ -140,7 +140,7 @@ fn area_lines(ctx: &Ctx<'_>, width: u16) -> Vec<Line<'static>> {
     }
     if view.waiting_for_compaction() {
         spans.push(Span::styled(
-            " · waiting for compaction",
+            format!("{}waiting for compaction", crate::theme::glyphs::set().sep),
             theme.style(Token::Dim),
         ));
     }
@@ -413,8 +413,9 @@ impl QueueListLayer {
                     Span::raw(" "),
                     Span::styled(
                         format!(
-                            "Edit queued message {} · {}",
+                            "Edit queued message {}{}{}",
                             editing.number,
+                            crate::theme::glyphs::set().sep,
                             editing.mode.label()
                         ),
                         theme
@@ -549,9 +550,17 @@ impl Component for QueueListLayer {
                     ),
                     Span::styled(
                         if narrow {
-                            format!(" · {steering} next · {after} after")
+                            format!(
+                                "{}{steering} next{}{after} after",
+                                crate::theme::glyphs::set().sep,
+                                crate::theme::glyphs::set().sep
+                            )
                         } else {
-                            format!(" · {steering} next turn · {after} after run")
+                            format!(
+                                "{}{steering} next turn{}{after} after run",
+                                crate::theme::glyphs::set().sep,
+                                crate::theme::glyphs::set().sep
+                            )
                         },
                         theme.style(Token::Muted),
                     ),

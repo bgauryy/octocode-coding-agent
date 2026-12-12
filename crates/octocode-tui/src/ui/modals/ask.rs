@@ -433,7 +433,10 @@ pub fn render_card(ctx: &Ctx<'_>, view: &CardView, state: &CardState, width: u16
                 Span::styled(line.clone(), theme.style(Token::Text)),
             ];
             if compact && rest > 0 && index + 1 == limit {
-                let more = format!(" … +{rest} lines · tab");
+                let more = format!(
+                    " {ell} +{rest} lines · tab",
+                    ell = crate::theme::glyphs::set().ellipsis
+                );
                 let room = w.saturating_sub(str_width(&more) + 4).max(1);
                 let mut row = truncate_line(&Line::from(quoted), room + 3).spans;
                 row.push(Span::styled(more, dim));
@@ -446,7 +449,13 @@ pub fn render_card(ctx: &Ctx<'_>, view: &CardView, state: &CardState, width: u16
             add(
                 &mut lines,
                 Span::raw("   "),
-                Line::from(Span::styled(format!("… +{rest} lines · tab show all"), dim)),
+                Line::from(Span::styled(
+                    format!(
+                        "{ell} +{rest} lines · tab show all",
+                        ell = crate::theme::glyphs::set().ellipsis
+                    ),
+                    dim,
+                )),
                 w,
             );
         }

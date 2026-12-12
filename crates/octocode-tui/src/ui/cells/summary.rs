@@ -409,7 +409,10 @@ pub fn skill_layout(cell: &Cell, block: &SkillBlock, ctx: &Ctx<'_>, width: u16) 
             theme.bold(Token::CustomMessageLabel),
         ),
         Span::styled(sanitize(&block.name), theme.style(Token::CustomMessageText)),
-        Span::styled(format!("{}{}", glyphs::set().sep, plural(lines, "line")), dim),
+        Span::styled(
+            format!("{}{}", glyphs::set().sep, plural(lines, "line")),
+            dim,
+        ),
     ];
     let path = Span::styled(
         sanitize(&short_path(
@@ -485,7 +488,10 @@ fn context_row(
             .unwrap_or("");
         // A notice keeps to one row (the preview ends in `…` where the row does); a context row wraps its preview.
         let room = usize::from(inner)
-            .saturating_sub(str_width(&format!("{} {label}: ", glyphs::set().sep.trim())))
+            .saturating_sub(str_width(&format!(
+                "{} {label}: ",
+                glyphs::set().sep.trim()
+            )))
             .max(8);
         let limit = if one_row {
             CONTEXT_PREVIEW.min(room)

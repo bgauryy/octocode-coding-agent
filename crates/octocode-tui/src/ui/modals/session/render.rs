@@ -485,7 +485,15 @@ impl Component for SessionLayer {
                         buf,
                     );
                 } else if self.awaiting && rows.is_empty() {
-                    draw_lines(areas.body, &[empty_line(ctx, "Loading…", None)], buf);
+                    draw_lines(
+                        areas.body,
+                        &[empty_line(
+                            ctx,
+                            &format!("Loading{}", crate::theme::glyphs::set().ellipsis),
+                            None,
+                        )],
+                        buf,
+                    );
                 } else if rows.is_empty() {
                     let (text, recover) = self.empty_text(ctx.store);
                     draw_lines(

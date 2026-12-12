@@ -22,7 +22,11 @@ fn truncate_left(text: &str, max: usize) -> String {
         used += width;
     }
     tail.reverse();
-    format!("…{}", tail.concat())
+    format!(
+        "{ell}{}",
+        tail.concat(),
+        ell = crate::theme::glyphs::set().ellipsis
+    )
 }
 
 /// `src/ui/popup.rs` as `src/ui/`; empty at the top level.
@@ -196,7 +200,13 @@ fn foot_text(
     hint: Option<&str>,
     width: usize,
 ) -> Option<String> {
-    let position = (start > 0 || end < count).then(|| format!("{}–{end}/{count}", start + 1));
+    let position = (start > 0 || end < count).then(|| {
+        format!(
+            "{}{}{end}/{count}",
+            start + 1,
+            crate::theme::glyphs::set().range_dash
+        )
+    });
     let text = match (position, hint) {
         (None, None) => return None,
         (Some(position), Some(hint)) => format!("  {position}  {hint}"),
