@@ -141,6 +141,30 @@ pub mod space {
     pub const INDENT: usize = 2;
 }
 
+/// What a diff line is, independent of colour: the one place a diff role picks its token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffRole {
+    Added,
+    Removed,
+    Context,
+    /// A hunk or file head.
+    Hunk,
+    /// Metadata between hunks (`index`, mode lines).
+    Meta,
+}
+
+impl DiffRole {
+    pub const fn token(self) -> Token {
+        match self {
+            Self::Added => Token::ToolDiffAdded,
+            Self::Removed => Token::ToolDiffRemoved,
+            Self::Context => Token::ToolDiffContext,
+            Self::Hunk => Token::Accent,
+            Self::Meta => Token::Muted,
+        }
+    }
+}
+
 /// The overlay width scale (cells): a prompt, a dialog, a picker or page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Overlay {

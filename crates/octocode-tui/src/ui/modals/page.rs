@@ -30,7 +30,7 @@ use crate::theme::glyphs::GlyphSet;
 use crate::theme::{Token, glyphs};
 use crate::ui::ViewState;
 use crate::ui::component::{Component, Ctx, Hint, KeyOutcome, Layer};
-use crate::ui::interact::{Accepts, HoverStyle, Region, Target};
+use crate::ui::interact::{Accepts, Region, Target};
 use crate::ui::pointer::PointerEvent;
 
 use super::list_kit::{ListOutcome, ListState, frame, hint_line, key_text, modal_rect};
@@ -314,14 +314,13 @@ fn row_lines(
         detail.clone()
     };
 
-    let cursor = if selected { glyphs::set().cursor } else { " " };
     let name_style = if selected {
         theme.bold(Token::Accent)
     } else {
         theme.style(Token::Text)
     };
     let mut left = vec![
-        Span::styled(format!("{cursor} "), theme.style(Token::Accent)),
+        crate::ui::list_row::cursor(theme, selected),
         Span::styled(pad_end(&name, name_width), name_style),
     ];
     if let Some(detail) = &inline_detail {
@@ -332,31 +331,14 @@ fn row_lines(
     }
     let line = match &badge {
         None => truncate_line(&Line::from(left), width),
-        Some(badge) => {
-            let badge_text = truncate_line(
-                &Line::from(Span::styled(
-                    badge.clone(),
-                    theme.style(tone_token(row.tone.as_deref())),
-                )),
-                width.saturating_sub(5),
-            );
-            let badge_width = badge_text
-                .spans
-                .iter()
-                .map(|span| str_width(&span.content))
-                .sum::<usize>();
-            if badge_width == 0 {
-                truncate_line(&Line::from(left), width)
-            } else {
-                let room = width.saturating_sub(badge_width + 2);
-                let head = truncate_line(&Line::from(left), room);
-                let used: usize = head.spans.iter().map(|span| str_width(&span.content)).sum();
-                let mut spans = head.spans;
-                spans.push(Span::raw(" ".repeat(room.saturating_sub(used) + 2)));
-                spans.extend(badge_text.spans);
-                Line::from(spans)
-            }
-        }
+        Some(badge) => crate::ui::list_row::with_badge(
+            left,
+            vec![Span::styled(
+                badge.clone(),
+                theme.style(tone_token(row.tone.as_deref())),
+            )],
+            width,
+        ),
     };
     let mut under = Vec::new();
     if wrapped && let Some(detail) = detail {
@@ -686,17 +668,13 @@ impl Component for PageLayer {
             if let Some(index) = entry.row {
                 first_row.get_or_insert(index);
                 last_row = Some(index);
-                view.interact.add(
-                    Region::new(
-                        Rect::new(inner.x, row_y, inner.width, 1),
-                        Target::ListRow {
-                            layer: self.id,
-                            index,
-                        },
-                    )
-                    .accepts(Accepts::CLICK | Accepts::DOUBLE | Accepts::HOVER)
-                    .hover(HoverStyle::Bg(Token::SelectedBg)),
-                );
+                view.interact.add(crate::ui::list_row::region(
+                    Rect::new(inner.x, row_y, inner.width, 1),
+                    Target::ListRow {
+                        layer: self.id,
+                        index,
+                    },
+                ));
             }
         }
         self.rows_in_view.set(match (first_row, last_row) {

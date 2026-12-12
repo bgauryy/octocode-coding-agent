@@ -54,11 +54,7 @@ impl RowStyles {
 }
 
 fn row_prefix(selected: bool) -> String {
-    if selected {
-        format!("{} ", glyphs::set().cursor)
-    } else {
-        "  ".to_string()
-    }
+    crate::ui::list_row::cursor_text(selected)
 }
 
 fn command_row(

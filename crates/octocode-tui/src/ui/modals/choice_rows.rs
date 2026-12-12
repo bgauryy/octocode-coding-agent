@@ -3,7 +3,6 @@ use super::ask::{Content, Hit};
 use super::list_kit::{ListRow, RowStyle, row_line};
 use crate::text::sanitize::sanitize_terminal_text;
 use crate::text::{WrapOptions, truncate_line, wrap_line};
-use crate::theme::{Token, glyphs};
 use crate::ui::component::Ctx;
 use crate::ui::interact::Target;
 use ratatui::text::{Line, Span};
@@ -63,15 +62,7 @@ pub(super) fn numbered_rows<'a>(
             usize::from(width).saturating_sub(3),
             0,
         );
-        let cursor = if selected {
-            Span::styled(
-                format!("{} ", glyphs::set().cursor),
-                theme.style(Token::Accent),
-            )
-        } else {
-            Span::raw("  ")
-        };
-        let mut spans = vec![Span::raw(" "), cursor];
+        let mut spans = vec![Span::raw(" "), crate::ui::list_row::cursor(theme, selected)];
         spans.extend(line.spans);
         content
             .lines

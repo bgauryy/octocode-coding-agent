@@ -22,7 +22,9 @@ const COLOR_OWNERS: &[&str] = &[
     "rich/canvas.rs",
     "rich/image.rs",
 ];
-const MODIFIER_OWNERS: &[&str] = &["design.rs"];
+/// Text modifiers are chosen by `Emphasis`; the SGR decoder and the cell reader name them because they mirror the
+/// terminal wire. `src/theme*` is the token layer. Every other production file under `src/` is scanned.
+const MODIFIER_OWNERS: &[&str] = &["ui/design.rs", "text/ansi.rs", "terminal/inline.rs", "theme"];
 
 /// Non-ASCII string or char literals outside `GLYPH_OWNERS`.
 const MAX_GLYPH_LITERALS: usize = 115;
@@ -177,9 +179,6 @@ fn tally() -> Tally {
             if !owned(&rel, COLOR_OWNERS) && line.contains("Color::") {
                 tally.colors.push(format!("{rel}:{}", n + 1));
             }
-            if !owned(&rel, MODIFIER_OWNERS) && line.contains("Modifier::") {
-                tally.modifiers.push(format!("{rel}:{}", n + 1));
-            }
             let t = line.trim_start();
             if rel != "design.rs"
                 && (t.starts_with("const ")
@@ -195,6 +194,27 @@ fn tally() -> Tally {
                 {
                     tally.spacing.push(format!("{rel}:{}", n + 1));
                 }
+            }
+        }
+    }
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut all = Vec::new();
+    sources(&src, &mut all);
+    for path in all {
+        let rel = path
+            .strip_prefix(&src)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if owned(&rel, MODIFIER_OWNERS) {
+            continue;
+        }
+        for (n, line) in production(&fs::read_to_string(&path).unwrap())
+            .lines()
+            .enumerate()
+        {
+            if line.contains("Modifier::") {
+                tally.modifiers.push(format!("{rel}:{}", n + 1));
             }
         }
     }

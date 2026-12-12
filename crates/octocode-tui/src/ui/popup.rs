@@ -37,7 +37,7 @@ use crate::protocol::CommandSource;
 use crate::store::{Action, EditorAction, ExtensionAction, Store, SubmitKind};
 use crate::text::fuzzy::{self, PathMatcher};
 use crate::text::{clip, grapheme_width, str_width, truncate};
-use crate::theme::{Theme, Token, glyphs};
+use crate::theme::{Theme, Token};
 use crate::ui::ViewState;
 use crate::ui::command_menu::{MenuCommand, clean_line};
 use crate::ui::component::{Component, Ctx, KeyOutcome};

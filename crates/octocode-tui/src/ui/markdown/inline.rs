@@ -4,7 +4,7 @@
 use crate::ui::design::Stress as _;
 use std::sync::Arc;
 
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::Cx;
@@ -261,27 +261,14 @@ fn push_href_suffix(
     }
 }
 
-/// The wrapper only carries `Style`s, so a link's index rides on a span's `underline_color` while it runs; `decode`
-/// strips it and it never reaches a cell. No piece sets an underline colour of its own (`wrap` checks), so an index
-/// cannot be mistaken for a real colour, and an index that does not fit the carrier is dropped, never aliased.
-const LINK_CARRIER_BLUE: u8 = 1;
-
-fn marker(index: usize) -> Option<Color> {
-    let index = u16::try_from(index).ok()?;
-    Some(Color::Rgb(
-        (index >> 8) as u8,
-        (index & 0xff) as u8,
-        LINK_CARRIER_BLUE,
-    ))
-}
-
-fn marker_index(style: &Style) -> Option<usize> {
-    match style.underline_color {
-        Some(Color::Rgb(high, low, LINK_CARRIER_BLUE)) => {
-            Some((usize::from(high) << 8) | usize::from(low))
-        }
-        _ => None,
-    }
+/// The link of every source character, in order: the side table `wrap` reads rows against. The wrapper only
+/// carries styled text, and it only ever drops whitespace at a break, so each wrapped character is found again
+/// by walking the source forward.
+fn char_links(flat: &Flat) -> Vec<(char, Option<usize>)> {
+    flat.pieces
+        .iter()
+        .flat_map(|piece| piece.text.chars().map(|ch| (ch, piece.link)))
+        .collect()
 }
 
 /// Wraps `flat` to `width` cells. Always returns at least one row.
@@ -289,29 +276,28 @@ pub fn wrap(flat: &Flat, width: u16) -> Vec<Row> {
     let spans: Vec<Span<'static>> = flat
         .pieces
         .iter()
-        .map(|piece| {
-            let mut style = piece.style;
-            debug_assert!(
-                style.underline_color.is_none(),
-                "a piece's own underline colour would be read as a link"
-            );
-            if let Some(link) = piece.link {
-                style.underline_color = marker(link);
-            }
-            Span::styled(piece.text.clone(), style)
-        })
+        .map(|piece| Span::styled(piece.text.clone(), piece.style))
         .collect();
+    let source = char_links(flat);
+    let mut cursor = 0usize;
     wrap_line_with_breaks(&Line::from(spans), width.max(1), &WrapOptions::default())
         .into_iter()
         .map(|(line, brk)| {
-            let mut row = decode(&line, &flat.links);
+            let mut row = decode(&line, &source, &mut cursor, &flat.links);
             row.row_break = brk;
             row
         })
         .collect()
 }
 
-fn decode(line: &Line<'static>, links: &[Arc<str>]) -> Row {
+/// A wrapped line as a `Row`: its spans, and a `LinkSpan` for each run of columns whose source characters share a
+/// link. `cursor` is how far into `source` earlier rows read.
+fn decode(
+    line: &Line<'static>,
+    source: &[(char, Option<usize>)],
+    cursor: &mut usize,
+    links: &[Arc<str>],
+) -> Row {
     let mut row = Row::default();
     let mut col = 0u16;
     let mut open: Option<(usize, u16)> = None;
@@ -328,23 +314,28 @@ fn decode(line: &Line<'static>, links: &[Arc<str>]) -> Row {
         }
     };
     for span in &line.spans {
-        let index = marker_index(&span.style);
-        match (index, open) {
-            (Some(new), Some((current, _))) if new == current => {}
-            (Some(new), _) => {
-                close(&mut row, &mut open, col);
-                open = Some((new, col));
+        for ch in span.content.chars() {
+            let found = source[*cursor..].iter().position(|(c, _)| *c == ch);
+            let link = found.and_then(|offset| {
+                let at = *cursor + offset;
+                *cursor = at + 1;
+                source[at].1
+            });
+            debug_assert!(found.is_some(), "wrapped text left the source: {ch:?}");
+            match (link, open) {
+                (Some(new), Some((current, _))) if new == current => {}
+                (Some(new), _) => {
+                    close(&mut row, &mut open, col);
+                    open = Some((new, col));
+                }
+                (None, _) => close(&mut row, &mut open, col),
             }
-            (None, _) => close(&mut row, &mut open, col),
+            let width = u16::try_from(crate::text::str_width(ch.encode_utf8(&mut [0; 4])))
+                .unwrap_or(u16::MAX);
+            col = col.saturating_add(width);
         }
-        let mut style = span.style;
-        if index.is_some() {
-            style.underline_color = None;
-        }
-        let width = u16::try_from(crate::text::str_width(&span.content)).unwrap_or(u16::MAX);
-        col = col.saturating_add(width);
         row.spans
-            .push(Span::styled(span.content.to_string(), style));
+            .push(Span::styled(span.content.to_string(), span.style));
     }
     close(&mut row, &mut open, col);
     row

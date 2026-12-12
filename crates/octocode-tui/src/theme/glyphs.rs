@@ -381,12 +381,35 @@ const UNICODE: u8 = 1;
 const ASCII: u8 = 2;
 static CHARSET: AtomicU8 = AtomicU8::new(UNSET);
 
+#[cfg(test)]
+thread_local! {
+    /// The set a test forces on its own thread (`with_ascii`); other threads keep the Unicode set.
+    static FORCED: std::cell::Cell<u8> = const { std::cell::Cell::new(UNSET) };
+}
+
+/// Runs `body` with the ASCII set active on this thread, so surface tests render real ASCII cells.
+#[cfg(test)]
+pub fn with_ascii<R>(body: impl FnOnce() -> R) -> R {
+    struct Restore(u8);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FORCED.with(|forced| forced.set(self.0));
+        }
+    }
+    let _restore = Restore(FORCED.with(|forced| forced.replace(ASCII)));
+    body()
+}
+
 /// The active mark set. Like `design.ts`, it is decided once per process from the terminal's locale
 /// (`LC_ALL`, `LC_CTYPE`, `LANG`), which the client inherits from the host. Under `cfg(test)` it is always the Unicode set; a test that needs the ASCII
-/// marks passes `GlyphSet::ascii()` to the function under test.
+/// marks wraps its render in `with_ascii`.
 pub fn set() -> &'static GlyphSet {
     static UNICODE_SET: GlyphSet = GlyphSet::unicode();
     static ASCII_SET: GlyphSet = GlyphSet::ascii();
+    #[cfg(test)]
+    if FORCED.with(std::cell::Cell::get) == ASCII {
+        return &ASCII_SET;
+    }
     let mut charset = CHARSET.load(Ordering::Relaxed);
     if charset == UNSET {
         charset = if !cfg!(test) && is_ascii_locale(|name| std::env::var(name).ok()) {
