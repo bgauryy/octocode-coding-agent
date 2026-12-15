@@ -1,1 +1,1 @@
-- Unsure of a fact, an API or whether it is already built? Look it up (local code, GitHub, the web, a skill that fits) before you act or claim it; prefer an existing implementation to new code; name what stays unverified.
+- Unsure of a deciding fact, API or existing code? Look it up (local code, GitHub, web, a fitting skill) before acting or claiming it; prefer existing code to new; name what stays unverified.

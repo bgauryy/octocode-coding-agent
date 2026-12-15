@@ -21,9 +21,7 @@ use octocode_core_ai::cancellation::Cancellation;
 use octocode_core_contracts::host::HostPort;
 use octocode_core_contracts::rpc::{PoolCommand, PoolEvent};
 use octocode_core_loop::pool::{AgentPool, DEFAULT_MAX_PENDING};
-use octocode_core_session::sqlite_mux::{AgentEventRow, AgentPresenceRow, SqlitePoolStore};
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, watch};
@@ -94,123 +92,6 @@ fn to_u64(value: i64, what: &str) -> napi::Result<u64> {
 #[must_use]
 pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_owned()
-}
-
-/// Agent presence row.
-#[napi(object)]
-pub struct AgentPresenceJs {
-    pub agent_id: String,
-    pub run_id: String,
-    pub role: String,
-    pub status: String,
-    pub phase: String,
-    pub requests: u32,
-    pub total_tokens: i64,
-    pub updated_at_ms: i64,
-}
-
-/// Agent event row.
-#[napi(object)]
-pub struct AgentEventJs {
-    pub run_id: String,
-    pub agent_id: String,
-    pub kind: String,
-    pub detail: String,
-    pub created_at_ms: i64,
-}
-
-/// Single-writer SQLite WAL batch store. Methods throw after `close()`.
-#[napi]
-pub struct SqliteMuxHandle {
-    inner: Mutex<Option<SqlitePoolStore>>,
-}
-
-#[napi]
-impl SqliteMuxHandle {
-    /// Open a database at `path`, or in memory when `path` is omitted.
-    #[napi(constructor)]
-    pub fn new(path: Option<String>) -> napi::Result<Self> {
-        let store = match path {
-            Some(path) => SqlitePoolStore::open(Path::new(&path)),
-            None => SqlitePoolStore::open_in_memory(),
-        }
-        .map_err(err)?;
-        Ok(Self {
-            inner: Mutex::new(Some(store)),
-        })
-    }
-
-    fn with_store<T>(
-        &self,
-        f: impl FnOnce(&mut SqlitePoolStore) -> Result<T, String>,
-    ) -> napi::Result<T> {
-        let mut guard = self.inner.lock().map_err(|_| err("sqlite mux poisoned"))?;
-        let store = guard.as_mut().ok_or_else(|| err("sqlite mux is closed"))?;
-        f(store).map_err(err)
-    }
-
-    /// Write presence upserts and events in one transaction.
-    #[napi]
-    pub fn write(
-        &self,
-        presence: Vec<AgentPresenceJs>,
-        events: Option<Vec<AgentEventJs>>,
-    ) -> napi::Result<()> {
-        let presence = presence
-            .into_iter()
-            .map(|p| {
-                Ok(AgentPresenceRow {
-                    agent_id: p.agent_id,
-                    run_id: p.run_id,
-                    role: p.role,
-                    status: p.status,
-                    phase: p.phase,
-                    requests: p.requests,
-                    total_tokens: to_u64(p.total_tokens, "totalTokens")?,
-                    updated_at_ms: p.updated_at_ms,
-                })
-            })
-            .collect::<napi::Result<Vec<_>>>()?;
-        let events: Vec<AgentEventRow> = events
-            .unwrap_or_default()
-            .into_iter()
-            .map(|e| AgentEventRow {
-                run_id: e.run_id,
-                agent_id: e.agent_id,
-                kind: e.kind,
-                detail: e.detail,
-                created_at_ms: e.created_at_ms,
-            })
-            .collect();
-        self.with_store(|store| store.flush_batch(&presence, &events))
-    }
-
-    /// All presence rows ordered by agent id.
-    #[napi]
-    pub fn list_presence(&self) -> napi::Result<Vec<AgentPresenceJs>> {
-        let rows = self.with_store(|store| store.list_presence())?;
-        Ok(rows
-            .into_iter()
-            .map(|r| AgentPresenceJs {
-                agent_id: r.agent_id,
-                run_id: r.run_id,
-                role: r.role,
-                status: r.status,
-                phase: r.phase,
-                requests: r.requests,
-                total_tokens: i64::try_from(r.total_tokens).unwrap_or(i64::MAX),
-                updated_at_ms: r.updated_at_ms,
-            })
-            .collect())
-    }
-
-    /// Close the connection; later calls throw.
-    #[napi]
-    pub fn close(&self) -> napi::Result<()> {
-        let mut guard = self.inner.lock().map_err(|_| err("sqlite mux poisoned"))?;
-        guard.take();
-        Ok(())
-    }
 }
 
 /// Parallel subagent pool running on the addon's Tokio runtime.

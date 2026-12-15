@@ -25,7 +25,11 @@ fn clean_title(text: &str, max: usize) -> String {
         .join(" ");
     let graphemes: Vec<&str> = flat.graphemes(true).collect();
     if graphemes.len() > max {
-        format!("{}…", graphemes[..max.saturating_sub(1)].concat())
+        format!(
+            "{}{}",
+            graphemes[..max.saturating_sub(1)].concat(),
+            crate::theme::glyphs::set().ellipsis
+        )
     } else {
         flat
     }

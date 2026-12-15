@@ -1,1 +1,1 @@
-[Loop guard: this {{tool}} call has {{#if failed}}failed the same way{{else}}returned the same result{{/if}} {{count}} times in a row. Repeating it will not change the outcome. Change the arguments, use a different tool, or report what blocks you.]
+[Loop guard: this {{tool}} call has {{#if failed}}failed the same way{{else}}returned the same result{{/if}} {{count}} times in a row (prediction error). Pause blind retries: inspect actual state, name what falsifies your hypothesis, and switch arguments, tool or ground-truth decomposition—or report what blocks you.]

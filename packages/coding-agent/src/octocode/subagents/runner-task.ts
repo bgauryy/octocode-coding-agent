@@ -17,7 +17,7 @@ export const runnerField = (ids: readonly string[]) =>
 	Type.Optional(
 		StringEnum(ids, {
 			description:
-				"Installed vendor CLI with its own model/sign-in (checked when used; plan or metered key). No skills, servers, profile or maxRequests; resume continues its own CLI session where the vendor supports it.",
+				"Installed vendor CLI (own model/auth, checked on use). Omit skills, servers, profile, maxRequests; resume continues its CLI.",
 		}),
 	);
 

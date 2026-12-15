@@ -112,6 +112,35 @@ impl ThinkingSpans {
     }
 }
 
+/// The index (among runs with text) of the thinking run `message` is still streaming: the message streams and its
+/// last blocks are thinking with text. Runs are consecutive thinking blocks, as the thinking cell counts them.
+pub fn active_run(message: &Message) -> Option<usize> {
+    if !(message.status == Some(MessageStatus::Streaming) || !message.complete) {
+        return None;
+    }
+    let content = message.content.as_ref()?;
+    let mut runs = 0usize;
+    let mut index = 0;
+    while index < content.len() {
+        if !matches!(content[index], ContentBlock::Thinking(_)) {
+            index += 1;
+            continue;
+        }
+        let mut shown = false;
+        while let Some(ContentBlock::Thinking(thought)) = content.get(index) {
+            shown |= !thought.text.trim().is_empty();
+            index += 1;
+        }
+        if shown {
+            runs += 1;
+            if index == content.len() {
+                return Some(runs - 1);
+            }
+        }
+    }
+    None
+}
+
 /// The span clock: monotonic milliseconds since the first reading.
 fn clock_ms(now: Instant) -> f64 {
     static EPOCH: OnceLock<Instant> = OnceLock::new();

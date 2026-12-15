@@ -170,7 +170,7 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; color: var(--tex
 .task-ongoing .task-mark { background: linear-gradient(90deg, transparent 50%, currentColor 50%); }
 .task-done .task-mark { background: currentColor; }
 .task-dropped .task-mark { border-style: dashed; }
-.task-dropped .task-goal { text-decoration: line-through; color: var(--muted); }
+.task-dropped .task-goal { text-decoration: line-through; color: var(--text-2); }
 .task-tools, .tree-tools, .state-control { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
 .tree-tools { display: flex; margin: 4px 0 4px 18px; }
 .task-tools select, .tree-tools select, .state-control select { min-height: 28px; font-size: var(--fs-xs); }
@@ -209,7 +209,7 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; color: var(--tex
 .diagram-error { margin: 0 0 8px; color: var(--danger); font-size: var(--fs-sm); }
 
 /* Sheet */
-.backdrop { position: fixed; inset: 0; z-index: 20; background: rgb(13 17 23 / .45); animation: fade-in var(--motion-pop) var(--ease); }
+.backdrop { position: fixed; inset: 0; z-index: 20; background: var(--scrim); animation: fade-in var(--motion-pop) var(--ease); }
 .sheet { --sheet-inline: 28px; --sheet-top: 18px; --sheet-entry: 16px 0; position: fixed; top: 8px; right: 8px; bottom: 8px; z-index: 21; width: min(760px, calc(100% - 16px)); overflow: auto; overscroll-behavior: contain; scroll-padding-block: 64px 24px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-lg); animation: reveal-sheet var(--motion-panel) var(--ease); }
 @keyframes reveal-sheet { from { opacity: .6; translate: var(--sheet-entry); } }
 .sheet:focus { outline: none; }

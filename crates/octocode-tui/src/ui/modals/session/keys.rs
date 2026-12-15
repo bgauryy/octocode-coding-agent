@@ -231,13 +231,16 @@ impl SessionLayer {
                     // A confirmed delete also clears the marks (`DeleteFlow.answer`).
                     self.marks.clear();
                     self.mode = Mode::Deleting(paths.len());
+                    let set = crate::theme::glyphs::set();
                     self.status = Some(Status::info(format!(
-                        "{}… · {} close (continues)",
+                        "{}{}{}{} close (continues)",
                         if paths.len() == 1 {
                             "Deleting session".to_string()
                         } else {
                             format!("Deleting {} sessions", paths.len())
                         },
+                        set.ellipsis,
+                        set.sep,
                         key_text(store, cmd::SELECT_CANCEL)
                     )));
                     return KeyOutcome::action(Action::Send(Outgoing::SessionsRemove {
@@ -264,8 +267,11 @@ impl SessionLayer {
                     let name = text.trim().to_string();
                     if !name.is_empty() {
                         self.mode = Mode::Renaming(store.overlay.data.sessions_rev);
+                        let set = crate::theme::glyphs::set();
                         self.status = Some(Status::info(format!(
-                            "Renaming session… · {} close (continues)",
+                            "Renaming session{}{}{} close (continues)",
+                            set.ellipsis,
+                            set.sep,
                             key_text(store, cmd::SELECT_CANCEL)
                         )));
                         return KeyOutcome::action(Action::Send(Outgoing::SessionsRename {

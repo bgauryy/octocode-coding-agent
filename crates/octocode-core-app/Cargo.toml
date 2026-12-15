@@ -15,7 +15,7 @@ doctest = false
 
 [dependencies]
 octocode-core-session = { path = "../octocode-core-session" }
-fancy-regex = "0.16"
+fancy-regex = { workspace = true }
 hex = { workspace = true }
 tempfile = { workspace = true }
 serde_json = { workspace = true }

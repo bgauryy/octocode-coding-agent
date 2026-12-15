@@ -873,7 +873,7 @@ fn push_member(info: &mut ClassInfo, raw: &str) {
     if list.len() < MAX_MEMBERS {
         list.push(member);
     } else if list.len() == MAX_MEMBERS {
-        list.push("…".to_string());
+        list.push(crate::theme::glyphs::set().ellipsis.to_string());
     }
 }
 
@@ -1120,7 +1120,8 @@ fn push_er_attribute(info: &mut ClassInfo, raw: &str) {
     if info.attrs.len() < MAX_MEMBERS {
         info.attrs.push(line);
     } else if info.attrs.len() == MAX_MEMBERS {
-        info.attrs.push("…".to_string());
+        info.attrs
+            .push(crate::theme::glyphs::set().ellipsis.to_string());
     }
 }
 

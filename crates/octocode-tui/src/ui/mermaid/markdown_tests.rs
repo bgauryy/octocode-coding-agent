@@ -39,7 +39,11 @@ fn rows(source: &str, width: u16) -> Vec<String> {
     rows_with(source, width, &Options::default(), "final")
 }
 
-const CODE: [&str; 3] = ["  mermaid", "  graph LR", "    A --> B"];
+const CODE: [&str; 3] = [
+    "  mermaid                         [copy]",
+    "  graph LR",
+    "    A --> B",
+];
 
 #[test]
 fn a_diagram_that_fits_replaces_the_fence() {
@@ -60,14 +64,15 @@ fn an_info_string_with_extra_words_still_names_mermaid() {
 
 #[test]
 fn a_diagram_wider_than_the_width_draws_the_fence() {
-    assert_eq!(rows(FLOW, 13), CODE);
+    // Too narrow for the button: the header keeps its label only.
+    assert_eq!(rows(FLOW, 13), ["  mermaid", "  graph LR", "    A --> B"]);
 }
 
 #[test]
 fn an_unparsable_diagram_draws_the_fence() {
     assert_eq!(
         rows("```mermaid\ngraph TD\n```", 40),
-        ["  mermaid", "  graph TD"]
+        ["  mermaid                         [copy]", "  graph TD"]
     );
 }
 
@@ -77,7 +82,7 @@ fn a_diagram_with_warnings_draws_the_fence_and_a_warning_row() {
     assert_eq!(
         drawn,
         [
-            "  mermaid",
+            "  mermaid                         [copy]",
             "  graph TD",
             "   A[Start --> B",
             "Mermaid diagram not rendered: node \"A\": label is missing its closing `]`",

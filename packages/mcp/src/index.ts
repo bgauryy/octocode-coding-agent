@@ -36,7 +36,7 @@ export function registerMcpHost(api: McpFeatureApi, options: McpFeatureOptions =
 	// A resumed session renders calls to MCP tools before their server connected, if it ever does.
 	api.renderers.tool((toolName, next) => {
 		const match = /^mcp__(.+?)__(.+)$/.exec(toolName);
-		return next() ?? (match ? createMcpToolRenderers(`${match[1]}/${match[2]}`) : undefined);
+		return next() ?? (match ? createMcpToolRenderers(`${match[1]}/${match[2]}`, toolName) : undefined);
 	});
 
 	// Session events, then the model's `mcp` tool, then the `/mcp` command, in registration order.

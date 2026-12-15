@@ -174,8 +174,9 @@ export function resolveTier(
 	parent: ModelRef | undefined,
 	catalog?: Catalog,
 	billing: TierBilling = {},
+	needsReasoning = false,
 ): ModelRef | undefined {
-	return resolveTierChoice(tier, available, parent, catalog, billing).model;
+	return resolveTierChoice(tier, available, parent, catalog, billing, needsReasoning).model;
 }
 
 /** A purpose's model (undefined: the parent's runs) and whether a size-class guess chose it, not the parent's price. */
@@ -191,6 +192,7 @@ export function resolveTierChoice(
 	parent: ModelRef | undefined,
 	catalog?: Catalog,
 	billing: TierBilling = {},
+	needsReasoning = false,
 ): TierChoice {
 	const stay: TierChoice = { model: undefined, guessed: false };
 	if (!parent) {
@@ -214,7 +216,7 @@ export function resolveTierChoice(
 	const onPlan = (model: Facts) => billing.plan?.(model.ref.provider) === true;
 	const planOnly = escalatesPlanToMetered(onPlan(top), "metered", billing.allowPlanToMeteredEscalation);
 	if (top.price === undefined) {
-		const model = guessTier(tier, planOnly ? capable.filter(onPlan) : capable, top, onPlan);
+		const model = guessTier(tier, planOnly ? capable.filter(onPlan) : capable, top, onPlan, needsReasoning);
 		return { model, guessed: model !== undefined };
 	}
 	const cheaper = (model: Facts) => model.price !== undefined && model.price < top.price!;
@@ -234,11 +236,17 @@ export function resolveTierChoice(
 	const fresh = recent.length > 0 ? recent : eligible;
 	const choose = (candidates: Facts[]): ModelRef | undefined => {
 		const pool = nearestPool(candidates, top).sort((a, b) => a.price! - b.price!);
-		if (tier === "small") return pool[0]?.ref;
+		if (tier === "small") {
+			const fit = needsReasoning
+				? pool.find((m) => m.ref.reasoning && m.price! < top.price! * MEDIUM_MIN_SHARE)
+				: undefined;
+			return (fit ?? pool[0])?.ref;
+		}
 		const band = pool.filter(
 			(model) => model.price! <= top.price! * MEDIUM_MAX_SHARE && model.price! >= top.price! * MEDIUM_MIN_SHARE,
 		);
-		return band.at(-1)?.ref;
+		const reasoning = needsReasoning ? band.filter((model) => model.ref.reasoning) : [];
+		return (reasoning.length > 0 ? reasoning : band).at(-1)?.ref;
 	};
 	const planned = fresh.filter(onPlan);
 	// A child of a plan-billed parent stays on plan billing unless the settings allow per-token escalation: a cheaper
@@ -269,6 +277,7 @@ function guessTier(
 	capable: Facts[],
 	top: Facts,
 	onPlan: (model: Facts) => boolean,
+	needsReasoning = false,
 ): ModelRef | undefined {
 	const below = SIZE_RANK[sizeOf(top)];
 	const fits = capable.filter((model) => sizeOf(model) === tier && SIZE_RANK[sizeOf(model)] < below);
@@ -277,7 +286,9 @@ function guessTier(
 	const pool = nearestPool(planned.length > 0 ? planned : candidates, top).sort(
 		(a, b) => (a.price ?? 0) - (b.price ?? 0),
 	);
-	return (tier === "small" ? pool[0] : pool.at(-1))?.ref;
+	const ranked = needsReasoning ? pool.filter((model) => model.ref.reasoning) : [];
+	const list = ranked.length > 0 ? ranked : pool;
+	return (tier === "small" ? list[0] : list.at(-1))?.ref;
 }
 
 /**

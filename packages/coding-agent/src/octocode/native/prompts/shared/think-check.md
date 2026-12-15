@@ -1,1 +1,1 @@
-- Identify the expected result and how to check it. Before changing state, check what the action affects, who owns it and how to recover. Scale verification to risk.
+- Route effort by ambiguity and blast radius: run clear low-risk steps directly; before mutating state, check coupling, owner, recovery and expected observable.

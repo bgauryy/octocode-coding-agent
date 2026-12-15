@@ -141,6 +141,8 @@ function registerCoordinateTool(
 				// The lock note others see.
 				reason: Type.Optional(Type.String({ description: "lock: what you will change" })),
 			}),
+			// Read-only `list` and `changes` run beside other reads; mutating actions serialize safely.
+			concurrency: (args) => (args.action === "list" || args.action === "changes" ? "shared" : "exclusive"),
 			async execute(_id, input, signal, _onUpdate, ctx) {
 				// The schema's optional `id` and `goal` depend on the agent, so Octocode infers them as unknown: this is the one place that names them.
 				const params = input as CoordinateParams;

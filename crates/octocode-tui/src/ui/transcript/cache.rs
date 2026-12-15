@@ -76,6 +76,24 @@ fn estimate_bytes(layout: &CellLayout) -> usize {
 }
 
 impl LayoutCache {
+    /// Cells with a known height.
+    #[must_use]
+    pub fn entry_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Layouts currently retained.
+    #[must_use]
+    pub fn retained(&self) -> usize {
+        self.retained
+    }
+
+    /// Estimated heap bytes held by retained `CellLayout`s and `RowText`s.
+    #[must_use]
+    pub fn retained_bytes(&self) -> usize {
+        self.retained_bytes
+    }
+
     /// Starts a frame. `frozen` keeps stale layouts while a selection drags.
     pub fn begin_frame(&mut self, frozen: bool) {
         self.frame += 1;
@@ -213,14 +231,42 @@ impl LayoutCache {
         Some(text)
     }
 
-    /// Drops layouts past the bounds, least recently used first, never one used this frame or one `keep` names;
-    /// then forgets cells the transcript no longer holds once they outnumber it.
+    /// Drops dead layouts eagerly when not frozen, drops layouts past the bounds least recently used first
+    /// (never one used this frame or one `keep` names), then forgets cells the transcript no longer holds once
+    /// they outnumber it.
     pub fn trim(
         &mut self,
         live_cells: usize,
         keep: impl Fn(&CellId) -> bool,
         alive: impl Fn(&CellId) -> bool,
     ) {
+        if !self.frozen {
+            if live_cells == 0 {
+                self.entries.clear();
+                self.retained_ids.clear();
+                self.retained = 0;
+                self.retained_bytes = 0;
+                return;
+            }
+            let entries = &mut self.entries;
+            let retained = &mut self.retained;
+            let retained_bytes = &mut self.retained_bytes;
+            self.retained_ids.retain(|id| {
+                if alive(id) {
+                    return true;
+                }
+                if let Some(entry) = entries.get_mut(id)
+                    && entry.layout.take().is_some()
+                {
+                    entry.text = None;
+                    entry.text_bytes = 0;
+                    *retained = retained.saturating_sub(1);
+                    *retained_bytes = retained_bytes.saturating_sub(entry.bytes);
+                    entry.bytes = 0;
+                }
+                false
+            });
+        }
         if self.retained > MAX_ENTRIES || self.retained_bytes > MAX_BYTES {
             let mut order: Vec<(u64, CellId)> = self
                 .retained_ids
@@ -247,7 +293,7 @@ impl LayoutCache {
                 }
             }
         }
-        if self.entries.len() > live_cells + 256 {
+        if !self.frozen && self.entries.len() > live_cells + 64 {
             self.entries.retain(|id, _| alive(id));
             self.retained_ids.retain(|id| self.entries.contains_key(id));
             self.retained = self
@@ -257,18 +303,6 @@ impl LayoutCache {
                 .count();
             self.retained_bytes = self.entries.values().map(|entry| entry.bytes).sum();
         }
-    }
-
-    /// Cells with a known height.
-    #[cfg(test)]
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    /// Layouts currently retained.
-    #[cfg(test)]
-    pub fn retained(&self) -> usize {
-        self.retained
     }
 }
 

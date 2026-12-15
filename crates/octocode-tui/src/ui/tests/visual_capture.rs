@@ -1,8 +1,17 @@
-//! Manual, deterministic captures from the production draw path, without a terminal or provider.
+//! Manual, deterministic captures from the production draw path (`.txt`, `.json`, and TrueColor `.svg`), without a
+//! live terminal or provider, plus full-screen UX invariant tests.
+
+#[path = "visual_capture_svg.rs"]
+mod visual_capture_svg;
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use ratatui::style::Modifier;
+use serde_json::{Value, json};
 
 use super::*;
-use ratatui::style::Modifier;
-use std::path::Path;
+use crate::theme::ColorMode;
 
 #[test]
 fn optional_chip_metadata_does_not_hide_the_permission_mode() {
@@ -50,15 +59,15 @@ fn the_queue_list_replaces_its_preview_and_closing_restores_it() {
     assert!(harness.screen().contains("4 queued"));
 }
 
-fn capture(root: &Path, name: &str, harness: &mut Harness) {
-    harness.draw();
+fn write_capture_files(root: &Path, name: &str, harness: &Harness) {
     let buffer = harness.terminal.backend().buffer();
     let cells: Vec<_> = (0..buffer.area.height)
         .flat_map(|y| {
             (0..buffer.area.width).map(move |x| {
                 let cell = &buffer[(x, y)];
+                let visible = visual_capture_svg::visible_symbol(cell.symbol());
                 json!({
-                    "x": x, "y": y, "text": cell.symbol(),
+                    "x": x, "y": y, "text": visible,
                     "fg": format!("{:?}", cell.fg), "bg": format!("{:?}", cell.bg),
                     "bold": cell.modifier.contains(Modifier::BOLD),
                     "dim": cell.modifier.contains(Modifier::DIM),
@@ -70,7 +79,10 @@ fn capture(root: &Path, name: &str, harness: &mut Harness) {
         })
         .collect();
     let data = json!({
-        "name": name, "columns": buffer.area.width, "rows": buffer.area.height,
+        "name": name,
+        "theme": harness.theme.name,
+        "columns": buffer.area.width,
+        "rows": buffer.area.height,
         "source": "Ratatui TestBackend; production renderer; scripted demo data",
         "cells": cells,
     });
@@ -79,7 +91,51 @@ fn capture(root: &Path, name: &str, harness: &mut Harness) {
         serde_json::to_vec(&data).unwrap(),
     )
     .unwrap();
-    std::fs::write(root.join(format!("{name}.txt")), harness.screen()).unwrap();
+    let clean_screen: String = (0..buffer.area.height)
+        .map(|y| {
+            (0..buffer.area.width)
+                .map(|x| visual_capture_svg::visible_symbol(buffer[(x, y)].symbol()))
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    std::fs::write(root.join(format!("{name}.txt")), clean_screen).unwrap();
+    let svg = visual_capture_svg::buffer_to_svg(buffer, &harness.theme, name);
+    std::fs::write(root.join(format!("{name}.svg")), svg).unwrap();
+}
+
+fn capture(root: &Path, name: &str, harness: &mut Harness) {
+    harness.draw();
+    write_capture_files(root, name, harness);
+}
+
+fn capture_at(root: &Path, name: &str, harness: &mut Harness, now: Instant, wall_ms: f64) {
+    let (store, theme, view) = (&harness.store, &harness.theme, &mut harness.view);
+    harness
+        .terminal
+        .draw(|frame| {
+            let _ = draw(frame, store, theme, view, now, wall_ms);
+        })
+        .unwrap();
+    write_capture_files(root, name, harness);
+}
+
+fn fresh_startup_store() -> Store {
+    let mut store = Store::new();
+    let meta = include_str!("../../../fixtures/wire/host.ndjson")
+        .lines()
+        .next()
+        .expect("host.meta fixture");
+    reduce(&mut store, Action::Host(decode_host_line(meta).unwrap()));
+    for action in crate::app::demo::initial_actions()
+        .into_iter()
+        .skip(1)
+        .take(2)
+    {
+        reduce(&mut store, action);
+    }
+    store
 }
 
 #[test]
@@ -89,11 +145,88 @@ fn capture_terminal_visuals() {
         .expect("OCTOCODE_TUI_CAPTURE_DIR is required for manual captures");
     let root = Path::new(&directory);
     std::fs::create_dir_all(root).unwrap();
+    let t0 = Instant::now();
+
+    // 1. Startup banner reveal frames (typing cursor -> cos^2 shimmer -> settled) + Light/Colorblind/ASCII.
+    {
+        let mut startup = Harness::new(fresh_startup_store(), 96, 18);
+        startup.store.app.focused = true;
+        capture_at(root, "startup-reveal-start", &mut startup, t0, 1_000.0);
+        capture_at(
+            root,
+            "startup-reveal-typing",
+            &mut startup,
+            t0 + Duration::from_millis(240),
+            1_240.0,
+        );
+        capture_at(
+            root,
+            "startup-reveal-shimmer",
+            &mut startup,
+            t0 + Duration::from_millis(500),
+            1_500.0,
+        );
+        capture_at(
+            root,
+            "startup-settled-dark",
+            &mut startup,
+            t0 + Duration::from_millis(700),
+            1_700.0,
+        );
+    }
+    for (theme_id, slug) in [
+        ("octocode-light", "startup-settled-light"),
+        ("octocode-colorblind", "startup-settled-colorblind"),
+    ] {
+        let mut startup = Harness::new(fresh_startup_store(), 96, 18);
+        startup.theme = Theme::builtin(theme_id, ColorMode::TrueColor).unwrap();
+        let (s, th, v) = (&startup.store, &startup.theme, &mut startup.view);
+        startup
+            .terminal
+            .draw(|f| {
+                let _ = draw(f, s, th, v, t0, 1_000.0);
+            })
+            .unwrap();
+        capture_at(
+            root,
+            slug,
+            &mut startup,
+            t0 + Duration::from_millis(700),
+            1_700.0,
+        );
+    }
+    crate::theme::glyphs::with_ascii(|| {
+        let mut startup = Harness::new(fresh_startup_store(), 96, 18);
+        let (s, th, v) = (&startup.store, &startup.theme, &mut startup.view);
+        startup
+            .terminal
+            .draw(|f| {
+                let _ = draw(f, s, th, v, t0, 1_000.0);
+            })
+            .unwrap();
+        capture_at(
+            root,
+            "startup-ascii",
+            &mut startup,
+            t0 + Duration::from_millis(700),
+            1_700.0,
+        );
+    });
+
+    // 2. Transcript across Dark, Light, Colorblind, Narrow & Expanded Tools.
     capture(
         root,
         "transcript-wide",
         &mut Harness::new(demo_store(), 100, 40),
     );
+    for (theme_id, slug) in [
+        ("octocode-light", "transcript-light"),
+        ("octocode-colorblind", "transcript-colorblind"),
+    ] {
+        let mut themed = Harness::new(demo_store(), 100, 40);
+        themed.theme = Theme::builtin(theme_id, ColorMode::TrueColor).unwrap();
+        capture(root, slug, &mut themed);
+    }
     capture(
         root,
         "transcript-narrow",
@@ -106,6 +239,112 @@ fn capture_terminal_visuals() {
     )]);
     capture(root, "tools-expanded", &mut expanded);
 
+    // 3. Stage-aware loader strip (`Pulse`, `Sparkle`, `Braille`, `Snake`, `Retrying`).
+    let mut pulse_h = timeline_harness_phase(
+        true,
+        json!({ "state": "working", "startedAt": 1_699_999_998_500.0 }),
+        json!([{ "id": "u1", "role": "user", "complete": true, "order": 0, "timestamp": 1.0,
+            "text": "Explain how BrandRamp cosine easing avoids sawtooth corners.",
+            "content": [{ "id": "c1", "type": "text", "text": "Explain how BrandRamp cosine easing avoids sawtooth corners." }] }]),
+        json!([]),
+        json!([]),
+        92,
+        14,
+    );
+    capture_at(
+        root,
+        "loader-first-token-pulse",
+        &mut pulse_h,
+        t0,
+        1_700_000_000_000.0,
+    );
+
+    let mut sparkle_h = timeline_harness(
+        true,
+        json!([{
+            "id": "m-spk", "role": "assistant", "complete": false, "order": 1,
+            "status": "streaming", "timestamp": 1_699_999_997_000.0, "text": "",
+            "content": [{ "id": "tx-spk", "type": "text",
+                "text": "Cosine easing `0.5 - 0.5 * cos(TAU * i / n)` ensures zero velocity at both endpoints…" }]
+        }]),
+        json!([]),
+        json!([]),
+        92,
+        14,
+    );
+    capture_at(
+        root,
+        "loader-streaming-sparkle",
+        &mut sparkle_h,
+        t0,
+        1_700_000_000_160.0,
+    );
+
+    let mut braille_h = timeline_harness(
+        true,
+        json!([]),
+        json!([{
+            "toolCallId": "t-br", "toolName": "bash", "order": 1, "status": "running",
+            "startedAt": 1_699_999_996_800.0, "text": "cargo test -p octocode-tui",
+            "display": {
+                "title": "Bash", "summary": "cargo test -p octocode-tui", "kind": "execute",
+                "reason": "Run full Ratatui visual verification suite", "blocks": []
+            }
+        }]),
+        json!([]),
+        92,
+        15,
+    );
+    capture_at(
+        root,
+        "loader-tools-braille",
+        &mut braille_h,
+        t0,
+        1_700_000_000_400.0,
+    );
+
+    let mut snake_h = timeline_harness_phase(
+        false,
+        json!({ "state": "compacting", "startedAt": 1_699_999_996_000.0 }),
+        json!([]),
+        json!([]),
+        json!([]),
+        92,
+        14,
+    );
+    capture_at(
+        root,
+        "loader-compacting-snake",
+        &mut snake_h,
+        t0,
+        1_700_000_000_240.0,
+    );
+
+    let mut retry_h = timeline_harness_phase(
+        false,
+        json!({
+            "state": "retrying",
+            "attempt": 2,
+            "maxAttempts": 4,
+            "delayMs": 6000,
+            "startedAt": 1_699_999_998_000.0,
+            "errorMessage": "HTTP 429 rate_limit_exceeded"
+        }),
+        json!([]),
+        json!([]),
+        json!([]),
+        92,
+        14,
+    );
+    capture_at(
+        root,
+        "loader-retrying-countdown",
+        &mut retry_h,
+        t0,
+        1_700_000_000_000.0,
+    );
+
+    // 4. Modals, Overlays & Queue Flows.
     let request = include_str!("../../../fixtures/wire/ui-request.ndjson")
         .lines()
         .find(|line| line.contains("\"id\":\"u7\""))
@@ -131,9 +370,395 @@ fn capture_terminal_visuals() {
     queue.apply(Vec::new());
     capture(root, "queue-edit", &mut queue);
 
-    let mut picker = Harness::new(demo_store(), 100, 32);
-    picker.apply(vec![Action::Overlay(crate::store::OverlayAction::Open(
-        OverlayKind::ModelPicker,
+    for (overlay, slug) in [
+        (OverlayKind::ModelPicker, "model-picker"),
+        (OverlayKind::ThemePicker, "theme-picker"),
+        (OverlayKind::Commands { query: None }, "command-palette"),
+        (OverlayKind::Hotkeys, "hotkeys-modal"),
+    ] {
+        let mut picker = Harness::new(demo_store(), 100, 32);
+        picker.apply(vec![Action::Overlay(crate::store::OverlayAction::Open(
+            overlay,
+        ))]);
+        capture(root, slug, &mut picker);
+    }
+
+    let mut loading_modal = Harness::new(Store::new(), 100, 24);
+    loading_modal.apply(vec![Action::Overlay(crate::store::OverlayAction::Open(
+        OverlayKind::TreePicker,
     ))]);
-    capture(root, "model-picker", &mut picker);
+    capture_at(
+        root,
+        "modal-session-loading",
+        &mut loading_modal,
+        t0,
+        1_700_000_000_200.0,
+    );
+
+    let mut loading_output = spilled_output_loading_harness();
+    capture_at(
+        root,
+        "tool-loading-output",
+        &mut loading_output,
+        t0,
+        1_700_000_000_160.0,
+    );
+
+    let mut bash_running = running_bash_harness();
+    capture_at(
+        root,
+        "bash-running-loader",
+        &mut bash_running,
+        t0,
+        1_700_000_012_400.0,
+    );
+
+    // 5. Smart Timeline Cards (ToolBatchGroup, Thinking, TurnEnd, ASCII Batch).
+    let mut batch_running = running_batch_harness();
+    capture(root, "batch-running", &mut batch_running);
+
+    let mut batch_settled = settled_batch_harness();
+    capture(root, "batch-settled-collapsed", &mut batch_settled);
+    batch_settled.apply(vec![Action::Transcript(
+        crate::store::transcript::TranscriptAction::ToggleExpandAll,
+    )]);
+    capture(root, "batch-settled-expanded", &mut batch_settled);
+
+    crate::theme::glyphs::with_ascii(|| {
+        let mut batch_ascii = settled_batch_harness();
+        capture(root, "batch-settled-ascii", &mut batch_ascii);
+    });
+
+    let mut thinking_settled = settled_thinking_harness();
+    capture(root, "thinking-settled", &mut thinking_settled);
+
+    let mut thinking_streaming = streaming_thinking_harness();
+    capture(root, "thinking-streaming", &mut thinking_streaming);
+
+    let mut thinking_interrupted = interrupted_thinking_harness();
+    capture(root, "thinking-interrupted", &mut thinking_interrupted);
+
+    let mut turn_end = turn_end_open_harness();
+    capture(root, "turn-end-open", &mut turn_end);
+}
+
+fn timeline_harness(
+    streaming: bool,
+    messages: Value,
+    tools: Value,
+    activities: Value,
+    width: u16,
+    height: u16,
+) -> Harness {
+    timeline_harness_phase(
+        streaming,
+        json!({ "state": if streaming { "working" } else { "idle" } }),
+        messages,
+        tools,
+        activities,
+        width,
+        height,
+    )
+}
+
+fn timeline_harness_phase(
+    streaming: bool,
+    phase: Value,
+    messages: Value,
+    tools: Value,
+    activities: Value,
+    width: u16,
+    height: u16,
+) -> Harness {
+    let mut store = demo_store();
+    let frame = json!({
+        "type": "snapshot",
+        "protocolVersion": 1,
+        "cursor": { "sessionId": "demo-session", "epoch": "demo", "sequence": 1 },
+        "at": 1_699_999_998_000.0,
+        "snapshot": {
+            "sessionId": "demo-session",
+            "streaming": streaming,
+            "steering": [],
+            "followUp": [],
+            "receipts": [],
+            "capabilities": ["prompt", "steer", "followUp", "abort", "answer", "setModel", "setThinking"],
+            "messages": messages,
+            "tools": tools,
+            "activities": activities,
+            "model": {
+                "provider": "demo", "id": "demo-model", "name": "Demo Model", "input": ["text"],
+                "thinkingLevel": "medium", "thinkingLevels": ["off", "low", "medium", "high"]
+            },
+            "models": [],
+            "usage": { "metered": 0.42, "planEstimate": 0.0, "unpriced": 0, "contextPercent": 12.0, "contextWindow": 200000 },
+            "phase": phase
+        }
+    });
+    reduce(
+        &mut store,
+        Action::Host(decode_host_line(&frame.to_string()).unwrap()),
+    );
+    Harness::new(store, width, height)
+}
+
+fn running_batch_harness() -> Harness {
+    let tools = json!([
+        {
+            "toolCallId": "tb1", "toolName": "read", "order": 1, "status": "completed",
+            "startedAt": 1_700_000_000_000.0, "durationMs": 120.0, "text": "",
+            "display": {
+                "title": "Read", "summary": "src/main.rs", "kind": "read",
+                "outcome": { "text": "42 lines", "tone": "success" }, "blocks": []
+            }
+        },
+        {
+            "toolCallId": "tb2", "toolName": "grep", "order": 2, "status": "running",
+            "startedAt": 1_700_000_000_120.0, "text": "",
+            "display": { "title": "Search", "summary": "ToolBatchGroup", "kind": "search", "blocks": [] }
+        }
+    ]);
+    timeline_harness(true, json!([]), tools, json!([]), 100, 22)
+}
+
+fn settled_batch_harness() -> Harness {
+    let tools = json!([
+        {
+            "toolCallId": "tb1", "toolName": "read", "order": 1, "status": "completed",
+            "startedAt": 1_700_000_000_000.0, "durationMs": 120.0, "text": "",
+            "display": {
+                "title": "Read", "summary": "src/main.rs", "kind": "read",
+                "outcome": { "text": "42 lines", "tone": "success" }, "blocks": []
+            }
+        },
+        {
+            "toolCallId": "tb2", "toolName": "grep", "order": 2, "status": "completed",
+            "startedAt": 1_700_000_000_120.0, "durationMs": 200.0, "text": "",
+            "display": {
+                "title": "Search", "summary": "ToolBatchGroup", "kind": "search",
+                "outcome": { "text": "3 hits", "tone": "success" }, "blocks": []
+            }
+        }
+    ]);
+    timeline_harness(false, json!([]), tools, json!([]), 100, 22)
+}
+
+fn settled_thinking_harness() -> Harness {
+    let messages = json!([{
+        "id": "m-settled", "role": "assistant", "complete": true, "order": 1,
+        "status": "completed", "timestamp": 2.0, "text": "",
+        "content": [
+            { "id": "th-settled", "type": "thinking", "text": "Comparing batch repaint bounds with the scroll cache." },
+            { "id": "tx-settled", "type": "text", "text": "The bounds match." }
+        ]
+    }]);
+    let mut harness = timeline_harness(false, messages, json!([]), json!([]), 100, 22);
+    harness.store.transcript.thinking_spans.clear();
+    harness
+        .store
+        .transcript
+        .thinking_spans
+        .observe("th-settled", 10, false, 1_000.0, true);
+    harness
+        .store
+        .transcript
+        .thinking_spans
+        .observe("th-settled", 52, true, 5_000.0, true);
+    harness
+}
+
+fn streaming_thinking_harness() -> Harness {
+    let messages = json!([{
+        "id": "m-stream", "role": "assistant", "complete": false, "order": 1,
+        "status": "streaming", "timestamp": 1_699_999_998_000.0, "text": "",
+        "content": [
+            {
+                "id": "th-stream",
+                "type": "thinking",
+                "text": "First reasoning line about layout.\nSecond reasoning line about repaint.\nThird reasoning line about viewport."
+            }
+        ]
+    }]);
+    timeline_harness(true, messages, json!([]), json!([]), 100, 22)
+}
+
+fn interrupted_thinking_harness() -> Harness {
+    let messages = json!([{
+        "id": "m-stop", "role": "assistant", "complete": true, "order": 1,
+        "status": "completed", "stopReason": "aborted", "timestamp": 2.0, "text": "",
+        "content": [
+            { "id": "th-stop", "type": "thinking", "text": "Half-finished reasoning before cancel." }
+        ]
+    }]);
+    timeline_harness(false, messages, json!([]), json!([]), 100, 22)
+}
+
+fn turn_end_open_harness() -> Harness {
+    let activities = json!([{
+        "id": "turn-1",
+        "kind": "custom",
+        "at": 10.0,
+        "source": "session",
+        "text": "Done",
+        "data": {
+            "customType": "octocode-turn",
+            "state": "done",
+            "ms": 252_000,
+            "waitedMs": 65_000,
+            "tools": 23,
+            "agents": 2,
+            "costText": "$0.41",
+            "cache": 61,
+            "files": { "added": 1, "modified": 2, "deleted": 0, "plus": 88, "minus": 12 },
+            "open": ["B1"]
+        }
+    }]);
+    timeline_harness(false, json!([]), json!([]), activities, 120, 20)
+}
+
+fn spilled_output_loading_harness() -> Harness {
+    let tools = json!([{
+        "toolCallId": "t-spill",
+        "toolName": "bash",
+        "order": 1,
+        "status": "completed",
+        "startedAt": 1_699_999_990_000.0,
+        "durationMs": 840.0,
+        "text": "[Full tool data available]",
+        "full": { "id": "tool:t-spill:full", "mimeType": "application/json", "size": 24576 },
+        "display": {
+            "title": "Bash",
+            "summary": "cargo test --workspace",
+            "kind": "execute",
+            "reason": "Verify workspace tests before release",
+            "outcome": { "text": "exit 0 · 24 KiB spilled", "tone": "success" },
+            "blocks": []
+        }
+    }]);
+    let mut h = timeline_harness(false, json!([]), tools, json!([]), 92, 14);
+    h.apply(vec![Action::Transcript(
+        crate::store::transcript::TranscriptAction::ToggleCell(crate::store::CellId::Tool(
+            "t-spill".into(),
+        )),
+    )]);
+    h
+}
+
+fn running_bash_harness() -> Harness {
+    let messages = json!([{
+        "id": "b-run",
+        "role": "bashExecution",
+        "complete": false,
+        "order": 1,
+        "status": "streaming",
+        "timestamp": 1_700_000_000_000.0,
+        "text": "! cargo test -p octocode-tui",
+        "content": [
+            { "id": "bc0", "type": "text", "text": "! cargo test -p octocode-tui" },
+            { "id": "bc1", "type": "text", "text": "   Compiling octocode-tui v1.3.0\n    Running unittests src/main.rs" }
+        ]
+    }]);
+    timeline_harness(false, messages, json!([]), json!([]), 92, 16)
+}
+
+#[test]
+fn smart_timeline_states_render_expected_screen_text() {
+    let mut running = running_batch_harness();
+    running.draw();
+    let running_screen = running.screen();
+    assert!(running_screen.contains("Read & Search"), "{running_screen}");
+
+    let mut loading_modal = Harness::new(Store::new(), 100, 24);
+    loading_modal.apply(vec![Action::Overlay(crate::store::OverlayAction::Open(
+        OverlayKind::TreePicker,
+    ))]);
+    let report = loading_modal.draw();
+    assert!(
+        report.next_frame_in.is_some(),
+        "async loading picker modal must schedule BrandRamp spinner frames until data arrives"
+    );
+    assert!(loading_modal.screen().contains("Loading…"));
+
+    let mut spill = spilled_output_loading_harness();
+    let spill_report = spill.draw();
+    assert!(
+        spill_report.next_frame_in.is_some(),
+        "spilled output loader must schedule Snake spinner frames"
+    );
+    assert!(spill.screen().contains("Loading full output…"));
+    assert!(running_screen.contains("(1/2 calls)"), "{running_screen}");
+    assert!(running_screen.contains("├─"), "{running_screen}");
+    assert!(running_screen.contains("└─"), "{running_screen}");
+    assert!(running_screen.contains("src/main.rs"), "{running_screen}");
+    assert!(
+        running_screen.contains("ToolBatchGroup"),
+        "{running_screen}"
+    );
+
+    let mut settled = settled_batch_harness();
+    settled.draw();
+    let collapsed_screen = settled.screen();
+    assert!(
+        collapsed_screen.contains("✓ Read & Search"),
+        "{collapsed_screen}"
+    );
+    assert!(collapsed_screen.contains("(2 calls"), "{collapsed_screen}");
+    assert!(!collapsed_screen.contains("├─"), "{collapsed_screen}");
+    assert!(!collapsed_screen.contains("└─"), "{collapsed_screen}");
+
+    settled.apply(vec![Action::Transcript(
+        crate::store::transcript::TranscriptAction::ToggleExpandAll,
+    )]);
+    settled.draw();
+    let expanded_screen = settled.screen();
+    assert!(
+        expanded_screen.contains("✓ Read & Search"),
+        "{expanded_screen}"
+    );
+    assert!(expanded_screen.contains("├─"), "{expanded_screen}");
+    assert!(expanded_screen.contains("└─"), "{expanded_screen}");
+
+    let mut thinking_settled = settled_thinking_harness();
+    thinking_settled.draw();
+    let settled_think_screen = thinking_settled.screen();
+    assert!(
+        settled_think_screen.contains("▸ ∴ Thought for 4s"),
+        "{settled_think_screen}"
+    );
+    assert!(
+        settled_think_screen.contains("The bounds match."),
+        "{settled_think_screen}"
+    );
+
+    let mut thinking_streaming = streaming_thinking_harness();
+    thinking_streaming.draw();
+    let streaming_screen = thinking_streaming.screen();
+    assert!(
+        streaming_screen.contains("▾ ∴ Thinking…"),
+        "{streaming_screen}"
+    );
+    assert!(
+        streaming_screen.contains("Third reasoning line about viewport."),
+        "{streaming_screen}"
+    );
+    assert!(
+        streaming_screen.contains("Working (2s)"),
+        "{streaming_screen}"
+    );
+
+    let mut thinking_interrupted = interrupted_thinking_harness();
+    thinking_interrupted.draw();
+    let interrupted_screen = thinking_interrupted.screen();
+    assert!(
+        interrupted_screen.contains("▸ ∴ Thinking stopped"),
+        "{interrupted_screen}"
+    );
+
+    let mut turn_end = turn_end_open_harness();
+    turn_end.draw();
+    let turn_screen = turn_end.screen();
+    assert!(turn_screen.contains("▲ Done 4m12s"), "{turn_screen}");
+    assert!(turn_screen.contains("(+88 −12)"), "{turn_screen}");
+    assert!(turn_screen.contains("/rewind"), "{turn_screen}");
+    assert!(turn_screen.contains("1 open"), "{turn_screen}");
 }

@@ -1,6 +1,7 @@
 //! Label text: markup stripping, entity decoding, wrapping and truncation.
 
 use super::width::{measured, string_width};
+use crate::theme::glyphs;
 
 /// Node labels wrap to at most this many display columns per line ...
 pub(super) const WRAP_WIDTH: usize = 24;
@@ -279,7 +280,8 @@ pub(super) fn wrap_label(label: &str, width: usize, max_lines: usize) -> Vec<Str
     }
     if lines.len() > max_lines {
         lines.truncate(max_lines);
-        let target = width.saturating_sub(1).max(1);
+        let mark = glyphs::set().ellipsis;
+        let target = width.saturating_sub(string_width(mark)).max(1);
         let mut s = String::new();
         let mut sw = 0;
         if let Some(last) = lines.last() {
@@ -291,7 +293,7 @@ pub(super) fn wrap_label(label: &str, width: usize, max_lines: usize) -> Vec<Str
                 sw += cw;
             }
         }
-        s.push('…');
+        s.push_str(mark);
         if let Some(last) = lines.last_mut() {
             *last = s;
         }
@@ -304,15 +306,16 @@ pub(super) fn fit_label(label: &str, inner: usize) -> String {
     if string_width(label) <= inner {
         return label.to_string();
     }
+    let mark = glyphs::set().ellipsis;
     let mut out = String::new();
     let mut used = 0;
     for (c, cw) in measured(label) {
-        if used + cw + 1 > inner {
+        if used + cw + string_width(mark) > inner {
             break;
         }
         out.push_str(c);
         used += cw;
     }
-    out.push('…');
+    out.push_str(mark);
     out
 }

@@ -135,6 +135,8 @@ pub struct GlyphSet {
     pub caret: &'static str,
     /// Joins the ends of a range: `1–5/20`.
     pub range_dash: &'static str,
+    /// The dash that sets a description off (`—`; `-` in ASCII).
+    pub em_dash: &'static str,
     /// The minus of a removed count: `−12` (`-12` in ASCII).
     pub minus: &'static str,
     /// Joins parts within a zone or a row (` · ` / ` | `).
@@ -196,6 +198,12 @@ pub struct GlyphSet {
     pub alert_important: &'static str,
     /// Heavy vertical alert bar (`┃` / `|`).
     pub bar_heavy: &'static str,
+    /// Repeat count multiplier (`×` / `x`).
+    pub times: &'static str,
+    /// Folded line-break mark (`⏎` / `\n`).
+    pub return_mark: &'static str,
+    /// Free-text edit badge (`✎` / `[edit]`).
+    pub edit: &'static str,
 }
 
 impl GlyphSet {
@@ -226,6 +234,7 @@ impl GlyphSet {
             search: "⌕",
             caret: "▏",
             range_dash: "–",
+            em_dash: "—",
             minus: "−",
             sep: SEPARATOR,
             ellipsis: ELLIPSIS,
@@ -268,6 +277,9 @@ impl GlyphSet {
             alert_tip: "✦",
             alert_important: "‼",
             bar_heavy: "┃",
+            times: "×",
+            return_mark: "⏎",
+            edit: "✎",
         }
     }
 
@@ -298,6 +310,7 @@ impl GlyphSet {
             search: "?",
             caret: "|",
             range_dash: "-",
+            em_dash: "-",
             minus: "-",
             sep: " | ",
             ellipsis: "...",
@@ -340,6 +353,9 @@ impl GlyphSet {
             alert_tip: "*",
             alert_important: "!",
             bar_heavy: "|",
+            times: "x",
+            return_mark: "\\n",
+            edit: "[edit]",
         }
     }
 
@@ -717,6 +733,7 @@ mod tests {
             g.search,
             g.caret,
             g.range_dash,
+            g.em_dash,
             g.minus,
             g.sep,
             g.ellipsis,
@@ -759,6 +776,9 @@ mod tests {
             g.alert_tip,
             g.alert_important,
             g.bar_heavy,
+            g.times,
+            g.return_mark,
+            g.edit,
         ];
         for mark in marks.into_iter().chain(g.lights).chain(g.outcomes) {
             assert!(mark.is_ascii(), "{mark:?} is not ASCII");

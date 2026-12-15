@@ -8,6 +8,8 @@ pub struct Client {
     pub view: ViewState,
     /// The resize debounce and the wheel-as-arrows detector.
     pub timing: timing::InputTiming,
+    /// Frame draw duration samples and redraw count for `terminal_diagnostics`.
+    pub frame_timing: diagnostics::FrameTiming,
     pub theme: Theme,
     /// Effects to run before the loop waits again.
     pub effects: Vec<Effect>,
@@ -37,6 +39,7 @@ impl Client {
             store,
             view: ViewState::new(),
             timing: timing::InputTiming::default(),
+            frame_timing: diagnostics::FrameTiming::default(),
             theme,
             effects: Vec::new(),
             writes: Vec::new(),
@@ -251,7 +254,9 @@ impl Client {
             drawn.changed = true;
             self.apply(ticked);
         }
+        let frame_started = Instant::now();
         drawn.report = draw(self);
+        self.frame_timing.record(frame_started.elapsed());
         if let Some((started, builds, repaints, rebuilds)) = metrics {
             self.store.debug.record("render.frame", || {
                 vec![

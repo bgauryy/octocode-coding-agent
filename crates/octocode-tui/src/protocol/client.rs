@@ -329,6 +329,9 @@ pub struct UiResponse {
     /// A `pickSession` answer: the session action label chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
+    /// A `terminal_diagnostics` answer: sanitized self-check diagnostic lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Vec<String>>,
 }
 
 /// Always `extension_ui_response`.
@@ -346,6 +349,15 @@ impl UiResponse {
             answer,
             key: None,
             action: None,
+            lines: None,
+        }
+    }
+
+    /// A `terminal_diagnostics` answer carrying sanitized diagnostic lines.
+    pub fn lines(id: impl Into<String>, lines: Vec<String>) -> Self {
+        Self {
+            lines: Some(lines),
+            ..Self::new(id, UiAnswer::Value(String::new()))
         }
     }
 }

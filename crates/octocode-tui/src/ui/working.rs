@@ -22,7 +22,7 @@ use crate::protocol::{Phase, PhaseScheduled, SessionStatus, UiState};
 use crate::store::status::{CompactionInfo, CompactionReason};
 use crate::store::transcript::Stage;
 use crate::text::{
-    format_duration, format_tokens, spans_width, str_width, truncate, truncate_line,
+    clip, format_duration, format_tokens, spans_width, str_width, truncate, truncate_line,
 };
 use crate::theme::Token;
 use crate::theme::glyphs::{self, Family};
@@ -91,10 +91,13 @@ fn countdown_seconds(until: f64, wall_ms: f64) -> u64 {
 }
 
 fn compaction_label(info: Option<&CompactionInfo>) -> String {
+    let ellipsis = crate::theme::glyphs::set().ellipsis;
     match info.map(|info| info.reason).unwrap_or_default() {
-        CompactionReason::Manual => "Compacting context…".to_string(),
-        CompactionReason::Threshold => "Auto-compacting…".to_string(),
-        CompactionReason::Overflow => "Context overflow detected, Auto-compacting…".to_string(),
+        CompactionReason::Manual => format!("Compacting context{ellipsis}"),
+        CompactionReason::Threshold => format!("Auto-compacting{ellipsis}"),
+        CompactionReason::Overflow => {
+            format!("Context overflow detected, Auto-compacting{ellipsis}")
+        }
     }
 }
 
@@ -106,7 +109,8 @@ fn compaction_message(info: Option<&CompactionInfo>) -> String {
     };
     let received = if info.received_chars > 0 {
         format!(
-            " · ~{} tokens received",
+            "{}~{} tokens received",
+            crate::theme::glyphs::set().sep,
             format_tokens((info.received_chars as f64 / CHARS_PER_TOKEN).ceil() as u64)
         )
     } else {
@@ -116,11 +120,6 @@ fn compaction_message(info: Option<&CompactionInfo>) -> String {
         "{label} {}{received}",
         format_duration(ms_duration(info.elapsed_ms))
     )
-}
-
-/// `clip(text, n)`: the text cut to `n` cells with an ellipsis.
-fn clip(text: &str, max: usize) -> String {
-    truncate(text, max).into_owned()
 }
 
 /// The mark of a pending phase: a timer waits (amber), work and a resume run.
@@ -187,7 +186,7 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
                 let again = if seconds > 0 {
                     format!("trying again in {seconds}s")
                 } else {
-                    "trying again…".to_string()
+                    format!("trying again{}", crate::theme::glyphs::set().ellipsis)
                 };
                 return Some(Model {
                     kind: Kind::Offline,
@@ -216,10 +215,11 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
             } else {
                 detail
             };
+            let ellipsis = crate::theme::glyphs::set().ellipsis;
             let counted = if seconds > 0 {
-                format!("{label} in {seconds}s…")
+                format!("{label} in {seconds}s{ellipsis}")
             } else {
-                format!("{label}…")
+                format!("{label}{ellipsis}")
             };
             return Some(Model {
                 kind: Kind::Retry,
@@ -256,7 +256,11 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
                 .to_string()
         };
         let detail = match host_quiet(ctx) {
-            Some(quiet) => format!("{detail} · host busy {}", format_duration(quiet)),
+            Some(quiet) => format!(
+                "{detail}{}host busy {}",
+                crate::theme::glyphs::set().sep,
+                format_duration(quiet)
+            ),
             None => detail,
         };
         return Some(Model {
@@ -273,7 +277,11 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
         // The host's words carry no countdown: the clock is Rust's own.
         Phase::Scheduled(PhaseScheduled {
             due_at: Some(due), ..
-        }) => format!(" · in {}", format_duration(ms_duration(due - ctx.wall_ms))),
+        }) => format!(
+            "{}in {}",
+            crate::theme::glyphs::set().sep,
+            format_duration(ms_duration(due - ctx.wall_ms))
+        ),
         _ => String::new(),
     };
     let clock = if let Some(started) = session.wait_started_at {
@@ -633,7 +641,8 @@ pub fn top_border(
     if status_width == 0 {
         return None;
     }
-    let overflow = (hidden > 0).then(|| format!(" ↑ {hidden} more "));
+    let overflow =
+        (hidden > 0).then(|| format!(" {} {hidden} more ", crate::theme::glyphs::set().arrow_up));
     let overflow_width = overflow.as_deref().map_or(0, str_width);
     let overflow_start = (isize::try_from(width).unwrap_or(0)
         - isize::try_from(overflow_width).unwrap_or(0))

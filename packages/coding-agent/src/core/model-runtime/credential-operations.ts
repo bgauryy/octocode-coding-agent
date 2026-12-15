@@ -7,6 +7,7 @@ import type {
 	MutableModels,
 } from "@octocodeai/octocode-ai";
 import { operationSignal, raceWithAbortSignal } from "@octocodeai/octocode-ai/utils/abort";
+import { withTimeoutSignal } from "@octocodeai/octocode-common/abort";
 import type { RuntimeCredentials } from "../runtime-credentials.ts";
 import type { ModelAvailability } from "./availability.ts";
 import type { ProviderLayers } from "./provider-layers.ts";
@@ -138,7 +139,9 @@ export class CredentialOperations {
 			try {
 				await this.host.models.logout(providerId, { signal });
 			} finally {
-				await this.synchronizeCredentialState(providerId, "logout", undefined, AbortSignal.timeout(15_000));
+				await withTimeoutSignal(15_000, undefined, (syncSignal) =>
+					this.synchronizeCredentialState(providerId, "logout", undefined, syncSignal),
+				);
 			}
 		});
 	}

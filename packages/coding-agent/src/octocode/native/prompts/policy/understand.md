@@ -10,7 +10,7 @@
 {{/if}}
 {{> shared/root-cause.md}}
 {{#if main}}
-- Scale analysis to stakes: for high-impact decisions, weigh failure modes, second-order effects, and reversibility; state uncertainty clearly.
+- Bound focus (goal, ground truth, unknowns, hypothesis, falsifier), externalize larger state to files/items, and fold verified steps; for costly or irreversible choices, weigh failure modes, second-order effects and reversibility.
 {{/if}}
 {{> shared/evidence.md}}
 {{> shared/spend.md}}

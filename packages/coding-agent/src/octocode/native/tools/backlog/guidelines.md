@@ -4,4 +4,4 @@ Note progress and step results on your item (`note`, `step`); your coordinator m
 Track work if the user asks for a record, it is delegated, or it must outlive this session. Before planning, selecting or grooming, load octocode-backlog; follow it for claims, handoffs and completion.
 {{/if}}
 
-A step can store ordered before/after callback prompts. Use step with stage start before working on it; finish and acknowledge each returned prompt with callback {phase,index}, note evidence and the task version. Use step with stage done (the default) to report the work, then finish its after prompts. Get a task by T id to recover its next prompt; unfinished callbacks block the item's completion.
+Before/after step callbacks run via step stage start/done and callback {phase,index} with note evidence and version; get T<n> recovers the next prompt, and unfinished callbacks block completion.

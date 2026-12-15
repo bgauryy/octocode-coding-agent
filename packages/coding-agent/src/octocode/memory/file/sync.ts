@@ -122,27 +122,31 @@ const noteScope = (store: MemoryStore, file: MemoryFileRef): Memory["scope"] =>
  */
 export function adoptFileLines(store: MemoryStore, file: MemoryFileRef, lines: readonly MemoryLine[]): number {
 	const held = new Set(store.titles().map((memory) => normalizeTitle(memory.title)));
-	let created = 0;
-	for (const line of lines) {
-		const key = memoryLineKey(line.text);
-		if (held.has(key)) continue;
-		try {
-			store.set({
-				title: line.text,
-				kind: KIND_OF_SECTION[line.section],
-				scope: noteScope(store, file),
-				keywords: `memory-file ${line.section.toLowerCase()} ${line.date ?? ""}`.trim(),
-				pinned: line.pinned,
-				author: authorOfSource(line.source),
-			});
-			held.add(key);
-			created++;
-		} catch (error) {
-			// A similar note already holds it; the database refuses a second.
-			if (!(error instanceof MemoryError)) throw error;
+	const missing = lines.filter((line) => !held.has(memoryLineKey(line.text)));
+	if (missing.length === 0) return 0;
+	return store.batch(() => {
+		let created = 0;
+		for (const line of missing) {
+			const key = memoryLineKey(line.text);
+			if (held.has(key)) continue;
+			try {
+				store.set({
+					title: line.text,
+					kind: KIND_OF_SECTION[line.section],
+					scope: noteScope(store, file),
+					keywords: `memory-file ${line.section.toLowerCase()} ${line.date ?? ""}`.trim(),
+					pinned: line.pinned,
+					author: authorOfSource(line.source),
+				});
+				held.add(key);
+				created++;
+			} catch (error) {
+				// A similar note already holds it; the database refuses a second.
+				if (!(error instanceof MemoryError)) throw error;
+			}
 		}
-	}
-	return created;
+		return created;
+	});
 }
 
 /**

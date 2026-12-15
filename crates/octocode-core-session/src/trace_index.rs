@@ -26,8 +26,8 @@ fn same_layer(left: &Value, right: &Value) -> bool {
         .all(|field| left.get(*field) == right.get(*field))
 }
 
-fn layers_of(trace: &Value) -> Option<&Vec<Value>> {
-    trace.get("layers").and_then(Value::as_array)
+fn layers_of(trace: &Value) -> Option<&[Value]> {
+    trace.get("layers")?.as_array().map(Vec::as_slice)
 }
 
 fn shared_prefix(left: &[Value], right: &[Value]) -> usize {
@@ -70,11 +70,7 @@ impl TraceIndex {
     fn best_base(&self, layers: &[Value]) -> Option<(&str, usize)> {
         let mut best: Option<(&str, usize)> = None;
         for id in self.recent.iter().rev() {
-            let base = self
-                .by_entry
-                .get(id)
-                .and_then(layers_of)
-                .map_or(&[][..], Vec::as_slice);
+            let base = self.by_entry.get(id).and_then(layers_of).unwrap_or(&[]);
             let keep = shared_prefix(base, layers);
             if keep > best.map_or(0, |(_, kept)| kept) {
                 best = Some((id, keep));

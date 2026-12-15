@@ -37,6 +37,10 @@ pub enum Target {
     ThinkingToggle(CellId, usize),
     /// The "jump to bottom" pill.
     JumpToBottom,
+    /// A code fence's `[copy]` button: a click copies the raw code.
+    CopyCode(String),
+    /// The header of a batch of read-only tool calls: a click folds or unfolds the batch.
+    BatchToggle(CellId),
     /// A hyperlink (OSC 8 is emitted over its cells; a click asks the host to open it).
     Link { url: String },
     /// A workspace path (`path:line`); a click asks the host to open it.

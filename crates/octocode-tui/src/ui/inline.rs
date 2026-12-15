@@ -132,6 +132,16 @@ fn commit_rows(
         if !all && !settled(cell) {
             break;
         }
+        // A run of read-only calls is one row anchored at its first call: it waits while a call runs or a later call
+        // of the streaming reply could still join it.
+        if !all
+            && ctx
+                .store
+                .transcript
+                .tool_batch_open(&cell.id, ctx.store.session.streaming)
+        {
+            break;
+        }
         let layout = view.transcript.cache.get(cell, ctx, width);
         if !all && layout.animated.is_some() {
             break;

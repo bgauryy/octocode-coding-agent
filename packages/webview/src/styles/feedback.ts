@@ -3,12 +3,12 @@ export const FEEDBACK_CSS = `/* Loaders and run state */
 .spinner { display: inline-block; flex-shrink: 0; border: 2px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; border-radius: 50%; animation: spin .7s linear infinite; }
 .btn.is-loading { cursor: progress; opacity: .85; }
 .skeleton { display: grid; gap: 12px; }
-.skeleton-line { display: block; border-radius: var(--radius-sm); background: var(--surface-3); }
-.skeleton-line, .pf-skel { animation: skeleton-breathe 1.4s ease-in-out 2; }
+.skeleton-line { display: block; border-radius: var(--radius-sm); background: linear-gradient(90deg, var(--surface-3) 20%, color-mix(in srgb, var(--accent) 10%, var(--surface-2)) 50%, var(--surface-3) 80%); background-size: 220% 100%; }
+.skeleton-line, .pf-skel { animation: skeleton-shimmer 1.6s var(--ease) infinite; }
 .skeleton-card { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--border-soft); border-radius: var(--radius); background: var(--surface); }
 .skeleton-list { display: grid; gap: 10px; }
 .skeleton-board .column { min-height: 240px; }
-@keyframes skeleton-breathe { 50% { opacity: .65; } }
+@keyframes skeleton-shimmer { from { background-position: 100% 50%; } to { background-position: -100% 50%; } }
 .view-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .segmented button .icon { opacity: .8; }
 .run-indicator { --run-tone: var(--accent); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: 12px; min-width: 0; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--run-tone) 28%, var(--border)); border-inline-start: 3px solid var(--run-tone); border-radius: var(--radius); background: color-mix(in srgb, var(--run-tone) 6%, var(--surface)); font-size: var(--fs-sm); transition: background-color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease); }

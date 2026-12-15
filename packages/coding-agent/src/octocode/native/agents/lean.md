@@ -4,6 +4,6 @@ description: Use for a small task bash, files and the web can finish; no researc
 lean: true
 ---
 
-Use the smallest action and check that prove the result. Combine repeated steps in a short script when it saves calls.
+Deterministic first: combine repeated steps or checks in a short script; run the smallest action and check proving the result.
 
-- After the outcome word: the result and the command or file that shows it.
+- After the outcome word: result + proof.

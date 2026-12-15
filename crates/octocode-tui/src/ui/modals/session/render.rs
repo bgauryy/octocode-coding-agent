@@ -44,18 +44,12 @@ impl SessionLayer {
                 parts.push((plain(cost), Some(2)));
             }
             if let Some(children) = extras.children.filter(|n| *n > 0) {
-                parts.push((
-                    format!("{children} agent{}", if children == 1 { "" } else { "s" }),
-                    Some(3),
-                ));
+                parts.push((crate::text::plural(children, "agent"), Some(3)));
             }
             if let Some(files) = extras.files.filter(|n| *n > 0)
                 && !narrow
             {
-                parts.push((
-                    format!("{files} file{}", if files == 1 { "" } else { "s" }),
-                    Some(9),
-                ));
+                parts.push((crate::text::plural(files, "file"), Some(9)));
             }
             if !extras.items.is_empty() {
                 parts.push((plain(&extras.items.join(" ")), None));
@@ -65,14 +59,12 @@ impl SessionLayer {
             }
         }
         parts.push((format!("{} msgs", info.message_count), Some(1)));
-        let join = |parts: &[(String, Option<u8>)]| {
-            parts
-                .iter()
-                .map(|(text, _)| text.as_str())
-                .collect::<Vec<_>>()
-                .join(glyphs::set().sep)
-        };
-        while str_width(&join(&parts)) > room {
+        let sep = glyphs::set().sep;
+        let sep_width = str_width(sep);
+        let mut widths: Vec<usize> = parts.iter().map(|(text, _)| str_width(text)).collect();
+        let mut total_width: usize =
+            widths.iter().sum::<usize>() + sep_width * parts.len().saturating_sub(1);
+        while total_width > room {
             let worst = parts
                 .iter()
                 .enumerate()
@@ -84,11 +76,21 @@ impl SessionLayer {
             match worst {
                 Some((index, _)) => {
                     parts.remove(index);
+                    let removed_w = widths.remove(index);
+                    total_width = total_width.saturating_sub(removed_w);
+                    if !parts.is_empty() {
+                        total_width = total_width.saturating_sub(sep_width);
+                    }
                 }
                 None => break,
             }
         }
-        truncate(&join(&parts), room.max(1)).into_owned()
+        let joined = parts
+            .iter()
+            .map(|(text, _)| text.as_str())
+            .collect::<Vec<_>>()
+            .join(sep);
+        truncate(&joined, room.max(1)).into_owned()
     }
 
     /// The two lines of a row without the cursor; `width` is the list's (`renderSessionRow`).
@@ -289,15 +291,16 @@ impl SessionLayer {
                 if span.is_empty() {
                     when
                 } else {
-                    format!("{when} · ran {span}")
+                    format!("{when}{}ran {span}", crate::theme::glyphs::set().sep)
                 },
             ));
         }
         lines.push(field(
             "Active",
             format!(
-                "{} · {} msgs",
+                "{}{}{} msgs",
                 format_age(row.modified, ctx.wall_ms),
+                crate::theme::glyphs::set().sep,
                 info.message_count
             ),
         ));
@@ -318,17 +321,14 @@ impl SessionLayer {
                 details.push(plain(item));
             }
             if let Some(files) = extras.files.filter(|n| *n > 0) {
-                details.push(format!("{files} file{}", if files == 1 { "" } else { "s" }));
+                details.push(crate::text::plural(files, "file"));
             }
             details.extend(extras.items.iter().map(|item| plain(item)));
             if let Some(agent) = extras.agent.as_deref().filter(|a| !a.is_empty()) {
                 details.push(plain(agent));
             }
             if let Some(children) = extras.children.filter(|n| *n > 0) {
-                details.push(format!(
-                    "{children} child agent{}",
-                    if children == 1 { "" } else { "s" }
-                ));
+                details.push(crate::text::plural(children, "child agent"));
             }
         }
         if !details.is_empty() {
@@ -376,6 +376,13 @@ impl Component for SessionLayer {
             if index > 0 {
                 spans.push(Span::styled(glyphs::set().sep, theme.style(Token::Muted)));
             }
+            if self.awaiting
+                && text.starts_with("loading")
+                && let Some(loader) =
+                    crate::ui::design::brand_loader_span(ctx, glyphs::Family::Braille)
+            {
+                spans.push(loader);
+            }
             spans.push(Span::styled(text.clone(), theme.style(*token)));
         }
         let facts_line = truncate_line(&Line::from(spans), inner_width);
@@ -384,14 +391,11 @@ impl Component for SessionLayer {
         header.extend(facts_line.spans);
         draw_lines(areas.header, &[Line::from(header)], buf);
         if areas.search.height > 0 && !in_menu {
-            draw_search(
-                ctx,
-                areas.search,
-                &self.query,
-                "re:<regex> · \"exact phrase\"",
-                buf,
-                view,
+            let placeholder = format!(
+                "re:<regex>{}\"exact phrase\"",
+                crate::theme::glyphs::set().sep
             );
+            draw_search(ctx, areas.search, &self.query, &placeholder, buf, view);
         }
         let body_width = usize::from(areas.body.width);
         let mut range = None;
@@ -487,10 +491,10 @@ impl Component for SessionLayer {
                 } else if self.awaiting && rows.is_empty() {
                     draw_lines(
                         areas.body,
-                        &[empty_line(
+                        &[crate::ui::design::loading_line(
                             ctx,
+                            2,
                             &format!("Loading{}", crate::theme::glyphs::set().ellipsis),
-                            None,
                         )],
                         buf,
                     );
@@ -551,8 +555,9 @@ impl Component for SessionLayer {
                 };
                 Line::from(Span::styled(
                     format!(
-                        "Delete {what}? {} confirm · {} cancel",
+                        "Delete {what}? {} confirm{}{} cancel",
                         key_text(ctx.store, cmd::SELECT_CONFIRM),
+                        crate::theme::glyphs::set().sep,
                         key_text(ctx.store, cmd::SELECT_CANCEL)
                     ),
                     theme.style(Token::Error),
@@ -586,6 +591,12 @@ impl Component for SessionLayer {
             ),
         };
         draw_lines(areas.hint, &[truncate_line(&line, hint_width)], buf);
+    }
+
+    fn next_frame_in(&self, ctx: &Ctx<'_>, _view: &ViewState) -> Option<std::time::Duration> {
+        let busy = self.awaiting || matches!(self.mode, Mode::Deleting(_) | Mode::Renaming(_));
+        busy.then(|| crate::ui::design::brand_loader_frame_in(ctx, glyphs::Family::Braille))
+            .flatten()
     }
 }
 

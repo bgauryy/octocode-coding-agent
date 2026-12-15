@@ -118,9 +118,16 @@ fn apply_event(store: &mut Store, event: ApplicationEvent) -> Result<Vec<Effect>
                 });
             applied.ok_or("delta for an unknown message")??;
         }
-        ApplicationEvent::ToolStarted(event) => upsert_tool(store, event, ToolPhase::Running),
-        ApplicationEvent::ToolProgress(event) => upsert_tool(store, event, ToolPhase::Running),
-        ApplicationEvent::ToolCompleted(event) => upsert_tool(store, event, ToolPhase::Completed),
+        ApplicationEvent::ToolStarted(event) => {
+            upsert_tool(store, event, ToolPhase::Running);
+        }
+        ApplicationEvent::ToolProgress(event) => {
+            upsert_tool(store, event, ToolPhase::Running);
+        }
+        ApplicationEvent::ToolCompleted(event) => {
+            let id = upsert_tool(store, event, ToolPhase::Completed);
+            effects.extend(super::super::history::tool_requests(store, &id));
+        }
         ApplicationEvent::RunStarted(event) => {
             store.session.run_id = Some(event.run_id);
             store.session.streaming = true;
@@ -427,7 +434,7 @@ fn merge_data(kept: ToolData, incoming: ToolData) -> ToolData {
     }
 }
 
-fn upsert_tool(store: &mut Store, event: ToolEvent, phase: ToolPhase) {
+fn upsert_tool(store: &mut Store, event: ToolEvent, phase: ToolPhase) -> CellId {
     let id = CellId::Tool(event.tool_call_id.clone());
     let previous = store
         .transcript
@@ -469,5 +476,6 @@ fn upsert_tool(store: &mut Store, event: ToolEvent, phase: ToolPhase) {
     let key = store.transcript.wire_key(&id, order);
     store
         .transcript
-        .upsert(id, key, CellBody::Tool(Box::new(tool)));
+        .upsert(id.clone(), key, CellBody::Tool(Box::new(tool)));
+    id
 }

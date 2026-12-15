@@ -539,7 +539,7 @@ pub fn empty_line(ctx: &Ctx<'_>, text: &str, recover: Option<&str>) -> Line<'sta
     )];
     if let Some(recover) = recover {
         spans.push(Span::styled(
-            format!(" · {recover}"),
+            format!("{}{recover}", crate::theme::glyphs::set().sep),
             ctx.theme.style(Token::Muted),
         ));
     }
@@ -628,8 +628,10 @@ pub trait PickSource {
     fn confirm(&mut self, id: usize, store: &Store) -> Vec<Action>;
 
     /// The selection moved to entry `id` (a live preview).
-    fn moved(&mut self, _id: usize, _store: &Store) -> Vec<Action> {
-        Vec::new()
+    /// Returns `(actions, changed)` where `changed` is `true` only when moving mutated source state
+    /// that invalidates built entries.
+    fn moved(&mut self, _id: usize, _store: &Store) -> (Vec<Action>, bool) {
+        (Vec::new(), false)
     }
 
     /// Actions that run when the picker is cancelled (before it closes).
@@ -930,20 +932,16 @@ impl<S: PickSource> PickerLayer<S> {
         }
     }
 
-    /// The ids of the entries listed now.
-    fn ids(&self, store: &Store) -> Option<Vec<usize>> {
-        self.with_built(store, None, |entries, _| {
-            entries.map(|entries| entries.iter().map(|entry| entry.id).collect())
-        })
-    }
-
     fn close(&self) -> Action {
         Action::Overlay(OverlayAction::Close(self.id))
     }
 
     fn current(&self, store: &Store) -> Option<usize> {
-        self.ids(store)
-            .and_then(|ids| ids.get(self.selected).copied())
+        self.with_built(store, None, |entries, _| {
+            entries
+                .and_then(|entries| entries.get(self.selected))
+                .map(|entry| entry.id)
+        })
     }
 
     fn confirm_selected(&mut self, store: &Store) -> KeyOutcome {
@@ -967,8 +965,11 @@ impl<S: PickSource> PickerLayer<S> {
 
     fn after_move_with(&mut self, store: &Store, mut actions: Vec<Action>) -> KeyOutcome {
         if let Some(id) = self.current(store) {
-            actions.extend(self.source.moved(id, store));
-            self.epoch += 1;
+            let (more, changed) = self.source.moved(id, store);
+            actions.extend(more);
+            if changed {
+                self.epoch += 1;
+            }
         }
         KeyOutcome::Consumed(actions)
     }
@@ -1011,7 +1012,7 @@ impl<S: PickSource> PickerLayer<S> {
     }
 
     fn count(&self, store: &Store) -> usize {
-        self.ids(store).map_or(0, |ids| ids.len())
+        self.with_built(store, None, |entries, _| entries.map_or(0, <[Entry]>::len))
     }
 }
 
@@ -1053,10 +1054,10 @@ impl<S: PickSource> Component for PickerLayer<S> {
             match entries {
                 None => draw_lines(
                     areas.body,
-                    &[empty_line(
+                    &[crate::ui::design::loading_line(
                         ctx,
+                        2,
                         &format!("Loading{}", crate::theme::glyphs::set().ellipsis),
-                        None,
                     )],
                     buf,
                 ),
@@ -1095,6 +1096,15 @@ impl<S: PickSource> Component for PickerLayer<S> {
                 buf,
             );
         });
+    }
+
+    fn next_frame_in(&self, ctx: &Ctx<'_>, _view: &ViewState) -> Option<std::time::Duration> {
+        let loading = self.with_built(ctx.store, None, |entries, _| entries.is_none());
+        loading
+            .then(|| {
+                crate::ui::design::brand_loader_frame_in(ctx, crate::theme::glyphs::Family::Braille)
+            })
+            .flatten()
     }
 }
 
@@ -1502,6 +1512,80 @@ mod tests {
             rows.get(selected + 1).is_some_and(|row| row.contains("a6")),
             "{shown}"
         );
+    }
+
+    #[test]
+    fn cursor_movement_reuses_built_cache_and_keeps_epoch_constant() {
+        struct Counted {
+            words: Vec<&'static str>,
+            builds: Cell<usize>,
+        }
+        impl PickSource for Counted {
+            fn title(&self, _store: &Store) -> String {
+                "Counted".into()
+            }
+            fn entries(&self, ctx: &Ctx<'_>, query: &str) -> Option<Vec<Entry>> {
+                self.builds.set(self.builds.get() + 1);
+                Some(
+                    self.words
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, word)| word.contains(query))
+                        .map(|(id, word)| {
+                            Entry::new(
+                                id,
+                                Line::from(Span::styled(
+                                    word.to_string(),
+                                    ctx.theme.style(Token::Text),
+                                )),
+                            )
+                            .label(0)
+                        })
+                        .collect(),
+                )
+            }
+            fn stamp(&self, _store: &Store) -> Option<u64> {
+                Some(1)
+            }
+            fn confirm(&mut self, _id: usize, _store: &Store) -> Vec<Action> {
+                Vec::new()
+            }
+            fn hints(&self, _store: &Store, _has_rows: bool, _query: &str) -> Vec<Hint> {
+                vec![hint("esc", "cancel", 0)]
+            }
+        }
+
+        let store = Store::new();
+        let mut layer = PickerLayer::new(
+            7,
+            Counted {
+                words: vec!["alpha", "beta", "gamma", "delta"],
+                builds: Cell::new(0),
+            },
+        );
+        layer.sync(&store);
+        // First themed draw populates `self.built`.
+        super::testing::draw(&layer, &store, 60, 16);
+        let builds_after_draw = layer.source.builds.get();
+        let epoch_after_draw = layer.epoch;
+
+        layer.handle_key(&super::testing::key(KeyCode::Down), &store);
+        assert_eq!(layer.selected, 1);
+        assert_eq!(layer.epoch, epoch_after_draw);
+        super::testing::draw(&layer, &store, 60, 16);
+        assert_eq!(layer.source.builds.get(), builds_after_draw);
+
+        layer.handle_key(&super::testing::key(KeyCode::Down), &store);
+        assert_eq!(layer.selected, 2);
+        assert_eq!(layer.epoch, epoch_after_draw);
+        super::testing::draw(&layer, &store, 60, 16);
+        assert_eq!(layer.source.builds.get(), builds_after_draw);
+
+        layer.handle_key(&super::testing::key(KeyCode::Up), &store);
+        assert_eq!(layer.selected, 1);
+        assert_eq!(layer.epoch, epoch_after_draw);
+        super::testing::draw(&layer, &store, 60, 16);
+        assert_eq!(layer.source.builds.get(), builds_after_draw);
     }
 }
 

@@ -66,7 +66,7 @@ function settleAll(state: Running, error: Error): void {
 
 function start(file: string): Running {
 	const state: Running = { file, ready: false, pending: new Map() };
-	const worker = new Worker(entry(), { workerData: { file } });
+	const worker = new Worker(entry(), { workerData: { file }, stdout: true, stderr: true });
 	state.worker = worker;
 	worker.on(
 		"message",

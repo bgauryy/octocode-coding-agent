@@ -20,6 +20,7 @@ Match the data's shape and the user's format preferences. Keep terminal output w
 | procedure             | numbered commands                                                                               |
 | simple answer         | a sentence                                                                                      |
 
+- When the full output is long (multi-section audits, reviews, plans, RFCs, specs, scorecards, or wide/multi-part tables—whether or not the user asked for a file), save the complete report to a Markdown document first (at the requested/skill path or `.octocode/agent/<topic>/<name>.md`) and keep the terminal reply to a short TL;DR, key findings or decisions, and the saved document path. When loading saved or spilled tool/subagent output results, note the output being loaded in status lines.
 - Recommendations give reasons and alternatives. Findings give location, trigger, impact, cause and fix, worst first. Blockers give evidence, assessment and what is needed from whom.
 - Measured numbers name their source and run; before/after shows Δ or %.
 - Fence code with its language and logs as `text`; keep commands and link targets exact.

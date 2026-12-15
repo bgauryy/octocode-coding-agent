@@ -5,7 +5,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Ordered<'a> {
     pub(super) list: Vec<Listed<'a>>,
-    pub(super) nodes: Vec<Node>,
+    pub(super) nodes: std::rc::Rc<Vec<Node>>,
 }
 
 impl SessionLayer {
@@ -15,6 +15,81 @@ impl SessionLayer {
         store: &'a Store,
         levels: usize,
     ) -> Result<Ordered<'a>, String> {
+        let group = self.group_mode();
+        let sessions_rev = store.overlay.data.sessions_rev;
+        let removal_rev = store.overlay.data.session_removal_rev;
+        let sessions_len = store.overlay.data.sessions.as_ref().map_or(0, Vec::len);
+        let extras_len = store.overlay.data.session_extras.len();
+        let mut cache = self.order_cache.borrow_mut();
+        let hit = cache.as_ref().is_some_and(|cached| {
+            let k = &cached.key;
+            k.sort == self.sort
+                && k.group == group
+                && k.named_only == self.named_only
+                && k.levels == levels
+                && k.awaiting == self.awaiting
+                && k.list_failed == self.list_failed
+                && k.sessions_rev == sessions_rev
+                && k.removal_rev == removal_rev
+                && k.sessions == sessions_len
+                && k.extras == extras_len
+                && k.query == self.query
+                && k.searched == self.searched
+                && k.only == self.only_sorted
+        });
+        if !hit {
+            let key = OrderKey {
+                query: self.query.clone(),
+                sort: self.sort,
+                group,
+                named_only: self.named_only,
+                levels,
+                awaiting: self.awaiting,
+                list_failed: self.list_failed,
+                searched: self.searched.clone(),
+                sessions_rev,
+                removal_rev,
+                sessions: sessions_len,
+                extras: extras_len,
+                only: self.only_sorted.clone(),
+            };
+            let result = self.compute_order(store, levels).map(|order| {
+                let list = order
+                    .list
+                    .iter()
+                    .map(|listed| (listed.slot, listed.modified, listed.transcript_only))
+                    .collect();
+                (list, order.nodes)
+            });
+            *cache = Some(CachedOrder { key, result });
+        }
+        let cached = cache.as_ref().ok_or_else(String::new)?;
+        let (listed, nodes) = cached.result.as_ref().map_err(Clone::clone)?;
+        let sessions = store.overlay.data.sessions.as_deref().unwrap_or_default();
+        let list: Vec<Listed<'a>> = listed
+            .iter()
+            .filter_map(|&(slot, modified, transcript_only)| {
+                Some(Listed {
+                    info: sessions.get(slot)?,
+                    slot,
+                    modified,
+                    transcript_only,
+                })
+            })
+            .collect();
+        // A key that missed a change would leave the order pointing past the sessions: order them again instead.
+        if list.len() != listed.len() || nodes.iter().any(|node| node.index >= list.len()) {
+            drop(cache);
+            *self.order_cache.borrow_mut() = None;
+            return self.compute_order(store, levels);
+        }
+        Ok(Ordered {
+            list,
+            nodes: std::rc::Rc::clone(nodes),
+        })
+    }
+
+    fn compute_order<'a>(&self, store: &'a Store, levels: usize) -> Result<Ordered<'a>, String> {
         let query = if self.query.trim().is_empty() {
             None
         } else {
@@ -37,14 +112,16 @@ impl SessionLayer {
         };
         let mut list: Vec<Listed<'a>> = sessions
             .iter()
-            .filter(|info| {
+            .enumerate()
+            .filter(|(_, info)| {
                 self.only
                     .as_ref()
                     .is_none_or(|only| only.contains(&info.path) || only.contains(&info.id))
             })
-            .filter(|info| !self.named_only || has_name(info))
-            .map(|info| Listed {
+            .filter(|(_, info)| !self.named_only || has_name(info))
+            .map(|(slot, info)| Listed {
                 info,
+                slot,
                 modified: parse_iso_ms(&info.modified).unwrap_or(0.0),
                 transcript_only: false,
             })
@@ -89,7 +166,10 @@ impl SessionLayer {
             }
             nodes.extend(folders.into_iter().flatten());
         }
-        Ok(Ordered { list, nodes })
+        Ok(Ordered {
+            list,
+            nodes: std::rc::Rc::new(nodes),
+        })
     }
 
     /// The rows for the current search, sort and filters, or the search error.

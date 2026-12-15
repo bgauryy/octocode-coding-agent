@@ -3,6 +3,7 @@ import { RETRY_CANCELLED_ENTRY } from "../../agent-session/types.ts";
 import type { AgentSessionEvent } from "../../agent-session/types.ts";
 import { compactionSummaryDisplay } from "../../messages.ts";
 import type { SessionEntry } from "../../session-manager.ts";
+import { TURN_ACTIVITY_KEYS } from "@octocodeai/octocode-contracts";
 import { asRecord } from "@octocodeai/octocode-contracts/guards";
 import { formatDuration } from "../../../utils/duration.ts";
 
@@ -155,20 +156,7 @@ export function entryActivity(entry: SessionEntry): ActivityData | undefined {
 					text: typeof note.text === "string" && note.text ? note.text : `Worked ${formatDuration(note.ms)}`,
 					data: {
 						customType: entry.customType,
-						...pick(note, [
-							"ms",
-							"waitedMs",
-							"tools",
-							"agents",
-							"cost",
-							"unpriced",
-							"cache",
-							"dropped",
-							"open",
-							"state",
-							"files",
-							"costText",
-						]),
+						...pick(note, TURN_ACTIVITY_KEYS),
 					},
 				};
 			// A memory pass (`octocode/memory/file/passes.ts`): the line the user was told; a failed pass is a failure.

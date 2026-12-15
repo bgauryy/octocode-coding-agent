@@ -67,7 +67,32 @@ pub(super) fn reason_is_cut(reason: &str, width: usize) -> bool {
     reason_text(reason).is_some_and(|text| str_width(&text) > width.saturating_sub(2))
 }
 
-/// The reason row: `↳ reason` in italic `toolReason`; one line collapsed with a count of what was cut, wrapped open.
+/// The secondary tier of a reason line: the `↳` mark keeps the `toolReason` hue as a quiet pointer, the words read in
+/// italic `muted`, below the card's title and above its dim hints.
+fn reason_line(text: String, detail: Option<String>, ctx: &Ctx<'_>) -> Line<'static> {
+    let theme = ctx.theme;
+    let italic = crate::ui::design::Emphasis::Italic;
+    let mark = glyphs::set().reason;
+    let mut spans = match text.strip_prefix(mark) {
+        Some(rest) => vec![
+            Span::styled(mark.to_string(), theme.style(Token::ToolReason)),
+            Span::styled(
+                rest.to_string(),
+                theme.style(Token::Muted).emphasize(italic),
+            ),
+        ],
+        None => vec![Span::styled(
+            text,
+            theme.style(Token::Muted).emphasize(italic),
+        )],
+    };
+    spans.extend(
+        detail.map(|detail| Span::styled(detail, theme.style(Token::Dim).emphasize(italic))),
+    );
+    Line::from(spans)
+}
+
+/// The reason row: `↳ reason` (see [`reason_line`]); one line collapsed with a count of what was cut, wrapped open.
 pub(super) fn reason_rows(
     reason: &str,
     ctx: &Ctx<'_>,
@@ -77,17 +102,7 @@ pub(super) fn reason_rows(
     let Some(text) = reason_text(reason) else {
         return Vec::new();
     };
-    let style = ctx
-        .theme
-        .style(Token::ToolReason)
-        .emphasize(crate::ui::design::Emphasis::Italic);
-    reason_lines(
-        vec![Line::from(Span::styled(text, style))],
-        0,
-        ctx,
-        open,
-        width,
-    )
+    reason_lines(vec![reason_line(text, None, ctx)], 0, ctx, open, width)
 }
 
 /// The block the host puts first in a call's preface for a call with several queries (`reasonListBlock`): a `list`
@@ -116,14 +131,6 @@ pub(super) fn query_reason_rows(
     open: bool,
     width: usize,
 ) -> Vec<Line<'static>> {
-    let goal = ctx
-        .theme
-        .style(Token::ToolReason)
-        .emphasize(crate::ui::design::Emphasis::Italic);
-    let rest = ctx
-        .theme
-        .style(Token::Dim)
-        .emphasize(crate::ui::design::Emphasis::Italic);
     let mut queries = 0usize;
     let mut hidden = 0usize;
     let mut lines = Vec::new();
@@ -139,9 +146,7 @@ pub(super) fn query_reason_rows(
             }
         }
         let (lead, detail) = reason_item_parts(item);
-        let mut spans = vec![Span::styled(lead, goal)];
-        spans.extend(detail.map(|detail| Span::styled(detail, rest)));
-        lines.push(Line::from(spans));
+        lines.push(reason_line(lead, detail, ctx));
     }
     reason_lines(lines, hidden, ctx, open, width)
 }

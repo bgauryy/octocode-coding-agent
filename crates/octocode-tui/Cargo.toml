@@ -1,9 +1,9 @@
 [package]
 name = "octocode-tui"
 version.workspace = true
-edition = "2024"
+edition.workspace = true
 description = "Rust Ratatui terminal UI for Octocode coding agent"
-license = "MIT"
+license.workspace = true
 
 [[bin]]
 name = "octocode-tui"
@@ -21,41 +21,37 @@ arboard = "3"
 # Imported as `ratatui::crossterm`; listed here only to enable `bracketed-paste` on the same crate instance. Input is
 # read and decoded by the client itself (`terminal/input.rs`), not by crossterm's event reader.
 crossterm = { version = "0.29.0", features = ["bracketed-paste"] }
-ignore = "0.4"
+ignore = { workspace = true }
 # Display text bounds shared with the application projection (`text`).
 octocode-core-app = { path = "../octocode-core-app" }
 # Image blocks: formats match APPLICATION_IMAGE_MIME_TYPES.
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+image = { workspace = true }
 nucleo-matcher = "0.3"
 pulldown-cmark = { version = "0.13", default-features = false }
 # `unstable-backend-writer`: the guard hands each frame's bytes to the output queue as one write (`terminal/output.rs`).
 ratatui = { version = "0.30.2", features = ["unstable-backend-writer"] }
 # Default features off: `chafa-dyn` needs libchafa at build time. Render with `SlicedImage`.
 ratatui-image = { version = "11.1.0", default-features = false, features = ["crossterm"] }
-serde = { version = "1", features = ["derive"] }
+serde = { workspace = true }
 # Tool arguments keep the model's key order (`preserve_order`, as the workspace declares it).
 serde_json = { workspace = true }
 # Pure-Rust regex backend (fancy-regex): no oniguruma, no C toolchain.
-syntect = { version = "5.3", default-features = false, features = [
-	"parsing",
-	"default-syntaxes",
-	"regex-fancy",
-] }
-tokio = { version = "1", features = ["rt", "macros", "sync", "time", "net", "io-util", "signal"] }
-unicode-segmentation = "1.13"
+syntect = { version = "5.3", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
+tokio = { workspace = true, features = ["rt", "macros", "sync", "time", "net", "io-util", "signal"] }
+unicode-segmentation = { workspace = true }
 unicode-width = "0.2"
 # OSC 8 destination validation (TS uses URL.canParse).
 url = "2.5"
 
 [target.'cfg(unix)'.dependencies]
 # SIGTSTP for Ctrl+Z suspend (terminal/suspend.rs); the input reader's select and reads (terminal/input/reader.rs).
-libc = "0.2"
+libc = { workspace = true }
 # The exit backstop's signal thread (terminal/exit.rs), beside tokio's handlers on the same registry.
 signal-hook = "0.3"
 
 [dev-dependencies]
 insta = "1.49"
-tokio = { version = "1", features = [
+tokio = { workspace = true, features = [
 	"rt-multi-thread",
 	"macros",
 	"sync",

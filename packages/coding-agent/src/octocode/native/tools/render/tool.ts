@@ -63,7 +63,7 @@ export function registerRender(api: FeatureSetup, options: { isSubagent: boolean
 			roleVariant: true,
 			label: "Render",
 			promptSnippet: renderPrompt("tools/render/snippet.md"),
-			description: "Show a status or table; ask a confirm or form. permission: true waits for the user's accept.",
+			description: "Show a live status or table on screen; ask confirm/form (permission: true waits to proceed).",
 			parameters,
 			async execute(_id, params, signal, _onUpdate, ctx) {
 				const call = params as RenderParams;

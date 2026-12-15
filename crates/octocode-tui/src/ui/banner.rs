@@ -233,7 +233,7 @@ impl Summary {
         let fit = usize::from(width.max(1));
         let mut rows: usize = 1;
         for row in &self.rows {
-            rows += 1;
+            rows += row_title(row, Span::raw("▲"), Style::default(), fit).len();
             for detail in &row.detail {
                 rows += crate::text::wrap_plain(
                     detail,
@@ -256,6 +256,19 @@ fn unmarked(title: &str) -> String {
             matches!(c, '⚠' | '▲' | '✗' | '✓' | '!' | '\u{fe0e}' | '\u{fe0f}') || c.is_whitespace()
         })
         .to_string()
+}
+
+/// One entry's title and fix command, wrapped under a hanging indent so no part is cut off (and a copy keeps it all).
+fn row_title(row: &WarnRow, mark: Span<'static>, dim: Style, fit: usize) -> Vec<Line<'static>> {
+    let mut spans = vec![mark, Span::raw(format!(" {}", row.title))];
+    if let Some(command) = &row.command {
+        spans.push(Span::styled(format!("{}{command}", glyphs::set().sep), dim));
+    }
+    crate::text::wrap_line(
+        &Line::from(spans),
+        u16::try_from(fit).unwrap_or(u16::MAX),
+        &crate::text::WrapOptions::with(vec![Span::raw("  ")], vec![Span::raw("    ")]),
+    )
 }
 
 fn summary_lines(theme: &Theme, summary: &Summary, fit: usize) -> Vec<Line<'static>> {
@@ -301,15 +314,12 @@ fn summary_lines(theme: &Theme, summary: &Summary, fit: usize) -> Vec<Line<'stat
         } else {
             (set.warning, Token::Warning)
         };
-        let mut spans = vec![
-            Span::raw("  "),
+        lines.extend(row_title(
+            row,
             Span::styled(mark.to_string(), theme.style(token)),
-            Span::raw(format!(" {}", row.title)),
-        ];
-        if let Some(command) = &row.command {
-            spans.push(Span::styled(format!("{}{command}", set.sep), dim));
-        }
-        lines.push(truncate_line(&Line::from(spans), fit));
+            dim,
+            fit,
+        ));
         for detail in &row.detail {
             lines.extend(crate::text::wrap_plain(
                 detail,
@@ -458,6 +468,7 @@ fn backlog_of(store: &Store) -> Option<BacklogRow> {
 #[derive(Debug, Clone, PartialEq)]
 struct Key {
     width: u16,
+    ascii: bool,
     mode: ColorMode,
     ramp: [Rgb; 4],
     styles: [Style; 7],
@@ -469,6 +480,7 @@ impl Key {
     fn of(theme: &Theme, width: u16, backlog: Option<BacklogRow>, summary: Tail) -> Self {
         Self {
             width,
+            ascii: glyphs::set().collapsed.is_ascii(),
             mode: theme.mode,
             ramp: BRAND.map(|token| theme.concrete(token)),
             styles: TEXT_TOKENS.map(|token| theme.style(token)),
@@ -684,7 +696,7 @@ fn build(
     let revealed = ((reveal.clamp(0.0, 1.0) * ART_WIDTH as f32).ceil() as usize).min(ART_WIDTH);
     // The spacer above the banner (`Spacer(1)`) is its first row.
     let mut lines: Vec<Line<'static>> = vec![Line::default()];
-    if width >= NARROW {
+    if width >= NARROW && !glyphs::set().collapsed.is_ascii() {
         let ramp = Ramp::of(theme);
         lines.extend(
             ART.iter()
@@ -1168,6 +1180,21 @@ mod tests {
         assert!(rows[5].starts_with("▲ 3 warnings"), "{rows:#?}");
         let narrow = rows_of(&store, 30);
         assert!(narrow.iter().all(|row| str_width(row) <= 30), "{narrow:#?}");
+    }
+
+    #[test]
+    fn a_long_warning_title_wraps_instead_of_being_cut_off() {
+        let mut store = settled();
+        let title =
+            "Saved default model not used: provider off. Using another provider instead of it";
+        store.session.meta.warnings = vec![entry("warning", title, Some("/fix"), 1.0)];
+        let rows = rows_of(&store, 40);
+        assert!(rows.iter().all(|row| str_width(row) <= 40), "{rows:#?}");
+        assert!(rows[4..].iter().all(|row| !row.contains('…')), "{rows:#?}");
+        let joined = rows[5..].join(" ");
+        for word in title.split_whitespace() {
+            assert!(joined.contains(word), "{word}: {rows:#?}");
+        }
     }
 
     #[test]

@@ -13,6 +13,74 @@ import { type BacklogToolDetails, backlogSummary } from "./tool-text.ts";
 /** The operations whose whole result is the body: the others start with a line the summary already says. */
 const isRead = (op: unknown): boolean => op === "list" || op === "get";
 
+type StepState = "pending" | "running" | "waiting" | "done" | "stopped";
+interface StepItem {
+	text: string;
+	state: StepState;
+	detail?: string;
+}
+
+const TASK_LINE = /^\s*(?:- )?(T\d+) \[(todo|ongoing|done|dropped)\] (.*)$/;
+const CHECK_LINE = /^\s*(?:- \[([ x~!-])\]|([☐▶✓✗⊘])) (.*)$/u;
+const WHY_LINE = /^\s+why: (.*)$/;
+const TASK_STATE: Record<string, StepState> = { todo: "pending", ongoing: "running", done: "done", dropped: "stopped" };
+const CHECK_STATE: Record<string, StepState> = {
+	" ": "pending",
+	x: "done",
+	"~": "running",
+	"!": "waiting",
+	"-": "stopped",
+	"☐": "pending",
+	"▶": "running",
+	"✓": "done",
+	"✗": "stopped",
+	"⊘": "stopped",
+};
+const BLOCKED = /\((?:blocked by|waiting)[^)]*\)/i;
+
+/** One step line as a list item: the task id and goal, with its result (` — …`) as the detail; undefined for any other line. */
+function stepItem(line: string): StepItem | undefined {
+	const task = TASK_LINE.exec(line);
+	const check = task ? undefined : CHECK_LINE.exec(line);
+	if (!task && !check) return undefined;
+	const body = task ? `${task[1]} ${task[3]}` : check![3];
+	const [goal, ...result] = body.split(" \u2014 ");
+	const state = task ? TASK_STATE[task[2]] : CHECK_STATE[check![1] ?? check![2]];
+	return {
+		text: goal.trim(),
+		state: state !== "done" && state !== "stopped" && BLOCKED.test(goal) ? "waiting" : state,
+		...(result.length ? { detail: result.join(" \u2014 ").trim() } : {}),
+	};
+}
+
+/**
+ * A result's step lines as one list block with their progress (`2/5`), and the rest of its text as prose; no block
+ * when it holds no step line. A `why:` line under a step joins its detail; a `Steps (N):` heading is the list's own.
+ */
+export function stepChecklist(text: string): { list?: { items: StepItem[]; progress: string }; prose: string } {
+	const items: StepItem[] = [];
+	const prose: string[] = [];
+	/** The previous line was a step or one of its `why:` lines. */
+	let inStep = false;
+	for (const line of text.split("\n")) {
+		const step = stepItem(line);
+		const why: RegExpExecArray | null = inStep ? WHY_LINE.exec(line) : null;
+		if (step) items.push(step);
+		else if (why) items[items.length - 1].detail = [items[items.length - 1].detail, why[1]].filter(Boolean).join(" · ");
+		else if (!/^Steps \(\d+\):$/.test(line)) prose.push(line);
+		inStep = step !== undefined || why !== null;
+	}
+	if (items.length === 0) return { prose: text };
+	const done = items.filter((item) => item.state === "done").length;
+	return {
+		list: { items, progress: `${done}/${items.length}` },
+		prose: prose
+			.join("\n")
+			.replace(/\n{3,}/g, "\n\n")
+			.trim(),
+	};
+}
+
 /**
  * What a call names, for its row: operation, item, and the title or text it carries. It reads the arguments of both
  * tools and of calls stored before the split (`backlog` with `op` list, add or update and a `state`), so an old session
@@ -62,17 +130,30 @@ export function backlogRenderers(title: string): Renderers {
 	return {
 		display(input) {
 			const args = (input.args ?? {}) as Record<string, unknown>;
-			const head = { title, summary: target(args), kind: "other" as const, blocks: [] };
+			const kind: "read" | "other" = isRead(args.op) ? "read" : "other";
+			const head = {
+				title,
+				summary: target(args),
+				kind,
+				blocks: [],
+			};
 			if (!input.result || input.status === "failed") return textResultDisplay(head, input);
 			const text = displayText(input.result);
 			const read = isRead(args.op);
 			const body = (read ? text : text.split("\n").slice(1).join("\n")).trim();
 			const summary = backlogSummary(args.op, input.result.details ?? {}, text);
+			const { list, prose } = stepChecklist(body);
 			return {
 				...head,
+				...(list ? { meta: [list.progress] } : {}),
 				// A change says its result once, as the summary; a read keeps the call as the summary and the count as the outcome.
 				...(read ? { outcome: { text: summary } } : { summary }),
-				blocks: body ? [{ type: "text" as const, text: body }] : [],
+				blocks: [
+					...(list
+						? [{ type: "list" as const, text: list.items.map((item) => item.text).join("\n"), items: list.items }]
+						: []),
+					...(prose ? [{ type: "text" as const, text: prose }] : []),
+				],
 			};
 		},
 		renderCall(args, theme, context) {

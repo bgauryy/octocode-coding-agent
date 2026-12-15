@@ -13,6 +13,7 @@
 
 // The terminal's appearance: at startup into `hello.terminal`, again on focus-in.
 pub mod demo;
+pub mod diagnostics;
 pub mod effects;
 pub mod frame;
 pub mod hover;

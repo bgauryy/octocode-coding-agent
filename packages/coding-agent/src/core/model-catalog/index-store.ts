@@ -2,6 +2,7 @@ import { Models, type ProviderMap } from "@opencode-ai/models";
 import fs from "node:fs";
 import path from "node:path";
 import { getBuiltinModelsDevSource, getBuiltinProviders } from "@octocodeai/octocode-ai/providers/all";
+import { withTimeoutSignal } from "@octocodeai/octocode-common/abort";
 import { atomicWriteFile } from "@octocodeai/octocode-common/atomic-file";
 import { envFlag } from "@octocodeai/octocode-common/env";
 import { privateDir } from "@octocodeai/octocode-common/file-mode";
@@ -190,9 +191,9 @@ const RETRY_AFTER_MS = HOUR_MS;
 const failedAt = new Map<string, number>();
 
 async function fetchCatalog(file: string, now: number, fetchImpl: typeof fetch | undefined): Promise<Catalog> {
-	const providers: ProviderMap = await Models.make({ fetch: fetchImpl }).providers({
-		signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-	});
+	const providers: ProviderMap = await withTimeoutSignal(FETCH_TIMEOUT_MS, undefined, (signal) =>
+		Models.make({ fetch: fetchImpl }).providers({ signal }),
+	);
 	const catalog = indexCatalog(providers, now);
 	if (Object.keys(catalog.models).length === 0) throw new Error("models.dev returned an empty catalog");
 	failedAt.delete(file);

@@ -50,7 +50,10 @@ impl StyledLine {
 /// A path inside a line: its first column and width (cells), relative to the line's own start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkSpan {
+    /// The workspace path the text names; for a `copy` span, the code a click copies.
     pub path: String,
+    /// A code fence's `[copy]` button, not a path.
+    pub copy: bool,
     pub col: u16,
     pub width: u16,
 }
@@ -542,7 +545,7 @@ fn highlight_rows(
 fn changed_line(
     added: bool,
     row: &DiffRow,
-    highlighted: Option<&Vec<Span<'static>>>,
+    highlighted: Option<&[Span<'static>]>,
     ranges: &[Range],
     unified: bool,
     tints: Option<&Tints>,
@@ -555,7 +558,7 @@ fn changed_line(
     });
     let sign = if added { '+' } else { '-' };
     let body = match highlighted {
-        Some(spans) => spans.clone(),
+        Some(spans) => spans.to_vec(),
         None => vec![Span::styled(row.content.clone(), color)],
     };
     // The sign carries the role colour; the line number is a dim gutter.
@@ -661,7 +664,9 @@ pub fn render_diff(text: &str, file_path: Option<&str>, ctx: &Ctx<'_>) -> Vec<Li
                     out.push(changed_line(
                         false,
                         row,
-                        removed_hl.as_ref().and_then(|lines| lines.get(index)),
+                        removed_hl
+                            .as_ref()
+                            .and_then(|lines| lines.get(index).map(Vec::as_slice)),
                         marks,
                         unified,
                         tints.as_ref(),
@@ -677,7 +682,9 @@ pub fn render_diff(text: &str, file_path: Option<&str>, ctx: &Ctx<'_>) -> Vec<Li
                     out.push(changed_line(
                         true,
                         row,
-                        added_hl.as_ref().and_then(|lines| lines.get(index)),
+                        added_hl
+                            .as_ref()
+                            .and_then(|lines| lines.get(index).map(Vec::as_slice)),
                         marks,
                         unified,
                         tints.as_ref(),
@@ -742,6 +749,7 @@ pub fn file_head(file: &DiffFile, ctx: &Ctx<'_>) -> StyledLine {
     StyledLine {
         line: Line::from(spans),
         link: Some(LinkSpan {
+            copy: false,
             path: file.path.clone(),
             col: u16::try_from(col).unwrap_or(u16::MAX),
             width: u16::try_from(str_width(&path)).unwrap_or(u16::MAX),

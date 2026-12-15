@@ -38,6 +38,14 @@ export const ToolKindSchema = Type.Union([
 ]);
 export type ToolKind = Static<typeof ToolKindSchema>;
 
+/** Tool kinds that only inspect state and can be folded or batched as exploration. */
+export const READ_ONLY_TOOL_DISPLAY_KINDS = ["read", "search", "fetch"] as const;
+
+/** Whether `kind` is one of the read-only tool display kinds (`read`, `search`, `fetch`). */
+export function isReadOnlyToolDisplayKind(kind: string | undefined): kind is "read" | "search" | "fetch" {
+	return kind === "read" || kind === "search" || kind === "fetch";
+}
+
 /** Every block carries `text`: its plain rendering, the fallback for a surface that does not know the block's type. */
 const text = { text: Type.String() };
 const full = { full: Type.Optional(ApplicationAssetSchema) };

@@ -232,8 +232,10 @@ pub struct Theme {
     selected: Option<Gradient>,
     rule: Option<Gradient>,
     search_match: Option<Gradient>,
-    /// `spinnerFrames` styles for the braille set and the ASCII set.
+    /// Pre-computed `BrandRamp` styles for 10-frame (`Braille`/`Snake`), 6-frame (`Pulse`) and 4-frame
+    /// (`Sparkle`/`Phase`/ASCII) loader families.
     brand_spinner: Vec<Style>,
+    brand_spinner_pulse: Vec<Style>,
     brand_spinner_ascii: Vec<Style>,
 }
 
@@ -521,6 +523,7 @@ impl Theme {
             rule: None,
             search_match: None,
             brand_spinner: Vec::new(),
+            brand_spinner_pulse: Vec::new(),
             brand_spinner_ascii: Vec::new(),
         };
         theme.selected = theme.build_selected_gradient();
@@ -533,6 +536,7 @@ impl Theme {
                 .collect::<Vec<_>>()
         };
         theme.brand_spinner = styles(glyphs::SPINNER.len());
+        theme.brand_spinner_pulse = styles(glyphs::PULSE.len());
         theme.brand_spinner_ascii = styles(glyphs::SPINNER_ASCII.len());
         theme
     }
@@ -719,11 +723,13 @@ impl Theme {
         self.search_match.as_ref()
     }
 
-    /// The style of frame `index` of a `count`-frame brand spinner (`spinnerFrames`), cached for the braille and
-    /// ASCII sets.
+    /// The style of frame `index` of a `count`-frame brand spinner (`spinnerFrames`), cached for 10-frame
+    /// (`Braille`/`Snake`), 6-frame (`Pulse`) and 4-frame (`Sparkle`/`Phase`/ASCII) sets.
     pub fn brand_spinner_style(&self, index: usize, count: usize) -> Style {
         let cached = if count == self.brand_spinner.len() {
             &self.brand_spinner
+        } else if count == self.brand_spinner_pulse.len() {
+            &self.brand_spinner_pulse
         } else if count == self.brand_spinner_ascii.len() {
             &self.brand_spinner_ascii
         } else {
@@ -860,7 +866,9 @@ mod tests {
         assert_eq!(theme.name, "octocode-dark");
         assert_eq!(theme.fg(Token::Accent), Color::Rgb(0xC0, 0x84, 0xFC));
         assert_eq!(theme.fg(Token::Text), Color::Reset);
-        assert_eq!(theme.bg(Token::UserMessageBg), Color::Rgb(0x16, 0x1B, 0x22));
+        assert_eq!(theme.fg(Token::ToolReason), Color::Rgb(0x5E, 0xEA, 0xD4));
+        assert_eq!(theme.bg(Token::SelectedBg), Color::Rgb(0x24, 0x1E, 0x38));
+        assert_eq!(theme.bg(Token::UserMessageBg), Color::Rgb(0x14, 0x19, 0x23));
         // Explicit design tokens declared by octocode-dark.json (fallbacks still apply for custom themes omitting them).
         assert_eq!(
             theme.fg(Token::ScrollbarTrack),
@@ -870,7 +878,7 @@ mod tests {
             theme.fg(Token::ScrollbarThumb),
             Color::Rgb(0xA7, 0xB0, 0xBC)
         );
-        assert_eq!(theme.bg(Token::SearchMatchBg), Color::Rgb(0x4A, 0x3A, 0x12));
+        assert_eq!(theme.bg(Token::SearchMatchBg), Color::Rgb(0x46, 0x35, 0x0E));
         assert_eq!(
             theme.fg(Token::SearchMatchText),
             Color::Rgb(0xE6, 0xED, 0xF3)

@@ -16,7 +16,9 @@ import { declaredExposure } from "./exposure.ts";
 import { firstSentence, thinParameters } from "./presentation/declaration.ts";
 import { correctedCalls } from "./presentation/repeat-echo.ts";
 import { envelopeHint, queriesCap, siblingHint } from "./presentation/validation-hint.ts";
-import { labelParts, renderMcpCall } from "./presentation/call-row.ts";
+import { labelParts, primaryTarget, renderMcpCall } from "./presentation/call-row.ts";
+import { envelopeOf, summarizeEnvelope } from "./presentation/envelope.ts";
+import { roleOf } from "./roles.ts";
 import { renderMcpResult } from "./presentation/result-row.ts";
 import {
 	type McpToolCaller,
@@ -191,10 +193,10 @@ export function createMcpToolDefinition(options: McpToolDefinitionOptions): McpT
 		...(options.defaultActive === false ? { defaultActive: false } : {}),
 		namespace: options.namespace,
 		...(({ renderCall, renderResult }) => ({ renderCall, renderResult }))(
-			options.presentation ?? createMcpToolRenderers(label),
+			options.presentation ?? createMcpToolRenderers(label, options.name),
 		),
 		// A preset that draws its own rows still gets the generic display for other surfaces.
-		display: options.presentation?.display ?? createMcpToolRenderers(label).display,
+		display: options.presentation?.display ?? createMcpToolRenderers(label, options.name).display,
 		// An aborted call settles through its client within the connection's own timeout: wait that long, not the loop's default.
 		abortGraceMs: options.timeoutMs,
 		execute(_toolCallId, params, signal, onUpdate, ctx) {
@@ -284,16 +286,19 @@ function argumentSummary(args: unknown): string {
 }
 
 /** Renderers of calls to an MCP tool, labeled `server/tool`, also used before the tool is registered. */
-export function createMcpToolRenderers(label: string): McpToolRenderers {
+export function createMcpToolRenderers(label: string, fullName?: string): McpToolRenderers {
 	const { title, server } = labelParts(label);
 	return {
 		display({ args, result, status }: { args: unknown; result?: AgentToolResult<McpToolDetails>; status: string }) {
-			const summary = argumentSummary(args);
+			const { summary, locations } = primaryTarget(args);
+			const role = fullName ? roleOf(fullName) : undefined;
+			const kind = role === "reader" || role === "readOnly" ? "read" : role === "search" ? "search" : "other";
 			const head: ToolDisplay = {
 				title,
 				...(summary ? { summary } : {}),
 				...(server ? { meta: [server] } : {}),
-				kind: "other",
+				kind,
+				...(kind === "read" && locations ? { locations } : {}),
 				blocks: [],
 			};
 			if (!result) return head;
@@ -305,9 +310,12 @@ export function createMcpToolRenderers(label: string): McpToolRenderers {
 			if (status === "running" && result.progress)
 				return { ...head, outcome: { text: toolProgressText(result.progress), tone: "muted" }, blocks: [] };
 			const [first = "", ...rest] = text.split("\n");
+			const summarized =
+				status === "failed" ? undefined : summarizeEnvelope(envelopeOf(result.structuredContent, text));
 			return {
 				...head,
 				...(status === "failed" ? { outcome: { text: first, tone: "error" as const } } : {}),
+				...(summarized ? { outcome: { text: summarized } } : {}),
 				blocks: [
 					...((status === "failed" ? rest.join("\n") : text).trim()
 						? [

@@ -296,6 +296,44 @@ impl PickSource for ThemeSource {
         None
     }
 
+    fn stamp(&self, store: &Store) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let view_tag: u8 = match self.view {
+            None => 0,
+            Some(View::Single) => 1,
+            Some(View::Automatic) => 2,
+            Some(View::Light) => 3,
+            Some(View::Dark) => 4,
+        };
+        view_tag.hash(&mut hasher);
+        if let Some(pair) = &self.pair {
+            true.hash(&mut hasher);
+            pair.light_theme.hash(&mut hasher);
+            pair.dark_theme.hash(&mut hasher);
+        } else {
+            false.hash(&mut hasher);
+        }
+        if let Some(themes) = &store.overlay.data.themes {
+            true.hash(&mut hasher);
+            themes.current.hash(&mut hasher);
+            if let Some(auto) = &themes.auto {
+                true.hash(&mut hasher);
+                auto.light_theme.hash(&mut hasher);
+                auto.dark_theme.hash(&mut hasher);
+            } else {
+                false.hash(&mut hasher);
+            }
+            themes.themes.len().hash(&mut hasher);
+            for theme in &themes.themes {
+                theme.name.hash(&mut hasher);
+            }
+        } else {
+            false.hash(&mut hasher);
+        }
+        Some(hasher.finish())
+    }
+
     fn entries(&self, ctx: &Ctx<'_>, _query: &str) -> Option<Vec<Entry>> {
         let themes = ctx.store.overlay.data.themes.as_ref()?;
         let pair = self.pair(ctx.store);
@@ -407,16 +445,18 @@ impl PickSource for ThemeSource {
         }
     }
 
-    fn moved(&mut self, id: usize, store: &Store) -> Vec<Action> {
+    fn moved(&mut self, id: usize, store: &Store) -> (Vec<Action>, bool) {
         let name = match self.view(store) {
-            View::Automatic => return Vec::new(),
+            View::Automatic => return (Vec::new(), false),
             View::Single if id == AUTOMATIC => self.active(store),
             _ => match name_of(store, id) {
                 Some(name) => name,
-                None => return Vec::new(),
+                None => return (Vec::new(), false),
             },
         };
-        self.preview_if_changed(store, name)
+        let actions = self.preview_if_changed(store, name);
+        let changed = !actions.is_empty();
+        (actions, changed)
     }
 
     fn key(

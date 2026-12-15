@@ -521,7 +521,7 @@ impl ListState {
                 let text = if self.filter.is_empty() {
                     format!("  {message}")
                 } else {
-                    format!("  {message} · esc clears")
+                    format!("  {message}{}esc clears", crate::theme::glyphs::set().sep)
                 };
                 // `listTheme().empty`: muted.
                 buf.set_line(

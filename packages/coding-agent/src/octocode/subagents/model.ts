@@ -242,9 +242,10 @@ function tierRoute(
 		};
 	}
 	const note = set ? { skipped: set.skipped } : {};
-	const { model: chosen, guessed } = resolveTierChoice(tier, usable, input.parent, input.catalog, input.billing);
+	const { billing, catalog, parent } = input;
+	const reason = (thinking ? thinking.slice(1) : (input.thinking ?? "off")) !== "off";
+	const { model: chosen, guessed } = resolveTierChoice(tier, usable, parent, catalog, billing, reason);
 	if (chosen) return { model: `${chosen.provider}/${chosen.id}${thinking}`, ...(guessed ? { guessed } : {}), ...note };
-	const { billing, parent } = input;
 	// The parent's model is an automatic route too: a background child is not sent to a plan the vendor keeps attended.
 	if (parent && billing?.background && billing.unattended?.(parent.provider) === false)
 		return {
@@ -321,7 +322,7 @@ function withFallbackModels(input: RouteInput, route: ModelRoute, upgraded = fal
 	const level = thinkingSuffix(route.model);
 	const skip = new Set([referenceProvider(route.model) ?? ""]);
 	const usable = usableModels(input.available, input.parent, input.refused);
-	const { billing } = input; // a plan-billed child stays off per-token keys unless allowed
+	const { billing, catalog, parent } = input; // a plan-billed child stays off per-token keys unless allowed
 	const usedPlan = billing?.plan?.(referenceProvider(route.model) ?? "") === true;
 	const spends = (provider: string) =>
 		escalatesPlanToMetered(
@@ -330,12 +331,13 @@ function withFallbackModels(input: RouteInput, route: ModelRoute, upgraded = fal
 			billing?.allowPlanToMeteredEscalation,
 		);
 	const effectiveTier = upgraded ? "medium" : tier.tier;
+	const reason = Boolean(level && level !== ":off");
 	const next: string[] = [];
 	while (next.length < MAX_FALLBACK_MODELS) {
 		const pool = usable.filter(
 			(model) => !skip.has(model.provider) && !spends(model.provider) && (!upgraded || model.reasoning),
 		);
-		const found = resolveTier(effectiveTier, pool, input.parent, input.catalog, input.billing);
+		const found = resolveTier(effectiveTier, pool, parent, catalog, billing, reason);
 		if (!found) break;
 		skip.add(found.provider);
 		next.push(supportedThinking(`${found.provider}/${found.id}${level}`, input.available));

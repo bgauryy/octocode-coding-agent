@@ -32,7 +32,7 @@ const MODIFIER_OWNERS: &[&str] = &[
 ];
 
 /// Non-ASCII string or char literals outside `GLYPH_OWNERS`.
-const MAX_GLYPH_LITERALS: usize = 106;
+const MAX_GLYPH_LITERALS: usize = 14;
 /// `Color::` uses outside `COLOR_OWNERS`.
 const MAX_COLOR_LITERALS: usize = 2;
 /// `Modifier::` uses outside `MODIFIER_OWNERS`.

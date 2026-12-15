@@ -404,10 +404,12 @@ fn read(message: &Message, ctx: &Ctx<'_>) -> UserBash {
 
 /// The result header (`[exit 0 · 4.2s · 312 lines · 18 KB]`) split for the row: the outcome words without brackets and
 /// the run time, the run time for the title (from 1 s on) and the saved-output path.
+const HOST_OUTCOME_SEPARATOR: &str = " · ";
+
 pub fn outcome_parts(header: &str) -> (String, Option<f64>, Option<String>) {
     let inner = header.strip_prefix('[').unwrap_or(header);
     let inner = inner.strip_suffix(']').unwrap_or(inner);
-    let mut fields: Vec<&str> = inner.split(" · ").collect();
+    let mut fields: Vec<&str> = inner.split(HOST_OUTCOME_SEPARATOR).collect();
     let mut seconds = None;
     if fields.len() > 1
         && let Some(number) = fields[1].strip_suffix('s')
@@ -619,9 +621,18 @@ fn loader_rows(bash: &UserBash, ctx: &Ctx<'_>, width: u16) -> Vec<Line<'static>>
         .next()
         .map(|key| format!("{}{key} cancel", glyphs::set().sep))
         .unwrap_or_default();
-    let message = format!("Running…{elapsed}{hint}");
+    let message = format!("Running{}{elapsed}{hint}", glyphs::set().ellipsis);
+    let spin_text = spinner(ctx);
+    let spin_style = if accessibility::motion_allowed(ctx) && !ctx.screen_reader {
+        let frames = glyphs::set().spinner;
+        let step_ms = glyphs::SPINNER_INTERVAL.as_secs_f64() * 1000.0;
+        let idx = (ctx.wall_ms.max(0.0) / step_ms) as usize % frames.len().max(1);
+        ctx.theme.brand_spinner_style(idx, frames.len())
+    } else {
+        ctx.theme.style(Token::Accent)
+    };
     let line = Line::from(vec![
-        Span::styled(spinner(ctx), ctx.theme.style(Token::Accent)),
+        Span::styled(spin_text, spin_style),
         Span::styled(message, ctx.theme.style(Token::Muted)),
     ]);
     let mut rows = vec![Line::default()];
@@ -777,6 +788,15 @@ pub fn message_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16)
         animated = animation(message, ctx).map(|_| first..lines.len());
     } else {
         let mut notes: Vec<Line<'static>> = Vec::new();
+        if open
+            && text_block(message, 1)
+                .and_then(|block| block.full.as_ref())
+                .is_some_and(|asset| crate::store::history::is_loading_asset(ctx.store, &asset.id))
+        {
+            notes.push(Line::from(crate::ui::cells::notice::output_loader_spans(
+                ctx,
+            )));
+        }
         if open && hidden > 0 {
             let hint = tools_expand(ctx, "collapse");
             if !hint.is_empty() {
@@ -905,6 +925,21 @@ pub fn animation(message: &Message, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
         (elapsed / 1000.0) as u64,
         Duration::from_millis(next.ceil().max(1.0) as u64),
     ))
+}
+
+pub fn cell_animation(cell: &Cell, message: &Message, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
+    animation(message, ctx).or_else(|| {
+        let open = expanded(cell, ctx);
+        let loading = open
+            && message.complete
+            && message.status != Some(MessageStatus::Streaming)
+            && text_block(message, 1)
+                .and_then(|block| block.full.as_ref())
+                .is_some_and(|asset| crate::store::history::is_loading_asset(ctx.store, &asset.id));
+        loading
+            .then(|| crate::ui::cells::notice::output_loader_animation(ctx))
+            .flatten()
+    })
 }
 
 #[cfg(test)]

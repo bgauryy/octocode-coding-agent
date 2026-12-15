@@ -189,13 +189,18 @@ function emptyPrepared(models?: ModelPriceSource): Prepared {
 	return prepared;
 }
 
+/** Drops incremental-append cursor state once a transcript is no longer actively growing. */
+export function sealPrepared(prepared: Prepared): void {
+	preparedCursors.delete(prepared);
+}
+
 /**
  * Extends `base` with newly appended `added` entries in O(added.length), returning a new `Prepared` reference so
  * parse-id change checks see the update without re-walking earlier entries.
  */
 export function appendPrepared(base: Prepared, added: Entry[]): Prepared {
 	const cursor = preparedCursors.get(base);
-	if (!cursor) return prepare([...base.entries, ...added]);
+	if (!cursor) return prepare([...base.entries, ...added], base.models);
 	if (added.length === 0) return base;
 	const startIndex = base.entries.length;
 	const entries = base.entries.length === 0 ? [...added] : [...base.entries, ...added];

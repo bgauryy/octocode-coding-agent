@@ -420,6 +420,7 @@ fn decodes_bridge_frames() {
         json!({ "method": "setWidget", "widgetKey": "w", "widgetLines": ["a"], "widgetPlacement": "belowEditor" }),
         json!({ "method": "setTitle", "title": "t" }),
         json!({ "method": "set_editor_text", "text": "t" }),
+        json!({ "method": "terminal_diagnostics" }),
     ] {
         let mut request = request;
         request["type"] = json!("extension_ui_request");
@@ -529,6 +530,20 @@ fn encodes_client_frames_in_the_contract_shapes() {
             json!({ "type": "ui.response", "response": expected })
         );
     }
+    assert_eq!(
+        encoded(&ClientFrame::UiResponse {
+            response: UiResponse::lines("d1", vec!["renderer=octocode-tui".to_string()]),
+        }),
+        json!({
+            "type": "ui.response",
+            "response": {
+                "type": "extension_ui_response",
+                "id": "d1",
+                "value": "",
+                "lines": ["renderer=octocode-tui"]
+            }
+        })
+    );
     assert_eq!(
         encoded(&ClientFrame::SessionsList {
             id: "l".to_string(),

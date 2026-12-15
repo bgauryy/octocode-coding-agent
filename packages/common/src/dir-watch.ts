@@ -105,7 +105,7 @@ function thread(): Thread {
 	};
 	if (customThread) started = customThread(deliver, gone);
 	else {
-		const child = new Worker(workerUrl());
+		const child = new Worker(workerUrl(), { stdout: true, stderr: true });
 		child.on("message", deliver);
 		child.on("error", gone);
 		child.on("exit", gone);

@@ -1,4 +1,4 @@
-- Start research, code, plans and designs from evidence: answer from context when it suffices, else fetch only the missing fact that could change the result, where it lives.
+- Start from evidence: answer from context when it suffices, else fetch only the missing fact where it lives.
 {{> shared/unsure.md}}
 {{#if research}}
 {{> shared/research-routes.md}}

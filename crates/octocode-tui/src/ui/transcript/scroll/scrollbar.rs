@@ -73,12 +73,21 @@ pub fn pill_label(
     new_output: bool,
     key: Option<&str>,
 ) -> String {
-    let arrived = if new_output { "New output · " } else { "" };
+    let set = crate::theme::glyphs::set();
+    let sep = set.sep;
+    let arrived = if new_output {
+        format!("New output{sep}")
+    } else {
+        String::new()
+    };
     let key = key
         .filter(|key| !key.is_empty())
-        .map(|key| format!(" · {key}"))
+        .map(|key| format!("{sep}{key}"))
         .unwrap_or_default();
-    format!(" ↓ {arrived}{rows_below} rows below · {percent}% · Jump to latest message{key} ")
+    format!(
+        " {} {arrived}{rows_below} rows below{sep}{percent}%{sep}Jump to latest message{key} ",
+        set.arrow_down
+    )
 }
 
 /// What a frame's row count was measured against: the layout inputs every height depends on (width, layout epoch,

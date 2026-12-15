@@ -8,6 +8,7 @@ export * from "./daemon-access.ts";
 export * from "./protocol.ts";
 export * from "./profiler.ts";
 export * from "./application.ts";
+export { TURN_ACTIVITY_KEYS, formatTurnFilesSummary } from "./application-activity.ts";
 export * from "./application-notice.ts";
 export * from "./content.ts";
 export * from "./stream.ts";

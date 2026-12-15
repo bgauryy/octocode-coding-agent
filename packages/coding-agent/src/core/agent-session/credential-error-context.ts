@@ -1,5 +1,6 @@
 import type { AssistantMessage, AuthResult } from "@octocodeai/octocode-ai";
 import { isCredentialError } from "@octocodeai/octocode-ai";
+import { createTimeoutSignal } from "@octocodeai/octocode-common/abort";
 import { APP_NAME } from "../../config.ts";
 import { authGuidanceSurface } from "../auth-guidance.ts";
 import type { ModelRuntime } from "../model-runtime.ts";
@@ -37,13 +38,15 @@ export type CredentialFixRuntime = Pick<ModelRuntime, "getAuth" | "getProvider" 
  * static keys, a role or an unknown chain, which that command does not renew.
  */
 async function awsSsoLogin(runtime: CredentialFixRuntime, env: NodeJS.ProcessEnv): Promise<string | undefined> {
-	const signal = AbortSignal.timeout(AUTH_LOOKUP_MS);
+	const { signal, clear } = createTimeoutSignal(AUTH_LOOKUP_MS);
 	let auth: AuthResult | undefined;
 	try {
 		auth = await runtime.getAuth(BEDROCK, { signal });
 	} catch (error) {
 		if (signal.aborted) return undefined;
 		throw error;
+	} finally {
+		clear();
 	}
 	if (!auth || auth.auth.apiKey) return undefined;
 	const profile =

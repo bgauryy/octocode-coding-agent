@@ -210,6 +210,7 @@ fn every_host_fixture_line_decodes_to_a_known_frame() {
             "setWorkingIndicator",
             "setWorkingMessage",
             "set_editor_text",
+            "terminal_diagnostics",
             "themeSelect",
             "trust",
         ])

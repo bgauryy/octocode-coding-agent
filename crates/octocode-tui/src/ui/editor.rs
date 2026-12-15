@@ -173,8 +173,9 @@ pub fn labelled_rule(width: usize, label: &str) -> (usize, String, usize) {
 
 /// The empty-prompt hint for `width` columns: parts drop from the end until it fits; the first is cut last.
 pub fn hint_text(width: usize) -> String {
+    let sep = glyphs::set().sep;
     for count in (2..=HINT_PARTS.len()).rev() {
-        let text = HINT_PARTS[..count].join(" · ");
+        let text = HINT_PARTS[..count].join(sep);
         if str_width(&text) <= width {
             return text;
         }
@@ -216,9 +217,10 @@ impl Editor {
         let at = view.last_ctrl_c?;
         (ctx.now.saturating_duration_since(at) < EXIT_PRESS_WINDOW).then(|| {
             let restore = if view.ctrl_c_cleared {
-                "cleared · ↑ restores · "
+                let set = glyphs::set();
+                format!("cleared{sep}{} restores{sep}", set.arrow_up, sep = set.sep)
             } else {
-                ""
+                String::new()
             };
             format!(
                 "{restore}{} again to exit",
@@ -324,11 +326,14 @@ impl Component for Editor {
                 )]
             } else if geometry.boxed && !super::working::is_active(ctx) {
                 let (label, token) = match mode {
-                    EditorMode::Prompt => (" octocode ", Token::Accent),
-                    EditorMode::Shell => (" ! shell ", Token::BashMode),
-                    EditorMode::ShellNoContext => (" !! shell · no context ", Token::BashMode),
+                    EditorMode::Prompt => (" octocode ".to_string(), Token::Accent),
+                    EditorMode::Shell => (" ! shell ".to_string(), Token::BashMode),
+                    EditorMode::ShellNoContext => (
+                        format!(" !! shell{}no context ", glyphs::set().sep),
+                        Token::BashMode,
+                    ),
                 };
-                rule_line(ctx, border, inner, Some((label, token)))
+                rule_line(ctx, border, inner, Some((&label, token)))
             } else {
                 rule_line(ctx, border, inner, None)
             };

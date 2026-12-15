@@ -143,8 +143,8 @@ pub struct SettingsSource {
     scope: Scope,
 }
 
-fn items(store: &Store) -> Option<&Vec<SettingItem>> {
-    store.overlay.data.settings.as_ref()
+fn items(store: &Store) -> Option<&[SettingItem]> {
+    store.overlay.data.settings.as_deref()
 }
 
 impl SettingsSource {
@@ -186,6 +186,28 @@ impl PickSource for SettingsSource {
             ),
             ctx.theme.style(Token::Muted),
         ))]
+    }
+
+    fn stamp(&self, store: &Store) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.scope.as_str().hash(&mut hasher);
+        self.editing
+            .as_ref()
+            .map(|edit| (edit.id, edit.text.as_str()))
+            .hash(&mut hasher);
+        let settings = items(store);
+        settings.is_some().hash(&mut hasher);
+        if let Some(settings) = settings {
+            settings.len().hash(&mut hasher);
+            for item in settings {
+                item.key.hash(&mut hasher);
+                item.label.hash(&mut hasher);
+                item.section.hash(&mut hasher);
+                display_value(&item.value).hash(&mut hasher);
+            }
+        }
+        Some(hasher.finish())
     }
 
     fn entries(&self, ctx: &Ctx<'_>, query: &str) -> Option<Vec<Entry>> {

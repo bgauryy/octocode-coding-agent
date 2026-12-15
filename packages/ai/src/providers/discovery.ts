@@ -1,3 +1,4 @@
+import { createTimeoutSignal } from "@octocodeai/octocode-common/abort";
 import type { ModelAuth } from "../auth/types.ts";
 import type { Models, Provider } from "../models.ts";
 import { providerHeadersToRecord } from "../utils/headers.ts";
@@ -54,59 +55,63 @@ export async function requestVendorModels(
 	if (!base) throw new Error("Model discovery requires a configured API base URL");
 	const url = new URL(source.path, `${base.replace(/\/+$/, "")}/`);
 	const headers = discoveryHeaders(source, auth, provider.headers);
-	const signal = AbortSignal.any([...(options.signal ? [options.signal] : []), AbortSignal.timeout(15_000)]);
-	const found = new Map<string, DiscoveredVendorModel>();
-	const cursors = new Set<string>();
-	for (let page = 0; page < 100; page++) {
-		signal.throwIfAborted();
-		const response = await (options.fetch ?? fetch)(url, { headers, signal, redirect: "error" });
-		if (!response.ok) {
-			await response.body?.cancel();
-			throw new Error(`Vendor model discovery failed (HTTP ${response.status})`);
+	const { signal, clear } = createTimeoutSignal(15_000, options.signal);
+	try {
+		const found = new Map<string, DiscoveredVendorModel>();
+		const cursors = new Set<string>();
+		for (let page = 0; page < 100; page++) {
+			signal.throwIfAborted();
+			const response = await (options.fetch ?? fetch)(url, { headers, signal, redirect: "error" });
+			if (!response.ok) {
+				await response.body?.cancel();
+				throw new Error(`Vendor model discovery failed (HTTP ${response.status})`);
+			}
+			const text = await response.text();
+			if (text.length > 4_000_000) throw new Error("Vendor model list exceeds the response size limit");
+			let body: unknown;
+			try {
+				body = JSON.parse(text);
+			} catch {
+				throw new Error("Vendor model list is not valid JSON");
+			}
+			const record = Array.isArray(body) ? { data: body } : object(body);
+			const rows = options.chatGPT || source.format === "google" ? record.models : record.data;
+			if (!Array.isArray(rows)) throw new Error("Vendor model list has no model array");
+			for (const raw of rows) {
+				const entry = object(raw);
+				if (options.chatGPT && entry.visibility !== "list") continue;
+				const rawId = options.chatGPT ? entry.slug : source.format === "google" ? entry.name : entry.id;
+				// An id is a key sent back to the vendor: one holding a terminal control is rejected, never rewritten.
+				if (typeof rawId !== "string" || !rawId.trim() || hasControlCharacters(rawId))
+					throw new Error("Vendor model list contains an invalid model ID");
+				const id = source.format === "google" ? rawId.replace(/^models\//, "") : rawId;
+				const rawName = entry.display_name ?? entry.displayName ?? entry.name;
+				const name = typeof rawName === "string" ? modelLabel(rawName) : "";
+				found.set(id, {
+					id,
+					...(name ? { name } : {}),
+					...(positive(entry.inputTokenLimit) ? { inputTokenLimit: positive(entry.inputTokenLimit) } : {}),
+					...(positive(entry.outputTokenLimit) ? { outputTokenLimit: positive(entry.outputTokenLimit) } : {}),
+				});
+			}
+			const cursor =
+				source.format === "google"
+					? record.nextPageToken
+					: source.format === "anthropic" && record.has_more
+						? record.last_id
+						: undefined;
+			if (source.format === "anthropic" && record.has_more === true && (typeof cursor !== "string" || !cursor))
+				throw new Error("Vendor model list is missing its pagination cursor");
+			if (cursor === undefined || cursor === null || cursor === "") return [...found.values()];
+			if (typeof cursor !== "string" || cursors.has(cursor))
+				throw new Error("Invalid or repeated vendor pagination cursor");
+			cursors.add(cursor);
+			url.searchParams.set(source.format === "google" ? "pageToken" : "after_id", cursor);
 		}
-		const text = await response.text();
-		if (text.length > 4_000_000) throw new Error("Vendor model list exceeds the response size limit");
-		let body: unknown;
-		try {
-			body = JSON.parse(text);
-		} catch {
-			throw new Error("Vendor model list is not valid JSON");
-		}
-		const record = Array.isArray(body) ? { data: body } : object(body);
-		const rows = options.chatGPT || source.format === "google" ? record.models : record.data;
-		if (!Array.isArray(rows)) throw new Error("Vendor model list has no model array");
-		for (const raw of rows) {
-			const entry = object(raw);
-			if (options.chatGPT && entry.visibility !== "list") continue;
-			const rawId = options.chatGPT ? entry.slug : source.format === "google" ? entry.name : entry.id;
-			// An id is a key sent back to the vendor: one holding a terminal control is rejected, never rewritten.
-			if (typeof rawId !== "string" || !rawId.trim() || hasControlCharacters(rawId))
-				throw new Error("Vendor model list contains an invalid model ID");
-			const id = source.format === "google" ? rawId.replace(/^models\//, "") : rawId;
-			const rawName = entry.display_name ?? entry.displayName ?? entry.name;
-			const name = typeof rawName === "string" ? modelLabel(rawName) : "";
-			found.set(id, {
-				id,
-				...(name ? { name } : {}),
-				...(positive(entry.inputTokenLimit) ? { inputTokenLimit: positive(entry.inputTokenLimit) } : {}),
-				...(positive(entry.outputTokenLimit) ? { outputTokenLimit: positive(entry.outputTokenLimit) } : {}),
-			});
-		}
-		const cursor =
-			source.format === "google"
-				? record.nextPageToken
-				: source.format === "anthropic" && record.has_more
-					? record.last_id
-					: undefined;
-		if (source.format === "anthropic" && record.has_more === true && (typeof cursor !== "string" || !cursor))
-			throw new Error("Vendor model list is missing its pagination cursor");
-		if (cursor === undefined || cursor === null || cursor === "") return [...found.values()];
-		if (typeof cursor !== "string" || cursors.has(cursor))
-			throw new Error("Invalid or repeated vendor pagination cursor");
-		cursors.add(cursor);
-		url.searchParams.set(source.format === "google" ? "pageToken" : "after_id", cursor);
+		throw new Error("Vendor model list exceeded the page limit");
+	} finally {
+		clear();
 	}
-	throw new Error("Vendor model list exceeded the page limit");
 }
 
 function discoveryHeaders(

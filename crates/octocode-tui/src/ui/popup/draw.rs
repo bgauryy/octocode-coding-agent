@@ -249,7 +249,7 @@ impl Component for Popup {
         let theme = ctx.theme;
         let styles = RowStyles::new(theme);
         let rows = max_visible(ctx.store);
-        let hint = popup.prefix.starts_with('@').then_some(FILE_HINT);
+        let hint = popup.prefix.starts_with('@').then(file_hint);
 
         // The lines: item rows (with their item index), then the foot; or the one placeholder row.
         let mut lines: Vec<(Line<'static>, Option<usize>)> = Vec::new();
@@ -278,7 +278,9 @@ impl Component for Popup {
                 };
                 lines.push((Line::from(spans), Some(index)));
             }
-            if let Some(foot) = foot_text(start, end, popup.items.len(), hint, width_cells) {
+            if let Some(foot) =
+                foot_text(start, end, popup.items.len(), hint.as_deref(), width_cells)
+            {
                 let style = if hint.is_some() {
                     theme.style(Token::Dim)
                 } else {

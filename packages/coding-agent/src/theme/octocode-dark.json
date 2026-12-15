@@ -34,12 +34,12 @@
 		"thinkingText": "muted",
 		"scrollbarTrack": "faint",
 		"scrollbarThumb": "muted",
-		"selectedBg": "#2C2838",
-		"searchMatchBg": "#4A3A12",
+		"selectedBg": "#241E38",
+		"searchMatchBg": "#46350E",
 		"searchMatchText": "ink",
-		"userMessageBg": "#161B22",
+		"userMessageBg": "#141923",
 		"userMessageText": "",
-		"customMessageBg": "#1A1426",
+		"customMessageBg": "#191326",
 		"customMessageText": "ink",
 		"customMessageLabel": "purple",
 		"toolPendingBg": "",
@@ -79,8 +79,8 @@
 		"thinkingMax": "#E879F9",
 		"bashMode": "dim",
 		"brandStart": "#8B5CF6",
-		"brandMid": "#A855F7",
-		"brandEnd": "#D8B4FE",
+		"brandMid": "#B264FA",
+		"brandEnd": "#DFB8FF",
 		"brandGlow": "#FAF5FF"
 	}
 }

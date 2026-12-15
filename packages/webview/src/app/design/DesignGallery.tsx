@@ -1,15 +1,15 @@
 import { useState } from "react";
 import { STORIES, storyFrameStyle } from "./stories.tsx";
 import { useGalleryStore } from "./store.ts";
-import { type PaletteName, resolveColor } from "./tokens.ts";
+import { PALETTE_NAMES, type PaletteName, resolveColor } from "./tokens.ts";
 
 const SIZES = [
 	{ label: "Narrow", width: 360, height: 360 },
-	{ label: "Medium", width: 640, height: 360 },
-	{ label: "Wide", width: 960, height: 480 },
+	{ label: "Medium", width: 640, height: 420 },
+	{ label: "Wide", width: 960, height: 560 },
 ] as const;
 
-/** A standalone page that shows each design story as HTML, like the terminal `/design` gallery. */
+/** A standalone page that shows each design story as HTML (`#design`), synced with the Rust TUI design system. */
 export function DesignGallery() {
 	const { selectedComponent, selectedVariant, size, setComponent, setVariant, setSize } = useGalleryStore();
 	const [palette, setPalette] = useState<PaletteName>("dark");
@@ -17,12 +17,13 @@ export function DesignGallery() {
 	if (!story) return null;
 	const categories = [...new Set(STORIES.map((candidate) => candidate.category))];
 	const accent = resolveColor("purple", palette);
+	const activeVariant = story.variants.includes(selectedVariant) ? selectedVariant : (story.variants[0] ?? "default");
 	return (
 		<div style={{ display: "flex", minHeight: "100vh", fontFamily: "system-ui, sans-serif" }}>
-			<nav aria-label="Components" style={{ width: 200, padding: 12, borderRight: "1px solid #8884" }}>
+			<nav aria-label="Components" style={{ width: 216, padding: 12, borderRight: "1px solid #8884" }}>
 				{categories.map((category) => (
 					<div key={category} style={{ marginBottom: 12 }}>
-						<div style={{ fontSize: 11, textTransform: "uppercase", opacity: 0.6 }}>{category}</div>
+						<div style={{ fontSize: 11, textTransform: "uppercase", opacity: 0.6, marginBottom: 4 }}>{category}</div>
 						{STORIES.filter((candidate) => candidate.category === category).map((candidate) => (
 							<button
 								key={candidate.id}
@@ -33,7 +34,7 @@ export function DesignGallery() {
 									display: "block",
 									width: "100%",
 									textAlign: "left",
-									padding: "4px 8px",
+									padding: "5px 8px",
 									border: 0,
 									borderRadius: 4,
 									cursor: "pointer",
@@ -52,10 +53,7 @@ export function DesignGallery() {
 				<div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginBottom: 12, fontSize: 13 }}>
 					<label>
 						Variant{" "}
-						<select
-							value={story.variants.includes(selectedVariant) ? selectedVariant : "default"}
-							onChange={(event) => setVariant(event.target.value)}
-						>
+						<select value={activeVariant} onChange={(event) => setVariant(event.target.value)}>
 							{story.variants.map((variant) => (
 								<option key={variant} value={variant}>
 									{variant}
@@ -82,15 +80,18 @@ export function DesignGallery() {
 					<label>
 						Theme{" "}
 						<select value={palette} onChange={(event) => setPalette(event.target.value as PaletteName)}>
-							<option value="dark">dark</option>
-							<option value="light">light</option>
+							{PALETTE_NAMES.map((name) => (
+								<option key={name} value={name}>
+									octocode-{name}
+								</option>
+							))}
 						</select>
 					</label>
 				</div>
 				<div style={storyFrameStyle(palette, size)}>
 					{story.render({
 						palette,
-						variant: story.variants.includes(selectedVariant) ? selectedVariant : "default",
+						variant: activeVariant,
 						size,
 					})}
 				</div>

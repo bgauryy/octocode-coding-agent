@@ -1,5 +1,5 @@
-import type { ApplicationSnapshot } from "@octocodeai/octocode-contracts";
-import { describe, expect, it } from "vitest";
+import type { ApplicationSnapshot, ApplicationTool, ToolDisplay } from "@octocodeai/octocode-contracts";
+import { describe, expect, it, vi } from "vitest";
 import {
 	ApplicationProjection,
 	activityCard,
@@ -302,5 +302,80 @@ describe("agent reports in the feed", () => {
 			body: "## Findings\n- ok",
 		});
 		expect(activityCard({ id: 2, at: 0, type: "tool.result", text: "bash\n# not a heading" }).markdown).toBe(false);
+	});
+});
+
+describe("exploration batching", () => {
+	const tool = (
+		id: string,
+		display: Partial<ToolDisplay> | undefined,
+		extra: Partial<ApplicationTool> = {},
+	): ApplicationTool => ({
+		toolCallId: id,
+		toolName: `t${id}`,
+		text: "x",
+		status: "completed",
+		...(display && { display: { title: id, blocks: [], ...display } }),
+		...extra,
+	});
+	const feed = (tools: ApplicationTool[]) => new ApplicationProjection().update(session({ tools }), 1);
+
+	it("coalesces 2+ read-only calls into one exploration with the summed duration", () => {
+		const entries = groupFeed(
+			feed([
+				tool("a", { kind: "read" }, { durationMs: 20 }),
+				tool("b", { kind: "search" }, { durationMs: 30 }),
+				tool("c", { kind: "fetch" }, { durationMs: 5 }),
+			]),
+		);
+		expect(entries).toHaveLength(1);
+		expect(entries[0]).toMatchObject({
+			kind: "tools",
+			summary: { total: 3, batchKind: "explore", durationMs: 55 },
+		});
+	});
+
+	it("keeps edits, failures and waits out of the exploration", () => {
+		const entries = groupFeed(
+			feed([
+				tool("a", { kind: "read" }),
+				tool("b", { kind: "read" }),
+				tool("c", { kind: "edit" }),
+				tool("d", { kind: "read" }, { status: "failed" }),
+				tool("e", { kind: "read", state: "waiting" }),
+			]),
+		);
+		expect(entries[0]).toMatchObject({ summary: { total: 2, batchKind: "explore" } });
+		expect(entries[1]).toMatchObject({ kind: "tools", summary: { total: 3 } });
+		expect(entries[1].kind === "tools" && entries[1].summary.batchKind).toBeUndefined();
+	});
+
+	it("does not batch a single read", () => {
+		expect(groupFeed(feed([tool("a", { kind: "read" })]))[0].kind).toBe("event");
+	});
+
+	it("keeps tool.update events with running status counted as running", () => {
+		const entries = groupFeed([
+			{ id: 1, at: 1, type: "tool.update", text: "read", tool: tool("a", { kind: "read" }, { status: "running" }) },
+			{ id: 2, at: 2, type: "tool.result", text: "read", tool: tool("b", { kind: "read" }, { status: "completed" }) },
+		]);
+		expect(entries).toHaveLength(1);
+		expect(entries[0]).toMatchObject({
+			kind: "tools",
+			summary: { total: 2, running: 1, done: 1, batchKind: "explore" },
+		});
+	});
+});
+
+describe("EventInterner", () => {
+	it("returns an identical object without serializing it again", () => {
+		const interner = new EventInterner();
+		const event = { id: 1, at: 1, type: "message", text: "a" } as never;
+		const [first] = interner.intern([event]);
+		const spy = vi.spyOn(JSON, "stringify");
+		const [second] = interner.intern([event]);
+		expect(second).toBe(first);
+		expect(spy).not.toHaveBeenCalled();
+		spy.mockRestore();
 	});
 });

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { findPackageDirectories } from "./package-workspaces.mjs";
 
 const GENERATED_PACKAGE_SUFFIXES = [join("coding-agent", "install-lock")];
+const INDEPENDENT_PACKAGES = new Set(["@octocodeai/octocode-agentic-testkit"]);
 
 const packageRoot = process.argv[2] ?? "packages";
 const workspacePackages = findPackageDirectories(packageRoot)
@@ -18,7 +19,9 @@ const workspacePackages = findPackageDirectories(packageRoot)
 		const path = join(directory, "package.json");
 		return { data: JSON.parse(readFileSync(path, "utf8")), path };
 	});
-const publishedPackages = workspacePackages.filter((pkg) => pkg.data.private !== true);
+const publishedPackages = workspacePackages.filter(
+	(pkg) => pkg.data.private !== true && !INDEPENDENT_PACKAGES.has(pkg.data.name),
+);
 const versionMap = new Map(workspacePackages.map((pkg) => [pkg.data.name, pkg.data.version]));
 
 console.log("Current versions:");
@@ -51,7 +54,7 @@ for (const pkg of workspacePackages) {
 			// Registry aliases such as `npm:@octocodeai/octocode-ai@0.1.2` are never workspace-linked,
 			// so lockstep bumping them would point at a version that is not published yet.
 			const newSpecifier = versionMap.get(dependencyName);
-			if (!newSpecifier || currentSpecifier === newSpecifier) {
+			if (!newSpecifier || currentSpecifier === newSpecifier || String(currentSpecifier).startsWith("workspace:")) {
 				continue;
 			}
 

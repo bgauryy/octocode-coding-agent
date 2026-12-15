@@ -1,4 +1,5 @@
 import { createStatusCodeErrorResponseHandler, postToApi } from "@ai-sdk/provider-utils";
+import { createTimeoutSignal } from "@octocodeai/octocode-common/abort";
 import { raceWithAbortSignal } from "../utils/abort.ts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import type {
@@ -62,45 +63,49 @@ export const generateImages: ImagesFunction = async (
 		);
 		const { data: response, response: rawResponse } = await retryProviderRequest(
 			async () => {
-				const timeout = options?.timeoutMs !== undefined ? AbortSignal.timeout(options.timeoutMs) : undefined;
-				const signal =
-					timeout && options?.signal ? AbortSignal.any([timeout, options.signal]) : (options?.signal ?? timeout);
-				signal?.throwIfAborted();
-				const requestFetch = options?.fetch ?? globalThis.fetch;
-				const url = new URL(model.baseUrl);
-				url.pathname = `${url.pathname.replace(/\/$/, "")}/chat/completions`;
-				const result = await raceWithAbortSignal(
-					postToApi({
-						url: url.href,
-						headers,
-						body: { content: JSON.stringify(params), values: params },
-						abortSignal: signal,
-						fetch: async (input, init) => {
-							const response = await requestFetch(input, init);
-							if (signal?.aborted) {
-								void response.body?.cancel().catch(() => {});
-								signal.throwIfAborted();
-							}
-							return signal && response.body
-								? new Response(response.body.pipeThrough(new TransformStream(), { signal }), response)
-								: response;
-						},
-						failedResponseHandler: createStatusCodeErrorResponseHandler(),
-						successfulResponseHandler: async ({ response }) => {
-							const value: unknown = await response.json();
-							if (!isRecord(value) || typeof value.id !== "string" || !Array.isArray(value.choices)) {
-								throw new Error("OpenRouter returned an invalid image response");
-							}
-							for (const choice of value.choices) {
-								if (!isRecord(choice) || !isRecord(choice.message))
-									throw new Error("OpenRouter returned an invalid image choice");
-							}
-							return { value: { data: value as unknown as OpenRouterImageGenerationResponse, response } };
-						},
-					}),
-					signal,
-				);
-				return result.value;
+				const timeout =
+					options?.timeoutMs !== undefined ? createTimeoutSignal(options.timeoutMs, options.signal) : undefined;
+				const signal = timeout?.signal ?? options?.signal;
+				try {
+					signal?.throwIfAborted();
+					const requestFetch = options?.fetch ?? globalThis.fetch;
+					const url = new URL(model.baseUrl);
+					url.pathname = `${url.pathname.replace(/\/$/, "")}/chat/completions`;
+					const result = await raceWithAbortSignal(
+						postToApi({
+							url: url.href,
+							headers,
+							body: { content: JSON.stringify(params), values: params },
+							abortSignal: signal,
+							fetch: async (input, init) => {
+								const response = await requestFetch(input, init);
+								if (signal?.aborted) {
+									void response.body?.cancel().catch(() => {});
+									signal.throwIfAborted();
+								}
+								return signal && response.body
+									? new Response(response.body.pipeThrough(new TransformStream(), { signal }), response)
+									: response;
+							},
+							failedResponseHandler: createStatusCodeErrorResponseHandler(),
+							successfulResponseHandler: async ({ response }) => {
+								const value: unknown = await response.json();
+								if (!isRecord(value) || typeof value.id !== "string" || !Array.isArray(value.choices)) {
+									throw new Error("OpenRouter returned an invalid image response");
+								}
+								for (const choice of value.choices) {
+									if (!isRecord(choice) || !isRecord(choice.message))
+										throw new Error("OpenRouter returned an invalid image choice");
+								}
+								return { value: { data: value as unknown as OpenRouterImageGenerationResponse, response } };
+							},
+						}),
+						signal,
+					);
+					return result.value;
+				} finally {
+					timeout?.clear();
+				}
 			},
 			{
 				maxRetries: options?.maxRetries,

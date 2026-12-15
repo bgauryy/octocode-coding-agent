@@ -2569,6 +2569,13 @@ fn a_refresh_needs_a_folder_and_a_first_index() {
     assert!(reduce(&mut store, Action::RefreshFiles).is_empty());
 }
 
+fn thinking_hidden(store: &Store, id: &CellId, run: usize, host_hidden: bool) -> bool {
+    store
+        .transcript
+        .thinking_run_view(id, run, host_hidden, false)
+        == crate::store::transcript::ThinkingView::Hidden
+}
+
 /// Ctrl+T saves `hideThinkingBlock`, which the host then sends back as the default; a click shows or hides one
 /// thinking run of a message, and Ctrl+T clears those choices.
 #[test]
@@ -2584,7 +2591,7 @@ fn thinking_visibility_is_saved_and_chosen_per_run() {
         "{effects:?}"
     );
     let id = CellId::Message("a1".to_string());
-    assert!(store.transcript.thinking_run_hidden(&id, 0, false));
+    assert!(thinking_hidden(&store, &id, 0, false));
     // The saved setting comes back; it is the default now, and the screen stays as the user chose.
     reduce(
         &mut store,
@@ -2592,7 +2599,7 @@ fn thinking_visibility_is_saved_and_chosen_per_run() {
             json!({ "type": "host.meta", "version": "1", "cwd": "/w", "settings": { "hideThinkingBlock": true } }),
         ),
     );
-    assert!(store.transcript.thinking_run_hidden(&id, 0, true));
+    assert!(thinking_hidden(&store, &id, 0, true));
     let effects = reduce(
         &mut store,
         Action::Transcript(TranscriptAction::ToggleThinking),
@@ -2618,11 +2625,12 @@ fn thinking_visibility_is_saved_and_chosen_per_run() {
     let other = CellId::Message("a2".to_string());
     assert_eq!(
         (
-            store.transcript.thinking_run_hidden(&id, 0, false),
-            store.transcript.thinking_run_hidden(&id, 1, false),
-            store.transcript.thinking_run_hidden(&other, 1, false),
+            thinking_hidden(&store, &id, 0, false),
+            thinking_hidden(&store, &id, 1, false),
+            thinking_hidden(&store, &other, 1, false),
         ),
-        (false, true, false)
+        // A finished run folds by itself; the click opened run 1 alone.
+        (true, false, true)
     );
     reduce(
         &mut store,
@@ -2631,7 +2639,7 @@ fn thinking_visibility_is_saved_and_chosen_per_run() {
             run: 1,
         }),
     );
-    assert!(!store.transcript.thinking_run_hidden(&id, 1, false));
+    assert!(thinking_hidden(&store, &id, 1, false));
     reduce(
         &mut store,
         Action::Transcript(TranscriptAction::ToggleThinkingRun {
@@ -2644,7 +2652,7 @@ fn thinking_visibility_is_saved_and_chosen_per_run() {
         Action::Transcript(TranscriptAction::ToggleThinking),
     );
     // Ctrl+T hides every run, the clicked one too.
-    assert!(store.transcript.thinking_run_hidden(&id, 0, false));
+    assert!(thinking_hidden(&store, &id, 0, false));
 }
 
 /// `/model <term>` that matched nothing opens the model picker searching for the term.

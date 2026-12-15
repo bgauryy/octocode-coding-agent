@@ -556,6 +556,7 @@ async function uiRequestFrames(): Promise<TerminalHostFrame[]> {
 			keys: ["d"],
 		},
 		{ type: "extension_ui_request", id: "g2", method: "page", title: "Backlog", sections: [], leaveOn: ["/"] },
+		{ type: "extension_ui_request", id: "d1", method: "terminal_diagnostics" },
 	];
 	const real = stableIds(out, UUID, "u").map((obj) => {
 		const record = obj as { type: string; id: string };

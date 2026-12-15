@@ -205,10 +205,17 @@ fn redact_cow(text: &str) -> Cow<'_, str> {
     out
 }
 
+/// `text` with credential-looking spans and registered credential values replaced by `[redacted]`,
+/// borrowing `text` when it holds none.
+#[must_use]
+pub fn redact_secrets_cow(text: &str) -> Cow<'_, str> {
+    redact_cow(text)
+}
+
 /// `text` with credential-looking spans and registered credential values replaced by `[redacted]`.
 #[must_use]
 pub fn redact_secrets(text: &str) -> String {
-    redact_cow(text).into_owned()
+    redact_secrets_cow(text).into_owned()
 }
 
 fn is_signature_key(key: &str) -> bool {
@@ -217,7 +224,7 @@ fn is_signature_key(key: &str) -> bool {
 
 fn redact_value(value: &Value, depth: usize) -> Value {
     match value {
-        Value::String(text) => Value::String(redact_cow(text).into_owned()),
+        Value::String(text) => Value::String(redact_secrets_cow(text).into_owned()),
         Value::Array(items) if depth < MAX_REDACT_DEPTH => Value::Array(
             items
                 .iter()
@@ -255,7 +262,7 @@ fn redact_record(record: &Map<String, Value>, depth: usize) -> Map<String, Value
 #[must_use]
 pub fn redact_all_strings(value: &Value) -> Value {
     match value {
-        Value::String(text) => Value::String(redact_cow(text).into_owned()),
+        Value::String(text) => Value::String(redact_secrets_cow(text).into_owned()),
         Value::Array(items) => Value::Array(items.iter().map(redact_all_strings).collect()),
         Value::Object(map) => Value::Object(
             map.iter()

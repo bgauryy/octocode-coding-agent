@@ -211,7 +211,7 @@ impl Component for LinksLayer {
                 body.x,
                 body.y,
                 &Line::from(Span::styled(
-                    "No links yet · esc closes",
+                    format!("No links yet{}esc closes", crate::theme::glyphs::set().sep),
                     ctx.theme.style(Token::Dim),
                 )),
                 body.width,

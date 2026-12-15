@@ -160,7 +160,7 @@ export interface SessionUI {
 	input(title: string, placeholder?: string, opts?: DialogOptions): Promise<string | undefined>;
 
 	/** The live terminal renderer's diagnostics (`/debug terminal`), one line each; only a terminal host has them. */
-	terminalDiagnostics?(): string[];
+	terminalDiagnostics?(): Promise<string[]> | string[];
 
 	/**
 	 * Show a batch of typed questions together and return one `Reply` per question, in order (`Question` and `Reply` are

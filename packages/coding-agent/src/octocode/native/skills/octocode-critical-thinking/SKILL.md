@@ -5,7 +5,22 @@ description: "Use to stress-test costly or hard-to-reverse decisions, plans, des
 
 # Octocode Critical Thinking
 
-Spend effort in proportion to the stakes and avoid overthinking: a reversible one-line choice gets one question, an irreversible or costly one gets the full pass. The models:
+Route compute across four stacked cognitive tiers—use the cheapest tier that keeps prediction error near zero, escalating only when surprise, ambiguity or blast radius grows:
+
+1. **Tier 1 — Reflexive & Deterministic:** Offload exact work to code, parsers, compilers, linters, search/LSP or `jq`/scripts; treat safety boundaries, schemas and permissions as unconditional invariants.
+2. **Tier 2 — Associative & Fast-Path:** Execute verified low-risk patterns directly without performative planning; scan inputs first for valence signals (hidden coupling, missing edge cases, irreversible mutations, conflicting constraints).
+3. **Tier 3 — Episodic Simulation (World Modeling):** Triggered on non-trivial uncertainty, shared-state mutation or a **Prediction Error** (test failure, surprise output, broken assumption):
+   - Inhibit blind retries or speculative edits.
+   - Branch 2–3 distinct causal hypotheses or candidate plans.
+   - Predict the exact observable output before acting (`Predict -> Act -> Compare`).
+   - Run the minimum viable read-only probe that separates rival hypotheses.
+4. **Tier 4 — Symbolic & Metacognitive:**
+   - **Working Memory Discipline:** Keep active focus to <=5 chunks (`Goal`, `Ground_Truth`, `Open_Unknowns`, `Active_Hypothesis`, `Falsifier`); externalize larger state to files or items and fold verified sub-problems into clean checkpoints (`Sense & Route -> Decompose -> Predict/Act/Compare -> Fold & Advance`).
+   - **Falsification Over Confirmation:** Treat your first plausible answer as a prior; ask _"What specific observation would prove my hypothesis wrong?"_
+   - **Epistemic Tagging:** Separate `observed` (verified via tool/input), `derived` (logically entailed) and `assumed` (unverified gap); never silently promote an assumption into fact across turns.
+   - **2-Strike Circuit Breaker:** Two consecutive prediction errors on the same approach signal a flawed mental model—stop patching symptoms, re-read raw ground truth, and re-decompose from first principles.
+
+## Mental Models (Tier 3/4)
 
 - Black Swan/Tail Risks: Anticipate unknown unknowns and extreme failures.
 - Antifragility/Optionality: Favor resilience, adaptability, and reversible decisions.

@@ -875,7 +875,13 @@ impl PickSource for TreeSource {
                 Some(format!("{default_key} default view")),
             )
         } else {
-            ("No entries yet · send a message first".to_string(), None)
+            (
+                format!(
+                    "No entries yet{}send a message first",
+                    crate::theme::glyphs::set().sep
+                ),
+                None,
+            )
         }
     }
 

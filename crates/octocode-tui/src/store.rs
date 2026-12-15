@@ -863,12 +863,13 @@ pub fn copy_last_reply(store: &mut Store, confirm: CopyConfirm) -> Vec<Effect> {
             .pending_copies
             .push_back(transcript::PendingCopy::Flash(amount)),
         CopyConfirm::Status => {
+            let sep = crate::theme::glyphs::set().sep;
             store
                 .transcript
                 .pending_copies
                 .push_back(transcript::PendingCopy::Notice(format!(
-                    "Copied last agent message to clipboard · {amount}"
-                )))
+                    "Copied last agent message to clipboard{sep}{amount}"
+                )));
         }
     }
     vec![Effect::CopyToClipboard(text)]

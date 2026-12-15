@@ -1,3 +1,4 @@
+import { withTimeoutSignal } from "@octocodeai/octocode-common/abort";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { CredentialSynchronizationError } from "../../../core/model-runtime.ts";
 import { buildProviderSnapshot } from "../../../core/provider-view/snapshot.ts";
@@ -80,7 +81,7 @@ export async function removeProviderCredential(
 		]));
 	if (!confirmed) return false;
 	try {
-		await host.session.modelRuntime.logout(id, { signal: AbortSignal.timeout(15_000) });
+		await withTimeoutSignal(15_000, undefined, (signal) => host.session.modelRuntime.logout(id, { signal }));
 		host.updateAvailableProviderCount();
 		const remains = host.session.modelRuntime.getProviderAuthStatus(id).configured;
 		host.showStatus(

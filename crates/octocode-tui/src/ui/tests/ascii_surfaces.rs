@@ -178,47 +178,250 @@ fn a_markdown_table_is_ascii_and_colourless() {
     });
 }
 
-/// Every overlay at the audited widths, in an ASCII locale under `NO_COLOR`: nothing non-ASCII that the TUI itself
-/// draws, and no colour. Text the host or the demo session supplies keeps its own characters.
-#[test]
-fn every_overlay_is_ascii_and_colourless_at_every_audited_width() {
-    let kinds = [
-        OverlayKind::ModelPicker,
-        OverlayKind::ThinkingPicker,
-        OverlayKind::TreePicker,
-        OverlayKind::ForkPicker,
-        OverlayKind::SettingsPicker,
-        OverlayKind::ThemePicker,
-        OverlayKind::Hotkeys,
-        OverlayKind::QueueList,
-        OverlayKind::Commands { query: None },
-        OverlayKind::Links,
-    ];
-    let mut faults = Vec::new();
-    for kind in kinds {
-        for width in [40u16, 80, 120] {
-            glyphs::with_ascii(|| {
-                let store = demo_store();
-                let host = format!("{:?}", store.session);
-                let mut harness = plain_harness(store);
-                harness.store.app.cols = width;
-                harness.terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();
-                harness.apply(vec![Action::Overlay(crate::store::OverlayAction::Open(
-                    kind.clone(),
-                ))]);
-                harness.draw();
-                for row in frame_rows(&harness) {
-                    if row.chars().any(|ch| !ch.is_ascii() && !host.contains(ch)) {
-                        faults.push(format!("{kind:?} w={width}: non-ASCII in {row:?}"));
-                    }
-                }
-                for cell in &harness.terminal.backend().buffer().content {
-                    if cell.fg != Color::Reset || cell.bg != Color::Reset {
-                        faults.push(format!("{kind:?} w={width}: colour {cell:?}"));
-                        break;
-                    }
-                }
+/// How a surface is drawn: its colours, and whether the glyph set is the ASCII one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Look {
+    Colour,
+    NoColor,
+    Ascii,
+}
+
+/// The surfaces the sweep opens: every overlay kind that needs no host data, and the host dialogs and panels, each
+/// with plain ASCII text of its own (the TUI's own marks are what the sweep audits).
+fn surface_actions(name: &str) -> Vec<Action> {
+    let request = |request: serde_json::Value| {
+        let line = json!({ "type": "ui.request", "request": request }).to_string();
+        vec![Action::Host(decode_host_line(&line).unwrap())]
+    };
+    let kind = |kind: OverlayKind| vec![Action::Overlay(crate::store::OverlayAction::Open(kind))];
+    match name {
+        "approval" => request(json!({ "type": "extension_ui_request", "id": "u1", "method": "select",
+            "title": "Allow bash?", "options": ["Allow once", "Deny"], "approval": true })),
+        "ask" => request(json!({ "type": "extension_ui_request", "id": "a1", "method": "ask",
+            "questions": [{ "id": "lang", "type": "choice", "question": "Which language?",
+                "options": [{ "id": "rs", "label": "Rust", "description": "fast and safe" },
+                    { "id": "ts", "label": "TypeScript", "recommended": true }] }] })),
+        "trust" => request(json!({ "type": "extension_ui_request", "id": "t1", "method": "trust",
+            "title": "Do you trust this folder?", "subject": "/work/app",
+            "body": ["Octocode can read and change files here."], "detail": "Found here: AGENTS.md",
+            "footnote": "Folders above this one cannot be trusted.",
+            "rows": [{ "label": "Trust this folder", "note": "remember", "value": "trust" },
+                { "label": "Do not trust", "note": "exit", "value": "refuse" }],
+            "armDelayMs": 300 })),
+        "confirm" => request(json!({ "type": "extension_ui_request", "id": "c1", "method": "confirm",
+            "title": "Sure?", "message": "Stop 2 agents?" })),
+        "input" => request(json!({ "type": "extension_ui_request", "id": "i1", "method": "input",
+            "title": "Name" })),
+        "panel" => vec![Action::Host(
+            decode_host_line(
+                &json!({ "type": "panel.open", "id": "p1", "title": "Gallery", "lines": ["one", "two"] })
+                    .to_string(),
+            )
+            .unwrap(),
+        )],
+        "model" => kind(OverlayKind::ModelPicker),
+        "thinking" => kind(OverlayKind::ThinkingPicker),
+        "tree" => kind(OverlayKind::TreePicker),
+        "fork" => kind(OverlayKind::ForkPicker),
+        "settings" => kind(OverlayKind::SettingsPicker),
+        "theme" => kind(OverlayKind::ThemePicker),
+        "hotkeys" => kind(OverlayKind::Hotkeys),
+        "queue" => kind(OverlayKind::QueueList),
+        "commands" => kind(OverlayKind::Commands { query: None }),
+        "links" => kind(OverlayKind::Links),
+        "links empty" => kind(OverlayKind::Links),
+        "tree empty" => kind(OverlayKind::TreePicker),
+        "model miss" => kind(OverlayKind::ModelPicker),
+        "session" | "session empty" => Vec::new(),
+        "popup" => Vec::new(),
+        "transcript search" => vec![Action::Transcript(
+            crate::store::transcript::TranscriptAction::OpenSearch,
+        )],
+        "footer" => Vec::new(),
+        "banner" => vec![Action::Host(
+            decode_host_line(
+                &json!({
+                    "type": "host.meta", "protocol": 2, "version": "1.3.0", "cwd": "/work/app",
+                    "sessionId": "s-ascii", "startup": { "reason": "resume", "hasMessages": false }
+                })
+                .to_string(),
+            )
+            .unwrap(),
+        )],
+        "footer flash" => vec![Action::Transcript(
+            crate::store::transcript::TranscriptAction::Flash {
+                text: "Copied".into(),
+                ttl_ms: 60_000,
+            },
+        )],
+        other => panic!("no surface named {other}"),
+    }
+}
+
+const SURFACES: [&str; 26] = [
+    "banner",
+    "approval",
+    "ask",
+    "trust",
+    "confirm",
+    "input",
+    "panel",
+    "model",
+    "model miss",
+    "thinking",
+    "tree",
+    "tree empty",
+    "fork",
+    "settings",
+    "theme",
+    "hotkeys",
+    "queue",
+    "commands",
+    "links",
+    "links empty",
+    "session",
+    "session empty",
+    "popup",
+    "transcript search",
+    "footer",
+    "footer flash",
+];
+
+fn ascii_session_info(path: &str, name: Option<&str>, first: &str) -> crate::protocol::SessionInfo {
+    crate::protocol::SessionInfo {
+        path: path.into(),
+        id: path.trim_end_matches(".jsonl").into(),
+        cwd: "/work/app".into(),
+        name: name.map(str::to_string),
+        name_source: None,
+        parent_session_path: None,
+        created: "2025-11-14T20:00:00.000Z".into(),
+        modified: "2025-11-14T22:00:00.000Z".into(),
+        message_count: 5,
+        first_message: first.into(),
+    }
+}
+
+fn draw_surface(name: &str, width: u16, look: Look) -> (Vec<String>, Buffer) {
+    let mut store = if matches!(name, "links empty" | "banner") {
+        Store::new()
+    } else {
+        demo_store()
+    };
+    store.app.cols = width;
+    match name {
+        "session" | "session empty" => {
+            store.session.meta.session_file = Some("/s/current.jsonl".into());
+            store
+                .overlay
+                .push_ui_request(crate::protocol::UiRequest::PickSession(
+                    crate::protocol::PickSessionRequest {
+                        id: "pick-ascii".into(),
+                        initial_scope: "current".into(),
+                        initial_query: None,
+                        only_sessions: None,
+                        actions: vec!["resume".into(), "rename".into(), "delete".into()],
+                    },
+                ));
+            store.overlay.data.sessions = Some(if name == "session" {
+                vec![
+                    ascii_session_info("/s/current.jsonl", None, "fix the parser"),
+                    ascii_session_info("/s/named.jsonl", Some("Audit work"), "check glyphs"),
+                ]
+            } else {
+                Vec::new()
             });
+            store.overlay.data.sessions_rev = 1;
+        }
+        "tree empty" => {
+            store.overlay.data.tree = Some(crate::protocol::TreeData::default());
+            store.overlay.data.tree_rev = 1;
+        }
+        "popup" => {
+            store.session.files =
+                std::sync::Arc::new(vec!["src/main.rs".into(), "src/lib.rs".into()]);
+        }
+        _ => {}
+    }
+    let actions = surface_actions(name);
+    for action in actions {
+        reduce(&mut store, action);
+    }
+    let mut harness = Harness::new(store, width, 30);
+    if look == Look::NoColor {
+        harness.theme = plain_theme();
+    }
+    harness.terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();
+    match name {
+        "popup" => {
+            harness.key(KeyCode::Char('@'));
+        }
+        "model miss" => {
+            harness.draw();
+            for _ in 0..3 {
+                harness.key(KeyCode::Char('z'));
+            }
+        }
+        "transcript search" => {
+            harness.draw();
+            for _ in 0..3 {
+                harness.key(KeyCode::Char('z'));
+            }
+            harness.draw();
+        }
+        _ => {}
+    }
+    harness.draw();
+    (
+        frame_rows(&harness),
+        harness.terminal.backend().buffer().clone(),
+    )
+}
+
+#[test]
+fn scrollbar_pill_is_ascii_under_ascii_locale() {
+    glyphs::with_ascii(|| {
+        let label = crate::ui::transcript::scroll::pill_label(12, 42, true, Some("End"));
+        assert!(label.is_ascii(), "non-ASCII in scrollbar pill: {label:?}");
+        assert!(label.contains(" | "), "missing ASCII sep in {label:?}");
+        assert!(label.contains("12 rows below"), "{label:?}");
+    });
+}
+
+/// Every surface at the audited widths in colour, under `NO_COLOR` and in an ASCII locale: it draws inside the
+/// terminal, `NO_COLOR` paints no colour, and ASCII draws no non-ASCII character. The text is ASCII on both sides
+/// (the demo session and the fixtures above), so a non-ASCII character is the TUI's own.
+#[test]
+fn every_surface_holds_at_every_audited_width_and_look() {
+    let mut faults = Vec::new();
+    for name in SURFACES {
+        for width in [40u16, 80, 120] {
+            for look in [Look::Colour, Look::NoColor, Look::Ascii] {
+                let draw = || draw_surface(name, width, look);
+                let (rows, buffer) = if look == Look::Ascii {
+                    glyphs::with_ascii(draw)
+                } else {
+                    draw()
+                };
+                if rows.iter().all(|row| row.trim().is_empty()) {
+                    faults.push(format!("{name} w={width} {look:?}: nothing drawn"));
+                }
+                if look == Look::Ascii {
+                    for row in &rows {
+                        if !row.is_ascii() {
+                            faults.push(format!("{name} w={width}: non-ASCII in {row:?}"));
+                        }
+                    }
+                }
+                if look == Look::NoColor
+                    && let Some(cell) = buffer
+                        .content
+                        .iter()
+                        .find(|cell| cell.fg != Color::Reset || cell.bg != Color::Reset)
+                {
+                    faults.push(format!("{name} w={width}: colour {cell:?}"));
+                }
+            }
         }
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));

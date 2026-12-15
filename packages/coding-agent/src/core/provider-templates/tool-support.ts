@@ -1,3 +1,4 @@
+import { withTimeoutSignal } from "@octocodeai/octocode-common/abort";
 import type { ModelsJsonModel } from "../model-config.ts";
 import type { ProviderTemplate } from "./templates.ts";
 
@@ -15,16 +16,18 @@ export async function ollamaToolSupport(
 ): Promise<boolean | undefined> {
 	const root = host.replace(/\/+$/, "").replace(/\/v1$/, "");
 	try {
-		const response = await fetchFn(`${root}/api/show`, {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ model }),
-			signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+		return await withTimeoutSignal(PROBE_TIMEOUT_MS, undefined, async (signal) => {
+			const response = await fetchFn(`${root}/api/show`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ model }),
+				signal,
+			});
+			if (!response.ok) return undefined;
+			const { capabilities } = (await response.json()) as { capabilities?: unknown };
+			if (!Array.isArray(capabilities) || capabilities.length === 0) return undefined;
+			return capabilities.includes("tools");
 		});
-		if (!response.ok) return undefined;
-		const { capabilities } = (await response.json()) as { capabilities?: unknown };
-		if (!Array.isArray(capabilities) || capabilities.length === 0) return undefined;
-		return capabilities.includes("tools");
 	} catch {
 		// An unreachable server or an unreadable answer is "unknown", not "no tools": the first turn reports a real problem.
 		return undefined;

@@ -2,6 +2,7 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createHarness, createTestUiContext, type Harness } from "../../coding-agent/test/suite/harness.ts";
 import { createSlotHost, PENDING, settled, type SlotHost } from "../../coding-agent/test/interactive-slot-host.ts";
+import { installMcpUiPort } from "../../coding-agent/src/octocode/mcp-host/ui.ts";
 import { initTheme } from "../../coding-agent/src/theme/theme.ts";
 import type { McpServerEntry } from "../src/config.ts";
 import { registerMcpHost } from "../src/index.ts";
@@ -20,7 +21,10 @@ const entry: McpServerEntry = {
 	},
 };
 
-beforeAll(() => initTheme("dark"));
+beforeAll(() => {
+	initTheme("dark");
+	installMcpUiPort();
+});
 
 /** `/mcp` in the terminal manager when something else takes the editor slot. */
 describe("the /mcp manager view displaced by another dialog, selector or the reset", () => {

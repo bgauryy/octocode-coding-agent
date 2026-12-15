@@ -242,6 +242,8 @@ export const TerminalUiRequestSchema = Type.Union([
 		/** Keys that close the page and are typed into the prompt editor, whose draft stays. */
 		leaveOn: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 1 }))),
 	}),
+	/** Asks the client for its live renderer self-check diagnostic lines; answered via `ui.response` with `lines`. */
+	uiRequest("terminal_diagnostics", {}),
 ]);
 export type TerminalUiRequest = Static<typeof TerminalUiRequestSchema>;
 /** The `ui.request` methods the client answers with `ui.response`. */

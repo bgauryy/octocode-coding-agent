@@ -272,6 +272,67 @@ pub fn selected_row_style(theme: &Theme) -> Style {
     }
 }
 
+/// Shared `BrandRamp` cosine-eased loader glyph + trailing space (`None` for screen readers; still `◐ ` in `Accent`
+/// when reduced motion is active).
+pub fn brand_loader_span(
+    ctx: &crate::ui::component::Ctx<'_>,
+    family: glyphs::Family,
+) -> Option<Span<'static>> {
+    if ctx.screen_reader {
+        return None;
+    }
+    if !crate::ui::accessibility::motion_allowed(ctx) {
+        return Some(Span::styled(
+            format!("{} ", glyphs::set().light(&UiState::Running)),
+            ctx.theme.style(Token::Accent),
+        ));
+    }
+    let set = glyphs::set();
+    let frames = family.frames(set);
+    if frames.is_empty() {
+        return None;
+    }
+    let every = family.interval().as_secs_f64() * 1000.0;
+    let index = (ctx.wall_ms.max(0.0) / every) as usize % frames.len();
+    Some(Span::styled(
+        format!("{} ", frames[index]),
+        ctx.theme.brand_spinner_style(index, frames.len()),
+    ))
+}
+
+/// Next frame wakeup for [`brand_loader_span`]: slows to `UNFOCUSED_DECOR` (500ms) when unfocused, `None` when motion
+/// is off or under a screen reader.
+pub fn brand_loader_frame_in(
+    ctx: &crate::ui::component::Ctx<'_>,
+    family: glyphs::Family,
+) -> Option<Duration> {
+    if !crate::ui::accessibility::motion_allowed(ctx) {
+        return None;
+    }
+    let every = glyphs::decor_every(ctx.focused, family.interval());
+    Some(glyphs::next_step(ctx.wall_ms.max(0.0), every))
+}
+
+/// Indented modal/list loading row (`  ⠋ Loading…`) using [`brand_loader_span`] and `Token::Muted` text.
+pub fn loading_line(
+    ctx: &crate::ui::component::Ctx<'_>,
+    indent: usize,
+    text: &str,
+) -> ratatui::text::Line<'static> {
+    let mut spans = Vec::with_capacity(3);
+    if indent > 0 {
+        spans.push(Span::raw(" ".repeat(indent)));
+    }
+    if let Some(loader) = brand_loader_span(ctx, glyphs::Family::Braille) {
+        spans.push(loader);
+    }
+    spans.push(Span::styled(
+        text.to_string(),
+        ctx.theme.style(Token::Muted),
+    ));
+    ratatui::text::Line::from(spans)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

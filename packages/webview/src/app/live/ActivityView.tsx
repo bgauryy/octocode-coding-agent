@@ -257,10 +257,20 @@ const ToolGroup = memo(function ToolGroup({
 	entry: Extract<FeedEntry, { kind: "tools" }>;
 	live: boolean;
 }) {
-	const { total, running, failed, done, notRun } = entry.summary;
+	const [toggled, setToggled] = useState<boolean>();
+	const { total, running, failed, done, notRun, batchKind } = entry.summary;
+	if (batchKind === "explore") return <ExploreGroup entry={entry} live={live} />;
+	const open = toggled ?? failed > 0;
 	const mark: UiState = running ? "running" : failed ? "failed" : notRun === total ? "stopped" : "done";
 	return (
-		<details className={cx("tool-group", failed > 0 && "has-failure")} open={failed > 0}>
+		<details
+			className={cx("tool-group", failed > 0 && "has-failure")}
+			open={open}
+			onToggle={(event) => {
+				const now = event.currentTarget.open;
+				if (now !== open) setToggled(now);
+			}}
+		>
 			<summary>
 				<StateMark state={!live && mark === "running" ? "pending" : mark} />
 				<span className="tool-group-title">{plural(total, "tool call")}</span>
@@ -288,3 +298,35 @@ const ToolGroup = memo(function ToolGroup({
 		</details>
 	);
 });
+
+const exploreDuration = (ms: number) => (ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`);
+
+/** Parallel reads, searches and fetches as one line; open while any call runs, compact rows once they settle. */
+export function ExploreGroup({ entry, live }: { entry: Extract<FeedEntry, { kind: "tools" }>; live: boolean }) {
+	const [toggled, setToggled] = useState<boolean>();
+	const { total, running, durationMs } = entry.summary;
+	const open = toggled ?? running > 0;
+	const durationText = durationMs === undefined ? "" : exploreDuration(durationMs);
+	return (
+		<details
+			className="tool-group explore-group"
+			open={open}
+			onToggle={(event) => {
+				const now = event.currentTarget.open;
+				if (now !== open) setToggled(now);
+			}}
+		>
+			<summary>
+				<StateMark state={running ? (live ? "running" : "pending") : "done"} />
+				<span className="tool-group-title">{`Explored ${total} calls${durationText ? ` · ${durationText}` : ""}`}</span>
+			</summary>
+			<ol className="tool-group-list explore-list">
+				{entry.events.map((event) => (
+					<li key={event.id}>
+						<ResultCard event={event} compact live={live} />
+					</li>
+				))}
+			</ol>
+		</details>
+	);
+}

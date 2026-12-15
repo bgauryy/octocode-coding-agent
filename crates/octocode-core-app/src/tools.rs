@@ -8,8 +8,9 @@ use crate::normalize::{Assets, Unported, normalize_content, str_at};
 use crate::text::{OUTPUT_CHARS, content_text, keep_ends, utf16_prefix};
 use crate::transcript::Transcript;
 use octocode_core_session::js_json::{to_js_json, utf16_len};
-use octocode_core_session::redact::redact_secrets;
+use octocode_core_session::redact::redact_secrets_cow;
 use serde_json::{Map, Value, json};
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 
 /// The largest serialized tool the transcript keeps inline (`TOOL_CHARS`).
@@ -92,11 +93,11 @@ fn tool_result_text(value: &Value) -> String {
 }
 
 /// `clipText` without grapheme segmentation: cut at `max` UTF-16 units, ending in `…`.
-fn clip_text(text: &str, max: usize) -> String {
+fn clip_text(text: &str, max: usize, ellipsis: &str) -> String {
     if utf16_len(text) <= max {
         return text.to_owned();
     }
-    let room = max.saturating_sub(1);
+    let room = max.saturating_sub(utf16_len(ellipsis));
     let mut kept = String::new();
     let mut used = 0;
     for char in text.chars() {
@@ -106,7 +107,7 @@ fn clip_text(text: &str, max: usize) -> String {
         }
         kept.push(char);
     }
-    kept.push('…');
+    kept.push_str(ellipsis);
     kept
 }
 
@@ -126,7 +127,7 @@ fn step_hint(step: &Value) -> String {
     }
 }
 
-fn shape_hint(input: &Value) -> Option<String> {
+fn shape_hint(input: &Value, glyphs: HintGlyphs<'_>) -> Option<String> {
     let steps = input
         .get("plan")
         .and_then(|plan| plan.get("steps"))
@@ -139,7 +140,7 @@ fn shape_hint(input: &Value) -> Option<String> {
         .filter(|hint| !hint.is_empty())
         .collect();
     if !sequence.is_empty() {
-        return Some(sequence.join(" → "));
+        return Some(sequence.join(&format!(" {} ", glyphs.arrow)));
     }
     ["method", "recipe", "target", "selector"]
         .iter()
@@ -147,15 +148,36 @@ fn shape_hint(input: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The marks a hint draws: the clip mark and the step separator, so a terminal in ASCII mode gets ASCII.
+#[derive(Debug, Clone, Copy)]
+pub struct HintGlyphs<'a> {
+    pub ellipsis: &'a str,
+    pub arrow: &'a str,
+}
+
+impl HintGlyphs<'static> {
+    /// The marks the wire carries (`toolHint` of the TypeScript host).
+    pub const UNICODE: Self = Self {
+        ellipsis: "…",
+        arrow: "→",
+    };
+
+    /// The marks for a terminal that draws ASCII only.
+    pub const ASCII: Self = Self {
+        ellipsis: "...",
+        arrow: "->",
+    };
+}
+
 /// `toolHint`: the most telling argument of a call, one clipped line with credentials removed.
 #[must_use]
-pub fn tool_hint(args: &Value) -> String {
+pub fn tool_hint(args: &Value, glyphs: HintGlyphs<'_>) -> String {
     let input = if args.is_object() { args } else { &Value::Null };
     let scalar = ["path", "command", "query", "url", "ref"]
         .iter()
         .find_map(|key| str_at(input, key));
     let hint = match scalar {
-        None => shape_hint(input),
+        None => shape_hint(input, glyphs),
         Some(scalar) if input.get("headless") == Some(&Value::Bool(true)) => {
             Some(format!("{scalar} (headless)"))
         }
@@ -166,18 +188,20 @@ pub fn tool_hint(args: &Value) -> String {
     };
     let line = hint.split('\n').next().unwrap_or("");
     let line = strip_url_credentials(line);
-    clip_text(&redact_secrets(&line), 80)
+    clip_text(&redact_secrets_cow(&line), 80, glyphs.ellipsis)
 }
 
 /// `replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi, "$1")`.
-fn strip_url_credentials(line: &str) -> String {
+fn strip_url_credentials(line: &str) -> Cow<'_, str> {
+    if !line.contains("://") || !line.contains('@') {
+        return Cow::Borrowed(line);
+    }
     use std::sync::LazyLock;
     static PATTERN: LazyLock<Option<fancy_regex::Regex>> =
         LazyLock::new(|| fancy_regex::Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@]*@").ok());
-    PATTERN.as_ref().map_or_else(
-        || line.to_owned(),
-        |pattern| pattern.replace_all(line, "$1").into_owned(),
-    )
+    PATTERN.as_ref().map_or(Cow::Borrowed(line), |pattern| {
+        pattern.replace_all(line, "$1")
+    })
 }
 
 fn first_line(text: &str) -> String {
@@ -557,7 +581,10 @@ impl Transcript {
             "tool_execution_start" => {
                 let args = event.get("args").cloned().unwrap_or(Value::Null);
                 out.insert("arguments".to_owned(), args.clone());
-                out.insert("hint".to_owned(), json!(tool_hint(&args)));
+                out.insert(
+                    "hint".to_owned(),
+                    json!(tool_hint(&args, HintGlyphs::UNICODE)),
+                );
                 out.insert("startedAt".to_owned(), json!(now));
                 if let Some(parent) = event
                     .get("parentToolCallId")
@@ -863,5 +890,30 @@ impl Transcript {
             self.accept_tool(&Value::Object(event), displays)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_step_sequence_joins_with_the_glyph_set_arrow() {
+        let args = json!({ "plan": { "steps": [
+            { "op": "open", "ref": "a" }, { "op": "click", "selector": "b" }
+        ] } });
+        assert_eq!(tool_hint(&args, HintGlyphs::UNICODE), "open a → click b");
+        assert_eq!(tool_hint(&args, HintGlyphs::ASCII), "open a -> click b");
+    }
+
+    #[test]
+    fn a_clipped_hint_ends_with_the_glyph_set_ellipsis() {
+        let args = json!({ "command": "x".repeat(200) });
+        let unicode = tool_hint(&args, HintGlyphs::UNICODE);
+        let ascii = tool_hint(&args, HintGlyphs::ASCII);
+        assert!(unicode.ends_with('…') && unicode.chars().count() <= 80);
+        assert!(ascii.ends_with("...") && ascii.is_ascii() && ascii.chars().count() <= 80);
     }
 }

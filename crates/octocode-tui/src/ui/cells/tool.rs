@@ -187,11 +187,11 @@ fn moves(ctx: &Ctx<'_>) -> bool {
 }
 
 /// What the theme's light helpers need: the frame time, when a finished call's light came on (its start plus its
-/// duration, so a `done` light settles from bright to green once, in the 450 ms after the call ended), and whether the
-/// light may move (`moves`).
+/// duration, so a `done` light settles from bright to green and a `failed` one from bright red once, in the 450 ms
+/// after the call ended), and whether the light may move (`moves`).
 fn light_options(tool: &Tool, state: &UiState, ctx: &Ctx<'_>) -> LightOptions {
     let ended = match (
-        *state == UiState::Done,
+        matches!(state, UiState::Done | UiState::Failed),
         tool.data.started_at,
         tool.data.duration_ms,
     ) {
@@ -640,6 +640,7 @@ fn result_rows(spec: ResultSpec<'_>, ctx: &Ctx<'_>) -> Vec<Row> {
                 )),
                 wrap: true,
                 link: Some(LinkSpan {
+                    copy: false,
                     path,
                     col: u16::try_from(str_width(&label) + 2).unwrap_or(0),
                     width: u16::try_from(str_width(&shown)).unwrap_or(0),
@@ -782,6 +783,7 @@ fn draw_rows(rows: Vec<Row>, width: usize) -> (Vec<Line<'static>>, Vec<(usize, L
                         links.push((
                             r_idx,
                             LinkSpan {
+                                copy: link.copy,
                                 path: link.path.clone(),
                                 col: u16::try_from(rem_start).unwrap_or(u16::MAX),
                                 width: u16::try_from(take).unwrap_or(u16::MAX),
@@ -811,6 +813,39 @@ fn draw_rows(rows: Vec<Row>, width: usize) -> (Vec<Line<'static>>, Vec<(usize, L
 
 fn tone_token(tone: Option<&Tone>) -> Token {
     crate::ui::design::tone_token(tone, Token::ToolOutput)
+}
+
+fn resolved_text<'a>(
+    text: &'a str,
+    full: Option<&crate::protocol::Asset>,
+    ctx: &Ctx<'a>,
+) -> &'a str {
+    full.and_then(|asset| ctx.store.transcript.assets.get(&asset.id))
+        .filter(|payload| payload.encoding == "utf8")
+        .map_or(text, |payload| payload.data.as_str())
+}
+
+/// Whether `tool` is currently waiting on an `asset.read` payload for its expanded or shown output result.
+pub fn is_loading_output(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>) -> bool {
+    if tool.status == ToolStatus::Running {
+        return false;
+    }
+    let shows_body =
+        expanded(cell, ctx) || tool.status == ToolStatus::Failed || tool.tool_name == "render";
+    if !shows_body {
+        return false;
+    }
+    if tool
+        .data
+        .full
+        .as_ref()
+        .is_some_and(|asset| crate::store::history::is_loading_asset(ctx.store, &asset.id))
+    {
+        return true;
+    }
+    crate::store::history::tool_block_assets(tool)
+        .into_iter()
+        .any(|asset| crate::store::history::is_loading_asset(ctx.store, &asset.id))
 }
 
 fn plain_lines(text: &str, token: Token, ctx: &Ctx<'_>) -> Vec<StyledLine> {
@@ -878,21 +913,37 @@ fn block_body(block: &DisplayBlock, ctx: &Ctx<'_>, markdown_width: u16) -> Vec<S
                 ]))
             })
             .collect(),
-        DisplayBlock::Text(text) => plain_lines(&text.text, tone_token(text.tone.as_ref()), ctx),
+        DisplayBlock::Text(text) => plain_lines(
+            resolved_text(&text.text, text.full.as_ref(), ctx),
+            tone_token(text.tone.as_ref()),
+            ctx,
+        ),
         DisplayBlock::Markdown(block) => {
-            let (clipped, omitted) = clip_body_text(&block.text, Preview::Head);
+            let full = resolved_text(&block.text, block.full.as_ref(), ctx);
+            let (clipped, omitted) = clip_body_text(full, Preview::Head);
             let source = sanitize_terminal_text(clipped);
-            let mut lines: Vec<StyledLine> = markdown::render(
+            let rendered = markdown::render(
                 source.trim(),
                 ctx,
                 markdown_width.max(1),
                 Style::default(),
                 0,
-            )
-            .lines
-            .into_iter()
-            .map(StyledLine::plain)
-            .collect();
+            );
+            let mut lines: Vec<StyledLine> =
+                rendered.lines.into_iter().map(StyledLine::plain).collect();
+            // A code fence's `[copy]` button stays a click target; its header row is no text to copy.
+            for region in rendered.regions {
+                if let (Target::CopyCode(code), Some(line)) =
+                    (region.target, lines.get_mut(region.row))
+                {
+                    line.link = Some(LinkSpan {
+                        copy: true,
+                        path: code,
+                        col: region.col,
+                        width: region.width,
+                    });
+                }
+            }
             if let Some((omitted_lines, omitted_bytes)) = omitted {
                 lines.push(StyledLine::plain(Line::from(Span::styled(
                     budget_notice_text(omitted_lines, omitted_bytes, Preview::Head),
@@ -909,9 +960,12 @@ fn block_body(block: &DisplayBlock, ctx: &Ctx<'_>, markdown_width: u16) -> Vec<S
         | DisplayBlock::BarChart(_)
         | DisplayBlock::Chart(_)
         | DisplayBlock::Canvas(_) => Vec::new(),
-        DisplayBlock::Output(_) | DisplayBlock::Unknown { .. } => {
-            plain_lines(block.text(), Token::ToolOutput, ctx)
-        }
+        DisplayBlock::Output(output) => plain_lines(
+            resolved_text(&output.text, output.full.as_ref(), ctx),
+            Token::ToolOutput,
+            ctx,
+        ),
+        DisplayBlock::Unknown { .. } => plain_lines(block.text(), Token::ToolOutput, ctx),
     }
 }
 
@@ -1063,7 +1117,7 @@ fn display_result<'a>(
     tool: &Tool,
     mut spec: ResultSpec<'a>,
     shown: &[&'a DisplayBlock],
-    ctx: &Ctx<'_>,
+    ctx: &Ctx<'a>,
     inner: usize,
 ) -> ResultSpec<'a> {
     let open = spec.open;
@@ -1088,11 +1142,12 @@ fn display_result<'a>(
         }
         match only {
             DisplayBlock::Output(output) => {
+                let text = resolved_text(&output.text, output.full.as_ref(), ctx);
                 spec.preview = Preview::Tail;
-                spec.body = match uncoloured(&output.text, &mut spec) {
+                spec.body = match uncoloured(text, &mut spec) {
                     Some(count) => count,
                     None => Body::Raw {
-                        text: &output.text,
+                        text,
                         shell: true,
                         language: None,
                     },
@@ -1100,19 +1155,20 @@ fn display_result<'a>(
                 return spec;
             }
             DisplayBlock::Text(text) if text.tone.is_none() => {
+                let body_text = resolved_text(&text.text, text.full.as_ref(), ctx);
                 if text.preview == Some(crate::protocol::display::PreviewEnd::Tail) {
                     spec.preview = Preview::Tail;
                 }
-                spec.body = if let Some(count) = uncoloured(&text.text, &mut spec) {
+                spec.body = if let Some(count) = uncoloured(body_text, &mut spec) {
                     count
                 } else {
                     let language = if spec.summary_token.is_none() && !spec.failed {
-                        output_language(&text.text)
+                        output_language(body_text)
                     } else {
                         None
                     };
                     Body::Raw {
-                        text: &text.text,
+                        text: body_text,
                         shell: false,
                         language,
                     }
@@ -1184,8 +1240,14 @@ fn uncoloured<'a>(text: &str, spec: &mut ResultSpec<'a>) -> Option<Body<'a>> {
 }
 
 /// The generic result of a call with no display: its text as the body.
-fn generic_result<'a>(tool: &'a Tool, open: bool) -> ResultSpec<'a> {
+fn generic_result<'a>(tool: &'a Tool, open: bool, ctx: &Ctx<'a>) -> ResultSpec<'a> {
     let failed = tool.status == ToolStatus::Failed;
+    let body_text = match tool.data.content.as_deref() {
+        Some([crate::protocol::ContentBlock::Text(text)]) => {
+            resolved_text(&tool.text, text.full.as_ref(), ctx)
+        }
+        _ => &tool.text,
+    };
     let mut spec = ResultSpec {
         summary: String::new(),
         styled_summary: None,
@@ -1199,10 +1261,10 @@ fn generic_result<'a>(tool: &'a Tool, open: bool) -> ResultSpec<'a> {
         spill: None,
         open,
     };
-    spec.body = match uncoloured(&tool.text, &mut spec) {
+    spec.body = match uncoloured(body_text, &mut spec) {
         Some(count) => count,
         None => Body::Raw {
-            text: &tool.text,
+            text: body_text,
             shell: false,
             language: (!failed).then(|| output_language(&tool.text)).flatten(),
         },
@@ -1301,6 +1363,42 @@ fn band_style(tool: &Tool, ctx: &Ctx<'_>) -> Option<Style> {
     style.bg.is_some().then_some(style)
 }
 
+/// One expand hint per card: the reason row, the sub-lines, the progress and the result each fold on their own and
+/// would each say `(ctrl+o to expand)`. Every copy but the last is cut (with the space before it), so the card reads as
+/// one block with one hint at its foot. Rows are never removed: link and region rows keep their indices.
+fn keep_last_hint(lines: &mut [Line<'static>], hint: &str) {
+    if hint.is_empty() {
+        return;
+    }
+    let holds = |line: &Line<'_>| line.spans.iter().any(|span| span.content.contains(hint));
+    let Some(last) = lines.iter().rposition(holds) else {
+        return;
+    };
+    for line in &mut lines[..last] {
+        if !holds(line) {
+            continue;
+        }
+        for span in &mut line.spans {
+            if span.content.contains(hint) {
+                let cut = span
+                    .content
+                    .replace(&format!(" {hint}"), "")
+                    .replace(hint, "");
+                span.content = cut.trim_end().to_string().into();
+            }
+        }
+        line.spans.retain(|span| !span.content.is_empty());
+        // A space span that only separated the note from its hint now trails the row.
+        while line
+            .spans
+            .last()
+            .is_some_and(|span| span.content.trim().is_empty())
+        {
+            line.spans.pop();
+        }
+    }
+}
+
 /// A line with `pad` columns on each side, filled to `width` with `band` when the row has one.
 fn finish_line(
     line: Line<'static>,
@@ -1370,6 +1468,7 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
 
     let mut links: Vec<(usize, LinkSpan, u16)> = Vec::new();
     let mut deferred_rich: Option<DeferredRich<'_>> = None;
+    let mut output_loader_row: Option<usize> = None;
     if has_result(tool) {
         let mut notes = Vec::new();
         let mut deferred = None;
@@ -1399,17 +1498,70 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
                 deferred = Some((shown, draw_text, spill));
                 spec
             } else {
-                display_result(tool, spec, &shown, ctx, inner)
+                let mut spec = display_result(tool, spec, &shown, ctx, inner);
+                // A finished read-only call (read, search, fetch) is its header and outcome; its body opens on demand.
+                if !open
+                    && !spec.failed
+                    && tool.tool_name != "render"
+                    && tool.status == ToolStatus::Completed
+                    && crate::store::transcript::is_read_only(tool)
+                {
+                    spec.max = Some(0);
+                    if !matches!(spec.body, Body::None | Body::Hidden) {
+                        spec.body = Body::Hidden;
+                    }
+                }
+                spec
             }
         } else {
-            generic_result(tool, open)
+            generic_result(tool, open, ctx)
         };
-        let (result_lines, result_links) = draw_rows(result_rows(spec, ctx), inner);
+        let loading_output = is_loading_output(cell, tool, ctx);
+        let spilled_whole = loading_output && tool.data.full.is_some();
+        let mut loader_in_result: Option<usize> = None;
+        let (mut result_lines, mut result_links) = if spilled_whole {
+            let row = Row {
+                lead: Some(Span::styled(gutter(), ctx.theme.style(Token::Dim))),
+                line: Line::from(crate::ui::cells::notice::output_loader_spans(ctx)),
+                wrap: false,
+                link: None,
+            };
+            let built = draw_rows(vec![row], inner);
+            if !built.0.is_empty() {
+                loader_in_result = Some(0);
+            }
+            built
+        } else {
+            draw_rows(result_rows(spec, ctx), inner)
+        };
+        if loading_output && !spilled_whole {
+            let lead = if result_lines.is_empty() {
+                Span::styled(gutter(), ctx.theme.style(Token::Dim))
+            } else {
+                Span::raw(INDENT)
+            };
+            let (loader_lines, _) = draw_rows(
+                vec![Row {
+                    lead: Some(lead),
+                    line: Line::from(crate::ui::cells::notice::output_loader_spans(ctx)),
+                    wrap: false,
+                    link: None,
+                }],
+                inner,
+            );
+            if !loader_lines.is_empty() {
+                loader_in_result = Some(result_lines.len());
+            }
+            result_lines.extend(loader_lines);
+        }
         let emitted_result = !result_lines.is_empty();
         let offset = lines.len();
+        if let Some(local_idx) = loader_in_result {
+            output_loader_row = Some(offset + local_idx);
+        }
         links.extend(
             result_links
-                .into_iter()
+                .drain(..)
                 .map(|(row, link, lead)| (row + offset, link, lead)),
         );
         lines.extend(result_lines);
@@ -1426,8 +1578,10 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
         }
     }
 
+    keep_last_hint(&mut lines, &tools_expand(ctx, "expand"));
     let band = band_style(tool, ctx);
-    let animated = animation(tool, ctx).is_some();
+    let loading_output = is_loading_output(cell, tool, ctx);
+    let animated = !loading_output && animation(tool, ctx).is_some();
     let mut layout = CellLayout::from_lines(
         lines
             .into_iter()
@@ -1506,6 +1660,7 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
                 )),
                 wrap: true,
                 link: Some(LinkSpan {
+                    copy: false,
                     path,
                     col: u16::try_from(str_width(&label) + 2).unwrap_or(0),
                     width: u16::try_from(str_width(&shown_path)).unwrap_or(0),
@@ -1533,7 +1688,15 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
         }
     }
     mark_gutters(&mut layout, pad);
-    layout.animated = animated.then_some(0..1);
+    layout.animated = if animated {
+        Some(0..1)
+    } else if loading_output && animation(tool, ctx).is_none() {
+        output_loader_row
+            .filter(|&row| row < layout.lines.len())
+            .map(|row| row..row + 1)
+    } else {
+        None
+    };
 
     // Images of the result: a spacer row, then one block per image, when the terminal shows them.
     let settings = &ctx.store.session.meta.settings;
@@ -1561,6 +1724,15 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
         }
     }
     for (row, link, lead) in links {
+        let target = if link.copy {
+            layout.opaque_rows.push(row);
+            Target::CopyCode(link.path)
+        } else {
+            Target::Path {
+                path: link.path,
+                line: None,
+            }
+        };
         layout.push_region(CellRegion {
             row,
             col: u16::try_from(pad)
@@ -1568,10 +1740,7 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
                 .saturating_add(lead)
                 .saturating_add(link.col),
             width: link.width,
-            target: Target::Path {
-                path: link.path,
-                line: None,
-            },
+            target,
             hover: HoverStyle::Underline,
             tooltip: None,
         });
@@ -1614,6 +1783,28 @@ pub fn animated_rows(
     let pad = usize::from(design::output_pad(ctx, width));
     let total = usize::from(width);
     let inner = total.saturating_sub(2 * pad).max(1);
+    if animation(tool, ctx).is_none() && is_loading_output(cell, tool, ctx) {
+        let old_plain: String = old[0].spans.iter().map(|s| s.content.as_ref()).collect();
+        let uses_gutter = old_plain.contains(glyphs::set().gutter.trim());
+        let lead = if uses_gutter {
+            Span::styled(gutter(), ctx.theme.style(Token::Dim))
+        } else {
+            Span::raw(INDENT)
+        };
+        let (mut loader_lines, _) = draw_rows(
+            vec![Row {
+                lead: Some(lead),
+                line: Line::from(crate::ui::cells::notice::output_loader_spans(ctx)),
+                wrap: false,
+                link: None,
+            }],
+            inner,
+        );
+        let raw_line = loader_lines.pop().filter(|_| loader_lines.is_empty())?;
+        let line = finish_line(raw_line, pad, total, band_style(tool, ctx));
+        return (crate::text::line_width(&line) == crate::text::line_width(&old[0]))
+            .then(|| vec![line]);
+    }
     let (spans, _) = header_parts(tool, ctx, expanded(cell, ctx), inner);
     // The clock changes width as it counts (`9.8s`, `10s`), and the summary is cut to what the clock leaves. Only the
     // clock and the band's fill may differ from the row drawn last time, else the cell lays out again.
@@ -1635,6 +1826,15 @@ pub fn animated_rows(
     unchanged.then(|| vec![line])
 }
 
+/// Cell-level animation including in-flight `asset.read` output loading when the tool body is shown.
+pub fn cell_animation(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
+    animation(tool, ctx).or_else(|| {
+        is_loading_output(cell, tool, ctx)
+            .then(|| crate::ui::cells::notice::output_loader_animation(ctx))
+            .flatten()
+    })
+}
+
 /// A running call's header changes on its own: the running light's phase circle every 110 ms while animation runs,
 /// else the clock once a second; nothing while it waits for its run to start (no clock). An unfocused terminal slows
 /// the light to `UNFOCUSED_DECOR` and keeps the clock counting. The tick joins the layout cache key.
@@ -1653,9 +1853,9 @@ pub fn animation(tool: &Tool, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
         }
     };
     if tool.status != ToolStatus::Running {
-        // A call that just finished: its done light settles, then the layout stops changing. A finished call is never
-        // on the clock otherwise, whatever state its display names.
-        if light != UiState::Done {
+        // A call that just finished: its done or failed light settles, then the layout stops changing. A finished
+        // call is never on the clock otherwise, whatever state its display names.
+        if !matches!(light, UiState::Done | UiState::Failed) {
             return None;
         }
         let next = design::state_light_frame_in(&light, light_options(tool, &light, ctx))?;

@@ -268,6 +268,8 @@ export function timerTool(host: TimerHost): ToolDefinition<typeof parameters, Ti
 			"Timer or event notices (jobs/children wake unasked). set: after, every, cron. on: event + filter (agent.ended agent; item.state ref, state or items:[B12]; item.changed ref|epic|path, change; peer.landed ref, path, agent; path.unlocked path; machine.load perCoreBelow|perCoreAbove, for; check.result command, check). Batch: items:[entries]. list; off: id.",
 		parameters,
 		validationParameters: validation,
+		// `list` runs beside other reads; `set`, `on`, and `off` serialize safely.
+		concurrency: (args) => (args.op === "list" ? "shared" : "exclusive"),
 		async execute(toolCallId, called: Params, signal, _onUpdate, ctx) {
 			signal?.throwIfAborted();
 			const params = withItemRefs(called);

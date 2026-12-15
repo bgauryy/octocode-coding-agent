@@ -31,6 +31,10 @@ pub(super) fn apply_ui_request(store: &mut Store, request: UiRequest) -> Vec<Eff
             Vec::new()
         }
         UiRequest::SetWidget(widget) => {
+            // `ui::working` renders `session.phase` natively; ignore the host's duplicate `octocode-phase` widget.
+            if widget.widget_key == "octocode-phase" {
+                return Vec::new();
+            }
             match widget.widget_lines {
                 Some(lines) => {
                     let placement = match widget.widget_placement.as_deref() {
@@ -116,6 +120,9 @@ pub(super) fn apply_ui_request(store: &mut Store, request: UiRequest) -> Vec<Eff
                 .filter(|ms| *ms > 0)
                 .map(std::time::Duration::from_millis);
             Vec::new()
+        }
+        UiRequest::TerminalDiagnostics(request) => {
+            vec![Effect::TerminalDiagnostics { id: request.id }]
         }
         UiRequest::Unknown { type_name, raw } => {
             // A dialog this client cannot draw must not leave the host waiting.

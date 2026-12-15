@@ -115,6 +115,7 @@ const ResultCardContent = memo(function ResultCardContent({
 				<ContentBlocks
 					content={message.content}
 					streaming={streaming}
+					thoughtMs={card.thoughtMs}
 					tools={event.tools}
 					loadAsset={loadAsset}
 					decorate={message.role === "assistant" ? withTitles : undefined}

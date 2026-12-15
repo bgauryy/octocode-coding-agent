@@ -5,6 +5,8 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 /** What an Anthropic entry lives without a `ttl`: the default ephemeral tier. */
 const ANTHROPIC_DEFAULT = 5 * MINUTE;
+/** What a Gemini implicit cache entry typically lives without an explicit TTL. */
+const GEMINI_IMPLICIT_DEFAULT = 5 * MINUTE;
 
 /** Anthropic or Bedrock Claude/Nova, by provider, model id or protocol, excluding non-Anthropic gateway upstreams. */
 function anthropicLike(message: Record<string, unknown>): boolean {
@@ -15,6 +17,19 @@ function anthropicLike(message: Record<string, unknown>): boolean {
 	if (provider === "openrouter") return model.startsWith("anthropic/") || model.startsWith("~anthropic/");
 	if (provider.includes("bedrock") || api.startsWith("bedrock-")) return /claude|nova/.test(model);
 	return provider.includes("anthropic") || api.startsWith("anthropic-");
+}
+
+/** Google Gemini or Vertex Gemini, by provider, model id or protocol, excluding non-Gemini gateway upstreams. */
+function geminiLike(message: Record<string, unknown>): boolean {
+	const provider = str(message.provider, "").toLowerCase();
+	const api = str(message.api, "");
+	const model = str(message.responseModel ?? message.model, "").toLowerCase();
+	if (provider === "vercel-ai-gateway") return model.startsWith("google/");
+	if (provider === "openrouter") return model.startsWith("google/") || model.startsWith("~google/");
+	if (provider.includes("google") || api === "google-generative-ai" || api === "google-vertex") {
+		return model === "" || model.includes("gemini");
+	}
+	return model.startsWith("gemini-");
 }
 
 /** Which cached prefix a lifetime is asked for: the growing conversation, or the tools and system blocks before it. */
@@ -99,5 +114,7 @@ export function cacheLifetimeMs(prepared: Prepared, k: number, tier: CacheTier =
 		if (named !== undefined) return named;
 		at = prepared.previous[at];
 	}
-	return anthropicLike(own) ? ANTHROPIC_DEFAULT : undefined;
+	if (anthropicLike(own)) return ANTHROPIC_DEFAULT;
+	if (geminiLike(own)) return GEMINI_IMPLICIT_DEFAULT;
+	return undefined;
 }

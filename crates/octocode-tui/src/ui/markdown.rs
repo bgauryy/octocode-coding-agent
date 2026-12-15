@@ -131,6 +131,17 @@ pub(crate) fn to_layout(rows: Vec<Row>, indent: u16) -> CellLayout {
         let mut spans = Vec::with_capacity(row.spans.len() + 1);
         spans.extend(pad.clone());
         spans.extend(row.spans);
+        if let Some(copy) = &row.copy {
+            layout.push_region(CellRegion {
+                row: index,
+                col: copy.col.saturating_add(indent),
+                width: copy.width,
+                target: Target::CopyCode(copy.code.to_string()),
+                hover: HoverStyle::Underline,
+                tooltip: None,
+            });
+            layout.opaque_rows.push(index);
+        }
         layout.lines.push(Line::from(spans));
         layout.breaks.push(row.row_break);
     }
@@ -202,6 +213,7 @@ fn block(cx: &Cx<'_>, block: &Block, width: u16, base: Style) -> Vec<Row> {
                     spans: line.spans,
                     links: Vec::new(),
                     row_break,
+                    copy: None,
                 })
                 .collect()
         }
@@ -276,13 +288,30 @@ fn code_fence(cx: &Cx<'_>, info: Option<&str>, text: &str, width: u16) -> Vec<Ro
     let indent = Span::raw(cx.code_indent.to_string());
     let mut rows = Vec::new();
     let lang = info.map(language_label).filter(|lang| !lang.is_empty());
-    if let Some(lang) = lang {
+    // The header row: the language on the left (dim), `[copy]` right-aligned when the width allows.
+    let button = "[copy]";
+    let button_width = str_width(button);
+    let label_width = str_width(cx.code_indent) + lang.map_or(0, str_width);
+    let fits = usize::from(width) >= label_width + button_width + usize::from(lang.is_some());
+    if lang.is_some() || fits {
+        let mut spans = vec![indent.clone()];
+        if let Some(lang) = lang {
+            spans.push(Span::styled(lang.to_string(), theme.style(Token::Dim)));
+        }
+        let mut copy = None;
+        if fits {
+            let gap = usize::from(width) - label_width - button_width;
+            spans.push(Span::raw(" ".repeat(gap)));
+            spans.push(Span::styled(button, theme.style(Token::Dim)));
+            copy = Some(super::markdown::inline::CopySpan {
+                col: u16::try_from(usize::from(width) - button_width).unwrap_or(u16::MAX),
+                width: u16::try_from(button_width).unwrap_or(6),
+                code: text.into(),
+            });
+        }
         rows.push(Row {
-            spans: vec![
-                indent.clone(),
-                Span::styled(lang.to_string(), theme.style(Token::MdCodeBlockBorder)),
-            ],
-            links: Vec::new(),
+            spans,
+            copy,
             ..Row::default()
         });
     }
@@ -323,6 +352,7 @@ fn code_fence(cx: &Cx<'_>, info: Option<&str>, text: &str, width: u16) -> Vec<Ro
                 spans,
                 links: Vec::new(),
                 row_break,
+                copy: None,
             });
         }
     }

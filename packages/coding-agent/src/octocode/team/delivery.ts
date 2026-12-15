@@ -189,8 +189,10 @@ export class Delivery {
 	}
 
 	/**
-	 * Before a headless subagent leaves on settlement: if waking mail arrived during its final turn (when `turn_end` ran no
+	 * Before a headless subagent leaves on settlement: if mail arrived during its final turn (when `turn_end` ran no
 	 * tools and the ticker had not fired yet), hand it over now so the subagent continues instead of dead-lettering it.
+	 * Urgent waking mail goes first; if none woke it, unread non-waking mail (`delivery: "next"`) still waiting in the
+	 * store is drained and promoted to wake so it is not lost as a dead letter on departure.
 	 */
 	deliverBeforeLeave(db: TeamStore | undefined): boolean {
 		const id = this.host.id();
@@ -201,7 +203,7 @@ export class Delivery {
 			// Mail the inbox owes again (`retry`) is handed over first and may not wake: pass again for the waking mail behind it.
 			for (let pass = 0; pass < LEAVE_PASSES && !woke; pass++) {
 				const waiting = db.pendingUrgentList(id, 0, true).some((message) => !this.inbox.isUnseen(message.id));
-				if (!waiting) return;
+				if (!waiting) break;
 				this.inbox.deliver(
 					db,
 					id,
@@ -212,6 +214,27 @@ export class Delivery {
 					},
 					true,
 				);
+			}
+			// Guard against the settling-child race where `delivery: "next"` (`wake: false`) mail landed during the final turn.
+			for (let pass = 0; pass < LEAVE_PASSES && !woke; pass++) {
+				const waiting = db.pending(id, 0).some((message) => !this.inbox.isUnseen(message.id));
+				if (!waiting) break;
+				let progressed = false;
+				this.inbox.deliver(
+					db,
+					id,
+					(batch, onRejected) => {
+						const wakingBatch = batch.map((message) => (message.wake ? message : { ...message, wake: true }));
+						const handed = this.handOver(db, id, wakingBatch, onRejected);
+						if (handed === true && wakingBatch.length > 0) {
+							progressed = true;
+							woke = true;
+						}
+						return handed;
+					},
+					true,
+				);
+				if (!progressed) break;
 			}
 		});
 		return woke;

@@ -5,6 +5,7 @@ import {
 	carriesClaudeSubscriptionToken,
 } from "@octocodeai/octocode-ai/api/anthropic-messages/token";
 import { deriveAgentRoute } from "@octocodeai/octocode-contracts/config";
+import { withTimeoutSignal } from "@octocodeai/octocode-common/abort";
 import { homeTilde } from "@octocodeai/octocode-common/home-tilde";
 import { getAgentDir, getModelsPath } from "../../config.ts";
 import type { ModelRuntime } from "../model-runtime.ts";
@@ -90,7 +91,9 @@ async function readCredentialState(
 	runtime: Pick<ModelRuntime, "getProviderAuthStatus" | "readCredential">,
 	id: string,
 ): Promise<CredentialState> {
-	const credential = await runtime.readCredential(id, { signal: AbortSignal.timeout(15_000) }).catch(() => undefined);
+	const credential = await withTimeoutSignal(15_000, undefined, (signal) =>
+		runtime.readCredential(id, { signal }),
+	).catch(() => undefined);
 	return credentialState(runtime.getProviderAuthStatus(id), credential);
 }
 
@@ -239,7 +242,7 @@ function describe(
  */
 export async function buildProviderSnapshot(input: SnapshotInput): Promise<ProviderSnapshot> {
 	const { runtime, disabledProviders } = input;
-	const saved = await runtime.listCredentials({ signal: AbortSignal.timeout(15_000) });
+	const saved = await withTimeoutSignal(15_000, undefined, (signal) => runtime.listCredentials({ signal }));
 	const counts = new Map<string, number>();
 	for (const model of runtime.getAvailableSnapshot()) counts.set(model.provider, (counts.get(model.provider) ?? 0) + 1);
 	const all = new Set([

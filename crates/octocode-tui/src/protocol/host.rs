@@ -939,6 +939,12 @@ pub struct PageRequest {
     pub leave_on: Vec<String>,
 }
 
+/// `terminal_diagnostics`: asks the client for its live renderer self-check lines.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TerminalDiagnosticsRequest {
+    pub id: String,
+}
+
 tagged_union! {
     /// `RpcExtensionUIRequest` (`modes/rpc/rpc-types.ts`), tagged by `method`.
     #[derive(Debug, Clone, PartialEq)]
@@ -960,6 +966,7 @@ tagged_union! {
         "themeSelect" => ThemeSelect(Box<ThemeSelectRequest>),
         "pickSession" => PickSession(PickSessionRequest),
         "page" => Page(Box<PageRequest>),
+        "terminal_diagnostics" => TerminalDiagnostics(TerminalDiagnosticsRequest),
     }
 }
 
@@ -984,6 +991,7 @@ impl UiRequest {
             Self::ThemeSelect(r) => &r.id,
             Self::PickSession(r) => &r.id,
             Self::Page(r) => &r.id,
+            Self::TerminalDiagnostics(r) => &r.id,
             Self::Unknown { raw, .. } => raw.get("id").and_then(Value::as_str).unwrap_or(""),
         }
     }

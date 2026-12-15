@@ -10,6 +10,7 @@ import { openAgentDb, sharedAgentDb } from "../../src/storage/database.ts";
 import { showBoard } from "../../src/octocode/backlog/board.ts";
 import { countsText } from "../../src/octocode/backlog/format.ts";
 import { BacklogStore } from "../../src/octocode/backlog/store.ts";
+import { backlogRenderers, stepChecklist } from "../../src/octocode/backlog/tool-render.ts";
 import { styleBacklogLines } from "../../src/octocode/backlog/tool-style.ts";
 import { THEME_TOKENS } from "../../src/theme/theme-tokens.ts";
 import { fakeCtx } from "./fake-host.ts";
@@ -376,5 +377,53 @@ describe("backlog results in the transcript", () => {
 		expect(lines[1]).toContain(tagged("warning", "(stale: holder ended)"));
 		expect(lines[2]).toContain(tagged("success", "done"));
 		expect(lines[3]).toContain(tagged("muted", "Notes and changes:"));
+	});
+});
+
+describe("backlog step checklists", () => {
+	const text = [
+		"B1 [ongoing p2] Item",
+		"",
+		"Steps (4):",
+		"- T1 [done] First \u2014 shipped",
+		"  why: needed",
+		"- T2 [ongoing] Second",
+		"- T3 [todo] Third (blocked by T2)",
+		"- T4 [dropped] Fourth",
+		"Next: go on",
+	].join("\n");
+
+	it("turns step lines into a list with progress and keeps the other prose", () => {
+		const { list, prose } = stepChecklist(text);
+		expect(list?.progress).toBe("1/4");
+		expect(list?.items).toEqual([
+			{ text: "T1 First", state: "done", detail: "shipped \u00b7 needed" },
+			{ text: "T2 Second", state: "running" },
+			{ text: "T3 Third (blocked by T2)", state: "waiting" },
+			{ text: "T4 Fourth", state: "stopped" },
+		]);
+		expect(prose).toBe("B1 [ongoing p2] Item\n\nNext: go on");
+	});
+
+	it("reads checkbox and glyph step lines, and leaves prose without steps alone", () => {
+		expect(stepChecklist("- [ ] a\n- [x] b\n\u25b6 c\n\u2717 d").list?.items.map((item) => item.state)).toEqual([
+			"pending",
+			"done",
+			"running",
+			"stopped",
+		]);
+		expect(stepChecklist("B1 [todo p2] only")).toEqual({ prose: "B1 [todo p2] only" });
+	});
+
+	it("displays reads as kind read with a list block and progress", () => {
+		const shown = backlogRenderers("Backlog").display!({
+			args: { op: "get", id: "B1" },
+			result: { content: [{ type: "text", text }], details: {} },
+			status: "completed",
+		} as never);
+		expect(shown.kind).toBe("read");
+		expect(shown.meta).toEqual(["1/4"]);
+		expect(shown.blocks.map((block) => block.type)).toEqual(["list", "text"]);
+		expect(backlogRenderers("Backlog").display!({ args: { op: "note", id: "B1" } } as never).kind).toBe("other");
 	});
 });

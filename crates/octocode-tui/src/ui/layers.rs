@@ -262,6 +262,13 @@ pub fn route_pointer(view: &mut ViewState, event: &PointerEvent, store: &Store) 
                 view.transcript.scroll_to_bottom();
                 Vec::new()
             }
+            // The fence's raw code goes to the clipboard; the reducer flashes the confirmation.
+            Target::CopyCode(code) => vec![Action::Transcript(TranscriptAction::CopySelection(
+                code.clone(),
+            ))],
+            Target::BatchToggle(id) => {
+                vec![Action::Transcript(TranscriptAction::ToggleCell(id.clone()))]
+            }
             Target::Link { url } => vec![Action::Send(Outgoing::Open(OpenTarget::Url {
                 url: url.clone(),
             }))],

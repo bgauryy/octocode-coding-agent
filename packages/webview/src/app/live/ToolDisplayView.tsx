@@ -144,7 +144,7 @@ function Block({ block }: { block: ToolDisplayBlock }) {
 }
 
 /** A tool call as its display describes it: sub-lines, the outcome line, then the blocks (the prompt preface folded). */
-export function ToolDisplayView({ display }: { display: ToolDisplay }) {
+export function ToolDisplayView({ display, collapseBlocks }: { display: ToolDisplay; collapseBlocks?: boolean }) {
 	return (
 		<div className="tool-display">
 			{display.subjects?.length ? (
@@ -174,10 +174,20 @@ export function ToolDisplayView({ display }: { display: ToolDisplay }) {
 					))}
 				</details>
 			) : null}
-			{display.blocks.map((block, index) => (
-				// oxlint-disable-next-line react/no-array-index-key -- blocks are positional.
-				<Block key={index} block={block} />
-			))}
+			{collapseBlocks && display.blocks.length ? (
+				<details className="result-details raw-collapsed">
+					<summary>Output</summary>
+					{display.blocks.map((block, index) => (
+						// oxlint-disable-next-line react/no-array-index-key -- blocks are positional.
+						<Block key={index} block={block} />
+					))}
+				</details>
+			) : (
+				display.blocks.map((block, index) => (
+					// oxlint-disable-next-line react/no-array-index-key -- blocks are positional.
+					<Block key={index} block={block} />
+				))
+			)}
 		</div>
 	);
 }

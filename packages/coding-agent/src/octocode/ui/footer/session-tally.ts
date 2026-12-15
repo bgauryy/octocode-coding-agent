@@ -7,7 +7,15 @@ import { appliedFileOutcomes, diffStats } from "../../shared/file-outcomes.ts";
 export interface WorkTally {
 	outputs?: { count: number; last?: string };
 	sources?: { web: number; files: number; mcp: number };
-	changes?: { added: number; modified: number; deleted: number; plus: number; minus: number };
+	changes?: {
+		added: number;
+		modified: number;
+		deleted: number;
+		plus: number;
+		minus: number;
+		/** The one file changed, when exactly one was: its path (relative to the `cwd` given to `state`) and its lines. */
+		only?: { path: string; plus: number; minus: number };
+	};
 }
 
 /** The part of a `tool_result` event the tally reads. */
@@ -28,6 +36,13 @@ const MCP_PREFIX = "mcp__";
 
 const string = (value: unknown): string | undefined => (typeof value === "string" && value ? value : undefined);
 
+/** A path relative to `cwd` when under it, else as stored. */
+function shown(file: string, cwd: string | undefined): string {
+	if (!cwd || !path.isAbsolute(file)) return file;
+	const relative = path.relative(cwd, file);
+	return relative && !relative.startsWith("..") && !path.isAbsolute(relative) ? relative : file;
+}
+
 /**
  * Counts, per session, the files its tools changed (net: a file created and deleted again counts nowhere), the reports
  * saved, and the pages, files and MCP calls it consulted, each distinct. Tracks facts only: the client decides how to say them.
@@ -36,6 +51,8 @@ export class SessionTally {
 	private readonly files = new Map<string, Change>();
 	private plus = 0;
 	private minus = 0;
+	/** Lines added and removed per file. */
+	private readonly lines = new Map<string, { plus: number; minus: number }>();
 	private readonly outputs = new Set<string>();
 	private lastOutput: string | undefined;
 	private readonly web = new Set<string>();
@@ -46,6 +63,7 @@ export class SessionTally {
 		this.files.clear();
 		this.plus = 0;
 		this.minus = 0;
+		this.lines.clear();
 		this.outputs.clear();
 		this.lastOutput = undefined;
 		this.web.clear();
@@ -80,10 +98,13 @@ export class SessionTally {
 		return this.report(details);
 	}
 
-	state(): WorkTally {
+	/** `cwd`: paths under it are reported relative to it. */
+	state(cwd?: string): WorkTally {
 		const counts = { added: 0, modified: 0, deleted: 0 };
 		for (const change of this.files.values()) counts[change] += 1;
 		const touched = counts.added + counts.modified + counts.deleted;
+		const [only] = touched === 1 ? this.files.keys() : [];
+		const onlyLines = only === undefined ? undefined : (this.lines.get(only) ?? { plus: 0, minus: 0 });
 		return {
 			...(this.outputs.size > 0
 				? { outputs: { count: this.outputs.size, ...(this.lastOutput ? { last: this.lastOutput } : {}) } }
@@ -92,7 +113,14 @@ export class SessionTally {
 				? { sources: { web: this.web.size, files: this.read.size, mcp: this.mcp } }
 				: {}),
 			...(touched > 0 || this.plus + this.minus > 0
-				? { changes: { ...counts, plus: this.plus, minus: this.minus } }
+				? {
+						changes: {
+							...counts,
+							plus: this.plus,
+							minus: this.minus,
+							...(only !== undefined && onlyLines ? { only: { path: shown(only, cwd), ...onlyLines } } : {}),
+						},
+					}
 				: {}),
 		};
 	}
@@ -119,12 +147,16 @@ export class SessionTally {
 			const stats = typeof outcome.diff === "string" ? diffStats(outcome.diff) : { added: 0, removed: 0 };
 			this.plus += stats.added;
 			this.minus += stats.removed;
+			const own = this.lines.get(outcome.path) ?? { plus: 0, minus: 0 };
+			this.lines.set(outcome.path, { plus: own.plus + stats.added, minus: own.minus + stats.removed });
 			const before = this.files.get(outcome.path);
 			const receipt = isRecord(outcome.receipt) ? outcome.receipt : undefined;
 			if (outcome.type === "delete") {
 				// Created here and removed again: nothing changed on disk.
-				if (before === "added") this.files.delete(outcome.path);
-				else this.files.set(outcome.path, "deleted");
+				if (before === "added") {
+					this.files.delete(outcome.path);
+					this.lines.delete(outcome.path);
+				} else this.files.set(outcome.path, "deleted");
 			} else if (before === "added") this.files.set(outcome.path, "added");
 			else if (outcome.type === "write" && receipt?.beforeDigest === null)
 				this.files.set(outcome.path, before === "deleted" ? "modified" : "added");

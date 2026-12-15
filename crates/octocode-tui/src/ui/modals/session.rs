@@ -142,8 +142,37 @@ struct Row<'a> {
 #[derive(Clone, Copy)]
 struct Listed<'a> {
     info: &'a SessionInfo,
+    /// The session's place in the store's list, to find it again from the cached order.
+    slot: usize,
     modified: f64,
     transcript_only: bool,
+}
+
+/// What the cached order was computed from: any change to one of these orders the rows again.
+#[derive(Debug, Clone, PartialEq)]
+struct OrderKey {
+    query: String,
+    sort: Sort,
+    group: Option<bool>,
+    named_only: bool,
+    levels: usize,
+    awaiting: bool,
+    list_failed: bool,
+    searched: Option<String>,
+    sessions_rev: u64,
+    removal_rev: u64,
+    sessions: usize,
+    extras: usize,
+    only: Option<Vec<String>>,
+}
+
+type OrderRows = (Vec<(usize, f64, bool)>, std::rc::Rc<Vec<Node>>);
+
+/// The rows' order for one `OrderKey`: which sessions, newest first or matched, and the fork tree over them. Painting
+/// and every key press read it again, so the timestamps, sort and fuzzy match run once per change, not per frame.
+struct CachedOrder {
+    key: OrderKey,
+    result: Result<OrderRows, String>,
 }
 
 /// One node of the flattened fork tree (`FlatSessionNode`).
@@ -159,6 +188,7 @@ pub struct SessionLayer {
     request_id: String,
     actions: Vec<String>,
     only: Option<HashSet<String>>,
+    only_sorted: Option<Vec<String>>,
     scope_all: bool,
     /// A `sessions.list` answer is awaited; the rows wait for it (the old scope's rows are not shown).
     awaiting: bool,
@@ -184,19 +214,27 @@ pub struct SessionLayer {
     status: Option<Status>,
     window: Window,
     actions_window: Window,
+    order_cache: std::cell::RefCell<Option<CachedOrder>>,
 }
 
 impl SessionLayer {
     pub fn new(id: u64, request_id: &str, store: &Store) -> Option<Self> {
         let request = request(store, request_id)?;
+        let only: Option<HashSet<String>> = request
+            .only_sessions
+            .as_ref()
+            .map(|paths| paths.iter().cloned().collect());
+        let only_sorted = only.as_ref().map(|only| {
+            let mut sorted: Vec<String> = only.iter().cloned().collect();
+            sorted.sort();
+            sorted
+        });
         Some(Self {
             id,
             request_id: request_id.to_string(),
             actions: request.actions.clone(),
-            only: request
-                .only_sessions
-                .as_ref()
-                .map(|paths| paths.iter().cloned().collect()),
+            only,
+            only_sorted,
             scope_all: request.initial_scope == "all",
             awaiting: store.overlay.data.sessions.is_none(),
             list_failed: false,
@@ -220,6 +258,7 @@ impl SessionLayer {
             status: None,
             window: Window::default(),
             actions_window: Window::default(),
+            order_cache: std::cell::RefCell::new(None),
         })
     }
 
@@ -317,7 +356,10 @@ impl SessionLayer {
             Token::Muted,
         )];
         if self.awaiting {
-            facts.push(("loading…".to_string(), Token::Muted));
+            facts.push((
+                format!("loading{}", crate::theme::glyphs::set().ellipsis),
+                Token::Muted,
+            ));
         }
         if self.named_only {
             facts.push(("named only".to_string(), Token::Muted));

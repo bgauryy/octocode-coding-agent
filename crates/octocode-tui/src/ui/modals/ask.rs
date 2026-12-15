@@ -407,7 +407,7 @@ pub fn render_card(ctx: &Ctx<'_>, view: &CardView, state: &CardState, width: u16
             .iter()
             .map(|line| clean(line))
             .collect::<Vec<_>>()
-            .join(" · ");
+            .join(glyphs::set().sep);
         one_row(&mut lines, vec![Span::styled(joined, dim)]);
     } else {
         for line in &view.meta {
@@ -434,8 +434,9 @@ pub fn render_card(ctx: &Ctx<'_>, view: &CardView, state: &CardState, width: u16
             ];
             if compact && rest > 0 && index + 1 == limit {
                 let more = format!(
-                    " {ell} +{rest} lines · tab",
-                    ell = crate::theme::glyphs::set().ellipsis
+                    " {ell} +{rest} lines{sep}tab",
+                    ell = glyphs::set().ellipsis,
+                    sep = glyphs::set().sep
                 );
                 let room = w.saturating_sub(str_width(&more) + 4).max(1);
                 let mut row = truncate_line(&Line::from(quoted), room + 3).spans;
@@ -451,8 +452,9 @@ pub fn render_card(ctx: &Ctx<'_>, view: &CardView, state: &CardState, width: u16
                 Span::raw("   "),
                 Line::from(Span::styled(
                     format!(
-                        "{ell} +{rest} lines · tab show all",
-                        ell = crate::theme::glyphs::set().ellipsis
+                        "{ell} +{rest} lines{sep}tab show all",
+                        ell = glyphs::set().ellipsis,
+                        sep = glyphs::set().sep
                     ),
                     dim,
                 )),
@@ -498,11 +500,12 @@ pub fn render_card(ctx: &Ctx<'_>, view: &CardView, state: &CardState, width: u16
             }
         }
         let summary = if asks.is_empty() {
-            names.join(" · ")
+            names.join(glyphs::set().sep)
         } else {
             format!("asks: {}", asks.join("; "))
         };
-        let tail = " · tab details";
+        let tail = format!("{}tab details", glyphs::set().sep);
+        let tail = tail.as_str();
         let room = w.saturating_sub(str_width(tail) + 3).max(1);
         let token = if warn { Token::Warning } else { Token::Dim };
         let head = truncate_line(
@@ -562,7 +565,7 @@ pub fn render_card(ctx: &Ctx<'_>, view: &CardView, state: &CardState, width: u16
                     state.toggled.len()
                 )
             } else if Some(index) == write {
-                format!("{label} ✎")
+                format!("{label} {}", crate::theme::glyphs::set().edit)
             } else {
                 label
             };
@@ -578,7 +581,10 @@ pub fn render_card(ctx: &Ctx<'_>, view: &CardView, state: &CardState, width: u16
             let head = format!("{}. {boxed}{text}", index + 1);
             let mut spans = vec![Span::styled(head.clone(), theme.style(token))];
             if option.recommended {
-                spans.push(Span::styled(" ★", theme.style(Token::Accent)));
+                spans.push(Span::styled(
+                    format!(" {}", glyphs::set().star),
+                    theme.style(Token::Accent),
+                ));
             }
             let lead = if selected {
                 Span::styled(
@@ -596,9 +602,16 @@ pub fn render_card(ctx: &Ctx<'_>, view: &CardView, state: &CardState, width: u16
             let muted = theme.style(Token::Muted);
             match description {
                 Some(description) if !compact || selected => {
-                    let inline_fits = str_width(&format!("  {head} ★ — {description}")) <= w;
+                    let inline_fits = str_width(&format!(
+                        "  {head} {} {} {description}",
+                        glyphs::set().star,
+                        glyphs::set().em_dash
+                    )) <= w;
                     if compact && inline_fits {
-                        spans.push(Span::styled(format!(" — {description}"), muted));
+                        spans.push(Span::styled(
+                            format!(" {} {description}", glyphs::set().em_dash),
+                            muted,
+                        ));
                         add(&mut lines, lead, Line::from(spans), w);
                     } else {
                         add(&mut lines, lead, Line::from(spans), w);
@@ -1397,18 +1410,19 @@ impl AskLayer {
         };
         let view = &self.views[self.tab];
         let kind = if question.kind == QuestionType::Multi {
-            " · Choose one or more, then Submit selection"
+            "Choose one or more, then Submit selection"
         } else {
-            " · Choose one"
+            "Choose one"
         };
         add(
             &mut content.lines,
             Span::raw(" "),
             Line::from(Span::styled(
                 format!(
-                    "Question {} of {}{kind}",
+                    "Question {} of {}{}{kind}",
                     self.tab + 1,
-                    self.questions.len()
+                    self.questions.len(),
+                    glyphs::set().sep
                 ),
                 theme.style(Token::Muted),
             )),

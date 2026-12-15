@@ -157,6 +157,20 @@ pub async fn run(args: Args) -> Result<i32> {
                 Effect::SetMouseCapture(on) => {
                     let _ = guard.set_mouse_capture(on);
                 }
+                Effect::TerminalDiagnostics { id } => {
+                    let lines = diagnostics::collect(&client);
+                    let frame = crate::protocol::ClientFrame::UiResponse {
+                        response: crate::protocol::UiResponse::lines(id, lines),
+                    };
+                    if runner.run(Effect::Send(frame)).is_some() {
+                        client.apply(vec![Action::Disconnected {
+                            reason: "the host stopped accepting requests".into(),
+                        }]);
+                        client.store.app.exit_message =
+                            Some("Host unavailable. Pending requests could not be sent.".into());
+                        break;
+                    }
+                }
                 Effect::OpenExternalEditor { text, command } => {
                     // Another program owns the terminal: the reader stops reading until it is back.
                     reader.pause();

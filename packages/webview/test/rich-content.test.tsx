@@ -13,9 +13,17 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createBacklogStore } from "../src/app/extension.ts";
 import { ApplicationProjection, type FeedEvent } from "@octocodeai/octocode-projections";
+import { ExploreGroup } from "../src/app/live/ActivityView.tsx";
+import {
+	clearAssetExpansionCacheForTests,
+	MAX_CACHED_ASSETS,
+	MAX_CACHED_BYTES,
+} from "../src/app/live/asset-expansion.tsx";
+import { ContentBlocks, ExpandedText, ToolContent } from "../src/app/live/ContentBlocks.tsx";
 import { HistoryPanel } from "../src/app/live/HistoryPanel.tsx";
 import { groupFeed, terminalEntries } from "../src/app/live/model.ts";
 import { ResultCard } from "../src/app/live/ResultCard.tsx";
+import { turnFilesLabel } from "../src/app/live/SessionActivityContent.tsx";
 import { SessionComposer } from "../src/app/live/SessionComposer.tsx";
 import { LiveProvider } from "../src/app/live/session.tsx";
 import { FakeSocket } from "./helpers.ts";
@@ -46,6 +54,7 @@ let urlSequence = 0;
 const NativeURL = URL;
 
 beforeEach(() => {
+	clearAssetExpansionCacheForTests();
 	requests.length = 0;
 	replies = [];
 	urlSequence = 0;
@@ -468,4 +477,208 @@ it("shows an unavailable-content notice while the following message remains read
 	);
 	expect(screen.getByRole("alert")).toHaveTextContent("Attachment limit reached");
 	expect(screen.getByText("The next answer is intact")).toBeInTheDocument();
+});
+
+it("shows streaming thinking open, then folds it as 'Thought for Ns' until the reader opens it", async () => {
+	const content: ApplicationContentBlock[] = [{ id: "r", type: "thinking", text: "weighing options" }];
+	const view = render(<ContentBlocks content={content} loadAsset={vi.fn()} streaming thoughtMs={4200} />, {
+		wrapper: Wrapper,
+	});
+	const details = () => view.container.querySelector("details.reasoning-block") as HTMLDetailsElement;
+	expect(screen.getByText("Thinking…")).toBeInTheDocument();
+	expect(details().open).toBe(true);
+	expect(view.container.querySelector(".reasoning-preview")).not.toBeNull();
+	view.rerender(<ContentBlocks content={content} loadAsset={vi.fn()} thoughtMs={4200} />);
+	expect(screen.getByText("Thought for 4s")).toBeInTheDocument();
+	expect(details().open).toBe(false);
+	await userEvent.click(screen.getByText("Thought for 4s"));
+	expect(details().open).toBe(true);
+});
+
+const readTool = (extra: Partial<ApplicationTool> = {}, kind = "read"): ApplicationTool =>
+	({
+		toolCallId: "t1",
+		order: 1,
+		toolName: "reader",
+		text: "ok",
+		status: "completed",
+		display: {
+			title: "Read",
+			kind,
+			outcome: { text: "Read 3 files" },
+			blocks: [{ type: "text", text: "VERBOSE-PLUMBING" }],
+		},
+		...extra,
+	}) as ApplicationTool;
+
+it("folds a completed read's verbose output but keeps its outcome, and keeps diffs and failures expanded", () => {
+	const view = render(<ToolContent tool={readTool()} name="reader" toolCallId="t1" loadAsset={vi.fn()} />, {
+		wrapper: Wrapper,
+	});
+	expect(screen.getByText("⎿ Read 3 files")).toBeInTheDocument();
+	expect(screen.getByText("VERBOSE-PLUMBING").closest("details")).not.toBeNull();
+	view.unmount();
+	const failed = render(
+		<ToolContent tool={readTool({ status: "failed" })} name="reader" toolCallId="t1" loadAsset={vi.fn()} />,
+		{ wrapper: Wrapper },
+	);
+	expect(screen.getByText("VERBOSE-PLUMBING").closest("details")).toBeNull();
+	failed.unmount();
+	render(<ToolContent tool={readTool({}, "edit")} name="reader" toolCallId="t1" loadAsset={vi.fn()} />, {
+		wrapper: Wrapper,
+	});
+	expect(screen.getByText("VERBOSE-PLUMBING").closest("details")).toBeNull();
+});
+
+it("preserves a user's manual toggle on ExploreGroup across live updates", async () => {
+	const group = (tools: ApplicationTool[]) => {
+		const entry = groupFeed(project([], tools))[0];
+		if (entry?.kind !== "tools") throw new Error("expected tools group");
+		return entry;
+	};
+	const first = group([
+		readTool({ toolCallId: "t1", order: 1, status: "running" }),
+		readTool({ toolCallId: "t2", order: 2, status: "completed" }),
+	]);
+	const view = render(<ExploreGroup entry={first} live />, { wrapper: Wrapper });
+	const details = () => view.container.querySelector("details.explore-group");
+	expect(details()?.hasAttribute("open")).toBe(true);
+
+	await userEvent.click(screen.getByText("Explored 2 calls"));
+	expect(details()?.hasAttribute("open")).toBe(false);
+
+	const next = group([
+		readTool({ toolCallId: "t1", order: 1, status: "running" }),
+		readTool({ toolCallId: "t2", order: 2, status: "completed" }),
+		readTool({ toolCallId: "t3", order: 3, status: "completed" }),
+	]);
+	view.rerender(<ExploreGroup entry={next} live />);
+	expect(screen.getByText("Explored 3 calls")).toBeInTheDocument();
+	expect(details()?.hasAttribute("open")).toBe(false);
+});
+
+it("omits aggregate thoughtMs on multi-thinking assistant messages", () => {
+	const content: ApplicationContentBlock[] = [
+		{ id: "r1", type: "thinking", text: "first step" },
+		{ id: "r2", type: "thinking", text: "second step" },
+	];
+	render(<ContentBlocks content={content} loadAsset={vi.fn()} thoughtMs={4200} />, { wrapper: Wrapper });
+	expect(screen.getAllByText("Thought")).toHaveLength(2);
+	expect(screen.queryByText(/Thought for/)).toBeNull();
+});
+
+it("caches expanded assets in a bounded LRU and evicts oldest entries by count and byte budget", async () => {
+	const loadAsset = vi.fn(
+		async (id: string) => new NodeBlob([`body-${id}`], { type: "text/plain" }) as unknown as Blob,
+	);
+	const makeAsset = (id: string, size = 16): ApplicationAsset => ({ id, mimeType: "text/plain", size });
+
+	const first = render(<ExpandedText text="preview" full={makeAsset("a-0")} loadAsset={loadAsset} plain />);
+	await userEvent.click(screen.getByRole("button", { name: "Load full content" }));
+	await screen.findByText("body-a-0");
+	first.unmount();
+
+	// Cache hit: remounting and expanding the same asset does not hit loadAsset again.
+	const hit = render(<ExpandedText text="preview" full={makeAsset("a-0")} loadAsset={loadAsset} plain />);
+	await userEvent.click(screen.getByRole("button", { name: "Load full content" }));
+	await screen.findByText("body-a-0");
+	expect(loadAsset).toHaveBeenCalledTimes(1);
+	hit.unmount();
+
+	// Count eviction: loading MAX_CACHED_ASSETS distinct assets evicts "a-0".
+	for (let i = 1; i <= MAX_CACHED_ASSETS; i++) {
+		const view = render(<ExpandedText text="preview" full={makeAsset(`a-${i}`)} loadAsset={loadAsset} plain />);
+		await userEvent.click(screen.getByRole("button", { name: "Load full content" }));
+		await screen.findByText(`body-a-${i}`);
+		view.unmount();
+	}
+	expect(loadAsset).toHaveBeenCalledTimes(1 + MAX_CACHED_ASSETS);
+
+	const evictedByCount = render(<ExpandedText text="preview" full={makeAsset("a-0")} loadAsset={loadAsset} plain />);
+	await userEvent.click(screen.getByRole("button", { name: "Load full content" }));
+	await screen.findByText("body-a-0");
+	expect(loadAsset).toHaveBeenCalledTimes(2 + MAX_CACHED_ASSETS);
+	evictedByCount.unmount();
+
+	// Byte-budget eviction: two assets over half MAX_CACHED_BYTES evict the earlier one.
+	clearAssetExpansionCacheForTests();
+	loadAsset.mockClear();
+	const halfPlus = Math.floor(MAX_CACHED_BYTES / 2) + 1024;
+	const big1 = render(<ExpandedText text="preview" full={makeAsset("big-1", halfPlus)} loadAsset={loadAsset} plain />);
+	await userEvent.click(screen.getByRole("button", { name: "Load full content" }));
+	await screen.findByText("body-big-1");
+	big1.unmount();
+
+	const big2 = render(<ExpandedText text="preview" full={makeAsset("big-2", halfPlus)} loadAsset={loadAsset} plain />);
+	await userEvent.click(screen.getByRole("button", { name: "Load full content" }));
+	await screen.findByText("body-big-2");
+	big2.unmount();
+
+	const big1Again = render(
+		<ExpandedText text="preview" full={makeAsset("big-1", halfPlus)} loadAsset={loadAsset} plain />,
+	);
+	await userEvent.click(screen.getByRole("button", { name: "Load full content" }));
+	await screen.findByText("body-big-1");
+	expect(loadAsset).toHaveBeenCalledTimes(3);
+	big1Again.unmount();
+});
+
+it("aborts an in-flight asset expansion on unmount and on asset key change", async () => {
+	const signals: Array<AbortSignal | undefined> = [];
+	const loadAsset = vi.fn((_id: string, signal?: AbortSignal) => {
+		signals.push(signal);
+		return new Promise<Blob>(() => {});
+	});
+	const a1: ApplicationAsset = { id: "slow-1", mimeType: "text/plain", size: 10 };
+	const a2: ApplicationAsset = { id: "slow-2", mimeType: "text/plain", size: 10 };
+
+	const view = render(<ExpandedText text="preview" full={a1} loadAsset={loadAsset} plain />);
+	await userEvent.click(screen.getByRole("button", { name: "Load full content" }));
+	expect(signals).toHaveLength(1);
+	expect(signals[0]?.aborted).toBe(false);
+
+	// Changing the asset key aborts the previous in-flight request.
+	view.rerender(<ExpandedText text="preview" full={a2} loadAsset={loadAsset} plain />);
+	expect(signals[0]?.aborted).toBe(true);
+
+	await userEvent.click(screen.getByRole("button", { name: "Load full content" }));
+	expect(signals).toHaveLength(2);
+	expect(signals[1]?.aborted).toBe(false);
+
+	// Unmounting aborts the active in-flight request.
+	view.unmount();
+	expect(signals[1]?.aborted).toBe(true);
+});
+
+it("enforces turnFilesLabel edge cases for empty paths, mismatched totals, and negative counts", () => {
+	expect(
+		turnFilesLabel({
+			customType: "octocode-turn",
+			files: { added: 0, modified: 1, deleted: 0, plus: 4, minus: 1, only: { path: "", plus: 4, minus: 1 } },
+		}),
+	).toBe("1 file (+4 -1)");
+	expect(
+		turnFilesLabel({
+			customType: "octocode-turn",
+			files: { added: 0, modified: 0, deleted: 0, only: { path: "src/ghost.ts", plus: 2, minus: 0 } },
+		}),
+	).toBeUndefined();
+	expect(
+		turnFilesLabel({
+			customType: "octocode-turn",
+			files: { added: 1, modified: 1, deleted: 0, plus: 7, minus: 2, only: { path: "src/one.ts", plus: 1, minus: 0 } },
+		}),
+	).toBe("2 files (+7 -2)");
+	expect(
+		turnFilesLabel({
+			customType: "octocode-turn",
+			files: { added: -3, modified: 0, deleted: -1, plus: -5, minus: -2 },
+		}),
+	).toBeUndefined();
+	expect(
+		turnFilesLabel({
+			customType: "octocode-turn",
+			files: { added: -2, modified: 1, deleted: 1.5, plus: -4, minus: Number.NaN },
+		}),
+	).toBe("1 file (+0 -0)");
 });

@@ -1,5 +1,5 @@
-//! Version-3 JSONL `SessionCodec`, append-only session file I/O, redaction, and
-//! single-transaction SQLite WAL `SqlitePoolStore` for `octocode-core`.
+//! Version-3 JSONL `SessionCodec`, append-only session file I/O, and redaction
+//! for `octocode-core`.
 
 #![cfg_attr(
     not(test),
@@ -19,15 +19,12 @@ mod fixture_tests;
 pub mod js_json;
 pub mod redact;
 pub mod secret_stream;
-pub mod sqlite_mux;
 pub mod trace_index;
 
 #[cfg(test)]
 mod tests {
     use crate::codec::SessionCodec;
-    use crate::sqlite_mux::{AgentEventRow, AgentPresenceRow, SqlitePoolStore};
     use serde_json::json;
-    use tempfile::tempdir;
 
     #[test]
     fn codec_deduplicates_large_snapshots() {
@@ -53,42 +50,6 @@ mod tests {
         let _ = decode_codec.decode_record(&first);
         let restored = decode_codec.decode_record(&second);
         assert_eq!(restored["message"]["content"], big_prompt);
-    }
-
-    #[test]
-    fn sqlite_wal_store_flushes_100_agents_in_single_transaction() {
-        let dir = tempdir().unwrap();
-        let db_path = dir.path().join("workspaces.db");
-        let mut store = SqlitePoolStore::open(&db_path).unwrap();
-
-        let presence: Vec<AgentPresenceRow> = (0..100)
-            .map(|i| AgentPresenceRow {
-                agent_id: format!("agent-{i:03}"),
-                run_id: format!("run-{i:03}"),
-                role: "researcher".to_owned(),
-                status: "running".to_owned(),
-                phase: "responding".to_owned(),
-                requests: 2,
-                total_tokens: 1_500,
-                updated_at_ms: 1_700_000_000_000,
-            })
-            .collect();
-        let events: Vec<AgentEventRow> = (0..100)
-            .map(|i| AgentEventRow {
-                run_id: format!("run-{i:03}"),
-                agent_id: format!("agent-{i:03}"),
-                kind: "tool_start".to_owned(),
-                detail: "read Cargo.toml".to_owned(),
-                created_at_ms: 1_700_000_000_000,
-            })
-            .collect();
-
-        store.flush_batch(&presence, &events).unwrap();
-        assert_eq!(store.flushed_batches(), 1);
-        let rows = store.list_presence().unwrap();
-        assert_eq!(rows.len(), 100);
-        assert_eq!(rows[0].agent_id, "agent-000");
-        assert_eq!(rows[99].agent_id, "agent-099");
     }
 
     #[test]

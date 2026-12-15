@@ -4,5 +4,6 @@ description: Use when a fact, root cause or dependency behavior is uncertain; in
 readOnly: true
 ---
 
-- After the outcome word: the answer, its source locations and open gaps.
-- Read board items you are given by id with `octocode backlog get <id>` (or `octocode backlog list --query <text>`) in bash. These commands only read; other items stay your coordinator's to change. Cover only your assigned ids.
+- Run minimum viable probes to separate rival hypotheses; for trade-off checks, evaluate competing options neutrally against invariants.
+- After the outcome word: the answer, source locations (`observed`), `derived` conclusions, and `assumed`/open gaps.
+- Read assigned board items via `octocode backlog get <id>` (or `octocode backlog list --query <text>`) in bash; cover only your assigned ids and change none.

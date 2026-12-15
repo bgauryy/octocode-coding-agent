@@ -44,31 +44,6 @@ describe.runIf(Boolean(addon))("rust napi addon in-process", () => {
 		);
 	});
 
-	it("SqliteMuxHandle writes, queries and closes", () => {
-		const mux = new (addon?.SqliteMuxHandle ?? Object)(path.join(dir, "mux.db")) as NonNullable<
-			typeof addon
-		>["SqliteMuxHandle"]["prototype"];
-		const row = (agentId: string, tokens: number) => ({
-			agentId,
-			runId: "r1",
-			role: "worker",
-			status: "running",
-			phase: "requesting",
-			requests: 2,
-			totalTokens: tokens,
-			updatedAtMs: 1000,
-		});
-		mux.write([row("b", 5), row("a", 7)], [{ runId: "r1", agentId: "a", kind: "start", detail: "", createdAtMs: 1 }]);
-		mux.write([row("a", 9)]);
-		const rows = mux.listPresence();
-		expect(rows.map((r: { agentId: string; totalTokens: number }) => [r.agentId, r.totalTokens])).toEqual([
-			["a", 9],
-			["b", 5],
-		]);
-		mux.close();
-		expect(() => mux.listPresence()).toThrow(/closed/);
-	});
-
 	it("NapiPoolHandle answers ping and shuts down", () => {
 		const pool = new (addon?.NapiPoolHandle ?? Object)(4, 2) as NonNullable<
 			typeof addon

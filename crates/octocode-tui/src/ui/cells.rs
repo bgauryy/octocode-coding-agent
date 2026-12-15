@@ -6,6 +6,7 @@
 
 pub mod assistant;
 pub mod bash;
+pub mod batch;
 pub mod columns;
 pub mod diff;
 #[cfg(test)]
@@ -85,6 +86,9 @@ pub struct CellLayout {
     /// Per-row leading decorative chrome width in columns (e.g. `▎ `, `⎿ `, `▸ `) excluded from copied text while
     /// keeping visual column alignment for selection painting; shorter/empty implies `0`.
     pub chrome_cols: Vec<u16>,
+    /// Rows that are controls, not text (a code fence's header with its `[copy]` button): selection copy and search
+    /// skip their text.
+    pub opaque_rows: Vec<usize>,
 }
 
 impl CellLayout {
@@ -139,6 +143,8 @@ impl CellLayout {
             self.chrome_cols.resize(offset, 0);
             self.chrome_cols.extend(other.chrome_cols);
         }
+        self.opaque_rows
+            .extend(other.opaque_rows.into_iter().map(|row| row + offset));
         self.lines.extend(other.lines);
         self.blocks
             .extend(other.blocks.into_iter().map(|block| PlacedBlock {
@@ -248,7 +254,9 @@ pub fn layout(cell: &Cell, ctx: &Ctx<'_>, width: u16, streams: &mut StreamCaches
             "bashExecution" => bash::message_layout(cell, message, ctx, width),
             _ => notice::message_layout(cell, message, ctx, width),
         },
-        CellBody::Tool(tool) => tool::layout(cell, tool, ctx, width),
+        CellBody::Tool(tool) => {
+            batch::layout(cell, ctx, width).unwrap_or_else(|| tool::layout(cell, tool, ctx, width))
+        }
         CellBody::Activity(activity) => notice::activity_layout(cell, activity, ctx, width),
         CellBody::Error(error) => notice::error_layout(cell, error, ctx, width),
         CellBody::Notice(notice) => notice::notice_layout(cell, notice, ctx, width),
@@ -295,12 +303,19 @@ fn report_layout(report: &Report, ctx: &Ctx<'_>, width: u16) -> CellLayout {
 /// A cell that changes on its own: `(tick, next change)`. The tick joins the layout cache key.
 pub fn animation(cell: &Cell, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
     match &cell.body {
-        CellBody::Tool(tool) => tool::animation(tool, ctx),
+        CellBody::Tool(tool) => {
+            let members = ctx.store.transcript.tool_batch(&cell.id);
+            if members.is_empty() {
+                tool::cell_animation(cell, tool, ctx)
+            } else {
+                batch::animation(&members, ctx)
+            }
+        }
         CellBody::Message(message) if message.role == "assistant" => {
-            assistant::animation(message, ctx)
+            assistant::cell_animation(cell, message, ctx)
         }
         CellBody::Message(message) if message.role == "bashExecution" => {
-            bash::animation(message, ctx)
+            bash::cell_animation(cell, message, ctx)
         }
         _ => None,
     }
@@ -310,6 +325,11 @@ pub fn animation(cell: &Cell, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
 /// that cannot be done without moving anything (the rows changed width or count, or the cell has none): the caller
 /// lays the cell out again.
 pub fn repaint(cell: &Cell, ctx: &Ctx<'_>, width: u16, layout: &mut CellLayout) -> bool {
+    if matches!(&cell.body, CellBody::Tool(_))
+        && !ctx.store.transcript.tool_batch(&cell.id).is_empty()
+    {
+        return batch::repaint(cell, ctx, width, layout);
+    }
     let Some(rows) = layout.animated.clone() else {
         return false;
     };
@@ -321,6 +341,7 @@ pub fn repaint(cell: &Cell, ctx: &Ctx<'_>, width: u16, layout: &mut CellLayout) 
         CellBody::Message(message) if message.role == "bashExecution" => {
             bash::animated_rows(message, ctx, width, old)
         }
+        CellBody::Message(message) => assistant::animated_rows(cell, message, ctx, width, old),
         _ => None,
     };
     let Some(fresh) = fresh.filter(|fresh| fresh.len() == rows.len()) else {
@@ -370,6 +391,12 @@ pub fn text_rows(layout: &CellLayout) -> RowText {
     let mut chrome_cols = vec![0u16; count];
     for (slot, cols) in chrome_cols.iter_mut().zip(&layout.chrome_cols) {
         *slot = *cols;
+    }
+    for &row in &layout.opaque_rows {
+        if let (Some(slot), Some(flag)) = (text.get_mut(row), opaque.get_mut(row)) {
+            slot.clear();
+            *flag = true;
+        }
     }
     for placed in &layout.blocks {
         let mut plain = placed.block.text().lines();

@@ -148,8 +148,7 @@ impl Gradient {
 
     /// `text` painted cell by cell on top of `style`. Runs of one step share a span.
     pub fn spans(&self, text: &str, style: Style) -> Vec<Span<'static>> {
-        let graphemes: Vec<&str> = text.graphemes(true).collect();
-        let width: usize = graphemes.iter().map(|g| grapheme_width(g)).sum();
+        let width: usize = text.graphemes(true).map(grapheme_width).sum();
         let paint = |step: usize| {
             let color = self.colors[step.min(Self::STEPS)];
             match self.layer {
@@ -161,7 +160,7 @@ impl Gradient {
         let mut run = String::new();
         let mut run_step: Option<usize> = None;
         let mut cell = 0usize;
-        for grapheme in graphemes {
+        for grapheme in text.graphemes(true) {
             let step = self.step_at(cell, width);
             cell += grapheme_width(grapheme);
             if run_step != Some(step) {
@@ -230,14 +229,17 @@ impl BrandRamp {
             .add_modifier(Modifier::BOLD)
     }
 
-    /// The style of frame `index` of a `count`-frame spinner walking the ramp out and back, so the colour loops
-    /// without a jump (`spinnerFrames`): `t = 1 - |1 - 2 i / n|`.
+    /// The style of frame `index` of a `count`-frame spinner walking the ramp out and back along a smooth cosine
+    /// curve with a soft crest glow toward `brandGlow`, so every family (`Braille`, `Pulse`, `Sparkle`, `Phase`,
+    /// `Snake`) loops with continuous velocity and zero jump.
     pub fn frame_style(&self, index: usize, count: usize) -> Style {
-        if count == 0 {
+        if count <= 1 {
             return self.style(0.0, 0.0);
         }
-        let t = 1.0 - (1.0 - (2.0 * (index % count) as f32) / count as f32).abs();
-        self.style(t, 0.0)
+        let phase = std::f32::consts::TAU * ((index % count) as f32 / count as f32);
+        let t = 0.5 - 0.5 * phase.cos();
+        let glow = ((t - 0.72) / 0.28).clamp(0.0, 1.0) * 0.24;
+        self.style(t, glow)
     }
 }
 
@@ -247,6 +249,8 @@ impl BrandRamp {
 
 /// How far the brightest settle step sits from `success` toward the bright green.
 const RAMP_REACH: f32 = 0.55;
+/// How far the brightest failure step sits from `error` toward its bright end.
+const FLARE_REACH: f32 = 0.6;
 
 /// `STATE_COLOR`, the one colour role of each state on every surface (lights and outcome marks): pending dim,
 /// running accent, waiting the attention hue (warning), done success, failed error, stopped/cancelled muted.
@@ -271,18 +275,22 @@ pub struct LightOptions {
     pub reduced_motion: bool,
 }
 
-/// How far toward the bright green a light is drawn (0 = the role colour): a fresh `done` light settles from 1 to 0
-/// over 450 ms. Nothing else breathes.
+/// Whether a state flashes once when it is entered: the two outcomes that change what the user does next (`done`
+/// glows toward a bright green, `failed` flares toward a bright red). A stopped call was the user's own choice and
+/// stays quiet.
+const fn flashes(state: &UiState) -> bool {
+    matches!(state, UiState::Done | UiState::Failed)
+}
+
+/// How far toward its bright end a light is drawn (0 = the role colour): a fresh `done` or `failed` light settles from
+/// 1 to 0 over 450 ms. Nothing else breathes.
 pub fn light_ramp(state: &UiState, options: LightOptions) -> f32 {
-    if options.reduced_motion {
+    if options.reduced_motion || !flashes(state) {
         return 0.0;
     }
-    match state {
-        UiState::Done => options.since_ms.map_or(0.0, |since| {
-            super::glyphs::settle(options.now_ms, since, super::glyphs::FLASH)
-        }),
-        _ => 0.0,
-    }
+    options.since_ms.map_or(0.0, |since| {
+        super::glyphs::settle(options.now_ms, since, super::glyphs::FLASH)
+    })
 }
 
 /// The glyph of a state's light: a running light steps the phase circle `◐◓◑◒` every 110 ms; with reduced motion it
@@ -297,22 +305,22 @@ pub fn light_glyph(state: &UiState, options: LightOptions) -> &'static str {
     }
 }
 
-/// Whether a light still moves: a running one on the clock, a fresh done one until it has settled.
+/// Whether a light still moves: a running one on the clock, a fresh done or failed one until it has settled.
 pub fn light_moves(state: &UiState, options: LightOptions) -> bool {
     if options.reduced_motion {
         return false;
     }
     match state {
         UiState::Running => true,
-        UiState::Done => options
+        state if flashes(state) => options
             .since_ms
             .is_some_and(|since| options.now_ms - since < super::glyphs::FLASH.as_millis() as f64),
         _ => false,
     }
 }
 
-/// When a light next changes (for `next_frame_in`): a running light at its next phase step, a settling done light
-/// every 200 ms (`MOTION.glowFrameMs`) and once more when the flash ends; `None` while it is still.
+/// When a light next changes (for `next_frame_in`): a running light at its next phase step, a settling done or failed
+/// light every 200 ms (`MOTION.glowFrameMs`) and once more when the flash ends; `None` while it is still.
 pub fn light_frame_in(state: &UiState, options: LightOptions) -> Option<Duration> {
     if !light_moves(state, options) {
         return None;
@@ -361,15 +369,107 @@ fn glow(theme: &Theme, token: Token, toward: Rgb, amount: f32) -> Style {
     Style::default().fg(color_of(mixed, theme.mode))
 }
 
-/// The style of a state's light (`stateLight`): its role colour; a fresh done light settles from bright green.
+/// The bright end of the failure flare: the theme's own `Error` lifted toward white on a dark background, deepened on
+/// a light one, so the hue (and a colorblind palette's choice) is kept.
+pub fn bright_error(theme: &Theme) -> Rgb {
+    let base = theme.concrete(Token::Error);
+    match theme.appearance {
+        super::Appearance::Dark => mix_oklch(base, Rgb(255, 255, 255), 0.5),
+        super::Appearance::Light => mix_oklch(base, Rgb(0, 0, 0), 0.3),
+    }
+}
+
+/// The style of a state's light (`stateLight`): its role colour; a fresh done light settles from bright green, a
+/// fresh failed one from a bright red.
 pub fn light_style(theme: &Theme, state: &UiState, options: LightOptions) -> Style {
     let ramp = light_ramp(state, options);
-    glow(
-        theme,
-        state_token(state),
-        bright_green(theme),
-        ramp * RAMP_REACH,
-    )
+    let (toward, reach) = match state {
+        UiState::Failed => (bright_error(theme), FLARE_REACH),
+        _ => (bright_green(theme), RAMP_REACH),
+    };
+    glow(theme, state_token(state), toward, ramp * reach)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Shimmer
+// ---------------------------------------------------------------------------------------------------------------
+
+/// `MOTION.shimmerFrameMs`: one cell of shimmer travel per step (about 8 Hz, under the 16 Hz decoration cap).
+pub const SHIMMER_FRAME: Duration = Duration::from_millis(120);
+/// Cells from the shimmer's centre to where it fades out.
+const SHIMMER_REACH: f32 = 3.0;
+/// Resting cells after each pass, so the band reads as a sweep rather than a scroll.
+const SHIMMER_REST: usize = 8;
+/// How far toward its peak the brightest cell is mixed.
+const SHIMMER_PEAK: f32 = 0.75;
+
+/// The shimmer's step on the shared clock at `now_ms`.
+pub fn shimmer_step(now_ms: f64) -> u64 {
+    let step = (now_ms.max(0.0) / SHIMMER_FRAME.as_millis() as f64).floor();
+    if step.is_finite() { step as u64 } else { 0 }
+}
+
+/// Whether a shimmer can be drawn in `mode`: only where colour blends (true colour and the 256-colour cube); a 16-colour
+/// or colourless terminal keeps the plain text, which reads the same.
+pub const fn shimmer_blends(mode: ColorMode) -> bool {
+    matches!(mode, ColorMode::TrueColor | ColorMode::Ansi256)
+}
+
+/// `text` with a soft band of light sweeping left to right across it (`shimmer`, the active-label effect): cells near
+/// the band's centre at `step` are mixed from `base` toward `peak` in OKLCH, the rest keep `style`. Modifiers of `style`
+/// (italic, bold) hold on every cell; the text and its width never change. Spans are grouped by colour.
+pub fn shimmer_spans(
+    text: &str,
+    style: Style,
+    base: Rgb,
+    peak: Rgb,
+    mode: ColorMode,
+    step: u64,
+) -> Vec<Span<'static>> {
+    if !shimmer_blends(mode) {
+        return vec![Span::styled(text.to_string(), style)];
+    }
+    let width: usize = text.graphemes(true).map(grapheme_width).sum();
+    let lead = SHIMMER_REACH.ceil() as usize;
+    let period = (width + 2 * lead + SHIMMER_REST) as u64;
+    let centre = (step % period.max(1)) as f32 - lead as f32;
+    let paint = |amount: f32| {
+        if amount <= 0.0 {
+            style
+        } else {
+            style.fg(color_of(mix_oklch(base, peak, amount * SHIMMER_PEAK), mode))
+        }
+    };
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut run = String::new();
+    let mut run_level: Option<u8> = None;
+    let mut cell = 0usize;
+    for grapheme in text.graphemes(true) {
+        let distance = (cell as f32 - centre).abs();
+        cell += grapheme_width(grapheme);
+        let linear = (1.0 - distance / SHIMMER_REACH).max(0.0);
+        // Smoothstep, quantized to eighths so neighbouring cells share spans and a step repaints few colours.
+        let eased = linear * linear * (3.0 - 2.0 * linear);
+        let level = round_half_up(eased * 8.0) as u8;
+        if run_level != Some(level) {
+            if let Some(previous) = run_level
+                && !run.is_empty()
+            {
+                spans.push(Span::styled(
+                    std::mem::take(&mut run),
+                    paint(f32::from(previous) / 8.0),
+                ));
+            }
+            run_level = Some(level);
+        }
+        run.push_str(grapheme);
+    }
+    if let Some(level) = run_level
+        && !run.is_empty()
+    {
+        spans.push(Span::styled(run, paint(f32::from(level) / 8.0)));
+    }
+    spans
 }
 
 #[cfg(test)]
@@ -430,7 +530,7 @@ mod tests {
                     "{state:?} at {now}"
                 );
             }
-            // Once the 450 ms flash is over (a failed or stopped light never flashes) nothing asks for a frame.
+            // Once the 450 ms flash is over nothing asks for a frame.
             assert_eq!(
                 light_frame_in(&state, at(2_000.0, Some(1_000.0))),
                 None,
@@ -441,9 +541,10 @@ mod tests {
                 "{state:?}"
             );
         }
+        // A fresh failure flares once on the glow cadence; a stop (the user's own choice) never flashes.
         assert_eq!(
             light_frame_in(&UiState::Failed, at(1_000.0, Some(1_000.0))),
-            None
+            Some(Duration::from_millis(200))
         );
         assert_eq!(
             light_frame_in(&UiState::Stopped, at(1_000.0, Some(1_000.0))),
@@ -688,5 +789,99 @@ mod tests {
             hue_diff < 15.0,
             "colorblind success glow must preserve its blue hue (diff={hue_diff})"
         );
+    }
+
+    #[test]
+    fn a_fresh_failure_flares_toward_a_bright_red_and_settles_on_error() {
+        let theme = Theme::default();
+        let at = |now_ms: f64, reduced_motion: bool| LightOptions {
+            now_ms,
+            since_ms: Some(1_000.0),
+            reduced_motion,
+        };
+        let error = theme.style(Token::Error);
+        let fresh = light_style(&theme, &UiState::Failed, at(1_000.0, false));
+        assert_ne!(fresh, error, "the flare starts bright");
+        assert!(light_moves(&UiState::Failed, at(1_200.0, false)));
+        assert_eq!(
+            light_style(&theme, &UiState::Failed, at(1_450.0, false)),
+            error
+        );
+        assert!(!light_moves(&UiState::Failed, at(1_450.0, false)));
+        // Reduced motion, and a stop at any time: the plain role colour, never on the clock.
+        assert_eq!(
+            light_style(&theme, &UiState::Failed, at(1_000.0, true)),
+            error
+        );
+        assert_eq!(light_frame_in(&UiState::Failed, at(1_000.0, true)), None);
+        assert_eq!(
+            light_style(&theme, &UiState::Stopped, at(1_000.0, false)),
+            theme.style(Token::Muted)
+        );
+        assert!(!light_moves(&UiState::Stopped, at(1_000.0, false)));
+        // The flare keeps the error hue: red, not white.
+        let bright = bright_error(&theme);
+        let base = theme.concrete(Token::Error);
+        assert!(bright.0 >= base.0 && bright != base);
+    }
+
+    #[test]
+    fn a_shimmer_sweeps_one_band_across_the_text_and_never_changes_it() {
+        let base = Rgb(100, 100, 100);
+        let peak = Rgb(200, 160, 255);
+        let style = Style::default()
+            .fg(Color::Rgb(100, 100, 100))
+            .add_modifier(Modifier::ITALIC);
+        let text = "Thinking…";
+        let lit_cells = |step: u64| -> Vec<usize> {
+            let spans = shimmer_spans(text, style, base, peak, ColorMode::TrueColor, step);
+            assert_eq!(text_of(&spans), text, "step {step}");
+            assert!(
+                spans
+                    .iter()
+                    .all(|span| span.style.add_modifier.contains(Modifier::ITALIC))
+            );
+            let mut cells = Vec::new();
+            let mut cell = 0;
+            for span in &spans {
+                let width = crate::text::str_width(&span.content);
+                if span.style != style {
+                    cells.extend(cell..cell + width);
+                }
+                cell += width;
+            }
+            cells
+        };
+        // The band enters from the left, crosses, then rests off the text before the next pass.
+        let centres: Vec<Option<usize>> = (0..30)
+            .map(|step| {
+                let lit = lit_cells(step);
+                (!lit.is_empty()).then(|| lit.iter().sum::<usize>() / lit.len())
+            })
+            .collect();
+        assert!(centres.iter().any(Option::is_none), "a rest between passes");
+        let moving: Vec<usize> = centres.iter().flatten().copied().collect();
+        assert!(
+            moving.windows(2).take(6).all(|pair| pair[1] >= pair[0]),
+            "{centres:?}"
+        );
+        assert!(
+            lit_cells(5).len() < crate::text::str_width(text),
+            "a band, not a fill"
+        );
+        // Periodic on the shared clock.
+        let period = (crate::text::str_width(text) + 6 + 8) as u64;
+        assert_eq!(lit_cells(4), lit_cells(4 + period));
+        // No blend without rich colour: one plain span.
+        for mode in [ColorMode::Ansi16, ColorMode::NoColor] {
+            let spans = shimmer_spans(text, style, base, peak, mode, 5);
+            assert_eq!(spans, vec![Span::styled(text.to_string(), style)]);
+        }
+        // Wide characters keep their cells.
+        let wide = shimmer_spans("考え中…", style, base, peak, ColorMode::TrueColor, 4);
+        assert_eq!(text_of(&wide), "考え中…");
+        assert_eq!(shimmer_step(0.0), 0);
+        assert_eq!(shimmer_step(250.0), 2);
+        assert_eq!(shimmer_step(f64::NAN), 0);
     }
 }

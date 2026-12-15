@@ -151,10 +151,16 @@ export const TerminalInvokeArgsSchemas = {
 } as const satisfies Record<(typeof TERMINAL_INVOKE_OPERATIONS)[number], TSchema>;
 
 const uiResponse = { type: Type.Literal("extension_ui_response"), id: Type.String({ minLength: 1 }) };
-/** `RpcExtensionUIResponse` plus a page's row `key` and a session picker's `action`. */
+/** `RpcExtensionUIResponse` plus a page's row `key`, a session picker's `action`, and terminal diagnostic `lines`. */
 export const TerminalUiResponseSchema = Type.Union([
 	Type.Object(
-		{ ...uiResponse, value: Type.String(), key: Type.Optional(Type.String()), action: Type.Optional(Type.String()) },
+		{
+			...uiResponse,
+			value: Type.String(),
+			key: Type.Optional(Type.String()),
+			action: Type.Optional(Type.String()),
+			lines: Type.Optional(Type.Array(Type.String())),
+		},
 		closed,
 	),
 	Type.Object({ ...uiResponse, confirmed: Type.Boolean() }, closed),

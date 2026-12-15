@@ -1,3 +1,4 @@
+import { withTimeoutSignal } from "@octocodeai/octocode-common/abort";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { normalizeEndpointHost } from "@octocodeai/octocode-ai";
 import { editModelsProvider, removeModelsProvider } from "../../../core/provider-templates/models-file.ts";
@@ -29,7 +30,9 @@ export async function effectiveBaseUrl(
 	id: string,
 ): Promise<{ url: string; source: string } | undefined> {
 	const runtime = ui.session.modelRuntime;
-	const credential = await runtime.readCredential(id, { signal: AbortSignal.timeout(15_000) }).catch(() => undefined);
+	const credential = await withTimeoutSignal(15_000, undefined, (signal) =>
+		runtime.readCredential(id, { signal }),
+	).catch(() => undefined);
 	if (credential?.type === "api_key" && credential.endpoint) {
 		return { url: credential.endpoint.baseUrl, source: "custom host saved with the key in /providers" };
 	}

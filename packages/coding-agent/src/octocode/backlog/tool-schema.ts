@@ -95,7 +95,7 @@ export const backlogVersionField = Type.Optional(Type.Integer({ description: "wr
 
 export const stepFields = {
 	stage: Type.Optional(
-		StringEnum(["start", "done"], { description: "step: start runs before prompts; done (default) reports work" }),
+		StringEnum(["start", "done"], { description: "step: start (before prompts) or done (default)" }),
 	),
 	callback: Type.Optional(
 		Type.Object(
@@ -103,7 +103,7 @@ export const stepFields = {
 				phase: StringEnum(["before", "after"]),
 				index: Type.Integer({ minimum: 0 }),
 			},
-			{ additionalProperties: false, description: "step: acknowledge the next prompt with note evidence and version" },
+			{ additionalProperties: false, description: "step: ack prompt {phase,index} with note + version" },
 		),
 	),
 };

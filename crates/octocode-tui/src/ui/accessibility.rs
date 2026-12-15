@@ -123,7 +123,9 @@ pub fn keyboard_route(target: &Target) -> Route {
     match target {
         Target::Blocker { .. } => Route::Inert,
         Target::Transcript => Route::Keys(&[cmd::PAGE_UP, cmd::PAGE_DOWN, cmd::TOP, cmd::BOTTOM]),
-        Target::ToggleCell(_) => Route::Keys(&[cmd::TOOLS_EXPAND]),
+        Target::ToggleCell(_) | Target::BatchToggle(_) => Route::Keys(&[cmd::TOOLS_EXPAND]),
+        // The keyboard copies a reply (`ctrl+x`) or the selected text.
+        Target::CopyCode(_) => Route::Keys(&[cmd::MESSAGE_COPY, cmd::COPY]),
         Target::ThinkingToggle(..) => Route::Keys(&[cmd::THINKING_TOGGLE]),
         Target::JumpToBottom => Route::Keys(&[cmd::BOTTOM]),
         Target::Link { .. } | Target::Path { .. } => Route::Slash("/links"),
@@ -1026,6 +1028,8 @@ mod tests {
             Target::Blocker { .. } => "Blocker",
             Target::Transcript => "Transcript",
             Target::ToggleCell(_) => "ToggleCell",
+            Target::BatchToggle(_) => "BatchToggle",
+            Target::CopyCode(_) => "CopyCode",
             Target::ThinkingToggle(..) => "ThinkingToggle",
             Target::JumpToBottom => "JumpToBottom",
             Target::Link { .. } => "Link",

@@ -254,7 +254,7 @@ export function registerSendMessageTool(
 			promptSnippet: renderPrompt("tools/send-message/snippet.md"),
 			// A session that starts no children is told its parent is its relay.
 			description: canInterrupt
-				? "Queue steering, questions or evidence to your parent, direct children or same-lead peers; root coordinators also reach each other. Unread departures are reported. A message resumes your finished non-isolated child (not a runner's) or a lingering one (siblings': via your coordinator)."
+				? "Queue steering, questions or evidence to your parent, children or same-lead peers (roots reach each other). Resumes a finished non-isolated or lingering child (siblings via coordinator)."
 				: "Queue questions or evidence to your parent or same-lead peers; runner mail waits.",
 			promptGuidelines: renderPrompt("tools/send-message/guidelines.md").split("\n"),
 			parameters: Type.Object({
@@ -262,7 +262,7 @@ export function registerSendMessageTool(
 					Type.Array(Type.String(), {
 						// Only a top-level session has `peers`; agent routing follows direct parent/child edges.
 						description: peers
-							? 'Agent id, unique role, process name, "parent" or "all" (parent/direct children/peers); other branches via leads; "coordinator" in a linked worktree: main checkout; omit with replyTo'
+							? 'Agent id, role, process name, "parent", "all" or "coordinator" (linked worktree -> main checkout); other teams via leads; omit with replyTo'
 							: 'Agent id, role, "parent" (relays beyond) or "all", one or several; omit with replyTo',
 					}),
 				),
@@ -312,7 +312,7 @@ export function registerSendMessageTool(
 				),
 				delivery: Type.Optional(
 					StringEnum(canInterrupt ? DELIVERIES : DELIVERIES.filter((each) => each !== "interrupt"), {
-						description: `wake (default for parent, child): wake an idle agent; else next: read at its next step${canInterrupt ? "; interrupt: stop its step" : ""}`,
+						description: `wake (parent/child default): wake idle; next: next step${canInterrupt ? "; interrupt: stop step" : ""}`,
 					}),
 				),
 				replyTo: Type.Optional(

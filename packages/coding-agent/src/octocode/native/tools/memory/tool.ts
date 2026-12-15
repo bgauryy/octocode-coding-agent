@@ -216,6 +216,8 @@ export function createMemoryTool(
 		// The main session's `items` batches set or delete; each entry is held to the single call's write fields.
 		parameters: subagent ? parameters : withItems(parameters),
 		...(subagent ? {} : { validationParameters: withReason(entryChecked(parameters)) }),
+		// Read-only `get`, `list`, and `search` run beside other reads; `set` and `delete` serialize safely.
+		concurrency: (args) => (args.op === "get" || args.op === "list" || args.op === "search" ? "shared" : "exclusive"),
 		display(input) {
 			const head = { title: "Memory", summary: callSummary(input.args), kind: "search" as const, blocks: [] };
 			return textResultDisplay(head, input);

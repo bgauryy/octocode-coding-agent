@@ -22,12 +22,22 @@ pub struct LinkSpan {
     pub url: Arc<str>,
 }
 
+/// The `[copy]` button of a code fence's header row: its columns and the raw code a click copies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopySpan {
+    pub col: u16,
+    pub width: u16,
+    pub code: Arc<str>,
+}
+
 /// One drawn row: styled spans plus the links on it and whether it is a soft-wrap continuation.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Row {
     pub spans: Vec<Span<'static>>,
     pub links: Vec<LinkSpan>,
     pub row_break: RowBreak,
+    /// A code fence's header row: its `[copy]` button. The row is chrome, not text, when copying a selection.
+    pub copy: Option<CopySpan>,
 }
 
 impl Row {
@@ -36,6 +46,7 @@ impl Row {
             spans: vec![Span::styled(text.into(), style)],
             links: Vec::new(),
             row_break: RowBreak::Hard,
+            copy: None,
         }
     }
 

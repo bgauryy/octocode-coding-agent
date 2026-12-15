@@ -123,32 +123,45 @@ function rewriteFindings(lane: Lane, prepared: Prepared): ProfileFinding[] {
 			});
 			continue;
 		}
+		const layers = requestLayers(prepared, prepared.requests[k]);
+		const implicitMiss =
+			!switched &&
+			num(usage.cacheRead) === 0 &&
+			num(usage.cacheWrite) === 0 &&
+			(request?.firstBreak === undefined || request.firstBreak >= layers.historyStart);
 		const broken = request?.firstBreak === undefined ? undefined : request.layers[request.firstBreak];
 		const cause =
 			expected ??
-			(broken
-				? broken.kind === "tools"
-					? "tool-set change"
-					: broken.kind === "system"
-						? `section update (${broken.label})`
-						: `${broken.kind} change`
-				: reason || "unknown cause");
+			(implicitMiss
+				? "implicit provider cache miss"
+				: broken
+					? broken.kind === "tools"
+						? "tool-set change"
+						: broken.kind === "system"
+							? `section update (${broken.label})`
+							: `${broken.kind} change`
+					: reason || "unknown cause");
 		rewrites++;
 		// A compaction, branch summary or thinking change rewrites the history only; one that also lost the prefix is no
-		// longer explained by it.
-		const prefixLost = expected !== undefined && !switched && !readItsPrefix(prepared, k, num(usage.cacheRead));
+		// longer explained by it. An implicit-cache provider miss with unchanged tools/system is not a lost prefix.
+		const prefixLost =
+			expected !== undefined && !switched && !implicitMiss && !readItsPrefix(prepared, k, num(usage.cacheRead));
 		found.push({
 			id: `${lane.id}:rewrite:${k}`,
 			kind: "cache-rewrite",
-			severity: expected && !prefixLost ? "low" : severity,
+			severity: implicitMiss || (expected && !prefixLost) ? "low" : severity,
 			title: `${cause} rewrote ${resent} cached tokens`,
-			detail: !expected
-				? `Cause: ${cause}. A change early in the prompt invalidates everything after it; keep the changing part at the tail.`
-				: switched
-					? `Cause: ${cause}. The cache belongs to one provider and model, so the new one writes the whole prompt once.`
-					: prefixLost
-						? `Cause: ${cause}, yet only ${num(usage.cacheRead)} tokens were read: the tools and system blocks were rewritten too, which a ${cause} does not explain. Look for a tool or instruction change made with it.`
-						: `Cause: ${cause}. It changes the prompt by design, so the part after the change is written once; the blocks before it stay cached.`,
+			detail: implicitMiss
+				? expected
+					? `Cause: ${cause}. Implicit provider cache miss (replica eviction or TTL; tools and system prefix unchanged).`
+					: "Implicit provider cache miss (replica eviction or TTL; tools and system prefix unchanged)."
+				: !expected
+					? `Cause: ${cause}. A change early in the prompt invalidates everything after it; keep the changing part at the tail.`
+					: switched
+						? `Cause: ${cause}. The cache belongs to one provider and model, so the new one writes the whole prompt once.`
+						: prefixLost
+							? `Cause: ${cause}, yet only ${num(usage.cacheRead)} tokens were read: the tools and system blocks were rewritten too, which a ${cause} does not explain. Look for a tool or instruction change made with it.`
+							: `Cause: ${cause}. It changes the prompt by design, so the part after the change is written once; the blocks before it stay cached.`,
 			agentId: lane.id,
 			tokens: resent,
 			evidence,
@@ -200,6 +213,8 @@ interface Start {
 	finishedAt: number;
 	cacheKey: string;
 	tools: string;
+	toolNames: string;
+	toolsKey: string;
 }
 
 function startOf(lane: Lane): Start | undefined {
@@ -210,13 +225,17 @@ function startOf(lane: Lane): Start | undefined {
 	const finished = Date.parse(String(entry.timestamp));
 	const finishedAt = Number.isFinite(finished) ? finished : num(message.timestamp);
 	const head = requestLayers(prepared, prepared.requests[0]);
+	const toolsDraft = head.drafts.find((draft) => draft.kind === "tools");
+	const defs = toolDefinitions(prepared, prepared.requests[0]);
 	return {
 		lane,
 		prepared,
 		startedAt: num(message.timestamp) || finishedAt - num(message.durationMs),
 		finishedAt,
 		cacheKey: `${str(message.provider, "")}|${str(message.model, "")}`,
-		tools: head.drafts.find((draft) => draft.kind === "tools")?.label ?? "",
+		tools: toolsDraft?.label ?? "",
+		toolNames: [...defs.keys()].sort().join(","),
+		toolsKey: toolsDraft?.key ?? "",
 	};
 }
 
@@ -261,8 +280,9 @@ function coldStart(
 			title: `${id} started cold: the first ${model} request of the session`,
 			detail: "No earlier agent on this provider and model left a cache to read. Expected.",
 		};
-	const sameTools = earlier.filter((s) => s.tools === start.tools);
-	const pool = sameTools.length ? sameTools : earlier;
+	const sameTools = earlier.filter((s) => s.tools === start.tools && s.toolNames === start.toolNames);
+	const sameToolsExact = start.toolsKey ? sameTools.filter((s) => s.toolsKey === start.toolsKey) : [];
+	const pool = sameToolsExact.length ? sameToolsExact : sameTools.length ? sameTools : earlier;
 	const latest = (list: Start[]) => list.reduce((best, s) => (s.startedAt > best.startedAt ? s : best));
 	// Concurrent only when no sibling had finished its first request yet: one that had left a cache to read.
 	const finished = pool.filter((s) => s.finishedAt <= start.startedAt);

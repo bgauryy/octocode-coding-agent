@@ -346,25 +346,27 @@ fn rules_cap_at_eighty_cells() {
     assert_eq!(rows("---", 200), ["─".repeat(80)]);
 }
 
+/// A code fence's header row at `width`: the label, then `[copy]` flush right.
+fn head(label: &str, width: usize) -> String {
+    format!("  {label}{}[copy]", " ".repeat(width - 2 - label.len() - 6))
+}
+
 #[test]
 fn code_blocks_show_a_label_indent_and_token_colours() {
     let layout = lay("```rust title=x\nfn main() {}\n```\nafter", 40);
     let lines = text(&layout);
-    assert_eq!(lines[0], "  rust");
+    assert_eq!(lines[0], head("rust", 40));
     assert_eq!(lines[1], "  fn main() {}");
     assert_eq!(lines[2], "");
     assert_eq!(lines[3], "after");
-    assert_eq!(
-        style_of(&layout, "rust").fg,
-        theme().style(Token::MdCodeBlockBorder).fg
-    );
+    assert_eq!(style_of(&layout, "rust").fg, theme().style(Token::Dim).fg);
     assert_eq!(
         style_of(&layout, "fn").fg,
         theme().style(Token::SyntaxKeyword).fg
     );
-    // No language, no label row, plain code colour.
+    // No language: the header holds only `[copy]`; plain code colour.
     let plain = lay("```\nraw text\n```", 40);
-    assert_eq!(text(&plain), ["  raw text"]);
+    assert_eq!(text(&plain), [head("", 40), "  raw text".to_string()]);
     assert_eq!(
         style_of(&plain, "raw").fg,
         theme().style(Token::MdCodeBlock).fg
@@ -379,7 +381,10 @@ fn the_code_indent_comes_from_the_host_setting() {
     };
     assert_eq!(
         text(&lay_with("```\nx\n```", 40, false, &options)),
-        ["    x"]
+        [
+            format!("    {}[copy]", " ".repeat(40 - 4 - 6)),
+            "    x".to_string()
+        ]
     );
     let mut store = store(false);
     store.session.meta.settings.code_block_indent = ">> ".to_string();
@@ -391,7 +396,7 @@ fn the_code_indent_comes_from_the_host_setting() {
         Style::default(),
         0,
     );
-    assert_eq!(text(&layout), [">> x"]);
+    assert_eq!(text(&layout)[1], ">> x");
 }
 
 #[test]
@@ -413,15 +418,16 @@ fn long_code_lines_wrap_with_a_capped_hang() {
 
 #[test]
 fn an_unfinished_closing_fence_does_not_add_a_row() {
-    assert_eq!(rows("```rs\nlet a = 1;\n``", 40), ["  rs", "  let a = 1;"]);
-    assert_eq!(rows("```rs\nlet a = 1;\n```", 40), ["  rs", "  let a = 1;"]);
+    let expected = [head("rs", 40), "  let a = 1;".to_string()];
+    assert_eq!(rows("```rs\nlet a = 1;\n``", 40), expected);
+    assert_eq!(rows("```rs\nlet a = 1;\n```", 40), expected);
 }
 
 #[test]
 fn unparsable_mermaid_and_latex_fences_draw_as_code() {
     assert_eq!(
         rows("```mermaid\ngraph TD\n```", 40),
-        ["  mermaid", "  graph TD"]
+        [head("mermaid", 40), "  graph TD".to_string()]
     );
     assert_eq!(rows("$x^2$", 40), ["$x^2$"]);
 }
@@ -688,21 +694,32 @@ const NODE_CASES: &[(&str, u16, bool, bool, &[&str])] = &[
         40,
         false,
         false,
-        &["  rust", "  fn main() {}", "", "after"],
+        &[
+            "  rust                            [copy]",
+            "  fn main() {}",
+            "",
+            "after",
+        ],
     ),
     (
         "```\n    aaaa bbbb cccc dddd\n```",
         14,
         false,
         false,
-        &["      aaaa", "      bbbb", "      cccc", "      dddd"],
+        &[
+            "        [copy]",
+            "      aaaa",
+            "      bbbb",
+            "      cccc",
+            "      dddd",
+        ],
     ),
     (
         "```\n                     xxxxxxxx\n```",
         12,
         false,
         false,
-        &["", "       xxxxx", "       xxx"],
+        &["      [copy]", "", "       xxxxx", "       xxx"],
     ),
     (
         "| a | bb |\n|---|---|\n| 1 | 2 |\n",
@@ -768,7 +785,14 @@ const NODE_CASES: &[(&str, u16, bool, bool, &[&str])] = &[
         40,
         false,
         false,
-        &["- a", "    x", "", "    y", "- b"],
+        &[
+            "- a",
+            "                                  [copy]",
+            "    x",
+            "",
+            "    y",
+            "- b",
+        ],
     ),
     (
         "- a\n  - b\n\n  - c\n- d",
@@ -792,8 +816,20 @@ const NODE_CASES: &[(&str, u16, bool, bool, &[&str])] = &[
         &["┃ ℹ Note", "┃ lower"],
     ),
     ("[s](#intro)", 40, false, false, &["s (#intro)"]),
-    ("- ```\n  x\n  ``", 40, false, false, &["-   x"]),
-    ("> ```\n> x\n> ``", 40, false, false, &["│   x"]),
+    (
+        "- ```\n  x\n  ``",
+        40,
+        false,
+        false,
+        &["-                                 [copy]", "    x"],
+    ),
+    (
+        "> ```\n> x\n> ``",
+        40,
+        false,
+        false,
+        &["│                                 [copy]", "│   x"],
+    ),
     ("para\n\n\n\nnext", 40, false, false, &["para", "", "next"]),
     ("text\n---\nmore", 40, false, false, &["text", "", "more"]),
     ("***", 10, false, false, &["──────────"]),
@@ -848,14 +884,26 @@ const NODE_CASES: &[(&str, u16, bool, bool, &[&str])] = &[
         40,
         false,
         false,
-        &["Hello", "", "", "", "bye"],
+        &[
+            "Hello",
+            "",
+            "                                  [copy]",
+            "",
+            "",
+            "bye",
+        ],
     ),
     (
         "    indented code\n\nafter",
         40,
         false,
         false,
-        &["  indented code", "", "after"],
+        &[
+            "                                  [copy]",
+            "  indented code",
+            "",
+            "after",
+        ],
     ),
     ("3) a\n4) b", 40, false, false, &["3. a", "4. b"]),
     (
@@ -954,7 +1002,12 @@ const NODE_CASES: &[(&str, u16, bool, bool, &[&str])] = &[
         40,
         false,
         false,
-        &["Para", "", "  code"],
+        &[
+            "Para",
+            "",
+            "                                  [copy]",
+            "  code",
+        ],
     ),
     (
         "| a |\n|---|\n| [x](https://a.dev/) `c` |",
@@ -1034,6 +1087,7 @@ const NODE_CASES: &[(&str, u16, bool, bool, &[&str])] = &[
         &[
             "H",
             "",
+            "                                  [copy]",
             "  code",
             "",
             "│ q",
@@ -1055,7 +1109,14 @@ const NODE_CASES: &[(&str, u16, bool, bool, &[&str])] = &[
         40,
         false,
         false,
-        &["- item", "", "    sh", "    ls", "", "- next"],
+        &[
+            "- item",
+            "",
+            "    sh                            [copy]",
+            "    ls",
+            "",
+            "- next",
+        ],
     ),
     ("[docs](https://a.dev/x)", 60, true, false, &["docs"]),
     ("[s](#intro)", 40, true, false, &["s (#intro)"]),
@@ -1393,8 +1454,14 @@ fn draws_into_a_buffer_without_clipping_at_every_width() {
             .map(|row| row.trim_end().to_string())
             .collect();
         assert_eq!(buffer_rows(&buf), expected, "at {width}");
-        // Every link region points at its link text in the buffer.
+        // Every link region points at its link text in the buffer; the fence's button sits on `[copy]`.
         for region in &layout.regions {
+            if let Target::CopyCode(code) = &region.target {
+                assert_eq!(code, "let s = \"日本\";");
+                let row = u16::try_from(region.row).unwrap_or(0);
+                assert_eq!(buf[(region.col, row)].symbol(), "[", "at {width}");
+                continue;
+            }
             let row = u16::try_from(region.row).unwrap_or(0);
             assert_eq!(
                 buf[(region.col, row)].symbol(),
@@ -1653,4 +1720,30 @@ fn math_keeps_its_source_like_the_node_fallback() {
             .collect();
         assert_eq!(rows, *expected, "{source:?} at {width}");
     }
+}
+
+#[test]
+fn a_fence_header_has_a_copy_button_that_copies_the_raw_code() {
+    let layout = lay("```rust\nfn main() {}\n```", 40);
+    let copies: Vec<_> = layout
+        .regions
+        .iter()
+        .filter_map(|region| match &region.target {
+            Target::CopyCode(code) => Some((region.row, region.col, region.width, code.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(copies, [(0, 34, 6, "fn main() {}".to_string())]);
+    // The header is chrome: selection copy skips its text.
+    let text = crate::ui::cells::text_rows(&layout);
+    assert!(text.opaque[0] && text.text[0].is_empty());
+    assert!(!text.opaque[1]);
+    // Too narrow for the button: no region.
+    let narrow = lay("```rust\nx\n```", 8);
+    assert!(
+        !narrow
+            .regions
+            .iter()
+            .any(|region| matches!(region.target, Target::CopyCode(_)))
+    );
 }

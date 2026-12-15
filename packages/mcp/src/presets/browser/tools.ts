@@ -26,7 +26,7 @@ export function defineBrowserTool(options: McpToolDefinitionOptions, guard?: Bro
 			...options,
 			presentation: {
 				label,
-				...createMcpToolRenderers(label),
+				...createMcpToolRenderers(label, options.name),
 				prepareCall: (args, ctx) =>
 					launchField
 						? guard

@@ -231,6 +231,14 @@ impl PickSource for HotkeysSource {
         None
     }
 
+    fn stamp(&self, store: &Store) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        store.session.meta.platform.hash(&mut hasher);
+        (std::sync::Arc::as_ptr(&store.keymap) as usize).hash(&mut hasher);
+        Some(hasher.finish())
+    }
+
     fn entries(&self, ctx: &Ctx<'_>, _query: &str) -> Option<Vec<Entry>> {
         let rows = table(ctx.store);
         let column = rows

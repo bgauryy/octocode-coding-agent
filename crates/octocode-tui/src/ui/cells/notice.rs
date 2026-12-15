@@ -68,6 +68,28 @@ pub fn blank() -> Line<'static> {
     Line::default()
 }
 
+/// Styled spans (`<spinner> Loading full output…`) shown while an expanded or visible cell waits on `asset.read`.
+pub fn output_loader_spans(ctx: &Ctx<'_>) -> Vec<Span<'static>> {
+    let mut spans = Vec::with_capacity(2);
+    if let Some(loader) = crate::ui::design::brand_loader_span(ctx, glyphs::Family::Snake) {
+        spans.push(loader);
+    }
+    spans.push(Span::styled(
+        format!("Loading full output{}", glyphs::set().ellipsis),
+        ctx.theme.style(Token::Muted),
+    ));
+    spans
+}
+
+/// Decoration tick cadence while an output result's `asset.read` request is in flight.
+pub fn output_loader_animation(ctx: &Ctx<'_>) -> Option<(u64, std::time::Duration)> {
+    let next = crate::ui::design::brand_loader_frame_in(ctx, glyphs::Family::Snake)?;
+    let wall = ctx.wall_ms.max(0.0);
+    let interval = glyphs::Family::Snake.interval().as_millis() as f64;
+    let tick = (wall / interval) as u64;
+    Some((tick, next))
+}
+
 /// Pads `line` with blank cells to `width`, so its line style (a surface colour) covers the whole row as the Node
 /// `Box`/`Markdown` padding does. The transcript draws rows with `set_line`, which styles only the cells spans cover.
 pub fn fill_row(mut line: Line<'static>, width: u16) -> Line<'static> {
@@ -272,6 +294,7 @@ pub fn fold(
         animated: None,
         breaks,
         chrome_cols,
+        opaque_rows: Vec::new(),
     }
 }
 
@@ -564,9 +587,10 @@ pub fn activity_layout(cell: &Cell, activity: &Activity, ctx: &Ctx<'_>, width: u
             .map_or((base_text.as_str(), None), |(first, rest)| {
                 (first, Some(rest))
             });
+        let times = crate::theme::glyphs::set().times;
         match rest {
-            Some(rest) => format!("{first} ×{repeats}\n{rest}"),
-            None => format!("{first} ×{repeats}"),
+            Some(rest) => format!("{first} {times}{repeats}\n{rest}"),
+            None => format!("{first} {times}{repeats}"),
         }
     } else {
         base_text

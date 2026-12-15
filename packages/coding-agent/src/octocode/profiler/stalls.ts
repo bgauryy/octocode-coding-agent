@@ -25,26 +25,63 @@ interface StallRecord {
 
 const ms = (nanoseconds: number): number => Math.round(nanoseconds / 1e6);
 
+/** Process-wide shared delay monitor: concurrent sessions share one timer and never duplicate the same stall window. */
+let sharedHistogram: ReturnType<typeof monitorEventLoopDelay> | undefined;
+let activeWatchers = 0;
+let sharedSampleFrom = 0;
+
+function acquireSharedMonitor(now: number): void {
+	activeWatchers += 1;
+	if (activeWatchers > 1) return;
+	try {
+		sharedHistogram = monitorEventLoopDelay({ resolution: RESOLUTION_MS });
+		sharedHistogram.enable();
+		sharedHistogram.reset();
+		sharedSampleFrom = now;
+	} catch {
+		// A runtime without the monitor records no stalls; the run is unaffected.
+		sharedHistogram = undefined;
+	}
+}
+
+function releaseSharedMonitor(): void {
+	if (activeWatchers <= 0) return;
+	activeWatchers -= 1;
+	if (activeWatchers > 0) return;
+	sharedHistogram?.disable();
+	sharedHistogram = undefined;
+}
+
+function sampleSharedMonitor(from: number, during: string): StallRecord | undefined {
+	if (!sharedHistogram) return undefined;
+	const at = Date.now();
+	const maxMs = ms(sharedHistogram.max);
+	const p99Ms = ms(sharedHistogram.percentile(99));
+	const windowFrom = Math.min(at, Math.max(from, sharedSampleFrom));
+	sharedHistogram.reset();
+	sharedSampleFrom = at;
+	return maxMs >= STALL_MS ? { version: 1, from: windowFrom, at, maxMs, p99Ms, during } : undefined;
+}
+
 /**
  * Samples event-loop delay while a run is active (`perf_hooks.monitorEventLoopDelay`) and closes a window at each model
  * response, top-level tool call and run end. A window whose longest delay reached `STALL_MS` becomes a `STALL_ENTRY`
  * entry naming the phase that ended it, so the profiler shows the stall beside the work that was running. Entries are
  * written once the run has ended, off its path: recording never lengthens a run, and an entry never lands between an
- * assistant's tool calls and their results. The monitor is off between runs.
+ * assistant's tool calls and their results. Concurrent sessions share one process-wide monitor so a stall is never
+ * duplicated across lanes, and the monitor is off whenever no session is watching.
  */
 export function registerStallRecorder(api: FeatureSetup): void {
-	let histogram: ReturnType<typeof monitorEventLoopDelay> | undefined;
+	let watching = false;
 	let from = 0;
 	/** A run is going: a compaction inside it leaves the monitor on for the rest of the run. */
 	let inRun = false;
 	let pending: StallRecord[] = [];
 
 	const close = (during: string): void => {
-		if (!histogram) return;
-		const maxMs = ms(histogram.max);
-		if (maxMs >= STALL_MS)
-			pending.push({ version: 1, from, at: Date.now(), maxMs, p99Ms: ms(histogram.percentile(99)), during });
-		histogram.reset();
+		if (!watching) return;
+		const record = sampleSharedMonitor(from, during);
+		if (record) pending.push(record);
 		from = Date.now();
 	};
 	const flush = (): void => {
@@ -58,22 +95,21 @@ export function registerStallRecorder(api: FeatureSetup): void {
 		}
 	};
 	const stop = (): void => {
-		histogram?.disable();
-		histogram = undefined;
+		if (!watching) return;
+		watching = false;
+		releaseSharedMonitor();
 	};
 
 	const start = (): void => {
-		if (!histogram) {
-			try {
-				histogram = monitorEventLoopDelay({ resolution: RESOLUTION_MS });
-				histogram.enable();
-			} catch {
-				// A runtime without the monitor records no stalls; the run is unaffected.
-				histogram = undefined;
-			}
+		const now = Date.now();
+		if (!watching) {
+			watching = true;
+			acquireSharedMonitor(now);
+		} else if (activeWatchers === 1 && sharedHistogram) {
+			sharedHistogram.reset();
+			sharedSampleFrom = now;
 		}
-		histogram?.reset();
-		from = Date.now();
+		from = now;
 	};
 
 	api.bus.on("agent_start", async () => {
@@ -82,7 +118,7 @@ export function registerStallRecorder(api: FeatureSetup): void {
 	});
 	// A threshold compaction runs after the run ended, outside the window above: watch it on its own.
 	api.bus.on("session_before_compact", async () => {
-		if (histogram) close("turn");
+		if (watching) close("turn");
 		else start();
 	});
 	api.bus.on("session_compact", async () => {

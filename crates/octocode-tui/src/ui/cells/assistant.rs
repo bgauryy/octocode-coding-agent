@@ -482,6 +482,18 @@ pub fn layout(
                             body.lines.extend(dim_rows(&source, ctx, width, pad));
                         }
                     }
+                    if !streaming
+                        && text.full.as_ref().is_some_and(|asset| {
+                            crate::store::history::is_loading_asset(ctx.store, &asset.id)
+                        })
+                    {
+                        body.lines.extend(with_pad(
+                            vec![Line::from(crate::ui::cells::notice::output_loader_spans(
+                                ctx,
+                            ))],
+                            pad,
+                        ));
+                    }
                     layout.append(fold_text(body, cell, ctx, open, streaming, width));
                 }
                 index += 1;
@@ -532,7 +544,24 @@ pub fn layout(
             // Tool calls draw as their own tool cells.
             Piece::Block(ContentBlock::ToolCall(_)) => index += 1,
             Piece::Block(other) => {
-                layout.append(attachment_layout(other, ctx, width));
+                if !streaming
+                    && matches!(
+                        other,
+                        ContentBlock::Unsupported(u) if u.provider_type == "large-message"
+                    )
+                    && message.full.as_ref().is_some_and(|asset| {
+                        crate::store::history::is_loading_asset(ctx.store, &asset.id)
+                    })
+                {
+                    layout.lines.extend(with_pad(
+                        vec![Line::from(crate::ui::cells::notice::output_loader_spans(
+                            ctx,
+                        ))],
+                        pad,
+                    ));
+                } else {
+                    layout.append(attachment_layout(other, ctx, width));
+                }
                 index += 1;
             }
         }
@@ -606,9 +635,74 @@ fn fold_text(
     fold(body, &cell.id, ctx, open, RESPONSE_FOLD_ROWS, width)
 }
 
-/// The reply animates nothing of its own: the working row owns the spinner and `Thinking…` is still text.
-pub fn animation(_message: &Message, _ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
-    None
+/// The reply's own motion: the active thinking run's `Thinking…` label shimmers while it streams (the working row
+/// owns the spinner). The run is active when the streaming message ends in thinking blocks with text, as [`layout`]
+/// decides; nothing else in a reply moves.
+pub fn animation(message: &Message, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
+    if !is_streaming(message) {
+        return None;
+    }
+    let pieces = pieces(message);
+    let trailing_thought = pieces
+        .iter()
+        .rev()
+        .map_while(|piece| match piece {
+            Piece::Block(ContentBlock::Thinking(thought)) => Some(thought),
+            _ => None,
+        })
+        .any(|thought| !thought.text.trim().is_empty());
+    if !trailing_thought {
+        return None;
+    }
+    thinking::shimmer_animation(ctx)
+}
+
+/// Whether `message` is waiting on an `asset.read` payload for its full body or blocks.
+pub fn is_loading_output(message: &Message, ctx: &Ctx<'_>) -> bool {
+    if is_streaming(message) {
+        return false;
+    }
+    if message
+        .full
+        .as_ref()
+        .is_some_and(|asset| crate::store::history::is_loading_asset(ctx.store, &asset.id))
+    {
+        return true;
+    }
+    message
+        .content
+        .iter()
+        .flatten()
+        .filter_map(|block| match block {
+            ContentBlock::Text(block) => block.full.as_ref(),
+            ContentBlock::Thinking(block) => block.full.as_ref(),
+            ContentBlock::Unsupported(block) => block.full.as_ref(),
+            _ => None,
+        })
+        .any(|asset| crate::store::history::is_loading_asset(ctx.store, &asset.id))
+}
+
+/// Redraws the streaming thinking run's shimmering header in place: the one row `layout` marks `animated`.
+pub fn animated_rows(
+    cell: &Cell,
+    message: &Message,
+    ctx: &Ctx<'_>,
+    width: u16,
+    old: &[Line<'static>],
+) -> Option<Vec<Line<'static>>> {
+    if old.len() != 1 || !is_streaming(message) {
+        return None;
+    }
+    let run = crate::store::thinking::active_run(message)?;
+    Some(vec![thinking::animated_header(cell, run, ctx, width)?])
+}
+
+pub fn cell_animation(_cell: &Cell, message: &Message, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
+    animation(message, ctx).or_else(|| {
+        is_loading_output(message, ctx)
+            .then(|| crate::ui::cells::notice::output_loader_animation(ctx))
+            .flatten()
+    })
 }
 
 #[cfg(test)]
@@ -676,13 +770,23 @@ mod tests {
 
     #[test]
     fn blocks_draw_in_order() {
-        let store = Store::new();
+        use crate::store::transcript::TranscriptAction;
+        use crate::store::{Action, reduce};
+        let mut store = Store::new();
         let cell = assistant(
             json!([
                 {"type": "thinking", "id": "th1", "text": "ponder"},
                 text_block("x1", "answer"),
             ]),
             json!({}),
+        );
+        // A finished run folds by itself; a click opens it.
+        reduce(
+            &mut store,
+            Action::Transcript(TranscriptAction::ToggleThinkingRun {
+                id: cell.id.clone(),
+                run: 0,
+            }),
         );
         let rows = rows(&lay(&cell, &store, 40));
         let thought = rows.iter().position(|row| row.contains("Thought"));
@@ -698,13 +802,23 @@ mod tests {
 
     #[test]
     fn consecutive_thinking_blocks_are_one_run() {
-        let store = Store::new();
+        use crate::store::transcript::TranscriptAction;
+        use crate::store::{Action, reduce};
+        let mut store = Store::new();
         let cell = assistant(
             json!([
                 {"type": "thinking", "id": "th-a", "text": "one"},
                 {"type": "thinking", "id": "th-b", "text": "two"},
             ]),
             json!({}),
+        );
+        // A finished run folds; a click opens it.
+        reduce(
+            &mut store,
+            Action::Transcript(TranscriptAction::ToggleThinkingRun {
+                id: cell.id.clone(),
+                run: 0,
+            }),
         );
         let rows = rows(&lay(&cell, &store, 40));
         assert_eq!(rows.iter().filter(|row| row.contains("Thought")).count(), 1);
@@ -740,7 +854,7 @@ mod tests {
             found
         };
         assert_eq!(targets(&lay(&cell, &store, 40)), vec![0, 1]);
-        // Clicking the second run hides it alone.
+        // Clicking the second run opens it alone; finished runs fold by default.
         reduce(
             &mut store,
             Action::Transcript(TranscriptAction::ToggleThinkingRun {
@@ -749,9 +863,12 @@ mod tests {
             }),
         );
         let rows = rows(&lay(&cell, &store, 40));
-        assert!(rows.iter().any(|row| row.contains("first run")), "{rows:?}");
         assert!(
-            !rows.iter().any(|row| row.contains("second run")),
+            rows.iter().any(|row| row.contains("second run")),
+            "{rows:?}"
+        );
+        assert!(
+            !rows.iter().any(|row| row.contains("first run")),
             "{rows:?}"
         );
         assert!(
@@ -1212,5 +1329,37 @@ mod tests {
             "code rows draw with the code indent"
         );
         assert!(!shown.iter().any(|row| row.contains("```")), "{shown:?}");
+    }
+
+    #[test]
+    fn only_a_reply_streaming_its_thinking_is_on_the_clock() {
+        let store = Store::new();
+        let streaming = json!({"complete": false});
+        let thinking = json!([{"type": "thinking", "id": "th1", "text": "ponder"}]);
+        let tick = |content: serde_json::Value, extra: serde_json::Value| {
+            let cell = assistant(content, extra);
+            let message = cell.message().expect("message").clone();
+            with_ctx(&store, |ctx| animation(&message, ctx))
+        };
+        assert!(tick(thinking.clone(), streaming.clone()).is_some());
+        // Finished, answering after the thought, or a blank thought: nothing moves.
+        assert_eq!(tick(thinking, json!({})), None);
+        assert_eq!(
+            tick(
+                json!([
+                    {"type": "thinking", "id": "th1", "text": "ponder"},
+                    text_block("t1", "answer")
+                ]),
+                streaming.clone()
+            ),
+            None
+        );
+        assert_eq!(
+            tick(
+                json!([{"type": "thinking", "id": "th1", "text": "  "}]),
+                streaming
+            ),
+            None
+        );
     }
 }

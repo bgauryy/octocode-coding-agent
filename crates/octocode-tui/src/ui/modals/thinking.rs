@@ -13,7 +13,7 @@ use crate::store::{Action, Outgoing, OverlayAction, Store};
 use crate::theme::Token;
 use crate::ui::component::{Ctx, Hint};
 
-use super::picker::{Entry, PickSource, hint, key_text, move_hint, plain};
+use super::picker::{Entry, PickSource, hint, key_text, move_hint, plain, stamp_of};
 
 pub struct ThinkingSource;
 
@@ -54,7 +54,13 @@ impl PickSource for ThinkingSource {
             .startup_model
             .as_ref()
             .and_then(|s| s.thinking_level.as_ref())
-            .map(|level| format!(" · default: {}", level.as_str()))
+            .map(|level| {
+                format!(
+                    "{}default: {}",
+                    crate::theme::glyphs::set().sep,
+                    level.as_str()
+                )
+            })
             .unwrap_or_default();
         vec![Line::from(Span::styled(
             format!("{key} cycles levels in this chat{default_note}"),
@@ -104,7 +110,10 @@ impl PickSource for ThinkingSource {
                         Span::styled(description(level), ctx.theme.style(Token::Muted)),
                     ];
                     if saved_default == Some(level) {
-                        spans.push(Span::styled(" · default", ctx.theme.style(Token::Accent)));
+                        spans.push(Span::styled(
+                            format!("{}default", crate::theme::glyphs::set().sep),
+                            ctx.theme.style(Token::Accent),
+                        ));
                     }
                     Entry::new(index, Line::from(spans)).label(1)
                 })
@@ -114,6 +123,29 @@ impl PickSource for ThinkingSource {
 
     fn empty(&self, _store: &Store, _query: &str) -> (String, Option<String>) {
         ("No thinking levels for this model".to_string(), None)
+    }
+
+    fn stamp(&self, store: &Store) -> Option<u64> {
+        let levels = levels(store)?;
+        let levels_stamp = stamp_of(levels.iter().map(ThinkingLevel::as_str));
+        let current = store
+            .session
+            .model
+            .as_ref()
+            .and_then(|model| model.thinking_level.as_ref())
+            .map(ThinkingLevel::as_str);
+        let saved_default = store
+            .session
+            .startup_model
+            .as_ref()
+            .and_then(|startup| startup.thinking_level.as_ref())
+            .map(ThinkingLevel::as_str);
+        let model = store
+            .session
+            .model
+            .as_ref()
+            .map(|model| (model.provider.as_str(), model.id.as_str()));
+        Some(stamp_of([(levels_stamp, current, saved_default, model)]))
     }
 
     fn confirm(&mut self, id: usize, store: &Store) -> Vec<Action> {

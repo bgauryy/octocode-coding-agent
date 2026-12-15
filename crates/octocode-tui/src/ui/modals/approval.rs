@@ -102,7 +102,9 @@ fn decorate_with(title: &str, approval: bool, set: &GlyphSet) -> (String, Token)
 /// One line of agent-chosen text: line breaks shown as `⏎` so it cannot forge a line of its own, terminal controls
 /// removed (`folded`).
 pub fn fold_breaks(text: &str) -> String {
-    let flat = text.replace("\r\n", "\n").replace(['\r', '\n'], "⏎");
+    let flat = text
+        .replace("\r\n", "\n")
+        .replace(['\r', '\n'], crate::theme::glyphs::set().return_mark);
     sanitize_terminal_text(&flat).into_owned()
 }
 

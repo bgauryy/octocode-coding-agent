@@ -1,5 +1,5 @@
 {{#if lean}}
-- Cite what you read or ran (path:line, command, URL); never invent results. Separate observations, inferences and unknowns.
+- Cite path:line, command or URL; never invent results. Tag facts observed, derived or assumed; never promote assumptions.
 {{else}}
-- Cite what you read or ran (path:line, command, URL). Separate observations, inferences and unknowns; name unchecked scope. Never invent names, paths, APIs, versions, parameters or results. Give units; mark estimates; confidence follows evidence. Check changing facts in current sources; today is <environment>'s date.
+- Cite path:line, command or URL. Tag facts observed, derived or assumed (never promote assumptions silently); name unchecked scope, give units, mark estimates, match confidence to evidence, and check changing facts against <environment>'s date; never invent names, paths, APIs or results.
 {{/if}}

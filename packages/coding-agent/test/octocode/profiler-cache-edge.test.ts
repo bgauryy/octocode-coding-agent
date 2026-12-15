@@ -273,6 +273,48 @@ describe("profiler cache edge cases", () => {
 			expect(rewrite?.title).toMatch(/^provider switch \(anthropic → amazon-bedrock\)/);
 			expect(rewrite?.severity).toBe("low");
 		});
+
+		it("classifies an implicit-cache miss with unchanged tools and system prefix as low severity", () => {
+			const gemini = { provider: "google-vertex", api: "google-vertex" };
+			const t = new Transcript().start();
+			t.user("go");
+			t.assistant({ input: 30_000 }, { ...gemini, ...trace({}, ["m0"], "implicit") }, 1000, "gemini-2.5-pro");
+			t.user("next");
+			t.assistant(
+				{ input: 100, cacheRead: 30_000 },
+				{ ...gemini, ...trace({}, ["m0", "m1"], "implicit") },
+				1000,
+				"gemini-2.5-pro",
+			);
+			t.user("more");
+			t.assistant(
+				{ input: 30_200 },
+				{ ...gemini, ...trace({}, ["m0", "m1", "m2"], "implicit") },
+				10_000,
+				"gemini-2.5-pro",
+			);
+			const rewrite = findingsOf([laneOf(t)]).find((f) => f.kind === "cache-rewrite");
+			expect(rewrite?.severity).toBe("low");
+			expect(rewrite?.detail).toMatch(/Implicit provider cache miss/);
+			expect(rewrite?.detail).not.toMatch(/A change early in the prompt/);
+		});
+
+		it("does not blame a lost prefix when compaction occurs on an implicit-cache miss with unchanged prefix", () => {
+			const gemini = { provider: "google-vertex", api: "google-vertex" };
+			const t = new Transcript().start();
+			t.user("go");
+			t.assistant({ input: 30_000 }, gemini, 1000, "gemini-2.5-pro");
+			t.tool("x".repeat(4000));
+			const kept = t.last;
+			t.assistant({ input: 100, cacheRead: 30_000 }, gemini, 1000, "gemini-2.5-pro");
+			t.add({ type: "compaction", summary: "s".repeat(6000), firstKeptEntryId: kept, tokensBefore: 31_000 });
+			t.assistant({ input: 28_000 }, gemini, 10_000, "gemini-2.5-pro");
+			const rewrite = findingsOf([laneOf(t)]).find((f) => f.kind === "cache-rewrite");
+			expect(rewrite?.title).toMatch(/^compaction /);
+			expect(rewrite?.severity).toBe("low");
+			expect(rewrite?.detail).toMatch(/Implicit provider cache miss/);
+			expect(rewrite?.detail).not.toMatch(/tools and system blocks were rewritten/);
+		});
 	});
 
 	describe("cache lifetime (longest tier carried forward)", () => {
@@ -418,6 +460,17 @@ describe("profiler cache edge cases", () => {
 			};
 			expect(run(25 * 3_600_000)).toContain("cache-idle-expiry");
 			expect(run(2 * 3_600_000)).not.toContain("cache-idle-expiry");
+		});
+
+		it("gives Gemini implicit caches a 5m default lifetime so >5m gaps classify as idle expiry", () => {
+			const gemini = { provider: "google-vertex", api: "google-vertex" };
+			const t = new Transcript().start();
+			t.user("go");
+			t.assistant({ input: 100, cacheRead: 30_000 }, gemini, 1000, "gemini-2.5-pro");
+			t.user("later");
+			t.assistant({ input: 30_200 }, gemini, 6 * 60_000, "gemini-2.5-pro");
+			expect(cacheLifetimeMs(prepare(t.entries), 0)).toBe(5 * 60_000);
+			expect(kinds(t)).toContain("cache-idle-expiry");
 		});
 	});
 
@@ -592,6 +645,21 @@ describe("profiler cache edge cases", () => {
 			const unexplained = cold(lanes, "same");
 			expect(unexplained?.severity).toBe("medium");
 			expect(unexplained?.title).toMatch(/started cold/);
+		});
+
+		it("treats same-count roles with different tool names as a different static tool set, not a mid-session edit", () => {
+			const role = (id: string, ms: number, secondTool: string) => {
+				const t = new Transcript(`${id}-`, T0 + ms).start([
+					{ name: "read", description: "r".repeat(2000) },
+					{ name: secondTool, description: "s".repeat(2000) },
+				]);
+				t.user("task");
+				t.assistant({ input: 10, cacheWrite: 40_000, cacheWrite1h: 40_000 });
+				return laneOf(t, id, "main");
+			};
+			const finding = cold([role("researcher", 0, "search"), role("implementer", 60_000, "edit")], "implementer");
+			expect(finding?.severity).toBe("low");
+			expect(finding?.detail).toMatch(/different tool set/);
 		});
 	});
 });

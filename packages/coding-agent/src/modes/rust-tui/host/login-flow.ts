@@ -2,6 +2,7 @@
  * Provider management (/providers) and credential removal (/logout).
  */
 
+import { withTimeoutSignal } from "@octocodeai/octocode-common/abort";
 import { removeProviderCredential } from "./provider-actions.ts";
 import { showProviderManager } from "./provider-manager.ts";
 import type { ProviderManagerOptions } from "./provider-options.ts";
@@ -48,7 +49,7 @@ export function getLoginProviderOptions(
 }
 
 async function getLogoutProviderOptions(host: ProviderManagerHost): Promise<AuthSelectorProvider[]> {
-	return (await host.session.modelRuntime.listCredentials({ signal: AbortSignal.timeout(15_000) }))
+	return (await withTimeoutSignal(15_000, undefined, (signal) => host.session.modelRuntime.listCredentials({ signal })))
 		.map(({ providerId, type }) => {
 			const provider = host.session.modelRuntime.getProvider(providerId);
 			return {

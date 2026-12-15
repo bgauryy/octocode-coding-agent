@@ -93,15 +93,23 @@ export async function bug(bridge: Bridge, hint: string | undefined): Promise<Out
 }
 
 /** `/debug`: the session's messages and the client's state in the owner-only debug log. */
-export function debug(bridge: Bridge): Outcome {
+export async function debug(bridge: Bridge): Promise<Outcome> {
+	let terminalLines: string[];
+	try {
+		terminalLines = (await bridge.ui.ui.terminalDiagnostics?.()) ?? [];
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		terminalLines = [`unavailable (${message})`];
+	}
 	const data = [
 		`Debug output at ${new Date().toISOString()}`,
-		"Client: Rust terminal UI (the host cannot read its screen)",
+		"Client: Rust terminal UI",
 		`Session: ${bridge.session.sessionId}`,
 		`Model: ${bridge.session.model ? `${bridge.session.model.provider}/${bridge.session.model.id}` : "none"}`,
 		...(bridge.session.sessionManager.getSessionFile()
 			? [`Session file: ${bridge.session.sessionManager.getSessionFile()}`]
 			: []),
+		...(terminalLines.length > 0 ? ["", "=== Terminal diagnostics ===", ...terminalLines] : []),
 		"",
 		"=== Agent messages (JSONL) ===",
 		...bridge.session.messages.map((message) => JSON.stringify(message)),

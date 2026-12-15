@@ -139,7 +139,7 @@ impl TreeBlock {
                     && let Some(detail) = &node.detail
                 {
                     spans.push(Span::styled(
-                        format!(" · {detail}"),
+                        format!("{}{detail}", crate::theme::glyphs::set().sep),
                         ctx.theme.style(Token::Muted),
                     ));
                 }

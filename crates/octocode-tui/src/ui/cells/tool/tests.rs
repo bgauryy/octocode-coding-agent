@@ -524,8 +524,8 @@ fn mcp_tool_names_split_as_the_shared_table_says() {
     for row in table {
         let name = row["name"].as_str().unwrap_or_else(|| panic!("{row}"));
         let expected = match (row["server"].as_str(), row["tool"].as_str()) {
-            (Some(server), Some(tool)) => (tool.to_string(), Some(server.to_string())),
-            _ => (name.to_string(), None),
+            (Some(server), Some(tool)) => (tool, Some(server)),
+            _ => (name, None),
         };
         assert_eq!(split_tool_name(name), expected, "{name}");
     }
@@ -1195,7 +1195,7 @@ fn a_real_subagent_display_reads_agent_goal_model_then_done_with_its_report() {
     let closed = render(&cell, 100).rows;
     assert_eq!(
         closed[0],
-        " \u{25cf} \u{25c8} Agent(Audit the retry loop \u{b7} claude-sonnet) \u{b7} 38s"
+        " \u{25cf} Agent(Audit the retry loop \u{b7} claude-sonnet) \u{b7} 38s"
     );
     assert!(
         closed[1]
@@ -1640,4 +1640,185 @@ fn a_repeated_log_and_a_distinct_detail_survive_expansion() {
     let text = render(&open(cell), 100).rows.join("\n");
     assert_eq!(text.matches("again").count(), 3);
     assert!(text.contains("last"));
+}
+
+#[test]
+fn a_card_with_a_cut_reason_and_a_folded_result_shows_one_expand_hint_at_its_foot() {
+    let long =
+        "Delegate the investigation of the flaky retry loop to a background agent and report back";
+    let tool = json!({
+        "toolCallId": "h1", "toolName": "bash", "status": "completed", "text": "", "durationMs": 1200.0,
+        "display": {
+            "title": "Bash", "summary": "cargo test", "reason": long,
+            "outcome": { "text": "42 passed" },
+            "blocks": [{ "type": "output", "command": "cargo test", "exitCode": 0,
+                "text": (1..=40).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n") }]
+        }
+    });
+    let rows = render(&cell_of(tool), 60).rows;
+    let hints = rows.iter().filter(|row| row.contains("to expand")).count();
+    assert_eq!(hints, 1, "{rows:#?}");
+    // The reason row still says what was cut; only its copy of the hint went.
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("… +") && !row.contains("to expand")),
+        "{rows:#?}"
+    );
+    let last_hint = rows.iter().rposition(|row| row.contains("to expand"));
+    let reason = rows.iter().position(|row| row.contains("↳"));
+    assert!(last_hint > reason, "{rows:#?}");
+}
+
+#[test]
+fn keep_last_hint_cuts_every_earlier_copy_and_keeps_rows() {
+    let hint = "(ctrl+o to expand)";
+    let mut lines = vec![
+        Line::from(vec![
+            Span::raw("  "),
+            Span::raw("… +40 chars"),
+            Span::raw(" "),
+            Span::raw(hint),
+        ]),
+        Line::from(Span::raw(format!("… +3 more {hint}"))),
+        Line::from(Span::raw(format!("⎿  done {hint}"))),
+    ];
+    keep_last_hint(&mut lines, hint);
+    let text = |line: &Line<'_>| {
+        line.spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect::<String>()
+    };
+    assert_eq!(lines.len(), 3);
+    assert_eq!(text(&lines[0]), "  … +40 chars");
+    assert_eq!(text(&lines[1]), "… +3 more");
+    assert_eq!(text(&lines[2]), format!("⎿  done {hint}"));
+    // No hint (an unbound key, no mouse): nothing changes.
+    let mut same = lines.clone();
+    keep_last_hint(&mut same, "");
+    assert_eq!(same, lines);
+}
+
+#[test]
+fn the_reason_row_points_in_its_hue_and_reads_in_the_muted_tier() {
+    let tool = json!({
+        "toolCallId": "r1", "toolName": "bash", "status": "completed", "text": "",
+        "display": { "title": "Bash", "reason": "check it compiles", "blocks": [] }
+    });
+    let rendered = render(&cell_of(tool), 60);
+    let theme = Theme::octocode_dark(ColorMode::TrueColor);
+    let row = &rendered.layout.lines[1];
+    let mark = row
+        .spans
+        .iter()
+        .find(|span| span.content == "↳")
+        .expect("reason mark");
+    assert_eq!(mark.style.fg, theme.style(Token::ToolReason).fg);
+    let words = row
+        .spans
+        .iter()
+        .find(|span| span.content.contains("check it compiles"))
+        .expect("reason words");
+    assert_eq!(words.style.fg, theme.style(Token::Muted).fg);
+    assert!(
+        words
+            .style
+            .add_modifier
+            .contains(ratatui::style::Modifier::ITALIC)
+    );
+}
+
+#[test]
+fn a_failed_call_flares_once_then_holds_still() {
+    let tool = json!({
+        "toolCallId": "f1", "toolName": "bash", "status": "failed", "text": "",
+        "startedAt": 1_000.0, "durationMs": 500.0,
+        "display": { "title": "Bash", "outcome": { "text": "exit 1", "tone": "error" }, "blocks": [] }
+    });
+    let cell = cell_of(tool);
+    let CellBody::Tool(tool) = &cell.body else {
+        panic!("not a tool");
+    };
+    let store = Store::default();
+    let theme = Theme::octocode_dark(ColorMode::TrueColor);
+    let at = |wall_ms: f64| {
+        let ctx = Ctx::new(&store, &theme, Instant::now(), wall_ms);
+        (
+            animation(tool, &ctx),
+            layout(&cell, tool, &ctx, 60).lines[0].spans[1].style.fg,
+        )
+    };
+    // The call ended at 1500 ms: a bright red mark, on the clock until the 450 ms flash is over.
+    let (fresh_tick, fresh_fg) = at(1_500.0);
+    assert!(fresh_tick.is_some());
+    assert_ne!(fresh_fg, theme.style(Token::Error).fg);
+    let (settled_tick, settled_fg) = at(2_500.0);
+    assert_eq!(settled_tick, None);
+    assert_eq!(settled_fg, theme.style(Token::Error).fg);
+    // Reduced motion: the plain error mark from the start, and no frames.
+    let mut ctx = Ctx::new(&store, &theme, Instant::now(), 1_500.0);
+    ctx.reduced_motion = true;
+    assert_eq!(animation(tool, &ctx), None);
+    assert_eq!(
+        layout(&cell, tool, &ctx, 60).lines[0].spans[1].style.fg,
+        theme.style(Token::Error).fg
+    );
+}
+
+fn read_tool(status: &str, kind: &str) -> Value {
+    json!({
+        "toolCallId": "rd", "toolName": "read", "status": status, "text": "", "startedAt": 1.0,
+        "display": { "title": "Read", "summary": "a.rs", "kind": kind,
+            "outcome": { "text": "40 lines" },
+            "blocks": [{ "type": "output", "text": "line one\nline two" }] }
+    })
+}
+
+#[test]
+fn a_finished_read_only_call_is_its_header_and_outcome_until_opened() {
+    let folded = render(&cell_of(read_tool("completed", "read")), 60);
+    assert!(
+        !folded.rows.iter().any(|row| row.contains("line one")),
+        "{:?}",
+        folded.rows
+    );
+    assert!(
+        folded.rows.iter().any(|row| row.contains("40 lines")),
+        "{:?}",
+        folded.rows
+    );
+    let opened = render(&open(cell_of(read_tool("completed", "read"))), 60);
+    assert!(
+        opened.rows.iter().any(|row| row.contains("line one")),
+        "{:?}",
+        opened.rows
+    );
+}
+
+#[test]
+fn a_code_fence_in_a_tool_markdown_block_keeps_its_copy_button_and_is_not_copyable_text() {
+    let cell = cell_of(json!({
+        "toolCallId": "md", "toolName": "render", "status": "completed", "text": "",
+        "display": {
+            "title": "Render", "summary": "status", "outcome": { "text": "Shown." },
+            "blocks": [{ "type": "markdown", "text": "```rust\nfn main() {}\n```" }]
+        }
+    }));
+    let rendered = render(&cell, 60);
+    let copies: Vec<_> = rendered
+        .layout
+        .regions
+        .iter()
+        .filter_map(|region| match &region.target {
+            Target::CopyCode(code) => Some((region.row, code.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(copies.len(), 1, "{:?}", rendered.rows);
+    assert_eq!(copies[0].1, "fn main() {}");
+    let row = copies[0].0;
+    assert!(rendered.rows[row].contains("rust") && rendered.rows[row].ends_with("[copy]"));
+    assert!(rendered.layout.opaque_rows.contains(&row));
+    let text = crate::ui::cells::text_rows(&rendered.layout);
+    assert!(text.opaque[row] && text.text[row].is_empty());
 }

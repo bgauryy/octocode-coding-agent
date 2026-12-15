@@ -3,27 +3,13 @@ import type { Container, McpToolRenderers } from "../host/types.ts";
 import { visibleControls } from "@octocodeai/octocode-common/sanitize";
 import { hostRender, hostUi } from "../host.ts";
 import type { McpToolDetails } from "../tools.ts";
+import { firstQueryPath } from "./call-row.ts";
+import { envelopeOf, summarizeEnvelope } from "./envelope.ts";
 import { colorJson, isJsonDocument } from "@octocodeai/octocode-common/json-color";
 
 const OUTPUT_PREVIEW_LINES = 5;
 /** A collapsed JSON result colours this many characters: more than the preview's wrapped lines can show. */
 const JSON_PREVIEW_CHARS = 8192;
-/** The argument names a file-reading call puts its path in. */
-const PATH_ARGS = ["path", "fullPath", "filePath", "file"];
-
-/** The file a call named: a path argument of its own or of its first query (`queries: [{ path }]`). */
-function calledPath(args: unknown): string | undefined {
-	const read = (value: unknown): string | undefined => {
-		if (!value || typeof value !== "object") return undefined;
-		for (const name of PATH_ARGS) {
-			const path = (value as Record<string, unknown>)[name];
-			if (typeof path === "string" && path) return path;
-		}
-		return undefined;
-	};
-	const queries = (args as { queries?: unknown } | null | undefined)?.queries;
-	return read(args) ?? (Array.isArray(queries) ? read(queries[0]) : undefined);
-}
 const METER_CELLS = 20;
 
 /** `██████░░░░ 3/10 (30%) · message`; without a known total only the text. */
@@ -47,13 +33,15 @@ export const renderMcpResult: NonNullable<McpToolRenderers["renderResult"]> = (r
 	}
 	const output = hostRender().getTextOutput(result, context.showImages).trim();
 	if (!output) return component;
+	const outcome = context.isError ? undefined : summarizeEnvelope(envelopeOf(result.structuredContent, output));
+	if (outcome) component.addChild(hostUi().text(theme.fg("muted", `⎿ ${outcome}`), 0, 0));
 	const styled =
 		(!context.isError && isJsonDocument(output)
 			? colorJson(output, theme, options.expanded, options.expanded ? Infinity : JSON_PREVIEW_CHARS)
 			: context.isError
 				? undefined
 				: hostRender().colorOutput(theme, output, {
-						path: calledPath(context.args),
+						path: firstQueryPath(context.args),
 						expanded: options.expanded,
 						previewLines: OUTPUT_PREVIEW_LINES,
 					})) ??

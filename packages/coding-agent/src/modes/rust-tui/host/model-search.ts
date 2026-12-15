@@ -7,5 +7,5 @@ interface ModelSearchItem {
 export function getModelSearchText(item: ModelSearchItem): string {
 	const { id, provider } = item;
 	const name = item.name ? ` ${item.name}` : "";
-	return `${id} ${provider} ${provider}/${id} ${provider} ${id}${name}`;
+	return `${provider}/${id}${name}`;
 }

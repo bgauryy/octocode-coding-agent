@@ -159,7 +159,13 @@ function retireSlot(slot: SearchSlot): void {
 
 function makeSlot(): SearchSlot {
 	const slot: SearchSlot = {
-		worker: new Worker(SCAN_WORKER, { eval: true, execArgv: [], resourceLimits: { maxOldGenerationSizeMb: 256 } }),
+		worker: new Worker(SCAN_WORKER, {
+			eval: true,
+			execArgv: [],
+			stdout: true,
+			stderr: true,
+			resourceLimits: { maxOldGenerationSizeMb: 256 },
+		}),
 	};
 	slots.add(slot);
 	slot.worker.on("message", (message: { type?: string; error?: string } & Partial<HistoryScan>) => {

@@ -692,7 +692,10 @@ impl ChoiceLayer {
         }
         vec![crate::text::truncate_line(
             &Line::from(Span::styled(
-                " Question 1 of 1 · Choose one",
+                format!(
+                    " Question 1 of 1{}Choose one",
+                    crate::theme::glyphs::set().sep
+                ),
                 ctx.theme.style(Token::Muted),
             )),
             usize::from(width),

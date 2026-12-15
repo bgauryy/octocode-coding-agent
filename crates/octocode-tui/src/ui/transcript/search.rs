@@ -34,7 +34,12 @@ const MAX_CORPUS_BYTES: usize = 32 * 1024 * 1024;
 /// The box's title when it is wide enough.
 const SCOPE: &str = " Loaded transcript ";
 /// The empty-result text when collapsed blocks exist.
-pub const NO_MATCHES_FOLDED: &str = "No matches · collapsed blocks not searched";
+pub fn no_matches_folded() -> String {
+    format!(
+        "No matches{}collapsed blocks not searched",
+        crate::theme::glyphs::set().sep
+    )
+}
 
 /// What identifies the layout a corpus was made from.
 pub type Fingerprint = (u64, u16, u64, bool, bool);
@@ -704,13 +709,16 @@ impl SearchState {
             return String::new();
         }
         match self.progress {
-            Some(Progress::Pending) | None => "Searching…".to_string(),
+            Some(Progress::Pending) | None => {
+                format!("Searching{}", crate::theme::glyphs::set().ellipsis)
+            }
             Some(Progress::Searching(percent)) => format!("Searching {percent}%"),
             Some(Progress::Idle) => String::new(),
             Some(Progress::Done) => {
                 if self.matches.is_empty() {
-                    if self.folded && str_width(NO_MATCHES_FOLDED) + 2 <= inner_width / 2 {
-                        NO_MATCHES_FOLDED.to_string()
+                    let folded = no_matches_folded();
+                    if self.folded && str_width(&folded) + 2 <= inner_width / 2 {
+                        folded
                     } else {
                         "No matches".to_string()
                     }
@@ -1194,7 +1202,7 @@ mod tests {
         empty.finalize(&[&a]);
         assert_eq!(empty.result_text(80), "No matches");
         empty.folded = true;
-        assert_eq!(empty.result_text(200), NO_MATCHES_FOLDED);
+        assert_eq!(empty.result_text(200), no_matches_folded());
         assert_eq!(empty.result_text(40), "No matches");
     }
 

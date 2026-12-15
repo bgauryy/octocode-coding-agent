@@ -167,6 +167,7 @@ export function registerArchiveTool(api: FeatureSetup, options: { isSubagent?: b
 			parameters: subagent ? (child as unknown as typeof main) : main,
 			// Validation runs on the result, so the declared type is checked there, not here.
 			prepareArguments: (args) => opShape(args) as never,
+			concurrency: () => "shared",
 			display(input) {
 				const head = { title: "Archive", summary: callSummary(input.args), kind: "search" as const, blocks: [] };
 				return textResultDisplay(head, input);
@@ -226,7 +227,7 @@ export function registerArchiveTool(api: FeatureSetup, options: { isSubagent?: b
 				};
 
 				if (input.source === "terminal") {
-					const lines = ctx.ui.terminalDiagnostics?.();
+					const lines = await ctx.ui.terminalDiagnostics?.();
 					if (!lines)
 						throw new Error(
 							"This session has no terminal renderer (print, RPC, web): terminal diagnostics are unavailable.",

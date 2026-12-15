@@ -95,3 +95,56 @@ export function sleepUnlessAborted(
 		signal?.addEventListener("abort", onAbort, { once: true });
 	});
 }
+
+function defaultTimeoutReason(): DOMException {
+	return new DOMException("The operation was aborted due to timeout", "TimeoutError");
+}
+
+/**
+ * A disposable timeout signal that clears its timer and parent listener on `clear()`.
+ * Unlike `AbortSignal.timeout(ms)`, calling `clear()` releases the timer immediately so it
+ * cannot retain the active `AsyncLocalStorage` store after the operation finishes.
+ */
+export function createTimeoutSignal(
+	ms: number,
+	parent?: AbortSignal,
+	timeoutReason: () => unknown = defaultTimeoutReason,
+): { signal: AbortSignal; clear: () => void } {
+	const controller = new AbortController();
+	if (parent?.aborted) {
+		controller.abort(parent.reason);
+		return { signal: controller.signal, clear: () => {} };
+	}
+	const onParentAbort = () => {
+		clearTimeout(timer);
+		controller.abort(parent?.reason);
+	};
+	parent?.addEventListener("abort", onParentAbort, { once: true });
+	const timer = setTimeout(() => {
+		parent?.removeEventListener("abort", onParentAbort);
+		controller.abort(timeoutReason());
+	}, ms);
+	timer.unref?.();
+	return {
+		signal: controller.signal,
+		clear: () => {
+			clearTimeout(timer);
+			parent?.removeEventListener("abort", onParentAbort);
+		},
+	};
+}
+
+/** Run `fn` with a disposable timeout signal, clearing the timer and parent listener as soon as `fn` settles. */
+export async function withTimeoutSignal<T>(
+	ms: number,
+	parent: AbortSignal | undefined,
+	fn: (signal: AbortSignal) => Promise<T>,
+	timeoutReason?: () => unknown,
+): Promise<T> {
+	const { signal, clear } = createTimeoutSignal(ms, parent, timeoutReason);
+	try {
+		return await fn(signal);
+	} finally {
+		clear();
+	}
+}

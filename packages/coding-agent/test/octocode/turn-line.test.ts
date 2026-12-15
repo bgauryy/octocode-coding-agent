@@ -170,6 +170,48 @@ describe("turn line", () => {
 		expect(fake.entries[1]).toMatchObject({ data: { state: "cancelled", text: "⊘ Cancelled 4s" } });
 	});
 
+	it("names the one changed file with its lines, or counts several, and says nothing for a read-only turn", async () => {
+		const only = { path: "src/a.ts", plus: 3, minus: 1 };
+		expect(
+			turnLineText({ state: "done", ms: 5_000, files: { added: 0, modified: 1, deleted: 0, plus: 3, minus: 1, only } }),
+		).toBe("● Done 5s · src/a.ts (+3 -1) · /rewind");
+		expect(
+			turnLineText({ state: "done", ms: 5_000, files: { added: 1, modified: 1, deleted: 1, plus: 9, minus: 2 } }),
+		).toBe("● Done 5s · 3 files (+9 -2) · /rewind");
+		expect(turnLineText({ state: "done", ms: 5_000 })).toBe("● Done 5s");
+		const fake = await run(5_000, 0);
+		expect(fake.entries[0]?.data).not.toHaveProperty("files");
+	});
+
+	it("sends the one changed file's path, relative to the cwd, in the entry", async () => {
+		vi.useFakeTimers({ now: 10_000 });
+		const fake = fakeHost();
+		registerTurnLine(fake.api);
+		const ctx = fakeCtx({ cwd: "/x" });
+		await fake.emit("agent_start", {}, ctx);
+		await fake.emit(
+			"tool_result",
+			{
+				toolName: "file",
+				input: {},
+				isError: false,
+				details: {
+					outcomes: [
+						{ ok: true, type: "edit", path: "/x/src/a.ts", diff: "-x\n+y\n+z", receipt: { beforeDigest: "d" } },
+					],
+				},
+			},
+			ctx,
+		);
+		vi.advanceTimersByTime(5_000);
+		await fake.emit("agent_end", { messages: [] }, ctx);
+		await fake.emit("agent_settled", { aborted: false }, ctx);
+		expect(fake.entries[0]?.data).toMatchObject({
+			files: { modified: 1, plus: 2, minus: 1, only: { path: "src/a.ts", plus: 2, minus: 1 } },
+			text: "● Done 5s · src/a.ts (+2 -1) · /rewind",
+		});
+	});
+
 	it("sends the state, the changed files and the cost text for the client to compose, with a glyph that is no longer ✻", async () => {
 		vi.useFakeTimers({ now: 10_000 });
 		const fake = fakeHost();
@@ -199,8 +241,9 @@ describe("turn line", () => {
 		expect(fake.entries[0]?.data).toMatchObject({
 			state: "done",
 			files: { added: 1, modified: 1, deleted: 0, plus: 3, minus: 1 },
-			text: "● Done 5s · 2 files",
+			text: "● Done 5s · 2 files (+3 -1) · /rewind",
 		});
+		expect(fake.entries[0]?.data).not.toHaveProperty("files.only");
 		expect(turnLineText({ state: "failed", ms: 5_000, open: ["B1"] })).toBe("✗ Failed 5s · 1 item still open");
 	});
 });

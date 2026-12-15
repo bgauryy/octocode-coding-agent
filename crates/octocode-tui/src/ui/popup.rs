@@ -109,7 +109,12 @@ const FALLBACK_COMMANDS: &[(&str, &str)] = &[
 /// Rows an `@` list holds (`MAX_PATH_SUGGESTIONS`).
 pub const MAX_PATH_SUGGESTIONS: usize = 50;
 /// The key hint under an `@` list.
-const FILE_HINT: &str = "tab/enter insert · esc close";
+fn file_hint() -> String {
+    format!(
+        "tab/enter insert{}esc close",
+        crate::theme::glyphs::set().sep
+    )
+}
 /// Slash-list label column bounds (`SLASH_COMMAND_SELECT_LIST_LAYOUT`); other lists use the fixed default.
 const COLUMN_MIN: usize = 12;
 const COLUMN_MAX: usize = 32;
@@ -463,22 +468,28 @@ impl PopupState {
                             kind: PopupKind::File,
                             prefix: prefix.clone(),
                             items: Vec::new(),
-                            empty_text: Some(
-                                match state {
-                                    RankStatus::Pending => "Matching files…",
-                                    RankStatus::Failed => {
-                                        "File matching unavailable. Esc closes the list."
-                                    }
+                            empty_text: Some(match state {
+                                RankStatus::Pending => {
+                                    format!(
+                                        "Matching files{}",
+                                        crate::theme::glyphs::set().ellipsis
+                                    )
                                 }
-                                .into(),
-                            ),
+                                RankStatus::Failed => {
+                                    "File matching unavailable. Esc closes the list.".to_string()
+                                }
+                            }),
                             indexing: true,
                         });
                     }
                 };
                 let empty_text = items.is_empty().then(|| {
                     if indexing {
-                        format!("Indexing… {} files", group_thousands(status.count))
+                        format!(
+                            "Indexing{} {} files",
+                            crate::theme::glyphs::set().ellipsis,
+                            group_thousands(status.count)
+                        )
                     } else {
                         no_files_text(prefix)
                     }

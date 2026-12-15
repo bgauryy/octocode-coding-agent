@@ -1,3 +1,4 @@
+import { clip } from "@octocodeai/octocode-common/clip";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { hostRender } from "../host.ts";
 import type { McpToolRenderers } from "../host/types.ts";
@@ -25,20 +26,95 @@ function callArguments(args: unknown): unknown {
 const scalar = (value: unknown): string | undefined =>
 	typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? String(value) : undefined;
 
-/** A short title summary: the number of queries, else the first scalar arguments as `key=value`. */
-function callSummary(args: unknown): string {
-	if (!isRecord(args)) return "";
-	const queries = Array.isArray(args.queries) ? args.queries.length : 0;
-	if (queries > 0) return `${queries} ${queries === 1 ? "query" : "queries"}`;
-	return Object.entries(args)
-		.flatMap(([key, value]) => {
-			const text = scalar(value);
-			return text === undefined ? [] : [`${key}=${text}`];
-		})
-		.join(" ")
-		.replace(/\s+/g, " ")
-		.slice(0, SUMMARY_CHARS);
+const text = (value: unknown): string | undefined => (typeof value === "string" && value.trim() ? value : undefined);
+const count = (value: unknown): number | undefined =>
+	typeof value === "number" && Number.isFinite(value) ? value : undefined;
+const PATH_KEYS = ["path", "fullPath", "filePath", "file"] as const;
+
+export interface PrimaryTarget {
+	summary: string;
+	locations?: Array<{ path: string; line?: number }>;
 }
+
+/** `text` on one line, cut to `SUMMARY_CHARS` with an ellipsis. */
+const clipSummary = (value: string): string => clip(value.replace(/\s+/g, " "), SUMMARY_CHARS);
+
+function recordPath(value: unknown): string | undefined {
+	if (!isRecord(value)) return undefined;
+	for (const key of PATH_KEYS) {
+		const path = text(value[key]);
+		if (path !== undefined) return path;
+	}
+	return undefined;
+}
+
+/** The file a call named: a path argument of its own or of its first query (`queries: [{ path }]`). */
+export function firstQueryPath(args: unknown): string | undefined {
+	if (!isRecord(args)) return undefined;
+	return recordPath(args) ?? (Array.isArray(args.queries) ? recordPath(args.queries[0]) : undefined);
+}
+
+function lineRange(query: Record<string, unknown>): { suffix: string; line?: number } {
+	const range = Array.isArray(query.ranges) && isRecord(query.ranges[0]) ? query.ranges[0] : query;
+	const start = count(range.startLine);
+	const end = count(range.endLine);
+	if (start !== undefined) return { suffix: end !== undefined ? `:${start}-${end}` : `:${start}`, line: start };
+	const line = count(query.line);
+	return line === undefined ? { suffix: "" } : { suffix: `:${line}`, line };
+}
+
+function targetOf(query: Record<string, unknown>): PrimaryTarget | undefined {
+	const owner = text(query.owner);
+	const repo = text(query.repo);
+	if (owner && repo) {
+		const ref = text(query.ref);
+		const inRepo = text(query.path);
+		return { summary: clipSummary(`${owner}/${repo}${ref ? `@${ref}` : inRepo ? `:${inRepo}` : ""}`) };
+	}
+	const path = recordPath(query);
+	if (path) {
+		const { suffix, line } = lineRange(query);
+		return { summary: clipSummary(`${path}${suffix}`), locations: [{ path, ...(line === undefined ? {} : { line }) }] };
+	}
+	const keywords = Array.isArray(query.keywords)
+		? query.keywords.filter((word) => typeof word === "string").join(" ")
+		: undefined;
+	const packageName = text(query.packageName);
+	const match = Array.isArray(query.matchString) ? text(query.matchString[0]) : undefined;
+	const version = text(query.version);
+	const summary =
+		text(query.rgCommand) ??
+		text(query.pattern) ??
+		match ??
+		text(keywords) ??
+		text(query.query) ??
+		text(query.url) ??
+		(packageName ? `${packageName}${version ? `@${version}` : ""}` : undefined);
+	return summary ? { summary: clipSummary(summary) } : undefined;
+}
+
+/**
+ * What a call is about, for its header: the path with its line range, the repository, or the search term of the call
+ * (or of its first query), without purpose text; a batch adds `+N more`. Else the first scalar arguments as `key=value`.
+ */
+export function primaryTarget(args: unknown): PrimaryTarget {
+	if (!isRecord(args)) return { summary: "" };
+	const top = withoutPurpose(args);
+	const queries = Array.isArray(top.queries) ? top.queries : [];
+	const first = queries.length > 0 && isRecord(queries[0]) ? withoutPurpose(queries[0]) : top;
+	const found = targetOf(first);
+	const more = queries.length > 1 ? ` +${queries.length - 1} more` : "";
+	if (found) return { ...found, summary: `${found.summary}${more}` };
+	const pairs = Object.entries(first)
+		.flatMap(([key, value]) => {
+			const shown = scalar(value);
+			return shown === undefined ? [] : [`${key}=${shown}`];
+		})
+		.join(" ");
+	return { summary: `${clipSummary(pairs)}${more}` };
+}
+
+const callSummary = (args: unknown): string => primaryTarget(args).summary;
 
 /** A `server/tool` label as a row names it: the tool is the title, the server its metadata; another label is the title. */
 export function labelParts(label: string): { title: string; server?: string } {

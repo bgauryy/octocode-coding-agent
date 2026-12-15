@@ -215,7 +215,8 @@ pub(crate) async fn stream_assistant(
 }
 
 /// Allow a second batch to be in flight while the host processes an acknowledgement.
-const SNAPSHOT_WINDOW: u32 = (UNACKED_LIMIT * 2) as u32;
+const SNAPSHOT_WINDOW: u32 = 128;
+const _: () = assert!(SNAPSHOT_WINDOW as usize == UNACKED_LIMIT * 2);
 
 /// How often a delta of a lane message crosses as an event anyway: the host's model-wait watch counts the request's
 /// silence from the events it hears, and its replay guard marks an attempt that showed text by the first text delta.

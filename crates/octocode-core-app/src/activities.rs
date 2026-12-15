@@ -371,7 +371,7 @@ fn custom_entry(entry: &Value) -> Option<ActivityData> {
                     note,
                     &[
                         "ms", "waitedMs", "tools", "agents", "cost", "unpriced", "cache",
-                        "dropped", "open",
+                        "dropped", "open", "state", "files", "costText",
                     ],
                 ))),
             ));

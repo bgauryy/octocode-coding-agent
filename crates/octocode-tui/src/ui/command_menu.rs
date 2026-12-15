@@ -34,6 +34,8 @@ pub(super) fn is_skill(entry: &CommandEntry) -> bool {
 
 struct CachedMenu {
     catalog: Vec<CommandEntry>,
+    /// The glyph set's separator the details were joined with: another set rebuilds the rows.
+    sep: &'static str,
     menu: Rc<Vec<MenuCommand>>,
 }
 
@@ -50,12 +52,14 @@ pub(super) fn menu_commands(store: &Store) -> Rc<Vec<MenuCommand>> {
     MENU.with_borrow_mut(|cached| {
         if let Some(entry) = cached.as_ref()
             && entry.catalog == *catalog
+            && entry.sep == crate::theme::glyphs::set().sep
         {
             return Rc::clone(&entry.menu);
         }
         let menu = Rc::new(build_menu(catalog));
         *cached = Some(CachedMenu {
             catalog: catalog.clone(),
+            sep: crate::theme::glyphs::set().sep,
             menu: Rc::clone(&menu),
         });
         menu

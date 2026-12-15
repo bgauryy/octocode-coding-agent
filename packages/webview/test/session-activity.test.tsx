@@ -342,3 +342,18 @@ it("bounds mounted history across pages without changing activity cursors or jum
 	expect(screen.queryByRole("list", { name: "Loaded session updates" })).toBeNull();
 	expect(screen.queryByRole("searchbox")).toBeNull();
 });
+
+it("rolls a turn's file touches up beside /rewind", async () => {
+	const { turnFilesLabel } = await import("../src/app/live/SessionActivityContent.tsx");
+	const only = {
+		customType: "octocode-turn",
+		files: { added: [], modified: ["a"], deleted: [], only: { path: "src/foo.ts", plus: 9, minus: 3 } },
+	};
+	expect(turnFilesLabel(only)).toBe("src/foo.ts (+9 -3)");
+	const many = {
+		customType: "octocode-turn",
+		files: { added: ["a"], modified: ["b"], deleted: [], plus: 5, minus: 2 },
+	};
+	expect(turnFilesLabel(many)).toBe("2 files (+5 -2)");
+	expect(turnFilesLabel({ customType: "octocode-turn" })).toBeUndefined();
+});

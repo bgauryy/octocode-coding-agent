@@ -65,7 +65,7 @@ export function defineDesktopTool(options: McpToolDefinitionOptions) {
 			...options,
 			presentation: {
 				label,
-				...createMcpToolRenderers(label),
+				...createMcpToolRenderers(label, options.name),
 				prepareCall: async (args, ctx) => {
 					return { args: boundedWindowRead(options.tool.name, await ensureScreenshotFolder(args, ctx.cwd)) };
 				},

@@ -7,7 +7,7 @@ use std::time::Duration;
 use ratatui::text::{Line, Span};
 use serde_json::Value;
 
-use crate::text::{format_duration, truncate_line};
+use crate::text::{format_duration, plural, str_width, truncate_line};
 use crate::theme::{Token, glyphs};
 use crate::ui::component::Ctx;
 
@@ -63,10 +63,6 @@ fn count(data: &Value, key: &str) -> u64 {
         .map_or(0, |value| value as u64)
 }
 
-fn plural(n: u64, noun: &str) -> String {
-    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
-}
-
 /// `3 files +1 ~2 −1 (+88 −12)`, and its short form `3 files`; none without a changed file.
 fn files(data: &Value) -> Option<(String, String)> {
     let files = data.get("files")?;
@@ -90,6 +86,17 @@ fn files(data: &Value) -> Option<(String, String)> {
         (0, 0) => String::new(),
         (plus, less) => format!(" (+{plus} {minus}{less})"),
     };
+    if total == 1
+        && let Some(only) = files.get("only")
+        && let Some(path) = only.get("path").and_then(Value::as_str)
+    {
+        let path = &*crate::text::sanitize_terminal_text(path);
+        let detail = match (count(only, "plus"), count(only, "minus")) {
+            (0, 0) => String::new(),
+            (plus, less) => format!(" (+{plus} {minus}{less})"),
+        };
+        return Some((format!("{path}{detail}"), plural(total, "file")));
+    }
     let short = plural(total, "file");
     Some((format!("{short} {buckets}{lines}"), short))
 }
@@ -124,7 +131,8 @@ impl Segment {
 }
 
 /// The order parts give way when the row is too narrow: the least telling first.
-const DROP_ORDER: [&str; 8] = [
+const DROP_ORDER: [&str; 9] = [
+    "rewind",
     "cache",
     "waited",
     "dropped",
@@ -155,7 +163,9 @@ pub fn line(ctx: &Ctx<'_>, data: &Value, width: usize) -> Option<Line<'static>> 
     if tools > 0 {
         parts.push(("tools", Segment::new(plural(tools, "tool"), None)));
     }
-    if let Some((full, short)) = files(data) {
+    let changed_files = files(data);
+    let has_changed_files = changed_files.is_some();
+    if let Some((full, short)) = changed_files {
         parts.push(("files-detail", Segment::new(full, Some(short))));
     }
     let agents = count(data, "agents");
@@ -167,7 +177,8 @@ pub fn line(ctx: &Ctx<'_>, data: &Value, width: usize) -> Option<Line<'static>> 
         .and_then(Value::as_str)
         .filter(|cost| !cost.is_empty())
     {
-        parts.push(("cost", Segment::new(cost.to_string(), None)));
+        let cost = crate::text::sanitize_terminal_text(cost).into_owned();
+        parts.push(("cost", Segment::new(cost, None)));
     }
     let cache = count(data, "cache");
     if cache > 0 {
@@ -180,45 +191,38 @@ pub fn line(ctx: &Ctx<'_>, data: &Value, width: usize) -> Option<Line<'static>> 
             Segment::new(format!("{} dropped", plural(dropped, "nudge")), None),
         ));
     }
+    // The job changed files: `/rewind` undoes them. It ends the parts and is the first to go on a narrow row.
+    if has_changed_files {
+        parts.push(("rewind", Segment::new("/rewind".to_string(), None)));
+    }
     let sep = glyphs::set().sep;
     let warn = glyphs::set().warning;
-    let render = |parts: &[(&str, Segment)]| -> Line<'static> {
-        let theme = ctx.theme;
-        let warned = open > 0 && end == End::Done;
-        let (mark, mark_token) = if warned {
-            (warn, Token::Warning)
-        } else {
-            (end.mark(), end.token())
-        };
-        let mut spans = vec![
-            Span::raw(" "),
-            Span::styled(mark.to_string(), theme.style(mark_token)),
-            Span::styled(
-                format!(
-                    " {} {}",
-                    end.word(),
-                    format_duration(Duration::from_millis(ms as u64))
-                ),
-                theme.style(Token::Dim),
-            ),
-        ];
-        for text in parts.iter().filter_map(|(_, segment)| segment.text()) {
-            spans.push(Span::styled(
-                format!("{sep}{text}"),
-                theme.style(Token::Dim),
-            ));
-        }
-        if open > 0 {
-            spans.push(Span::styled(
-                format!("{sep}{warn} {open} open"),
-                theme.style(Token::Warning),
-            ));
-        }
-        Line::from(spans)
+    let theme = ctx.theme;
+    let warned = open > 0 && end == End::Done;
+    let (mark, mark_token) = if warned {
+        (warn, Token::Warning)
+    } else {
+        (end.mark(), end.token())
     };
-    let mut line = render(&parts);
+    let header_text = format!(
+        " {} {}",
+        end.word(),
+        format_duration(Duration::from_millis(ms as u64))
+    );
+    let open_text = (open > 0).then(|| format!("{sep}{warn} {open} open"));
+    let sep_width = str_width(sep);
+    let base_width =
+        1 + str_width(mark) + str_width(&header_text) + open_text.as_deref().map_or(0, str_width);
+    let current_width = |parts: &[(&str, Segment)]| -> usize {
+        base_width
+            + parts
+                .iter()
+                .filter_map(|(_, segment)| segment.text())
+                .map(|text| sep_width + str_width(text))
+                .sum::<usize>()
+    };
     for step in DROP_ORDER {
-        if crate::text::line_width(&line) <= width {
+        if current_width(&parts) <= width {
             break;
         }
         // `files-detail` first shortens to the count; `files` later drops that count.
@@ -234,9 +238,22 @@ pub fn line(ctx: &Ctx<'_>, data: &Value, width: usize) -> Option<Line<'static>> 
                 segment.dropped = true;
             }
         }
-        line = render(&parts);
     }
-    Some(truncate_line(&line, width))
+    let mut spans = vec![
+        Span::raw(" "),
+        Span::styled(mark.to_string(), theme.style(mark_token)),
+        Span::styled(header_text, theme.style(Token::Dim)),
+    ];
+    for text in parts.iter().filter_map(|(_, segment)| segment.text()) {
+        spans.push(Span::styled(
+            format!("{sep}{text}"),
+            theme.style(Token::Dim),
+        ));
+    }
+    if let Some(open_text) = open_text {
+        spans.push(Span::styled(open_text, theme.style(Token::Warning)));
+    }
+    Some(truncate_line(&Line::from(spans), width))
 }
 
 #[cfg(test)]
@@ -299,6 +316,42 @@ mod tests {
         // The cache share and the wait go before the tool count does.
         let mid = row(&entry(), 80);
         assert!(!mid.contains("cache"), "{mid:?}");
+    }
+
+    #[test]
+    fn a_job_that_changed_files_ends_with_rewind_and_a_single_file_names_its_path() {
+        let wide = row(&entry(), 140);
+        assert!(wide.ends_with("/rewind"), "{wide:?}");
+        let mut data = entry();
+        data["files"] = json!({
+            "added": 0, "modified": 1, "deleted": 0, "plus": 4, "minus": 2,
+            "only": {"path": "src/a.rs", "plus": 4, "minus": 2},
+        });
+        let shown = row(&data, 140);
+        assert!(shown.contains("src/a.rs (+4 −2)"), "{shown:?}");
+        // `/rewind` is the first part to go on a narrow row.
+        let narrow = row(&entry(), 95);
+        assert!(
+            !narrow.contains("/rewind") || narrow.contains("cache"),
+            "{narrow:?}"
+        );
+        // No files, no rewind.
+        let mut none = entry();
+        none.as_object_mut().map(|object| object.remove("files"));
+        assert!(!row(&none, 140).contains("/rewind"));
+    }
+
+    #[test]
+    fn control_characters_in_a_path_or_cost_text_never_reach_the_row() {
+        let mut data = entry();
+        data["files"] = json!({
+            "added": 0, "modified": 1, "deleted": 0, "plus": 1, "minus": 0,
+            "only": {"path": "a\u{1b}[31m.rs\u{7}", "plus": 1, "minus": 0},
+        });
+        data["costText"] = json!("$1\u{1b}]0;x\u{7}");
+        let shown = row(&data, 140);
+        assert!(!shown.chars().any(char::is_control), "{shown:?}");
+        assert!(shown.contains(".rs"), "{shown:?}");
     }
 
     #[test]

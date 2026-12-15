@@ -129,7 +129,7 @@ Tokens are defined in `src/theme/theme-tokens.ts`. Each has a foreground or back
 
 ## Glyph contract
 
-Glyphs are defined in `packages/tui/src/tokens/design.ts`. Two maps exist: `GLYPH` (outcome marks inside a row) and `LIGHT_GLYPH` (the one-cell state light in front of a row). ASCII fallbacks exist for non-UTF-8 locales.
+Glyphs are defined in `packages/common/src/terminal-design.ts` and mirrored for the native terminal in `crates/octocode-tui/src/theme/glyphs.rs` and `crates/octocode-tui/src/ui/design.rs`. Two state maps exist: `GLYPH` (outcome marks inside a row) and `LIGHT_GLYPH` (the one-cell state light in front of a row). Every mark has a distinct ASCII fallback for non-UTF-8 locales (`LC_ALL=C`).
 
 ### State lights (`LIGHT_GLYPH`, one-cell circle, never animated)
 
@@ -187,7 +187,7 @@ Glyphs are defined in `packages/tui/src/tokens/design.ts`. Two maps exist: `GLYP
 
 ## Motion contract
 
-Timings are defined in `MOTION` in `packages/tui/src/tokens/design.ts`. The working spinner is the one loop on screen; a running state light steps its colour along a green ramp at the same cadence. Everything else is still.
+Timings are defined in `MOTION` in `packages/common/src/terminal-design.ts` and `crates/octocode-tui/src/theme/glyphs.rs`. Every moving surface shares one monotonic wall-clock epoch, steps no faster than 16 Hz, slows to `unfocusedDecorMs` (500ms) when unfocused, and freezes to a distinct still mark under reduced motion or screen readers. An idle screen schedules zero timers and emits zero PTY bytes.
 
 | Timing             | Value  | Use for                                                    |
 | ------------------ | ------ | ---------------------------------------------------------- |
@@ -203,15 +203,32 @@ Timings are defined in `MOTION` in `packages/tui/src/tokens/design.ts`. The work
 | `bannerRevealMs`   | 600ms  | Longest the banner reveal may run                          |
 | `tickMs`           | 1000ms | Elapsed-time counter interval                              |
 
+### Stage-aware loader families
+
+The working border and active indicators select one loader family from `Family` (`crates/octocode-tui/src/theme/glyphs.rs`) so each phase of a turn is legible at a glance:
+
+| Family    | Frames                | ASCII      | Interval | Where used                                        |
+| --------- | --------------------- | ---------- | -------- | ------------------------------------------------- |
+| `Pulse`   | `· ∙ • ● • ∙`         | `\| / - \` | 140ms    | Waiting for first model token, retry countdowns   |
+| `Sparkle` | `· ✦ ✧ ✦`             | `\| / - \` | 160ms    | Streaming assistant reply in the editor border    |
+| `Braille` | `⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏` | `\| / - \` | 200ms    | Running tool calls (`BrandRamp` cosine glow loop) |
+| `Phase`   | `◐ ◓ ◑ ◒`             | `\| / - \` | 110ms    | Running state light on active rows and checklists |
+| `Snake`   | `⠋ ⠙ ⠚ ⠞ ⠖ ⠦ ⠴ ⠲ ⠳ ⠓` | `\| / - \` | 80ms     | Context compaction, background indexing & phases  |
+
 ### Animation rules
 
-- **Spinner**: only on the working line (or phase line). Never on a page row, badge or button.
-- **State lights**: shape distinguishes state, colour reinforces it. Only a running light moves: its colour steps up a green ramp (never brighter then dimmer) every `spinnerMs`, and holds solid green in reduced motion. A just-finished light settles from bright to its green once over `flashMs`.
-- **Fade**: for state changes that should be noticed (editor border tone, badge changing from warning to success).
-- **Flash**: for just-completed actions (a row that was just approved).
-- **Shimmer**: for thinking/streaming text.
-- **No breathing or pulsing**: a waiting mark is a still yellow `◐`.
-- **No animation**: on page transitions, list scrolling, or row selection. These are instant.
+- **Working border spinner**: walks the OKLCH `BrandRamp` (`brandStart` → `brandMid` → `brandEnd`) along a smooth cosine curve with a soft `brandGlow` crest, hidden for the first `spinnerDelayMs` (200ms) so fast work never flashes.
+- **State lights**: shape distinguishes state without color; `Running` steps `Phase` (`◐ ◓ ◑ ◒`, still `◐` in reduced motion), while `Waiting` holds a still amber mark (`◇` / `◐`).
+- **Settle glow (`flashMs`)**: fresh `Done` (`✓` / `●`) and `Failed` (`✗`) marks glow toward bright OKLCH tints and ease out quadratically over 450ms (`glowFrameMs` 200ms), then schedule zero frames; `Stopped` (`⊘`) stays quiet in `muted`.
+- **Shimmer (`shimmerPeriodMs`)**: a smoothstep OKLCH light band sweeps across active `Thinking…` headers every 120ms (`SHIMMER_FRAME`), synchronized on the shared clock.
+- **Startup banner (`bannerRevealMs`)**: one-time 600ms reveal (72% typing trail with `brandGlow` cursor, 28% cos² shimmer sweep) on fresh sessions, then cached statically.
+- **Instant navigation**: modal transitions, list scrolling, search jumps, and row selection never animate.
+
+### Smart timeline flows
+
+- **Thinking (`Thinking…` → `Thought for Ns`)**: previews only the latest 2 wrapped tail rows while streaming (`▾ ∴ Thinking…` + dim earlier-row count), then auto-collapses to 1 row (`▸ ∴ Thought for Ns`) on completion; `Ctrl+T` toggles globally and clicking a run toggles that run alone.
+- **Read-only batches (`Read & Search`)**: consecutive read/search/fetch calls fold into one group (`◐ Read & Search (1/3 calls)…` with `├─`/`└─` branches while running; `✓ Read & Search (3 calls · 320ms) ▸` collapsed when settled).
+- **Turn summary (`Done` / `Failed` / `Cancelled`)**: compact single-row rollup with duration, tool/agent counts, file diff stats (`+P −M · /rewind`), cache hit rate, and open-item warnings (`▲ N open`), shedding optional segments gracefully on narrow widths.
 
 ## Layout
 
@@ -237,16 +254,13 @@ Every interactive command page follows the list→detail→action pattern:
 - **Detail**: muted, after the name. On narrow terminals (<72 columns) or long rows, wraps under the name.
 - **Badge**: right-aligned, tone-colored (success/warning/error/muted).
 
-### Spacing
+### Spacing & overlay scales
 
-No numeric spacing scale. Current conventions in `ManagePageComponent`:
+Shared cell scales live in `crates/octocode-tui/src/ui/design.rs`:
 
-- 1-space indent before content.
-- Section headings: muted bold, no indent.
-- Row detail indent: 3 spaces when wrapped.
-- Name column cap: `max(24, floor(width/3))`.
-- Maximum visible rows: 14 (`MAX_ROWS`).
-- Narrow breakpoint: <72 columns (detail wraps under the name).
+- `space::GAP = 2` (between columns, zones and table cells), `space::PAD = 1` (inside frames and diagram boxes), `space::INDENT = 2` (nested/continuation content).
+- `Overlay` max widths: `Small = 60` (confirmations, compact prompts), `Medium = 84` (pickers, command menus), `Large = 110` (sessions, full management pages).
+- In `ManagePageComponent`: 1-space content indent, muted bold section headings, 3-space wrapped detail indent, maximum 14 visible rows (`MAX_ROWS`), and `<72`-column narrow wrap breakpoint.
 
 ### Column layout
 

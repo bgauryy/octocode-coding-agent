@@ -4,6 +4,7 @@ import type { ClassifierApi, ClassifierModel, ClassifierOptions, ProviderHeaders
 import { createUsage } from "../utils/assistant-message.ts";
 import { headersToRecord, providerHeadersToRecord } from "../utils/headers.ts";
 import { retryProviderRequest } from "../utils/provider-retry.ts";
+import { createTimeoutSignal } from "@octocodeai/octocode-common/abort";
 import { raceWithAbortSignal } from "../utils/abort.ts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 
@@ -62,11 +63,11 @@ export async function postClassifierRequest(
 	const failedResponse = createStatusCodeErrorResponseHandler();
 	const { response, json } = await retryProviderRequest(
 		async () => {
-			const timeoutSignal = options.timeoutMs !== undefined ? AbortSignal.timeout(options.timeoutMs) : undefined;
-			const signal =
-				options.signal && timeoutSignal
-					? AbortSignal.any([options.signal, timeoutSignal])
-					: (options.signal ?? timeoutSignal);
+			const timeout =
+				options.timeoutMs !== undefined
+					? createTimeoutSignal(options.timeoutMs, options.signal, () => timeoutError(options.timeoutMs!))
+					: undefined;
+			const signal = timeout?.signal ?? options.signal;
 			try {
 				signal?.throwIfAborted();
 				const request = postToApi({
@@ -97,8 +98,10 @@ export async function postClassifierRequest(
 				});
 				return (await raceWithAbortSignal(request, signal)).value;
 			} catch (error) {
-				if (timeoutSignal?.aborted && !options.signal?.aborted) throw timeoutError(options.timeoutMs!);
+				if (timeout?.signal.aborted && !options.signal?.aborted) throw timeoutError(options.timeoutMs!);
 				throw error;
+			} finally {
+				timeout?.clear();
 			}
 		},
 		{

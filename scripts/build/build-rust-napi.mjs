@@ -46,6 +46,22 @@ export function buildRustNapi({ cargoBuild = true } = {}) {
 		}
 	}
 	renameSync(staged, destination);
+	const distRustDir = path.join(
+		repoRoot,
+		"packages",
+		"coding-agent",
+		"dist",
+		"native",
+		"rust",
+		`${process.platform}-${process.arch}`,
+	);
+	if (existsSync(distRustDir)) {
+		const distDestination = path.join(distRustDir, "octocode-core.node");
+		const distStaged = `${distDestination}.tmp-${process.pid}`;
+		rmSync(distStaged, { force: true });
+		copyFileSync(destination, distStaged);
+		renameSync(distStaged, distDestination);
+	}
 	return destination;
 }
 

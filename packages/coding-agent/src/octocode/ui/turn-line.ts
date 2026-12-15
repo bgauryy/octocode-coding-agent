@@ -1,7 +1,9 @@
 import { GLYPH, Text } from "@octocodeai/octocode-tui";
 import type { FeatureSetup } from "../../core/features/index.ts";
 import { setToolInterruptShown } from "../../core/application/interrupted-tools.ts";
+import { formatTurnFilesSummary } from "@octocodeai/octocode-contracts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
+import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import { formatCost, formatDuration } from "../shared/format.ts";
 import { modelLookup } from "../shared/util.ts";
 import { beginRun, resetRun, settleRun } from "../../utils/run-clock.ts";
@@ -35,9 +37,10 @@ function entryOpenItems(data: unknown): string[] {
 	return open.filter((ref): ref is string => typeof ref === "string");
 }
 
-/** Files an entry's `files` says the job changed. */
-function fileCount(files: unknown): number {
-	return isRecord(files) ? count(files.added) + count(files.modified) + count(files.deleted) : 0;
+/** `src/a.ts (+3 -1) · /rewind` for one changed file, `3 files (+9 -2) · /rewind` for more; nothing when none changed. */
+function filesText(files: unknown): string {
+	const summary = formatTurnFilesSummary(files, sanitizeTerminalText);
+	return summary ? `${summary} · /rewind` : "";
 }
 
 /**
@@ -56,12 +59,11 @@ export function turnLineText(data: unknown): string | undefined {
 	const waited = count(data.waitedMs);
 	const open = entryOpenItems(data).length;
 	const state = STATES.find((known) => known === data.state);
-	const files = fileCount(data.files);
 	const parts = [
 		state ? `${STATE_WORD[state]} ${formatDuration(data.ms)}` : `Worked ${formatDuration(data.ms)}`,
 		waited >= MIN_WAITED_MS ? `waited ${formatDuration(waited)}` : "",
 		tools ? `${tools} tool${tools === 1 ? "" : "s"}` : "",
-		files ? `${files} file${files === 1 ? "" : "s"}` : "",
+		filesText(data.files),
 		agents ? `${agents} agent${agents === 1 ? "" : "s"}` : "",
 		cost === "cost n/a" ? "" : cost,
 		cache ? `cache ${cache}%` : "",
@@ -93,6 +95,7 @@ export function registerTurnLine(api: FeatureSetup): void {
 	/** A job is open from its first run until `onJobEnd`; the totals accumulate over all of its runs. */
 	let job = false;
 	let hasUI = false;
+	let cwd: string | undefined;
 	const run = new TurnRun();
 	/** The files this job's tools changed: the entry's `files`. */
 	const changes = new SessionTally();
@@ -108,6 +111,7 @@ export function registerTurnLine(api: FeatureSetup): void {
 	});
 	api.bus.on("agent_start", async (_event, ctx) => {
 		hasUI = ctx.hasUI;
+		cwd = ctx.cwd;
 		if (!counting) {
 			counting = true;
 			// A run this module did not see settle (a replaced session) leaves no start behind.
@@ -165,7 +169,7 @@ export function registerTurnLine(api: FeatureSetup): void {
 			end.phase.state === "stopped" ? end.phase.open : end.phase.state === "failed" ? (end.phase.open ?? []) : [];
 		const costText = formatCost({ cost, unpriced });
 		const state: TurnState = end.phase.state === "failed" ? "failed" : aborted ? "cancelled" : "done";
-		const { changes: files } = changes.state();
+		const { changes: files } = changes.state(cwd);
 		const totals = {
 			state,
 			ms: end.workedMs,

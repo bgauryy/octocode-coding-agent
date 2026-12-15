@@ -1,4 +1,4 @@
-`coordinate` `list`: an unknown recipient or who holds shared paths; `changes`: who last edited a file whose check fails and you did not change.
+`coordinate` `list`: unknown recipients or path holders; `changes`: who last edited a failing untouched file.
 {{#unless readOnly}}
-Avoid deadlocks: lock all of a step's paths at once; never hold a lock while waiting on an agent that waits for you; on a mutual wait, release yours and message the peer; give every hold a deadline.
+Avoid deadlocks: lock all of a step's paths at once with a deadline; never wait on a peer while holding a lock; on mutual wait, release and message.
 {{/unless}}

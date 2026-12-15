@@ -54,6 +54,14 @@ string_enum! {
     }
 }
 
+impl ToolKind {
+    /// Whether this kind only reads, searches, or fetches without mutating state.
+    #[must_use]
+    pub const fn is_read_only(&self) -> bool {
+        matches!(self, Self::Read | Self::Search | Self::Fetch)
+    }
+}
+
 string_enum! {
     /// `DiffFileSchema.operation`.
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -400,7 +408,8 @@ pub fn sanitize_terminal_text(value: &str) -> String {
     crate::text::sanitize_terminal_text(value).into_owned()
 }
 
-/// `clipText`: `text` cut to `max` UTF-16 code units, ending in `…` when cut; the cut falls between grapheme clusters.
+/// `clipText`: `text` cut to `max` UTF-16 code units, ending in the active ellipsis (`…` / `...`) when cut; the cut
+/// falls between grapheme clusters.
 pub fn clip_text(text: &str, max: usize) -> String {
     use unicode_segmentation::UnicodeSegmentation;
     if max == 0 {
@@ -409,7 +418,12 @@ pub fn clip_text(text: &str, max: usize) -> String {
     if text.encode_utf16().nth(max).is_none() {
         return text.to_string();
     }
-    let room = max - 1;
+    let mark = crate::theme::glyphs::set().ellipsis;
+    let mark_units = mark.encode_utf16().count();
+    if max <= mark_units {
+        return mark.chars().take(max).collect();
+    }
+    let room = max - mark_units;
     let mut kept = String::new();
     let mut used = 0;
     for grapheme in text.graphemes(true) {
@@ -420,7 +434,7 @@ pub fn clip_text(text: &str, max: usize) -> String {
         kept.push_str(grapheme);
         used += units;
     }
-    kept.push('…');
+    kept.push_str(mark);
     kept
 }
 
@@ -784,5 +798,21 @@ mod tests {
             &display.blocks[8],
             DisplayBlock::Unknown { type_name, .. } if type_name == "table"
         ));
+    }
+
+    #[test]
+    fn clip_text_respects_active_glyph_set_and_tool_kind_read_only() {
+        assert_eq!(clip_text("abcdef", 5), "abcd…");
+        crate::theme::glyphs::with_ascii(|| {
+            assert_eq!(clip_text("abcdef", 5), "ab...");
+            assert_eq!(clip_text("abcdef", 3), "...");
+            assert_eq!(clip_text("abcdef", 2), "..");
+            assert_eq!(clip_text("abc", 3), "abc");
+        });
+        assert!(ToolKind::Read.is_read_only());
+        assert!(ToolKind::Search.is_read_only());
+        assert!(ToolKind::Fetch.is_read_only());
+        assert!(!ToolKind::Edit.is_read_only());
+        assert!(!ToolKind::Execute.is_read_only());
     }
 }

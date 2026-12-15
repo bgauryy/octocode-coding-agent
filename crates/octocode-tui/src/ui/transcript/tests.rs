@@ -247,7 +247,7 @@ fn only_the_changed_cell_lays_out_again_in_a_long_session() {
         rig.rows(80, 24);
     }
     assert_eq!(
-        rig.view.transcript.cache.len(),
+        rig.view.transcript.cache.entry_count(),
         5_000,
         "every height is known"
     );
@@ -284,7 +284,7 @@ fn still_frame_cost_on_a_5000_cell_session() {
     for _ in 0..200 {
         rig.rows(80, 24);
     }
-    assert_eq!(rig.view.transcript.cache.len(), 5_000);
+    assert_eq!(rig.view.transcript.cache.entry_count(), 5_000);
     let builds = rig.view.transcript.cache.builds;
     let start = Instant::now();
     for _ in 0..1_000 {

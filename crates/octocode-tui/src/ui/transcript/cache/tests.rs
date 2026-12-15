@@ -226,7 +226,7 @@ fn trims_to_the_bound_but_keeps_this_frames_layouts_and_every_height() {
         cache.estimate(&all[0].id).is_some(),
         "heights outlive layouts"
     );
-    assert_eq!(cache.len(), all.len());
+    assert_eq!(cache.entry_count(), all.len());
     let builds = cache.builds;
     cache.begin_frame(false);
     assert!(cache.cached_height(&all[0], &ctx, 40).is_some());
@@ -261,4 +261,41 @@ fn settled_cells_do_not_rebuild_when_session_streaming_flips() {
         cache.builds, 1,
         "turning off streaming must not invalidate settled cells"
     );
+}
+
+#[test]
+fn dead_cells_release_their_layouts_on_the_next_trim() {
+    let store = Store::new();
+    let theme = Theme::default();
+    let ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
+    let mut cache = LayoutCache::default();
+    assert_eq!(cache.entry_count(), 0);
+    let cells: Vec<Cell> = (0..5)
+        .map(|i| notice_cell(i, "dead layout release test", i + 1))
+        .collect();
+    cache.begin_frame(false);
+    for cell in &cells {
+        cache.get(cell, &ctx, 40);
+        cache.text_rows(&cell.id);
+    }
+    assert_eq!(cache.retained(), 5);
+    let before_bytes = cache.retained_bytes();
+    assert!(before_bytes > 0);
+
+    // 3 of the 5 cells leave the transcript (e.g. folded into a batch): next trim drops their layouts immediately.
+    cache.begin_frame(false);
+    cache.trim(2, |_| false, |id| matches!(id, CellId::Local(n) if *n < 2));
+    assert_eq!(cache.retained(), 2);
+    assert!(cache.retained_bytes() < before_bytes);
+    assert!(cache.peek_layout(&cells[0].id).is_some());
+    assert!(cache.peek_layout(&cells[1].id).is_some());
+    assert!(cache.peek_layout(&cells[2].id).is_none());
+    assert!(cache.peek_layout(&cells[3].id).is_none());
+    assert!(cache.peek_layout(&cells[4].id).is_none());
+
+    // Clearing the transcript (live_cells == 0) drops every entry and byte at once.
+    cache.trim(0, |_| false, |_| false);
+    assert_eq!(cache.entry_count(), 0);
+    assert_eq!(cache.retained(), 0);
+    assert_eq!(cache.retained_bytes(), 0);
 }

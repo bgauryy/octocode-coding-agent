@@ -18,7 +18,7 @@ use ratatui::text::{Line, Span};
 use crate::keymap::cmd;
 use crate::protocol::{CommandBody, ModelBadge, ModelOption};
 use crate::store::{Action, Outgoing, OverlayAction, Store};
-use crate::text::{fuzzy, str_width, truncate};
+use crate::text::{str_width, truncate};
 use crate::theme::{Token, glyphs};
 use crate::ui::component::{Ctx, Hint};
 
@@ -109,19 +109,63 @@ pub fn providers(store: &Store) -> Vec<String> {
     names
 }
 
-/// What a model search matches (`getModelSelectorSearchText`, and `default` for the startup default).
-fn search_text(model: &ModelOption) -> String {
-    let name = if model.name.is_empty() {
-        String::new()
-    } else {
-        format!(" {}", model.name)
-    };
-    let default = if is_default(model) { " default" } else { "" };
-    format!(
-        "{p} {p}/{id} {p} {id}{name}{default}",
-        p = model.provider,
-        id = model.id
-    )
+/// Score how well `token` matches a single lowercased field (`id`, `provider`, `name`, or `"default"`).
+/// Lower is better; `None` means no match. Avoids loose cross-field subsequence matches.
+fn score_field(token: &str, field: &str) -> Option<f64> {
+    if field.is_empty() {
+        return None;
+    }
+    if field == token {
+        return Some(-200.0);
+    }
+    if field.starts_with(token) {
+        return Some(-150.0 + (field.len() - token.len()) as f64 * 0.05);
+    }
+    if let Some(pos) = field.find(token) {
+        let boundary = field[..pos]
+            .chars()
+            .next_back()
+            .is_some_and(|ch| ch.is_whitespace() || matches!(ch, '-' | '_' | '.' | '/' | ':'));
+        let base = if boundary { -120.0 } else { -80.0 };
+        return Some(base + pos as f64 * 0.1 + field.len() as f64 * 0.01);
+    }
+    // Punctuation-insensitive substring match (`gpt5` matches `gpt-5`, `v4flash` matches `v4-flash`).
+    let norm_token: String = token.chars().filter(|ch| ch.is_alphanumeric()).collect();
+    if norm_token.len() >= 2 {
+        let norm_field: String = field.chars().filter(|ch| ch.is_alphanumeric()).collect();
+        if let Some(pos) = norm_field.find(&norm_token) {
+            return Some(-60.0 + pos as f64 * 0.1 + norm_field.len() as f64 * 0.01);
+        }
+    }
+    None
+}
+
+/// Score `model` against all whitespace- and slash-separated tokens in `query`. Lower is better.
+fn score_model(model: &ModelOption, tokens: &[String]) -> Option<f64> {
+    let id = model.id.to_lowercase();
+    let provider = model.provider.to_lowercase();
+    let name = model.name.to_lowercase();
+    let is_def = is_default(model);
+    let mut total = 0.0;
+    for token in tokens {
+        let mut best: Option<f64> = None;
+        let mut consider = |score: Option<f64>, bias: f64| {
+            if let Some(s) = score {
+                let adjusted = s + bias;
+                if best.is_none_or(|cur| adjusted < cur) {
+                    best = Some(adjusted);
+                }
+            }
+        };
+        consider(score_field(token, &id), -20.0);
+        consider(score_field(token, &name), -10.0);
+        consider(score_field(token, &provider), 0.0);
+        if is_def {
+            consider(score_field(token, "default"), 0.0);
+        }
+        total += best?;
+    }
+    Some(total)
 }
 
 /// The line under the title: which model a new chat starts with and which settings decide it.
@@ -137,8 +181,9 @@ fn startup_text(store: &Store) -> String {
             plain(id)
         ),
         (Some(provider), None) => format!(
-            "Startup provider ({source}): {} · automatic model",
-            plain(provider)
+            "Startup provider ({source}): {}{}automatic model",
+            plain(provider),
+            glyphs::set().sep
         ),
         _ => "Startup default: automatic".to_string(),
     }
@@ -191,19 +236,28 @@ impl PickSource for ModelSource {
             .filter(|index| filter.is_none_or(|name| models[*index].provider == name))
             .collect();
         if !query.is_empty() {
-            // `provider/` keeps that provider; the fuzzy filter then ranks by every token.
+            // `provider/` keeps that provider; every token must match a model field.
             let mut candidates = indices.clone();
             if let Some(provider) = query.strip_suffix('/') {
                 candidates.retain(|index| models[*index].provider == provider);
             }
-            let texts: Vec<String> = candidates
-                .iter()
-                .map(|index| search_text(&models[*index]))
+            let tokens: Vec<String> = query
+                .split(|ch: char| ch.is_whitespace() || ch == '/')
+                .filter(|token| !token.is_empty())
+                .map(str::to_lowercase)
                 .collect();
-            let ranked: Vec<usize> = fuzzy::rank(&texts, query, usize::MAX, false)
-                .into_iter()
-                .map(|hit| candidates[hit.index])
-                .collect();
+            let ranked: Vec<usize> = if tokens.is_empty() {
+                candidates
+            } else {
+                let mut hits: Vec<(usize, f64)> = candidates
+                    .into_iter()
+                    .filter_map(|index| {
+                        score_model(&models[index], &tokens).map(|score| (index, score))
+                    })
+                    .collect();
+                hits.sort_by(|a, b| a.1.total_cmp(&b.1));
+                hits.into_iter().map(|(index, _)| index).collect()
+            };
             indices = if is_default_search(query) {
                 // The startup default first, then the matches in their ranked order (`filter`).
                 let mut first: Vec<usize> = indices
@@ -230,7 +284,7 @@ impl PickSource for ModelSource {
             let heading = (last != Some(model.provider.as_str())).then(|| {
                 let provider = plain(&model.provider);
                 let text = match model.kind.as_ref() {
-                    Some(kind) => format!("{provider} · {}", kind.as_str()),
+                    Some(kind) => format!("{provider}{}{}", glyphs::set().sep, kind.as_str()),
                     None => provider,
                 };
                 Line::from(Span::styled(text, ctx.theme.bold(Token::Accent)))
@@ -567,6 +621,27 @@ mod tests {
         let two = text.find("x-two").expect(&text);
         // The anthropic models stay together on one side of the openai one, in their ranked order.
         assert!(one < three && (one < two) == (three < two), "{text}");
+    }
+
+    #[test]
+    fn search_rejects_loose_cross_field_subsequences_and_matches_compact_tokens() {
+        let mut store = store();
+        store.session.models = vec![
+            option("google", "gemini-pro-preview-thinking"),
+            option("openai", "gpt-5"),
+            option("anthropic", "claude-sonnet-5-5"),
+        ];
+        let mut picker = layer(&store);
+        typed(&mut picker, &store, "gpt");
+        let text = screen(&draw(&picker, &store, 90, 18).0);
+        assert!(text.contains("gpt-5"), "{text}");
+        assert!(!text.contains("gemini-pro-preview-thinking"), "{text}");
+
+        let mut picker = layer(&store);
+        typed(&mut picker, &store, "gpt5");
+        let text = screen(&draw(&picker, &store, 90, 18).0);
+        assert!(text.contains("gpt-5"), "{text}");
+        assert!(!text.contains("claude-sonnet-5-5"), "{text}");
     }
 
     #[test]

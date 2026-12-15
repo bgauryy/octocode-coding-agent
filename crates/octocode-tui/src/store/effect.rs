@@ -28,6 +28,8 @@ pub enum Effect {
     RunForeground { command: String, args: Vec<String> },
     /// Turn mouse capture on or off. Terminal effect.
     SetMouseCapture(bool),
+    /// Answer a `terminal_diagnostics` `ui.request` with live renderer diagnostics. Terminal effect.
+    TerminalDiagnostics { id: String },
 }
 
 impl Effect {
@@ -41,6 +43,7 @@ impl Effect {
                 | Self::Notify(_)
                 | Self::RunForeground { .. }
                 | Self::SetMouseCapture(_)
+                | Self::TerminalDiagnostics { .. }
         )
     }
 }

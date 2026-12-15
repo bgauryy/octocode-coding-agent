@@ -1,3 +1,4 @@
+import { withTimeoutSignal } from "@octocodeai/octocode-common/abort";
 import { anthropicMessagesApi } from "../api/anthropic-messages.lazy.ts";
 import { openAICompletionsApi } from "../api/openai-completions.lazy.ts";
 import { openrouterImagesApi } from "../api/openrouter-images.lazy.ts";
@@ -29,13 +30,16 @@ export async function personalizeOpenRouterCatalog(
 ): Promise<readonly AnyModel[]> {
 	const key = context.credential?.type === "oauth" ? context.credential.access : context.credential?.key;
 	if (!key) return catalog;
-	const response = await fetch(`${(context.baseUrl ?? OPENROUTER_BASE_URL).replace(/\/+$/, "")}/models/user`, {
-		headers: { accept: "application/json", authorization: `Bearer ${key}` },
-		signal: AbortSignal.any([context.signal, AbortSignal.timeout(OPENROUTER_USER_MODELS_TIMEOUT_MS)]),
+	const body: unknown = await withTimeoutSignal(OPENROUTER_USER_MODELS_TIMEOUT_MS, context.signal, async (signal) => {
+		const response = await fetch(`${(context.baseUrl ?? OPENROUTER_BASE_URL).replace(/\/+$/, "")}/models/user`, {
+			headers: { accept: "application/json", authorization: `Bearer ${key}` },
+			signal,
+		});
+		if (response.status === 401 || response.status === 403 || response.status === 404) return undefined;
+		if (!response.ok) throw new Error(`OpenRouter model list request failed: ${response.status}`);
+		return response.json();
 	});
-	if (response.status === 401 || response.status === 403 || response.status === 404) return catalog;
-	if (!response.ok) throw new Error(`OpenRouter model list request failed: ${response.status}`);
-	const body: unknown = await response.json();
+	if (body === undefined) return catalog;
 	if (typeof body !== "object" || body === null || !("data" in body) || !Array.isArray(body.data)) {
 		throw new Error("Invalid OpenRouter model list response");
 	}

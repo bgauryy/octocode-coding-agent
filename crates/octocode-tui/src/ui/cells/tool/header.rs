@@ -7,15 +7,13 @@ use super::*;
 // ---------------------------------------------------------------------------------------------------------------
 
 /// `shortToolName` and the MCP server: `mcp__octocode__localSearch` is `localSearch` by `octocode`.
-pub(super) fn split_tool_name(name: &str) -> (String, Option<String>) {
+pub(super) fn split_tool_name(name: &str) -> (&str, Option<&str>) {
     match name
         .strip_prefix("mcp__")
         .and_then(|rest| rest.split_once("__"))
     {
-        Some((server, tool)) if !server.is_empty() && !tool.is_empty() => {
-            (tool.to_string(), Some(server.to_string()))
-        }
-        _ => (name.to_string(), None),
+        Some((server, tool)) if !server.is_empty() && !tool.is_empty() => (tool, Some(server)),
+        _ => (name, None),
     }
 }
 
@@ -130,7 +128,7 @@ pub(super) fn args_summary(args: Option<&Value>) -> String {
                 Value::String(text) => text.clone(),
                 other => other.to_string(),
             };
-            format!("{}={text}", sanitize_terminal_text(key))
+            format!("{}={text}", crate::text::sanitize_terminal_text(key))
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -173,6 +171,21 @@ pub(super) fn automation(name: &str) -> Option<(&'static str, &str)> {
         .filter(|(_, op)| !op.is_empty())
 }
 
+/// Normalize host-authored Unicode hint marks into the active terminal glyph set.
+fn normalize_hint(text: &str) -> std::borrow::Cow<'_, str> {
+    let set = glyphs::set();
+    let u = octocode_core_app::tools::HintGlyphs::UNICODE;
+    if (set.ellipsis == u.ellipsis && set.arrow_right == u.arrow)
+        || (!text.contains(u.ellipsis) && !text.contains(u.arrow))
+    {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    std::borrow::Cow::Owned(
+        text.replace(u.ellipsis, set.ellipsis)
+            .replace(u.arrow, set.arrow_right),
+    )
+}
+
 pub(super) fn header_content(tool: &Tool, open: bool) -> Header {
     let limit = if open {
         SUMMARY_CHARS_EXPANDED
@@ -184,12 +197,18 @@ pub(super) fn header_content(tool: &Tool, open: bool) -> Header {
             .hint
             .as_deref()
             .filter(|s| !s.trim().is_empty())
-            .map(str::to_owned)
+            // The host's own hint carries the Unicode marks; this terminal's glyph set may not.
+            .map(|s| normalize_hint(s).into_owned())
             .or_else(|| {
-                tool.data
-                    .arguments
-                    .as_ref()
-                    .map(octocode_core_app::tools::tool_hint)
+                tool.data.arguments.as_ref().map(|args| {
+                    octocode_core_app::tools::tool_hint(
+                        args,
+                        octocode_core_app::tools::HintGlyphs {
+                            ellipsis: glyphs::set().ellipsis,
+                            arrow: glyphs::set().arrow_right,
+                        },
+                    )
+                })
             })
             .filter(|hint| !hint.is_empty())
             .or_else(|| {
@@ -217,17 +236,20 @@ pub(super) fn header_content(tool: &Tool, open: bool) -> Header {
         });
         return Header {
             title: clip(&format!("{surface}/{op}"), 60),
-            summary: clip(&hint.replace('→', glyphs::set().arrow_right), limit),
+            summary: clip(&hint, limit),
             meta: meta.filter(|s| !s.is_empty()).map(|s| clip(&s, 60)),
         };
     }
     match tool.data.display.as_ref() {
         Some(display) => Header {
             title: clip(&display.title, 60),
-            summary: clip(display.summary.as_deref().unwrap_or(""), limit),
+            summary: clip(
+                &normalize_hint(display.summary.as_deref().unwrap_or("")),
+                limit,
+            ),
             meta: (!display.meta.is_empty()).then(|| {
                 clip(
-                    &sanitize_terminal_text(&display.meta.join(glyphs::set().sep)),
+                    &crate::text::sanitize_terminal_text(&display.meta.join(glyphs::set().sep)),
                     60,
                 )
             }),
@@ -241,14 +263,17 @@ pub(super) fn header_content(tool: &Tool, open: bool) -> Header {
             let (title, server) = split_tool_name(&tool.tool_name);
             let summary = args_summary(tool.data.arguments.as_ref());
             let summary = if summary.is_empty() {
-                tool.hint.clone().unwrap_or_default()
+                tool.hint
+                    .as_deref()
+                    .map(normalize_hint)
+                    .unwrap_or(std::borrow::Cow::Borrowed(""))
             } else {
-                summary
+                std::borrow::Cow::Owned(summary)
             };
             Header {
-                title: clip(&title, 60),
+                title: clip(title, 60),
                 summary: clip(&summary, limit),
-                meta: server.map(|server| clip(&sanitize_terminal_text(&server), 60)),
+                meta: server.map(|server| clip(&crate::text::sanitize_terminal_text(server), 60)),
             }
         }
     }
@@ -313,11 +338,14 @@ pub(super) fn header_link(
 ) -> Option<LinkSpan> {
     let (col, text) = drawn?;
     display.locations.iter().find_map(|location| {
-        let shown = sanitize_terminal_text(&location.path);
-        let at = (!shown.is_empty()).then(|| text.find(&shown)).flatten()?;
+        let shown = crate::text::sanitize_terminal_text(&location.path);
+        let at = (!shown.is_empty())
+            .then(|| text.find(shown.as_ref()))
+            .flatten()?;
         let start = col + str_width(&text[..at]);
         let span = str_width(&shown);
         (start + span <= width).then(|| LinkSpan {
+            copy: false,
             path: location.path.clone(),
             col: u16::try_from(start).unwrap_or(u16::MAX),
             width: u16::try_from(span).unwrap_or(u16::MAX),
@@ -351,16 +379,12 @@ pub(super) fn header_parts(
     let theme = ctx.theme;
     let header = header_content(tool, open);
     let state = shown_state(tool, ctx);
-    let title =
-        if tool.data.display.as_ref().and_then(|d| d.kind.as_ref()) == Some(&ToolKind::Agent) {
-            format!("{} {}", glyphs::set().subagent, header.title)
-        } else {
-            header.title
-        };
+    // One leading mark per card: the state light. The title already names the kind (`Agent(…)`), so a second kind
+    // glyph beside the light would only compete with it.
     let left = vec![
         light_span(tool, &state, ctx),
         Span::raw(" "),
-        Span::styled(title, theme.bold(Token::ToolTitle)),
+        Span::styled(header.title, theme.bold(Token::ToolTitle)),
     ];
     let meta = header.meta.map(|meta| {
         Span::styled(
@@ -383,4 +407,45 @@ pub(super) fn header_parts(
         theme.style(Token::Muted),
         width,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn header_content_normalizes_host_hint_glyphs_in_ascii_locale() {
+        glyphs::with_ascii(|| {
+            let with_display: Tool = serde_json::from_value(json!({
+                "toolCallId": "t1",
+                "toolName": "edit",
+                "order": 1,
+                "status": "completed",
+                "text": "",
+                "display": {
+                    "title": "Edit",
+                    "summary": "src/a.rs → src/b.rs…",
+                    "blocks": []
+                }
+            }))
+            .unwrap();
+            let header = header_content(&with_display, false);
+            assert_eq!(header.summary, "src/a.rs > src/b.rs...");
+            assert!(header.summary.is_ascii());
+
+            let with_hint: Tool = serde_json::from_value(json!({
+                "toolCallId": "t2",
+                "toolName": "custom_tool",
+                "order": 2,
+                "status": "completed",
+                "text": "",
+                "hint": "open → wait…"
+            }))
+            .unwrap();
+            let header = header_content(&with_hint, false);
+            assert_eq!(header.summary, "open > wait...");
+            assert!(header.summary.is_ascii());
+        });
+    }
 }

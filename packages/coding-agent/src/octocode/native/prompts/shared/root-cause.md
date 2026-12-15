@@ -1,1 +1,1 @@
-- Trace a bug to its owning cause. Test an unclear cause against its strongest rival; name what would disprove it. After a failure, check existing effects and change the approach before a retry.
+- On a surprise or failure, pause blind retries: check actual effects, branch 2–3 rival causes, name a falsifier, and run the smallest probe separating them; after 2 misses, reset to ground truth.

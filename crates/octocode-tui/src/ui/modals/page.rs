@@ -10,7 +10,7 @@
 //!
 //! The list window keeps the selected row in view with one line of context and scrolls only when the cursor reaches
 //! its edge (`ListView.visibleRange`); the page keys move by the rows in view. The laid-out page is cached by width,
-//! selection, theme and request, so a frame that changes none of them (a spinner under the page) lays out nothing.
+//! theme and request, so a frame that changes none of them (a spinner under the page, or cursor movement) reuses it.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -133,12 +133,22 @@ struct ListLine {
     row: Option<usize>,
 }
 
-/// The pieces of a page at one width.
+/// Where one selectable row sits in the unselected base `Plan::list`.
+struct RowAnchor {
+    /// Line index where this row's block starts (its immediately preceding section headings, if any,
+    /// otherwise `row_line`).
+    block_start: usize,
+    /// Line index of this row in `Plan::list`.
+    row_line: usize,
+}
+
+/// The selection-independent pieces of a page at one width.
 struct Plan {
     facts: Vec<Line<'static>>,
     list: Vec<ListLine>,
-    /// Line range of the selected block (its headings, its row, its wrapped detail).
-    block: std::ops::Range<usize>,
+    /// One anchor per flat selectable row, in order.
+    anchors: Vec<RowAnchor>,
+    name_width: usize,
     trailing: Vec<Line<'static>>,
     tail: Vec<Line<'static>>,
     rows: usize,
@@ -147,18 +157,31 @@ struct Plan {
 /// The last plan and what it was built from.
 struct PlanCache {
     width: usize,
-    selected: usize,
     theme_rev: u64,
-    request: PageRequest,
+    request_id: String,
     plan: Rc<Plan>,
 }
 
-fn rows_of(request: &PageRequest) -> Vec<&PageRow> {
+fn all_rows(request: &PageRequest) -> impl Iterator<Item = &PageRow> {
     request
         .sections
         .iter()
         .flat_map(|section| section.rows.iter())
-        .collect()
+}
+
+fn row_at(request: &PageRequest, index: usize) -> Option<&PageRow> {
+    let mut remaining = index;
+    for section in &request.sections {
+        if let Some(row) = section.rows.get(remaining) {
+            return Some(row);
+        }
+        remaining -= section.rows.len();
+    }
+    None
+}
+
+fn any_row_has_keys(request: &PageRequest) -> bool {
+    all_rows(request).any(|row| !row.keys.is_empty())
 }
 
 fn row_count(request: &PageRequest) -> usize {
@@ -169,10 +192,10 @@ fn row_count(request: &PageRequest) -> usize {
         .sum()
 }
 
-fn plan(ctx: &Ctx<'_>, request: &PageRequest, selected: usize, width: usize) -> Plan {
+fn plan(ctx: &Ctx<'_>, request: &PageRequest, width: usize) -> Plan {
     let theme = ctx.theme;
     let muted = theme.style(Token::Muted);
-    let rows = rows_of(request);
+    let count = row_count(request);
     let mut facts = Vec::new();
     for fact in &request.facts {
         let label = clean_line(&fact.label);
@@ -199,8 +222,7 @@ fn plan(ctx: &Ctx<'_>, request: &PageRequest, selected: usize, width: usize) -> 
         }
     }
 
-    let longest = rows
-        .iter()
+    let longest = all_rows(request)
         .map(|row| str_width(&clean_line(&row.name)))
         .max()
         .unwrap_or(1)
@@ -208,11 +230,10 @@ fn plan(ctx: &Ctx<'_>, request: &PageRequest, selected: usize, width: usize) -> 
     let name_width = name_cap(width).min(longest);
 
     let mut list: Vec<ListLine> = Vec::new();
+    let mut anchors: Vec<RowAnchor> = Vec::with_capacity(count);
     let mut trailing: Vec<Line<'static>> = Vec::new();
     let mut pending: Vec<Line<'static>> = Vec::new();
     let mut flat = 0usize;
-    let mut block_start = 0usize;
-    let mut block_end = 0usize;
     for section in &request.sections {
         pending.push(truncate_line(
             &Line::from(Span::styled(
@@ -230,27 +251,20 @@ fn plan(ctx: &Ctx<'_>, request: &PageRequest, selected: usize, width: usize) -> 
             ));
         }
         for row in &section.rows {
-            let is_selected = flat == selected;
-            if is_selected {
-                block_start = list.len();
-            }
+            let block_start = list.len();
             for line in pending.drain(..) {
                 list.push(ListLine { line, row: None });
             }
-            let (row_line, detail) = row_lines(ctx, row, width, name_width, is_selected);
+            let row_line = list.len();
+            let (row_line_text, _detail) = row_lines(ctx, row, width, name_width, false);
             list.push(ListLine {
-                line: row_line,
+                line: row_line_text,
                 row: Some(flat),
             });
-            for line in detail {
-                list.push(ListLine {
-                    line,
-                    row: Some(flat),
-                });
-            }
-            if is_selected {
-                block_end = list.len();
-            }
+            anchors.push(RowAnchor {
+                block_start,
+                row_line,
+            });
             flat += 1;
         }
     }
@@ -270,10 +284,11 @@ fn plan(ctx: &Ctx<'_>, request: &PageRequest, selected: usize, width: usize) -> 
     Plan {
         facts,
         list,
-        block: block_start..block_end,
+        anchors,
+        name_width,
         trailing,
         tail,
-        rows: rows.len(),
+        rows: count,
     }
 }
 
@@ -378,7 +393,7 @@ impl PageLayer {
         let selected = request
             .initial_id
             .as_ref()
-            .and_then(|initial| rows_of(request).iter().position(|row| &row.id == initial))
+            .and_then(|initial| all_rows(request).position(|row| &row.id == initial))
             .unwrap_or(0);
         Some(Self {
             id,
@@ -410,31 +425,23 @@ impl PageLayer {
         self.list.selected.min(row_count(request).saturating_sub(1))
     }
 
-    /// The plan for this frame: the cached one when width, selection, theme and request are unchanged.
-    fn plan_for(
-        &self,
-        ctx: &Ctx<'_>,
-        request: &PageRequest,
-        selected: usize,
-        width: usize,
-    ) -> Rc<Plan> {
+    /// The selection-independent plan for this frame: the cached one when width, theme and request id are unchanged.
+    fn plan_for(&self, ctx: &Ctx<'_>, request: &PageRequest, width: usize) -> Rc<Plan> {
         let theme_rev = ctx.store.app.theme_rev;
         if let Some(cache) = self.plan_cache.borrow().as_ref()
             && cache.width == width
-            && cache.selected == selected
             && cache.theme_rev == theme_rev
-            && cache.request == *request
+            && cache.request_id == request.id
         {
             return Rc::clone(&cache.plan);
         }
-        let built = Rc::new(plan(ctx, request, selected, width));
+        let built = Rc::new(plan(ctx, request, width));
         #[cfg(test)]
         self.plan_builds.set(self.plan_builds.get() + 1);
         *self.plan_cache.borrow_mut() = Some(PlanCache {
             width,
-            selected,
             theme_rev,
-            request: request.clone(),
+            request_id: request.id.clone(),
             plan: Rc::clone(&built),
         });
         built
@@ -444,8 +451,7 @@ impl PageLayer {
         let Some(request) = page_request(store, &self.request_id) else {
             return KeyOutcome::consumed();
         };
-        let rows = rows_of(request);
-        let Some(row) = rows.get(self.list.selected) else {
+        let Some(row) = row_at(request, self.list.selected) else {
             return KeyOutcome::consumed();
         };
         KeyOutcome::action(Action::Overlay(OverlayAction::AnswerPage {
@@ -458,10 +464,7 @@ impl PageLayer {
     /// Whether the selected row takes `key`: a row that declares keys takes only those; a page where no row does
     /// uses the page-wide list (`rowAccepts`).
     fn row_accepts(request: &PageRequest, row: &PageRow, key: &str) -> bool {
-        if rows_of(request)
-            .iter()
-            .any(|candidate| !candidate.keys.is_empty())
-        {
+        if any_row_has_keys(request) {
             row.keys.contains_key(key)
         } else {
             request.keys.iter().any(|candidate| candidate == key)
@@ -480,17 +483,16 @@ impl PageLayer {
                 .collect();
             return ranked_hints(items, platform);
         }
-        let rows = rows_of(request);
         let mut out = Vec::new();
         let detail_page = !request.facts.is_empty();
         let verb = request
             .enter
             .clone()
             .unwrap_or_else(|| if detail_page { "run" } else { "open" }.to_string());
-        if !rows.is_empty() {
+        if row_count(request) > 0 {
             out.push((key_text(store, cmd::SELECT_CONFIRM), verb, 0.0));
         }
-        if let Some(row) = rows.get(self.list.selected) {
+        if let Some(row) = row_at(request, self.list.selected) {
             for (key, label) in &row.keys {
                 out.push((key.clone(), label.clone(), 1.0));
             }
@@ -523,20 +525,29 @@ fn inner_width(width: u16) -> usize {
         .max(1)
 }
 
+fn desired_height_for(request: &PageRequest, plan: &Plan, extra: usize) -> u16 {
+    let facts = if plan.facts.is_empty() {
+        0
+    } else {
+        plan.facts.len() + 1
+    };
+    let list = (plan.list.len() + extra).min(MAX_ROWS + request.sections.len() + 2);
+    let total = 2 + facts + list + plan.trailing.len() + plan.tail.len() + 1;
+    u16::try_from(total).unwrap_or(u16::MAX)
+}
+
 impl Component for PageLayer {
     fn desired_height(&self, ctx: &Ctx<'_>, width: u16) -> u16 {
         let Some(request) = page_request(ctx.store, &self.request_id) else {
             return 5;
         };
-        let plan = self.plan_for(ctx, request, self.selected_in(request), inner_width(width));
-        let facts = if plan.facts.is_empty() {
-            0
-        } else {
-            plan.facts.len() + 1
-        };
-        let list = plan.list.len().min(MAX_ROWS + request.sections.len() + 2);
-        let total = 2 + facts + list + plan.trailing.len() + plan.tail.len() + 1;
-        u16::try_from(total).unwrap_or(u16::MAX)
+        let width = inner_width(width);
+        let plan = self.plan_for(ctx, request, width);
+        let selected = self.selected_in(request);
+        let extra = row_at(request, selected).map_or(0, |row| {
+            row_lines(ctx, row, width, plan.name_width, true).1.len()
+        });
+        desired_height_for(request, &plan, extra)
     }
 
     fn render(&self, ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, view: &mut ViewState) {
@@ -544,7 +555,15 @@ impl Component for PageLayer {
             return;
         };
         let theme = ctx.theme;
-        let wanted = self.desired_height(ctx, area.width);
+        let expected_width = inner_width(area.width);
+        let selected = self.selected_in(request);
+        let initial_plan = self.plan_for(ctx, request, expected_width);
+        let initial_selected = row_at(request, selected)
+            .map(|row| row_lines(ctx, row, expected_width, initial_plan.name_width, true));
+        let initial_extra = initial_selected
+            .as_ref()
+            .map_or(0, |(_, under)| under.len());
+        let wanted = desired_height_for(request, &initial_plan, initial_extra);
         let rect = modal_rect(area, MAX_WIDTH, wanted);
         let inner = frame(
             ctx,
@@ -557,14 +576,22 @@ impl Component for PageLayer {
             return;
         }
         let width = usize::from(inner.width);
-        let selected = self.selected_in(request);
-        let plan = self.plan_for(ctx, request, selected, width);
+        let (plan, selected_row) = if width == expected_width {
+            (initial_plan, initial_selected)
+        } else {
+            let plan = self.plan_for(ctx, request, width);
+            let selected_row = row_at(request, selected)
+                .map(|row| row_lines(ctx, row, width, plan.name_width, true));
+            (plan, selected_row)
+        };
+        let extra = selected_row.as_ref().map_or(0, |(_, under)| under.len());
+        let total = plan.list.len() + extra;
         let height = usize::from(inner.height);
 
         // Hint line and tail take the bottom; the rest is facts and list.
         let tail_room = plan.tail.len().min(height.saturating_sub(2));
         let fixed = 1 + tail_room + plan.trailing.len();
-        let row_room = plan.list.len().min(3);
+        let row_room = total.min(3);
         let fact_room = 2usize.max(height.saturating_sub(fixed + row_room + 1));
         let overflow = plan.facts.len() > fact_room;
         self.facts_overflow.set(overflow);
@@ -617,18 +644,21 @@ impl Component for PageLayer {
         // The list window between `y` and the trailing/tail/hint lines.
         let after = plan.trailing.len() + tail_room + 1;
         let mut room = usize::from(bottom.saturating_sub(y)).saturating_sub(after);
-        let windowed = plan.list.len() > room && room > 1;
+        let windowed = total > room && room > 1;
         if windowed {
             room -= 1;
         }
-        let total = plan.list.len();
+        let (block_start, block_end) = plan
+            .anchors
+            .get(selected)
+            .map(|anchor| (anchor.block_start, anchor.row_line + 1 + extra))
+            .unwrap_or((0, 0));
         let start = if total <= room {
             0
         } else {
             // Keep the selected block in view with a line of context; move only when the cursor reaches an edge.
             let context = usize::from(room > 2);
-            let block_start = plan.block.start;
-            let block_end = plan.block.end.max(block_start + 1);
+            let block_end = block_end.max(block_start + 1);
             let mut top = self.top.get();
             if block_start < top + context {
                 top = block_start.saturating_sub(context);
@@ -662,10 +692,29 @@ impl Component for PageLayer {
         let end = (start + room).min(total);
         let mut first_row = None;
         let mut last_row = None;
-        for (offset, entry) in plan.list[start..end].iter().enumerate() {
+        for (offset, idx) in (start..end).enumerate() {
             let row_y = list_top + u16::try_from(offset).unwrap_or(0);
-            buf.set_line(inner.x, row_y, &entry.line, inner.width);
-            if let Some(index) = entry.row {
+            let (line, row_idx): (&Line<'static>, Option<usize>) =
+                if let (Some(anchor), Some((sel_line, under))) =
+                    (plan.anchors.get(selected), selected_row.as_ref())
+                {
+                    if idx < anchor.row_line {
+                        let entry = &plan.list[idx];
+                        (&entry.line, entry.row)
+                    } else if idx == anchor.row_line {
+                        (sel_line, Some(selected))
+                    } else if idx <= anchor.row_line + under.len() {
+                        (&under[idx - anchor.row_line - 1], Some(selected))
+                    } else {
+                        let entry = &plan.list[idx - under.len()];
+                        (&entry.line, entry.row)
+                    }
+                } else {
+                    let entry = &plan.list[idx];
+                    (&entry.line, entry.row)
+                };
+            buf.set_line(inner.x, row_y, line, inner.width);
+            if let Some(index) = row_idx {
                 first_row.get_or_insert(index);
                 last_row = Some(index);
                 view.interact.add(crate::ui::list_row::region(
@@ -723,7 +772,7 @@ impl Layer for PageLayer {
         let Some(request) = page_request(store, &self.request_id) else {
             return KeyOutcome::consumed();
         };
-        let rows = rows_of(request);
+        let count = row_count(request);
         let command = store.keymap.command(KeyContext::List, key);
         // The facts scroll while every row is in view.
         if self.facts_overflow.get() && self.rows_fit.get() {
@@ -761,14 +810,14 @@ impl Layer for PageLayer {
             && !key
                 .modifiers
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
-            && let Some(row) = rows.get(self.list.selected)
+            && let Some(row) = row_at(request, self.list.selected)
         {
             let text = ch.to_string();
             if Self::row_accepts(request, row, &text) {
                 return self.answer(store, Some(text));
             }
         }
-        let visible: Vec<usize> = (0..rows.len()).collect();
+        let visible: Vec<usize> = (0..count).collect();
         // The page keys move by the rows in view.
         self.list.page = self.rows_in_view.get().max(1);
         match self.list.handle_key(key, store, &visible, false) {
@@ -1473,20 +1522,35 @@ mod tests {
     }
 
     #[test]
-    fn the_layout_is_built_once_per_width_and_selection() {
+    fn the_layout_is_built_once_per_width_across_selection_changes() {
         let (store, mut layer) = opened(sample());
-        draw(&store, &layer, 90, 24);
+        let (buf1, _) = draw(&store, &layer, 90, 24);
         draw(&store, &layer, 90, 24);
         assert_eq!(layer.plan_builds.get(), 1);
+        assert!(lines(&buf1).join("\n").contains("› "));
+
+        // Up/Down selection movement reuses the cached Plan without rebuilding.
         layer.handle_key(&press(KeyCode::Down), &store);
-        draw(&store, &layer, 90, 24);
+        let (buf2, _) = draw(&store, &layer, 90, 24);
+        assert_eq!(layer.plan_builds.get(), 1);
+        assert_ne!(lines(&buf1), lines(&buf2), "cursor should move on screen");
+
+        // Narrow width (< 72) builds once and wraps selected detail across selection moves without rebuilding.
+        let (narrow1, _) = draw(&store, &layer, 60, 24);
         assert_eq!(layer.plan_builds.get(), 2);
-        draw(&store, &layer, 60, 24);
-        assert_eq!(layer.plan_builds.get(), 3);
+        layer.handle_key(&press(KeyCode::Up), &store);
+        let (narrow2, _) = draw(&store, &layer, 60, 24);
+        assert_eq!(layer.plan_builds.get(), 2);
+        assert_ne!(
+            lines(&narrow1),
+            lines(&narrow2),
+            "narrow selection change should update cursor and wrapped detail in place"
+        );
+
         // A theme change lays the page out again.
         let mut store = store;
         store.app.theme_rev += 1;
         draw(&store, &layer, 60, 24);
-        assert_eq!(layer.plan_builds.get(), 4);
+        assert_eq!(layer.plan_builds.get(), 3);
     }
 }

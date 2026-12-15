@@ -8,6 +8,7 @@ const LIGHT_TOKENS = `
 	--brand-start: #5b21b6; --brand-mid: #6d28d9; --brand-end: #8b5cf6; --brand-glow: #a78bfa;
 	--success: #166534; --danger: #b91c1c; --warning: #855c00; --tool: #0369a1; --agent: #6d28d9; --teal: #0d9488; --coral: #c2410c; --lav: #4f46e5;
 	--shadow-sm: 0 1px 2px rgb(31 35 40 / .06); --shadow-md: 0 4px 12px rgb(31 35 40 / .08); --shadow-lg: 0 24px 64px rgb(31 35 40 / .22);
+	--scrim: rgb(13 17 23 / .35);
 `;
 const DARK_TOKENS = `
 	color-scheme: dark;
@@ -15,9 +16,10 @@ const DARK_TOKENS = `
 	--border: #30363d; --border-soft: #21262d;
 	--text: #e6edf3; --text-2: #a7b0bc; --text-3: #8b949e;
 	--accent: #c084fc; --accent-strong: #a78bfa; --accent-soft: #1a1426; --accent-line: #3b2a5c; --on-accent: #0d1117;
-	--brand-start: #8b5cf6; --brand-mid: #a855f7; --brand-end: #d8b4fe; --brand-glow: #faf5ff;
+	--brand-start: #8b5cf6; --brand-mid: #b264fa; --brand-end: #dfb8ff; --brand-glow: #faf5ff;
 	--success: #56d364; --danger: #ff6b6b; --warning: #f2c14e; --tool: #7dd3fc; --agent: #c084fc; --teal: #5eead4; --coral: #ff8a65; --lav: #a5b4fc;
 	--shadow-sm: 0 1px 2px rgb(0 0 0 / .3); --shadow-md: 0 4px 12px rgb(0 0 0 / .35); --shadow-lg: 0 24px 64px rgb(0 0 0 / .6);
+	--scrim: rgb(0 0 0 / .55);
 `;
 
 /** Tokens, document base and the dialog reset. */

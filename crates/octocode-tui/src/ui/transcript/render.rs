@@ -206,8 +206,12 @@ pub(super) fn render_transcript(ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, vie
             } else {
                 format!(" or {key}")
             };
+            let set = crate::theme::glyphs::set();
             let text = truncate(
-                &format!(" ↑ Earlier entries not shown · scroll up{key} to load earlier"),
+                &format!(
+                    " {} Earlier entries not shown{}scroll up{key} to load earlier",
+                    set.arrow_up, set.sep
+                ),
                 usize::from(width),
             )
             .into_owned();

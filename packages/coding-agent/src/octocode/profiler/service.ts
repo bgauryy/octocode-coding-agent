@@ -78,6 +78,12 @@ export interface ProfilerSource {
 const POLL_MS = 1000;
 /** Live frames sent per agent and check; older unseen requests stay available through the route. */
 const MAX_FRAMES = 5;
+/** Hard ceiling on deduplication sets/maps across long-running live sessions. */
+const MAX_KNOWN = 4_096;
+
+/** Fast scalar fingerprint of every `ProfilerMember` field that affects derived rows or breakdowns. */
+const memberKey = (base: ProfilerMember): string =>
+	`${base.id}\0${base.role}\0${base.status}\0${base.parentId ?? ""}\0${base.model ?? ""}\0${base.provider ?? ""}\0${base.goal ?? ""}\0${base.outcome ?? ""}\0${base.joinedAt ?? ""}\0${base.updatedAt ?? ""}\0${base.waiting ?? ""}\0${base.activity ?? ""}`;
 
 /** The analysis of one session: agents, requests, timeline, insights and trace over the same transcripts and traffic. */
 export function createProfiler(
@@ -136,7 +142,7 @@ export function createProfiler(
 	/** What a check derives its frames from: each listed member's row and parsed transcript, and the traffic states. */
 	const inputsOf = (rows: ReturnType<typeof listed>, traffic: Traffic[]): string =>
 		[
-			...rows.map(({ base, prepared }) => `${JSON.stringify(base)}#${prepared ? parseIdOf(prepared) : 0}`),
+			...rows.map(({ base, prepared }) => `${memberKey(base)}#${prepared ? parseIdOf(prepared) : 0}`),
 			...traffic.map(
 				(message) =>
 					`${message.id}:${message.state}:${message.deliveredAt ?? ""}:${message.dropped?.length ?? 0}:${(message.deliveries ?? []).map((each) => each.state).join("/")}`,
@@ -161,8 +167,30 @@ export function createProfiler(
 		});
 		const freshEvents = events.filter((event) => !knownEvents.has(event.id));
 		const freshMessages = messages.filter((message) => knownMessages.get(message.id) !== message.state);
+		const currentEventIds = new Set(events.map((event) => event.id));
+		for (const id of knownEvents) {
+			if (!currentEventIds.has(id)) knownEvents.delete(id);
+		}
 		for (const event of freshEvents) knownEvents.add(event.id);
+		while (knownEvents.size > MAX_KNOWN) {
+			const oldest = knownEvents.values().next().value;
+			if (oldest === undefined) break;
+			knownEvents.delete(oldest);
+		}
+		const currentMessageIds = new Set(messages.map((message) => message.id));
+		for (const id of knownMessages.keys()) {
+			if (!currentMessageIds.has(id)) knownMessages.delete(id);
+		}
 		for (const message of freshMessages) knownMessages.set(message.id, message.state);
+		while (knownMessages.size > MAX_KNOWN) {
+			const oldest = knownMessages.keys().next().value;
+			if (oldest === undefined) break;
+			knownMessages.delete(oldest);
+		}
+		const listedIds = new Set(rows.map(({ base }) => base.id));
+		for (const id of seen.keys()) if (!listedIds.has(id)) seen.delete(id);
+		for (const id of shown.keys()) if (!listedIds.has(id)) shown.delete(id);
+		for (const id of breakdowns.keys()) if (!listedIds.has(id)) breakdowns.delete(id);
 		const updates: ProfileUpdate[] = [];
 		for (const { base, prepared } of rows) {
 			const count = prepared?.requests.length ?? 0;
@@ -230,7 +258,10 @@ export function createProfiler(
 		agents: () => {
 			const generatedAt = Date.now();
 			const traffic = source.traffic();
-			const agents = listed().map(({ base, prepared }) => rowOf(base, prepared, traffic, generatedAt));
+			const rows = listed();
+			const listedIds = new Set(rows.map(({ base }) => base.id));
+			for (const id of breakdowns.keys()) if (!listedIds.has(id)) breakdowns.delete(id);
+			const agents = rows.map(({ base, prepared }) => rowOf(base, prepared, traffic, generatedAt));
 			const starts = agents.flatMap((agent) => (agent.startedAt ? [agent.startedAt] : []));
 			return {
 				sessionId: source.sessionId,
@@ -244,7 +275,7 @@ export function createProfiler(
 			const base = self?.id === agentId ? self : source.members().find((member) => member.id === agentId);
 			if (!base) return undefined;
 			const file = self?.id === agentId ? source.coordinatorFile() : source.transcript(agentId);
-			const prepared = file ? cache.load(file) : undefined;
+			const prepared = file ? cache.load(file, { active: isActiveMember(base) }) : undefined;
 			if (!prepared) return { agentId, requests: [], hasMore: false };
 			const requests = deriveRequests(prepared.entries, { agentId, after, detail, prepared });
 			const next = (requests.at(-1)?.index ?? after ?? -1) + 1;
@@ -263,12 +294,12 @@ export function createProfiler(
 			const base = self?.id === agentId ? self : source.members().find((member) => member.id === agentId);
 			if (!base) return undefined;
 			const file = self?.id === agentId ? source.coordinatorFile() : source.transcript(agentId);
-			const current = file ? cache.load(file) : undefined;
+			const current = file ? cache.load(file, { active: isActiveMember(base) }) : undefined;
 			if (!sessionId || (current && sessionIdOf(current) === sessionId))
 				return current ? readTranscript(agentId, current, entry) : { agentId, entry, entries: [] };
 			// Entry indexes are per session file: another session's file, or nothing, never the current file's entries.
 			const other = source.sessionTranscript?.(sessionId);
-			const prepared = other ? cache.load(other) : undefined;
+			const prepared = other ? cache.load(other, { active: false }) : undefined;
 			return prepared && sessionIdOf(prepared) === sessionId ? readTranscript(agentId, prepared, entry) : undefined;
 		},
 		insights: () => {
@@ -299,6 +330,7 @@ export function createProfiler(
 				shown.clear();
 				knownEvents.clear();
 				knownMessages.clear();
+				breakdowns.clear();
 				derivedFrom = undefined;
 				primed = false;
 				tick();
@@ -306,12 +338,23 @@ export function createProfiler(
 			}
 			return () => {
 				listeners.delete(listener);
-				if (!listeners.size) stop();
+				if (!listeners.size) {
+					stop();
+					cache.trimIdle();
+				}
 			};
 		},
 		close: () => {
 			listeners.clear();
 			stop();
+			seen.clear();
+			shown.clear();
+			knownEvents.clear();
+			knownMessages.clear();
+			breakdowns.clear();
+			derivedFrom = undefined;
+			primed = false;
+			cache.clear();
 		},
 	};
 }

@@ -121,6 +121,25 @@ impl Assets {
                 }
             }
         }
+        let hard_cap = self.budget.saturating_mul(2);
+        if self.bytes > hard_cap {
+            let mut active: Vec<(u64, String)> = self
+                .entries
+                .iter()
+                .filter(|(key, _)| **key != id)
+                .map(|(key, entry)| (entry.used.get(), key.clone()))
+                .collect();
+            active.sort();
+            for (_, key) in active {
+                if self.bytes <= hard_cap {
+                    break;
+                }
+                if let Some(entry) = self.entries.remove(&key) {
+                    self.bytes -= entry.payload.data.len();
+                    evicted.push(key);
+                }
+            }
+        }
         self.last_insert = now;
         evicted
     }
@@ -192,5 +211,23 @@ mod tests {
         assets.clear();
         assert_eq!(assets.bytes(), 0);
         assert!(assets.get("a").is_none());
+    }
+
+    #[test]
+    fn active_entries_never_exceed_twice_the_budget() {
+        let mut assets = Assets::with_budget(100);
+        assert!(put(&mut assets, "a", 80).is_empty());
+        assets.get("a");
+        assert!(put(&mut assets, "b", 80).is_empty());
+        // Both existing entries are read after `last_insert`, so idle eviction skips them.
+        assets.get("a");
+        assets.get("b");
+        let evicted = put(&mut assets, "c", 80);
+        assert_eq!(evicted, ["a"]);
+        assert!(assets.bytes() <= 200);
+        assert_eq!(assets.bytes(), 160);
+        assert!(!assets.contains_key("a"));
+        assert!(assets.contains_key("b"));
+        assert!(assets.contains_key("c"));
     }
 }

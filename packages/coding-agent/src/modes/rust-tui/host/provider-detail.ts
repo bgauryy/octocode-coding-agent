@@ -3,6 +3,7 @@ import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { ModelConfig } from "../../../core/model-config.ts";
 import type { ProviderEntry, ProviderSnapshot } from "../../../core/provider-view/snapshot.ts";
 import { getModelsPath } from "../../../config.ts";
+import { withTimeoutSignal } from "@octocodeai/octocode-common/abort";
 import { homeTilde } from "@octocodeai/octocode-common/home-tilde";
 import type { PageRow } from "../../../theme/manage-page.ts";
 import { formatDefaultModelSummary, saveGlobalDefaultProvider } from "./default-model.ts";
@@ -114,7 +115,7 @@ export async function showProviderDetail(
 	if (sessionOverride) {
 		actions.set("Clear session API key override — keep saved credentials", {
 			run: async () => {
-				await runtime.removeRuntimeApiKey(id, { signal: AbortSignal.timeout(15_000) });
+				await withTimeoutSignal(15_000, undefined, (signal) => runtime.removeRuntimeApiKey(id, { signal }));
 				host.updateAvailableProviderCount();
 				host.showStatus(successNotice("Cleared session override for", name, `${await providerStatus(host, id)}.`));
 			},

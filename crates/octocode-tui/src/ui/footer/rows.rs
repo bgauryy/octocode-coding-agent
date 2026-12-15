@@ -39,6 +39,8 @@ const HINTS_PRIORITY: u16 = 2;
 const MOVED: u16 = HINTS_PRIORITY + 1;
 /// The separator the host writes between the steps count and the current step (host protocol text, not a glyph choice).
 const HOST_STEP_SEPARATOR: &str = " · ▶ ";
+/// Host protocol separator inside status strings (`2 agents · 1 bash`).
+const HOST_STATUS_SEPARATOR: &str = " · ";
 /// Alert rows below the two base lines.
 const ALERT_ROWS: usize = 2;
 
@@ -144,7 +146,11 @@ pub fn build(
     };
 
     let running = statuses.text(keys::RUNNING);
-    let first_count = running.split(" · ").next().unwrap_or("").to_string();
+    let first_count = running
+        .split(HOST_STATUS_SEPARATOR)
+        .next()
+        .unwrap_or("")
+        .to_string();
     let team = statuses.get(keys::TEAM);
     let team_alert = is_alert(team);
     let counters = state
@@ -401,7 +407,7 @@ pub fn build(
                 .any(|line| plain(&line.spans).contains("/status"));
         if omitted > 0 || needs_route {
             let route = if omitted > 0 {
-                format!("+{omitted} alerts · /status")
+                format!("+{omitted} alerts{}/status", glyphs::set().sep)
             } else {
                 route_text.to_string()
             };

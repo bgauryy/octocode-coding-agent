@@ -193,8 +193,8 @@ const FIRST_REQUEST_CEILINGS: Record<string, OwnCeilings> = {
 		nativeTools: 16_836,
 		// Plus 515 (the `edit` declarations and its tools-list line) for every `own` below that it crossed.
 		own: 37_115,
-		// 12 measured: every tool outside the native core (bash, file, edit, agent, backlog, sendMessage) is declared thin or on demand.
-		loads: 12,
+		// 13 measured: every tool outside the native core (bash, file, edit, agent, backlog, sendMessage) is declared thin or on demand (render included).
+		loads: 13,
 	},
 	general: {
 		system: 11_650,
@@ -251,9 +251,9 @@ const LEAN_MAIN_CEILINGS: OwnCeilings = {
 	skills: 0,
 	// Plus 486 for the `edit` tool split from `file` (measured 16,416).
 	nativeTools: 16_486,
-	// Plus 515 for the `edit` declarations and tools-list line (measured 22,249).
+	// Plus 515 for the `edit` declarations and tools-list line (measured 22,249); 12 with `render` deferred.
 	own: 22_515,
-	loads: 11,
+	loads: 12,
 };
 
 /**

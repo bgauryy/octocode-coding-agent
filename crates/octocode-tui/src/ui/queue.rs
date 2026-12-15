@@ -666,7 +666,12 @@ impl Component for QueueListLayer {
                 hints.push(hint(move_key(ctx.store), "move", 5));
             }
             if !all.is_empty() {
-                hints.push(hint("shift+↑↓", "reorder", 4));
+                let set = glyphs::set();
+                hints.push(hint(
+                    format!("shift+{}{}", set.arrow_up, set.arrow_down),
+                    "reorder",
+                    4,
+                ));
                 hints.push(hint(confirm, "edit", 2));
                 if !claimed(ctx.store, "s") {
                     // What `s` switches the selected message to.

@@ -90,6 +90,16 @@ pub enum Stage {
     Tools,
 }
 
+/// Whether `tool` reads without changing anything: its display kind is read, search or fetch.
+pub fn is_read_only(tool: &Tool) -> bool {
+    use crate::protocol::display::ToolKind;
+    tool.data
+        .display
+        .as_ref()
+        .and_then(|display| display.kind.as_ref())
+        .is_some_and(ToolKind::is_read_only)
+}
+
 /// One transcript item.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cell {
@@ -145,6 +155,18 @@ impl Cell {
         (!notice.failure).then_some(notice.name)
     }
 
+    /// Whether the cell is a read-only tool call that may fold into a batch (`tool_batch`): a drawn read, search or
+    /// fetch that has not failed and has started.
+    fn batch_member(&self) -> bool {
+        self.is_visible()
+            && self.tool().is_some_and(|tool| {
+                is_read_only(tool)
+                    && tool.status != crate::protocol::ToolStatus::Failed
+                    && !(tool.status == crate::protocol::ToolStatus::Running
+                        && tool.data.started_at.is_none())
+            })
+    }
+
     pub fn message(&self) -> Option<&Message> {
         match &self.body {
             CellBody::Message(message) => Some(message),
@@ -179,6 +201,17 @@ pub enum TranscriptAction {
     /// counts the message's shown runs (those with text) from 0. Separate from `ToggleCell`, which folds the message's
     /// long text.
     ToggleThinkingRun { id: CellId, run: usize },
+}
+
+/// How one thinking run shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThinkingView {
+    /// One header row.
+    Hidden,
+    /// A streaming run: the header and the last rows of its text.
+    Preview,
+    /// The header and the whole text.
+    Full,
 }
 
 /// A transient message over the transcript's top-right corner (copy confirmations, mouse-capture notices).
@@ -222,6 +255,9 @@ impl CellIndex {
 #[derive(Debug, Clone, Default)]
 pub struct TranscriptSlice {
     cells: Vec<Cell>,
+    /// When the newest recorded `bashExecution` card was recorded, kept as cells change so a shell update does not scan
+    /// every cell (`last_shell_card`).
+    last_shell_card_at: Option<f64>,
     index: RefCell<CellIndex>,
     next_rev: u64,
     /// Bumps when the visible list or the gaps between cells can differ: an insert, remove, reorder, clear, replace, a
@@ -301,6 +337,7 @@ struct Shape {
     toggled: bool,
     repeat: Option<(String, String)>,
     group: Option<String>,
+    batch: bool,
 }
 
 impl Shape {
@@ -313,6 +350,7 @@ impl Shape {
                 .repeat_key()
                 .map(|(kind, text)| (kind.to_owned(), text.to_owned())),
             group: cell.group_member(),
+            batch: cell.batch_member(),
         }
     }
 }
@@ -338,6 +376,7 @@ impl TranscriptSlice {
     pub fn visible_indices(&self) -> impl Iterator<Item = usize> {
         let mut previous: Option<(&str, &str)> = None;
         let mut in_group = false;
+        let mut in_batch = false;
         self.cells
             .iter()
             .enumerate()
@@ -352,7 +391,11 @@ impl TranscriptSlice {
                 let member = cell.group_member().is_some();
                 let folded = member && in_group;
                 in_group = member;
-                (!repeat && !folded).then_some(index)
+                // A read-only tool call right after another folds into that batch's first row (`tool_batch`).
+                let batch = cell.batch_member();
+                let absorbed = batch && in_batch;
+                in_batch = batch;
+                (!repeat && !folded && !absorbed).then_some(index)
             })
     }
 
@@ -395,6 +438,77 @@ impl TranscriptSlice {
             .filter(|cell| cell.is_visible())
             .take_while(|cell| cell.group_member().is_some())
             .count()
+    }
+
+    /// The read-only tool calls the row `id` stands for when it opens a run of two or more, in order; empty when `id`
+    /// is not the head of such a run.
+    pub fn tool_batch(&self, id: &CellId) -> Vec<&Cell> {
+        let Some(index) = self.index_of(id) else {
+            return Vec::new();
+        };
+        if !self.cells[index].batch_member() {
+            return Vec::new();
+        }
+        let before = self.cells[..index]
+            .iter()
+            .rev()
+            .find(|cell| cell.is_visible())
+            .is_some_and(Cell::batch_member);
+        if before {
+            return Vec::new();
+        }
+        let run: Vec<&Cell> = self.cells[index..]
+            .iter()
+            .filter(|cell| cell.is_visible())
+            .take_while(|cell| cell.batch_member())
+            .collect();
+        if run.len() < 2 { Vec::new() } else { run }
+    }
+
+    /// Whether the run of read-only calls that starts at the row `id` may still change: a member runs, or the run ends
+    /// the transcript while the reply is `streaming` (its next call may join). `false` when `id` heads no such run.
+    pub fn tool_batch_open(&self, id: &CellId, streaming: bool) -> bool {
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        if !self.cells[index].batch_member() {
+            return false;
+        }
+        let mut run = self.cells[index..].iter().filter(|cell| cell.is_visible());
+        let mut last_is_member = true;
+        for cell in run.by_ref() {
+            if !cell.batch_member() {
+                last_is_member = false;
+                break;
+            }
+            if cell
+                .tool()
+                .is_some_and(|tool| tool.status == crate::protocol::ToolStatus::Running)
+            {
+                return true;
+            }
+        }
+        last_is_member && streaming
+    }
+
+    /// Marks the first row of the batch that holds `index` as changed: its group row draws every member.
+    fn touch_batch_head(&mut self, index: usize) {
+        if !self.cells.get(index).is_some_and(Cell::batch_member) {
+            return;
+        }
+        let head = self.cells[..=index]
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, cell)| cell.is_visible())
+            .take_while(|(_, cell)| cell.batch_member())
+            .last()
+            .map(|(at, _)| at);
+        if let Some(head) = head.filter(|head| *head != index) {
+            let rev = self.bump();
+            self.cells[head].rev = rev;
+            self.log_content(head);
+        }
     }
 
     /// The cells of the run that opens at the row `id`, in order.
@@ -521,8 +635,15 @@ impl TranscriptSlice {
     /// Records that cell `index` changed from `before`: structural when what it draws as moved.
     fn settle(&mut self, index: usize, before: &Shape) {
         match self.cells.get(index) {
-            Some(cell) if Shape::of(cell) == *before => self.log_content(index),
-            _ => self.restructure(),
+            Some(cell) if Shape::of(cell) == *before => {
+                self.note_shell_card(index);
+                self.log_content(index);
+                self.touch_batch_head(index);
+            }
+            _ => {
+                self.note_shell_card(index);
+                self.restructure();
+            }
         }
     }
 
@@ -623,13 +744,34 @@ impl TranscriptSlice {
 
     /// When the newest recorded `bashExecution` card was recorded (ms since the epoch).
     fn last_shell_card(&self) -> Option<f64> {
-        self.cells
+        self.last_shell_card_at
+    }
+
+    /// When `cell` is a recorded `bashExecution` card, its time.
+    fn shell_card_time(cell: &Cell) -> Option<f64> {
+        if !matches!(cell.id, CellId::Message(_)) {
+            return None;
+        }
+        let message = cell.message()?;
+        (message.role == "bashExecution" && message.complete)
+            .then_some(message.timestamp)
+            .flatten()
+    }
+
+    /// Folds the cell at `index` into `last_shell_card_at`.
+    fn note_shell_card(&mut self, index: usize) {
+        if let Some(at) = self.cells.get(index).and_then(Self::shell_card_time) {
+            self.last_shell_card_at = Some(self.last_shell_card_at.map_or(at, |last| last.max(at)));
+        }
+    }
+
+    /// Reads `last_shell_card_at` again from every cell, after cells left.
+    fn rescan_shell_cards(&mut self) {
+        self.last_shell_card_at = self
+            .cells
             .iter()
-            .filter(|cell| matches!(cell.id, CellId::Message(_)))
-            .filter_map(|cell| cell.message())
-            .filter(|message| message.role == "bashExecution" && message.complete)
-            .filter_map(|message| message.timestamp)
-            .reduce(f64::max)
+            .filter_map(Self::shell_card_time)
+            .reduce(f64::max);
     }
 
     /// Whether shell output started at `at` belongs to a command whose recorded card is already here: the host says a
@@ -724,6 +866,7 @@ impl TranscriptSlice {
             .partition_point(|existing| existing.key < cell.key);
         self.cells.insert(position, cell);
         self.reindex_from(position);
+        self.note_shell_card(position);
     }
 
     fn insert(&mut self, cell: Cell) {
@@ -732,8 +875,10 @@ impl TranscriptSlice {
             .partition_point(|existing| existing.key <= cell.key);
         self.cells.insert(position, cell);
         self.reindex_from(position);
+        self.note_shell_card(position);
         self.touch_run_head(position);
         self.touch_notice_head(position);
+        self.touch_batch_head(position);
     }
 
     fn reindex_from(&mut self, from: usize) {
@@ -747,6 +892,9 @@ impl TranscriptSlice {
         self.index.get_mut().map.remove(id);
         let cell = self.cells.remove(index);
         self.reindex_from(index);
+        if Self::shell_card_time(&cell).is_some() {
+            self.rescan_shell_cards();
+        }
         Some(cell)
     }
 
@@ -757,6 +905,7 @@ impl TranscriptSlice {
             .retain(|cell| !matches!(cell.id, CellId::Local(_)));
         self.index.get_mut().map.clear();
         self.reindex_from(0);
+        self.rescan_shell_cards();
         self.owned_notice = None;
         self.notice_links.clear();
         self.reports.clear();
@@ -828,6 +977,7 @@ impl TranscriptSlice {
         self.cells.extend(locals);
         self.cells.sort_by_key(|cell| cell.key);
         self.reindex_from(0);
+        self.rescan_shell_cards();
     }
 
     /// Appends a local notice after the last cell.
@@ -1018,14 +1168,38 @@ impl TranscriptSlice {
         }
     }
 
-    /// Whether thinking run `run` of message `id` is hidden: the run's own click choice, else `host_hidden` (the
-    /// host's `hideThinkingBlock`) as Ctrl+T flipped it.
-    pub fn thinking_run_hidden(&self, id: &CellId, run: usize, host_hidden: bool) -> bool {
-        self.thinking_runs
-            .get(id)
-            .and_then(|runs| runs.get(&run))
-            .copied()
-            .unwrap_or(host_hidden != self.thinking_hidden)
+    /// How thinking run `run` of message `id` shows: the run's own click choice (`Hidden` or `Full`), else the global
+    /// state. Hidden by the host's `hideThinkingBlock` as Ctrl+T flipped it; shown in full when Ctrl+T flipped a
+    /// hiding setting; otherwise automatic: an `active` (streaming) run is a short `Preview`, a finished run folds
+    /// to its one-line header.
+    pub fn thinking_run_view(
+        &self,
+        id: &CellId,
+        run: usize,
+        host_hidden: bool,
+        active: bool,
+    ) -> ThinkingView {
+        if let Some(hidden) = self.thinking_run_explicit(id, run) {
+            return if hidden {
+                ThinkingView::Hidden
+            } else {
+                ThinkingView::Full
+            };
+        }
+        if host_hidden != self.thinking_hidden {
+            ThinkingView::Hidden
+        } else if self.thinking_hidden {
+            ThinkingView::Full
+        } else if active {
+            ThinkingView::Preview
+        } else {
+            ThinkingView::Hidden
+        }
+    }
+
+    /// The run's own click choice, `true` when it chose to hide.
+    pub fn thinking_run_explicit(&self, id: &CellId, run: usize) -> Option<bool> {
+        self.thinking_runs.get(id)?.get(&run).copied()
     }
 
     /// Shows `text` for `ttl` from `now`.
@@ -1195,16 +1369,21 @@ pub fn reduce(store: &mut Store, action: TranscriptAction) -> Vec<Effect> {
                 .collect();
         }
         TranscriptAction::ToggleThinkingRun { id, run } => {
-            let hidden = transcript.thinking_run_hidden(
+            let active = transcript.get(&id).is_some_and(|cell| match &cell.body {
+                CellBody::Message(message) => super::thinking::active_run(message) == Some(run),
+                _ => false,
+            });
+            let view = transcript.thinking_run_view(
                 &id,
                 run,
                 store.session.meta.settings.hide_thinking_block,
+                active,
             );
             transcript
                 .thinking_runs
                 .entry(id.clone())
                 .or_default()
-                .insert(run, !hidden);
+                .insert(run, view != ThinkingView::Hidden);
             transcript.update(&id, |_| ());
         }
         TranscriptAction::ToggleCell(id) => {

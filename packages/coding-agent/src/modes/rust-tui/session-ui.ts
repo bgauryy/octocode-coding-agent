@@ -15,6 +15,7 @@ import type { SessionInfo } from "../../core/session-manager.ts";
 import type { SessionPickerOptions } from "../../core/session-picker.ts";
 import type { KeybindingsManager } from "../../core/keybindings.ts";
 import { createExtensionUi, type ExtensionUi } from "./extension-ui.ts";
+import { askDialog } from "./dialog.ts";
 import { createWidgetHost } from "./widgets.ts";
 import { PendingDialogs } from "./pending-dialogs.ts";
 import { createSessionUI, type PendingUiRequests } from "../rpc/rpc-mode/ui-context.ts";
@@ -48,6 +49,8 @@ export interface ClientUi {
 
 /** The dialogs `createSessionUI` sends with a `timeout` it counts down itself. */
 const TIMED_METHODS: ReadonlySet<string> = new Set(["select", "confirm", "input", "editor"]);
+/** Bounded wait for the terminal client to answer a `terminal_diagnostics` self-check request. */
+const TERMINAL_DIAGNOSTICS_TIMEOUT_MS = 2_000;
 
 /** A fire-and-forget request (`notify`, `setWorkingMessage`, …) with a fresh id. */
 export function uiRequest(request: FreshUiRequest): TerminalHostFrame {
@@ -220,6 +223,42 @@ export function createClientUi(ports: ClientUiPorts): ClientUi {
 			typeof theme === "string"
 				? ports.setTheme(theme)
 				: { success: false, error: "The terminal client applies themes by name" },
+		terminalDiagnostics: async (): Promise<string[]> => {
+			if (ports.signal.aborted) {
+				throw new Error("The terminal client is disconnected: terminal diagnostics are unavailable.");
+			}
+			const expired = new AbortController();
+			const timer = setTimeout(() => expired.abort(), TERMINAL_DIAGNOSTICS_TIMEOUT_MS);
+			const signal = AbortSignal.any([ports.signal, expired.signal]);
+			try {
+				const lines = await askDialog<string[] | undefined>(
+					{
+						pending: ports.pending,
+						request: (request) => ports.send({ type: "ui.request", request }),
+						dismiss: (id) => ports.send({ type: "ui.dismiss", id }),
+						signal,
+					},
+					{ method: "terminal_diagnostics" },
+					(answer) =>
+						"lines" in answer && Array.isArray(answer.lines)
+							? answer.lines
+							: "value" in answer && answer.value.length > 0
+								? answer.value.split("\n")
+								: [],
+					undefined,
+				);
+				if (lines === undefined) {
+					throw new Error(
+						ports.signal.aborted
+							? "The terminal client is disconnected: terminal diagnostics are unavailable."
+							: `The terminal client did not answer terminal diagnostics within ${TERMINAL_DIAGNOSTICS_TIMEOUT_MS}ms.`,
+					);
+				}
+				return lines;
+			} finally {
+				clearTimeout(timer);
+			}
+		},
 	};
 	const emit = (event: ClientUiEvent) =>
 		withInputOrigin("terminal", () => Promise.all([...listeners].map((listener) => listener(event))));

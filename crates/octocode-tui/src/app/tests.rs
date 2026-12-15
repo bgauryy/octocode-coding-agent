@@ -968,3 +968,60 @@ fn measure_drag(label: &str, giant_lines: usize) {
         scroll / ticks,
     );
 }
+
+#[test]
+fn terminal_diagnostics_request_emits_effect_and_collects_sanitized_lines() {
+    let mut client = demo_client();
+    client
+        .store
+        .transcript
+        .push_notice(NoticeLevel::Info, "secret-conversation-text-must-not-leak");
+    client.apply(vec![Action::Resize {
+        cols: 100,
+        rows: 30,
+    }]);
+    client.effects.clear();
+
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    client.render_buffer(area, &mut buf, Instant::now(), 0.0);
+
+    client.apply(vec![host(json!({
+        "type": "ui.request",
+        "request": {
+            "type": "extension_ui_request",
+            "id": "diag-1",
+            "method": "terminal_diagnostics"
+        }
+    }))]);
+    assert!(
+        client
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::TerminalDiagnostics { id } if id == "diag-1")),
+        "expected Effect::TerminalDiagnostics, got {:?}",
+        client.effects
+    );
+
+    let lines = diagnostics::collect(&client);
+    assert_eq!(lines.len(), 5, "{lines:?}");
+    assert!(
+        lines[0].contains("renderer=octocode-tui") && lines[0].contains("screen=100x30"),
+        "{}",
+        lines[0]
+    );
+    assert!(lines[1].starts_with("timing: redraws=1 "), "{}", lines[1]);
+    assert!(lines[2].starts_with("transcript: cells="), "{}", lines[2]);
+    assert!(
+        lines[3].starts_with("layout_cache: entries="),
+        "{}",
+        lines[3]
+    );
+    assert_eq!(lines[4], "overlays: none");
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("secret-conversation-text-must-not-leak")),
+        "diagnostics must never leak transcript text: {lines:?}"
+    );
+}

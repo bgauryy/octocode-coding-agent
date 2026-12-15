@@ -19,11 +19,13 @@
 
 use std::collections::{HashMap, HashSet};
 
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
+use crate::protocol::display::DisplayBlock;
 use crate::protocol::{
     Activity, ActivitySource, Asset, AssetPayload, ContentBlock, History, Message, MessageStatus,
-    UnsupportedContent,
+    TextContent, Tool, ToolData, ToolStatus, UnsupportedContent,
 };
 
 use super::Store;
@@ -556,12 +558,57 @@ fn block_assets(message: &Message) -> impl Iterator<Item = &Asset> {
         })
 }
 
-/// A full message's chain read so far.
-enum Chain {
+/// Whether `asset_id` has an `asset.read` request in flight (`requested` and neither loaded nor marked unavailable).
+pub fn is_loading_asset(store: &Store, asset_id: &str) -> bool {
+    let state = &store.transcript.history;
+    state.requested.contains(asset_id)
+        && !store.transcript.assets.contains_key(asset_id)
+        && !state.unavailable.contains(asset_id)
+}
+
+fn settled_tool(tool: &Tool) -> bool {
+    tool.status != ToolStatus::Running
+}
+
+fn reads_tool_body(tool: &Tool, expanded: bool) -> bool {
+    expanded || tool.status == ToolStatus::Failed || tool.tool_name == "render"
+}
+
+fn display_block_asset(block: &DisplayBlock) -> Option<&Asset> {
+    match block {
+        DisplayBlock::Text(block) => block.full.as_ref(),
+        DisplayBlock::Output(block) => block.full.as_ref(),
+        DisplayBlock::Markdown(block) => block.full.as_ref(),
+        _ => None,
+    }
+}
+
+pub(crate) fn tool_block_assets(tool: &Tool) -> Vec<&Asset> {
+    let mut assets: Vec<&Asset> = tool
+        .data
+        .content
+        .iter()
+        .flatten()
+        .filter_map(|block| match block {
+            ContentBlock::Text(block) => block.full.as_ref(),
+            ContentBlock::Thinking(block) => block.full.as_ref(),
+            ContentBlock::Unsupported(block) => block.full.as_ref(),
+            _ => None,
+        })
+        .collect();
+    if let Some(display) = &tool.data.display {
+        assets.extend(display.preface.iter().filter_map(display_block_asset));
+        assets.extend(display.blocks.iter().filter_map(display_block_asset));
+    }
+    assets
+}
+
+/// A full message's or tool's chain read so far.
+enum Chain<T> {
     /// This link is not loaded yet.
     Fetch(String),
-    /// Every link is loaded or gone: the message to show.
-    Done(Box<Message>),
+    /// Every link is loaded or gone: the item to show.
+    Done(Box<T>),
 }
 
 fn json_object(payload: &AssetPayload) -> Option<Map<String, Value>> {
@@ -576,7 +623,7 @@ fn json_object(payload: &AssetPayload) -> Option<Map<String, Value>> {
 
 /// `FullContentReader.message`: the message's asset and the `full` links it holds, merged in order; a missing or
 /// unreadable link ends the chain.
-fn chain(slice: &TranscriptSlice, preview: &Message) -> Chain {
+fn chain(slice: &TranscriptSlice, preview: &Message) -> Chain<Message> {
     let mut merged: Option<Map<String, Value>> = None;
     let mut seen: HashSet<String> = HashSet::new();
     let mut next = preview.full.as_ref().map(|asset| asset.id.clone());
@@ -666,18 +713,177 @@ fn unavailable_message(mut message: Message, asset_id: &str) -> Message {
     message
 }
 
-/// Resolves the cell's full message when its chain is loaded and collects the assets it still needs; `again` also
-/// collects those the byte budget evicted.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SpilledTool {
+    tool_call_id: Option<String>,
+    order: Option<u64>,
+    hint: Option<String>,
+    text: Option<String>,
+    #[serde(flatten)]
+    data: ToolData,
+}
+
+fn tool_chain(slice: &TranscriptSlice, preview: &Tool) -> Chain<Tool> {
+    let mut merged: Option<Map<String, Value>> = None;
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut next = preview.data.full.as_ref().map(|asset| asset.id.clone());
+    while let Some(id) = next.take() {
+        if seen.len() >= CHAIN_DEPTH || !seen.insert(id.clone()) {
+            break;
+        }
+        let Some(payload) = slice.assets.get(&id) else {
+            if slice.history.unavailable.contains(&id) {
+                break;
+            }
+            return Chain::Fetch(id);
+        };
+        let Some(mut value) = json_object(payload) else {
+            break;
+        };
+        next = value
+            .remove("full")
+            .and_then(|full| full.as_object().cloned())
+            .and_then(|full| full.get("id").and_then(Value::as_str).map(str::to_string));
+        merged.get_or_insert_with(Map::new).extend(value);
+    }
+    let complete = merged
+        .and_then(|object| serde_json::from_value::<SpilledTool>(Value::Object(object)).ok())
+        .filter(|complete| {
+            complete
+                .tool_call_id
+                .as_deref()
+                .is_none_or(|id| id == preview.tool_call_id)
+        });
+    let tool = match complete {
+        Some(complete) => combine_tool(complete, preview.clone()),
+        None => {
+            let asset = preview
+                .data
+                .full
+                .as_ref()
+                .map(|asset| asset.id.clone())
+                .unwrap_or_default();
+            unavailable_tool(preview.clone(), &asset)
+        }
+    };
+    Chain::Done(Box::new(tool))
+}
+
+fn combine_tool(complete: SpilledTool, preview: Tool) -> Tool {
+    Tool {
+        tool_call_id: preview.tool_call_id,
+        order: preview.order.or(complete.order),
+        tool_name: preview.tool_name,
+        hint: preview.hint.or(complete.hint),
+        text: complete.text.unwrap_or(preview.text),
+        status: preview.status,
+        data: ToolData {
+            message_id: preview.data.message_id.or(complete.data.message_id),
+            parent_tool_call_id: preview
+                .data
+                .parent_tool_call_id
+                .or(complete.data.parent_tool_call_id),
+            arguments: complete.data.arguments.or(preview.data.arguments),
+            content: complete.data.content.or(preview.data.content),
+            structured_content: complete
+                .data
+                .structured_content
+                .or(preview.data.structured_content),
+            details: complete.data.details.or(preview.data.details),
+            display: complete.data.display.or(preview.data.display),
+            progress: preview.data.progress.or(complete.data.progress),
+            started_at: preview.data.started_at.or(complete.data.started_at),
+            duration_ms: preview.data.duration_ms.or(complete.data.duration_ms),
+            usage: complete.data.usage.or(preview.data.usage),
+            full: None,
+            not_run: preview.data.not_run.or(complete.data.not_run),
+        },
+    }
+}
+
+fn is_spilled_placeholder(text: &str) -> bool {
+    matches!(
+        text,
+        "[Full tool data available]" | "[Full tool result available]"
+    )
+}
+
+fn unavailable_tool(mut tool: Tool, asset_id: &str) -> Tool {
+    let marker = format!("[Full tool output unavailable: {asset_id}]");
+    if is_spilled_placeholder(&tool.text) || tool.text.is_empty() {
+        tool.text.clone_from(&marker);
+    }
+    if let Some(display) = &mut tool.data.display {
+        for block in &mut display.blocks {
+            if let DisplayBlock::Text(text) = block
+                && is_spilled_placeholder(&text.text)
+            {
+                text.text.clone_from(&marker);
+            }
+        }
+    }
+    if let Some(content) = &mut tool.data.content {
+        let only_placeholder = matches!(
+            content.as_slice(),
+            [ContentBlock::Text(text)] if is_spilled_placeholder(&text.text)
+        );
+        if only_placeholder {
+            *content = vec![ContentBlock::Text(TextContent {
+                id: format!("{}:unavailable", tool.tool_call_id),
+                text: marker,
+                full: None,
+                annotations: Vec::new(),
+            })];
+        }
+    }
+    tool.data.full = None;
+    tool
+}
+
+/// Resolves the cell's full message or tool when its chain is loaded and collects the assets it still needs; `again`
+/// also collects those the byte budget evicted.
 fn cell_needs(store: &mut Store, id: &CellId, wanted: &mut Vec<String>, again: bool) {
     let transcript = &store.transcript;
     let Some(cell) = transcript.get(id) else {
         return;
     };
-    let shown = cell.is_visible();
-    let Some(message) = cell.message().filter(|message| shown && settled(message)) else {
+    if !cell.is_visible() {
+        return;
+    }
+    let expanded = transcript.expand_all != cell.toggled;
+    if let Some(tool) = cell.tool().filter(|tool| settled_tool(tool)) {
+        if !reads_tool_body(tool, expanded) {
+            return;
+        }
+        if tool.data.full.is_some() {
+            match tool_chain(transcript, tool) {
+                Chain::Fetch(asset) => {
+                    want(&store.transcript, asset, wanted, again);
+                    return;
+                }
+                Chain::Done(next) => {
+                    store
+                        .transcript
+                        .update(id, |cell| cell.body = CellBody::Tool(next));
+                    store.transcript.invalidate_layout();
+                }
+            }
+        }
+        let transcript = &store.transcript;
+        let Some(tool) = transcript.get(id).and_then(Cell::tool) else {
+            return;
+        };
+        for asset in tool_block_assets(tool) {
+            if !transcript.assets.contains_key(&asset.id) {
+                want(transcript, asset.id.clone(), wanted, again);
+            }
+        }
+        return;
+    }
+    let Some(message) = cell.message().filter(|message| settled(message)) else {
         return;
     };
-    let expanded = transcript.expand_all != cell.toggled;
     if message.full.is_some() {
         match chain(transcript, message) {
             Chain::Fetch(asset) => {
@@ -728,31 +934,48 @@ fn send_reads(store: &mut Store, wanted: Vec<String>) -> Vec<Effect> {
     effects
 }
 
-fn message_ids(store: &Store) -> Vec<CellId> {
-    store
-        .transcript
-        .visible()
-        .filter(|cell| cell.message().is_some())
-        .map(|cell| cell.id.clone())
-        .collect()
+/// The cells whose bodies may need an `asset.read`: every shown message and tool, and the read-only calls a batch row
+/// stands for (the row hides them, but opening it draws each).
+fn cell_ids(store: &Store) -> Vec<CellId> {
+    let cells = store.transcript.cells();
+    let mut ids = Vec::new();
+    for index in store.transcript.visible_indices() {
+        let cell = &cells[index];
+        let batch = store.transcript.tool_batch(&cell.id);
+        if batch.is_empty() {
+            if cell.message().is_some() || cell.tool().is_some() {
+                ids.push(cell.id.clone());
+            }
+        } else {
+            ids.extend(batch.into_iter().map(|member| member.id.clone()));
+        }
+    }
+    ids
 }
 
 fn requests(store: &mut Store, again: bool) -> Vec<Effect> {
     let mut wanted = Vec::new();
-    for id in message_ids(store) {
+    for id in cell_ids(store) {
         cell_needs(store, &id, &mut wanted, again);
     }
     send_reads(store, wanted)
 }
 
-/// `asset.read` requests for every shown message's full body, each asset once; full messages already held are
-/// resolved at once. Runs after a window, a page and an asset load.
+/// `asset.read` requests for every shown message's or expanded tool's full body, each asset once; full bodies already
+/// held are resolved at once. Runs after a window, a page and an asset load.
 pub fn asset_requests(store: &mut Store) -> Vec<Effect> {
     requests(store, false)
 }
 
 /// The same for one message that just started or completed.
 pub fn message_requests(store: &mut Store, id: &CellId) -> Vec<Effect> {
+    let mut wanted = Vec::new();
+    cell_needs(store, id, &mut wanted, false);
+    send_reads(store, wanted)
+}
+
+/// The same for one tool call that just completed.
+pub fn tool_requests(store: &mut Store, id: &CellId) -> Vec<Effect> {
     let mut wanted = Vec::new();
     cell_needs(store, id, &mut wanted, false);
     send_reads(store, wanted)
@@ -1141,6 +1364,28 @@ mod tests {
     }
 
     /// The host's slim form of a large message (`normalize.ts`): the whole message lives in `full`.
+    #[test]
+    fn expansion_covers_the_calls_a_batch_row_hides() {
+        let mut store = Store::new();
+        for id in ["r1", "r2", "r3"] {
+            let tool: crate::protocol::Tool = serde_json::from_value(json!({
+                "toolCallId": id, "toolName": "read", "status": "completed", "text": "",
+                "display": { "title": "Read", "kind": "read", "blocks": [] }
+            }))
+            .unwrap();
+            let key = store.transcript.key_after_last();
+            store
+                .transcript
+                .upsert(CellId::Tool(id.into()), key, CellBody::Tool(Box::new(tool)));
+        }
+        assert_eq!(store.transcript.visible().count(), 1, "one batch row");
+        let ids: Vec<String> = cell_ids(&store)
+            .into_iter()
+            .map(|id| format!("{id:?}"))
+            .collect();
+        assert_eq!(ids.len(), 3, "{ids:?}");
+    }
+
     fn slim(id: &str, asset: &str) -> Value {
         json!({ "id": id, "role": "assistant", "text": "[Full message available]", "complete": true, "order": 4,
             "status": "completed", "timestamp": 40.0,
@@ -1478,7 +1723,8 @@ mod tests {
             }),
         );
         store.transcript.mark_retried(true);
-        let hidden = store.transcript.thinking_run_hidden(&cell, 0, false);
+        let explicit = store.transcript.thinking_run_explicit(&cell, 0);
+        assert!(explicit.is_some());
 
         // The same session again (a resync, a reset): the cells still refer to all of it, and nothing is read twice.
         let again = reduce(
@@ -1488,10 +1734,7 @@ mod tests {
         assert!(asked_assets(&again).is_empty(), "{again:?}");
         assert!(store.transcript.assets.contains_key("body-a"));
         assert!(store.transcript.retried.contains("m5"));
-        assert_eq!(
-            store.transcript.thinking_run_hidden(&cell, 0, false),
-            hidden
-        );
+        assert_eq!(store.transcript.thinking_run_explicit(&cell, 0), explicit);
 
         // An `asset.read` of the old session is still under way when another session's snapshot arrives.
         let late = reduce(
@@ -1508,10 +1751,7 @@ mod tests {
         assert!(!store.transcript.assets.contains_key("body-a"));
         assert_eq!(store.transcript.assets.bytes(), 0);
         assert!(store.transcript.retried.is_empty());
-        assert_eq!(
-            store.transcript.thinking_run_hidden(&cell, 0, false),
-            !hidden
-        );
+        assert_eq!(store.transcript.thinking_run_explicit(&cell, 0), None);
         assert!(store.transcript.history.requested.is_empty());
         let cells = store.transcript.cells().len();
         answer_asset(&mut store, &late, "late", "text/plain", "old");
@@ -1619,5 +1859,169 @@ mod tests {
                 "messages": [slim("m4", "old-msg")], "tools": [], "before": "m4", "hasMore": false } })),
         );
         assert_eq!(asked_assets(&merged), ["old-msg"]);
+    }
+
+    #[test]
+    fn an_expanded_spilled_tool_shows_loading_then_hydrates_its_full_output() {
+        let spilled_tool = json!({
+            "toolCallId": "t-spill",
+            "toolName": "localFetch",
+            "status": "completed",
+            "order": 3,
+            "text": "[Full tool data available]",
+            "content": [{ "id": "t-spill:summary", "type": "text", "text": "[Full tool data available]" }],
+            "display": {
+                "title": "Read README.md",
+                "blocks": [{ "type": "text", "text": "[Full tool data available]", "tone": "muted" }]
+            },
+            "full": { "id": "tool:t-spill:full", "mimeType": "application/json", "size": 90000 }
+        });
+        let mut store = Store::new();
+        let initial = reduce(
+            &mut store,
+            host(json!({ "type": "snapshot", "protocolVersion": 1,
+                "cursor": { "sessionId": "s1", "epoch": "e1", "sequence": 0 }, "at": 0,
+                "snapshot": { "sessionId": "s1", "streaming": false, "steering": [], "followUp": [], "receipts": [],
+                    "capabilities": [], "messages": [], "tools": [spilled_tool], "activities": [] } })),
+        );
+        // Collapsed completed tools do not eagerly read spilled bodies.
+        assert!(asked_assets(&initial).is_empty());
+
+        // Expanding the tool cell requests `asset.read` and renders `Loading full output…` with a live spinner tick.
+        let toggled = reduce(
+            &mut store,
+            Action::Transcript(TranscriptAction::ToggleCell(CellId::Tool("t-spill".into()))),
+        );
+        let req_id = request_for(&toggled, "tool:t-spill:full");
+        assert!(is_loading_asset(&store, "tool:t-spill:full"));
+
+        let theme = crate::theme::Theme::octocode_dark(crate::theme::ColorMode::TrueColor);
+        {
+            let ctx =
+                crate::ui::component::Ctx::new(&store, &theme, std::time::Instant::now(), 160.0);
+            let cell = store
+                .transcript
+                .get(&CellId::Tool("t-spill".into()))
+                .unwrap_or_else(|| panic!("missing tool cell"));
+            let tool = cell.tool().unwrap_or_else(|| panic!("not a tool"));
+            assert!(crate::ui::cells::tool::is_loading_output(cell, tool, &ctx));
+            assert!(crate::ui::cells::animation(cell, &ctx).is_some());
+            let rendered_lines: Vec<String> = crate::ui::cells::tool::layout(cell, tool, &ctx, 80)
+                .lines
+                .iter()
+                .map(|line| {
+                    line.spans
+                        .iter()
+                        .map(|s| s.content.as_ref())
+                        .collect::<String>()
+                })
+                .collect();
+            assert!(
+                rendered_lines
+                    .iter()
+                    .any(|row| row.contains("Loading full output")),
+                "expected Loading full output indicator, got {rendered_lines:?}"
+            );
+            assert!(
+                rendered_lines
+                    .iter()
+                    .all(|row| !row.contains("[Full tool data available]")),
+                "spilled placeholder should be replaced while loading, got {rendered_lines:?}"
+            );
+        }
+
+        // Answering the outer JSON and block text hydrates the full output and clears the loading spinner.
+        let full_payload = json!({
+            "content": [{ "id": "c1", "type": "text", "text": "preview line", "full": { "id": "block:c1:full", "mimeType": "text/plain", "size": 4096 } }],
+            "display": {
+                "title": "Read README.md",
+                "blocks": [{ "type": "output", "text": "preview line", "full": { "id": "block:c1:full", "mimeType": "text/plain", "size": 4096 } }]
+            },
+            "text": "preview line"
+        });
+        let next_effects = answer_asset(
+            &mut store,
+            &req_id,
+            "tool:t-spill:full",
+            "application/json",
+            &full_payload.to_string(),
+        );
+        let block_req = request_for(&next_effects, "block:c1:full");
+        assert!(is_loading_asset(&store, "block:c1:full"));
+        answer_asset(
+            &mut store,
+            &block_req,
+            "block:c1:full",
+            "text/plain",
+            "hydrated full output line 1\nhydrated full output line 2",
+        );
+
+        let ctx = crate::ui::component::Ctx::new(&store, &theme, std::time::Instant::now(), 320.0);
+        let cell = store
+            .transcript
+            .get(&CellId::Tool("t-spill".into()))
+            .unwrap_or_else(|| panic!("missing tool cell"));
+        let tool = cell.tool().unwrap_or_else(|| panic!("not a tool"));
+        assert!(!crate::ui::cells::tool::is_loading_output(cell, tool, &ctx));
+        assert!(crate::ui::cells::animation(cell, &ctx).is_none());
+        let hydrated_lines: Vec<String> = crate::ui::cells::tool::layout(cell, tool, &ctx, 80)
+            .lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|s| s.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect();
+        assert!(
+            hydrated_lines
+                .iter()
+                .any(|row| row.contains("hydrated full output line 2")),
+            "expected hydrated full output in layout, got {hydrated_lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_missing_spilled_tool_asset_marks_output_unavailable() {
+        let failed_tool = json!({
+            "toolCallId": "t-gone",
+            "toolName": "bash",
+            "status": "failed",
+            "order": 4,
+            "text": "[Full tool data available]",
+            "display": {
+                "title": "Bash",
+                "outcome": { "text": "exit 1", "tone": "error" },
+                "blocks": [{ "type": "text", "text": "[Full tool data available]", "tone": "muted" }]
+            },
+            "full": { "id": "tool:t-gone:full", "mimeType": "application/json", "size": 70000 }
+        });
+        let (mut store, _) = snapshot_store(json!([]));
+        // Failed tools show their body immediately, so `ToolCompleted` asks for `asset.read` right away.
+        let effects = reduce(
+            &mut store,
+            event(
+                1,
+                json!({ "type": "tool.completed", "failed": true, "toolCallId": "t-gone", "toolName": "bash",
+                "order": 4, "text": "[Full tool data available]",
+                "display": failed_tool["display"], "full": failed_tool["full"] }),
+            ),
+        );
+        let req_id = request_for(&effects, "tool:t-gone:full");
+        reduce(
+            &mut store,
+            host(json!({ "type": "response", "id": req_id, "ok": false, "error": "gone" })),
+        );
+        let tool = store
+            .transcript
+            .get(&CellId::Tool("t-gone".into()))
+            .and_then(Cell::tool)
+            .unwrap_or_else(|| panic!("missing tool"));
+        assert!(tool.data.full.is_none());
+        assert_eq!(
+            tool.text,
+            "[Full tool output unavailable: tool:t-gone:full]"
+        );
     }
 }

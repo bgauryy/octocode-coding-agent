@@ -105,4 +105,33 @@ describe("event-loop stall recorder", () => {
 		await new Promise((resolve) => setImmediate(resolve));
 		expect(entries).toHaveLength(1);
 	});
+
+	it("shares one process-wide monitor across concurrent sessions without duplicating stalls", async () => {
+		const a = recorder();
+		const b = recorder();
+		await a.emit("agent_start");
+		await b.emit("agent_start");
+		await pause(60);
+		block(STALL_MS + 150);
+		await pause(60);
+		await a.emit("tool_execution_end", { toolName: "bash" });
+		await b.emit("tool_execution_end", { toolName: "read" });
+		await a.emit("agent_end");
+		// While `b` is still running, the shared monitor stays active and captures a second stall.
+		await pause(60);
+		block(STALL_MS + 150);
+		await pause(60);
+		await b.emit("agent_end");
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(a.entries).toHaveLength(1);
+		expect(a.entries[0].data).toMatchObject({ version: 1, during: "tool bash" });
+		expect(b.entries).toHaveLength(1);
+		expect(b.entries[0].data).toMatchObject({ version: 1, during: "turn" });
+		// Once the last watcher stopped, a block between runs is not recorded by the next run.
+		block(STALL_MS + 50);
+		await a.emit("agent_start");
+		await a.emit("agent_end");
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(a.entries).toHaveLength(1);
+	});
 });

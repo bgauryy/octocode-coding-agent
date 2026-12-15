@@ -1,4 +1,4 @@
-import type { ApplicationActivity } from "@octocodeai/octocode-contracts";
+import { formatTurnFilesSummary, type ApplicationActivity } from "@octocodeai/octocode-contracts";
 import { asRecord } from "@octocodeai/octocode-contracts/guards";
 import { Button } from "../ui/primitives.tsx";
 import { type AssetLoader, useAssetRead } from "./asset-expansion.tsx";
@@ -27,6 +27,13 @@ function CompactionDetail({ kind, data }: { kind: string; data: unknown }) {
 	return entries.length ? <dl className="session-activity-detail">{entries}</dl> : null;
 }
 
+/** A turn's file-touch rollup (`octocode-turn` `files`): one file by path, several by count; absent when none changed. */
+export function turnFilesLabel(data: unknown): string | undefined {
+	const root = asRecord(data);
+	if (root.customType !== "octocode-turn") return undefined;
+	return formatTurnFilesSummary(root.files);
+}
+
 /** Session notices share the same authenticated content reads as messages and tool results. */
 export function SessionActivityContent({
 	activity,
@@ -39,19 +46,27 @@ export function SessionActivityContent({
 }) {
 	const { full } = activity;
 	const json = full?.mimeType === "application/json";
-	const read = useAssetRead<unknown>(json ? full : undefined);
+	const read = useAssetRead<unknown>(json ? full : undefined, loadAsset);
 	const current = read.loaded;
 	const data = current ? current.value : activity.data;
+	const touched = turnFilesLabel(data);
 	return (
 		<>
 			<ExpandedText text={text} full={activity.fullText ?? (json ? undefined : full)} loadAsset={loadAsset} plain />
+			{touched && (
+				<p className="turn-files">
+					<span>{touched}</span> · <span className="muted">/rewind</span>
+				</p>
+			)}
 			<CompactionDetail kind={activity.kind} data={data} />
 			{data !== undefined && <JsonDetails label="Details" value={data} />}
 			{json && full && !current && (
 				<Button
 					size="sm"
 					loading={read.loading}
-					onClick={() => read.run(async (asset) => JSON.parse(await (await loadAsset(asset.id)).text()))}
+					onClick={() =>
+						read.run(async (asset, signal) => JSON.parse(await (await loadAsset(asset.id, signal)).text()))
+					}
 				>
 					Load full details
 				</Button>

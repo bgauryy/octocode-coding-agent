@@ -16,7 +16,7 @@ import type { AcpClientHost } from "../host-types.ts";
 import type { ExternalBackend, ExternalReply } from "@octocodeai/octocode-contracts/external";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { withAuthentication } from "./auth.ts";
-import { AcpError, AcpRefusal, timeoutSignal } from "./errors.ts";
+import { AcpError, AcpRefusal, timeoutSignal, withTimeout } from "./errors.ts";
 import { AcpDiagnostics, AcpOutput } from "./output.ts";
 import {
 	type AcpCapabilities,
@@ -128,80 +128,86 @@ export class AcpBackend implements ExternalBackend {
 		permission: AcpPermission,
 		signal?: AbortSignal,
 	): Promise<AcpBackend> {
-		const startup = AbortSignal.any([timeoutSignal(input.timeoutMs ?? 60_000), ...(signal ? [signal] : [])]);
-		startup.throwIfAborted();
-		const cwd = realpathSync(input.cwd);
-		if (!statSync(cwd).isDirectory()) throw new Error("ACP cwd must be a directory.");
-		if (!input.command.trim() || !input.vendor.trim())
-			throw new Error("ACP requires an executable and the real host vendor.");
-		await untilAborted(host.processTree.prepare(), startup);
-		startup.throwIfAborted();
-		const child = spawn(input.command, input.args ?? [], {
-			cwd,
-			// Never this process's own environment as is: the host removes its credentials and internal variables.
-			env: host.childEnv(input.vendor),
-			stdio: ["pipe", "pipe", "pipe"],
-			detached: process.platform !== "win32",
-			windowsHide: true,
-		});
-		host.processTree.adopt(child.pid);
-		const backend = new AcpBackend(host, child, cwd, input.sessionId ?? "", permission);
-		let phase = "initialize";
+		const { signal: startup, clear: clearStartup } = timeoutSignal(input.timeoutMs ?? 60_000, signal);
 		try {
-			const stream = ndJsonStream(
-				Writable.toWeb(child.stdin),
-				Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>,
-			);
-			const connection = client({ name: "octocode-external" })
-				.onRequest(methods.client.session.requestPermission, (ctx) => backend.requestPermission(ctx.params, ctx.signal))
-				.onNotification(methods.client.session.update, (ctx) => backend.update(ctx.params))
-				.connect(stream);
-			backend.connection = connection;
-			connection.signal.addEventListener(
-				"abort",
-				() => {
-					void backend.shutdown(new Error("ACP connection closed."));
-				},
-				{ once: true },
-			);
-			const initialization = await untilAborted(
-				connection.agent.request(methods.agent.initialize, {
-					protocolVersion: PROTOCOL_VERSION,
-					clientCapabilities: {},
-				}),
-				AbortSignal.any([startup, backend.lifetime.signal]),
-			);
-			if (initialization.protocolVersion !== PROTOCOL_VERSION)
-				throw new Error(`Unsupported ACP protocol version ${initialization.protocolVersion}.`);
-			const capabilities = initialization.agentCapabilities;
-			backend.currentCapabilities = acpCapabilities(capabilities);
-			const opened = await openOrResumeSession(
-				connection,
-				capabilities,
-				{ sessionId: input.sessionId, cwd, mcpServers: input.mcpServers ?? [], sessionMeta: input.sessionMeta },
-				startup,
-				(request) =>
-					withAuthentication(connection, initialization.authMethods, startup, request, input.authenticate !== false),
-				(nextPhase) => {
-					phase = nextPhase;
-				},
-			);
-			backend.currentSessionId = opened.sessionId;
-			backend.currentModels = opened.models;
-			backend.closeOnShutdown = capabilities?.sessionCapabilities?.close != null;
-			if (input.model) {
-				phase = backend.currentModels?.configId ? "session/set_config_option" : "session/set_model";
-				const refusal = modelRefusal(backend.currentModels, input.model);
-				if (refusal) throw new Error(refusal);
-				const { currentSessionId: id, currentModels: models } = backend;
-				backend.currentModels = await selectModel(connection, id, models!, input.model, startup);
-			}
 			startup.throwIfAborted();
-			backend.lifetime.signal.throwIfAborted();
-			return backend;
-		} catch (error) {
-			await backend.shutdown(error);
-			throw new Error(`ACP connection failed during ${phase}: ${errorMessage(error)}`, { cause: error });
+			const cwd = realpathSync(input.cwd);
+			if (!statSync(cwd).isDirectory()) throw new Error("ACP cwd must be a directory.");
+			if (!input.command.trim() || !input.vendor.trim())
+				throw new Error("ACP requires an executable and the real host vendor.");
+			await untilAborted(host.processTree.prepare(), startup);
+			startup.throwIfAborted();
+			const child = spawn(input.command, input.args ?? [], {
+				cwd,
+				// Never this process's own environment as is: the host removes its credentials and internal variables.
+				env: host.childEnv(input.vendor),
+				stdio: ["pipe", "pipe", "pipe"],
+				detached: process.platform !== "win32",
+				windowsHide: true,
+			});
+			host.processTree.adopt(child.pid);
+			const backend = new AcpBackend(host, child, cwd, input.sessionId ?? "", permission);
+			let phase = "initialize";
+			try {
+				const stream = ndJsonStream(
+					Writable.toWeb(child.stdin),
+					Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>,
+				);
+				const connection = client({ name: "octocode-external" })
+					.onRequest(methods.client.session.requestPermission, (ctx) =>
+						backend.requestPermission(ctx.params, ctx.signal),
+					)
+					.onNotification(methods.client.session.update, (ctx) => backend.update(ctx.params))
+					.connect(stream);
+				backend.connection = connection;
+				connection.signal.addEventListener(
+					"abort",
+					() => {
+						void backend.shutdown(new Error("ACP connection closed."));
+					},
+					{ once: true },
+				);
+				const initialization = await untilAborted(
+					connection.agent.request(methods.agent.initialize, {
+						protocolVersion: PROTOCOL_VERSION,
+						clientCapabilities: {},
+					}),
+					AbortSignal.any([startup, backend.lifetime.signal]),
+				);
+				if (initialization.protocolVersion !== PROTOCOL_VERSION)
+					throw new Error(`Unsupported ACP protocol version ${initialization.protocolVersion}.`);
+				const capabilities = initialization.agentCapabilities;
+				backend.currentCapabilities = acpCapabilities(capabilities);
+				const opened = await openOrResumeSession(
+					connection,
+					capabilities,
+					{ sessionId: input.sessionId, cwd, mcpServers: input.mcpServers ?? [], sessionMeta: input.sessionMeta },
+					startup,
+					(request) =>
+						withAuthentication(connection, initialization.authMethods, startup, request, input.authenticate !== false),
+					(nextPhase) => {
+						phase = nextPhase;
+					},
+				);
+				backend.currentSessionId = opened.sessionId;
+				backend.currentModels = opened.models;
+				backend.closeOnShutdown = capabilities?.sessionCapabilities?.close != null;
+				if (input.model) {
+					phase = backend.currentModels?.configId ? "session/set_config_option" : "session/set_model";
+					const refusal = modelRefusal(backend.currentModels, input.model);
+					if (refusal) throw new Error(refusal);
+					const { currentSessionId: id, currentModels: models } = backend;
+					backend.currentModels = await selectModel(connection, id, models!, input.model, startup);
+				}
+				startup.throwIfAborted();
+				backend.lifetime.signal.throwIfAborted();
+				return backend;
+			} catch (error) {
+				await backend.shutdown(error);
+				throw new Error(`ACP connection failed during ${phase}: ${errorMessage(error)}`, { cause: error });
+			}
+		} finally {
+			clearStartup();
 		}
 	}
 
@@ -219,60 +225,64 @@ export class AcpBackend implements ExternalBackend {
 			...(options.signal ? [options.signal] : []),
 		]);
 		const deadline = timeoutSignal(options.timeoutMs);
-		const signal = AbortSignal.any([requestSignal, deadline]);
-		if (signal.aborted) throw new AcpRefusal("ACP prompt aborted before it was sent.");
-		const turn: Turn = {
-			controller,
-			protocolCancel: new AbortController(),
-			signal,
-			output: new AcpOutput(this.host.saveOutput, this.host.redact),
-			onUpdate: options.onUpdate,
-		};
-		this.active = turn;
-		// A timed-out request can still emit session-scoped updates. Ask the peer to cancel, keep the slot while it
-		// settles within the grace window, and terminate the connection if it stays wedged.
-		let settled = false;
-		let clearTimeoutReap: (() => void) | undefined;
-		const cancelled = () => void this.terminatePrompt(options.signal?.reason);
-		options.signal?.addEventListener("abort", cancelled, { once: true });
-		const pending = this.connection.agent
-			.request(
-				methods.agent.session.prompt,
-				{ sessionId: this.sessionId, prompt: promptBlocks(text, options.images) },
-				// Local cancellation invalidates the turn immediately; protocol cancellation waits for owned-tree capture.
-				{ cancellationSignal: turn.protocolCancel.signal },
-			)
-			.finally(() => {
-				settled = true;
-				clearTimeoutReap?.();
-				options.signal?.removeEventListener("abort", cancelled);
-				if (this.active === turn) this.active = undefined;
-			});
 		try {
-			const response = await untilAborted(pending, signal);
-			return turn.output.reply(response);
-		} catch (error) {
-			if (deadline.aborted && !requestSignal.aborted) {
-				if (!settled) {
-					clearTimeoutReap = reapTimedOutTurn(
-						this.connection,
-						this.sessionId,
-						this.lifetime.signal,
-						this.host.processTree.graceMs * 2,
-						() => {
-							if (!settled) void this.terminatePrompt(new Error("ACP prompt timed out"));
-						},
-					);
+			const signal = AbortSignal.any([requestSignal, deadline.signal]);
+			if (signal.aborted) throw new AcpRefusal("ACP prompt aborted before it was sent.");
+			const turn: Turn = {
+				controller,
+				protocolCancel: new AbortController(),
+				signal,
+				output: new AcpOutput(this.host.saveOutput, this.host.redact),
+				onUpdate: options.onUpdate,
+			};
+			this.active = turn;
+			// A timed-out request can still emit session-scoped updates. Ask the peer to cancel, keep the slot while it
+			// settles within the grace window, and terminate the connection if it stays wedged.
+			let settled = false;
+			let clearTimeoutReap: (() => void) | undefined;
+			const cancelled = () => void this.terminatePrompt(options.signal?.reason);
+			options.signal?.addEventListener("abort", cancelled, { once: true });
+			const pending = this.connection.agent
+				.request(
+					methods.agent.session.prompt,
+					{ sessionId: this.sessionId, prompt: promptBlocks(text, options.images) },
+					// Local cancellation invalidates the turn immediately; protocol cancellation waits for owned-tree capture.
+					{ cancellationSignal: turn.protocolCancel.signal },
+				)
+				.finally(() => {
+					settled = true;
+					clearTimeoutReap?.();
+					options.signal?.removeEventListener("abort", cancelled);
+					if (this.active === turn) this.active = undefined;
+				});
+			try {
+				const response = await untilAborted(pending, signal);
+				return turn.output.reply(response);
+			} catch (error) {
+				if (deadline.signal.aborted && !requestSignal.aborted) {
+					if (!settled) {
+						clearTimeoutReap = reapTimedOutTurn(
+							this.connection,
+							this.sessionId,
+							this.lifetime.signal,
+							this.host.processTree.graceMs * 2,
+							() => {
+								if (!settled) void this.terminatePrompt(new Error("ACP prompt timed out"));
+							},
+						);
+					}
+				} else {
+					await this.terminatePrompt(error);
 				}
-			} else {
-				await this.terminatePrompt(error);
+				throw new AcpError(
+					`ACP prompt failed: ${errorMessage(error)}`,
+					turn.output.reply(),
+					this.stderr.toString(),
+					error,
+				);
 			}
-			throw new AcpError(
-				`ACP prompt failed: ${errorMessage(error)}`,
-				turn.output.reply(),
-				this.stderr.toString(),
-				error,
-			);
+		} finally {
+			deadline.clear();
 		}
 	}
 
@@ -344,9 +354,8 @@ export class AcpBackend implements ExternalBackend {
 		if (!this.closeOnShutdown || !connection || connection.signal.aborted) return;
 		this.closeOnShutdown = false;
 		try {
-			await untilAborted(
-				connection.agent.request(methods.agent.session.close, { sessionId: this.sessionId }),
-				timeoutSignal(this.host.processTree.graceMs),
+			await withTimeout(this.host.processTree.graceMs, (signal) =>
+				untilAborted(connection.agent.request(methods.agent.session.close, { sessionId: this.sessionId }), signal),
 			);
 		} catch {
 			/* The peer may be gone or slow; stopping the owned process is authoritative. */
@@ -361,10 +370,13 @@ export class AcpBackend implements ExternalBackend {
 				await this.host.processTree.stop(this.child.pid, async () => {
 					turn?.protocolCancel.abort(reason);
 					if (cancel && this.connection && !this.connection.signal.aborted) {
+						const connection = this.connection;
 						try {
-							await untilAborted(
-								this.connection.agent.notify(methods.agent.session.cancel, { sessionId: this.sessionId }),
-								timeoutSignal(this.host.processTree.graceMs),
+							await withTimeout(this.host.processTree.graceMs, (signal) =>
+								untilAborted(
+									connection.agent.notify(methods.agent.session.cancel, { sessionId: this.sessionId }),
+									signal,
+								),
 							);
 						} catch {
 							/* Owned tree shutdown is authoritative when cancellation cannot be sent. */

@@ -334,8 +334,10 @@ fn compaction(message: &Message, ctx: &Ctx<'_>) -> Summary {
 }
 
 /// `archive: segment 3 · /home/x/.octocode/archive` with its folder as `shortPath`.
+const HOST_RECORD_SEPARATOR: &str = " · ";
+
 fn shorten_record(record: &str, cwd: &str, home: Option<&str>) -> String {
-    if let Some((head, path)) = record.split_once(" · ") {
+    if let Some((head, path)) = record.split_once(HOST_RECORD_SEPARATOR) {
         return format!("{head}{}{}", glyphs::set().sep, short_path(path, cwd, home));
     }
     match record.split_once(": ") {
@@ -995,7 +997,7 @@ mod tests {
         let closed = drawn("agent-report", false, 80);
         assert_eq!(
             closed[1],
-            " \u{25cf} \u{25c8} Agent(general-0001 \u{b7} fix login flow) \u{b7} background \u{b7} 3s"
+            " \u{25cf} Agent(general-0001 \u{b7} fix login flow) \u{b7} background \u{b7} 3s"
         );
         assert!(!closed.join("\n").contains("Fix login"));
         let open = drawn("agent-report", true, 80).join("\n");

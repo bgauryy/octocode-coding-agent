@@ -21,32 +21,6 @@ export interface RustTokenUsage {
 	readonly totalTokens: number;
 }
 
-interface AgentPresence {
-	agentId: string;
-	runId: string;
-	role: string;
-	status: string;
-	phase: string;
-	requests: number;
-	totalTokens: number;
-	updatedAtMs: number;
-}
-
-interface AgentEvent {
-	runId: string;
-	agentId: string;
-	kind: string;
-	detail: string;
-	createdAtMs: number;
-}
-
-interface SqliteMuxHandle {
-	write(presence: AgentPresence[], events?: AgentEvent[] | null): void;
-	listPresence(): AgentPresence[];
-	/** Later calls throw. */
-	close(): void;
-}
-
 /** One pool event with its routing keys beside the JSON line. */
 export interface NapiRoutedFrame {
 	/** The run the event belongs to; absent for events that name no run (`pong`, `host_cancel`). */
@@ -288,7 +262,6 @@ export interface RustCoreNapiAddon {
 		maxEdits?: number,
 	): { value: string; count: number; added: boolean; removed: boolean }[] | null;
 	fileFindAllOccurrences(content: string, oldText: string): number[];
-	SqliteMuxHandle: new (path?: string | null) => SqliteMuxHandle;
 	NapiPoolHandle: new (
 		maxConcurrency?: number | null,
 		shellConcurrency?: number | null,

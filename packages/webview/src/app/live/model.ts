@@ -3,6 +3,7 @@ import { asRecord } from "@octocodeai/octocode-contracts/guards";
 import type { WorkspaceEvent } from "@octocodeai/octocode-contracts/workspace";
 import { stripTerminalSequences as stripAnsi } from "@octocodeai/octocode-common/ansi";
 import type { FeedEvent } from "@octocodeai/octocode-projections";
+import { type FeedEntry, groupFeed, isToolEvent } from "./group-feed.ts";
 import { type JobPhase, jobPhaseOf } from "./phase-words.ts";
 export { ApplicationProjection, type FeedEvent } from "@octocodeai/octocode-projections";
 
@@ -166,16 +167,8 @@ export class EventInterner {
 	}
 }
 
-export type FeedEntry =
-	| { kind: "event"; event: WorkspaceEvent }
-	| { kind: "tools"; id: number; events: WorkspaceEvent[]; summary: ToolSummary };
-interface ToolSummary {
-	total: number;
-	running: number;
-	failed: number;
-	done: number;
-	notRun: number;
-}
+export { type FeedEntry, groupFeed };
+
 /** The provider / model label a message carries. */
 export function modelLabel(message: FeedEvent["message"]): string | undefined {
 	return message?.model ? [message.provider, message.model].filter(Boolean).join(" / ") : undefined;
@@ -192,39 +185,6 @@ export function modelChanges(events: readonly FeedEvent[]): ReadonlySet<FeedEven
 		changed.add(event.id);
 	}
 	return changed;
-}
-
-const isTool = (event: WorkspaceEvent) => event.type.startsWith("tool.");
-
-/** Runs of two or more consecutive tool events collapse into one group, keyed by its first event. */
-export function groupFeed(source: readonly FeedEvent[], showEmbedded = false): FeedEntry[] {
-	const events = showEmbedded ? source : source.filter((event) => !event.embedded);
-	const entries: FeedEntry[] = [];
-	for (let i = 0; i < events.length;) {
-		let end = i;
-		while (end < events.length && isTool(events[end])) end++;
-		if (end - i >= 2) {
-			const run = events.slice(i, end);
-			const running = run.filter((event) => event.type === "tool.start").length;
-			entries.push({
-				kind: "tools",
-				id: run[0].id,
-				events: run,
-				summary: {
-					total: run.length,
-					running,
-					failed: run.filter(isFailed).length,
-					done: run.length - running,
-					notRun: run.filter(isNotRun).length,
-				},
-			});
-			i = end;
-		} else {
-			entries.push({ kind: "event", event: events[i] });
-			i++;
-		}
-	}
-	return entries;
 }
 
 export { EVENT_LIMIT, mergeEvents } from "./merge-events.ts";
@@ -290,7 +250,7 @@ export interface TerminalEntry {
 }
 /** Tool events as a chronological transcript: the first line names the command, the rest is its output. */
 export function terminalEntries(events: readonly FeedEvent[]): TerminalEntry[] {
-	return events.filter(isTool).map((event) => {
+	return events.filter(isToolEvent).map((event) => {
 		const [name, ...output] = toolHeadline(event);
 		const hint = hintOf(event);
 		return {

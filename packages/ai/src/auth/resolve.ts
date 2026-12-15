@@ -1,6 +1,7 @@
 import type { ProviderEnv } from "../types.ts";
 import { isUnreadableKeychainStub, KEYCHAIN_UNREADABLE_MESSAGE, normalizeEndpointHost } from "./endpoint.ts";
 import { isActiveCredential } from "./helpers.ts";
+import { withTimeoutSignal } from "@octocodeai/octocode-common/abort";
 import { operationSignal, raceWithAbortSignal } from "../utils/abort.ts";
 import { ModelsError } from "../utils/models-error.ts";
 
@@ -144,7 +145,9 @@ export async function refreshStoredOAuthCredential(
 					throw rejectedRefreshError(providerId, current.refreshRejected.at);
 				}
 				try {
-					const refreshed = await oauth.refresh(current, AbortSignal.timeout(DEFAULT_OAUTH_REFRESH_TIMEOUT_MS));
+					const refreshed = await withTimeoutSignal(DEFAULT_OAUTH_REFRESH_TIMEOUT_MS, undefined, (refreshSignal) =>
+						oauth.refresh(current, refreshSignal),
+					);
 					if (!refreshed.refreshRejected) return refreshed;
 					const { refreshRejected: _stale, ...clean } = refreshed;
 					return clean;
