@@ -34,8 +34,6 @@ interface ModelsDevPrice {
 
 /** A model's price, with the context-size tiers that change it. */
 interface ModelsDevModelCost extends ModelsDevPrice {
-	/** @deprecated models.dev keeps it for older readers; `tiers` holds the exact threshold. */
-	context_over_200k?: ModelsDevPrice;
 	tiers?: (ModelsDevPrice & { tier: { type: "context"; size: number } })[];
 }
 
