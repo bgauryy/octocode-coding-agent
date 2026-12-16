@@ -53,13 +53,13 @@ const notes = (lines: number) =>
 /** About 44k estimated tokens (the agent counts 2.5 characters per token for the scripted model). */
 const FILLER = notes(2000);
 /**
- * About 52k estimated tokens: the provider count after T2 (about 38.7k with the current thin declarations) plus this
+ * About 50k estimated tokens: the provider count after T2 (about 38.7k with the current thin declarations) plus this
  * turn passes the 96k window's 86,400 usable tokens, so the agent compacts on its own, and the full window leaves no
  * room for a summary inside the session's request: it is written by the standalone compactor these checks read. The
  * system prompt, tools and this turn alone stay under the reply reserve, which leaves the compactor room for a summary;
  * a much larger turn leaves none and the turn fails.
  */
-const OVERFLOW = notes(2400);
+const OVERFLOW = notes(2100);
 const TURNS = [
 	`T1 read a.txt\n${FILLER}`,
 	"T2 connect docs and search it",
