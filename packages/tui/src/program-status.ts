@@ -16,10 +16,7 @@ export interface ProgramStatus {
 	message?: string;
 }
 
-/** Feature detection query. A supporting terminal replies with the same body. */
-export const PROGRAM_STATUS_QUERY = "\x1b]7501;?\x1b\\";
-
-/** The reply to {@link PROGRAM_STATUS_QUERY}. Later spec revisions may add pairs after the `?`. */
+/** Whether `sequence` is a reply to the feature-detection query `OSC 7501 ; ?`. Later spec revisions may add pairs after the `?`. */
 export function isProgramStatusReply(sequence: string): boolean {
 	return /^\x1b\]7501;\?[^\x07\x1b]*(?:\x07|\x1b\\)$/.test(sequence);
 }

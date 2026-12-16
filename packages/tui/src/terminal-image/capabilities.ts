@@ -12,6 +12,4 @@ export {
 	setCapabilities,
 	setCapabilityOverrides,
 	setCellDimensions,
-	setProbedImageProtocol,
-	shouldProbeKittyGraphics,
 } from "@octocodeai/octocode-common/terminal-capabilities";

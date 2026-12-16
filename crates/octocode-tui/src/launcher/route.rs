@@ -41,6 +41,9 @@ fn route_with(routes: &Routes, argv: &[String], terminal: bool, no_input_env: bo
     if !terminal || no_input_env {
         return Route::Node;
     }
+    if opens_settings(argv) {
+        return Route::Terminal;
+    }
     // A lone lowercase word is a mistyped command, which Node answers (`looksLikeMistypedSubcommand`).
     if let [only] = argv
         && is_command_like(only)
@@ -59,6 +62,17 @@ fn route_with(routes: &Routes, argv: &[String], terminal: bool, no_input_env: bo
         }
     }
     Route::Terminal
+}
+
+/// `octocode configuration` or `octocode settings` with no verb: the settings list is drawn by the terminal UI
+/// (`--open settings`). A verb, `--json` or `--help` is Node's alone.
+pub fn opens_settings(argv: &[String]) -> bool {
+    matches!(
+        argv.first().map(String::as_str),
+        Some("configuration" | "settings")
+    ) && argv[1..]
+        .iter()
+        .all(|word| matches!(word.as_str(), "--local" | "-l" | "--trust"))
 }
 
 fn is_command_like(word: &str) -> bool {
@@ -190,6 +204,28 @@ mod tests {
         ] {
             assert_eq!(routed(words), Route::Node, "{words:?}");
         }
+    }
+
+    #[test]
+    fn a_bare_configuration_start_opens_the_settings_screen() {
+        for words in [
+            &["configuration"][..],
+            &["settings"],
+            &["configuration", "--local"],
+            &["settings", "-l", "--trust"],
+        ] {
+            assert_eq!(routed(words), Route::Terminal, "{words:?}");
+            assert!(opens_settings(&args(words)), "{words:?}");
+        }
+        for words in [
+            &["configuration", "list"][..],
+            &["configuration", "--json"],
+            &["settings", "--help"],
+            &["configuration", "set", "theme", "dark"],
+        ] {
+            assert_eq!(routed(words), Route::Node, "{words:?}");
+        }
+        assert_eq!(route(&args(&["configuration"]), false, false), Route::Node);
     }
 
     #[test]

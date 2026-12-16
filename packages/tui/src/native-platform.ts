@@ -4,7 +4,7 @@ import { getNativeModuleCandidates } from "./native-module-path.ts";
 
 const cjsRequire = createRequire(import.meta.url);
 
-export type ModifierKey = "shift" | "command" | "control" | "option";
+type ModifierKey = "shift" | "command" | "control" | "option";
 
 export interface NativeClipboard {
 	/** Undefined means unavailable, null means no text; transfer failures reject. */

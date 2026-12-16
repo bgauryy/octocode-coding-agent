@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { StdinBuffer } from "../src/stdin-buffer.ts";
-import type { Terminal } from "../src/terminal.ts";
+import type { Terminal } from "../src/terminal/types.ts";
 import { animationClock } from "@octocodeai/octocode-common/terminal-colors";
 import { FENCE_PROBE, FENCE_REPLY } from "../src/tui/latency-fence.ts";
 import { RenderScheduler } from "../src/tui/render-scheduler.ts";

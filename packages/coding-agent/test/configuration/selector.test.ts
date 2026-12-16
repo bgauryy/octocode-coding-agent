@@ -1,146 +1,101 @@
-import { stripVTControlCharacters } from "node:util";
 import "../../src/octocode/mcp-host/core-install.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ConfigEntry, ConfigOp, ConfigResult } from "../../src/configuration/index.ts";
-import { ConfigurationSelectorComponent } from "../../src/theme/configuration-selector.ts";
-import { initTheme } from "../../src/theme/theme.ts";
+import { servePreSession } from "../../src/modes/rust-tui/pre-session.ts";
+import { fakeClient } from "../helpers/fake-terminal-client.ts";
 import { type Sandbox, createSandbox } from "../discovery/fixtures.ts";
-import { configuration, globalSettingsFile, projectSettingsFile, readJson } from "./helpers.ts";
+import { configuration, context, globalSettingsFile, projectSettingsFile, readJson } from "./helpers.ts";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 let sandbox: Sandbox;
+let rig: ReturnType<typeof fakeClient>;
 beforeEach(() => {
 	sandbox = createSandbox();
-	initTheme("dark", false);
 });
-afterEach(() => sandbox.cleanup());
+afterEach(() => {
+	rig?.hangUp();
+	sandbox.cleanup();
+});
 
-async function open(trusted = true) {
+/** `octocode configuration` on a pre-session client: the catalog is served until the client goes away. */
+function configure(trusted = true) {
+	rig = fakeClient();
+	const ctx = context(sandbox, { trusted });
 	const catalog = configuration(sandbox, { trusted });
-	const selector = new ConfigurationSelectorComponent({
-		entries: await catalog.list({ kinds: ["tool"] }),
-		apply: (op) => catalog.apply(op),
-		get: (id) => catalog.get(id),
-		onClose: vi.fn(),
-		requestRender: vi.fn(),
-		projectAvailable: trusted,
-	});
-	return selector;
+	const served = servePreSession(
+		rig.client,
+		{ settings: ctx.settings, cwd: sandbox.cwd, configuration: { catalog } },
+		(screen) => screen.configure(),
+	);
+	let next = 0;
+	const ask = async (frame: Record<string, unknown>) => {
+		const id = `c${++next}`;
+		rig.say({ ...frame, id } as never);
+		return vi.waitFor(() => {
+			const found = rig.sent.find((sent) => sent.type === "response" && sent.id === id);
+			if (!found) throw new Error("no response yet");
+			return found as { ok: true; data: any } | { ok: false; error: string };
+		});
+	};
+	return { ask, served };
 }
 
-describe("configuration selector", () => {
-	it("filters by typing, toggles with Enter and writes the scope Tab chose", async () => {
-		const selector = await open();
-		for (const key of "timer") selector.handleInput(key);
-		const text = () => stripVTControlCharacters(selector.render(120).join("\n"));
-		expect(text()).toContain("tool:timer");
-		expect(text()).not.toContain("tool:backlog");
-		selector.handleInput("\r");
-		await vi.waitFor(() => expect(readJson(globalSettingsFile(sandbox))?.defaultTools).toEqual(["-timer"]));
-		expect(text()).toContain("applies in the next session");
-		selector.handleInput("\t");
-		expect(selector.getScope()).toBe("project");
-		// The project row starts from the value that applies (off, from the global file), so Enter turns it on there.
-		expect(text()).toContain("tool:timer");
-		expect(text()).not.toContain("tool:backlog");
-		selector.handleInput("\r");
-		await vi.waitFor(() => expect(readJson(projectSettingsFile(sandbox))?.defaultTools).toEqual(["+timer"]));
-	});
-
-	it("shows the active scope when a change to the previous scope finishes", async () => {
-		const catalog = configuration(sandbox);
-		await catalog.apply({ verb: "enable", id: "tool:timer", scope: "project" });
-		let release!: () => void;
-		const pending = new Promise<void>((resolve) => {
-			release = resolve;
+describe("configuration on the terminal client's settings list", () => {
+	it("lists the catalog's rows and writes the scope the client names", async () => {
+		const { ask, served } = configure();
+		const listed = await ask({ type: "settings.list" });
+		expect(listed.ok && listed.data.settings.find((row: any) => row.key === "tool:timer")).toMatchObject({
+			kind: "boolean",
+			value: true,
 		});
-		const render = vi.fn();
-		const selector = new ConfigurationSelectorComponent({
-			entries: await catalog.list({ kinds: ["tool"] }),
-			apply: async (op) => {
-				await pending;
-				return catalog.apply(op);
-			},
-			get: (id) => catalog.get(id),
-			onClose: vi.fn(),
-			requestRender: render,
-			projectAvailable: true,
+		expect(await ask({ type: "settings.set", key: "tool:timer", value: false })).toMatchObject({ ok: true });
+		expect(readJson(globalSettingsFile(sandbox))?.defaultTools).toEqual(["-timer"]);
+		// The project's list starts from the value that applies (off, from the global file): turning it on writes there.
+		const project = await ask({ type: "settings.list", scope: "project" });
+		expect(project.ok && project.data.settings.find((row: any) => row.key === "tool:timer")).toMatchObject({
+			value: false,
 		});
-		for (const key of "timer") selector.handleInput(key);
-		selector.handleInput("\r");
-		selector.handleInput("\t");
-		release();
-		await vi.waitFor(() => expect(readJson(globalSettingsFile(sandbox))?.defaultTools).toEqual(["-timer"]));
-		await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(2));
-		const text = stripVTControlCharacters(selector.render(120).join("\n"));
-		expect(selector.getScope()).toBe("project");
-		expect(text).toMatch(/tool:timer +on/);
+		expect(await ask({ type: "settings.set", key: "tool:timer", value: true, scope: "project" })).toMatchObject({
+			ok: true,
+		});
 		expect(readJson(projectSettingsFile(sandbox))?.defaultTools).toEqual(["+timer"]);
+		rig.hangUp();
+		await served;
 	});
 
-	it("keeps a filtered selected setting while switching scopes", async () => {
-		const selector = await open();
-		for (const key of "tool:") selector.handleInput(key);
-		selector.handleInput("\x1b[B");
-		selector.handleInput("\x1b[B");
-		const selected = () => stripVTControlCharacters(selector.render(120).join("\n")).match(/^› (\S+)/m)?.[1];
-		const id = selected();
-		expect(id).toBeDefined();
-		selector.handleInput("\t");
-		expect(selected()).toBe(id);
-		selector.handleInput("\t");
-		expect(selected()).toBe(id);
+	it("sends one host.meta after a write and refuses an unknown key", async () => {
+		const { ask } = configure();
+		const metas = () => rig.sent.filter((frame) => frame.type === "host.meta").length;
+		await tick();
+		const before = metas();
+		await ask({ type: "settings.set", key: "tool:timer", value: false });
+		expect(metas()).toBe(before + 1);
+		expect(await ask({ type: "settings.set", key: "no:such", value: true })).toMatchObject({ ok: false });
 	});
 
-	it("shows a held-back entry's state where on and off show, and Enter still flips its switch", async () => {
-		const held = "not checked: off until you approve it in /security";
-		let on = true;
-		const entry = (): ConfigEntry => ({
-			id: "mcp:fresh",
-			kind: "mcp",
-			label: "fresh",
-			valueType: { type: "toggle" },
-			value: on,
-			...(on ? { state: held } : {}),
-			scopes: { global: on },
-			setBy: "global",
-			appliesWhen: "next-session",
-		});
-		const apply = vi.fn(async (op: ConfigOp): Promise<ConfigResult> => {
-			on = op.verb === "enable";
-			return {
-				status: "applied",
-				id: op.id,
-				verb: "enable",
-				scope: "global",
-				appliesWhen: "next-session",
-				message: "ok",
-			};
-		});
-		const selector = new ConfigurationSelectorComponent({
-			entries: [entry()],
-			apply,
-			get: async () => entry(),
-			onClose: vi.fn(),
-			requestRender: vi.fn(),
-			projectAvailable: false,
-		});
-		const text = () => stripVTControlCharacters(selector.render(120).join("\n"));
-		expect(text()).toMatch(new RegExp(`mcp:fresh +${held}`));
-		selector.handleInput("\r");
-		await vi.waitFor(() =>
-			expect(apply).toHaveBeenLastCalledWith({ verb: "disable", id: "mcp:fresh", scope: "global" }),
-		);
-		await vi.waitFor(() => expect(text()).toMatch(/mcp:fresh +off/));
-		selector.handleInput("\r");
-		await vi.waitFor(() =>
-			expect(apply).toHaveBeenLastCalledWith({ verb: "enable", id: "mcp:fresh", scope: "global" }),
-		);
-		await vi.waitFor(() => expect(text()).toMatch(new RegExp(`mcp:fresh +${held}`)));
+	it("refuses a project write when the folder is not trusted", async () => {
+		const { ask } = configure(false);
+		const refused = await ask({ type: "settings.set", key: "tool:timer", value: false, scope: "project" });
+		expect(refused).toMatchObject({ ok: false });
+		expect(readJson(projectSettingsFile(sandbox))).toBeUndefined();
 	});
 
-	it("keeps global scope when the folder is not trusted", async () => {
-		const selector = await open(false);
-		selector.handleInput("\t");
-		expect(selector.getScope()).toBe("global");
+	it("saves a theme the picker chooses and only previews one the cursor passes", async () => {
+		const { ask } = configure();
+		expect(await ask({ type: "themes.list" })).toMatchObject({ ok: true });
+		expect(await ask({ type: "theme.set", name: "light", preview: true })).toMatchObject({ ok: true });
+		expect(readJson(globalSettingsFile(sandbox))?.theme).toBeUndefined();
+		expect(await ask({ type: "theme.set", name: "light" })).toMatchObject({ ok: true });
+		await tick();
+		expect(readJson(globalSettingsFile(sandbox))?.theme).toBe("light");
+	});
+
+	it("serves no settings without a catalog", async () => {
+		rig = fakeClient();
+		void servePreSession(rig.client, { settings: context(sandbox).settings, cwd: sandbox.cwd }, (s) => s.configure());
+		await tick();
+		rig.say({ type: "settings.list", id: "x" });
+		await tick();
+		expect(rig.sent.find((sent) => sent.type === "response" && sent.id === "x")).toMatchObject({ ok: false });
 	});
 });

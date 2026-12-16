@@ -31,7 +31,9 @@ use ratatui::crossterm::event::{Event, KeyEventKind};
 use serde_json::Value;
 use tokio::sync::mpsc;
 
-use crate::store::{Action, Effect, NoticeLevel, Outgoing, Store, reduce};
+use crate::store::{
+    Action, Effect, NoticeLevel, Outgoing, OverlayAction, OverlayKind, Store, reduce,
+};
 use crate::terminal::input::reader::{Reader, ReaderEvent};
 use crate::terminal::input::{Input, KeyMode, Reply, Timing};
 use crate::terminal::output::Output;
@@ -66,6 +68,8 @@ pub struct Args {
     pub debug_log: Option<PathBuf>,
     /// The questions before a session (`--pre-session`): only the host's dialogs, no session chrome.
     pub pre_session: bool,
+    /// `--open settings`: the settings list is the whole screen (`octocode configuration`); closing it ends the client.
+    pub open_settings: bool,
     /// The launcher started the host (`launcher.rs`): the host's end is the launcher's to report.
     pub owns_host: bool,
     /// Regular mode (`--inline`): the main screen and its scrollback instead of the alternate screen.
@@ -84,6 +88,7 @@ impl Args {
                 "--images" => parsed.images = true,
                 "--inline" => parsed.inline = true,
                 "--pre-session" => parsed.pre_session = true,
+                "--open" => parsed.open_settings = args.next().as_deref() == Some("settings"),
                 "--debug-log" => parsed.debug_log = args.next().map(PathBuf::from),
                 _ => {}
             }

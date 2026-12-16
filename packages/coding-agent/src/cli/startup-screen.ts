@@ -1,3 +1,4 @@
+import type { ConfigCatalog } from "../configuration/index.ts";
 import type { SettingsManager } from "../core/settings-manager.ts";
 import { openPreSession, type PreSessionHandle, type PreSessionScreen } from "../modes/rust-tui/pre-session.ts";
 import { hostChannelFd } from "../modes/rust-tui/host-channel.ts";
@@ -57,4 +58,24 @@ export async function closeStartupScreen(): Promise<void> {
 	const open = shared;
 	shared = undefined;
 	await (await open)?.close();
+}
+
+/**
+ * Shows the settings list (`octocode configuration`) on the client's screen and resolves when the person closes it.
+ * `false` when there is no screen (the caller lists the settings as lines).
+ */
+export async function configureOnStartupScreen(
+	settings: SettingsManager,
+	cwd: string,
+	catalog: ConfigCatalog,
+): Promise<boolean> {
+	if (!startupScreenAvailable()) return false;
+	const handle = await openPreSession({ settings, cwd, configuration: { catalog } });
+	if (!handle) return false;
+	try {
+		await handle.screen.configure();
+	} finally {
+		await handle.close();
+	}
+	return true;
 }

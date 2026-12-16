@@ -103,7 +103,7 @@ const settings = new SettingsList(
 Inline images use the Kitty graphics protocol (Kitty, Ghostty, WezTerm) or iTerm2 inline images; other terminals, and data that is not plain base64, get a text placeholder. `ImageOptions`: `maxWidthCells`, `maxHeightCells`, `filename`. Dimensions come from the header; `setImageTranscoder()` converts formats a terminal cannot show.
 
 - `getCapabilities().images` is `"kitty"`, `"iterm2"` or `null`, from environment hints such as `TERM=xterm-kitty`.
-- On interactive stdin and stdout, `ProcessTerminal` sends a one-pixel Kitty query that shares the device-attributes sentinel. `OK` enables Kitty; an error or an unacknowledged reply disables it; no reply keeps the environment guess. Nothing is shown or stored. Redirected streams, tmux/screen, Rex and iTerm2 terminals skip it.
+- On interactive stdin and stdout, a `Terminal` implementation may send a one-pixel Kitty query that shares the device-attributes sentinel. `OK` enables Kitty; an error or an unacknowledged reply disables it; no reply keeps the environment guess. Nothing is shown or stored. Redirected streams, tmux/screen, Rex and iTerm2 terminals skip it.
 - `OCTOCODE_IMAGE_PROTOCOL=kitty|iterm2|none` forces a choice (`auto` keeps detection); explicit capability overrides win.
 - A capability change (the `Terminal.start` third callback) invalidates components, re-queries cell size and repaints. Components that pick image or text at construction should re-decide in `invalidate()`.
 - `TuiAltScreen` supports Kitty images with vertical cropping, but draws iTerm2 images as text (iTerm2 cannot delete or crop placements while scrolling); `TuiMainScreen` still draws them. tmux: [images in tmux](input-and-terminal.md#images-in-tmux).

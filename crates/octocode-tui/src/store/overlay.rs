@@ -279,6 +279,9 @@ pub fn reduce(store: &mut Store, action: OverlayAction) -> Vec<Effect> {
                 .find(|entry| entry.id == id)
                 .map(|entry| entry.kind.clone());
             store.overlay.remove(id);
+            if store.app.exit_when_closed && store.overlay.stack.is_empty() {
+                store.app.quit = true;
+            }
             match kind {
                 Some(OverlayKind::UiDialog { request_id }) => {
                     vec![Effect::Send(ClientFrame::UiResponse {

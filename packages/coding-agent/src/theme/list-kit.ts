@@ -4,7 +4,7 @@
  * names its search.
  */
 
-import { type ListView, type ListViewTheme, truncateToWidth, visibleWidth } from "@octocodeai/octocode-tui";
+import { type ListView, type ListViewTheme, truncateToWidth } from "@octocodeai/octocode-tui";
 import { keyText, noMatchMessage, type RankedHint } from "./theme-tui-helpers.ts";
 import { selectedText } from "./gradients.ts";
 import { theme } from "./theme.ts";
@@ -81,10 +81,4 @@ export function dialogHints(enterVerb: string, cancelVerb = "cancel"): RankedHin
 		[keyText("tui.select.confirm"), enterVerb, 1],
 		[keyText("tui.select.cancel"), cancelVerb, 0],
 	];
-}
-
-/** The label column width for `labels`: the widest, between `min` and `max`. */
-export function labelColumn(labels: readonly string[], min: number, max: number): number {
-	const widest = labels.reduce((width, label) => Math.max(width, visibleWidth(plainText(label))), 0);
-	return Math.max(min, Math.min(max, widest));
 }

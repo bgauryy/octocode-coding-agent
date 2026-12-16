@@ -154,6 +154,7 @@ async fn terminal_session(argv: Vec<String>, node: PathBuf, cli: PathBuf) -> Res
     let args = Args {
         ipc_fd: Some(ours.into_raw_fd().to_string()),
         pre_session: true,
+        open_settings: route::opens_settings(&argv),
         owns_host: true,
         images: screen.images,
         inline: screen.inline,

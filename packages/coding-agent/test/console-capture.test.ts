@@ -1,54 +1,36 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { ProcessTerminal } from "@octocodeai/octocode-tui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { captureConsoleToLog } from "../src/main/console-capture.ts";
+import { captureClientOutput } from "../src/modes/rust-tui/console.ts";
 
-describe("console capture while the terminal UI owns the screen", () => {
+describe("console capture while the terminal client owns the screen", () => {
 	let dir: string;
 	let file: string;
-	let writes: string[];
-	let restoreConsole: (() => void) | undefined;
-	const terminal = new ProcessTerminal();
+	let restore: (() => void) | undefined;
 
 	beforeEach(() => {
 		dir = mkdtempSync(path.join(tmpdir(), "octocode-console-"));
 		file = path.join(dir, "console.log");
-		writes = [];
-		vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
-			writes.push(String(chunk));
-			return true;
-		});
-		vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => {
-			writes.push(String(chunk));
-			return true;
-		});
 	});
 
 	afterEach(() => {
-		terminal.stop();
-		restoreConsole?.();
+		restore?.();
 		vi.restoreAllMocks();
 		rmSync(dir, { recursive: true, force: true });
 	});
 
-	it("keeps console output out of the frame, logs it, and prints again once the terminal stops", () => {
+	it("logs console and stderr output while the client runs, and prints again once it stops", () => {
 		const real = vi.spyOn(console, "log").mockImplementation(() => {});
-		restoreConsole = captureConsoleToLog(file);
-		terminal.start(
-			() => {},
-			() => {},
-		);
-		writes.length = 0;
+		let running = true;
+		restore = captureClientOutput(() => running, file);
 		console.log("stray line", { a: 1 });
-		console.error("stray error");
-		expect(writes.join("")).not.toContain("stray");
+		process.stderr.write("stray error\n");
 		const logged = readFileSync(file, "utf8");
 		expect(logged).toContain("log stray line { a: 1 }");
-		expect(logged).toContain("error stray error");
-
-		terminal.stop();
+		expect(logged).toContain("stderr stray error");
+		expect(real).not.toHaveBeenCalled();
+		running = false;
 		console.log("after stop");
 		expect(real).toHaveBeenCalledWith("after stop");
 		expect(readFileSync(file, "utf8")).not.toContain("after stop");
@@ -56,10 +38,12 @@ describe("console capture while the terminal UI owns the screen", () => {
 
 	it("puts the real console methods back", () => {
 		const realLog = console.log;
-		restoreConsole = captureConsoleToLog(file);
+		const realWrite = process.stderr.write;
+		restore = captureClientOutput(() => true, file);
 		expect(console.log).not.toBe(realLog);
-		restoreConsole();
-		restoreConsole = undefined;
+		restore();
+		restore = undefined;
 		expect(console.log).toBe(realLog);
+		expect(process.stderr.write).toBe(realWrite);
 	});
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { ProcessTerminal, type Terminal } from "../src/terminal.ts";
+import type { Terminal } from "../src/terminal/types.ts";
 import { computeRenderDelayMs, TuiBase } from "../src/tui.ts";
 import { TuiMainScreen } from "../src/tui-main-screen.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
@@ -107,27 +107,6 @@ describe("render pacing", () => {
 		terminal.pendingOutputBytes = 0;
 		await until(() => tui.painted.length === 2, "latest input repaint");
 		assert.deepEqual(tui.painted, ["initial", "input-49"]);
-	});
-	it("counts output bytes and refused writes only when telemetry is enabled", () => {
-		const terminal = new ProcessTerminal();
-		const originalWrite = process.stdout.write;
-		process.stdout.write = () => false;
-		try {
-			terminal.write("ignored");
-			assert.equal(terminal.getOutputTelemetry().writtenBytes, 0);
-			terminal.setOutputTelemetryEnabled(true);
-			terminal.write("🙂");
-			assert.deepEqual(terminal.getOutputTelemetry(), {
-				writtenBytes: 4,
-				writeCalls: 1,
-				maxWriteBytes: 4,
-				backpressuredWrites: 1,
-				maxQueuedBytes: process.stdout.writableLength,
-				droppedFrameBytes: 0,
-			});
-		} finally {
-			process.stdout.write = originalWrite;
-		}
 	});
 	it("holds ordinary renders before composition, then paints the latest state once", async () => {
 		const terminal = new PressureTerminal();

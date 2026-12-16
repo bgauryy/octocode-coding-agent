@@ -2,7 +2,7 @@ let kittyProtocolActive = false;
 
 /**
  * Set the global Kitty keyboard protocol state.
- * Called by ProcessTerminal after detecting protocol support.
+ * Set when the terminal reports keyboard protocol support.
  */
 export function setKittyProtocolActive(active: boolean): void {
 	kittyProtocolActive = active;
