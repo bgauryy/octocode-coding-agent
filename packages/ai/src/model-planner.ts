@@ -257,6 +257,48 @@ export interface ToolAbortPlan {
 	text?: string;
 }
 
+/**
+ * The bash run plan (`crates/octocode-core-ai/src/policy/bash_plan.rs`): one decision per `op`, and its plan echoes the
+ * `op`. Command matching reads the command text only; the host passes settings, the environment value and defaults.
+ */
+export type BashPlanFacts =
+	| { op: "timeout"; requested?: unknown }
+	| { op: "background-after"; setting?: number; env?: string; defaultSeconds: number }
+	| {
+			op: "run";
+			command: string;
+			timeout?: unknown;
+			afterSetting?: number;
+			afterEnv?: string;
+			defaultAfterSeconds: number;
+			longAfterSeconds: number;
+			deliberateMaxSeconds: number;
+			patterns?: readonly string[];
+	  }
+	| { op: "known-long"; command: string; patterns?: readonly string[] }
+	| { op: "sleep-hint"; command: string; hasNotifyTool: boolean }
+	| { op: "budget"; maxBytes: number; maxOutputTokens?: number; defaultBytes: number; defaultLines: number };
+
+export type BashPlanOf<Op extends BashPlanFacts["op"]> = Extract<BashPlan, { op: Op }>;
+
+export type BashPlan =
+	| { op: "timeout"; seconds: number; clamped: boolean }
+	| { op: "background-after"; seconds: number }
+	| {
+			op: "run";
+			timeout: number;
+			clamped: boolean;
+			movable: boolean;
+			auto: boolean;
+			deliberate: boolean;
+			capped: boolean;
+			/** The call's own timeout, when it names one: a command that moves to the background is stopped this long after it started. */
+			stopAfterSeconds?: number;
+	  }
+	| { op: "known-long"; long: boolean }
+	| { op: "sleep-hint"; hint?: string }
+	| { op: "budget"; maxBytes: number; maxLines: number };
+
 /** Each decision: its facts in, its plan out. Both are JSON-serializable. */
 export interface ModelPlanKinds {
 	"anthropic-cache": { facts: AnthropicCacheFacts; plan: AnthropicCacheDecision };
@@ -286,6 +328,7 @@ export interface ModelPlanKinds {
 	"compaction-trigger": { facts: CompactionTriggerFacts; plan: CompactionTriggerPlan };
 	"compaction-cut": { facts: CompactionCutFacts; plan: CompactionCutPlan };
 	"tool-abort": { facts: ToolAbortFacts; plan: ToolAbortPlan };
+	"bash-plan": { facts: BashPlanFacts; plan: BashPlan };
 }
 
 export type ModelPlanKind = keyof ModelPlanKinds;
@@ -325,4 +368,9 @@ export function planModel<K extends ModelPlanKind>(
 	const planner = slots[SLOT];
 	if (!planner) throw new ModelPlannerMissingError(kind);
 	return planner.plan(kind, facts);
+}
+
+/** One bash run-plan decision (`planModel("bash-plan", …)`): the plan echoes the facts' `op`. */
+export function planBash<Op extends BashPlanFacts["op"]>(facts: Extract<BashPlanFacts, { op: Op }>): BashPlanOf<Op> {
+	return planModel("bash-plan", facts) as BashPlanOf<Op>;
 }

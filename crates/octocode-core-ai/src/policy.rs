@@ -8,6 +8,7 @@
 
 pub mod anthropic;
 pub mod anthropic_thinking;
+pub mod bash_plan;
 pub mod bedrock;
 pub mod bedrock_cache;
 pub mod completions_reasoning;
@@ -58,6 +59,7 @@ pub fn plan(kind: &str, facts_json: &str) -> Result<String, String> {
         "context-room" => run(facts_json, context::plan_room),
         "compaction-trigger" => run(facts_json, context::plan_trigger),
         "compaction-cut" => run(facts_json, context::plan_cut),
+        "bash-plan" => run(facts_json, bash_plan::plan_bash),
         "tool-abort" => run(facts_json, tool_abort::plan_abort),
         other => Err(format!("unknown model plan kind: {other}")),
     }

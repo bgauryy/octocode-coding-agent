@@ -193,6 +193,11 @@ fn tool_aborts_match_the_fixtures() {
 }
 
 #[test]
+fn bash_plans_match_the_fixtures() {
+    check_in("bash-plan", "bash-plan", 2100);
+}
+
+#[test]
 fn retry_plans_match_the_fixtures() {
     check_in("retry", "retry", 6000);
 }

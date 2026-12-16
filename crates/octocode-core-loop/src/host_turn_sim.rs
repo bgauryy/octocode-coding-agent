@@ -12,7 +12,7 @@ use octocode_core_contracts::host::{
 };
 use octocode_core_contracts::messages::QueueDrainMode;
 use octocode_core_contracts::rpc::{LoopTexts, PoolEvent, PrefixStaggerConfig};
-use octocode_core_tools::bash_tool::ShellSemaphore;
+use octocode_core_tools::shell_semaphore::ShellSemaphore;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

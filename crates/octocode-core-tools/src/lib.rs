@@ -14,8 +14,8 @@
 )]
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
-pub mod bash_tool;
 pub mod edit_engine;
+pub mod shell_semaphore;
 
 #[cfg(test)]
 mod engine_parity;
