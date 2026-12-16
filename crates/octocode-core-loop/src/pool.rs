@@ -12,7 +12,7 @@ use octocode_core_contracts::messages::QueueDrainMode;
 use octocode_core_contracts::rpc::{
     CacheFacts, PoolCommand, PoolEvent, ProgressPhase, RunLane, StartRunRequest,
 };
-use octocode_core_tools::bash_tool::ShellSemaphore;
+use octocode_core_tools::shell_semaphore::ShellSemaphore;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

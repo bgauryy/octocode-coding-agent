@@ -1,3 +1,4 @@
+import { planBash } from "@octocodeai/octocode-ai";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -12,16 +13,15 @@ import { setCurrentSession } from "../../src/octocode/shared/home.ts";
 import { groupAlive, processAlive } from "../../src/octocode/shared/process.ts";
 import { fakeCtx, fakeHost, rendered, theme } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
-import {
-	DEFAULT_BASH_TIMEOUT,
-	effectiveTimeout,
-	MAX_FOREGROUND_TIMEOUT,
-	orphanNotice,
-} from "../../src/octocode/files/bash/results.ts";
+import { DEFAULT_BASH_TIMEOUT, MAX_FOREGROUND_TIMEOUT, orphanNotice } from "../../src/octocode/files/bash/results.ts";
 import { jobReport } from "../../src/octocode/files/bash-jobs/report.ts";
 import { logTail } from "../../src/octocode/files/bash-jobs/tail.ts";
 import { prefixed, type ShellSettings, shellSettings } from "../../src/octocode/files/bash-jobs/shell.ts";
 
+const timeoutPlan = (requested: unknown) => {
+	const { seconds, clamped } = planBash<"timeout">({ op: "timeout", requested });
+	return { seconds, clamped };
+};
 const until = async (check: () => boolean, ms = 5_000) => {
 	const end = Date.now() + ms;
 	while (!check()) {
@@ -34,18 +34,18 @@ describe("bash deadline", () => {
 	it("honours the timeout a call asks for, longer or shorter, up to an hour, and fills a missing one with 15 minutes", () => {
 		expect(DEFAULT_BASH_TIMEOUT).toBe(900);
 		expect(MAX_FOREGROUND_TIMEOUT).toBe(3600);
-		expect(effectiveTimeout(undefined)).toEqual({ seconds: 900, clamped: false });
-		expect(effectiveTimeout(30)).toEqual({ seconds: 30, clamped: false });
-		expect(effectiveTimeout(3_600)).toEqual({ seconds: 3_600, clamped: false });
-		expect(effectiveTimeout(0)).toEqual({ seconds: 900, clamped: false });
-		expect(effectiveTimeout(-1)).toEqual({ seconds: 900, clamped: false });
-		expect(effectiveTimeout(Number.NaN)).toEqual({ seconds: 900, clamped: false });
+		expect(timeoutPlan(undefined)).toEqual({ seconds: 900, clamped: false });
+		expect(timeoutPlan(30)).toEqual({ seconds: 30, clamped: false });
+		expect(timeoutPlan(3_600)).toEqual({ seconds: 3_600, clamped: false });
+		expect(timeoutPlan(0)).toEqual({ seconds: 900, clamped: false });
+		expect(timeoutPlan(-1)).toEqual({ seconds: 900, clamped: false });
+		expect(timeoutPlan(Number.NaN)).toEqual({ seconds: 900, clamped: false });
 	});
 
 	it("clamps a longer foreground timeout to an hour and says so", () => {
-		expect(effectiveTimeout(3_601)).toEqual({ seconds: 3_600, clamped: true });
-		expect(effectiveTimeout(1e6)).toEqual({ seconds: 3_600, clamped: true });
-		expect(effectiveTimeout(Number.POSITIVE_INFINITY)).toEqual({ seconds: 900, clamped: false });
+		expect(timeoutPlan(3_601)).toEqual({ seconds: 3_600, clamped: true });
+		expect(timeoutPlan(1e6)).toEqual({ seconds: 3_600, clamped: true });
+		expect(timeoutPlan(Number.POSITIVE_INFINITY)).toEqual({ seconds: 900, clamped: false });
 	});
 });
 

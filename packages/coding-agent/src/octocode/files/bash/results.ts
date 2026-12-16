@@ -47,15 +47,6 @@ export const CLAMP_NOTE = `timeout clamped to ${MAX_FOREGROUND_TIMEOUT} s; use b
 /** What the result says when the background threshold, not the call's own timeout, moved the command. */
 const AUTO_NOTE = "foreground commands move to the background after the configured threshold";
 
-/** The timeout a foreground call runs with: what it asked for (at most `MAX_FOREGROUND_TIMEOUT`), else `DEFAULT_BASH_TIMEOUT`. */
-export function effectiveTimeout(requested: unknown): { seconds: number; clamped: boolean } {
-	if (typeof requested !== "number" || !Number.isFinite(requested) || requested <= 0)
-		return { seconds: DEFAULT_BASH_TIMEOUT, clamped: false };
-	return requested > MAX_FOREGROUND_TIMEOUT
-		? { seconds: MAX_FOREGROUND_TIMEOUT, clamped: true }
-		: { seconds: requested, clamped: false };
-}
-
 /**
  * The result of a foreground command that reached its deadline and went on as `job`: the output it had printed (the
  * bounded command output, without host status lines), then where it runs and how to stop it.

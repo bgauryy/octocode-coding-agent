@@ -22,7 +22,7 @@ use octocode_core_ai::stagger::PrefixStagger;
 use octocode_core_contracts::events::AgentLoopEvent;
 use octocode_core_contracts::host::{HostTurns, InputKind, ModelRef, ToolExecutionMode};
 use octocode_core_contracts::rpc::LoopTexts;
-use octocode_core_tools::bash_tool::ShellSemaphore;
+use octocode_core_tools::shell_semaphore::ShellSemaphore;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 

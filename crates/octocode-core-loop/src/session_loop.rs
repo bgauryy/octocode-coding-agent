@@ -11,7 +11,7 @@ use octocode_core_contracts::events::AgentLoopEvent;
 use octocode_core_contracts::host::{HostTurns, ModelRef};
 use octocode_core_contracts::messages::TokenUsage;
 use octocode_core_contracts::rpc::{LoopTexts, PrefixStaggerConfig};
-use octocode_core_tools::bash_tool::ShellSemaphore;
+use octocode_core_tools::shell_semaphore::ShellSemaphore;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 

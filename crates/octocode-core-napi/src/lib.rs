@@ -222,7 +222,10 @@ impl NapiPoolHandle {
         let (tx, rx) = mpsc::channel(DEFAULT_EVENT_CAPACITY);
         let max = max_concurrency.map_or(8, |v| v as usize);
         let shell = shell_concurrency.map_or_else(
-            || octocode_core_tools::bash_tool::ShellSemaphore::default_for_host().max_permits(),
+            || {
+                octocode_core_tools::shell_semaphore::ShellSemaphore::default_for_host()
+                    .max_permits()
+            },
             |v| v as usize,
         );
         let pending = max_pending.map_or(DEFAULT_MAX_PENDING, |v| v as usize);
