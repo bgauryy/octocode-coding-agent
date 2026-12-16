@@ -846,7 +846,7 @@ pub(crate) async fn pool_run_with(
     use octocode_core_contracts::rpc::{PoolCommand, PoolEvent};
     use tokio::sync::mpsc;
 
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = mpsc::channel(crate::pool::DEFAULT_EVENT_CAPACITY);
     let pool = AgentPool::new(1, 1, tx).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let mut request = host_start_request("run-1", &dir.path().to_string_lossy(), turns);
@@ -936,7 +936,7 @@ async fn a_main_run_waiting_does_not_hold_the_only_subagent_permit() {
     use octocode_core_contracts::rpc::{PoolCommand, PoolEvent, RunLane};
     use tokio::sync::mpsc;
 
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = mpsc::channel(crate::pool::DEFAULT_EVENT_CAPACITY);
     let pool = AgentPool::new(1, 1, tx).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().to_string_lossy().into_owned();
@@ -999,7 +999,7 @@ async fn running_runs_counts_the_runs_holding_a_permit_while_active_runs_counts_
     use std::collections::BTreeSet;
     use tokio::sync::mpsc;
 
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = mpsc::channel(crate::pool::DEFAULT_EVENT_CAPACITY);
     let pool = AgentPool::new(2, 1, tx).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().to_string_lossy().into_owned();
@@ -1014,7 +1014,7 @@ async fn running_runs_counts_the_runs_holding_a_permit_while_active_runs_counts_
     }
     // Two runs reach the model; their requests stay open, so the third waits for a permit.
     let mut asking = BTreeSet::new();
-    let next_asking = async |rx: &mut mpsc::UnboundedReceiver<PoolEvent>| loop {
+    let next_asking = async |rx: &mut mpsc::Receiver<PoolEvent>| loop {
         let PoolEvent::HostCall(call) = tokio::time::timeout(Duration::from_secs(10), rx.recv())
             .await
             .unwrap()
@@ -1067,7 +1067,7 @@ async fn a_full_pool_refuses_the_next_child_as_overloaded_and_keeps_the_main_lan
     use octocode_core_contracts::rpc::{PoolCommand, PoolEvent, RunLane};
     use tokio::sync::mpsc;
 
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = mpsc::channel(crate::pool::DEFAULT_EVENT_CAPACITY);
     let pool = AgentPool::new(1, 1, tx).unwrap().with_max_pending(1);
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().to_string_lossy().into_owned();

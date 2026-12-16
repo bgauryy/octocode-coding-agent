@@ -825,7 +825,7 @@ fn segments<'a>(line: &'a str, base: usize, ranges: &[Range<usize>]) -> Vec<Seg<
 }
 
 /// Word-wraps one logical `line` (starting at byte `base` of the text) to `max` columns. Breaks fall after
-/// whitespace, between CJK characters, or inside a word that is wider than the row (`word-wrap.ts`).
+/// whitespace, between CJK characters, or inside a word that is wider than the row.
 pub fn wrap_line(
     line: &str,
     base: usize,

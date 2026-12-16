@@ -246,6 +246,7 @@ pub(super) fn render_transcript(ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, vie
         view.transcript.visible_ids.push(cell.id.clone());
         heights.record(idx, height);
         draw_cell(ctx, view, &layout, y0, body, buf);
+        fade_in(ctx, view, &cell.id, y0, height, body, buf);
         screen_y = y0
             + i64::try_from(height).unwrap_or(0)
             + i64::from(idx + 1 < count && height > 0 && heights.gaps[idx]);
@@ -344,4 +345,47 @@ pub(super) fn render_transcript(ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, vie
         },
         |id| store.transcript.index_of(id).is_some(),
     );
+}
+
+/// The fade-in of a cell added live: dim for the first half of `FADE_IN`, then full strength. It paints over the rows
+/// already drawn (the cached layout is untouched), is skipped under reduced motion and screen readers, and asks for the
+/// frames that end it, so a settled screen asks for none.
+fn fade_in(
+    ctx: &Ctx<'_>,
+    view: &mut ViewState,
+    id: &CellId,
+    y0: i64,
+    height: usize,
+    body: Rect,
+    buf: &mut Buffer,
+) {
+    use crate::store::transcript::FADE_IN;
+    let Some(born) = ctx.store.transcript.born(id) else {
+        return;
+    };
+    if !crate::ui::accessibility::motion_allowed(ctx) {
+        return;
+    }
+    let age = ctx.now.saturating_duration_since(born);
+    let half = FADE_IN / 2;
+    if age >= FADE_IN {
+        return;
+    }
+    if age < half {
+        let top = y0.max(i64::from(body.y));
+        let bottom = (y0 + i64::try_from(height).unwrap_or(0)).min(i64::from(body.bottom()));
+        if bottom > top {
+            crate::ui::design::dim_area(
+                buf,
+                Rect {
+                    y: u16::try_from(top).unwrap_or(0),
+                    height: u16::try_from(bottom - top).unwrap_or(0),
+                    ..body
+                },
+            );
+        }
+        view.request_frame_in(half - age);
+    } else {
+        view.request_frame_in(FADE_IN - age);
+    }
 }

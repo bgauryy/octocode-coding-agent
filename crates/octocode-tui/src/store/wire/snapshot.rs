@@ -107,7 +107,10 @@ pub(super) fn wire_cells(
             CellBody::Tool(Box::new(tool)),
         ));
     }
-    for activity in activities {
+    for activity in activities
+        .into_iter()
+        .filter(|activity| !activity.is_stall_notice())
+    {
         let order = stamps
             .iter()
             .filter(|(at, _)| *at <= activity.at)

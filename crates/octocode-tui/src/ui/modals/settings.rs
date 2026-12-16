@@ -9,7 +9,7 @@
 //! `settings.set`, Esc leaves the row as it was, a paste goes into it); an entry outside the row's bounds (`minimum`,
 //! `maximum`, `integer`, `maxLength`) stays open with the reason under the list. Rows are grouped under their
 //! section. Tab switches the file changes write between the user's (`global`) and this folder's (`project`), and
-//! lists the rows as that file holds them (`configuration-selector.ts`, `writes <scope> (tab: <other>)`). Not drawn:
+//! lists the rows as that file holds them. Not drawn:
 //! submenus (the Theme row opens the theme picker over this list, locally; per-model thinking and
 //! warnings need rows the catalog does not carry). A structured (`json`) row shows its JSON text read-only and names
 //! `/settings set <key> <json>` (with `--local` for this folder's file) under its description.

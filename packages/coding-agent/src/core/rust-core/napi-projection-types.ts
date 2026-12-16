@@ -51,7 +51,7 @@ export interface ApplicationProjection {
 	/** An event only the host can know (a fact, a notice, a warning), as JSON text. */
 	publish(event: string): ProjectionStep;
 	/** A notice the session's UI showed; an identical one within ten seconds makes no event. */
-	notice(text: string, level: "info" | "warning" | "error"): ProjectionStep;
+	notice(text: string, level: "info" | "warning" | "error", topic?: string): ProjectionStep;
 	/** The warnings list moved to `revision`. */
 	warningsChanged(revision: number): ProjectionStep;
 	/** A user command starts under execution id `id`; with `announce` its first output activity is published, else it is only recorded. */

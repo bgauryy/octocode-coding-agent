@@ -189,8 +189,7 @@ struct Summary {
     appendix: Vec<String>,
 }
 
-/// A compaction or branch summary: the transcript's `Spacer(1)` and the collapsible's own `Spacer(1)` above the box
-/// (`chat-messages.ts` adds one before `CompactionSummaryMessageComponent` / `BranchSummaryMessageComponent`).
+/// A compaction or branch summary: the transcript's `Spacer(1)` and the collapsible's own `Spacer(1)` above the box.
 fn summary_layout(summary: &Summary, cell: &Cell, ctx: &Ctx<'_>, width: u16) -> CellLayout {
     let theme = ctx.theme;
     let pad = crate::ui::design::output_pad(ctx, width);
@@ -935,7 +934,7 @@ mod tests {
         );
     }
 
-    /// A message the host sent with `cards` (`packages/coding-agent/test/octocode/message-cards.test.ts` writes it).
+    /// A message the host sent with `cards`.
     fn card_message(name: &str) -> Cell {
         let text = std::fs::read_to_string(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

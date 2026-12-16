@@ -1,6 +1,7 @@
 import "../../octocode/mcp-host/ui-install.ts";
 import { animationClock } from "@octocodeai/octocode-tui";
 import type { TerminalHostFrame } from "@octocodeai/octocode-contracts";
+import type { BoundaryRecovery } from "../../core/boundary-recovery.ts";
 import type { AgentSession } from "../../core/agent-session.ts";
 import { getWarningRegistry } from "../../core/application/warnings.ts";
 import type { CommandActions } from "../../core/features/index.ts";
@@ -26,6 +27,7 @@ export interface BindHost {
 	readonly sessionSignal: AbortSignal;
 	readonly holds: Map<string, () => void>;
 	readonly footer: BridgeFooter;
+	readonly recovery: BoundaryRecovery;
 	readonly pickers: SessionPickers;
 	readonly dialogs: DialogPorts;
 	readonly commands: HostCommandsFeed;
@@ -51,11 +53,17 @@ export async function bindClientFeatures(
 		pending: bridge.pending,
 		signal: bridge.sessionSignal,
 		holds: bridge.holds,
-		setStatus: (key, text, tone) => bridge.footer.setStatus(key, text, tone),
-		setFooterState: (state) => bridge.footer.setState(state),
+		recovery: bridge.recovery,
+		setStatus: (key, text, tone) =>
+			bridge.recovery.guard("footer status", () => bridge.footer.setStatus(key, text, tone)),
+		setFooterState: (state) => bridge.recovery.guard("footer state", () => bridge.footer.setState(state)),
 		pickSession: (options) => bridge.pickers.pick(options),
 		page: (view, opts) => showPage(bridge.dialogs, view, opts),
-		setTheme: (name) => bridge.setTheme(name, false),
+		setTheme: (name) =>
+			bridge.recovery.guard("theme", () => bridge.setTheme(name, false), {
+				success: false,
+				error: "Theme update failed",
+			}) ?? { success: false, error: "Theme update failed" },
 		keybindings: () => bridge.keybindings,
 	});
 	adopt(ui);
@@ -72,7 +80,7 @@ export async function bindClientFeatures(
 				bridge.client.kill("SIGTERM");
 			});
 		},
-		onError: (error) => bridge.notice(`Feature error (${error.source}): ${error.error}`, "error"),
+		onError: (error) => bridge.recovery.report(`feature (${error.source})`, new Error(error.error)),
 	});
 	// The features may have added themes as they started (the caller resends `host.meta` when that matters).
 	registerSessionThemes(bridge.session);

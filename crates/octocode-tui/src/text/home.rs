@@ -1,4 +1,4 @@
-//! The home folder written `~` (`packages/common/src/home-tilde.ts`).
+//! The home folder written `~`.
 
 /// `file` with the home folder written `~` (`homeTilde`): the home folder itself is `~`, a path inside it is `~` and the
 /// rest; a sibling that only shares the home folder's name is unchanged. A trailing slash on `home` is ignored.

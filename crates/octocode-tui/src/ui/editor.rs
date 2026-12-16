@@ -230,7 +230,7 @@ impl Editor {
     }
 }
 
-/// `word → skill` for the word at the cursor (`octocode/ui/editor.ts` `wordHint`).
+/// `word → skill` for the word at the cursor.
 fn skill_hint(store: &Store) -> Option<String> {
     let buffer = &store.editor.buffer;
     let text = buffer.text();
@@ -693,7 +693,7 @@ pub fn handle_key_at(
         }
     }
 
-    // One read of ESC ESC is two presses in Node (`double-escape.ts`), but crossterm already folds those bytes into a
+    // One read of ESC ESC is two presses in Node, but crossterm already folds those bytes into a
     // single Esc (see `app/input.rs`), so nothing here splits it. An Alt+Esc chord (kitty) is not an interrupt.
 
     match global {

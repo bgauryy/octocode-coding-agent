@@ -15,7 +15,10 @@ pub(super) fn progress(
     let mut rows = Vec::new();
     let mut folded = omitted.is_some();
     let mut truncated = omitted.is_some();
-    let indent = &INDENT[..INDENT.len().min(width.saturating_sub(1))];
+    let hang = crate::ui::design::space::TOOL_HANG;
+    let indent = hang
+        .get(..hang.len().min(width.saturating_sub(1)))
+        .unwrap_or("");
     let options = WrapOptions::indent(Span::raw(indent));
     let max = if open {
         MAX_BODY_LINES
@@ -78,7 +81,16 @@ pub(super) fn activity(
     ctx: &Ctx<'_>,
     spec: &mut ResultSpec<'_>,
 ) -> bool {
+    let is_running_agent = tool.status == ToolStatus::Running
+        && tool.data.display.as_ref().and_then(|d| d.kind.as_ref()) == Some(&ToolKind::Agent);
     if let [DisplayBlock::List(list)] = shown {
+        if is_running_agent
+            && !list.items.is_empty()
+            && list.items.len() <= 8
+            && list.items.iter().all(|item| item.state.is_some())
+        {
+            return running_subagent_tree(tool, list, ctx, spec);
+        }
         return checklist(list, ctx, spec);
     }
     if tool.status != ToolStatus::Running
@@ -107,6 +119,73 @@ pub(super) fn activity(
     spec.total_lines = Some(shown.len());
     spec.preview = Preview::Tail;
     spec.max = Some(lines.len());
+    spec.body = Body::Lines(lines);
+    true
+}
+
+/// Renders a running multi-subagent batch as nested, indented tree branches (`├─ ◐ name · action`) with live state
+/// lights so parallel subagents stay legible without expanding the whole card.
+fn running_subagent_tree(
+    tool: &Tool,
+    list: &ListBlock,
+    ctx: &Ctx<'_>,
+    spec: &mut ResultSpec<'_>,
+) -> bool {
+    let set = glyphs::set();
+    let total = list.items.len();
+    let done = list
+        .items
+        .iter()
+        .filter(|item| matches!(item.state, Some(UiState::Done)))
+        .count();
+    let opts = crate::theme::effects::LightOptions {
+        now_ms: ctx.wall_ms,
+        since_ms: tool.data.started_at,
+        reduced_motion: !crate::ui::accessibility::motion_allowed(ctx),
+    };
+    let mut lines = Vec::with_capacity(total);
+    for (index, item) in list.items.iter().enumerate() {
+        let Some(state) = item.state.as_ref() else {
+            return false;
+        };
+        let branch = if index + 1 == total {
+            set.tree_elbow
+        } else {
+            set.tree_tee
+        };
+        let mut spans = vec![
+            Span::styled(branch, ctx.theme.style(Token::Dim)),
+            design::state_light(ctx.theme, state, opts),
+            Span::raw(" "),
+            Span::styled(
+                clip(&item.text, RESULT_SUMMARY_CHARS),
+                ctx.theme.style(if matches!(state, UiState::Running) {
+                    Token::Text
+                } else {
+                    Token::Muted
+                }),
+            ),
+        ];
+        if let Some(detail) = item
+            .detail
+            .as_deref()
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+        {
+            spans.push(Span::styled(
+                format!("{}{}", set.sep, clip(detail, 120)),
+                ctx.theme.style(Token::Dim),
+            ));
+        }
+        lines.push(StyledLine::plain(Line::from(spans)));
+    }
+    if spec.summary.is_empty() {
+        spec.summary = format!("{done}/{total} done");
+        spec.summary_token = Some(Token::Dim);
+    }
+    spec.total_lines = Some(total);
+    spec.preview = Preview::Head;
+    spec.max = Some(total);
     spec.body = Body::Lines(lines);
     true
 }

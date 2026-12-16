@@ -1,11 +1,10 @@
 //! Colour effects: per-grapheme gradients (banner mark, brand spinner, selected row, rules), the brand ramp and the
 //! state lights.
 //!
-//! Ports `createGradient` (`packages/common/src/terminal-design.ts`, 8 steps), the banner
-//! ramp of `octocode/ui/chrome.ts` (`themeRamp`, 32 steps, glow x 0.78), `theme/status.ts` (`lightOf`, `stateLight`,
-//! `stateMark`) and `theme/gradients.ts`. Everything degrades through `ColorMode`: no colour under `NO_COLOR`, nearest
-//! palette colour in 256 and 16 colours. Node's `liveShimmer` has no port: its only user, the working status, is drawn
-//! in the editor border, where Node paints the detail `muted`.
+//! Gradients are 8-step; the banner ramp has 32 steps with the glow at x 0.78. State lights and marks come from the
+//! state; the selected row and rules use their own gradients. Everything degrades through `ColorMode`: no colour under
+//! `NO_COLOR`, nearest palette colour in 256 and 16 colours. The working status has no shimmer: it is drawn in the
+//! editor border with its detail `muted`.
 //!
 //! Colours that do not change per frame are computed once: a `Gradient` holds its nine degraded steps, and the `Theme`
 //! caches the static gradients and the brand spinner styles when it is built.
@@ -337,6 +336,15 @@ pub fn light_frame_in(state: &UiState, options: LightOptions) -> Option<Duration
     }
 }
 
+/// Whether a light still moves in `mode`: under `NO_COLOR`, colour-only settle flashes (`Done` / `Failed`) produce
+/// identical cells on every frame and therefore request zero wakeups.
+pub fn light_moves_in(state: &UiState, options: LightOptions, mode: ColorMode) -> bool {
+    if mode == ColorMode::NoColor && flashes(state) {
+        return false;
+    }
+    light_moves(state, options)
+}
+
 /// The bright end of the success ramp, derived from the theme's own `Success` hue in OKLCH so colorblind themes
 /// (where `Success` is blue) glow brighter in their own palette rather than shifting green.
 pub fn bright_green(theme: &Theme) -> Rgb {
@@ -360,9 +368,9 @@ pub fn bright_green(theme: &Theme) -> Rgb {
     }
 }
 
-/// `token` mixed toward `toward` by `amount`, or the plain token style when nothing is mixed.
+/// `token` mixed toward `toward` by `amount`, or the plain token style when nothing is mixed or colour is off.
 fn glow(theme: &Theme, token: Token, toward: Rgb, amount: f32) -> Style {
-    if amount <= 0.0 {
+    if amount <= 0.0 || theme.mode == ColorMode::NoColor {
         return theme.style(token);
     }
     let mixed = mix_oklch(theme.concrete(token), toward, amount.min(1.0));

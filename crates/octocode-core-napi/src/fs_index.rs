@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::UNIX_EPOCH;
 
-const SKIP_DIRS: [&str; 3] = [".git", "node_modules", "target"];
+const ALWAYS_SKIP: [&str; 2] = [".git", "node_modules"];
 const BINARY_SNIFF_BYTES: usize = 8192;
 const MAX_SEARCH_FILE_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -37,8 +37,21 @@ fn cap(value: Option<u32>, default: usize) -> usize {
     value.map_or(default, |v| usize::try_from(v).unwrap_or(usize::MAX))
 }
 
-fn is_skipped(name: &std::ffi::OsStr) -> bool {
-    SKIP_DIRS.iter().any(|s| name == *s)
+fn should_skip_entry(entry: &ignore::DirEntry) -> bool {
+    if entry.depth() == 0 {
+        return false;
+    }
+    let name = entry.file_name();
+    if ALWAYS_SKIP.iter().any(|s| name == *s) {
+        return true;
+    }
+    if name == "target" && entry.file_type().is_some_and(|ft| ft.is_dir()) {
+        return entry
+            .path()
+            .parent()
+            .is_some_and(|parent| parent.join("Cargo.toml").is_file());
+    }
+    false
 }
 
 /// Walk `root` in parallel, handing each regular file (no symlink following) to `visit`.
@@ -50,7 +63,7 @@ where
     let walker = WalkBuilder::new(root)
         .standard_filters(false)
         .follow_links(false)
-        .filter_entry(|e| e.depth() == 0 || !is_skipped(e.file_name()))
+        .filter_entry(|e| !should_skip_entry(e))
         .build_parallel();
     let visit = &visit;
     walker.run(|| {
@@ -331,5 +344,41 @@ mod tests {
         let mut none = SmallestK::new(0);
         none.offer("a".to_owned());
         assert!(none.into_sorted().is_empty());
+    }
+
+    #[test]
+    fn prunes_cargo_target_dir_but_keeps_nested_source_target_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |rel: &str, body: &str| {
+            let full = dir.path().join(rel);
+            if let Some(parent) = full.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            std::fs::write(full, body).unwrap();
+        };
+        write("Cargo.toml", "[package]\nname = \"root\"\n");
+        write("target/debug/root_bin", "needle in root cargo target\n");
+        write("crates/sub/Cargo.toml", "[package]\nname = \"sub\"\n");
+        write(
+            "crates/sub/target/debug/sub_lib",
+            "needle in sub cargo target\n",
+        );
+        write("src/target/mod.rs", "pub fn needle() {}\n");
+        write("docs/target", "needle in file named target\n");
+
+        let listed = list_files(dir.path(), 100);
+        assert_eq!(
+            listed,
+            [
+                "Cargo.toml",
+                "crates/sub/Cargo.toml",
+                "docs/target",
+                "src/target/mod.rs",
+            ]
+        );
+
+        let hits = super::search_literal(dir.path(), "needle", 100);
+        let hit_paths: Vec<&str> = hits.iter().map(|h| h.path.as_str()).collect();
+        assert_eq!(hit_paths, ["docs/target", "src/target/mod.rs"]);
     }
 }

@@ -49,6 +49,7 @@ struct Harness {
 impl Harness {
     fn new(store: Store, width: u16, height: u16) -> Self {
         let mut store = store;
+        store.transcript.settle_fades();
         store.app.cols = width;
         store.app.rows = height;
         let mut view = ViewState::new();

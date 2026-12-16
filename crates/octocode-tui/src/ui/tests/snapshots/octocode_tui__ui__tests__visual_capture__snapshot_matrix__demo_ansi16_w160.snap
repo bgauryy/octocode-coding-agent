@@ -1,0 +1,40 @@
+---
+source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
+expression: text
+---
+|▎|
+|▎Show me a tool card, a diff and some Markdown.|
+|▎|
+||
+| ▸ ∴ Thought (ctrl+t or click to expand)|
+||
+| Demo transcript|
+||
+| This is the Rust terminal UI in demo mode:|
+| - tool cards in call order|
+| - a coloured diff when expanded|
+||
+|   rust                                                                                                                                                  [copy]|
+|   fn main() {|
+|       println!("hello");|
+|   }|
+||
+| Docs: https://example.com/octocode/docs|
+||
+| • Demo mode: no host is connected; replies are scripted.|
+||
+| ● Edit(src/main.rs) · 1.2s|
+|   ⎿  Applied 1 change (ctrl+o or click to expand)|
+||
+| ● Bash(cargo test -p octocode-tui) · timeout 60s · 3.4s|
+|   ↳ Check the change compiles and passes|
+|   ⎿  42 passed (ctrl+o or click to expand)|
+||
+| ● Read(Cargo.toml)|
+|   ⎿  … +3 lines (ctrl+o or click to expand)|
+||
+|╭── octocode ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮|
+|│                                                                                                                                                              │|
+|╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯|
+|~/code/octocodecode/crates/octocode-tui ⎇ main · permission: workspace · shift+tab     ctx ▰▱▱▱▱▱▱▱ 12% of 200k · 8.9k tok (↑8k ↓900) · 33% cached      Σ ≈$0.42|
+|○ demo-model:medium · demo                                                                                                          demo mode · /model · /resume|

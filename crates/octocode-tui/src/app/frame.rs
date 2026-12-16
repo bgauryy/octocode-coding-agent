@@ -1,5 +1,5 @@
-//! `FrameRequester`: a cloneable handle that schedules the next draw, paced as the Node render scheduler paces frames
-//! (`packages/tui/src/tui/render-scheduler.ts`, `render-pacing.ts`). Requests merge into the earliest deadline and a
+//! `FrameRequester`: a cloneable handle that schedules the next draw, paced to a frame cap (120 fps) with
+//! shorter waits for streaming text. Requests merge into the earliest deadline and a
 //! draw notification is sent when it passes; with no request pending the scheduler sleeps on its channel (no wakeups
 //! when idle).
 //!

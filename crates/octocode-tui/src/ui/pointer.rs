@@ -454,7 +454,7 @@ impl PointerState {
                     }
                     update.redraw = true;
                 }
-                // The release in the press cell clicks the pressed target (`mouse-gesture.ts`): content that moved
+                // The release in the press cell clicks the pressed target: content that moved
                 // under a resting pointer does not retarget it, a press that wandered and came back still clicks,
                 // and a target no longer drawn gets nothing.
                 match press.target {

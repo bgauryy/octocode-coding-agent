@@ -319,7 +319,7 @@ struct ApprovalAsk {
     option_ids: Vec<String>,
 }
 
-/// Whether `ask` is one permission prompt, which the selector draws (`ask-dialog.ts`), not the tabbed dialog.
+/// Whether `ask` is one permission prompt, which the selector draws, not the tabbed dialog.
 pub fn is_lone_approval(ask: &AskRequest) -> bool {
     matches!(ask.questions.as_slice(), [question] if question.kind == QuestionType::Approval)
 }
@@ -488,8 +488,7 @@ impl ChoiceLayer {
         }
     }
 
-    /// An approval's answer: the highlighted option by id, and the note typed in its write-in beside it
-    /// (`degrade.ts` `askApproval`; no note is a plain pick).
+    /// An approval's answer: the highlighted option by id, and the note typed in its write-in beside it (no note is a plain pick).
     fn approval_reply(&self, note: Option<String>) -> Option<UiAnswer> {
         let ask = self.approval_ask.as_ref()?;
         let pick = ask.option_ids.get(self.cursor)?;

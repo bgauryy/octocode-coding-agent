@@ -155,16 +155,10 @@ impl Cell {
         (!notice.failure).then_some(notice.name)
     }
 
-    /// Whether the cell is a read-only tool call that may fold into a batch (`tool_batch`): a drawn read, search or
-    /// fetch that has not failed and has started.
+    /// Whether the cell is a drawn read-only tool call, which may fold into a batch (`tool_batch`). Membership follows
+    /// the kind alone, so a call that fails or is still queued keeps its place and the group does not split.
     fn batch_member(&self) -> bool {
-        self.is_visible()
-            && self.tool().is_some_and(|tool| {
-                is_read_only(tool)
-                    && tool.status != crate::protocol::ToolStatus::Failed
-                    && !(tool.status == crate::protocol::ToolStatus::Running
-                        && tool.data.started_at.is_none())
-            })
+        self.is_visible() && self.tool().is_some_and(is_read_only)
     }
 
     pub fn message(&self) -> Option<&Message> {
@@ -208,8 +202,6 @@ pub enum TranscriptAction {
 pub enum ThinkingView {
     /// One header row.
     Hidden,
-    /// A streaming run: the header and the last rows of its text.
-    Preview,
     /// The header and the whole text.
     Full,
 }
@@ -251,10 +243,16 @@ impl CellIndex {
     }
 }
 
+/// How long a cell added live takes to fade in: dim for the first half, then full strength.
+pub const FADE_IN: Duration = Duration::from_millis(240);
+
 /// The transcript slice.
 #[derive(Debug, Clone, Default)]
 pub struct TranscriptSlice {
     cells: Vec<Cell>,
+    /// When each cell added live (not loaded from a snapshot) first appeared, for the fade-in; entries older than
+    /// `FADE_IN` are dropped on the next insert, so the map stays as small as the cells of the last quarter second.
+    born: HashMap<CellId, Instant>,
     /// When the newest recorded `bashExecution` card was recorded, kept as cells change so a shell update does not scan
     /// every cell (`last_shell_card`).
     last_shell_card_at: Option<f64>,
@@ -298,6 +296,8 @@ pub struct TranscriptSlice {
     pub notice_links: HashMap<CellId, (String, Option<String>)>,
     /// Report cells by the id the host gave them: a later report with that id replaces the cell.
     reports: HashMap<String, CellId>,
+    /// The segment cell ids of each reply that is split around its tool calls (`segments`), by reply id.
+    segment_cells: HashMap<String, Vec<CellId>>,
     /// The `before` cursor for the next `history` request.
     pub history_before: Option<String>,
     /// Paging state of the history requests (cursors, in-flight flag, full-text assets asked for).
@@ -685,6 +685,9 @@ impl TranscriptSlice {
         self.next_rev += 1;
         cell.rev = self.next_rev;
         self.settle(index, &before);
+        if let CellId::Message(message_id) = id {
+            self.sync_segments(message_id);
+        }
         Some(Ok(()))
     }
 
@@ -807,8 +810,71 @@ impl TranscriptSlice {
         self.max_order.map_or(0, |max| max + 1)
     }
 
-    /// Inserts or replaces a cell. A replaced cell keeps its key unless `key` differs; its `rev` bumps.
+    /// Inserts or replaces a cell. A replaced cell keeps its key unless `key` differs; its `rev` bumps. A reply or a
+    /// tool call also brings its reply's segments up to date.
     pub fn upsert(&mut self, id: CellId, key: SortKey, body: CellBody) {
+        let reply = Self::reply_of(&body);
+        self.upsert_cell(id, key, body);
+        if let Some(reply) = reply {
+            self.sync_segments(&reply);
+        }
+    }
+
+    /// The reply whose segments a cell with `body` changes.
+    fn reply_of(body: &CellBody) -> Option<String> {
+        match body {
+            CellBody::Message(message) if super::segments::segment_call(&message.id).is_none() => {
+                Some(message.id.clone())
+            }
+            CellBody::Tool(tool) => tool.data.message_id.clone(),
+            _ => None,
+        }
+    }
+
+    /// Makes the segment cells of reply `message_id` match its blocks, each placed after the row of the call it
+    /// follows (or after the reply while that call has no row yet).
+    fn sync_segments(&mut self, message_id: &str) {
+        let reply = CellId::Message(message_id.to_string());
+        let (base, wanted) = match self.get(&reply) {
+            Some(cell) => (
+                cell.key,
+                cell.message()
+                    .map(super::segments::split)
+                    .unwrap_or_default(),
+            ),
+            None => (SortKey::default(), Vec::new()),
+        };
+        let mut kept = Vec::with_capacity(wanted.len());
+        for (call, segment) in wanted {
+            let id = CellId::Message(segment.id.clone());
+            let order = self
+                .get(&CellId::Tool(call))
+                .map_or(base.order, |tool| tool.key.order);
+            let key = SortKey {
+                order,
+                sub: u64::MAX / 2,
+            };
+            let body = CellBody::Message(Box::new(segment));
+            let unchanged = self
+                .get(&id)
+                .is_some_and(|cell| cell.key == key && cell.body == body);
+            if !unchanged {
+                self.upsert_cell(id.clone(), key, body);
+            }
+            kept.push(id);
+        }
+        let stale = self.segment_cells.remove(message_id).unwrap_or_default();
+        for id in stale {
+            if !kept.contains(&id) {
+                self.remove(&id);
+            }
+        }
+        if !kept.is_empty() {
+            self.segment_cells.insert(message_id.to_string(), kept);
+        }
+    }
+
+    fn upsert_cell(&mut self, id: CellId, key: SortKey, body: CellBody) {
         let rev = self.bump();
         if let Some(index) = self.index_of(&id) {
             let same_key = self.cells.get(index).is_some_and(|cell| cell.key == key);
@@ -848,6 +914,14 @@ impl TranscriptSlice {
     /// Like `upsert`, but a new or moved cell goes before the cells that share its key (items older than every loaded
     /// stamp: history pages). Insert a run newest first to keep its order.
     pub fn upsert_leading(&mut self, id: CellId, key: SortKey, body: CellBody) {
+        let reply = Self::reply_of(&body);
+        self.place_leading(id, key, body);
+        if let Some(reply) = reply {
+            self.sync_segments(&reply);
+        }
+    }
+
+    fn place_leading(&mut self, id: CellId, key: SortKey, body: CellBody) {
         let toggled = self
             .index_of(&id)
             .and_then(|index| self.cells.get(index))
@@ -870,6 +944,10 @@ impl TranscriptSlice {
     }
 
     fn insert(&mut self, cell: Cell) {
+        let now = Instant::now();
+        self.born
+            .retain(|_, born| now.saturating_duration_since(*born) < FADE_IN);
+        self.born.insert(cell.id.clone(), now);
         let position = self
             .cells
             .partition_point(|existing| existing.key <= cell.key);
@@ -879,6 +957,23 @@ impl TranscriptSlice {
         self.touch_run_head(position);
         self.touch_notice_head(position);
         self.touch_batch_head(position);
+    }
+
+    /// When `id` was added live, while that is still within the fade-in; `None` for a loaded or settled cell.
+    pub fn born(&self, id: &CellId) -> Option<Instant> {
+        self.born.get(id).copied()
+    }
+
+    /// Ends every fade-in at once: a fixture that is not about the fade starts settled.
+    #[cfg(test)]
+    pub fn settle_fades(&mut self) {
+        self.born.clear();
+    }
+
+    /// Sets when `id` appeared (tests age a cell without sleeping).
+    #[cfg(test)]
+    pub fn set_born(&mut self, id: &CellId, at: Instant) {
+        self.born.insert(id.clone(), at);
     }
 
     fn reindex_from(&mut self, from: usize) {
@@ -918,6 +1013,7 @@ impl TranscriptSlice {
     pub fn clear_session(&mut self) {
         // Another session's cells may share ids with these: no layout of the old session stays valid.
         self.layout_epoch += 1;
+        self.born.clear();
         self.assets.clear();
         self.retried.clear();
         self.thinking_runs.clear();
@@ -937,6 +1033,7 @@ impl TranscriptSlice {
 
     /// Replaces every wire cell (snapshot, reset); local notices stay.
     pub fn replace_wire(&mut self, cells: Vec<(CellId, Option<u64>, CellBody)>) {
+        self.born.clear();
         // A cell the snapshot leaves as it was keeps its `rev`, so its cached layout stays valid.
         let mut old: HashMap<CellId, Cell> = HashMap::with_capacity(self.cells.len());
         let mut locals: Vec<Cell> = Vec::new();
@@ -978,6 +1075,17 @@ impl TranscriptSlice {
         self.cells.sort_by_key(|cell| cell.key);
         self.reindex_from(0);
         self.rescan_shell_cards();
+        self.segment_cells.clear();
+        let replies: Vec<String> = self
+            .cells
+            .iter()
+            .filter_map(|cell| cell.message())
+            .filter(|message| super::segments::segment_call(&message.id).is_none())
+            .map(|message| message.id.clone())
+            .collect();
+        for reply in replies {
+            self.sync_segments(&reply);
+        }
     }
 
     /// Appends a local notice after the last cell.
@@ -1106,26 +1214,45 @@ impl TranscriptSlice {
             .map(|(cell, _)| cell)
     }
 
-    /// Inserts a new feature row (a feature's entry) above the reply that streams now, so the reply stays
-    /// whole (`addAboveStreaming`); after the last cell when nothing streams. A row already shown is replaced where it
-    /// is.
-    pub fn upsert_above_streaming(&mut self, id: CellId, body: CellBody) {
+    /// Inserts a new row (a feature's entry, a live notice) above the work in progress, so that work stays whole
+    /// (`addAboveStreaming`): above the reply that streams now, else, while the `run_active`, above the calls the run
+    /// has made at the end of the list (a Read & Search group is not split); after the last cell otherwise. A row
+    /// already shown is replaced where it is.
+    pub fn upsert_above_live(&mut self, id: CellId, body: CellBody, run_active: bool) {
         if let Some(cell) = self.get(&id) {
             let key = cell.key;
             self.upsert(id, key, body);
             return;
         }
-        let Some(reply) = self
-            .streaming_reply()
-            .map(|cell| (cell.id.clone(), cell.key))
-        else {
+        let anchor = self.streaming_reply().map_or_else(
+            || {
+                let trailing = self
+                    .cells
+                    .iter()
+                    .rev()
+                    .take_while(|cell| matches!(cell.body, CellBody::Tool(_)))
+                    .count();
+                (run_active && trailing > 0).then(|| self.cells.len() - trailing)
+            },
+            |cell| self.index_of(&cell.id),
+        );
+        let Some(position) = anchor else {
             let key = self.key_after_last();
             self.upsert(id, key, body);
             return;
         };
-        let (reply_id, key) = reply;
+        let anchor_key = self.cells[position].key;
+        // Its own key, just before the anchor's: after everything older, so a sort by key keeps it above the work, and
+        // in arrival order among its peers. (The first item of a session is never work, so an older order exists.)
+        self.next_sub += 1;
+        let key = match anchor_key.order.checked_sub(1) {
+            Some(order) => SortKey {
+                order,
+                sub: u64::MAX - (1 << 40) + self.next_sub,
+            },
+            None => anchor_key,
+        };
         let rev = self.bump();
-        let position = self.index_of(&reply_id).unwrap_or(self.cells.len());
         self.cells.insert(
             position,
             Cell {
@@ -1154,7 +1281,12 @@ impl TranscriptSlice {
         let Some((id, message)) = self.cells.iter().rev().find_map(|cell| {
             cell.message()
                 .filter(|message| message.role == "assistant")
-                .map(|message| (cell.id.clone(), message.id.clone()))
+                .map(|message| {
+                    (
+                        cell.id.clone(),
+                        super::segments::base_id(&message.id).to_string(),
+                    )
+                })
         }) else {
             return;
         };
@@ -1170,15 +1302,9 @@ impl TranscriptSlice {
 
     /// How thinking run `run` of message `id` shows: the run's own click choice (`Hidden` or `Full`), else the global
     /// state. Hidden by the host's `hideThinkingBlock` as Ctrl+T flipped it; shown in full when Ctrl+T flipped a
-    /// hiding setting; otherwise automatic: an `active` (streaming) run is a short `Preview`, a finished run folds
-    /// to its one-line header.
-    pub fn thinking_run_view(
-        &self,
-        id: &CellId,
-        run: usize,
-        host_hidden: bool,
-        active: bool,
-    ) -> ThinkingView {
+    /// hiding setting; otherwise automatic: every run, streaming or finished, folds to its
+    /// one-line header.
+    pub fn thinking_run_view(&self, id: &CellId, run: usize, host_hidden: bool) -> ThinkingView {
         if let Some(hidden) = self.thinking_run_explicit(id, run) {
             return if hidden {
                 ThinkingView::Hidden
@@ -1190,8 +1316,6 @@ impl TranscriptSlice {
             ThinkingView::Hidden
         } else if self.thinking_hidden {
             ThinkingView::Full
-        } else if active {
-            ThinkingView::Preview
         } else {
             ThinkingView::Hidden
         }
@@ -1369,15 +1493,10 @@ pub fn reduce(store: &mut Store, action: TranscriptAction) -> Vec<Effect> {
                 .collect();
         }
         TranscriptAction::ToggleThinkingRun { id, run } => {
-            let active = transcript.get(&id).is_some_and(|cell| match &cell.body {
-                CellBody::Message(message) => super::thinking::active_run(message) == Some(run),
-                _ => false,
-            });
             let view = transcript.thinking_run_view(
                 &id,
                 run,
                 store.session.meta.settings.hide_thinking_block,
-                active,
             );
             transcript
                 .thinking_runs

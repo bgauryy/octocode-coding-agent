@@ -50,6 +50,7 @@ impl Rig {
                 .transcript
                 .push_notice(NoticeLevel::Info, format!("note {index:03}"));
         }
+        store.transcript.settle_fades();
         let mut view = ViewState::new();
         view.transcript.measure_budget = MeasureBudget::unlimited();
         Self {

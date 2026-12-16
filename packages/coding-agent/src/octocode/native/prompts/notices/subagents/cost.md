@@ -1,1 +1,1 @@
-Subagents have cost {{delegated}} this session, {{#if once}}more than{{else}}over {{multiple}} times{{/if}} your own {{own}}. Use one only for work that needs it, on the smallest model that settles it.
+Subagents have cost {{delegated}} this session, {{#if once}}more than{{else}}over {{multiple}} times{{/if}} your own {{own}}. Pick the smallest model that settles the task.

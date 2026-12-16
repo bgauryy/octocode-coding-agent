@@ -1,8 +1,8 @@
-import { embedInWorker } from "../index/client.ts";
 import { type Embedder, registerRealEmbedder } from "./embedder.ts";
+import { embedInProcess } from "./embed-process.ts";
 
-/** The real embedder: the local model in the archive-index worker. A failure (offline, no download) rejects; callers recall by words. */
+/** The real embedder: the local model in its own process (`embed-process.ts`). A failure (offline, no download, a crash) rejects; callers recall by words. */
 registerRealEmbedder((model): Embedder => ({
 	model,
-	embed: (texts, kind, signal) => embedInWorker(model, texts, kind, signal ? { signal } : {}),
+	embed: (texts, kind, signal) => embedInProcess(model, texts, kind, signal ? { signal } : {}),
 }));

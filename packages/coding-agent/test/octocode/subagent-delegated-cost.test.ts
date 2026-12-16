@@ -103,6 +103,17 @@ describe("the notice when delegated cost passes a multiple of the session's own"
 		expect(delegatedCostNote(scope, session([...own, background(7)]), 1.1)).toContain("over 8 times");
 	});
 
+	it("stays quiet when the delegated spend is a few cents, however tiny the session's own", () => {
+		expect(delegatedCostNote({}, session([reply(0.01), background(0.02)]), 0.02)).toBe("");
+		expect(delegatedCostNote({}, session([reply(0.01)]), 0.5)).toContain("over 50 times");
+	});
+
+	it("words the notice neutrally: spend, and the smallest model that settles the task", () => {
+		const note = delegatedCostNote({}, session([reply(1)]), 1.5);
+		expect(note).toContain("smallest model that settles");
+		expect(note).not.toContain("only for work that needs it");
+	});
+
 	it("does not repeat a multiple after the session's own cost grew and the ratio fell back", () => {
 		const scope = {};
 		expect(delegatedCostNote(scope, session([reply(1)]), 2.1)).toContain("over 2 times");

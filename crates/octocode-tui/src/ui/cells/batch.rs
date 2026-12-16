@@ -10,7 +10,7 @@ use ratatui::text::{Line, Span};
 use crate::protocol::{ToolStatus, UiState};
 use crate::store::Cell;
 use crate::store::transcript::CellBody;
-use crate::text::{format_duration_precise, truncate_line};
+use crate::text::{format_duration, format_duration_precise, truncate_line};
 use crate::theme::effects::{self, LightOptions};
 use crate::theme::{Token, glyphs};
 use crate::ui::cells::{CellLayout, CellRegion, expanded};
@@ -41,7 +41,7 @@ fn header_row(
         (
             effects::light_glyph(&UiState::Running, opts),
             theme.style(Token::Accent),
-            format!("({done}/{total} calls){}", glyphs::set().ellipsis),
+            running_tail(tools, done, total, ctx.wall_ms),
             effects::light_moves(&UiState::Running, opts),
         )
     } else {
@@ -75,7 +75,7 @@ fn header_row(
             glyphs::set().state(&UiState::Done),
             effects::light_style(theme, &UiState::Done, opts),
             format!("({total} calls{timing}) {arrow}"),
-            effects::light_moves(&UiState::Done, opts),
+            effects::light_moves_in(&UiState::Done, opts, theme.mode),
         )
     };
     let header = Line::from(vec![
@@ -85,6 +85,32 @@ fn header_row(
         Span::styled(tail, theme.style(Token::Dim)),
     ]);
     (truncate_line(&header, inner + pad), header_moves)
+}
+
+/// The running header's tail: the call count and how long the group has run, from its earliest start.
+fn running_tail(
+    tools: &[&crate::protocol::Tool],
+    done: usize,
+    total: usize,
+    wall_ms: f64,
+) -> String {
+    let since = tools
+        .iter()
+        .filter_map(|tool| tool.data.started_at)
+        .fold(None::<f64>, |acc, at| {
+            Some(acc.map_or(at, |first| first.min(at)))
+        });
+    let elapsed = since
+        .filter(|at| wall_ms > *at)
+        .map(|at| {
+            format!(
+                "{}{}",
+                glyphs::set().sep,
+                format_duration(Duration::from_secs_f64((wall_ms - at) / 1000.0))
+            )
+        })
+        .unwrap_or_default();
+    format!("({done}/{total} calls{elapsed}){}", glyphs::set().ellipsis)
 }
 
 /// The batch `cell` heads, laid out; `None` when the cell opens no batch (the caller draws the tool itself).
@@ -121,7 +147,7 @@ pub fn layout(cell: &Cell, ctx: &Ctx<'_>, width: u16) -> Option<CellLayout> {
         layout.animated = header_moves.then_some(0..1);
         return Some(layout);
     }
-    // The calls, each on a branch under the header.
+    // The calls, each on an indented branch directly beneath the batch header's status mark.
     let tee = glyphs::set().tree_tee;
     let elbow = glyphs::set().tree_elbow;
     let pipe = glyphs::set().tree_pipe;
@@ -129,6 +155,8 @@ pub fn layout(cell: &Cell, ctx: &Ctx<'_>, width: u16) -> Option<CellLayout> {
     let child_width = width
         .saturating_sub(u16::try_from(lead).unwrap_or(0))
         .max(1);
+    let child_pad = usize::from(crate::ui::design::output_pad(ctx, child_width));
+    let pad_prefix = " ".repeat(pad);
     let mut anim_start: Option<usize> = header_moves.then_some(0);
     let mut anim_end: usize = usize::from(header_moves);
     let mut all_repaintable = true;
@@ -147,18 +175,24 @@ pub fn layout(cell: &Cell, ctx: &Ctx<'_>, width: u16) -> Option<CellLayout> {
             all_repaintable = false;
         }
         let branch = if index + 1 == total { elbow } else { tee };
+        let stripped = strip_child_pad(&mut child.lines, child_pad);
         for (row, line) in child.lines.iter_mut().enumerate() {
-            let text = if row == 0 {
-                branch.to_string()
+            let guide = if row == 0 {
+                branch
             } else if index + 1 == total {
-                " ".repeat(lead)
+                ""
             } else {
-                pipe.to_string()
+                pipe
+            };
+            let text = if guide.is_empty() {
+                " ".repeat(pad + lead)
+            } else {
+                format!("{pad_prefix}{guide}")
             };
             line.spans
                 .insert(0, Span::styled(text, theme.style(Token::Dim)));
         }
-        let shift = u16::try_from(lead).unwrap_or(0);
+        let shift = u16::try_from((pad + lead).saturating_sub(stripped)).unwrap_or(0);
         for region in &mut child.regions {
             if region.width > 0 {
                 region.col = region.col.saturating_add(shift);
@@ -228,6 +262,10 @@ pub fn repaint(cell: &Cell, ctx: &Ctx<'_>, width: u16, layout: &mut CellLayout) 
     let child_width = width
         .saturating_sub(u16::try_from(lead).unwrap_or(0))
         .max(1);
+    let child_pad = usize::from(crate::ui::design::output_pad(ctx, child_width));
+    let pad_prefix = " ".repeat(pad);
+    let branch_tee = format!("{pad_prefix}{tee}");
+    let branch_elbow = format!("{pad_prefix}{elbow}");
 
     // Locate each member's header row (row 0 of its branch) by its tree guide span.
     let mut member_rows = Vec::with_capacity(total);
@@ -235,7 +273,7 @@ pub fn repaint(cell: &Cell, ctx: &Ctx<'_>, width: u16, layout: &mut CellLayout) 
         if line
             .spans
             .first()
-            .is_some_and(|span| span.content == tee || span.content == elbow)
+            .is_some_and(|span| span.content == branch_tee || span.content == branch_elbow)
         {
             member_rows.push(row);
         }
@@ -256,18 +294,28 @@ pub fn repaint(cell: &Cell, ctx: &Ctx<'_>, width: u16, layout: &mut CellLayout) 
         let Some((_, rest)) = old_line.spans.split_first() else {
             return false;
         };
-        let child_old = Line::from(rest.to_vec());
+        let mut child_spans = Vec::with_capacity(rest.len() + usize::from(child_pad > 0));
+        if child_pad > 0 {
+            child_spans.push(Span::raw(" ".repeat(child_pad)));
+        }
+        child_spans.extend_from_slice(rest);
+        let child_old = Line::from(child_spans);
         let Some(mut fresh) =
             crate::ui::cells::tool::animated_rows(member, tool, ctx, child_width, &[child_old])
         else {
             return false;
         };
+        strip_child_pad(&mut fresh, child_pad);
         let Some(mut line) = fresh.pop().filter(|_| fresh.is_empty()) else {
             return false;
         };
-        let branch = if index + 1 == total { elbow } else { tee };
+        let branch = if index + 1 == total {
+            &branch_elbow
+        } else {
+            &branch_tee
+        };
         line.spans
-            .insert(0, Span::styled(branch.to_string(), theme.style(Token::Dim)));
+            .insert(0, Span::styled(branch.clone(), theme.style(Token::Dim)));
         updates.push((member_row, line));
     }
     if updates.is_empty() {
@@ -277,6 +325,25 @@ pub fn repaint(cell: &Cell, ctx: &Ctx<'_>, width: u16, layout: &mut CellLayout) 
         layout.lines[row] = line;
     }
     true
+}
+
+/// Strips `child_pad` leading spaces from each child row so the tree guide (`├─ `) owns the single separating space.
+fn strip_child_pad(lines: &mut [Line<'static>], child_pad: usize) -> usize {
+    if child_pad == 0 {
+        return 0;
+    }
+    let expected = " ".repeat(child_pad);
+    if !lines.iter().all(|line| {
+        line.spans
+            .first()
+            .is_some_and(|s| s.style == ratatui::style::Style::default() && s.content.as_ref() == expected)
+    }) {
+        return 0;
+    }
+    for line in lines {
+        line.spans.remove(0);
+    }
+    child_pad
 }
 
 /// The batch's own motion: the first running call's clock or light, which re-lays the batch each tick.
@@ -369,8 +436,14 @@ mod tests {
         let store = store_of(&[("r1", "completed", "read"), ("r2", "running", "read")]);
         let shown = rows(&store, "r1", 60);
         assert!(shown[0].contains("(1/2 calls)"), "{shown:?}");
-        assert!(shown.iter().any(|row| row.starts_with('├')), "{shown:?}");
-        assert!(shown.iter().any(|row| row.starts_with('└')), "{shown:?}");
+        assert!(
+            shown.iter().any(|row| row.trim_start().starts_with('├')),
+            "{shown:?}"
+        );
+        assert!(
+            shown.iter().any(|row| row.trim_start().starts_with('└')),
+            "{shown:?}"
+        );
     }
 
     #[test]
@@ -387,7 +460,10 @@ mod tests {
         );
         let opened = rows(&store, "r1", 60);
         assert!(opened[0].trim_end().ends_with('▾'), "{opened:?}");
-        assert!(opened.iter().any(|row| row.starts_with('└')), "{opened:?}");
+        assert!(
+            opened.iter().any(|row| row.trim_start().starts_with('└')),
+            "{opened:?}"
+        );
         reduce(
             &mut store,
             Action::Transcript(TranscriptAction::ToggleCell(id)),
@@ -399,11 +475,34 @@ mod tests {
             Action::Transcript(TranscriptAction::ToggleExpandAll),
         );
         let all = rows(&store, "r1", 60);
-        assert!(all.iter().any(|row| row.starts_with('├')), "{all:?}");
+        assert!(
+            all.iter().any(|row| row.trim_start().starts_with('├')),
+            "{all:?}"
+        );
     }
 
     #[test]
-    fn a_lone_read_or_a_failed_or_edit_call_never_batches() {
+    fn a_running_group_header_shows_how_long_it_has_run() {
+        let store = store_of(&[("r1", "completed", "read"), ("r2", "running", "read")]);
+        let theme = Theme::octocode_dark(ColorMode::TrueColor);
+        let cell = store.transcript.get(&CellId::Tool("r1".into())).unwrap();
+        let ctx = Ctx::new(&store, &theme, Instant::now(), 6_000.0);
+        let layout = crate::ui::cells::layout(
+            cell,
+            &ctx,
+            60,
+            &mut crate::ui::cells::StreamCaches::default(),
+        );
+        let head: String = layout.lines[0]
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert!(head.contains("(1/2 calls · 5s)"), "{head:?}");
+    }
+
+    #[test]
+    fn a_lone_read_or_an_edit_call_never_batches() {
         let store = store_of(&[("r1", "completed", "read")]);
         assert!(
             store
@@ -416,7 +515,15 @@ mod tests {
             ("r2", "failed", "read"),
             ("r3", "completed", "edit"),
         ]);
-        assert_eq!(store.transcript.visible_indices().count(), 3);
+        // The failed read stays in its group (the head and the edit draw); only the edit stands apart.
+        assert_eq!(
+            store
+                .transcript
+                .tool_batch(&CellId::Tool("r1".into()))
+                .len(),
+            2
+        );
+        assert_eq!(store.transcript.visible_indices().count(), 2);
     }
 
     #[test]
@@ -468,7 +575,7 @@ mod tests {
             "running member header should advance on spinner tick"
         );
         assert!(
-            running_after.starts_with(glyphs::set().tree_elbow),
+            running_after.trim_start().starts_with(glyphs::set().tree_elbow),
             "branch guide must be preserved: {running_after:?}"
         );
         assert_ne!(

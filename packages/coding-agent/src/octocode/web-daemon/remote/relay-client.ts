@@ -1,3 +1,4 @@
+import { clipText } from "@octocodeai/octocode-common/clip";
 import { WebSocket } from "ws";
 import type { RemoteAccess, RemoteStatus } from "@octocodeai/octocode-contracts/daemon";
 import {
@@ -88,7 +89,7 @@ export class RelayClient {
 			this.receive((data as Buffer).toString("utf8"));
 		});
 		socket.on("error", (error) => {
-			if (socket === this.socket) this.error = error.message.slice(0, 300);
+			if (socket === this.socket) this.error = clipText(error.message, 300) || undefined;
 		});
 		socket.on("close", () => {
 			if (socket !== this.socket) return;

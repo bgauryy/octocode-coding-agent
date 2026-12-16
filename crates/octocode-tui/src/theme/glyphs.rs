@@ -1,5 +1,5 @@
-//! Glyphs and motion timings shared by every component, mirroring `packages/tui/src/tokens/design.ts` (`GLYPH`,
-//! `LIGHT_GLYPH`, `SPINNER`, `TONE`, `MOTION`, `SEPARATOR`) and `charset.ts`. These follow the TypeScript UI.
+//! Glyphs and motion timings shared by every component: the mark sets (Unicode and ASCII), the spinner families, the
+//! separator and the motion constants.
 //!
 //! The `const` marks below are the Unicode set. A locale without UTF-8 gets one ASCII
 //! stand-in per mark (`GlyphSet::ascii`); components that must honour it read `set()`, and the functions `light`,
@@ -44,11 +44,11 @@ pub const PHASE_FRAME: Duration = Duration::from_millis(110);
 /// The pulse of waiting for a first token and of thinking.
 pub const PULSE: [&str; 6] = ["·", "∙", "•", "●", "•", "∙"];
 /// Step of the pulse.
-pub const PULSE_FRAME: Duration = Duration::from_millis(140);
+pub const PULSE_FRAME: Duration = Duration::from_millis(120);
 /// The sparkle of a streaming assistant header.
 pub const SPARKLE: [&str; 4] = ["·", "✦", "✧", "✦"];
 /// Step of the sparkle.
-pub const SPARKLE_FRAME: Duration = Duration::from_millis(160);
+pub const SPARKLE_FRAME: Duration = Duration::from_millis(120);
 /// The braille snake of indexing, LSP and background search.
 pub const SNAKE: [&str; 10] = ["⠋", "⠙", "⠚", "⠞", "⠖", "⠦", "⠴", "⠲", "⠳", "⠓"];
 /// Step of the snake.
@@ -56,8 +56,8 @@ pub const SNAKE_FRAME: Duration = Duration::from_millis(80);
 /// `SPINNER.braille` in an ASCII locale.
 pub const SPINNER_ASCII: [&str; 4] = ["|", "/", "-", "\\"];
 
-/// `MOTION.spinnerMs`.
-pub const SPINNER_INTERVAL: Duration = Duration::from_millis(200);
+/// Step of the braille spinner. Every decoration steps on this 120 ms grid so their redraws coincide.
+pub const SPINNER_INTERVAL: Duration = Duration::from_millis(120);
 /// `MOTION.spinnerDelayMs`: the spinner stays hidden this long after work starts.
 pub const SPINNER_DELAY: Duration = Duration::from_millis(200);
 /// `MOTION.flashMs`: how long a just-finished mark glows before it settles.
@@ -139,6 +139,10 @@ pub struct GlyphSet {
     pub em_dash: &'static str,
     /// The minus of a removed count: `−12` (`-12` in ASCII).
     pub minus: &'static str,
+    /// The footer's cost total mark (`Σ` / `Sum`).
+    pub sigma: &'static str,
+    /// An estimate's prefix (`≈` / `~`).
+    pub approx: &'static str,
     /// Joins parts within a zone or a row (` · ` / ` | `).
     pub sep: &'static str,
     /// Ellipsis (`…` / `...`).
@@ -236,6 +240,8 @@ impl GlyphSet {
             range_dash: "–",
             em_dash: "—",
             minus: "−",
+            sigma: "Σ",
+            approx: "≈",
             sep: SEPARATOR,
             ellipsis: ELLIPSIS,
             rule: "─",
@@ -312,6 +318,8 @@ impl GlyphSet {
             range_dash: "-",
             em_dash: "-",
             minus: "-",
+            sigma: "Sum",
+            approx: "~",
             sep: " | ",
             ellipsis: "...",
             rule: "-",
@@ -424,7 +432,7 @@ pub fn with_ascii<R>(body: impl FnOnce() -> R) -> R {
     body()
 }
 
-/// The active mark set. Like `design.ts`, it is decided once per process from the terminal's locale
+/// The active mark set. It is decided once per process from the terminal's locale
 /// (`LC_ALL`, `LC_CTYPE`, `LANG`), which the client inherits from the host. Under `cfg(test)` it is always the Unicode set; a test that needs the ASCII
 /// marks wraps its render in `with_ascii`.
 pub fn set() -> &'static GlyphSet {
@@ -611,6 +619,24 @@ pub fn state_glyph(state: &UiState) -> &'static str {
 mod tests {
     use super::*;
 
+    /// A spinner steps every 80–120 ms: fast enough to read as alive, slow enough to stay calm.
+    #[test]
+    fn every_spinner_family_steps_between_80_and_120_ms() {
+        for family in [
+            Family::Braille,
+            Family::Phase,
+            Family::Pulse,
+            Family::Sparkle,
+            Family::Snake,
+        ] {
+            let step = family.interval();
+            assert!(
+                (Duration::from_millis(80)..=Duration::from_millis(120)).contains(&step),
+                "{family:?} steps every {step:?}"
+            );
+        }
+    }
+
     fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
         move |name| {
             pairs
@@ -621,20 +647,20 @@ mod tests {
     }
 
     #[test]
-    fn cycles_spinner_frames_every_200ms() {
+    fn cycles_spinner_frames_every_120ms() {
         assert_eq!(spinner_frame(0.0), "⠋");
-        assert_eq!(spinner_frame(199.0), "⠋");
-        assert_eq!(spinner_frame(200.0), "⠙");
-        assert_eq!(spinner_frame(2_000.0), "⠋");
+        assert_eq!(spinner_frame(119.0), "⠋");
+        assert_eq!(spinner_frame(120.0), "⠙");
+        assert_eq!(spinner_frame(1_200.0), "⠋");
         // The shared wall clock: two spinners at one instant show one frame, whenever they started.
         let now = 1_733_000_000_123.0;
         assert_eq!(spinner_frame(now), spinner_frame(now));
         assert_eq!(
             spinner_frame(now),
-            SPINNER[((now / 200.0).floor() as u64 % 10) as usize]
+            SPINNER[((now / 120.0).floor() as u64 % 10) as usize]
         );
         // A clock before the epoch, NaN and infinity never panic.
-        assert_eq!(spinner_frame(-200.0), "⠏");
+        assert_eq!(spinner_frame(-120.0), "⠏");
         assert_eq!(spinner_frame(f64::NAN), "⠋");
         assert_eq!(spinner_frame(f64::INFINITY), "⠋");
         let none: [&str; 0] = [];
@@ -657,13 +683,13 @@ mod tests {
         };
         // The default spinner on the shared clock, hidden for the first 200 ms.
         assert_eq!(show(None, 400.0, 50, false, false), "");
-        assert_eq!(show(None, 400.0, 200, false, false), "⠹");
+        assert_eq!(show(None, 240.0, 200, false, false), "⠹");
         // Reduced motion: the running mark, never hidden.
         assert_eq!(show(None, 400.0, 50, true, false), "◐");
         // Custom frames: their own cycle on the same clock, their first frame when still.
-        assert_eq!(show(Some(&custom), 600.0, 500, false, false), "◒");
-        assert_eq!(show(Some(&custom), 600.0, 500, true, false), "◐");
-        assert_eq!(show(Some(&custom), 600.0, 10, false, false), "");
+        assert_eq!(show(Some(&custom), 420.0, 500, false, false), "◒");
+        assert_eq!(show(Some(&custom), 420.0, 500, true, false), "◐");
+        assert_eq!(show(Some(&custom), 420.0, 10, false, false), "");
         assert_eq!(
             loader_indicator(
                 Some(&custom),
@@ -677,11 +703,11 @@ mod tests {
             "◑"
         );
         // An empty list hides the indicator; a single frame never moves and is never delayed.
-        assert_eq!(show(Some(&empty), 600.0, 500, false, false), "");
-        assert_eq!(show(Some(&single), 600.0, 0, false, false), "•");
+        assert_eq!(show(Some(&empty), 420.0, 500, false, false), "");
+        assert_eq!(show(Some(&single), 420.0, 0, false, false), "•");
         // A screen reader hears the message, not a glyph.
-        assert_eq!(show(None, 600.0, 500, false, true), "");
-        assert_eq!(show(Some(&single), 600.0, 500, true, true), "");
+        assert_eq!(show(None, 420.0, 500, false, true), "");
+        assert_eq!(show(Some(&single), 420.0, 500, true, true), "");
     }
 
     #[test]
@@ -735,6 +761,8 @@ mod tests {
             g.range_dash,
             g.em_dash,
             g.minus,
+            g.sigma,
+            g.approx,
             g.sep,
             g.ellipsis,
             g.rule,
@@ -978,7 +1006,7 @@ mod tests {
                 SPINNER_DELAY.as_millis(),
                 GLOW_FRAME.as_millis()
             ),
-            (200, 200, 200)
+            (120, 200, 200)
         );
         assert_eq!(FLASH.as_millis(), 450);
         assert_eq!(UNFOCUSED_DECOR.as_millis(), 500);

@@ -5,6 +5,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { TerminalUiRequest, TerminalUiResponse } from "@octocodeai/octocode-contracts";
+import { isFatalHostError } from "../../core/boundary-recovery.ts";
 import type { PendingUiRequests } from "../rpc/rpc-mode/ui-context.ts";
 import type { RpcExtensionUIResponse } from "../rpc/rpc-types.ts";
 import { PendingDialogs } from "./pending-dialogs.ts";
@@ -84,8 +85,7 @@ export function askDialog<T>(
 			try {
 				ports.dismiss(id);
 			} catch (error) {
-				// A client that has already gone has nothing left to close.
-				if (!(error instanceof TransportClosedError)) throw error;
+				if (isFatalHostError(error)) throw error;
 			} finally {
 				finish(fallback);
 			}

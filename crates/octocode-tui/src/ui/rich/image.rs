@@ -13,7 +13,7 @@
 //! - A visible image block asks for its bytes (`ImageState::take_wanted` -> `Outgoing::AssetRead`); the response
 //!   lands in `store.transcript.assets`. The block's height comes from the pixel size read from the encoded header
 //!   (or the wire), so the layout is pure in the store and grows once the bytes arrive.
-//! - Size as `Image.render` (`packages/tui/src/components/image.ts`): at most 60 columns and two less than the row,
+//! - Size as `Image.render`: at most 60 columns and two less than the row,
 //!   at most as many rows as make that width square in pixels, scaled up or down to fill that box
 //!   (`calculateImageCellSize`, with kitty's less-distorted cell count).
 //! - Decode with a 32 MiB `image::Limits` and build `SlicedProtocol::new_with_resize` on a worker thread (a panic

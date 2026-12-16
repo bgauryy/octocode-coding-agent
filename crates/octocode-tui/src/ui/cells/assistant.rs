@@ -300,7 +300,44 @@ fn text_layout(
     } else {
         let split = markdown::stream::split(text.trim_start());
         let mut layout = streams.markdown(key, split.committed, ctx, inner, base, pad);
-        if !split.tail.trim().is_empty() {
+        if let Some(open_line) = markdown::stream::open_fence(split.committed) {
+            if !split.tail.is_empty()
+                && !markdown::stream::is_fence_closer_prefix(split.tail, open_line)
+            {
+                let code_pad = pad.saturating_add(crate::ui::design::space::INDENT as u16);
+                let code_inner = width.saturating_sub(code_pad).max(1);
+                layout.lines.extend(wrap_plain(
+                    split.tail,
+                    ctx.theme.style(Token::MdCodeBlock),
+                    code_inner,
+                    &WrapOptions::indent(spaces(code_pad)),
+                ));
+            }
+        } else if markdown::stream::is_fence_opener_line(split.tail) {
+            if !layout.lines.is_empty()
+                && (split.committed.ends_with("\n\n")
+                    || markdown::stream::ends_with_closed_spaced_block(split.committed))
+                && layout
+                    .lines
+                    .last()
+                    .is_none_or(|line| !line.spans.iter().all(|s| s.content.trim().is_empty()))
+            {
+                layout.lines.push(Line::default());
+                layout.breaks.push(crate::text::RowBreak::Hard);
+            }
+            let fence_header =
+                markdown::render(&format!("{}\n", split.tail), ctx, inner, base, pad);
+            layout.append(fence_header);
+        } else if !split.tail.trim().is_empty() {
+            if markdown::stream::ends_with_closed_spaced_block(split.committed)
+                && layout
+                    .lines
+                    .last()
+                    .is_none_or(|line| !line.spans.iter().all(|s| s.content.trim().is_empty()))
+            {
+                layout.lines.push(Line::default());
+                layout.breaks.push(crate::text::RowBreak::Hard);
+            }
             layout.lines.extend(wrap_plain(
                 split.tail,
                 base,
@@ -420,6 +457,17 @@ enum Piece<'a> {
     Plain(&'a str),
 }
 
+/// Whether a piece draws in the reply: a tool call is its own row and blank text is nothing.
+fn piece_draws(piece: &Piece<'_>) -> bool {
+    match piece {
+        Piece::Plain(text) => !text.trim().is_empty(),
+        Piece::Block(ContentBlock::ToolCall(_)) => false,
+        Piece::Block(ContentBlock::Text(text)) => !text.text.trim().is_empty(),
+        // A blank thinking block is the model thinking: the live end, though it shows no text yet.
+        Piece::Block(_) => true,
+    }
+}
+
 fn pieces(message: &Message) -> Vec<Piece<'_>> {
     match &message.content {
         Some(content) if !content.is_empty() => content.iter().map(Piece::Block).collect(),
@@ -436,10 +484,22 @@ pub fn layout(
 ) -> CellLayout {
     let theme = ctx.theme;
     let pad = crate::ui::design::output_pad(ctx, width);
-    let streaming = is_streaming(message);
+    // A reply split around its tool calls draws the blocks before its first call here and the rest in segment cells
+    // (`store::segments`): this cell is not the live end, and its end (stop, error) belongs to the last segment.
+    let head = crate::store::segments::head_len(message);
+    let streaming = is_streaming(message) && head.is_none();
     let open = expanded(cell, ctx);
-    let stop = stop_of(message);
-    let pieces = pieces(message);
+    let stop = if head.is_some() {
+        None
+    } else {
+        stop_of(message)
+    };
+    let mut pieces = pieces(message);
+    if let Some(head) = head {
+        pieces.truncate(head);
+    }
+    // The last piece that draws: only its block is still growing, so an earlier text block is final.
+    let tail = pieces.iter().rposition(piece_draws);
 
     let has_tool_calls = pieces
         .iter()
@@ -472,6 +532,7 @@ pub fn layout(
                 index += 1;
             }
             Piece::Block(ContentBlock::Text(text)) => {
+                let streaming = streaming && tail == Some(index);
                 if !text.text.trim().is_empty() {
                     let full = full_text(ctx, &text.text, text.full.as_ref());
                     let key = format!("{}\u{0}{}", message.id, text.id);
@@ -511,8 +572,10 @@ pub fn layout(
                     }
                     index += 1;
                 }
-                // A run with no text (blank or redacted reasoning) draws nothing.
-                if texts.is_empty() {
+                let active = streaming && tail.is_none_or(|tail| tail < index);
+                // A run with no text (blank or redacted reasoning) draws nothing, unless it is the one the model is
+                // thinking now: its header says so.
+                if texts.is_empty() && !active {
                     continue;
                 }
                 let has_visible_after = pieces[index..].iter().any(|piece| match piece {
@@ -533,7 +596,7 @@ pub fn layout(
                     index: runs,
                     ids: &ids,
                     text,
-                    active: streaming && index == pieces.len(),
+                    active,
                     interrupted,
                     has_visible_after,
                 };
@@ -567,6 +630,15 @@ pub fn layout(
         }
     }
 
+    // The row that says the reply is still being written: its own motion, gone when the reply settles.
+    if crate::store::thinking::writing(message) {
+        let row = layout.lines.len();
+        layout.lines.push(thinking::writing_row(ctx, width));
+        if thinking::shimmer_animation(ctx).is_some() {
+            layout.animated = Some(row..row + 1);
+        }
+    }
+
     // The stop footer: `Spacer(1)` then the row.
     let error_text = message.error_message.as_deref();
     match stop {
@@ -586,7 +658,11 @@ pub fn layout(
             } else {
                 detail
             };
-            let retried = ctx.store.transcript.retried.contains(&message.id);
+            let retried = ctx
+                .store
+                .transcript
+                .retried
+                .contains(crate::store::segments::base_id(&message.id));
             let set = crate::theme::glyphs::set();
             let (text, style, mark) = if retried {
                 (
@@ -639,22 +715,10 @@ fn fold_text(
 /// owns the spinner). The run is active when the streaming message ends in thinking blocks with text, as [`layout`]
 /// decides; nothing else in a reply moves.
 pub fn animation(message: &Message, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
-    if !is_streaming(message) {
-        return None;
-    }
-    let pieces = pieces(message);
-    let trailing_thought = pieces
-        .iter()
-        .rev()
-        .map_while(|piece| match piece {
-            Piece::Block(ContentBlock::Thinking(thought)) => Some(thought),
-            _ => None,
-        })
-        .any(|thought| !thought.text.trim().is_empty());
-    if !trailing_thought {
-        return None;
-    }
-    thinking::shimmer_animation(ctx)
+    (crate::store::thinking::active_run(message).is_some()
+        || crate::store::thinking::writing(message))
+    .then(|| thinking::shimmer_animation(ctx))
+    .flatten()
 }
 
 /// Whether `message` is waiting on an `asset.read` payload for its full body or blocks.
@@ -690,8 +754,11 @@ pub fn animated_rows(
     width: u16,
     old: &[Line<'static>],
 ) -> Option<Vec<Line<'static>>> {
-    if old.len() != 1 || !is_streaming(message) {
+    if old.len() != 1 {
         return None;
+    }
+    if crate::store::thinking::writing(message) {
+        return Some(vec![thinking::writing_row(ctx, width)]);
     }
     let run = crate::store::thinking::active_run(message)?;
     Some(vec![thinking::animated_header(cell, run, ctx, width)?])
@@ -1342,24 +1409,153 @@ mod tests {
             with_ctx(&store, |ctx| animation(&message, ctx))
         };
         assert!(tick(thinking.clone(), streaming.clone()).is_some());
-        // Finished, answering after the thought, or a blank thought: nothing moves.
+        // Finished: nothing moves. Answering after the thought: the `Writing…` row moves.
         assert_eq!(tick(thinking, json!({})), None);
-        assert_eq!(
+        assert!(
             tick(
                 json!([
                     {"type": "thinking", "id": "th1", "text": "ponder"},
                     text_block("t1", "answer")
                 ]),
                 streaming.clone()
-            ),
-            None
+            )
+            .is_some()
         );
-        assert_eq!(
+        // The model thinking before its first words, or with a call after the thought, is still the live end.
+        assert!(
             tick(
                 json!([{"type": "thinking", "id": "th1", "text": "  "}]),
-                streaming
-            ),
-            None
+                streaming.clone()
+            )
+            .is_some()
         );
+        assert!(
+            tick(
+                json!([
+                    {"type": "thinking", "id": "th1", "text": "ponder"},
+                    {"type": "toolCall", "id": "c", "toolCallId": "t1", "name": "read", "arguments": {}},
+                    text_block("t1", "  ")
+                ]),
+                streaming
+            )
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn an_earlier_text_block_is_final_while_a_later_block_streams() {
+        let store = Store::new();
+        let cell = assistant(
+            json!([
+                text_block("t1", "**done**"),
+                {"type": "thinking", "id": "th1", "text": "ponder"}
+            ]),
+            json!({"complete": false, "status": "streaming"}),
+        );
+        let shown = rows(&lay(&cell, &store, 60));
+        assert!(shown.iter().any(|row| row.contains("done")), "{shown:?}");
+        assert!(!shown.iter().any(|row| row.contains("**")), "{shown:?}");
+    }
+
+    #[test]
+    fn a_split_reply_draws_only_the_blocks_before_its_first_call() {
+        let store = Store::new();
+        let cell = assistant(
+            json!([
+                text_block("t1", "before"),
+                {"type": "toolCall", "id": "c", "toolCallId": "t1", "name": "read", "arguments": {}},
+                text_block("t2", "after")
+            ]),
+            json!({}),
+        );
+        let shown = rows(&lay(&cell, &store, 60));
+        assert!(shown.iter().any(|row| row.contains("before")), "{shown:?}");
+        assert!(!shown.iter().any(|row| row.contains("after")), "{shown:?}");
+    }
+
+    #[test]
+    fn a_live_thought_stays_active_while_a_call_and_blank_text_follow() {
+        let store = Store::new();
+        let cell = assistant(
+            json!([
+                {"type": "thinking", "id": "th1", "text": "ponder"},
+                {"type": "toolCall", "id": "c", "toolCallId": "t1", "name": "read", "arguments": {}},
+                text_block("t1", " ")
+            ]),
+            json!({"complete": false, "status": "streaming"}),
+        );
+        let shown = rows(&lay(&cell, &store, 60));
+        assert!(
+            shown.iter().any(|row| row.contains("Thinking…")),
+            "{shown:?}"
+        );
+    }
+
+    #[test]
+    fn a_segment_reads_retried_by_its_base_reply() {
+        let mut store = Store::new();
+        store.transcript.retried.insert("a1".to_string());
+        let cell = assistant(
+            json!([text_block("t2", "after")]),
+            json!({"id": "a1#after:t1", "stopReason": "error", "errorMessage": "boom"}),
+        );
+        let shown = rows(&lay(&cell, &store, 60));
+        assert!(
+            shown
+                .iter()
+                .any(|row| row.contains("Retried after error: boom")),
+            "{shown:?}"
+        );
+    }
+
+    #[test]
+    fn a_reply_that_streams_text_shows_an_animated_writing_row() {
+        let store = Store::new();
+        let streaming = assistant(
+            json!([text_block("t1", "partial answer")]),
+            json!({"complete": false, "status": "streaming"}),
+        );
+        let layout = lay(&streaming, &store, 60);
+        let shown = rows(&layout);
+        let last = shown.last().expect("rows");
+        assert!(last.contains("Writing…"), "{shown:?}");
+        let animated = layout.animated.clone().expect("the row animates");
+        assert_eq!(animated.end, layout.lines.len());
+        // Settled, the row is gone.
+        let done = assistant(json!([text_block("t1", "partial answer")]), json!({}));
+        let shown = rows(&lay(&done, &store, 60));
+        assert!(
+            !shown.iter().any(|row| row.contains("Writing")),
+            "{shown:?}"
+        );
+        // While the model thinks, the thinking header is the only live row.
+        let thinking = assistant(
+            json!([{"type": "thinking", "id": "th1", "text": "ponder"}]),
+            json!({"complete": false, "status": "streaming"}),
+        );
+        let shown = rows(&lay(&thinking, &store, 60));
+        assert!(
+            !shown.iter().any(|row| row.contains("Writing")),
+            "{shown:?}"
+        );
+    }
+
+    #[test]
+    fn the_writing_row_spins_on_a_16_colour_terminal_and_is_on_the_clock() {
+        use crate::theme::{ColorMode, Theme};
+        let store = Store::new();
+        let cell = assistant(
+            json!([text_block("t1", "partial answer")]),
+            json!({"complete": false, "status": "streaming"}),
+        );
+        let message = cell.message().expect("message").clone();
+        let plain = Theme::octocode_dark(ColorMode::Ansi16);
+        let row_at = |wall_ms: f64| {
+            let ctx = Ctx::new(&store, &plain, std::time::Instant::now(), wall_ms);
+            assert!(animation(&message, &ctx).is_some());
+            let layout = layout(&cell, &message, &ctx, 60, &mut StreamCaches::default());
+            rows(&layout).last().cloned().expect("rows")
+        };
+        assert_ne!(row_at(0.0), row_at(250.0));
     }
 }

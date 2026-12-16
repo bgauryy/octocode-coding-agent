@@ -1,5 +1,6 @@
-import type { ProviderTestResult } from "@octocodeai/octocode-contracts/config";
+import { clipText } from "@octocodeai/octocode-common/clip";
 import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import type { ProviderTestResult } from "@octocodeai/octocode-contracts/config";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { ModelRegistry } from "../../core/model-registry.ts";
 import type { ModelRuntime } from "../../core/model-runtime.ts";
@@ -23,11 +24,18 @@ export interface ProviderTestHost {
 	cwd?: string;
 }
 
+const MAX_ID = 128;
+const MAX_NAME = 120;
 const MAX_MESSAGE = 800;
+const MAX_RESULTS = 256;
 /** Providers tested at once by Test all: each one may send a request, so the burst stays small. */
 const PARALLEL = 4;
 
-const clean = (text: string) => redactSecrets(text).replace(/\s+/g, " ").trim().slice(0, MAX_MESSAGE);
+const clean = (text: string) => clipText(redactSecrets(text).replace(/\s+/g, " ").trim(), MAX_MESSAGE);
+const cleanId = (id: string) => clipText(id, MAX_ID) || "provider";
+const cleanName = (name: string) => clipText(name, MAX_NAME);
+const cleanAt = (at: number | undefined): number =>
+	at !== undefined && Number.isFinite(at) ? Math.max(0, Math.round(at)) : Date.now();
 
 /**
  * Tests one connected provider: one small request through the same path a run uses (a model list can accept a key that
@@ -44,13 +52,13 @@ export async function testProvider(
 	const health = host.health ?? providerHealth;
 	const registry = new ModelRegistry(host.runtime);
 	const available = registry.getAvailable().filter((candidate) => candidate.provider === id);
-	const base = { id, name, kind: "provider" as const, at: Date.now() };
+	const base = { id: cleanId(id), name: cleanName(name), kind: "provider" as const, at: Date.now() };
 	if (available.length === 0)
 		return {
 			...base,
 			status: "skipped",
 			via: "none",
-			message: `${name} has no available model to test with (all hidden, or no credential).`,
+			message: clean(`${name} has no available model to test with (all hidden, or no credential).`),
 		};
 	// Only `streamSimple`: without `getProvider`/`getProviderAuth` the check skips the model-list shortcut.
 	const requestOnly = { streamSimple: registry.streamSimple.bind(registry) };
@@ -99,13 +107,13 @@ export function runnerResult(state: RunnerState): ProviderTestResult {
 					? "signed out"
 					: "not runnable: its adapter is missing";
 	return {
-		id: state.id,
-		name: state.name,
+		id: cleanId(state.id),
+		name: cleanName(state.name),
 		kind: "runner",
 		status: connected ? "ok" : "failed",
 		via: "runner",
 		message: clean(message),
-		at: state.checkedAt ?? Date.now(),
+		at: cleanAt(state.checkedAt),
 	};
 }
 
@@ -153,8 +161,8 @@ export async function testAll(
 				testProvider(host, provider.id, provider.name, options.signal).catch((error: unknown): ProviderTestResult => {
 					options.signal?.throwIfAborted();
 					return {
-						id: provider.id,
-						name: provider.name,
+						id: cleanId(provider.id),
+						name: cleanName(provider.name),
 						kind: "provider",
 						status: "failed",
 						via: "none",
@@ -167,5 +175,5 @@ export async function testAll(
 		for (const result of settled) add(result);
 	}
 	for (const result of await testRunners(options)) add(result);
-	return results;
+	return results.slice(0, MAX_RESULTS);
 }

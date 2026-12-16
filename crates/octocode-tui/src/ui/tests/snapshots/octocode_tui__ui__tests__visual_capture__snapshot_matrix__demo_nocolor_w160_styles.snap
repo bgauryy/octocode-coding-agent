@@ -1,0 +1,12 @@
+---
+source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
+expression: style_runs(&harness)
+---
+ 6   1..16  fg=- bg=- BOLD | UNDERLINED
+ 8  13..17  fg=- bg=- BOLD
+17   7..40  fg=- bg=- UNDERLINED
+21   3..7   fg=- bg=- BOLD
+24   3..7   fg=- bg=- BOLD
+25   4..41  fg=- bg=- ITALIC
+28   3..7   fg=- bg=- BOLD
+32   2..3   fg=- bg=- REVERSED

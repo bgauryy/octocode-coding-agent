@@ -1,0 +1,20 @@
+---
+source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
+expression: text
+---
+||
+|▄██▄ █▀█ █▀▀ ▀█▀ █▀█ █▀▀ █▀█ █▀▄ █▀▀|
+|▀▌▐▀ █▄█ █▄▄  █  █▄█ █▄▄ █▄█ █▄▀ ██▄|
+|v1.3.0 beta · demo-model · report issues: github.com/bgauryy/octocodecode/issues|
+| ↑ Earlier entries not shown · scroll up or alt+pageup to load earlier|
+| ✗ Bash(yarn test)|
+|   ⎿  Error: exit 1|
+||
+||
+||
+||
+|╭── octocode ──────────────────────────────────────────────────────────────────────────────────────╮|
+|│                                                                                                  │|
+|╰──────────────────────────────────────────────────────────────────────────────────────────────────╯|
+|~/…/crates/octocode-tui ⎇ main · workspace     ctx ▰▱▱▱▱▱▱▱ 12% · 8.9k tok · 33% cached     Σ ≈$0.42|
+|○ demo-model:medium · demo                                  demo mode · /model · /resume · … /status|

@@ -4,6 +4,7 @@
 //! `Header: value` records; where even one cell per column does not fit the table's source is wrapped instead.
 
 use crate::ui::design::Stress as _;
+use pulldown_cmark::Alignment;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
@@ -92,7 +93,42 @@ pub fn render(cx: &Cx<'_>, table: &Table, width: u16, base: Style) -> Vec<Row> {
         filled.resize(columns, 0);
         filled
     };
-    draw(&header, &body, &widths)
+    draw(
+        &header,
+        &body,
+        &widths,
+        &effective_align(table, &body, columns),
+    )
+}
+
+/// The GFM alignment per column; a column without one right-aligns when every body cell in it is a number, a
+/// duration or money, so figures line up on their last digit.
+fn effective_align(table: &Table, body: &[Vec<Flat>], columns: usize) -> Vec<Alignment> {
+    (0..columns)
+        .map(|column| {
+            let explicit = table.align.get(column).copied().unwrap_or(Alignment::None);
+            if explicit != Alignment::None {
+                return explicit;
+            }
+            let mut saw_value = false;
+            for row in body {
+                let text = row.get(column).map(Flat::text).unwrap_or_default();
+                let text = text.trim();
+                if text.is_empty() {
+                    continue;
+                }
+                if !crate::text::is_numeric_cell(text) {
+                    return Alignment::None;
+                }
+                saw_value = true;
+            }
+            if saw_value {
+                Alignment::Right
+            } else {
+                Alignment::None
+            }
+        })
+        .collect()
 }
 
 fn border(widths: &[usize], left: &str, mid: &str, right: &str) -> Row {
@@ -107,8 +143,14 @@ fn border(widths: &[usize], left: &str, mid: &str, right: &str) -> Row {
     )
 }
 
-/// `│ a │ b │` from per-column wrapped lines at `index`, padding each to its column width.
-fn compose(cells: &[Vec<Row>], index: usize, widths: &[usize], bold: bool) -> Row {
+/// `│ a │ b │` from per-column wrapped lines at `index`, padding each to its column width and GFM alignment.
+fn compose(
+    cells: &[Vec<Row>],
+    index: usize,
+    widths: &[usize],
+    align: &[Alignment],
+    bold: bool,
+) -> Row {
     let mut row = Row::default();
     let mut col = 0u16;
     let push_plain = |row: &mut Row, col: &mut u16, text: &str| {
@@ -121,7 +163,17 @@ fn compose(cells: &[Vec<Row>], index: usize, widths: &[usize], bold: bool) -> Ro
             push_plain(&mut row, &mut col, &format!(" {} ", glyphs::set().border_v));
         }
         let cell = cells.get(column).and_then(|lines| lines.get(index));
-        let mut used = 0usize;
+        let used = cell.map_or(0, Row::width);
+        let pad = width.saturating_sub(used);
+        let (left_pad, right_pad) = match align.get(column).copied().unwrap_or(Alignment::None) {
+            Alignment::Right => (pad, 0),
+            Alignment::Center => (pad / 2, pad - pad / 2),
+            Alignment::None | Alignment::Left => (0, pad),
+        };
+        if left_pad > 0 {
+            row.spans.push(Span::raw(" ".repeat(left_pad)));
+        }
+        let content_col = col.saturating_add(u16::try_from(left_pad).unwrap_or(0));
         if let Some(cell) = cell {
             for span in &cell.spans {
                 let mut span = span.clone();
@@ -132,14 +184,12 @@ fn compose(cells: &[Vec<Row>], index: usize, widths: &[usize], bold: bool) -> Ro
             }
             for link in &cell.links {
                 let mut link = link.clone();
-                link.col = link.col.saturating_add(col);
+                link.col = link.col.saturating_add(content_col);
                 row.links.push(link);
             }
-            used = cell.width();
         }
-        let pad = width.saturating_sub(used);
-        if pad > 0 {
-            row.spans.push(Span::raw(" ".repeat(pad)));
+        if right_pad > 0 {
+            row.spans.push(Span::raw(" ".repeat(right_pad)));
         }
         col = col.saturating_add(u16::try_from(*width).unwrap_or(u16::MAX));
     }
@@ -147,7 +197,7 @@ fn compose(cells: &[Vec<Row>], index: usize, widths: &[usize], bold: bool) -> Ro
     row
 }
 
-fn draw(header: &[Flat], body: &[Vec<Flat>], widths: &[usize]) -> Vec<Row> {
+fn draw(header: &[Flat], body: &[Vec<Flat>], widths: &[usize], align: &[Alignment]) -> Vec<Row> {
     let set = glyphs::set();
     let mut rows = vec![border(widths, set.grid_tl, set.grid_tt, set.grid_tr)];
     let wrap_cell = |flat: &Flat, column: usize| {
@@ -163,7 +213,7 @@ fn draw(header: &[Flat], body: &[Vec<Flat>], widths: &[usize]) -> Vec<Row> {
         .collect();
     let header_lines = header_cells.iter().map(Vec::len).max().unwrap_or(1);
     for index in 0..header_lines {
-        rows.push(compose(&header_cells, index, widths, true));
+        rows.push(compose(&header_cells, index, widths, align, true));
     }
     let separator = border(widths, set.grid_ml, set.grid_mm, set.grid_mr);
     rows.push(separator.clone());
@@ -185,7 +235,7 @@ fn draw(header: &[Flat], body: &[Vec<Flat>], widths: &[usize]) -> Vec<Row> {
     for (row_index, row) in body_cells.iter().enumerate() {
         let lines = row.iter().map(Vec::len).max().unwrap_or(1);
         for index in 0..lines {
-            rows.push(compose(row, index, widths, false));
+            rows.push(compose(row, index, widths, align, false));
         }
         if separate && row_index + 1 < body_cells.len() {
             rows.push(separator.clone());

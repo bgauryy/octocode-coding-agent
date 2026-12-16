@@ -2,13 +2,13 @@
 
 use std::time::{Duration, Instant};
 
-/// A lone resize redraws after this long (`resize-debounce.ts`).
+/// A lone resize redraws after this long.
 pub const RESIZE_LONE: Duration = Duration::from_millis(12);
 /// Later resizes of a burst restart this wait.
 pub const RESIZE_BURST: Duration = Duration::from_millis(80);
 /// A burst never waits longer than this from its first resize.
 pub const RESIZE_MAX_WAIT: Duration = Duration::from_millis(250);
-/// Arrow keys closer than this are one wheel burst (`arrow-burst.ts` `BURST_GAP_MS`).
+/// Arrow keys closer than this are one wheel burst.
 pub const ARROW_BURST_GAP: Duration = Duration::from_millis(5);
 
 /// The timers `handle_event` carries from one event to the next.
@@ -25,7 +25,7 @@ fn after(at: Instant, delay: Duration) -> Instant {
     at.checked_add(delay).unwrap_or(at)
 }
 
-/// When to redraw after a resize (`tui/resize-debounce.ts`). The first resize after a quiet spell draws after 12 ms,
+/// When to redraw after a resize. The first resize after a quiet spell draws after 12 ms,
 /// and later resizes before that frame keep its deadline. After a frame, resizes that keep coming wait 80 ms from the
 /// latest, but never more than 250 ms from that frame. The loop's frame requester keeps the earliest deadline it holds
 /// and cannot postpone one, so inside a burst the frame comes 80 ms after the burst's first resize past a frame, not
@@ -76,7 +76,7 @@ impl ResizeDebounce {
 }
 
 /// Detects the wheel arriving as Up/Down arrows (alternate-scroll mode while the mouse is released): an arrow less
-/// than `ARROW_BURST_GAP` after the previous one, in either direction, belongs to a burst (`arrow-burst.ts`).
+/// than `ARROW_BURST_GAP` after the previous one, in either direction, belongs to a burst.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ArrowBurst {
     last: Option<Instant>,
@@ -156,7 +156,7 @@ mod tests {
         let t0 = Instant::now();
         assert!(!burst.observe(t0));
         assert!(burst.observe(t0 + Duration::from_millis(3)));
-        // Either direction continues it (`arrow-burst.ts` keys on time only).
+        // Either direction continues it.
         assert!(burst.observe(t0 + Duration::from_millis(6)));
         // Exactly 5 ms later is a key press again, as is anything after a pause.
         assert!(!burst.observe(t0 + Duration::from_millis(11)));

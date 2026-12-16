@@ -14,6 +14,8 @@ export function leanPromptSections(input: {
 	agentTool?: boolean;
 	/** The main session, which answers the user and starts no children; a child otherwise. */
 	main?: boolean;
+	/** A lean main session with a large window (small-tier model): keeps one delegation rule. */
+	delegate?: boolean;
 }): {
 	lean: string;
 } {
@@ -23,6 +25,7 @@ export function leanPromptSections(input: {
 			renderSectionChunks("lean", {
 				...input,
 				main,
+				delegate: main && input.delegate === true && input.agentTool !== false,
 				// A main session is never read-only, and its paths are not reserved by a coordinator.
 				readOnly: !main && input.readOnly,
 				lean: true,

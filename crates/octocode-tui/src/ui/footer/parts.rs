@@ -1,4 +1,4 @@
-//! Footer parts (`octocode/ui/footer/parts.ts`): location, permission chip, context gauge, tokens, cached share,
+//! Footer parts: location, permission chip, context gauge, tokens, cached share,
 //! quota, Σ cost, identity (activity light, `model:effort`), and the helpers they share.
 //!
 //! Every part is built from `FooterState` (`host.footer.state`) with the priority table of the
@@ -478,22 +478,37 @@ pub fn quota_part(paint: &Paint<'_>, state: &FooterState) -> Part {
     part
 }
 
-/// The one total, `Σ`, as the host composed it; `None` when nothing was spent.
+/// The one total, `Σ`, as the host composed it (falling back to `state.usage.cost` / `unpriced` when the host sent
+/// raw usage without pre-rendered `sigma` runs); `None` when nothing was spent.
 pub fn sigma_spans(paint: &Paint<'_>, state: &FooterState) -> Option<Spans> {
-    (!state.sigma.is_empty()).then(|| {
-        state
-            .sigma
-            .iter()
-            .map(|run| {
-                let token = match run.tone.as_str() {
-                    "warning" => Token::Warning,
-                    "muted" => Token::Muted,
-                    "dim" => Token::Dim,
-                    _ => Token::Text,
-                };
-                paint.span(token, run.text.clone())
-            })
-            .collect()
+    if !state.sigma.is_empty() {
+        return Some(
+            state
+                .sigma
+                .iter()
+                .map(|run| {
+                    let token = match run.tone.as_str() {
+                        "warning" => Token::Warning,
+                        "muted" => Token::Muted,
+                        "dim" => Token::Dim,
+                        _ => Token::Text,
+                    };
+                    paint.span(token, run.text.clone())
+                })
+                .collect(),
+        );
+    }
+    let formatted = crate::text::format_cost(state.usage.cost, state.usage.unpriced);
+    (!formatted.is_empty()).then(|| {
+        let token = if state.usage.unpriced {
+            Token::Warning
+        } else {
+            Token::Muted
+        };
+        vec![paint.span(
+            token,
+            format!("{} {formatted}", crate::theme::glyphs::set().sigma),
+        )]
     })
 }
 

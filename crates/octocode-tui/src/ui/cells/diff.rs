@@ -13,7 +13,6 @@ use ratatui::text::{Line, Span};
 
 use crate::protocol::display::{DiffBlock, DiffFile, DiffOperation, clip, is_unified_diff};
 use crate::text::str_width;
-use crate::theme::color_mode::degrade;
 use crate::theme::oklab::mix_srgb;
 use crate::theme::{Appearance, ColorMode, Rgb, Token, glyphs};
 use crate::ui::component::Ctx;
@@ -106,10 +105,7 @@ pub fn tints(ctx: &Ctx<'_>) -> Option<Tints> {
         Appearance::Dark => (LINE_TINT.0, WORD_TINT.0),
         Appearance::Light => (LINE_TINT.1, WORD_TINT.1),
     };
-    let tint = |color: Rgb, amount: f32| {
-        let Rgb(r, g, b) = mix_srgb(base, color, amount);
-        degrade(Color::Rgb(r, g, b), theme.mode)
-    };
+    let tint = |color: Rgb, amount: f32| theme.degrade_rgb(mix_srgb(base, color, amount));
     Some(Tints {
         line_added: tint(added, line),
         line_removed: tint(removed, line),
@@ -118,7 +114,7 @@ pub fn tints(ctx: &Ctx<'_>) -> Option<Tints> {
     })
 }
 
-/// `getLanguageFromPath` (`theme/theme-tui-helpers.ts`): the highlighter's language for a path, by the text after its
+/// `getLanguageFromPath`: the highlighter's language for a path, by the text after its
 /// last `.` (the whole path when it has none, so only a bare `Dockerfile` or `Makefile` maps).
 pub fn language_of_path(path: &str) -> Option<&'static str> {
     let extension = path.rsplit('.').next().unwrap_or(path).to_lowercase();
@@ -777,6 +773,7 @@ pub fn block_lines(block: &DiffBlock, ctx: &Ctx<'_>) -> Vec<StyledLine> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::color_mode::degrade;
     use crate::ui::design::Emphasis;
     use std::time::Instant;
 

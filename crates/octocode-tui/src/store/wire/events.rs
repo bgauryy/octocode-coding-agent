@@ -64,6 +64,8 @@ fn apply_event(store: &mut Store, event: ApplicationEvent) -> Result<Vec<Effect>
         // `crates/octocode-tui/WIRE.md` §ui.request `notify`: the live notice activity that repeats a drawn notice is dropped.
         ApplicationEvent::SessionActivity(event)
             if store.transcript.repeats_local_notice(&event.activity) => {}
+        // The host's stall notice is for clients without a status line; the working row and the editor border show it.
+        ApplicationEvent::SessionActivity(event) if event.activity.is_stall_notice() => {}
         ApplicationEvent::SessionActivity(event) => apply_activity(store, event.activity),
         ApplicationEvent::SessionReset(event) => {
             observe_thinking(store, &event.messages);
@@ -205,10 +207,13 @@ fn apply_activity(store: &mut Store, activity: Activity) {
         return;
     }
     let id = CellId::Activity(activity.id.clone());
-    let feature_row = activity.kind == "custom";
+    // A feature's row, and a notice said while the run works (a stall, a wait): above the work in progress, so it
+    // never sits between a reply and its calls or inside a Read & Search group.
+    let feature_row = activity.kind == "custom"
+        || (activity.source == ActivitySource::Live && activity.notice_level().is_some());
     let body = activity_body(activity);
     if feature_row && store.session.streaming {
-        store.transcript.upsert_above_streaming(id, body);
+        store.transcript.upsert_above_live(id, body, true);
         return;
     }
     let key = match store.transcript.get(&id) {
@@ -445,6 +450,14 @@ fn upsert_tool(store: &mut Store, event: ToolEvent, phase: ToolPhase) -> CellId 
         .order
         .or_else(|| store.transcript.get(&id).map(|cell| cell.key.order))
         .unwrap_or_else(|| store.transcript.next_order());
+    // A start or progress that comes after the result (a host re-emit) must not bring the spinner back.
+    if phase == ToolPhase::Running
+        && previous
+            .as_ref()
+            .is_some_and(|tool| matches!(tool.status, ToolStatus::Completed | ToolStatus::Failed))
+    {
+        return id;
+    }
     let kept = previous
         .as_ref()
         .map(|tool| tool.data.clone())

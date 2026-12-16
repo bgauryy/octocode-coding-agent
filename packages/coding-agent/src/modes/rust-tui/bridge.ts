@@ -5,17 +5,16 @@
  * the client's frames.
  */
 
-import { createHash } from "node:crypto";
 import type {
 	ApplicationConnection,
 	TerminalHello,
 	TerminalHostFrame,
 	TerminalHostMeta,
 } from "@octocodeai/octocode-contracts";
-import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { primeTmuxCaches } from "@octocodeai/octocode-tui";
 import type { AgentSession } from "../../core/agent-session.ts";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
+import { BoundaryRecovery, describeThrown, isFatalHostError } from "../../core/boundary-recovery.ts";
 import { getApplicationPort } from "../../core/application/index.ts";
 import { getWarningRegistry } from "../../core/application/warnings.ts";
 import { reportSessionStartupWarnings } from "../../core/startup/session-warnings.ts";
@@ -37,24 +36,20 @@ import { followSessionBeat } from "./beat.ts";
 import { ClientSize } from "./client-size.ts";
 import { BridgeQueue } from "./queue.ts";
 import { bindClientFeatures, clearFeatureUi, resetSessionIsolation, syncMotionSettings } from "./bind.ts";
+import { type NoticeLevel, recordNotice } from "./notice.ts";
 import { type ClientUi, statusRequest, uiRequest } from "./session-ui.ts";
 import { bridgeCommandActions } from "./surfaces.ts";
 import { BackgroundTasks, shareRunningTask } from "./tasks.ts";
 import { type ClientTheme, ClientThemeState, registerSessionThemes } from "./theme.ts";
 import { type TerminalClient, TransportClosedError } from "./transport.ts";
 
-type NoticeLevel = "info" | "warning" | "error";
-
 export class Bridge {
 	readonly runtime: AgentSessionRuntime;
 	readonly client: TerminalClient;
-	/** The registry `createSessionUI` and the bridge's own dialogs write through `dialogs`, the one owner. */
 	readonly pending: PendingUiRequests = new Map();
 	readonly pendingDialogs: PendingDialogs = PendingDialogs.of(this.pending);
 	private readonly asked = new OpenDialogs(this.pending);
-	/** Countdowns of open `ask` requests, stopped by `ui.hold`. */
 	readonly holds = new Map<string, () => void>();
-	/** Aborted when the client's channel closes (`client.signal`) or the bridge lets it go: open dialogs take their defaults. */
 	readonly uiAbort = new AbortController();
 	private sessionAbort = new AbortController();
 	get sessionSignal(): AbortSignal {
@@ -62,29 +57,23 @@ export class Bridge {
 	}
 	readonly footer: BridgeFooter;
 	readonly pickers: SessionPickers;
-	/** The session's queues and the input the bridge holds (`host.queue`). */
 	readonly queue: BridgeQueue;
-	/** What the client was shown, which is all `open` opens: every frame is recorded where it is written (`write`). */
 	readonly sent = new SentText();
 	readonly dialogs: DialogPorts;
 	readonly faults: Error[] = [];
+	readonly recovery: BoundaryRecovery;
 	readonly theme: ClientThemeState;
 	keybindings: KeybindingsManager;
-	/** A feature asked the process to end (`ctx.shutdown()`). */
 	shutdownRequested = false;
 	private readonly stream: ClientStream;
 	private clientUi: ClientUi | undefined;
 	private reason: StartupReason = "startup";
 	private nextReason: StartupReason | undefined;
 	private lastMeta: TerminalHostMeta | undefined;
-	/** `host.meta.startup`, read once per bound session (`bind`, `rebind`, `afterReload`), not on every resend. */
 	private startup: TerminalStartup | undefined;
 	private readonly tasks = new BackgroundTasks((error) => this.fault(error));
-	/** `host.meta` and `host.commands` went out: the client may get the other frames now. */
 	private greeted = false;
-	/** `host.commands` for the bound session; `refresh` resends it when it moved. */
 	readonly commands = new HostCommandsFeed((frame) => this.send(frame));
-	/** The CLI's `--verbose`: the startup header shows whatever `quietStartup` says. */
 	private readonly verbose: boolean;
 	private readonly stopWarnings: () => void;
 
@@ -94,6 +83,12 @@ export class Bridge {
 		this.verbose = verbose;
 		if (client.signal.aborted) this.uiAbort.abort();
 		else client.signal.addEventListener("abort", () => this.uiAbort.abort(), { once: true });
+		this.recovery = new BoundaryRecovery({
+			cwd: runtime.cwd,
+			notify: (message) => this.notice(message, "error"),
+			closed: () => this.closed,
+			sessionFile: () => this.runtime.session.sessionFile,
+		});
 		this.theme = new ClientThemeState(hello.terminal?.appearance ?? "unknown", hello.terminal?.colors);
 		this.keybindings = KeybindingsManager.create();
 		this.footer = new BridgeFooter(
@@ -108,13 +103,15 @@ export class Bridge {
 		this.footer.countProviders(runtime.session);
 		// The startup summary follows the warnings registry: a late report or a resolve is a new `host.meta`.
 		this.stopWarnings = getWarningRegistry().onChange(() => {
-			if (this.greeted && !this.rebinding && !this.uiAbort.signal.aborted) this.refreshMeta();
+			if (this.greeted && !this.rebinding && !this.uiAbort.signal.aborted) {
+				this.recovery.guard("warnings meta", () => this.refreshMeta());
+			}
 		});
 		this.dialogs = {
 			pending: this.pending,
 			signal: this.uiAbort.signal,
-			request: (request) => this.tasks.track(this.write({ type: "ui.request", request })),
-			dismiss: (id) => this.tasks.track(this.write({ type: "ui.dismiss", id })),
+			request: (request) => this.sendOrThrow({ type: "ui.request", request }),
+			dismiss: (id) => this.send({ type: "ui.dismiss", id }),
 		};
 		this.pickers = new SessionPickers(
 			this.dialogs,
@@ -127,6 +124,7 @@ export class Bridge {
 			session: () => this.session,
 			closed: () => this.closed,
 			run: (work) => this.run(work),
+			fault: (error) => this.fault(error),
 			resynced: () => this.queue.publish(),
 		});
 		// Clicks on drawn links reach the host (`open`): backlog ids are links.
@@ -159,12 +157,6 @@ export class Bridge {
 		this.size.set(columns, rows);
 	}
 
-	/** The theme the client shows changed (its terminal's appearance or colours, a setting): the host's own theme follows. */
-	private themeMoved(): void {
-		const name = this.lastMeta?.theme?.name;
-		if (name) applyTheme(name);
-	}
-
 	get session(): AgentSession {
 		return this.runtime.session;
 	}
@@ -190,34 +182,37 @@ export class Bridge {
 		return this.uiAbort.signal.aborted;
 	}
 
-	/** Sends a frame; dropped once the client has gone (a channel refusal too: listeners must never throw). */
-	send(frame: TerminalHostFrame): void {
-		if (this.closed) return;
+	private write(frame: TerminalHostFrame): Promise<void> {
 		try {
-			this.tasks.track(this.write(frame));
+			assertHostFrame(frame);
+			this.sent.record(frame, this.runtime.cwd);
+			if (frame.type === "ui.request") this.asked.sent(frame.request);
+			return this.client.send(frame);
 		} catch (error) {
-			if (!(error instanceof TransportClosedError)) throw error;
+			return Promise.reject(error);
 		}
 	}
 
-	private write(frame: TerminalHostFrame): Promise<void> {
+	private sendOrThrow(frame: TerminalHostFrame): void {
 		assertHostFrame(frame);
 		this.sent.record(frame, this.runtime.cwd);
 		if (frame.type === "ui.request") this.asked.sent(frame.request);
-		return this.client.send(frame);
+		this.tasks.track(this.client.send(frame));
+	}
+
+	send(frame: TerminalHostFrame): void {
+		if (this.closed) return;
+		try {
+			this.sendOrThrow(frame);
+		} catch (error) {
+			if (error instanceof TransportClosedError) return;
+			if (isFatalHostError(error)) throw error;
+			this.recovery.report("host frame", error);
+		}
 	}
 
 	notice(message: string, level: NoticeLevel = "info"): void {
-		if (level === "warning" || level === "error") {
-			const [title = "", ...detail] = message.split("\n").filter((line) => line.trim());
-			getWarningRegistry().report({
-				id: `notice:${level}:${createHash("sha1").update(message).digest("hex").slice(0, 12)}`,
-				source: "notice",
-				severity: level,
-				title: title.slice(0, 300),
-				detail,
-			});
-		}
+		recordNotice(message, level);
 		this.send(uiRequest({ method: "notify", message, notifyType: level }));
 	}
 
@@ -226,14 +221,15 @@ export class Bridge {
 	}
 
 	run(work: () => Promise<void>): void {
-		this.tasks.track(work());
+		this.tasks.track(Promise.resolve().then(work));
 	}
 
 	/** A failure no handler expected: kept for the exit report and shown while the client runs. */
 	fault(error: unknown): void {
 		if (error instanceof TransportClosedError) return;
-		this.faults.push(error instanceof Error ? error : new Error(String(error)));
-		this.notice(`Terminal bridge error: ${errorMessage(error)}`, "error");
+		if (isFatalHostError(error)) throw error;
+		this.faults.push(error instanceof Error ? error : new Error(describeThrown(error).message));
+		this.recovery.report("bridge task", error);
 	}
 
 	settle(limitMs: number): Promise<void> {
@@ -265,7 +261,8 @@ export class Bridge {
 		const themeMoved = JSON.stringify(meta.theme) !== JSON.stringify(this.lastMeta?.theme);
 		this.lastMeta = meta;
 		this.send(meta);
-		if (themeMoved) this.themeMoved();
+		// The theme the client shows changed (its terminal's appearance or colours, a setting): the host's own follows.
+		if (themeMoved && meta.theme?.name) applyTheme(meta.theme.name);
 		this.showThemeFailure();
 	}
 
@@ -325,7 +322,9 @@ export class Bridge {
 	async bind(): Promise<void> {
 		await bindClientFeatures(this, bridgeCommandActions(this), (ui) => {
 			this.clientUi = ui;
-			if (this.size.known) void ui.extension.handle({ type: "terminal.size", columns: this.columns, rows: this.rows });
+			if (this.size.known) {
+				this.run(() => ui.extension.handle({ type: "terminal.size", columns: this.columns, rows: this.rows }));
+			}
 		});
 	}
 	async expect<T>(reason: StartupReason, run: () => Promise<T>): Promise<T> {
@@ -394,6 +393,7 @@ export class Bridge {
 		this.queue.dispose();
 		this.footer.dispose();
 		this.commands.dispose();
+		this.recovery.dispose();
 		setItemClicksIntercepted(false);
 	}
 }

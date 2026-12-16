@@ -1183,7 +1183,7 @@ fn a_display_that_failed_on_the_host_reads_as_a_failed_card_with_the_plain_outpu
 
 #[test]
 fn a_real_subagent_display_reads_agent_goal_model_then_done_with_its_report() {
-    // Built by the host (`agentTaskDisplay`, `tool-display-cards.test.ts`) from a finished run with denials, a
+    // Built by the host from a finished run with denials, a
     // compaction, a notice and a session line.
     let display: Value = serde_json::from_str(include_str!(
         "../../../../fixtures/cards/subagent-done.json"

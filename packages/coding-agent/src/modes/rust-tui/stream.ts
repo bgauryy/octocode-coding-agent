@@ -8,7 +8,9 @@
 import type { ApplicationConnection, ApplicationFrame } from "@octocodeai/octocode-contracts";
 import type { AgentSession } from "../../core/agent-session.ts";
 import { getApplicationPort } from "../../core/application/index.ts";
+import { isFatalHostError } from "../../core/boundary-recovery.ts";
 import { renderFrameMessages } from "./message-render.ts";
+import { TransportClosedError } from "./transport.ts";
 
 interface StreamPorts {
 	/** Writes one frame to the client and resolves once the client has room for the next; throws once it has gone. */
@@ -17,6 +19,7 @@ interface StreamPorts {
 	/** Nothing more reaches the client. */
 	closed(): boolean;
 	run(work: () => Promise<void>): void;
+	fault?(error: unknown): void;
 	/** The connection reopened after the stream's own resync: what the client takes after a snapshot goes out again. */
 	resynced(): void;
 }
@@ -48,7 +51,14 @@ export class ClientStream {
 			try {
 				for await (const frame of connection) {
 					if (generation !== this.generation || this.ports.closed()) break;
-					await this.ports.write(renderFrameMessages(frame, (type) => session.featureHost.getMessageRenderer(type)));
+					try {
+						await this.ports.write(renderFrameMessages(frame, (type) => session.featureHost.getMessageRenderer(type)));
+					} catch (error) {
+						if (error instanceof TransportClosedError || this.ports.closed() || isFatalHostError(error)) throw error;
+						if (!this.ports.fault) throw error;
+						this.ports.fault(error);
+						continue;
+					}
 					opened.resolve();
 					if (frame.type === "resync") {
 						if (generation === this.generation) this.resync();

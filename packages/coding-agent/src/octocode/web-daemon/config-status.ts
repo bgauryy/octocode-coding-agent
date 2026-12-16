@@ -10,6 +10,7 @@
  */
 
 import { join } from "node:path";
+import { clipText } from "@octocodeai/octocode-common/clip";
 import { usablePiCredential } from "../../core/auth-storage/validation.ts";
 import type { Credential, Provider, ProviderAuth } from "@octocodeai/octocode-ai";
 import { findEnvKeys } from "@octocodeai/octocode-ai/compat";
@@ -200,10 +201,12 @@ function providerRows(
 	const defaultProvider = manager.getDefaultProvider();
 	const known = new Map([...providers].map(([id, provider]) => [id, provider.name]));
 	const extra = new Set([...stored.byProvider.keys(), ...origins.origins.keys(), ...origins.disabled]);
-	const ids = [...known.keys(), ...[...extra].filter((id) => !known.has(id)).sort()];
+	const ids = [...known.keys(), ...[...extra].filter((id) => !known.has(id)).sort()]
+		.filter((id) => id.length > 0 && id.length <= 128)
+		.slice(0, 256);
 	return ids.map((provider) => {
-		const sources = mergeSources(stored.byProvider.get(provider) ?? [], envSources(provider, env));
-		const found = origins.origins.get(provider) ?? [];
+		const sources = mergeSources(stored.byProvider.get(provider) ?? [], envSources(provider, env)).slice(0, 16);
+		const found = (origins.origins.get(provider) ?? []).slice(0, 8);
 		// The first model definition wins as a whole. An own key also takes precedence over Pi's auth.json.
 		const model = found.find((origin) => origin.file === "models-json");
 		const inheritedAuth = found.some((origin) => origin.product === "pi" && origin.file === "auth-json");
@@ -212,8 +215,12 @@ function providerRows(
 			!!(model?.hasKey && !model.keyUnset) ||
 			(inheritedAuth && !(model?.product === "octocode" && model.hasKey));
 		const custom = origins.custom.get(provider);
-		const name = known.get(provider) ?? custom?.name;
-		const models = custom?.models.slice(0, 64) ?? [];
+		const rawName = known.get(provider) ?? custom?.name;
+		const name = rawName ? clipText(rawName, 120) : undefined;
+		const models = (custom?.models ?? [])
+			.filter((id) => id.length > 0)
+			.slice(0, 64)
+			.map((id) => clipText(id, 256));
 		// The credential endpoint accepts only ids its schema accepts; the page must not offer edits it would refuse.
 		const editable = Value.Check(ProviderIdSchema, provider) ? {} : { editable: false };
 		const definition = providers.get(provider);
@@ -221,9 +228,17 @@ function providerRows(
 		const baseUrl = effectiveBaseUrl(definition, stored.hosts.get(provider), custom);
 		const edit = customEdit(definition, custom);
 		const ids = [
-			...new Set([...(definition?.getModels().map((model) => model.id) ?? []), ...(custom?.models ?? [])]),
+			...new Set(
+				[...(definition?.getModels().map((model) => model.id) ?? []), ...(custom?.models ?? [])]
+					.filter((id) => id.length > 0)
+					.map((id) => clipText(id, 256)),
+			),
 		].slice(0, 1024);
-		const hidden = (hiddenModels[provider] ?? []).slice(0, 1024);
+		const hidden = (hiddenModels[provider] ?? [])
+			.filter((id) => id.length > 0)
+			.slice(0, 1024)
+			.map((id) => clipText(id, 256));
+		const preferredId = Object.hasOwn(preferred, provider) ? clipText(preferred[provider], 256) : undefined;
 		return {
 			provider,
 			...(name ? { name } : {}),
@@ -241,9 +256,7 @@ function providerRows(
 						modelChoice: {
 							ids,
 							hidden,
-							...(Object.hasOwn(preferred, provider) && ids.includes(preferred[provider])
-								? { preferred: preferred[provider] }
-								: {}),
+							...(preferredId && ids.includes(preferredId) ? { preferred: preferredId } : {}),
 							...(defaultProvider === provider ? { defaultProvider: true } : {}),
 						},
 					}
@@ -315,12 +328,14 @@ export async function buildConfigSnapshot(options: ConfigStatusOptions): Promise
 		keychainAvailable: keychain !== undefined && keychain !== null,
 		providers: providerRows(definitions, stored, origins, env, manager),
 		providerTemplates: providerTemplateInfos(),
-		modelsPath: join(options.agentDir, "models.json"),
+		modelsPath: clipText(join(options.agentDir, "models.json"), 1024),
 		sources: origins.sources,
-		...(credentialsError ? { credentialsError } : {}),
+		...(credentialsError ? { credentialsError: clipText(credentialsError, 400) } : {}),
 		settings: settingRows(manager),
-		...(settingsErrors.length > 0 ? { settingsErrors } : {}),
+		...(settingsErrors.length > 0 ? { settingsErrors: settingsErrors.slice(0, 4) } : {}),
 		...(routes ? { routes } : {}),
-		...(options.cwd !== undefined ? { workspace: { repo: repoKey(options.cwd).name, trusted } } : {}),
+		...(options.cwd !== undefined
+			? { workspace: { repo: clipText(repoKey(options.cwd).name || "workspace", 256), trusted } }
+			: {}),
 	};
 }

@@ -73,6 +73,8 @@ interface WorkState {
 	byKind: Readonly<Partial<Record<WorkKind, readonly WorkRow[]>>>;
 	/** Background subagents this session runs now, by name, whether or not the team lists them yet. */
 	background: readonly string[];
+	/** Foreground subagents this session waits on now, by name: the footer counts them though no team row may list them (pooled children write none). */
+	foreground: readonly string[];
 	/** The children queued behind prerequisites, a subset of `background`. */
 	queued: readonly QueuedWork[];
 	/** The agents the footer counts (live team subagents plus unlisted background ones), once a view publishes it. */
@@ -90,6 +92,7 @@ export class RunningWork {
 	private readonly store = createStore<WorkState>()(() => ({
 		byKind: {},
 		background: [],
+		foreground: [],
 		queued: [],
 		agents: undefined,
 	}));
@@ -126,6 +129,17 @@ export class RunningWork {
 		const before = this.store.getState().background;
 		if (before.length === names.length && before.every((name, index) => name === names[index])) return;
 		this.store.setState({ background: [...names] });
+	}
+
+	/** Replaces the foreground subagents this session runs now. */
+	setForeground(names: readonly string[]): void {
+		const before = this.store.getState().foreground;
+		if (before.length === names.length && before.every((name, index) => name === names[index])) return;
+		this.store.setState({ foreground: [...names] });
+	}
+
+	foreground(): readonly string[] {
+		return this.store.getState().foreground;
 	}
 
 	/** Replaces the children queued behind prerequisites. */

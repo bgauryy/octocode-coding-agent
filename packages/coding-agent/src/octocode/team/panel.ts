@@ -8,16 +8,15 @@ import { type QueuedWork, RunningWork, type WorkRow, workCounts } from "../share
 import { ENTITY } from "../shared/entity.ts";
 import { STATUS } from "../shared/status.ts";
 import { createLiveAgentsStore, type LiveAgentsStore, publishLiveAgents } from "../shared/team-spend.ts";
-import { needsYou } from "./panel/attention.ts";
 import { FINISHED_MS, safe } from "./panel/compact.ts";
 import { FinishedTracker } from "./panel/finished.ts";
 import { ActivityHold } from "./panel/hold.ts";
 import { widgetLines, widgetRows } from "./panel/layout.ts";
+import { teamMarks } from "./panel/marks.ts";
 import { type Moving, PanelMotion } from "./panel/motion.ts";
 import { nextMinuteDelay } from "./panel/work.ts";
 import { TeamOutage } from "./panel/outage.ts";
-import { descendants, liveMembers, peers, roster } from "./panel/roster.ts";
-import { panelState } from "./panel/state.ts";
+import { descendants, liveMembers } from "./panel/roster.ts";
 import { withEndpoints } from "./endpoint.ts";
 import { trafficRow } from "./panel/traffic.ts";
 import type { Team } from "./session.ts";
@@ -55,7 +54,7 @@ export class AgentsView {
 	/** Repaints once a second on the animation clock while an agent works or any work row runs, and not otherwise. */
 	private readonly motion = new PanelMotion(
 		(now) => [
-			...this.teamMarks(now),
+			...teamMarks(this.members, this.traffic, this.team.id, this.finished.finished, now),
 			// Running work counts too: its second clock shows it is alive while the main agent idles.
 			...this.workItems()
 				.filter((row) => !row.mark)
@@ -65,7 +64,10 @@ export class AgentsView {
 			// Decoration ticks step the running light at 5 Hz; poll the team database at most once per second and only
 			// while agents or unlisted background subagents are active.
 			const now = Date.now();
-			if ((this.liveIds.size > 0 || this.work.background().length > 0) && now - this.lastPollAt >= MOTION.tickMs) {
+			if (
+				(this.liveIds.size > 0 || this.work.background().length > 0 || this.work.foreground().length > 0) &&
+				now - this.lastPollAt >= MOTION.tickMs
+			) {
 				this.lastPollAt = now;
 				this.team.poll();
 			}
@@ -74,25 +76,6 @@ export class AgentsView {
 		// With no row running, work that still has a clock repaints once a minute, on the oldest row's boundary.
 		(now) => nextMinuteDelay(this.workItems(), now),
 	);
-	/** The marks the team rows draw at `now`: each agent's, and while there are agents, this session's and its peers'. */
-	private teamMarks(now: number): Moving[] {
-		const { tree } = roster(
-			this.members,
-			this.team.id,
-			now,
-			this.finished.finished,
-			needsYou(this.members, this.traffic, this.team.id),
-		);
-		if (tree.length === 0) return [];
-		const self = this.members.filter((member) => member.id === this.team.id);
-		return [
-			...tree.map((entry): Moving => panelState(entry, now)),
-			...[...self, ...peers(this.members, this.team.id, now)].map((member): Moving =>
-				panelState({ member, depth: 0 }, now),
-			),
-		];
-	}
-
 	/** This session's live subagents as of the last team read. */
 	private liveIds = new Set<string>();
 	/** The footer's typed counts last sent. */
@@ -181,8 +164,20 @@ export class AgentsView {
 
 	/** The background subagents this session runs now: one without a team row yet (queued, starting, team off) still shows. */
 	setBackground(names: readonly string[]): void {
+		this.forgetStarted(this.work.background(), names);
 		// The work store tells its listeners, this view among them, so the footer and the tab title follow one list.
 		this.work.setBackground(names);
+	}
+
+	/** The foreground subagents this session waits on: one without a team row still counts in the footer. */
+	setForeground(names: readonly string[]): void {
+		this.forgetStarted(this.work.foreground(), names);
+		this.work.setForeground(names);
+	}
+
+	/** A child that starts running again (resumed after it stopped) is no longer a finished row: its old end would hide it. */
+	private forgetStarted(before: readonly string[], names: readonly string[]): void {
+		this.finished.forget(names.filter((name) => !before.includes(name)));
 	}
 
 	/** The children queued behind prerequisites: they show as `queued` and `held` rows and count as `N queued`. */
@@ -200,14 +195,14 @@ export class AgentsView {
 		// A child that just finished is a team row, not also a work row; one whose heartbeat stalled has no live row and still shows here.
 		const gone = new Set(this.finished.finished.map((entry) => entry.member.id));
 		const queued = new Map(this.work.queued().map((row) => [row.id, row]));
-		return this.work
-			.background()
+		const foreground = this.work.foreground().filter((name) => !this.work.background().includes(name));
+		return [...this.work.background(), ...foreground]
 			.filter((name) => !this.liveIds.has(name) && !gone.has(name))
 			.map((id): WorkRow => {
 				const wait = queued.get(id);
 				return wait
 					? { kind: "agent", id, title: wait.title, mark: wait.held ? "held" : "queued" }
-					: { kind: "agent", id, title: "running in the background" };
+					: { kind: "agent", id, title: foreground.includes(id) ? "running" : "running in the background" };
 			});
 	}
 

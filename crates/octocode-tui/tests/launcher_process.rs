@@ -41,6 +41,9 @@ socket.on("data", (chunk) => {
     } else if (frame.type === "keypress-activity" && mode === "crash") {
       process.stderr.write("boom: host crashed\n");
       process.exit(3);
+    } else if (frame.type === "keypress-activity" && mode === "kill") {
+      process.stderr.write("native abort: out of memory\n");
+      process.kill(process.pid, "SIGKILL");
     }
   }
 });
@@ -289,6 +292,44 @@ if (mode === "hang") {
         // Mouse tracking and bracketed paste are off again.
         assert!(contains(&tail, b"\x1b[?2004l"));
         assert!(!alive(run.host_pid()));
+    }
+
+    #[test]
+    fn a_host_killed_by_a_signal_leaves_a_record_in_the_crash_log() {
+        let mut run = Run::start("kill", "kill");
+        run.wait_drawn();
+        type_keys(&mut run, "x");
+        run.wait_exit(Duration::from_secs(15))
+            .expect("the launcher exits when its host is killed");
+        let text = std::fs::read_to_string(run.dir.join("home/crashes.json"))
+            .expect("the launcher wrote the crash log");
+        let records: Vec<serde_json::Value> = serde_json::from_str(&text).expect("a JSON array");
+        assert_eq!(records.len(), 1, "{text}");
+        let record = &records[0];
+        assert_eq!(record["kind"], "host_exit");
+        assert_eq!(record["signal"], 9);
+        assert_eq!(record["notified"], false);
+        let cwd = std::fs::canonicalize(record["cwd"].as_str().unwrap_or_default()).expect("cwd");
+        assert_eq!(cwd, std::fs::canonicalize(&run.dir).expect("dir"));
+        assert!(
+            record["stderrTail"]
+                .as_str()
+                .is_some_and(|tail| tail.contains("native abort: out of memory")),
+            "{text}"
+        );
+        assert!(
+            record["sessionId"].is_string(),
+            "the session is named: {text}"
+        );
+    }
+
+    #[test]
+    fn a_clean_exit_leaves_no_crash_record() {
+        let mut run = Run::start("typed", "clean");
+        run.wait_drawn();
+        type_keys(&mut run, "x");
+        run.wait_exit(Duration::from_secs(15)).expect("exit");
+        assert!(!run.dir.join("home/crashes.json").exists());
     }
 
     #[test]

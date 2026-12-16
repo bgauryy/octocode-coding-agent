@@ -66,13 +66,19 @@ export async function serveTools(options: ToolServerOptions): Promise<ToolServer
 	const lifetime = new AbortController();
 	let port = 0;
 
-	const call = async (request: Request, response: ServerResponse): Promise<void> => {
+	const validSession = (request: IncomingMessage): string | undefined => {
+		const session = request.headers["mcp-session-id"];
+		return typeof session === "string" && sessions.has(session) ? session : undefined;
+	};
+
+	const call = async (sessionId: string, request: Request, response: ServerResponse): Promise<void> => {
 		const params = isObject(request.params) ? request.params : {};
 		const name = typeof params.name === "string" ? params.name : "";
 		const args = isObject(params.arguments) ? params.arguments : {};
 		const id = String(request.id);
+		const key = `${sessionId}:${id}`;
 		const controller = new AbortController();
-		calls.set(id, controller);
+		calls.set(key, controller);
 		const closed = () => {
 			if (!response.writableFinished) controller.abort(new Error("The MCP client closed the call."));
 		};
@@ -89,7 +95,7 @@ export async function serveTools(options: ToolServerOptions): Promise<ToolServer
 			stream.send({ jsonrpc: "2.0", id: request.id, result });
 		} finally {
 			stopKeepalive();
-			calls.delete(id);
+			if (calls.get(key) === controller) calls.delete(key);
 			response.off("close", closed);
 			response.end();
 		}
@@ -141,9 +147,12 @@ export async function serveTools(options: ToolServerOptions): Promise<ToolServer
 		}
 		if (!isObject(message) || message.jsonrpc !== "2.0")
 			return sendJson(response, 400, failure(null, JSON_RPC_ERROR_CODES.invalidRequest, "Invalid JSON-RPC message"));
-		const session = request.headers["mcp-session-id"];
-		if (message.method !== "initialize" && typeof session === "string" && !sessions.has(session))
-			return sendStatus(response, 404);
+		if (message.method === "initialize" && "id" in message) {
+			answer(message as Request, response);
+			return;
+		}
+		const session = validSession(request);
+		if (!session) return sendStatus(response, 404);
 		if (typeof message.method !== "string" || !("id" in message)) {
 			// A notification or a client's response: only cancellation means anything here.
 			const requestId = isObject(message.params) ? message.params.requestId : undefined;
@@ -151,24 +160,31 @@ export async function serveTools(options: ToolServerOptions): Promise<ToolServer
 				message.method === "notifications/cancelled" &&
 				(typeof requestId === "string" || typeof requestId === "number")
 			)
-				calls.get(String(requestId))?.abort(new Error("The MCP client cancelled the call."));
+				calls.get(`${session}:${String(requestId)}`)?.abort(new Error("The MCP client cancelled the call."));
 			return sendStatus(response, 202);
 		}
 		const rpc = message as Request;
-		if (rpc.method === "tools/call") return call(rpc, response);
+		if (rpc.method === "tools/call") return call(session, rpc, response);
 		answer(rpc, response);
 	};
 
 	const listen = (request: IncomingMessage, response: ServerResponse): void => {
 		if (!(request.headers.accept ?? "").includes("text/event-stream")) return sendStatus(response, 405);
+		if (!validSession(request)) return sendStatus(response, 404);
 		const stream = openEventStream(response);
+		if (lifetime.signal.aborted || response.destroyed) {
+			response.end();
+			return;
+		}
 		listeners.add(stream);
 		const stopKeepalive = sharedClock.subscribe(() => stream.ping(), { everyMs: KEEPALIVE_MS });
+		const abort = () => response.end();
+		lifetime.signal.addEventListener("abort", abort, { once: true });
 		response.once("close", () => {
+			lifetime.signal.removeEventListener("abort", abort);
 			stopKeepalive();
 			listeners.delete(stream);
 		});
-		lifetime.signal.addEventListener("abort", () => response.end(), { once: true });
 	};
 
 	const server: Server = createServer((request, response) => {
@@ -177,8 +193,9 @@ export async function serveTools(options: ToolServerOptions): Promise<ToolServer
 		if (new URL(request.url ?? "/", "http://127.0.0.1").pathname !== "/mcp") return sendStatus(response, 404);
 		if (request.method === "GET") return listen(request, response);
 		if (request.method === "DELETE") {
-			const session = request.headers["mcp-session-id"];
-			if (typeof session === "string") sessions.delete(session);
+			const session = validSession(request);
+			if (!session) return sendStatus(response, 404);
+			sessions.delete(session);
 			return sendStatus(response, 200);
 		}
 		if (request.method !== "POST") return sendStatus(response, 405);

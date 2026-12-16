@@ -22,14 +22,10 @@ const config = () => [
 ];
 const app = agent({ name: 'ACP config fixture' })
   .onRequest(methods.agent.initialize, () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: {} }))
-  .onRequest(methods.agent.session.new, () => { record('new'); return { sessionId: 'config-session', models: legacy(), ...(mode.startsWith('legacy') ? {} : { configOptions: config() }) }; })
-  .onRequest('session/set_model', { parse: value => value }, async ({ params }) => {
+  .onRequest(methods.agent.session.new, () => { record('new'); return { sessionId: 'config-session', models: legacy(), configOptions: config() }; })
+  .onRequest('session/set_model', { parse: value => value }, () => {
     record('set_model');
-    if (!mode.startsWith('legacy')) throw new Error('modern must not fall back');
-    if (mode === 'legacy-reject') throw new RequestError(-32602, 'legacy selection denied');
-    if (mode === 'legacy-hang') await new Promise(() => {});
-    current = params.modelId;
-    return {};
+    throw new Error('the legacy set_model path must not be used');
   })
   .onRequest(methods.agent.session.setConfigOption, ({ params }) => {
     record('set_config_option');

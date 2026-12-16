@@ -194,7 +194,7 @@ impl EditorSlice {
         self.pastes.expand(self.buffer.text())
     }
 
-    /// `!` / `!!` mode: decided by the draft with its leading whitespace removed (`input-handlers.ts:125`).
+    /// `!` / `!!` mode: decided by the draft with its leading whitespace removed.
     pub fn mode(&self) -> EditorMode {
         let text = self.buffer.text().trim_start();
         if text.starts_with("!!") {

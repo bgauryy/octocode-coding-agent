@@ -1,5 +1,5 @@
 import type { FeatureSetup, FeatureContext } from "../core/features/index.ts";
-import { leanMainPolicy } from "../core/lean-main.ts";
+import { LEAN_MAIN_WINDOW, leanMainPolicy } from "../core/lean-main.ts";
 import {
 	currentEnvironment,
 	type EnvironmentSurface,
@@ -181,7 +181,9 @@ export function registerTurnSetup(
 			desktopControl,
 		};
 		const leanNow = lean || leanMain;
-		const key = JSON.stringify([leanNow, inputs]);
+		// A lean main with room to spare (the small-tier model, not a small window) keeps its one delegation rule.
+		const leanDelegate = leanMain && selected.includes("agent") && (ctx.model?.contextWindow ?? 0) > LEAN_MAIN_WINDOW;
+		const key = JSON.stringify([leanNow, leanDelegate, inputs]);
 		if (prompt === undefined || key !== promptKey) {
 			promptKey = key;
 			prompt = leanNow
@@ -191,6 +193,7 @@ export function registerTurnSetup(
 						readOnly,
 						agentTool: inputs.canUseAgent,
 						main: leanMain,
+						delegate: leanDelegate,
 					})
 				: octocodePromptSections(inputs);
 		}

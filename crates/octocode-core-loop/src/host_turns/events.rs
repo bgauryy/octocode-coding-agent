@@ -208,7 +208,7 @@ mod tests {
             } else {
                 2
             };
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(crate::pool::DEFAULT_EVENT_CAPACITY);
         let ports = HostPorts::new(tx);
         let mut jobs = JoinSet::new();
         for run in 0..runs {

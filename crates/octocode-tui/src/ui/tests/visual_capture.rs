@@ -1,6 +1,12 @@
 //! Manual, deterministic captures from the production draw path (`.txt`, `.json`, and TrueColor `.svg`), without a
 //! live terminal or provider, plus full-screen UX invariant tests.
 
+#[path = "layout_property.rs"]
+mod layout_property;
+#[path = "snapshot_matrix.rs"]
+mod snapshot_matrix;
+#[path = "ux_states.rs"]
+mod ux_states;
 #[path = "visual_capture_svg.rs"]
 mod visual_capture_svg;
 
@@ -734,15 +740,16 @@ fn smart_timeline_states_render_expected_screen_text() {
     thinking_streaming.draw();
     let streaming_screen = thinking_streaming.screen();
     assert!(
-        streaming_screen.contains("▾ ∴ Thinking…"),
+        streaming_screen.contains("▸ ∴ Thinking…"),
+        "{streaming_screen}"
+    );
+    // A streaming run folds like a finished one: the header animates, the text stays behind the click.
+    assert!(
+        !streaming_screen.contains("Third reasoning line about viewport."),
         "{streaming_screen}"
     );
     assert!(
-        streaming_screen.contains("Third reasoning line about viewport."),
-        "{streaming_screen}"
-    );
-    assert!(
-        streaming_screen.contains("Working (2s)"),
+        streaming_screen.contains("Thinking · ~") && streaming_screen.contains("(2s)"),
         "{streaming_screen}"
     );
 

@@ -17,6 +17,7 @@ pub mod extension;
 pub mod history;
 pub mod overlay;
 pub mod queue;
+pub mod segments;
 pub mod session;
 pub mod status;
 pub mod thinking;

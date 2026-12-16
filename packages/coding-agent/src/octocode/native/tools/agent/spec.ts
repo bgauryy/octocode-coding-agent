@@ -27,7 +27,7 @@ export function agentToolSpec(
 		promptSnippet: renderPrompt("tools/agent/snippet.md"),
 		description:
 			"Delegate a self-contained task (fresh by default; fork copies chat). " +
-			`Foreground returns report; background returns id (report later). Limit: ${limits.maxSubagents} process (${limits.maxPoolSubagents} pooled); extras queue.`,
+			`Foreground returns the report (a handover id after ~15s); background returns id (report later). Limit: ${limits.maxSubagents} process (${limits.maxPoolSubagents} pooled); extras queue.`,
 		parameters: Type.Object({
 			skills: Type.Optional(
 				Type.Array(Type.String(), {

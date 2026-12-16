@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { clipText } from "@octocodeai/octocode-common/clip";
 import type { DaemonRepo } from "@octocodeai/octocode-contracts/daemon";
 import { dbStamp, workspaces } from "../../../../db/src/api.ts";
 import { sharedAgentDb } from "../../storage/database.ts";
@@ -95,18 +96,30 @@ export class RepoCatalog {
 
 	private build(live: Map<string, RepoInfo>): DaemonRepo[] {
 		const entries = new Map<string, DaemonRepo>();
-		for (const item of live.values()) entries.set(item.id, { ...item, hasReports: false });
+		for (const item of live.values()) {
+			const id = clipText(item.id, 64);
+			if (!id) continue;
+			entries.set(id, {
+				id,
+				name: clipText(item.name, 256),
+				sessions: Number.isFinite(item.sessions) ? Math.max(0, Math.floor(item.sessions)) : 0,
+				hasReports: false,
+			});
+		}
 		try {
 			const rows = workspaces.list(sharedAgentDb(this.env).db);
 			const groups = groupsOf(rows);
 			for (const row of rows) {
-				const group = groups.get(row.id);
-				entries.set(row.id, {
-					id: row.id,
-					name: row.name.slice(0, 256),
-					sessions: live.get(row.id)?.sessions ?? 0,
+				const id = clipText(row.id, 64);
+				if (!id) continue;
+				const rawGroup = groups.get(row.id);
+				const group = rawGroup ? clipText(rawGroup, 64) : undefined;
+				entries.set(id, {
+					id,
+					name: clipText(row.name, 256),
+					sessions: Math.max(0, Math.floor(live.get(row.id)?.sessions ?? 0)),
 					hasReports: fs.existsSync(workspaceAgentDir(row.root)) && isCurrentWorkspace(row),
-					...(group !== undefined ? { group } : {}),
+					...(group ? { group } : {}),
 					...(row.git?.linkedWorktree ? { worktree: true as const } : {}),
 				});
 			}

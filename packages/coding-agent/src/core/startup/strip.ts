@@ -4,6 +4,7 @@
  * rows (`interactive-mode/loaded-resources.ts`); a terminal client draws these.
  */
 
+import { clipText } from "@octocodeai/octocode-common/clip";
 import type { TerminalHostMeta } from "@octocodeai/octocode-contracts";
 import type { AgentSession } from "../agent-session.ts";
 import { projectContextOf } from "../context-budget.ts";
@@ -45,14 +46,14 @@ export function startupStrip(session: AgentSession): StripEntry[] {
 		entries.push({
 			label,
 			state,
-			...(count === 1 && state === "ready" ? {} : { count: String(count) }),
-			detail: [sourceSummary(group), problems].filter(Boolean).join(" · "),
+			...(count === 1 && state === "ready" ? {} : { count: clipText(String(count), 16) }),
+			detail: clipText([sourceSummary(group), problems].filter(Boolean).join(" · "), 400),
 		});
 	}
 	entries.push({
 		label: "Model",
 		state: model ? "ready" : "attention",
-		detail: model ? `${model.id} · /model · /providers` : "none selected · /providers",
+		detail: clipText(model ? `${model.id} · /model · /providers` : "none selected · /providers", 400),
 	});
 	return entries;
 }

@@ -22,9 +22,13 @@ fn main() -> anyhow::Result<()> {
 }
 
 #[cfg(any(unix, test))]
+mod agent_dir;
+#[cfg(any(unix, test))]
 mod app;
 #[cfg(any(unix, test))]
 mod clipboard;
+#[cfg(any(unix, test))]
+mod crash_log;
 #[cfg(any(unix, test))]
 mod debug_log;
 #[cfg(any(unix, test))]

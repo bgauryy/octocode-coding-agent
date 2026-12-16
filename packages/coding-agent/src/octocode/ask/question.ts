@@ -1,6 +1,7 @@
-import type { OptionRole, Question, QuestionOption } from "@octocodeai/octocode-contracts";
+import { type OptionRole, type Question, QUESTION_LIMITS, type QuestionOption } from "@octocodeai/octocode-contracts";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
-import { type AskView, isRecommended } from "../shared/ask-view.ts";
+import { type AskView, isRecommended, projectQuestion } from "../shared/ask-view.ts";
+import { clipText } from "../shared/util.ts";
 import { type AskQuestion, SUBMIT_PICKS, TYPE_OWN } from "./dialog/answers.ts";
 import { autoSeconds } from "./countdown.ts";
 
@@ -15,8 +16,14 @@ const NO = "No";
 /** The id of the option at `index` of a question built from plain labels: `1`, `2`, … */
 const optionId = (index: number): string => String(index + 1);
 
+const clampPositiveInt = (value: number, max: number): number | undefined =>
+	Number.isFinite(value) && value >= 1 ? Math.min(max, Math.round(value)) : undefined;
+
 /** The write-in a choice or multi question offers beside its options (askUser's "Write an answer" row). */
-const writeInOf = (question: string): NonNullable<Question["writeIn"]> => ({ label: TYPE_OWN, title: question });
+const writeInOf = (question: string): NonNullable<Question["writeIn"]> => ({
+	label: TYPE_OWN,
+	title: clipText(question, QUESTION_LIMITS.question),
+});
 
 /**
  * askUser's questions as `Question`s with ids `q1`, `q2`, …: text when it has no options, multi when `multiSelect`, else
@@ -26,25 +33,36 @@ const writeInOf = (question: string): NonNullable<Question["writeIn"]> => ({ lab
  * askUser's `timeout`, carried by each question that offers options.
  */
 export function fromAskUser(questions: readonly AskQuestion[], timeoutSeconds?: number): Question[] {
-	return questions.map((q, index): Question => {
+	const timeout =
+		timeoutSeconds !== undefined ? clampPositiveInt(timeoutSeconds, QUESTION_LIMITS.timeoutSeconds) : undefined;
+	return questions.slice(0, QUESTION_LIMITS.questions).map((q, index): Question => {
 		const id = `q${index + 1}`;
-		const header = q.header ? { header: q.header } : {};
-		const body = q.forwarded ? { body: { label: q.forwarded.label, text: q.forwarded.text, collapsible: true } } : {};
-		if (q.options.length === 0) return { id, type: "text", question: q.question, ...header, ...body };
+		const questionText = clipText(q.question, QUESTION_LIMITS.question) || "?";
+		const header = q.header ? { header: clipText(q.header, QUESTION_LIMITS.header) } : {};
+		const body = q.forwarded
+			? {
+					body: {
+						label: clipText(q.forwarded.label, QUESTION_LIMITS.label),
+						text: clipText(q.forwarded.text, QUESTION_LIMITS.body),
+						collapsible: true,
+					},
+				}
+			: {};
+		if (q.options.length === 0) return { id, type: "text", question: questionText, ...header, ...body };
 		return {
 			id,
 			type: q.multiSelect ? "multi" : "choice",
-			question: q.question,
+			question: questionText,
 			...header,
 			...body,
-			...(timeoutSeconds ? { timeoutSeconds } : {}),
-			options: q.options.map((option, at) => ({
+			...(timeout !== undefined ? { timeoutSeconds: timeout } : {}),
+			options: q.options.slice(0, QUESTION_LIMITS.options).map((option, at) => ({
 				id: optionId(at),
-				label: option.label,
-				...(option.description ? { description: option.description } : {}),
+				label: clipText(option.label, QUESTION_LIMITS.optionLabel) || optionId(at),
+				...(option.description ? { description: clipText(option.description, QUESTION_LIMITS.description) } : {}),
 				...(isRecommended(option.label) ? { recommended: true } : {}),
 			})),
-			writeIn: writeInOf(q.question),
+			writeIn: writeInOf(questionText),
 		};
 	});
 }
@@ -56,25 +74,32 @@ export function choice(
 	options: readonly (string | Omit<QuestionOption, "id">)[],
 	extra: Partial<Omit<Question, "id" | "type" | "question" | "options">> = {},
 ): Question {
-	return {
+	return projectQuestion({
+		...extra,
 		id,
 		type: "choice",
 		question,
-		...extra,
-		options: options.map((option, index) => ({
-			id: optionId(index),
-			...(typeof option === "string" ? { label: option } : option),
-		})),
-	};
+		options: options.slice(0, QUESTION_LIMITS.options).map((option, index) => {
+			const entry = typeof option === "string" ? { label: option } : option;
+			return {
+				id: optionId(index),
+				label: entry.label,
+				...(entry.description ? { description: entry.description } : {}),
+				...(entry.role ? { role: entry.role } : {}),
+				...(entry.recommended ? { recommended: true } : {}),
+				...(entry.tone ? { tone: entry.tone } : {}),
+			};
+		}),
+	});
 }
 
 /** A yes/no question; `message` is its detail. */
 export function confirm(id: string, question: string, message?: string): Question {
 	return {
-		id,
+		id: clipText(id, QUESTION_LIMITS.id) || "q",
 		type: "confirm",
-		question,
-		...(message ? { body: { text: message } } : {}),
+		question: clipText(question, QUESTION_LIMITS.question) || "?",
+		...(message ? { body: { text: clipText(message, QUESTION_LIMITS.body) } } : {}),
 		options: [
 			{ id: "yes", label: YES, role: "yes" },
 			{ id: "no", label: NO, role: "no" },
@@ -84,11 +109,20 @@ export function confirm(id: string, question: string, message?: string): Questio
 
 /** A free-text question; `placeholder` hints the editor. */
 export function text(id: string, question: string, placeholder?: string): Question {
+	const clippedQuestion = clipText(question, QUESTION_LIMITS.question) || "?";
 	return {
-		id,
+		id: clipText(id, QUESTION_LIMITS.id) || "q",
 		type: "text",
-		question,
-		...(placeholder ? { writeIn: { label: TYPE_OWN, title: question, placeholder } } : {}),
+		question: clippedQuestion,
+		...(placeholder
+			? {
+					writeIn: {
+						label: TYPE_OWN,
+						title: clippedQuestion,
+						placeholder: clipText(placeholder, QUESTION_LIMITS.label),
+					},
+				}
+			: {}),
 	};
 }
 
@@ -105,20 +139,30 @@ export function approvalQuestion(input: {
 	approval: NonNullable<Question["approval"]>;
 }): Question {
 	const { id, view, roles, approval } = input;
-	return {
-		id,
+	const seenIds = new Set<string>();
+	return projectQuestion({
+		id: id || "approval",
 		type: "approval",
 		question: view.question,
-		...(view.meta ? { meta: view.meta } : {}),
-		...(view.body ? { body: view.body } : {}),
-		...(view.notes ? { notes: view.notes } : {}),
-		options: view.options.map((option, index) => {
+		...(view.meta ? { meta: [...view.meta] } : {}),
+		...(view.body ? { body: { ...view.body } } : {}),
+		...(view.notes ? { notes: view.notes.map((note) => ({ text: note.text, tone: note.tone })) } : {}),
+		options: view.options.slice(0, QUESTION_LIMITS.options).map((option, index) => {
 			const role = roles[option.label];
-			return { id: role ?? optionId(index), ...option, ...(role ? { role } : {}) };
+			const candidate = role && !seenIds.has(role) ? role : optionId(index);
+			seenIds.add(candidate);
+			return {
+				id: candidate,
+				label: option.label,
+				...(option.description ? { description: option.description } : {}),
+				...(option.recommended ? { recommended: true } : {}),
+				...(option.tone ? { tone: option.tone } : {}),
+				...(role ? { role } : {}),
+			};
 		}),
-		...(view.writeIn !== undefined ? { writeIn: view.writeIn } : {}),
+		...(view.writeIn !== undefined ? { writeIn: view.writeIn === false ? false : { ...view.writeIn } } : {}),
 		approval,
-	};
+	});
 }
 
 /** A forwarded child question's leading text: `label`, then the child's text, then a blank line. */

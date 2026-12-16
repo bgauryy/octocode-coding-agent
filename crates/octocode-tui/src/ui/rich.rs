@@ -23,7 +23,7 @@ use std::collections::HashMap;
 
 use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use serde::Deserialize;
 use unicode_width::UnicodeWidthStr;
 
@@ -286,10 +286,10 @@ pub fn blit_rows(source: &Buffer, first_row: u16, area: Rect, target: &mut Buffe
                 continue;
             }
             let mut style = Style::default().add_modifier(cell.modifier);
-            if cell.fg != Color::Reset {
+            if crate::theme::is_set_color(cell.fg) {
                 style = style.fg(cell.fg);
             }
-            if cell.bg != Color::Reset {
+            if crate::theme::is_set_color(cell.bg) {
                 style = style.bg(cell.bg);
             }
             into.set_symbol(cell.symbol());
@@ -306,6 +306,7 @@ mod tests {
     use super::*;
     use crate::store::Store;
     use crate::theme::Theme;
+    use ratatui::style::Color;
     use std::sync::Arc;
     use std::time::Instant;
 
@@ -422,13 +423,14 @@ mod tests {
         block.render_rows(&ctx, area, 0, &mut second, &mut view);
         assert_eq!(first, second);
         assert_eq!(view.images.blocks.len(), 1);
-        assert_eq!(row(&second, 1), "a     1");
+        // Numeric columns right-align on their own (`rich/table.rs`).
+        assert_eq!(row(&second, 1), "a        1");
         // Another width is another render (and replaces the entry for that block).
         let narrow = Rect::new(0, 0, 12, 3);
         let mut buf = Buffer::empty(narrow);
         block.render_rows(&ctx, narrow, 0, &mut buf, &mut view);
         assert_eq!(view.images.blocks.len(), 1);
-        assert_eq!(row(&buf, 2), "b     2");
+        assert_eq!(row(&buf, 2), "b        2");
     }
 
     #[test]

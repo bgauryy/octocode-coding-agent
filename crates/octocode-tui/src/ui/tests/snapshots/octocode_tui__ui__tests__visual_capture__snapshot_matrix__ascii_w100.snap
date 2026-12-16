@@ -1,0 +1,34 @@
+---
+source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
+expression: text
+---
+| Demo transcript|
+||
+| This is the Rust terminal UI in demo mode:|
+| - tool cards in call order|
+| - a coloured diff when expanded|
+||
+|   rust                                                                                      [copy]|
+|   fn main() {|
+|       println!("hello");|
+|   }|
+||
+| Docs: https://example.com/octocode/docs|
+||
+| * Demo mode: no host is connected; replies are scripted.|
+||
+| + Edit(src/main.rs) | 1.2s|
+|   |  Applied 1 change (ctrl+o or click to expand)|
+||
+| + Bash(cargo test -p octocode-tui) | timeout 60s | 3.4s|
+|   L Check the change compiles and passes|
+|   |  42 passed (ctrl+o or click to expand)|
+||
+| + Read(Cargo.toml)|
+|   |  ... +3 lines (ctrl+o or click to expand)|
+||
+|+-- octocode --------------------------------------------------------------------------------------+|
+||                                                                                                  ||
+|+--------------------------------------------------------------------------------------------------+|
+|~/.../crates/octocode-tui @ main | workspace   ctx #------- 12% | 8.9k tok | 33% cached   Sum ~$0.42|
+|o demo-model:medium | demo                                demo mode | /model | /resume | ... /status|

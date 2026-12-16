@@ -14,6 +14,9 @@
 - Run only commands that do not change files.
 {{/if}}
 {{/if}}
+{{#if delegate}}
+- Delegate independent parts to subagents (`agent`, with `item` and `paths`); keep tightly coupled edits yourself.
+{{/if}}
 {{#unless main}}
 {{#if agentTool}}
 {{#unless readOnly}}

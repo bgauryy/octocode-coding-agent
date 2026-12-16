@@ -7,7 +7,7 @@ import { MODELS_DEV_ENV } from "../../src/core/model-catalog/index-store.ts";
 import type { ModelRef } from "../../src/octocode/subagents/model.ts";
 import { describeModels } from "../../src/octocode/subagents/models-command.ts";
 import type { AgentProfile } from "../../src/octocode/subagents/profiles.ts";
-import { WEAK_TIER_NOTICE_ID } from "../../src/octocode/subagents/routing-watch.ts";
+import { WEAK_TIER_NOTICE_ID, WeakTierWatch } from "../../src/octocode/subagents/routing-watch.ts";
 import { registerTurnSetup } from "../../src/octocode/turn.ts";
 import { fakeHost, meteredBilling } from "./fake-host.ts";
 
@@ -123,5 +123,25 @@ describe("the first prompt's weak-tier notice", () => {
 
 	it("says nothing when the levels agree", async () => {
 		expect((await session("p/thinker")()).weak).toHaveLength(0);
+	});
+});
+
+describe("weak-tier notice watch", () => {
+	it("does not spend its one telling on a prompt where nothing was weak", () => {
+		const watch = new WeakTierWatch();
+		const weak = [
+			{
+				origin: "subagents.models.small",
+				model: "p/flash",
+				asked: "medium",
+				applied: "off",
+				askedBy: ["researcher"],
+				why: "has no reasoning",
+				fix: "choose another model",
+			},
+		] as never;
+		expect(watch.notice([])).toBeUndefined();
+		expect(watch.notice(weak)).toContain("p/flash");
+		expect(watch.notice(weak)).toBeUndefined();
 	});
 });

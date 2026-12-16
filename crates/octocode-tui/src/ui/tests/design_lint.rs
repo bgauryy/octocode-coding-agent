@@ -14,14 +14,9 @@ const GLYPH_OWNERS: &[&str] = &[
     "rich/image.rs",
     "editor/skill_words.rs",
 ];
-const COLOR_OWNERS: &[&str] = &[
-    "design.rs",
-    "banner.rs",
-    "cells/diff.rs",
-    "mermaid/",
-    "rich/canvas.rs",
-    "rich/image.rs",
-];
+const COLOR_OWNERS: &[&str] = &[];
+/// Test-only submodules mounted via `#[cfg(test)] mod …;` from a parent file.
+const TEST_ONLY_MODULES: &[&str] = &["cells/inventory.rs", "cells/probes.rs"];
 /// Text modifiers are chosen by `Emphasis`; the SGR decoder and the cell reader name them because they mirror the
 /// terminal wire. `src/theme*` is the token layer. Every other production file under `src/` is scanned.
 const MODIFIER_OWNERS: &[&str] = &[
@@ -32,13 +27,13 @@ const MODIFIER_OWNERS: &[&str] = &[
 ];
 
 /// Non-ASCII string or char literals outside `GLYPH_OWNERS`.
-const MAX_GLYPH_LITERALS: usize = 14;
+const MAX_GLYPH_LITERALS: usize = 0;
 /// `Color::` uses outside `COLOR_OWNERS`.
-const MAX_COLOR_LITERALS: usize = 2;
+const MAX_COLOR_LITERALS: usize = 0;
 /// `Modifier::` uses outside `MODIFIER_OWNERS`.
 const MAX_MODIFIER_USES: usize = 0;
 /// `const *GAP|PAD|INDENT` declarations outside `design.rs`.
-const MAX_PRIVATE_SPACING: usize = 1;
+const MAX_PRIVATE_SPACING: usize = 0;
 
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut entries: Vec<_> = fs::read_dir(dir)
@@ -148,6 +143,7 @@ fn owned(rel: &str, owners: &[&str]) -> bool {
 struct Tally {
     glyphs: Vec<(String, String)>,
     colors: Vec<String>,
+    rgb_outside_theme: Vec<String>,
     modifiers: Vec<String>,
     spacing: Vec<String>,
 }
@@ -159,6 +155,7 @@ fn tally() -> Tally {
     let mut tally = Tally {
         glyphs: vec![],
         colors: vec![],
+        rgb_outside_theme: vec![],
         modifiers: vec![],
         spacing: vec![],
     };
@@ -168,6 +165,9 @@ fn tally() -> Tally {
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
+        if owned(&rel, TEST_ONLY_MODULES) {
+            continue;
+        }
         let text = production(&fs::read_to_string(&path).unwrap());
         if !owned(&rel, GLYPH_OWNERS) {
             let text: String = text
@@ -211,13 +211,18 @@ fn tally() -> Tally {
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
+        let prod = production(&fs::read_to_string(&path).unwrap());
+        if !owned(&rel, &["theme", "text/ansi.rs"]) {
+            for (n, line) in prod.lines().enumerate() {
+                if line.contains("Color::Rgb") {
+                    tally.rgb_outside_theme.push(format!("{rel}:{}", n + 1));
+                }
+            }
+        }
         if owned(&rel, MODIFIER_OWNERS) {
             continue;
         }
-        for (n, line) in production(&fs::read_to_string(&path).unwrap())
-            .lines()
-            .enumerate()
-        {
+        for (n, line) in prod.lines().enumerate() {
             if line.contains("Modifier::") {
                 tally.modifiers.push(format!("{rel}:{}", n + 1));
             }
@@ -251,19 +256,24 @@ fn literal_counts_only_go_down() {
         t.spacing.len()
     );
     assert!(
-        t.glyphs.len() <= MAX_GLYPH_LITERALS,
+        t.glyphs.len() == MAX_GLYPH_LITERALS,
         "non-ASCII literals grew: route them through GlyphSet"
     );
     assert!(
-        t.colors.len() <= MAX_COLOR_LITERALS,
+        t.colors.len() == MAX_COLOR_LITERALS,
         "Color:: literals grew: use a Token"
+    );
+    assert!(
+        t.rgb_outside_theme.is_empty(),
+        "raw Color::Rgb outside theme/: {:?}",
+        t.rgb_outside_theme
     );
     assert!(
         t.modifiers.len() == MAX_MODIFIER_USES,
         "Modifier:: uses grew: use design Emphasis"
     );
     assert!(
-        t.spacing.len() <= MAX_PRIVATE_SPACING,
+        t.spacing.len() == MAX_PRIVATE_SPACING,
         "private spacing constants grew: use design::space"
     );
 }

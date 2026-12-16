@@ -1,4 +1,4 @@
-//! The terminal's output queue (`packages/tui/src/terminal/output.ts`): every byte for the terminal goes through one
+//! The terminal's output queue: every byte for the terminal goes through one
 //! writer thread, so the event loop never blocks on a terminal that stopped reading (a paused tmux pane, a stalled SSH
 //! link), and the frame pacing can see how much is still queued.
 //!

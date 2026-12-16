@@ -84,6 +84,14 @@ describe("isolated subagent worktrees", () => {
 		expect(await pendingRefs(dir)).toEqual(["snapshot-conflict"]);
 	});
 
+	it("counts only agent result refs, not snapshot or QA baseline refs", async () => {
+		const dir = repo();
+		git(dir, "update-ref", "refs/octocode/snapshots/1-0", "HEAD");
+		git(dir, "update-ref", "refs/octocode/qa-baseline/B1", "HEAD");
+		git(dir, "update-ref", "refs/octocode/some-agent", "HEAD");
+		expect(await pendingRefs(dir)).toEqual(["some-agent"]);
+	});
+
 	it("rebases a nonoverlapping worker edit to a tracked dirty file without exporting parent lines", async () => {
 		const dir = repo();
 		fs.writeFileSync(path.join(dir, "src", "a.txt"), "PARENT\ntwo\n");

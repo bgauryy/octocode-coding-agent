@@ -101,7 +101,7 @@ export const stepFields = {
 		Type.Object(
 			{
 				phase: StringEnum(["before", "after"]),
-				index: Type.Integer({ minimum: 0 }),
+				index: Type.Integer(),
 			},
 			{ additionalProperties: false, description: "step: ack prompt {phase,index} with note + version" },
 		),

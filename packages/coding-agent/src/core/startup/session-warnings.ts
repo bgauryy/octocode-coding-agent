@@ -65,7 +65,17 @@ export function reportSessionStartupWarnings(session: AgentSession, sources: Ses
 	reportFeatureProblems(featureDiagnostics, registry);
 
 	const crash = (sources.takeCrash ?? takeUnnotifiedCrash)();
-	if (crash) {
+	if (crash?.kind === "host_exit") {
+		const when = new Date(crash.timestamp).toLocaleString();
+		const resume = crash.sessionId ? `${APP_NAME} --resume ${crash.sessionId}` : "/resume";
+		reportStartupWarning(
+			"crash:last",
+			"crash",
+			`The previous session ended abnormally on ${when}: ${crash.message} Resume it with \`${resume}\`. Run /bug to report it.`,
+			"/resume",
+			registry,
+		);
+	} else if (crash) {
 		const when = new Date(crash.timestamp).toLocaleString();
 		reportStartupWarning(
 			"crash:last",

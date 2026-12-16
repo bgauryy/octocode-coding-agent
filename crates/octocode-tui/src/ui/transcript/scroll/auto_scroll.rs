@@ -7,7 +7,7 @@ const AUTO_SCROLL_RAMP_MS: u64 = 500;
 const AUTO_SCROLL_MAX_LINES: u64 = 24;
 
 /// Scrolls a selection drag held past the transcript edge: lines per tick grow with the distance past the edge and
-/// with how long the drag is held (`selection-auto-scroll.ts`).
+/// with how long the drag is held.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AutoScroll {
     pub pointer: Option<Position>,

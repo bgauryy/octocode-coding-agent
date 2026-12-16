@@ -8,7 +8,11 @@ import {
 	isTerminalApplicationPhase,
 	parseApplicationTool,
 } from "../src/application.ts";
-import { APPLICATION_NOTICE_KIND, applicationNotice } from "../src/application-notice.ts";
+import {
+	APPLICATION_NOTICE_KIND,
+	APPLICATION_NOTICE_MODEL_STALL,
+	applicationNotice,
+} from "../src/application-notice.ts";
 it("validates model input capabilities and clearing a model in stream events", () => {
 	const frame = { protocolVersion: 1, cursor: { sessionId: "s", epoch: "e", sequence: 1 }, at: 1, type: "event" };
 	const model = { provider: "custom", id: "vision", name: "Vision", input: ["text", "image"] };
@@ -247,6 +251,23 @@ it("carries the session phase in events and snapshots; terminal and pending phas
 	expect(isTerminalApplicationPhase(waiting)).toBe(false);
 	expect(isPendingApplicationPhase({ state: "working" })).toBe(false);
 	expect(isTerminalApplicationPhase({ state: "blocked", title: "q" })).toBe(false);
+});
+
+it("reads a notice activity's topic, which only the known topics have", () => {
+	const base = {
+		id: "n",
+		at: 1,
+		source: "live" as const,
+		text: "Model not answering for 20s",
+		kind: APPLICATION_NOTICE_KIND,
+	};
+	expect(applicationNotice({ ...base, data: { level: "warning", topic: APPLICATION_NOTICE_MODEL_STALL } })).toEqual({
+		text: "Model not answering for 20s",
+		level: "warning",
+		topic: "model_stall",
+	});
+	expect(applicationNotice({ ...base, data: { level: "warning", topic: "other" } })?.topic).toBeUndefined();
+	expect(applicationNotice({ ...base, data: { level: "warning" } })?.topic).toBeUndefined();
 });
 
 it("reads a notice activity's level, defaulting to info, and nothing from other activities", () => {

@@ -346,12 +346,13 @@ impl Projection {
         &mut self,
         text: &str,
         level: &str,
+        topic: Option<&str>,
         displays: &dyn ToolDisplays,
     ) -> Result<Received, Unported> {
         let now = self.now();
-        let activity = self
-            .activities
-            .notice(text, level, now, &mut self.transcript.assets)?;
+        let activity =
+            self.activities
+                .notice(text, level, topic, now, &mut self.transcript.assets)?;
         self.activity_step(activity, displays)
     }
 

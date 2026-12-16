@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { clipText } from "@octocodeai/octocode-common/clip";
 import { sharedClock } from "@octocodeai/octocode-common/clock";
 import path from "node:path";
 import type { AttachRecord, DaemonSession, DaemonUnavailableSession } from "@octocodeai/octocode-contracts/daemon";
@@ -166,15 +167,16 @@ export class SessionRegistry {
 		return [...this.links.values()]
 			.filter((link) => link.client?.connected)
 			.map(({ record, watch }) => ({
-				id: record.sessionId,
-				repoId: record.repo.key,
-				repoName: record.repo.name.slice(0, 256),
-				cwd: record.cwd.slice(0, 4096),
+				id: clipText(record.sessionId, 256),
+				repoId: clipText(record.repo.key, 64),
+				repoName: clipText(record.repo.name, 256),
+				cwd: clipText(record.cwd, 4096),
 				startedAt: record.startedAt,
 				attached: true,
 				...(watch?.state ? { busy: watch.state.busy, activity: { ...watch.state.activity } } : {}),
-				...(watch?.state?.needsYou ? { needsYou: watch.state.needsYou } : {}),
+				...(watch?.state?.needsYou ? { needsYou: clipText(watch.state.needsYou, 300) } : {}),
 			}))
+			.filter((entry) => entry.id.length > 0 && entry.repoId.length > 0)
 			.sort(byAttention);
 	}
 
@@ -183,11 +185,12 @@ export class SessionRegistry {
 		return [...this.links.values()]
 			.filter((link) => !link.client?.connected && link.problem)
 			.map(({ record, problem }) => ({
-				id: record.sessionId,
-				repoName: record.repo.name.slice(0, 256),
-				cwd: record.cwd.slice(0, 4096),
-				message: problem!,
+				id: clipText(record.sessionId, 256),
+				repoName: clipText(record.repo.name, 256),
+				cwd: clipText(record.cwd, 4096),
+				message: clipText(problem!, 300),
 			}))
+			.filter((entry) => entry.id.length > 0)
 			.slice(0, 50);
 	}
 

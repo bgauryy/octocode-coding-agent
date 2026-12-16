@@ -7,6 +7,7 @@
 
 import { randomUUID } from "node:crypto";
 import { type TerminalHostFrame, type TerminalUiRequest, U32_MAX, U64_MAX } from "@octocodeai/octocode-contracts";
+import type { BoundaryRecovery } from "../../core/boundary-recovery.ts";
 import type { DialogOptions, SessionUI } from "../../core/features/index.ts";
 import type { ClientUiEvent, PageView } from "../../core/features/types/ui.ts";
 import type { StatusTone } from "../../core/footer-data-provider.ts";
@@ -35,6 +36,8 @@ interface ClientUiPorts {
 	setTheme(name: string): { success: boolean; error?: string };
 	/** The bridge's current keybindings, for `ui.custom` components. */
 	keybindings(): KeybindingsManager;
+	/** Unified boundary recovery for UI methods and listeners. */
+	recovery?: BoundaryRecovery;
 }
 
 export interface ClientUi {
@@ -87,6 +90,14 @@ export const statusRequest = (message: string): TerminalHostFrame =>
 export function createClientUi(ports: ClientUiPorts): ClientUi {
 	const listeners = new Set<(event: ClientUiEvent) => unknown>();
 	const pending = PendingDialogs.of(ports.pending);
+	const guard = <T, F = undefined>(boundary: string, work: () => T, fallback?: F): T | F | undefined =>
+		ports.recovery ? ports.recovery.guard(boundary, work, fallback) : work();
+	const guardAsync = <T, F = undefined>(
+		boundary: string,
+		work: () => T | PromiseLike<T>,
+		fallback?: F,
+	): Promise<T | F | undefined> =>
+		ports.recovery ? ports.recovery.guardAsync(boundary, work, fallback) : Promise.resolve().then(work);
 	/** The countdown of the `ask` being sent now: `createSessionUI` sends its request synchronously. */
 	let askHold: (() => void) | undefined;
 	/** The timed dialog being sent now: its `timeout` for the client's countdown and the hold that stops the host's. */
@@ -136,12 +147,17 @@ export function createClientUi(ports: ClientUiPorts): ClientUi {
 		base.setWidget(key, lines, options);
 	};
 	/** Component widgets, rendered here to the lines the client draws. */
-	const components = createWidgetHost((key, lines, options) => sendLinesWidget(key, lines, options));
+	const components = createWidgetHost(
+		(key, lines, options) => sendLinesWidget(key, lines, options),
+		Date.now,
+		ports.recovery,
+	);
 	const extension = createExtensionUi({
 		send: ports.send,
 		keybindings: ports.keybindings,
 		resized: (columns, rows) => components.resize(columns, rows),
 		widgetClicked: (key, line) => components.click(key, line),
+		recovery: ports.recovery,
 	});
 	/**
 	 * A dialog with a timeout counts down here instead of inside `createSessionUI`, so `ui.hold` (the person started
@@ -168,18 +184,19 @@ export function createClientUi(ports: ClientUiPorts): ClientUi {
 		confirm: (title, message, opts) => countdown(opts, (own) => base.confirm(title, message, own)),
 		input: (title, placeholder, opts) => countdown(opts, (own) => base.input(title, placeholder, own)),
 		editor: (title, prefill, opts) => countdown(opts, (own) => base.editor(title, prefill, own)),
-		setWidget: (key: string, content: unknown, options?: Parameters<SessionUI["setWidget"]>[2]) => {
-			// A component factory is rendered here to lines (`widgets.ts`); lines go as they are.
-			if (typeof content === "function") {
-				widgets.add(key);
-				components.mount(key, content as Parameters<typeof components.mount>[1], options);
-				return;
-			}
-			components.unmount(key);
-			if (content === undefined) widgets.delete(key);
-			else widgets.add(key);
-			sendLinesWidget(key, content as string[] | undefined, options);
-		},
+		setWidget: (key: string, content: unknown, options?: Parameters<SessionUI["setWidget"]>[2]) =>
+			guard(`widget (${key})`, () => {
+				// A component factory is rendered here to lines (`widgets.ts`); lines go as they are.
+				if (typeof content === "function") {
+					widgets.add(key);
+					components.mount(key, content as Parameters<typeof components.mount>[1], options);
+					return;
+				}
+				components.unmount(key);
+				if (content === undefined) widgets.delete(key);
+				else widgets.add(key);
+				sendLinesWidget(key, content as string[] | undefined, options);
+			}),
 		...(ask
 			? {
 					ask: (questions, opts) => {
@@ -195,30 +212,34 @@ export function createClientUi(ports: ClientUiPorts): ClientUi {
 		// A notice filed as a warning is listed in the client's warnings summary (`host.meta.warnings`); printing it into
 		// the transcript as well showed every startup warning twice (`SessionUI.notify`).
 		notify: (message, type, warning) => {
-			if (!warning) base.notify(message, type);
+			if (!warning) guard("ui notify", () => base.notify(message, type));
 		},
 		// The client draws statuses in its footer (`host.footer.statuses`), not as requests.
 		setStatus: (key, text, tone) => ports.setStatus(key, text, tone),
 		setWorkingMessage: (message) =>
-			ports.send(uiRequest({ method: "setWorkingMessage", ...(message !== undefined ? { message } : {}) })),
+			guard("working message", () =>
+				ports.send(uiRequest({ method: "setWorkingMessage", ...(message !== undefined ? { message } : {}) })),
+			),
 		setWorkingIndicator: (options) =>
-			ports.send(
-				uiRequest({
-					method: "setWorkingIndicator",
-					...(options?.frames ? { frames: [...options.frames] } : {}),
-					...(options?.intervalMs !== undefined && options.intervalMs > 0
-						? { intervalMs: Math.min(Number.MAX_SAFE_INTEGER, Math.max(1, Math.round(options.intervalMs))) }
-						: {}),
-				}),
+			guard("working indicator", () =>
+				ports.send(
+					uiRequest({
+						method: "setWorkingIndicator",
+						...(options?.frames ? { frames: [...options.frames] } : {}),
+						...(options?.intervalMs !== undefined && options.intervalMs > 0
+							? { intervalMs: Math.min(Number.MAX_SAFE_INTEGER, Math.max(1, Math.round(options.intervalMs))) }
+							: {}),
+					}),
+				),
 			),
 		setFooterState: (state) => ports.setFooterState(state),
-		signalTerminal: (sequence) => ports.send({ type: "notify", sequence }),
+		signalTerminal: (sequence) => guard("terminal signal", () => ports.send({ type: "notify", sequence })),
 		onClientEvent: (listener) => {
 			listeners.add(listener);
 			return () => listeners.delete(listener);
 		},
-		pickSession: (options) => ports.pickSession(options),
-		page: (view, opts) => ports.page(view, opts),
+		pickSession: (options) => guardAsync("pick session", () => ports.pickSession(options)),
+		page: (view, opts) => guardAsync("ui page", () => ports.page(view, opts)),
 		setTheme: (theme) =>
 			typeof theme === "string"
 				? ports.setTheme(theme)
@@ -261,7 +282,9 @@ export function createClientUi(ports: ClientUiPorts): ClientUi {
 		},
 	};
 	const emit = (event: ClientUiEvent) =>
-		withInputOrigin("terminal", () => Promise.all([...listeners].map((listener) => listener(event))));
+		withInputOrigin("terminal", () =>
+			Promise.all([...listeners].map((listener) => Promise.resolve().then(() => listener(event)))),
+		);
 	const clearWidgets = () => {
 		for (const key of widgets) ui.setWidget(key, undefined);
 		sentWidgetLines.clear();

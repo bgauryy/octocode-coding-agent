@@ -1,5 +1,4 @@
-//! Number formats shared by the footer, tool cards and pickers, mirroring `octocode/shared/format.ts` and
-//! `packages/common/src/money.ts`.
+//! Number formats shared by the footer, tool cards and pickers: tokens, money, cost and numeric cells.
 
 /// JavaScript's `Math.round`: halves round up.
 pub fn js_round(value: f64) -> f64 {
@@ -45,6 +44,90 @@ pub fn format_tokens(count: u64) -> String {
     }
 }
 
+/// `formatMoney`: `$0.00` at or below zero, 4 decimals under `$0.01`, 3 decimals
+/// under `$0.10`, 2 decimals from `$0.10` up.
+pub fn format_money(dollars: f64) -> String {
+    if !dollars.is_finite() || dollars <= 0.0 {
+        return "$0.00".to_string();
+    }
+    if dollars < 0.01 {
+        let scaled = js_round(dollars * 10_000.0) / 10_000.0;
+        format!("${scaled:.4}")
+    } else if dollars < 0.1 {
+        let scaled = js_round(dollars * 1_000.0) / 1_000.0;
+        format!("${scaled:.3}")
+    } else {
+        let scaled = js_round(dollars * 100.0) / 100.0;
+        format!("${scaled:.2}")
+    }
+}
+
+/// Estimated cost text: `≈$0.42`, `cost n/a`, `≈$0.42 + n/a`, or `""` when zero.
+pub fn format_cost(cost: f64, unpriced: bool) -> String {
+    let has_cost = cost.is_finite() && cost > 0.0;
+    let approx = crate::theme::glyphs::set().approx;
+    match (has_cost, unpriced) {
+        (true, true) => format!("{approx}{} + n/a", format_money(cost)),
+        (true, false) => format!("{approx}{}", format_money(cost)),
+        (false, true) => "cost n/a".to_string(),
+        (false, false) => String::new(),
+    }
+}
+
+fn is_compound_duration(s: &str) -> bool {
+    let mut saw_pair = false;
+    let mut digits = 0usize;
+    for ch in s.chars() {
+        if ch.is_ascii_digit() {
+            digits += 1;
+        } else if matches!(ch, 'd' | 'h' | 'm' | 's') && digits > 0 {
+            saw_pair = true;
+            digits = 0;
+        } else {
+            return false;
+        }
+    }
+    saw_pair && digits == 0
+}
+
+/// Whether `text` is a numeric quantity (count, money, percentage, delta or duration) that aligns right in tables and
+/// status rows.
+pub fn is_numeric_cell(text: &str) -> bool {
+    let s = text.trim();
+    if s.is_empty() {
+        return false;
+    }
+    if is_compound_duration(s) {
+        return true;
+    }
+    let s = s.strip_prefix(['≈', '~', '+', '-', '−']).unwrap_or(s);
+    let s = s.strip_prefix('$').unwrap_or(s);
+    let s = s
+        .strip_suffix("ms")
+        .or_else(|| s.strip_suffix(['%', 'k', 'M', 'B', 's', 'm', 'h', 'd']))
+        .unwrap_or(s);
+    if s.is_empty() {
+        return false;
+    }
+    let mut digits = 0usize;
+    let mut dots = 0usize;
+    for ch in s.chars() {
+        if ch.is_ascii_digit() {
+            digits += 1;
+        } else if ch == '.' {
+            dots += 1;
+            if dots > 1 {
+                return false;
+            }
+        } else if ch == ',' || ch == '_' {
+            // Thousands separator.
+        } else {
+            return false;
+        }
+    }
+    digits > 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,5 +162,32 @@ mod tests {
         assert_eq!(usage_cells(34.0, 8), 3);
         assert_eq!(usage_cells(100.0, 8), 8);
         assert_eq!(usage_cells(f64::NAN, 8), 0);
+    }
+
+    #[test]
+    fn formats_money_and_cost() {
+        assert_eq!(format_money(0.0), "$0.00");
+        assert_eq!(format_money(-1.0), "$0.00");
+        assert_eq!(format_money(f64::NAN), "$0.00");
+        assert_eq!(format_money(0.0042), "$0.0042");
+        assert_eq!(format_money(0.042), "$0.042");
+        assert_eq!(format_money(0.42), "$0.42");
+        assert_eq!(format_cost(0.0, false), "");
+        assert_eq!(format_cost(0.0, true), "cost n/a");
+        assert_eq!(format_cost(0.42, false), "≈$0.42");
+        assert_eq!(format_cost(0.42, true), "≈$0.42 + n/a");
+    }
+
+    #[test]
+    fn detects_numeric_cells() {
+        for sample in [
+            "42", "1,204", "+88", "−12", "98.4%", "$0.42", "≈$1.24", "12.3k", "1.2M", "320ms",
+            "1.2s", "3m04s",
+        ] {
+            assert!(is_numeric_cell(sample), "{sample}");
+        }
+        for non_numeric in ["", "alpha", "m1", "src/main.rs", "$", "done"] {
+            assert!(!is_numeric_cell(non_numeric), "{non_numeric}");
+        }
     }
 }

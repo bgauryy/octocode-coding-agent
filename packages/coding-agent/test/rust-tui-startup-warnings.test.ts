@@ -66,6 +66,24 @@ describe("startup warnings on the terminal client path", () => {
 		expect(entries.find((entry) => entry.id === "crash:last")?.title).toContain("boom");
 	});
 
+	it("tells the user the previous session ended abnormally, and how to resume it", async () => {
+		const env = await createBridgeRuntime();
+		cleanups.push(env.cleanup);
+		const registry = new WarningRegistry();
+		const hostExit: CrashRecord = {
+			...crash,
+			kind: "host_exit",
+			message: "The session's host process ended abnormally (signal 9).",
+			sessionId: "0192f3a4-7c1e-7d2a-9b1e-3f5a6c7d8e9f",
+		};
+		reportSessionStartupWarnings(env.runtime.session, { registry, takeCrash: () => hostExit });
+		const entry = registry.list().find((item) => item.id === "crash:last");
+		expect(entry?.title).toContain("ended abnormally");
+		expect(entry?.title).toContain("--resume 0192f3a4-7c1e-7d2a-9b1e-3f5a6c7d8e9f");
+		expect(entry?.fix?.command).toBe("/resume");
+		expect(registry.list().filter((item) => item.id === "crash:last")).toHaveLength(1);
+	});
+
 	it("files nothing when the sources are clean", async () => {
 		const env = await createBridgeRuntime();
 		cleanups.push(env.cleanup);

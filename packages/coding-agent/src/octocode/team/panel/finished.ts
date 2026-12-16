@@ -42,6 +42,11 @@ export class FinishedTracker {
 		for (const { member, end } of ended) this.gone.set(member.id, { member, at: now, end });
 	}
 
+	/** Drops the rows of `ids`, children that run again. */
+	forget(ids: readonly string[]): void {
+		for (const id of ids) this.gone.delete(id);
+	}
+
 	clear(self?: string): void {
 		this.self = self;
 		this.lastLive.clear();

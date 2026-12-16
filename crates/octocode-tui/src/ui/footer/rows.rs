@@ -1,4 +1,4 @@
-//! Footer rows (`octocode/ui/footer/rows.ts`): line 1 (environment | health | totals), line 2 (identity | details), up to
+//! Footer rows: line 1 (environment | health | totals), line 2 (identity | details), up to
 //! two alert rows and the `… /status` route.
 //!
 //! `footer_lines` reads the store; `build` is pure in (state, branch, statuses, width).

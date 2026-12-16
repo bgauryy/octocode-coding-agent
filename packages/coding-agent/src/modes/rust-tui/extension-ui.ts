@@ -5,6 +5,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { clipText } from "@octocodeai/octocode-common/clip";
 import type { TerminalClientFrame, TerminalHostFrame } from "@octocodeai/octocode-contracts";
 import type {
 	AutocompleteItem,
@@ -12,6 +13,7 @@ import type {
 	AutocompleteSuggestions,
 	Component,
 } from "@octocodeai/octocode-tui";
+import type { BoundaryRecovery } from "../../core/boundary-recovery.ts";
 import type { SessionUI } from "../../core/features/index.ts";
 import type { KeybindingsManager } from "../../core/keybindings.ts";
 import { theme } from "../../theme/theme.ts";
@@ -45,6 +47,8 @@ export interface ExtensionPorts {
 	resized?(columns: number, rows: number): void;
 	/** A left click on a line of component widget `key`. */
 	widgetClicked?(key: string, line: number): void;
+	/** Boundary recovery for component/listener exceptions. */
+	recovery?: Pick<BoundaryRecovery, "guard">;
 }
 
 interface OpenPanel {
@@ -114,6 +118,8 @@ export function createExtensionUi(ports: ExtensionPorts): ExtensionUi {
 	const panels = new Map<string, OpenPanel>();
 	const inputHandlers = new Set<TerminalInputHandler>();
 	const changeHandlers = new Set<(text: string) => void>();
+	const guard = <T>(boundary: string, work: () => T): T | undefined =>
+		ports.recovery ? ports.recovery.guard(boundary, work) : work();
 	let provider: AutocompleteProvider | undefined;
 	let completing: AbortController | undefined;
 	let watched = { change: false, complete: false };
@@ -141,7 +147,7 @@ export function createExtensionUi(ports: ExtensionPorts): ExtensionUi {
 			closed = true;
 			panels.delete(id);
 			try {
-				held.component?.dispose?.();
+				guard("panel dispose", () => held.component?.dispose?.());
 			} finally {
 				if (opened) ports.send({ type: "panel.close", id });
 				settled.resolve(result);
@@ -150,9 +156,11 @@ export function createExtensionUi(ports: ExtensionPorts): ExtensionUi {
 		const render = () => {
 			const { component } = held;
 			if (closed || !component) return;
-			const next = component.render(size.width);
-			if (next.length === lines.length && next.every((line, at) => line === lines[at])) return;
-			lines = next;
+			const next = guard("panel render", () => component.render(size.width));
+			if (!next) return;
+			const bounded = next.slice(0, 2000).map((line) => clipText(line, 4096));
+			if (bounded.length === lines.length && bounded.every((line, at) => line === lines[at])) return;
+			lines = bounded;
 			if (opened) ports.send({ type: "panel.lines", id, lines });
 		};
 		const tui = {
@@ -236,13 +244,13 @@ export function createExtensionUi(ports: ExtensionPorts): ExtensionUi {
 		const items = (suggestions?.items ?? []).slice(0, MAX_ITEMS).map((item) => {
 			const kind = (item as { kind?: string }).kind;
 			return {
-				label: item.label,
-				insert: insertion(active, at, prefix, item),
-				...(item.description ? { description: item.description } : {}),
-				...(kind ? { kind } : {}),
+				label: clipText(item.label, 512),
+				insert: clipText(insertion(active, at, prefix, item), 4096),
+				...(item.description ? { description: clipText(item.description, 512) } : {}),
+				...(kind ? { kind: clipText(kind, 64) } : {}),
 			};
 		});
-		ports.send({ type: "editor.completions", id, prefix, items });
+		ports.send({ type: "editor.completions", id, prefix: clipText(prefix, 4096), items });
 	};
 
 	return {
@@ -252,7 +260,7 @@ export function createExtensionUi(ports: ExtensionPorts): ExtensionUi {
 				case "panel.key": {
 					const panel = panels.get(frame.id);
 					if (!panel) return;
-					panel.component.handleInput?.(frame.data);
+					guard("panel input", () => panel.component.handleInput?.(frame.data));
 					panel.render();
 					return;
 				}
@@ -262,7 +270,7 @@ export function createExtensionUi(ports: ExtensionPorts): ExtensionUi {
 					if (panel.size.width !== frame.width || panel.size.height !== frame.height) {
 						panel.size.width = frame.width;
 						panel.size.height = frame.height;
-						panel.component.invalidate?.();
+						guard("panel resize", () => panel.component.invalidate?.());
 					}
 					panel.render();
 					return;
@@ -275,10 +283,10 @@ export function createExtensionUi(ports: ExtensionPorts): ExtensionUi {
 					return;
 				case "input.key":
 					// The client has already acted on the key: a listener hears it and cannot consume it.
-					for (const handler of inputHandlers) handler(frame.data);
+					for (const handler of inputHandlers) guard("terminal input", () => handler(frame.data));
 					return;
 				case "editor.change":
-					for (const handler of changeHandlers) handler(frame.text);
+					for (const handler of changeHandlers) guard("editor change", () => handler(frame.text));
 					return;
 				case "editor.complete":
 					await complete(frame.id, frame.text, frame.cursor);

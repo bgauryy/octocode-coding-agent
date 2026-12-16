@@ -91,6 +91,8 @@ export interface AgentRuns {
 	api: FeatureSetup;
 	team: Team;
 	background: Background;
+	/** Background runs claimed but not yet started: counted as background already, so the panel never shows them in the foreground. */
+	claimedBackground?: Set<string>;
 	/** Foreground runs, so `/agents kill` can stop one without aborting the whole turn. */
 	foreground: Background;
 	/** What each task running now has spent so far (`spawn-limits.ts`). */
@@ -361,12 +363,16 @@ export function claimRun(
 	if (scratch) identity.scratch = scratch;
 	// Taken last: a throw above leaves no name behind (the caller gives the slot back when nothing is claimed).
 	runs.running.set(identity.id, undefined);
+	if (params.background === true) runs.claimedBackground?.add(identity.id);
+	runs.changed();
 	// A queued run has no progress to measure and shows as queued until it starts (`team/session/approvals.ts`).
 	if (!slot.held) runs.team.approvals.noteQueued(identity.id);
 	// A resumed run still works its item: the link is dropped once it is not running (`idle-items.ts`).
 	if (identity.item) runs.items.set(identity.id, identity.item);
 	const release = () => {
+		runs.claimedBackground?.delete(identity.id);
 		if (!runs.running.delete(identity.id)) return;
+		runs.changed();
 		runs.handed?.end(identity.id);
 		runs.team.approvals.noteStarted(identity.id);
 		if (slot.held) (slot.lane ?? runs.slots).give();

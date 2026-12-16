@@ -4,8 +4,6 @@ import { onSegmentWritten } from "../archive.ts";
 import type { Scored } from "../rank/score.ts";
 import type { Filtered, RankFile } from "../rank/scan.ts";
 import type { CollectedHistoryBatch, CollectVectorsInput } from "../vectors/collect-worker.ts";
-import { abortable } from "../vectors/embedder.ts";
-import { modelCacheDir } from "../vectors/models.ts";
 import { createCoalescer } from "./coalesce.ts";
 import { IndexCancelled, type IndexRequest, IndexService } from "./service.ts";
 
@@ -26,8 +24,6 @@ interface Running {
 	inline?: IndexService;
 	ready: boolean;
 	pending: Map<number, Pending & { request: IndexRequest }>;
-	/** Embedding requests, answered with vectors (they never run on this thread). */
-	embeds?: Map<number, { resolve(vectors: Float32Array[]): void; reject(error: Error): void }>;
 	/** Vector passage collection requests (forwarded to inline service if worker could not load). */
 	collects?: Map<
 		number,
@@ -58,8 +54,6 @@ const entry = () =>
 function settleAll(state: Running, error: Error): void {
 	for (const { reject } of state.pending.values()) reject(error);
 	state.pending.clear();
-	for (const { reject } of state.embeds?.values() ?? []) reject(error);
-	state.embeds?.clear();
 	for (const { reject } of state.collects?.values() ?? []) reject(error);
 	state.collects?.clear();
 }
@@ -77,7 +71,6 @@ function start(file: string): Running {
 						id: number;
 						ok: boolean;
 						scored?: Scored;
-						vectors?: Float32Array[];
 						collected?: CollectedHistoryBatch;
 						cancelled?: boolean;
 						error?: string;
@@ -86,14 +79,6 @@ function start(file: string): Running {
 			if ("ready" in message) {
 				state.ready = true;
 				loadFailure = undefined;
-				return;
-			}
-			const embed = state.embeds?.get(message.id);
-			if (embed) {
-				state.embeds!.delete(message.id);
-				if (message.ok) embed.resolve(message.vectors ?? []);
-				else embed.reject(new Error(message.error));
-				scheduleIdle();
 				return;
 			}
 			const collect = state.collects?.get(message.id);
@@ -120,8 +105,6 @@ function start(file: string): Running {
 		}
 		// The worker could not load (a layout without its file): this process runs the index on its own thread.
 		loadFailure = error.message;
-		for (const { reject } of state.embeds?.values() ?? []) reject(error);
-		state.embeds?.clear();
 		const inline: Running = { file, ready: true, inline: new IndexService(file, { yields: true }), pending: new Map() };
 		running ??= inline;
 		for (const [, { request, resolve, reject }] of state.pending) void send(running, request).then(resolve, reject);
@@ -165,10 +148,9 @@ function sendCollect(
 
 function scheduleIdle(): void {
 	clearTimeout(idle);
-	if (running?.pending.size === 0 && !running.embeds?.size && !running.collects?.size) running.worker?.unref();
+	if (running?.pending.size === 0 && !running.collects?.size) running.worker?.unref();
 	idle = setTimeout(() => {
-		if (running?.worker && running.pending.size === 0 && !running.embeds?.size && !running.collects?.size)
-			void closeArchiveIndex();
+		if (running?.worker && running.pending.size === 0 && !running.collects?.size) void closeArchiveIndex();
 	}, IDLE_MS);
 	idle.unref();
 }
@@ -221,36 +203,6 @@ export async function rankArchive(
 		env,
 	);
 	return scored!;
-}
-
-/**
- * Embeds `texts` with the local model in the worker, so neither the model nor its download touches this thread. Rejects
- * when the worker cannot run it (a process that runs the index on its own thread embeds nothing), the model fails, or
- * `signal` aborts (the wait ends at once; the model's native inference cannot be interrupted, so its result is dropped).
- */
-export function embedInWorker(
-	model: string,
-	texts: readonly string[],
-	kind: "passage" | "query",
-	options: { signal?: AbortSignal; env?: NodeJS.ProcessEnv } = {},
-): Promise<Float32Array[]> {
-	const { signal, env = process.env } = options;
-	if (signal?.aborted) return Promise.reject(signal.reason);
-	const state = service(env);
-	if (state.inline || !state.worker) return Promise.reject(new Error("The embedding worker is not available."));
-	const id = nextId++;
-	return abortable(
-		new Promise<Float32Array[]>((resolve, reject) => {
-			(state.embeds ??= new Map()).set(id, { resolve, reject });
-			state.worker!.ref();
-			state.worker!.postMessage({ id, embed: { model, cacheDir: modelCacheDir(env), texts: [...texts], kind } });
-		}),
-		signal,
-	).catch((error: unknown) => {
-		state.embeds?.delete(id);
-		scheduleIdle();
-		throw error;
-	});
 }
 
 /** Collects and SHA-1 diffs unembedded history passages in the archive-index worker, returning at most `input.maxDocs` docs. */

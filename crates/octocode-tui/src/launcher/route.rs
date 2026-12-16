@@ -146,17 +146,7 @@ pub fn screen(argv: &[String], cwd: &Path, env: impl Fn(&str) -> Option<String>)
 }
 
 fn settings_file(env: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    let home = env("HOME").map(PathBuf::from);
-    let expand = |value: String| match (value.strip_prefix("~/"), &home) {
-        (Some(rest), Some(home)) => home.join(rest),
-        _ => PathBuf::from(value),
-    };
-    let set = |name: &str| env(name).filter(|value| !value.trim().is_empty());
-    let dir = set("OCTOCODE_CODING_AGENT_DIR")
-        .map(expand)
-        .or_else(|| set("OCTOCODE_HOME").map(expand))
-        .or_else(|| home.map(|home| home.join(".octocode").join("octocodecode")))?;
-    Some(dir.join("settings.json"))
+    Some(crate::agent_dir::agent_dir(env)?.join("settings.json"))
 }
 
 #[cfg(test)]

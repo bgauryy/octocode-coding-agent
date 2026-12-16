@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 
 use crate::app::Args;
+use crate::crash_log;
 use crate::store::HOST_ENDED_EXIT_CODE;
 use crate::terminal::exit;
 use route::{CLI_ENV, NODE_ENV, Route};
@@ -131,6 +132,7 @@ async fn terminal_session(argv: Vec<String>, node: PathBuf, cli: PathBuf) -> Res
         });
     }
     let channel = Channel::of(&ours)?;
+    let started = std::time::SystemTime::now();
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -163,6 +165,13 @@ async fn terminal_session(argv: Vec<String>, node: PathBuf, cli: PathBuf) -> Res
     // The terminal is restored when this returns, on every path the client has.
     let client = crate::app::run(args).await;
     let status = host.stop();
+    record_abnormal_end(
+        status,
+        host.was_forced(),
+        client.as_ref().ok().copied(),
+        started,
+        &err,
+    );
     let client_code = match client {
         Ok(code) => code,
         Err(error) => {
@@ -222,6 +231,8 @@ struct Host {
     pid: i32,
     channel: Channel,
     ended: Ended,
+    /// This process stopped the host (TERM or KILL after it would not dispose): its signal death is not a crash.
+    forced: std::sync::atomic::AtomicBool,
 }
 
 impl Host {
@@ -248,6 +259,7 @@ impl Host {
             pid,
             channel,
             ended,
+            forced: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -270,8 +282,14 @@ impl Host {
     }
 
     fn signal(&self, signal: i32) {
+        self.forced
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         // SAFETY: `kill` to the pid of our own child, which is not reaped until its status was stored.
         unsafe { libc::kill(self.pid, signal) };
+    }
+
+    fn was_forced(&self) -> bool {
+        self.forced.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Shuts the channel, gives the host time to dispose, then stops it (TERM, KILL). Returns how it ended.
@@ -301,6 +319,68 @@ impl Drop for Host {
         if !done {
             self.signal(libc::SIGKILL);
         }
+    }
+}
+
+/// Whether a host's end is one to record: it died under the user (a signal this process did not send), or it ended
+/// by its own non-zero code while the client was showing a session. A host that wrote its own crash record since it started
+/// already told the story, and one that stopped before any session (a routine configuration error, said on stderr)
+/// crashed nothing.
+fn is_abnormal_end(
+    status: ExitStatus,
+    forced: bool,
+    client_code: Option<i32>,
+    had_session: bool,
+    host_wrote_record: bool,
+) -> bool {
+    if host_wrote_record {
+        return false;
+    }
+    let died = status.signal().is_some() && !forced;
+    let ended_under_user =
+        had_session && client_code == Some(HOST_ENDED_EXIT_CODE) && !status.success();
+    died || ended_under_user
+}
+
+/// A host that died under the user (a signal, an abort, a native crash: nothing in JavaScript could write it down)
+/// leaves a record in the crash log for the next start (see `is_abnormal_end`).
+fn record_abnormal_end(
+    status: ExitStatus,
+    forced: bool,
+    client_code: Option<i32>,
+    started: std::time::SystemTime,
+    err: &Tail,
+) {
+    let Some(path) = crash_log::default_path() else {
+        return;
+    };
+    let session_id = crash_log::remembered_session();
+    if !is_abnormal_end(
+        status,
+        forced,
+        client_code,
+        session_id.is_some(),
+        crash_log::has_host_crash_since(&path, started),
+    ) {
+        return;
+    }
+    let exit = crash_log::HostExit {
+        code: status.code(),
+        signal: status.signal(),
+        session_id,
+        stderr: err.finish(),
+        cwd: std::env::current_dir()
+            .map(|dir| dir.display().to_string())
+            .unwrap_or_default(),
+    };
+    if let Err(error) = crash_log::append(
+        &path,
+        crash_log::host_exit_record(&exit, std::time::SystemTime::now()),
+    ) {
+        eprintln!(
+            "octocode: the crash log {} could not be written: {error}",
+            path.display()
+        );
     }
 }
 
@@ -346,5 +426,72 @@ fn describe(status: ExitStatus) -> String {
         (Some(code), _) => format!("exit code {code}"),
         (None, Some(signal)) => format!("signal {signal}"),
         _ => "unknown status".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod abnormal_end_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn code(code: i32) -> ExitStatus {
+        ExitStatus::from_raw(code << 8)
+    }
+
+    #[test]
+    fn a_host_that_wrote_its_own_record_or_never_had_a_session_is_not_recorded_again() {
+        let signal = ExitStatus::from_raw(libc::SIGSEGV);
+        assert!(is_abnormal_end(signal, false, Some(1), true, false));
+        // The host's own fresh crash record already says it.
+        assert!(!is_abnormal_end(signal, false, Some(1), true, true));
+        assert!(!is_abnormal_end(
+            code(1),
+            false,
+            Some(HOST_ENDED_EXIT_CODE),
+            true,
+            true
+        ));
+        // A routine configuration error before any session is not a crash.
+        assert!(!is_abnormal_end(
+            code(1),
+            false,
+            Some(HOST_ENDED_EXIT_CODE),
+            false,
+            false
+        ));
+        assert!(is_abnormal_end(
+            code(1),
+            false,
+            Some(HOST_ENDED_EXIT_CODE),
+            true,
+            false
+        ));
+    }
+
+    #[test]
+    fn a_render_panic_record_does_not_hide_a_host_killed_by_a_signal() {
+        let dir = std::env::temp_dir().join(format!("octocode-abnormal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("crashes.json");
+        let started = std::time::SystemTime::now() - std::time::Duration::from_secs(1);
+        let now = std::time::SystemTime::now();
+        let signal = ExitStatus::from_raw(libc::SIGKILL);
+        let abnormal = |path: &std::path::Path| {
+            is_abnormal_end(
+                signal,
+                false,
+                Some(1),
+                true,
+                crash_log::has_host_crash_since(path, started),
+            )
+        };
+        let recovered = crash_log::recovered_record("tui-render", "panic", None, "/w", now);
+        crash_log::append(&path, recovered).unwrap();
+        assert!(abnormal(&path));
+        let mut crash = crash_log::recovered_record("host", "boom", None, "/w", now);
+        crash["kind"] = serde_json::json!("uncaught_exception");
+        crash_log::append(&path, crash).unwrap();
+        assert!(!abnormal(&path));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

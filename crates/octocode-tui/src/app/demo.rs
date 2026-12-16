@@ -151,6 +151,7 @@ pub fn initial_frames() -> Vec<Value> {
             "state": {
                 "model": "demo-model", "thinking": "medium", "cwd": cwd, "home": home, "compactions": 0,
                 "context": { "percent": 12.0, "window": 200000 },
+                "contextAlarmAt": 81.0, "cachedPercent": 33,
                 "usage": { "input": 12000, "cacheRead": 4000, "output": 900, "cost": 0.42, "unpriced": false },
                 "chip": { "icon": "", "mode": "workspace", "counters": "", "key": "shift+tab" }
             }

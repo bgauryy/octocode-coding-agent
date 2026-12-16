@@ -1,4 +1,5 @@
 import os from "node:os";
+import { clipText } from "@octocodeai/octocode-common/clip";
 import type { ResolvedAgentSpec } from "@octocodeai/octocode-contracts/config";
 import { getNativeSkillsDir, getOctocodeSkillsDir } from "../../config.ts";
 import type { ConfigContext } from "../../configuration/types.ts";
@@ -41,7 +42,12 @@ function loadedSkills(ctx: ConfigContext): SkillFacts[] {
 	return skills;
 }
 
-const sorted = (names: Iterable<string>): string[] => [...new Set(names)].sort((a, b) => a.localeCompare(b));
+const cleanNames = (names: Iterable<string>, maxItems: number, maxLen = 256): string[] =>
+	[...new Set(names)]
+		.filter((name) => name.length > 0)
+		.map((name) => clipText(name, maxLen))
+		.sort((a, b) => a.localeCompare(b))
+		.slice(0, maxItems);
 
 /** The effective tool names of a child, each with the lists that supply it (from the same `profileTools` the launch uses). */
 function childTools(profile: AgentProfile | undefined): ResolvedAgentSpec["tools"] {
@@ -59,14 +65,15 @@ function childTools(profile: AgentProfile | undefined): ResolvedAgentSpec["tools
 		["MCP_ACCESS_TOOLS", mcpAccess],
 		["mcpFloor", [...floor, ...(profile?.lean ? [] : localResearchTools())]],
 	];
-	const names = sorted(
+	const names = cleanNames(
 		effective.map((entry) => entry.replace(/^\+/, "")).filter((name) => !name.startsWith("-") && !removed.has(name)),
+		256,
 	).filter((name) => !matchesTool(excluded, name) || core.includes(name));
 	return names.map((name) => {
 		const provenance = [
 			...(own.has(name) ? ["profile"] : []),
 			...sets.filter(([, list]) => list.includes(name)).map(([label]) => label),
-		];
+		].slice(0, 8);
 		return { name, provenance: provenance.length > 0 ? provenance : ["profile"] };
 	});
 }
@@ -77,7 +84,7 @@ function modelRoute(model: string | undefined, fallback?: string): ResolvedAgent
 	const base = split?.base ?? text;
 	const thinking = split?.thinkingLevel ?? subagentThinking();
 	if (!base) return { thinking };
-	return base && isModelTier(base) ? { tier: base, thinking } : { model: base, thinking };
+	return isModelTier(base) ? { tier: base, thinking } : { model: clipText(base, 256), thinking };
 }
 
 function skillsOf(
@@ -91,11 +98,14 @@ function skillsOf(
 	const listedDecision = partitionChildSkills(listedNames, skills);
 	const preloadDecision = partitionChildSkills(preloaded, skills);
 	return {
-		listed: sorted(listedDecision.eligible),
-		preload: preloadDecision.eligible,
-		excludedCoordinatorOnly: sorted([...listedDecision.excluded, ...preloadDecision.excluded]),
-		listedFrom: catalogFrom ?? (catalog ? "profile catalog" : "every eligible skill"),
-		preloadFrom: preload?.length ? "profile skills" : "none",
+		listed: cleanNames(listedDecision.eligible, 256),
+		preload: preloadDecision.eligible
+			.filter((name) => name.length > 0)
+			.slice(0, 64)
+			.map((name) => clipText(name, 256)),
+		excludedCoordinatorOnly: cleanNames([...listedDecision.excluded, ...preloadDecision.excluded], 64),
+		listedFrom: clipText(catalogFrom ?? (catalog ? "profile catalog" : "every eligible skill"), 256),
+		preloadFrom: clipText(preload?.length ? "profile skills" : "none", 256),
 	};
 }
 
@@ -104,12 +114,13 @@ function childSpec(
 	skills: readonly SkillFacts[],
 	document: HarnessDocument,
 ): ResolvedAgentSpec {
-	const id = profile?.name ?? GENERAL_PROFILE;
+	const id = clipText(profile?.name ?? GENERAL_PROFILE, 128) || GENERAL_PROFILE;
 	const general = generalServers();
+	const rawSource = profile ? (profile.source === "bundled" ? BUILT_IN : (profile.source ?? BUILT_IN)) : BUILT_IN;
 	return {
 		id,
-		description: profile?.description ?? GENERAL_DESCRIPTION,
-		source: profile ? (profile.source === "bundled" ? BUILT_IN : (profile.source ?? BUILT_IN)) : BUILT_IN,
+		description: clipText(profile?.description ?? GENERAL_DESCRIPTION, 2048),
+		source: clipText(rawSource, 256) || BUILT_IN,
 		execution: profile?.lean ? "lean" : "specialist",
 		model: profile ? modelRoute(profile.model) : modelRoute(undefined, SUBAGENT_DEFAULT_TIER),
 		tools: childTools(profile),
@@ -119,8 +130,11 @@ function childSpec(
 		mcp: profile?.lean
 			? { servers: [], deferRoles: [], serversFrom: "lean: none", deferFrom: "none" }
 			: {
-					servers: sorted((profile ? profile.mcpServers : general) ?? []),
-					deferRoles: [...(childMcpDefer(profile) ?? [])],
+					servers: cleanNames((profile ? profile.mcpServers : general) ?? [], 64),
+					deferRoles: [...(childMcpDefer(profile) ?? [])]
+						.filter((role) => role.length > 0)
+						.slice(0, 32)
+						.map((role) => clipText(role, 128)),
 					serversFrom: profile ? "profile mcpServers" : "harness document agents.general",
 					deferFrom: profile ? (profile.mcpDefer ? "profile mcpDefer" : "none") : "harness document general.mcpDefer",
 				},
@@ -153,17 +167,25 @@ function resolveIn(ctx: ConfigContext, document: HarnessDocument): ResolvedAgent
 	);
 	// The session owns coordinator identity: a profile called `main` or `general` is not listed as another agent.
 	const children = [...profiles.values()]
-		.filter((profile) => profile.name !== MAIN_AGENT && profile.name !== GENERAL_PROFILE)
-		.sort((a, b) => a.name.localeCompare(b.name));
+		.filter((profile) => profile.name.length > 0 && profile.name !== MAIN_AGENT && profile.name !== GENERAL_PROFILE)
+		.sort((a, b) => a.name.localeCompare(b.name))
+		.slice(0, 126);
 	const main: ResolvedAgentSpec = {
 		id: MAIN_AGENT,
 		description: MAIN_DESCRIPTION,
 		source: BUILT_IN,
 		execution: "coordinator",
 		model: {},
-		tools: (ctx.live?.toolNames?.() ?? []).map((name) => ({ name, provenance: ["session"] })).sort(byName),
+		tools: (ctx.live?.toolNames?.() ?? [])
+			.filter((name) => name.length > 0)
+			.map((name) => ({ name: clipText(name, 256), provenance: ["session"] }))
+			.sort(byName)
+			.slice(0, 256),
 		skills: {
-			listed: sorted(skills.map((skill) => skill.name)),
+			listed: cleanNames(
+				skills.map((skill) => skill.name),
+				256,
+			),
 			preload: [],
 			excludedCoordinatorOnly: [],
 			listedFrom: "session",

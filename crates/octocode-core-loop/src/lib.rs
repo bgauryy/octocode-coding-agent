@@ -55,7 +55,7 @@ mod tests {
     /// Every run is host-backed: a start request without `hostTurns` settles at once with an error and runs nothing.
     #[tokio::test]
     async fn pool_refuses_a_run_that_is_not_host_backed() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(crate::pool::DEFAULT_EVENT_CAPACITY);
         let pool = AgentPool::new(2, 2, tx).unwrap();
         assert!(pool.handle_command(PoolCommand::StartRun {
             run: Box::new(StartRunRequest {
@@ -127,14 +127,14 @@ mod tests {
         use std::time::Duration;
         use tokio::sync::mpsc;
 
-        fn pool() -> (AgentPool, mpsc::UnboundedReceiver<PoolEvent>) {
-            let (tx, rx) = mpsc::unbounded_channel();
+        fn pool() -> (AgentPool, mpsc::Receiver<PoolEvent>) {
+            let (tx, rx) = mpsc::channel(crate::pool::DEFAULT_EVENT_CAPACITY);
             let pool = AgentPool::new(1, 1, tx).unwrap();
             (pool, rx)
         }
 
         async fn next_call(
-            rx: &mut mpsc::UnboundedReceiver<PoolEvent>,
+            rx: &mut mpsc::Receiver<PoolEvent>,
         ) -> octocode_core_contracts::host::HostCall {
             match tokio::time::timeout(Duration::from_secs(5), rx.recv())
                 .await

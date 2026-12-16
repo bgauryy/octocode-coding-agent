@@ -23,6 +23,8 @@ import { handleTerminationSignals } from "../termination-signals.ts";
 import { openProvidersWithoutModel } from "./accounts.ts";
 import { Bridge } from "./bridge.ts";
 import { shutdownOnSignal } from "./client-shutdown.ts";
+import { BoundaryRecovery } from "../../core/boundary-recovery.ts";
+import { installProcessRecovery } from "./process-recovery.ts";
 import { captureClientOutput } from "./console.ts";
 import { answerFrame } from "./requests.ts";
 import { sendStartupInputs, type StartupInputs, type StartupProgress, unsentInputs } from "./startup-inputs.ts";
@@ -114,6 +116,13 @@ async function serveRustTui(runtime: AgentSessionRuntime, options: RustTuiOption
 	const restoreOutput = captureClientOutput(() => running, options.consoleLogFile);
 
 	let bridge: Bridge | undefined;
+	// Before the bridge exists the recovery only logs; the bridge's own shows notices and goes quiet once it closes.
+	const hostRecovery = new BoundaryRecovery({ cwd: runtime.cwd });
+	const removeProcessRecovery = installProcessRecovery({
+		recovery: () => bridge?.recovery ?? hostRecovery,
+		cwd: runtime.cwd,
+		exit,
+	});
 	let release = () => {};
 	let signalled: Promise<void> | undefined;
 	const removeSignals = handleTerminationSignals((_signal, code) => {
@@ -259,6 +268,8 @@ async function serveRustTui(runtime: AgentSessionRuntime, options: RustTuiOption
 	} finally {
 		removeSignals();
 		release();
+		hostRecovery.dispose();
+		removeProcessRecovery();
 		restoreOutput();
 		client.kill();
 	}

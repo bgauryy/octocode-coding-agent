@@ -284,7 +284,7 @@ describe("agent tool with a scripted child", () => {
 	});
 
 	it("ends a report with a notice when the run took delegated cost past a multiple of the session's own, once", async () => {
-		// The session itself spent half a cent; each scripted child costs one cent.
+		// The session itself spent $0.10 and an earlier child spent $0.25; this child adds $0.01 (crossing 2× and the $0.25 floor).
 		s.ctx.sessionManager.getEntries = () =>
 			[
 				{
@@ -293,7 +293,15 @@ describe("agent tool with a scripted child", () => {
 						role: "assistant",
 						provider: "faux",
 						model: "model",
-						usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0.005 } },
+						usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0.13 } },
+					},
+				},
+				{
+					type: "custom_message",
+					customType: "octocode-agent-result",
+					details: {
+						id: "earlier-child",
+						usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0.25 } },
 					},
 				},
 			] as never;
@@ -302,8 +310,8 @@ describe("agent tool with a scripted child", () => {
 		const costNote = renderPrompt("notices/subagents/cost.md", {
 			once: false,
 			multiple: 2,
-			delegated: "≈$0.01",
-			own: "≈$<0.01",
+			delegated: "≈$0.26",
+			own: "≈$0.13",
 		});
 		expect(first.content[0].text).toContain(costNote);
 		// The entries still show no child: the same multiple is not named again.

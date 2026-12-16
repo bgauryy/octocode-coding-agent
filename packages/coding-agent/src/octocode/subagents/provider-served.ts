@@ -1,4 +1,5 @@
 import { requestVendorModels, MODEL_DISCOVERY_SOURCES } from "@octocodeai/octocode-ai/providers/discovery";
+import { clipText } from "@octocodeai/octocode-common/clip";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { closestIds } from "../../configuration/result.ts";
 import type { ModelRuntime } from "../../core/model-runtime.ts";
@@ -60,8 +61,16 @@ export async function servedModelReport(
 		const unserved = [...new Set(runtime.getModels(providerId).map((model) => model.id))]
 			.filter((id) => !have.has(id))
 			.slice(0, MAX_UNSERVED)
-			.map((id) => ({ id, suggestions: closestIds(id, served, SUGGESTIONS) }));
-		return { kind: "listed", served: served.length, unserved, servedSample: served.slice(0, SAMPLE) };
+			.map((id) => ({
+				id: clipText(id, 256),
+				suggestions: closestIds(id, served, SUGGESTIONS).map((suggestion) => clipText(suggestion, 256)),
+			}));
+		return {
+			kind: "listed",
+			served: served.length,
+			unserved,
+			servedSample: served.slice(0, SAMPLE).map((id) => clipText(id, 256)),
+		};
 	} catch (error) {
 		options.signal?.throwIfAborted();
 		return { kind: "failed", message: errorMessage(error) };

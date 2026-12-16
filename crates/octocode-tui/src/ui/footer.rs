@@ -73,7 +73,7 @@ impl Component for Footer {
             let into = ctx.wall_ms.rem_euclid(step);
             return Some(Duration::from_secs_f64((step - into).max(1.0) / 1000.0));
         }
-        if state == "done" {
+        if state == "done" && ctx.theme.mode != crate::theme::ColorMode::NoColor {
             let opts = crate::theme::effects::LightOptions {
                 now_ms: ctx.wall_ms,
                 since_ms: view.footer.done_since_ms,
@@ -127,14 +127,14 @@ mod tests {
     }
 
     #[test]
-    fn a_running_light_steps_every_200ms_500ms_unfocused_and_never_reduced() {
+    fn a_running_light_steps_every_120ms_500ms_unfocused_and_never_reduced() {
         let theme = Theme::octocode_dark(ColorMode::TrueColor);
         let mut store = Store::new();
         store.session.streaming = true;
         let ctx = Ctx::new(&store, &theme, Instant::now(), 150.0);
         let view = ViewState::new();
         let delay = Footer.next_frame_in(&ctx, &view);
-        assert_eq!(delay, Some(Duration::from_millis(50)));
+        assert_eq!(delay, Some(Duration::from_millis(90)));
         let mut still = ctx;
         still.reduced_motion = true;
         assert_eq!(Footer.next_frame_in(&still, &view), None);

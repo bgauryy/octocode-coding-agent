@@ -1,7 +1,7 @@
 //! Code highlighting with syntect (pure-Rust `fancy-regex` backend), mapped to the `syntax*` theme tokens.
 //!
 //! The syntax set loads once (`warm` starts it on a background thread; a first highlight that arrives earlier loads it
-//! itself). Scopes map to the TypeScript hljs theme (`theme-tui-helpers.ts`): comment, keyword, function, variable,
+//! itself). Scopes map to the TypeScript hljs theme: comment, keyword, function, variable,
 //! string, number, type, operator, punctuation, diff additions and removals. Text with no mapped scope keeps the
 //! terminal colour. Languages are resolved like `resolveLanguage` (first word of the info string, aliases); unknown
 //! languages, oversized code (over 2000 lines, 256 KiB or a 4 KiB line) and parser failures draw in `mdCodeBlock`.
@@ -21,7 +21,7 @@ use crate::ui::component::Ctx;
 const MAX_LINES: usize = 2000;
 const MAX_BYTES: usize = 256 * 1024;
 const MAX_LINE_BYTES: usize = 4096;
-/// `HighlightCache` defaults (`packages/tui/src/components/markdown/highlight-cache.ts`).
+/// `HighlightCache` defaults.
 const CACHE_ENTRIES: usize = 2048;
 const CACHE_CHARS: usize = 8 * 1024 * 1024;
 

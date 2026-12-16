@@ -20,7 +20,7 @@ use napi_derive::napi;
 use octocode_core_ai::cancellation::Cancellation;
 use octocode_core_contracts::host::HostPort;
 use octocode_core_contracts::rpc::{PoolCommand, PoolEvent};
-use octocode_core_loop::pool::{AgentPool, DEFAULT_MAX_PENDING};
+use octocode_core_loop::pool::{AgentPool, DEFAULT_EVENT_CAPACITY, DEFAULT_MAX_PENDING};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -99,7 +99,7 @@ pub fn version() -> String {
 #[napi]
 pub struct NapiPoolHandle {
     pool: AgentPool,
-    events: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<PoolEvent>>>,
+    events: Arc<tokio::sync::Mutex<mpsc::Receiver<PoolEvent>>>,
     closed: watch::Sender<bool>,
     /// Stop handles of `probeHostCall` calls in flight, by run id.
     probes: Mutex<BTreeMap<String, Cancellation>>,
@@ -109,7 +109,7 @@ pub struct NapiPoolHandle {
 
 /// The next event, or `None` once the pool is shut down (after queued events) or its channel closes.
 async fn recv_event(
-    events: &tokio::sync::Mutex<mpsc::UnboundedReceiver<PoolEvent>>,
+    events: &tokio::sync::Mutex<mpsc::Receiver<PoolEvent>>,
     mut closed: watch::Receiver<bool>,
 ) -> Option<PoolEvent> {
     let mut rx = events.lock().await;
@@ -117,7 +117,7 @@ async fn recv_event(
 }
 
 async fn next_queued(
-    rx: &mut mpsc::UnboundedReceiver<PoolEvent>,
+    rx: &mut mpsc::Receiver<PoolEvent>,
     closed: &mut watch::Receiver<bool>,
 ) -> Option<PoolEvent> {
     loop {
@@ -144,7 +144,7 @@ async fn next_queued(
 /// its channel closes. Awaits the first event, then drains up to `max_batch - 1` immediately-ready events under the
 /// same lock acquisition so burst traffic wakes Node once instead of once per frame.
 async fn recv_event_batch(
-    events: &tokio::sync::Mutex<mpsc::UnboundedReceiver<PoolEvent>>,
+    events: &tokio::sync::Mutex<mpsc::Receiver<PoolEvent>>,
     mut closed: watch::Receiver<bool>,
     max_batch: usize,
 ) -> Option<Vec<PoolEvent>> {
@@ -219,7 +219,7 @@ impl NapiPoolHandle {
         shell_concurrency: Option<u32>,
         max_pending: Option<u32>,
     ) -> napi::Result<Self> {
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(DEFAULT_EVENT_CAPACITY);
         let max = max_concurrency.map_or(8, |v| v as usize);
         let shell = shell_concurrency.map_or_else(
             || octocode_core_tools::bash_tool::ShellSemaphore::default_for_host().max_permits(),
@@ -538,9 +538,9 @@ mod batch_tests {
     }
 
     async fn receive(events: Vec<PoolEvent>) -> Vec<PoolEvent> {
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(events.len().max(1));
         for event in events {
-            tx.send(event).unwrap();
+            tx.try_send(event).unwrap();
         }
         let (_owner, closed) = watch::channel(false);
         recv_event_batch(&tokio::sync::Mutex::new(rx), closed, 64)
@@ -562,10 +562,11 @@ mod batch_tests {
 
     #[tokio::test]
     async fn dropped_owner_drains_then_ends_even_when_a_sender_survives() {
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(8);
         let events = tokio::sync::Mutex::new(rx);
         let (owner, closed) = watch::channel(false);
-        tx.send(delta("r", "text_delta", 0, "a", false)).unwrap();
+        tx.try_send(delta("r", "text_delta", 0, "a", false))
+            .unwrap();
         drop(owner);
         assert!(recv_event(&events, closed.clone()).await.is_some());
         assert!(recv_event_batch(&events, closed, 64).await.is_none());
@@ -590,6 +591,23 @@ mod batch_tests {
         assert_eq!(
             texts(&receive(batch).await),
             ["a", "b", "c", "d", "e", "f", "-", "g"]
+        );
+    }
+
+    #[tokio::test]
+    async fn pool_event_channel_is_bounded_under_stalled_consumer() {
+        let handle = NapiPoolHandle::new(Some(2), Some(1), Some(4)).unwrap();
+        let cap = 16_384_usize;
+        for i in 0..(cap + 100) {
+            handle.pool.handle_command(PoolCommand::Ping {
+                id: format!("p-{i}"),
+            });
+        }
+        let drained = handle.drain_events().unwrap();
+        assert!(
+            drained.len() <= cap,
+            "stalled consumer retained {} events (expected bounded <= {cap})",
+            drained.len()
         );
     }
 }

@@ -361,6 +361,33 @@ enum PanicExit {
     Now,
 }
 
+thread_local! {
+    /// Set while `contain` runs on this thread: the hook leaves such a panic to its catcher.
+    static CONTAINING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Where the contained panic happened, for the catcher's message (the payload has no location).
+    static CONTAINED_AT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `work`; a panic inside it is caught and returned as its message and location, with the terminal left as it is
+/// and the process going on. For one bounded unit of work whose failure the caller shows and survives (a frame): the
+/// caller's state may be half changed, so it must bound how often it goes on (`Client::render_failed`).
+pub fn contain<R>(work: impl FnOnce() -> R) -> Result<R, String> {
+    let outer = CONTAINING.with(|flag| flag.replace(true));
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+    CONTAINING.with(|flag| flag.set(outer));
+    caught.map_err(|payload| {
+        let message = payload
+            .downcast_ref::<&str>()
+            .map(|text| (*text).to_string())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "a panic with no message".to_string());
+        match CONTAINED_AT.with(|at| at.borrow_mut().take()) {
+            Some(location) => format!("{message} ({location})"),
+            None => message,
+        }
+    })
+}
+
 fn panic_exit(thread_name: Option<&str>, on_loop_thread: bool) -> PanicExit {
     if thread_name.is_some_and(|name| CONTAINED_PANIC_THREADS.contains(&name)) {
         PanicExit::Contained
@@ -377,6 +404,13 @@ fn install_panic_hook() {
     let loop_thread = std::thread::current().id();
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        if CONTAINING.with(std::cell::Cell::get) {
+            let at = info
+                .location()
+                .map(|l| format!("{}:{}", l.file(), l.line()));
+            CONTAINED_AT.with(|slot| *slot.borrow_mut() = at);
+            return;
+        }
         let thread = std::thread::current();
         let grace = match panic_exit(thread.name(), thread.id() == loop_thread) {
             PanicExit::Contained => return,
@@ -722,6 +756,18 @@ mod tests {
         let worker = crate::ui::rich::image::WORKER_THREAD;
         assert_eq!(panic_exit(Some(worker), false), PanicExit::Contained);
         assert_eq!(CONTAINED_PANIC_THREADS, [worker]);
+    }
+
+    #[test]
+    fn a_contained_panic_returns_its_message_and_leaves_the_caller_running() {
+        assert_eq!(contain(|| 7), Ok(7));
+        let failed = contain(|| -> u8 { panic!("frame failed") }).expect_err("a panic");
+        assert!(failed.starts_with("frame failed"), "{failed}");
+        // A contained panic inside another contained one reports to the inner catcher and the outer goes on.
+        let outer = contain(|| contain(|| -> u8 { panic!("inner") }).is_err());
+        assert_eq!(outer, Ok(true));
+        // Once out, a panic is no longer contained: the flag is back off.
+        assert!(!CONTAINING.with(std::cell::Cell::get));
     }
 
     const PANIC_CHILD: &str = "OCTOCODE_TUI_TEST_PANIC_CHILD";

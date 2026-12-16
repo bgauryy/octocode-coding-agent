@@ -256,7 +256,7 @@ pub(crate) struct Sim {
     pub tl: Timeline,
     pub cancel: Cancellation,
     pub queues: TurnQueues,
-    rx: Option<mpsc::UnboundedReceiver<PoolEvent>>,
+    rx: Option<mpsc::Receiver<PoolEvent>>,
     script: Option<Script>,
     pub texts: LoopTexts,
     /// The gate the run's shared resources hold: a test acquires from it as a sibling of the run does.
@@ -279,7 +279,7 @@ impl Sim {
         steering: QueueDrainMode,
         follow_up: QueueDrainMode,
     ) -> Self {
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(crate::pool::DEFAULT_EVENT_CAPACITY);
         Self {
             ports: HostPorts::new(tx),
             tl: Timeline::default(),

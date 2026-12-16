@@ -1,7 +1,7 @@
 //! The autocomplete popup: `@` files and `/` commands (host catalog), under the editor box.
 //!
 //! A port of the Node
-//! autocomplete (`packages/tui/src/autocomplete.ts`, `components/editor/autocomplete*.ts`, `components/select-list.ts`):
+//! autocomplete:
 //!
 //! - `@` tokens list files and directories from the workspace index (fuzzy path ranking, 50 results, scoped paths
 //!   `src/x`, `../x`, `~/x`, `/abs/x`, directory drill, `Indexing… N files` and `No files found` rows).

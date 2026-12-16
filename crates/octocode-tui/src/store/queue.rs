@@ -1,4 +1,4 @@
-//! The queue model behind the pending-messages area (`bind-queue.ts` `QueueView`) and the queue list.
+//! The queue model behind the pending-messages area and the queue list.
 //!
 //! `host.queue` is the only source of the queue: it carries every queued message whole, with the id the queue
 //! list's operations take, in delivery order (steering, then follow-ups, the bridge's held lines after the session's

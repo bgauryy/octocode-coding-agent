@@ -1,9 +1,9 @@
-//! Append-only deltas (`stream.ts`), measured in UTF-16 code units like JavaScript.
+//! Append-only deltas, measured in UTF-16 code units like JavaScript.
 
 use super::*;
 
 // ---------------------------------------------------------------------------------------------------------------
-// Append-only deltas (`stream.ts`), measured in UTF-16 code units like JavaScript
+// Append-only deltas, measured in UTF-16 code units like JavaScript
 // ---------------------------------------------------------------------------------------------------------------
 
 /// `applicationMessageText`.

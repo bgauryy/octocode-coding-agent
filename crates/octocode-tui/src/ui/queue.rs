@@ -1,8 +1,8 @@
 //! Queued messages above the editor (steering and follow-ups), and the queue list dialog.
 //!
-//! `QueueArea` is the pending-messages area (`bind-queue.ts`): a
+//! `QueueArea` is the pending-messages area: a
 //! summary, the first 3 previews, `… N more queued` and a hint row, drawn from `host.queue`.
-//! `QueueListLayer` is the list (`queue-list.ts`): the same snapshot supplies ids; edit holds the message through
+//! `QueueListLayer` is the list: the same snapshot supplies ids; edit holds the message through
 //! `holdQueuedInput` / `releaseQueuedInput`, remove and move use `remove_queued` and `move_queued`. The editor binds Up
 //! on an empty editor to `open_list` and Alt+Up to `restore_last`; both return an `Action` for its key outcome.
 
@@ -67,7 +67,7 @@ fn first_key(store: &Store, command: &str, fallback: &str) -> String {
     format_key_text(&key, store.keymap.platform())
 }
 
-/// Whether a list key is bound to a command of the list (`claimed` in `queue-list.ts`): the toggle key then gives way.
+/// Whether a list key is bound to a command of the list: the toggle key then gives way.
 fn claimed(store: &Store, key: &str) -> bool {
     [
         cmd::SELECT_UP,

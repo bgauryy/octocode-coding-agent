@@ -708,7 +708,7 @@ mod tests {
 
     #[test]
     fn the_working_row_reads_working_at_every_width() {
-        // ` working: ` replaces the spinner (`status-indicator.ts:140`); the rest is the row Node composes.
+        // ` working: ` replaces the spinner; the rest is the row the host composes.
         let mut store = busy_store();
         // Rows are drawn at set offsets from the start: the host's silence is not what they test.
         store.session.host_heard = None;
@@ -910,7 +910,7 @@ mod tests {
         ]
     }
 
-    /// Slash commands the host's table has (`core/slash-commands.ts`: `links`, `status`).
+    /// Slash commands the host's table has.
     const SLASH_ROUTES: &[&str] = &["/links", "/status"];
 
     #[test]

@@ -69,6 +69,9 @@ pub async fn run(args: Args) -> Result<i32> {
     let mouse = store.app.mouse_capture && !args.inline;
     let (mut guard, startup) = TerminalGuard::enter(caps, mouse, args.inline)?;
     let mut client = Client::new(store, color_mode, read_theme_file(&args));
+    if !args.demo {
+        client.crash_log = crate::crash_log::default_path();
+    }
     let mut inline = args.inline.then(|| {
         client.view.inline = Some(ui::inline::InlineView::default());
         let size = guard.drawn_size();
@@ -481,6 +484,7 @@ pub async fn run(args: Args) -> Result<i32> {
     // From here the process has `exit::GRACE` to end, however the restore and the exit transcript fare.
     client.store.debug.flush();
     let exit_code = client.store.app.exit_code;
+    crate::crash_log::remember_session(client.store.session_id());
     exit::begin(exit_code, exit::GRACE);
     reader.pause();
     let width = guard.drawn_size().width;

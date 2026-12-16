@@ -7,6 +7,7 @@
  * nothing.
  */
 
+import type { BoundaryRecovery } from "../../core/boundary-recovery.ts";
 import type { Component } from "@octocodeai/octocode-tui";
 import type { WidgetOptions } from "../../core/features/index.ts";
 import { theme } from "../../theme/theme.ts";
@@ -49,16 +50,23 @@ export interface WidgetHost {
 	dispose(): void;
 }
 
-export function createWidgetHost(send: WidgetSink, now: () => number = Date.now): WidgetHost {
+export function createWidgetHost(
+	send: WidgetSink,
+	now: () => number = Date.now,
+	recovery?: Pick<BoundaryRecovery, "guard">,
+): WidgetHost {
 	const mounted = new Map<string, Mounted>();
 	const size = { ...DEFAULT_SIZE };
+	const guard = <T>(boundary: string, work: () => T): T | undefined =>
+		recovery ? recovery.guard(boundary, work) : work();
 
 	const render = (key: string, widget: Mounted) => {
 		widget.queued = false;
 		if (widget.disposed) return;
 		widget.sentAt = now();
 		if (!widget.component) return;
-		const next = widget.component.render(contentColumns(size.columns));
+		const next = guard(`widget render (${key})`, () => widget.component?.render(contentColumns(size.columns)));
+		if (!next) return;
 		if (widget.lines && next.length === widget.lines.length && next.every((line, at) => line === widget.lines?.[at]))
 			return;
 		widget.lines = next;
@@ -76,11 +84,11 @@ export function createWidgetHost(send: WidgetSink, now: () => number = Date.now)
 		widget.timer.unref?.();
 	};
 
-	const release = (widget: Mounted) => {
+	const release = (key: string, widget: Mounted) => {
 		widget.disposed = true;
 		if (widget.timer) clearTimeout(widget.timer);
 		widget.timer = undefined;
-		widget.component?.dispose?.();
+		guard(`widget dispose (${key})`, () => widget.component?.dispose?.());
 	};
 
 	return {
@@ -112,7 +120,9 @@ export function createWidgetHost(send: WidgetSink, now: () => number = Date.now)
 					},
 				},
 			};
-			widget.component = factory(tui as never, theme as never);
+			const made = guard(`widget mount (${key})`, () => factory(tui as never, theme as never));
+			if (!made) return;
+			widget.component = made;
 			mounted.set(key, widget);
 			widget.queued = false;
 			render(key, widget);
@@ -121,37 +131,39 @@ export function createWidgetHost(send: WidgetSink, now: () => number = Date.now)
 			const widget = mounted.get(key);
 			if (!widget) return false;
 			mounted.delete(key);
-			release(widget);
+			release(key, widget);
 			return true;
 		},
 		click(key, line) {
 			const component = mounted.get(key)?.component;
-			component?.handleMouse?.({
-				type: "click",
-				button: "left",
-				x: 0,
-				y: line,
-				screenX: 0,
-				screenY: line,
-				width: contentColumns(size.columns),
-				height: mounted.get(key)?.lines?.length ?? 0,
-				shift: false,
-				alt: false,
-				ctrl: false,
-			});
+			guard(`widget click (${key})`, () =>
+				component?.handleMouse?.({
+					type: "click",
+					button: "left",
+					x: 0,
+					y: line,
+					screenX: 0,
+					screenY: line,
+					width: contentColumns(size.columns),
+					height: mounted.get(key)?.lines?.length ?? 0,
+					shift: false,
+					alt: false,
+					ctrl: false,
+				}),
+			);
 		},
 		resize(columns, rows) {
 			if (columns === size.columns && rows === size.rows) return;
 			size.columns = columns;
 			size.rows = rows;
 			for (const [key, widget] of mounted) {
-				widget.component?.invalidate?.();
+				guard(`widget resize (${key})`, () => widget.component?.invalidate?.());
 				widget.queued = true;
 				schedule(key, widget);
 			}
 		},
 		dispose() {
-			for (const widget of mounted.values()) release(widget);
+			for (const [key, widget] of mounted) release(key, widget);
 			mounted.clear();
 		},
 	};

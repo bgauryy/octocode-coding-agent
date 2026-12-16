@@ -1,4 +1,4 @@
-//! The line a job ends with (`octocode-turn`), composed here from the entry's structured fields (`turn-line.ts`): the
+//! The line a job ends with (`octocode-turn`), composed here from the entry's structured fields: the
 //! state mark and word, the time, and what the job did. The host's `text` is only the fallback for an entry that has no
 //! `state`. Width decides which parts stay: the state, the time and an open-items warning are never dropped.
 
@@ -7,11 +7,13 @@ use std::time::Duration;
 use ratatui::text::{Line, Span};
 use serde_json::Value;
 
-use crate::text::{format_duration, plural, str_width, truncate_line};
+use crate::text::{
+    format_cost, format_duration, format_tokens, plural, str_width, truncate_line,
+};
 use crate::theme::{Token, glyphs};
 use crate::ui::component::Ctx;
 
-/// How a job ended (`TurnState` in `turn-line.ts`).
+/// How a job ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum End {
     Done,
@@ -131,13 +133,14 @@ impl Segment {
 }
 
 /// The order parts give way when the row is too narrow: the least telling first.
-const DROP_ORDER: [&str; 9] = [
+const DROP_ORDER: [&str; 10] = [
     "rewind",
     "cache",
     "waited",
     "dropped",
     "files-detail",
     "agents",
+    "tokens",
     "tools",
     "files",
     "cost",
@@ -172,6 +175,20 @@ pub fn line(ctx: &Ctx<'_>, data: &Value, width: usize) -> Option<Line<'static>> 
     if agents > 0 {
         parts.push(("agents", Segment::new(plural(agents, "agent"), None)));
     }
+    let tokens = {
+        let direct = count(data, "tokens");
+        if direct > 0 {
+            direct
+        } else {
+            count(data, "input").saturating_add(count(data, "output"))
+        }
+    };
+    if tokens > 0 {
+        parts.push((
+            "tokens",
+            Segment::new(format!("{} tok", format_tokens(tokens)), None),
+        ));
+    }
     if let Some(cost) = data
         .get("costText")
         .and_then(Value::as_str)
@@ -179,6 +196,15 @@ pub fn line(ctx: &Ctx<'_>, data: &Value, width: usize) -> Option<Line<'static>> 
     {
         let cost = crate::text::sanitize_terminal_text(cost).into_owned();
         parts.push(("cost", Segment::new(cost, None)));
+    } else {
+        let raw_cost = data.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
+        let unpriced = data
+            .get("unpriced")
+            .is_some_and(|v| v.as_bool() == Some(true) || v.as_u64().unwrap_or(0) > 0);
+        let formatted = format_cost(raw_cost, unpriced);
+        if !formatted.is_empty() {
+            parts.push(("cost", Segment::new(formatted, None)));
+        }
     }
     let cache = count(data, "cache");
     if cache > 0 {

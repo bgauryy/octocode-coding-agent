@@ -144,9 +144,8 @@ export class WeakTierWatch {
 	#told = false;
 
 	notice(weak: readonly WeakTier[]): string | undefined {
-		if (this.#told) return undefined;
+		if (this.#told || weak.length === 0) return undefined;
 		this.#told = true;
-		if (weak.length === 0) return undefined;
 		return renderPrompt("notices/subagents/weak-tier.md", {
 			id: WEAK_TIER_NOTICE_ID,
 			lines: weakTierLines(weak).join(" "),

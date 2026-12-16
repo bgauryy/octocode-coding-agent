@@ -10,7 +10,7 @@ pub struct ScrollbarGeometry {
 }
 
 /// The scrollbar of a viewport of `track_height` rows over `total` rows scrolled to `top`; `None` when everything
-/// fits. Thumb height is proportional with a minimum of two rows (`layout/scrollbar.ts`).
+/// fits. Thumb height is proportional with a minimum of two rows.
 pub fn scrollbar_geometry(
     column: u16,
     track_top: u16,

@@ -1,5 +1,4 @@
-//! Every theme token of `packages/coding-agent/src/theme/theme-tokens.ts` (`THEME_TOKENS`), with its slot and its
-//! fallback. The list is closed and shared: a token is only ever added.
+//! Every theme token, with its slot and its fallback. The list is closed and shared: a token is only ever added.
 
 /// Which colour a token paints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +123,77 @@ tokens! {
     BrandMid = "brandMid", Foreground, fallback BorderAccent;
     BrandEnd = "brandEnd", Foreground, fallback MdLink;
     BrandGlow = "brandGlow", Foreground, fallback Accent;
+}
+
+/// WCAG ratio running text needs against the background it is drawn on.
+pub const TEXT_CONTRAST: f64 = 4.5;
+/// WCAG ratio faint text and decoration (rules, borders, bars, level and brand colours) need.
+pub const FAINT_CONTRAST: f64 = 3.0;
+
+impl Token {
+    /// The least contrast this foreground token keeps against its background: 3.0 for faint text and decoration, 4.5
+    /// for everything that carries words.
+    pub const fn contrast_floor(self) -> f64 {
+        match self {
+            Self::Dim
+            | Self::Border
+            | Self::BorderAccent
+            | Self::BorderMuted
+            | Self::ScrollbarTrack
+            | Self::ScrollbarThumb
+            | Self::MdCodeBlockBorder
+            | Self::MdQuoteBorder
+            | Self::MdHr
+            | Self::MdListBullet
+            | Self::MdLinkUrl
+            | Self::ToolDiffContext
+            | Self::SyntaxComment
+            | Self::SyntaxPunctuation
+            | Self::ThinkingText
+            | Self::ThinkingOff
+            | Self::ThinkingMinimal
+            | Self::ThinkingLow
+            | Self::ThinkingMedium
+            | Self::ThinkingHigh
+            | Self::ThinkingXhigh
+            | Self::ThinkingMax
+            | Self::BrandGlow
+            | Self::BrandStart
+            | Self::BrandMid
+            | Self::BrandEnd => FAINT_CONTRAST,
+            _ => TEXT_CONTRAST,
+        }
+    }
+
+    /// A lane the eye need only find, not read (the scrollbar track): colour reduction does not push it to the floor.
+    pub const fn is_lane(self) -> bool {
+        matches!(self, Self::ScrollbarTrack)
+    }
+
+    /// Foreground tokens drawn only on a painted band, never on the bare terminal.
+    pub const fn is_band_text(self) -> bool {
+        matches!(
+            self,
+            Self::UserMessageText
+                | Self::CustomMessageText
+                | Self::CustomMessageLabel
+                | Self::SearchMatchText
+        )
+    }
+
+    /// The background tokens this foreground token is drawn on besides the terminal's own.
+    pub const fn bands(self) -> &'static [Self] {
+        match self {
+            Self::UserMessageText => &[Self::UserMessageBg],
+            Self::CustomMessageText | Self::CustomMessageLabel => &[Self::CustomMessageBg],
+            Self::SearchMatchText => &[Self::SearchMatchBg],
+            Self::Text | Self::Accent | Self::Muted => &[Self::SelectedBg],
+            Self::ToolTitle | Self::ToolOutput | Self::ToolReason => {
+                &[Self::ToolPendingBg, Self::ToolSuccessBg, Self::ToolErrorBg]
+            }
+            _ => &[],
+        }
+    }
 }
 
 #[cfg(test)]

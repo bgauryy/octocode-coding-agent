@@ -109,7 +109,7 @@ pub(super) fn reason_rows(
 /// whose plain text leads with `↳ `. Each item is one line of the reason row, its reasoning in `detail`.
 pub(super) fn reason_list(display: &ToolDisplay) -> Option<&ListBlock> {
     display.preface.iter().find_map(|block| match block {
-        DisplayBlock::List(list) if list.text.starts_with(REASON_LIST_MARK) => Some(list),
+        DisplayBlock::List(list) if list.text.starts_with(HOST_REASON_LIST_MARK) => Some(list),
         _ => None,
     })
 }
@@ -166,7 +166,7 @@ pub(super) fn reason_item_parts(item: &ListItem) -> (String, Option<String>) {
         .as_deref()
         .map(flat)
         .filter(|detail| !detail.is_empty())
-        .map(|detail| format!(" \u{b7} {detail}"));
+        .map(|detail| format!("{}{detail}", glyphs::set().sep));
     (lead, detail)
 }
 

@@ -1,4 +1,7 @@
 import { visibleWidth } from "@octocodeai/octocode-tui";
+import { BridgeFooter } from "../../src/modes/rust-tui/footer.ts";
+import { agentTallyOf, noteAgentResult, setMergeReady } from "../../src/octocode/shared/agent-tally.ts";
+import { chipOf, publishChip } from "../../src/octocode/permission/chip-store.ts";
 import { describe, expect, it, vi } from "vitest";
 import { chipParts, chipText } from "../../src/octocode/permission/mode.ts";
 import { STATUS } from "../../src/octocode/shared/status.ts";
@@ -638,6 +641,107 @@ describe("footer wiring", () => {
 		await fake.emit("model_select", {}, ctx);
 		expect(component.render(160).join("\n")).not.toContain("quota");
 		component.dispose();
+	});
+
+	it("sends a maximal state the closed footer contract accepts, so a field the schema lacks fails here", async () => {
+		const { fakeCtx, fakeHost } = await Promise.resolve(importedModule1);
+		const { registerFooter } = await Promise.resolve(importedModule2);
+		const fake = fakeHost();
+		const now = Date.now();
+		registerFooter(fake.api, {
+			current: () => [
+				{
+					provider: "p",
+					window: "primary",
+					label: "5h",
+					usedFraction: 0.92,
+					resetsAt: now + 3_600_000,
+					kind: "plan",
+					source: "header",
+					observedAt: now,
+				},
+			],
+		});
+		publishChip(chipOf(fake.api), chipParts("manual"));
+		publishLiveAgents(liveAgentsOf(fake.api), [
+			{ id: "w1", parentId: "main", cost: 0.1, unpriced: false, billing: "metered" },
+		]);
+		const tallies = agentTallyOf(fake.api);
+		noteAgentResult(tallies, "a", "done");
+		noteAgentResult(tallies, "b", "failed");
+		setMergeReady(tallies, ["a"]);
+		const sent: object[] = [];
+		const ctx = fakeCtx({
+			cwd: "/work/app",
+			mode: "terminal-client",
+			ui: { setFooterState: (state: object) => sent.push(state) } as never,
+		}) as unknown as Record<string, any>;
+		ctx.model = { provider: "p", id: "m", reasoning: true, contextWindow: 100_000 };
+		await fake.emit("session_start", {}, ctx);
+		const written = {
+			ok: true,
+			type: "write",
+			path: "/work/app/a.ts",
+			diff: "+a\n+b",
+			receipt: { beforeDigest: null },
+		};
+		await fake.emit(
+			"tool_result",
+			{ toolName: "file", input: {}, isError: false, details: { outcomes: [written] } },
+			ctx,
+		);
+		await fake.emit("tool_result", { toolName: "web", input: { url: "https://a.dev" }, isError: false }, ctx);
+		await fake.emit("tool_result", { toolName: "read", input: { path: "a.ts" }, isError: false }, ctx);
+		await fake.emit("tool_result", { toolName: "mcp__d__s", input: {}, isError: false }, ctx);
+		const report = { reportArtifact: { sha256: "0".repeat(64), path: "/s/report-1.md" } };
+		await fake.emit("tool_result", { toolName: "agent", input: {}, isError: false, details: report }, ctx);
+		await Promise.resolve();
+		const state = sent.at(-1) as Record<string, any>;
+		expect(state.changes).toMatchObject({ added: 1 });
+		for (const key of ["model", "context", "quota", "chip", "live", "outputs", "sources", "agents", "changes"])
+			expect(state[key], key).toBeDefined();
+		const footer = new BridgeFooter("/work/app", () => undefined);
+		expect(() => footer.setState(state)).not.toThrow();
+		// The turn line's `changes.only` is not in the footer's closed schema: an extra key is refused.
+		expect(() =>
+			footer.setState({ ...state, changes: { ...state.changes, only: { path: "a.ts", plus: 1, minus: 0 } } }),
+		).toThrow(/Invalid footer state/);
+	});
+
+	it("drops a quota reading once its window has reset, without waiting for another event", async () => {
+		vi.useFakeTimers();
+		try {
+			const { fakeCtx, fakeHost } = await Promise.resolve(importedModule1);
+			const { registerFooter } = await Promise.resolve(importedModule2);
+			const fake = fakeHost();
+			const resetsAt = Date.now() + 3_600_000;
+			const reading = {
+				provider: "openai-codex",
+				window: "primary",
+				label: "5h",
+				usedFraction: 0.92,
+				resetsAt,
+				kind: "plan" as const,
+				source: "header" as const,
+				observedAt: Date.now(),
+			};
+			registerFooter(fake.api, { current: () => (Date.now() >= resetsAt ? [] : [reading]) });
+			const ctx = fakeCtx({ cwd: "/work/app" }) as unknown as Record<string, any>;
+			ctx.model = { provider: "openai-codex", id: "gpt-5", contextWindow: 100_000 };
+			await fake.emit("session_start", {}, ctx);
+			const data = {
+				getGitBranch: () => null,
+				getFeatureStatuses: () => new Map(),
+				onBranchChange: () => () => undefined,
+			};
+			const component = ctx.ui.footer({ requestRender: () => 0 }, theme, data);
+			expect(component.render(160)[0]).toContain("quota 5h 92%");
+			await vi.advanceTimersByTimeAsync(3_602_000);
+			expect(component.render(160).join("\n")).not.toContain("quota");
+			component.dispose();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("rebuilds the footer only when an input changed, samples context on replies and tree moves, not on tool results", async () => {

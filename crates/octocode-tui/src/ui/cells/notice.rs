@@ -298,7 +298,7 @@ pub fn fold(
     }
 }
 
-/// The mark and style of a notice level, one mark each (`NOTICE_STYLE` in `interactive-mode/display.ts`): `System ·`,
+/// The mark and style of a notice level, one mark each: `System ·`,
 /// `✓`, `⚠`, `✗`, from the active mark set (ASCII in an ASCII locale).
 fn mark(level: NoticeLevel, theme: &Theme) -> (String, Style) {
     let set = glyphs::set();
@@ -401,7 +401,7 @@ pub fn notice_rows(
 }
 
 /// The `label  value` rows under a title are laid out in columns, not wrapped: a row wider than `width` has its widest
-/// column cut with an ellipsis, down to `CUT_FLOOR` (`theme/columns.ts`).
+/// column cut with an ellipsis, down to `CUT_FLOOR`.
 fn cut_label_rows(text: &str, width: usize) -> String {
     text.split('\n')
         .enumerate()
@@ -639,7 +639,7 @@ pub fn error_layout(
     )
 }
 
-/// Messages of roles without their own cell. `system` and `toolResult` never draw (`chat-messages.ts`); a role this
+/// Messages of roles without their own cell. `system` and `toolResult` never draw; a role this
 /// client does not know shows as a muted `[role] text` row.
 pub fn message_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16) -> CellLayout {
     if matches!(message.role.as_str(), "system" | "toolResult") {

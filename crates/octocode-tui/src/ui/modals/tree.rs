@@ -229,7 +229,7 @@ fn searchable(node: &TreeNode) -> String {
     parts.join(" ").to_lowercase()
 }
 
-/// Whether the node survives the hidden-entry rules, the filter and the search tokens (`filter.ts`).
+/// Whether the node survives the hidden-entry rules, the filter and the search tokens.
 fn passes(
     node: &TreeNode,
     leaf: Option<usize>,

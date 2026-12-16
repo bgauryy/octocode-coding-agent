@@ -124,6 +124,7 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 		api,
 		team,
 		background: new Map(),
+		claimedBackground: new Set(),
 		foreground: new Map(),
 		live: new Map(),
 		// A report goes out at once unless a sibling of its own step is about to join it (`report-groups.ts`).
@@ -136,7 +137,11 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 		slots: new Slots(() => limits.maxSubagents, poolLimit),
 		limits,
 		session: 0,
-		changed: () => panel.setBackground([...runs.background.keys()]),
+		changed: () => {
+			panel.setBackground([...runs.background.keys()]);
+			const bg = (id: string) => runs.background.has(id) || runs.claimedBackground?.has(id);
+			panel.setForeground([...runs.running.keys()].filter((id) => !bg(id)));
+		},
 		ended: (id, end) => {
 			team.approvals.noteEnd(id, end);
 			void mergeReady.ended(id, end.outcome).catch((error: unknown) => notifyFailure(error));

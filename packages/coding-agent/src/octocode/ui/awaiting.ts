@@ -1,8 +1,9 @@
-import type { ApplicationAwaiting, Question } from "@octocodeai/octocode-contracts";
+import { type ApplicationAwaiting, type Question, QUESTION_LIMITS } from "@octocodeai/octocode-contracts";
 import { getApplicationPortForSession } from "../../core/application/index.ts";
 import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts";
 import type { AskView } from "../../core/features/types.ts";
 import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { projectQuestion } from "../shared/ask-view.ts";
 import { clipText, firstLine } from "../shared/util.ts";
 import { promptTitle } from "../shared/locks.ts";
 
@@ -28,8 +29,9 @@ export function awaitingFor(event: {
 	const shortTitle = title ? clipText(redactSecrets(firstLine(title)), 200) : undefined;
 	const question = full && full !== shortTitle ? full : undefined;
 	// A custom dialog is answerable only when it opened with a remote answer shape (askUser), which gives it options.
+	const id = event.id ? clipText(event.id, 64) : undefined;
 	const answerable =
-		event.id !== undefined &&
+		Boolean(id) &&
 		(["select", "confirm", "input"].includes(event.kind) || (event.kind === "custom" && event.options !== undefined));
 	if (event.questions) {
 		// The typed questions carry everything (options by id, write-ins, approval roles); the older fields stay empty.
@@ -37,17 +39,17 @@ export function awaitingFor(event: {
 			kind: event.approval ? "approval" : "question",
 			...(shortTitle ? { title: shortTitle } : {}),
 			...(question ? { question } : {}),
-			...(event.id !== undefined ? { id: event.id, options: [], allowsText: false } : {}),
-			questions: event.questions.map(redactedQuestion),
+			...(id ? { id, options: [], allowsText: false } : {}),
+			questions: event.questions.slice(0, QUESTION_LIMITS.questions).map(redactedQuestion),
 		};
 	}
 	return {
 		kind: event.kind === "confirm" || event.approval ? "approval" : "question",
 		...(shortTitle ? { title: shortTitle } : {}),
 		...(question ? { question } : {}),
-		...(answerable
+		...(answerable && id
 			? {
-					id: event.id,
+					id,
 					options: (event.options ?? []).slice(0, 50).map((option) => clipText(redactSecrets(option), 200)),
 					allowsText: event.allowsText === true,
 					...(event.ask ? cardFields(event.ask, event.options?.length ?? 0) : {}),
@@ -58,28 +60,8 @@ export function awaitingFor(event: {
 
 const text = (value: string, max: number) => clipText(redactSecrets(value), max);
 
-/** A question for the browser: every string redacted; its shape and bounds are the contract's own. */
-function redactedQuestion(q: Question): Question {
-	const redacted = (value: string) => redactSecrets(value);
-	return {
-		...q,
-		question: redacted(q.question),
-		...(q.header ? { header: redacted(q.header) } : {}),
-		...(q.meta ? { meta: q.meta.map(redacted) } : {}),
-		...(q.body ? { body: { ...q.body, text: redacted(q.body.text) } } : {}),
-		...(q.notes ? { notes: q.notes.map((note) => ({ ...note, text: redacted(note.text) })) } : {}),
-		...(q.options
-			? {
-					options: q.options.map((option) => ({
-						...option,
-						label: redacted(option.label),
-						...(option.description ? { description: redacted(option.description) } : {}),
-					})),
-				}
-			: {}),
-		...(q.approval ? { approval: { ...q.approval, targets: q.approval.targets.map(redacted) } } : {}),
-	};
-}
+/** A question for the browser: every string redacted and bounded to `QuestionSchema`. */
+const redactedQuestion = (q: Question): Question => projectQuestion(q, text);
 
 /**
  * The ask card's content for the browser, from the dialog's own view: every string redacted and bounded, the option
@@ -87,11 +69,19 @@ function redactedQuestion(q: Question): Question {
  */
 function cardFields(ask: AskView, optionCount: number): Partial<ApplicationAwaiting> {
 	const meta = (ask.meta ?? []).slice(0, 12).map((line) => text(line, 400));
+	const preview =
+		ask.body?.previewLines !== undefined && Number.isFinite(ask.body.previewLines) && ask.body.previewLines >= 1
+			? Math.min(100, Math.floor(ask.body.previewLines))
+			: undefined;
+	const timeout =
+		ask.timeoutSeconds !== undefined && Number.isFinite(ask.timeoutSeconds) && ask.timeoutSeconds >= 1
+			? Math.min(3600, Math.round(ask.timeoutSeconds))
+			: undefined;
 	const body = ask.body && {
 		text: text(ask.body.text, 20_000),
 		...(ask.body.label ? { label: text(ask.body.label, 400) } : {}),
 		...(ask.body.collapsible ? { collapsible: true } : {}),
-		...(ask.body.previewLines ? { previewLines: Math.min(100, Math.max(1, Math.floor(ask.body.previewLines))) } : {}),
+		...(preview !== undefined ? { previewLines: preview } : {}),
 	};
 	const details = (ask.notes ?? []).slice(0, 12).map((note) => ({ text: text(note.text, 800), tone: note.tone }));
 	const aligned = ask.options.length === optionCount;
@@ -108,7 +98,7 @@ function cardFields(ask: AskView, optionCount: number): Partial<ApplicationAwait
 		...(details.length ? { details } : {}),
 		...(optionInfo.some((info) => Object.keys(info).length) ? { optionInfo } : {}),
 		...(aligned && ask.writeIn ? { writeIn: text(ask.writeIn.label, 200) } : {}),
-		...(aligned && ask.timeoutSeconds ? { timeoutSeconds: ask.timeoutSeconds } : {}),
+		...(aligned && timeout !== undefined ? { timeoutSeconds: timeout } : {}),
 	};
 }
 

@@ -144,7 +144,9 @@ pub fn decode_failed(store: &mut Store, error: &DecodeError) -> Vec<Effect> {
                 *reported = true;
                 store.notice(
                     NoticeLevel::Error,
-                    format!("Host keeps sending a frame this client cannot read ({error}); keeping the last good state"),
+                    format!(
+                        "Host keeps sending a frame this client cannot read ({error}); keeping the last good state — run /reload or restart octocode"
+                    ),
                 );
             }
             Vec::new()

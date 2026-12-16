@@ -53,7 +53,7 @@ fn clean_line(text: &str) -> String {
     sanitize_terminal_text(text).replace(['\n', '\t'], " ")
 }
 
-/// The badge of a legend state (`BADGES` in `page-kit.ts`): `✓ ready`, `⚠ needs action`, `✗ broken`, `∅ off` (`- off` in an ASCII locale).
+/// The badge of a legend state: `✓ ready`, `⚠ needs action`, `✗ broken`, `∅ off` (`- off` in an ASCII locale).
 fn legend_badge(state: &str, set: &GlyphSet) -> Option<String> {
     Some(match state {
         "ready" => format!("{} ready", set.state(&crate::protocol::UiState::Done)),
@@ -80,7 +80,7 @@ pub fn legend_text(states: &[String]) -> String {
     parts.join("  ")
 }
 
-/// `positionLabel` (`page-kit.ts`): `a–b/total`, or `a/total` when one item shows.
+/// `positionLabel`: `a–b/total`, or `a/total` when one item shows.
 fn position_label(first: usize, last: usize, total: usize) -> String {
     position_label_in(glyphs::set(), first, last, total)
 }

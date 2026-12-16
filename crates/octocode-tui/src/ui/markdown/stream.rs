@@ -51,6 +51,49 @@ pub fn open_fence(skipped: &str) -> Option<&str> {
     fence.map(|(_, line)| line)
 }
 
+/// Whether `tail` inside an open code fence `open_line` is a closing-fence prefix (up to 3 spaces, then 1+ of the
+/// fence's marker character and optional trailing spaces, e.g. `` ` ``, `` `` ``, `` ``` ``). Holding it back keeps
+/// raw closing backticks from flashing for a frame and shrinking the cell height when `\n` closes the fence.
+pub fn is_fence_closer_prefix(tail: &str, open_line: &str) -> bool {
+    let Some((marker, _)) = fence_marker(open_line) else {
+        return false;
+    };
+    let stripped = tail.trim_start_matches(' ');
+    if tail.len() - stripped.len() > 3 || stripped.is_empty() {
+        return false;
+    }
+    let ticks = stripped.chars().take_while(|ch| *ch == marker).count();
+    ticks > 0 && stripped.chars().skip(ticks).all(|ch| ch == ' ')
+}
+
+/// Whether `tail` outside an open fence is an opening code fence line (` ``` ` or ` ```rust ` before its `\n`).
+pub fn is_fence_opener_line(tail: &str) -> bool {
+    fence_marker(tail).is_some()
+}
+
+/// Whether `committed` (outside an open fence) ends with a self-closing block (`Heading`, closed `Code`, `Rule`,
+/// `Table`) without a trailing blank line, so a non-empty `tail` starts a new sibling block after one blank row.
+pub fn ends_with_closed_spaced_block(committed: &str) -> bool {
+    if committed.is_empty() || committed.ends_with("\n\n") || open_fence(committed).is_some() {
+        return false;
+    }
+    let slice = match committed.rfind("\n\n") {
+        Some(idx) => committed.get(idx + 2..).unwrap_or(committed),
+        None => committed,
+    };
+    let nodes = super::ast::parse(slice, false);
+    nodes.last().is_some_and(|last| {
+        !last.blank_after
+            && matches!(
+                last.block,
+                super::ast::Block::Heading { .. }
+                    | super::ast::Block::Code { .. }
+                    | super::ast::Block::Rule
+                    | super::ast::Block::Table(_)
+            )
+    })
+}
+
 /// Whether a line (after stripping any blockquote `>` prefixes) looks like a GFM table row or delimiter row
 /// (either leading `|` or unescaped internal `|` with at least two cells, e.g. `a | b` or `--- | ---`).
 fn looks_like_table_line(body: &str) -> bool {

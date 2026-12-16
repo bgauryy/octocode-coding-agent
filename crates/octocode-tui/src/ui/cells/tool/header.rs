@@ -358,9 +358,10 @@ pub(super) fn render_header(
     tool: &Tool,
     ctx: &Ctx<'_>,
     open: bool,
+    outcome: Option<&str>,
     width: usize,
 ) -> (Line<'static>, Option<LinkSpan>) {
-    let (spans, drawn) = header_parts(tool, ctx, open, width);
+    let (spans, drawn) = header_parts(tool, ctx, open, outcome, width);
     let link = tool
         .data
         .display
@@ -374,6 +375,7 @@ pub(super) fn header_parts(
     tool: &Tool,
     ctx: &Ctx<'_>,
     open: bool,
+    outcome: Option<&str>,
     width: usize,
 ) -> (Vec<Span<'static>>, Option<(usize, String)>) {
     let theme = ctx.theme;
@@ -392,7 +394,8 @@ pub(super) fn header_parts(
             theme.style(Token::Dim),
         )
     });
-    let times = time_parts(tool, ctx);
+    let mut times = time_parts(tool, ctx);
+    times.extend(outcome.map(str::to_string));
     let right = (!times.is_empty()).then(|| {
         Span::styled(
             format!("{}{}", glyphs::set().sep, times.join(glyphs::set().sep)),

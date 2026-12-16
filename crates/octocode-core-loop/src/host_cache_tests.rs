@@ -42,7 +42,7 @@ fn request(
 /// `on_model_call(turn)` before each model reply; returns the `RunSettled` event.
 async fn serve_pool_run(
     pool: &AgentPool,
-    rx: &mut mpsc::UnboundedReceiver<PoolEvent>,
+    rx: &mut mpsc::Receiver<PoolEvent>,
     tool_turns: u32,
     mut on_model_call: impl FnMut(u32),
 ) -> PoolEvent {
@@ -92,8 +92,8 @@ fn settled_cache(event: PoolEvent) -> Option<CacheFacts> {
     cache
 }
 
-fn pool() -> (AgentPool, mpsc::UnboundedReceiver<PoolEvent>) {
-    let (tx, rx) = mpsc::unbounded_channel();
+fn pool() -> (AgentPool, mpsc::Receiver<PoolEvent>) {
+    let (tx, rx) = mpsc::channel(crate::pool::DEFAULT_EVENT_CAPACITY);
     (AgentPool::new(1, 1, tx).unwrap(), rx)
 }
 

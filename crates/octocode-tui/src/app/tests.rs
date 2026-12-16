@@ -1025,3 +1025,78 @@ fn terminal_diagnostics_request_emits_effect_and_collects_sanitized_lines() {
         "diagnostics must never leak transcript text: {lines:?}"
     );
 }
+
+#[test]
+fn a_panic_in_a_frame_is_skipped_noticed_once_and_shown_on_the_last_row() {
+    let mut client = demo_client();
+    let now = Instant::now();
+    let cells = client.store.transcript.cells().len();
+
+    let first = client.render_with(now, |_| panic!("cell layout failed"));
+    assert!(first.changed, "the notice is a change to draw");
+    assert_eq!(client.store.transcript.cells().len(), cells + 1);
+
+    // The same failure again is skipped without another notice or another redraw request.
+    let again = client.render_with(now, |_| panic!("cell layout failed"));
+    assert!(!again.changed);
+    assert_eq!(client.store.transcript.cells().len(), cells + 1);
+
+    let area = ratatui::layout::Rect::new(0, 0, 100, 5);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    client.paint_render_error(&mut buf, area);
+    let last: String = (0..100).map(|x| buf[(x, 4)].symbol().to_string()).collect();
+    assert!(
+        last.contains("skipped this frame: cell layout failed"),
+        "{last}"
+    );
+
+    // A frame that draws again clears the failure: the same message later is noticed anew.
+    client.render_with(now, |_| DrawReport::default());
+    client.render_with(now, |_| panic!("cell layout failed"));
+    assert_eq!(client.store.transcript.cells().len(), cells + 2);
+}
+
+#[test]
+fn a_frame_that_fails_every_time_is_not_survived_for_ever() {
+    let mut client = demo_client();
+    let now = Instant::now();
+    let outcome = crate::terminal::contain(|| {
+        for _ in 0..100 {
+            client.render_with(now, |_| panic!("always"));
+        }
+    });
+    let message = outcome.expect_err("the repeated failure ends the loop");
+    assert!(message.contains("times in a row"), "{message}");
+}
+
+#[test]
+fn a_contained_render_panic_goes_to_the_crash_log_once_per_kind() {
+    let dir = std::env::temp_dir().join(format!("octocode-render-log-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("crashes.json");
+    let mut client = demo_client();
+    client.crash_log = Some(path.clone());
+    let now = Instant::now();
+    client.render_with(now, |_| panic!("cell layout failed"));
+    client.render_with(now, |_| panic!("cell layout failed"));
+    client.render_with(now, |_| panic!("another failure"));
+    let text = std::fs::read_to_string(&path).expect("the log was written");
+    let records: Vec<serde_json::Value> = serde_json::from_str(&text).expect("a JSON array");
+    assert_eq!(records.len(), 2, "{text}");
+    assert_eq!(records[0]["kind"], "recovered");
+    assert_eq!(records[0]["boundary"], "tui-render");
+    assert!(
+        records[0]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("cell layout failed"))
+    );
+    assert_eq!(records[0]["notified"], true);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_client_without_a_crash_log_writes_nothing() {
+    let mut client = demo_client();
+    assert!(client.crash_log.is_none());
+    client.render_with(Instant::now(), |_| panic!("cell layout failed"));
+}

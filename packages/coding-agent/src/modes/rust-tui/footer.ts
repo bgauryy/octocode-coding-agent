@@ -36,6 +36,10 @@ const COUNT_LIMITS: Record<string, Record<string, number>> = {
 	usage: { input: U64_MAX, cacheRead: U64_MAX, cacheWrite: U64_MAX, output: U64_MAX },
 	context: { window: U64_MAX, compactAt: U64_MAX },
 	planBilled: { replies: U64_MAX },
+	outputs: { count: U32_MAX },
+	sources: { web: U32_MAX, files: U32_MAX, mcp: U32_MAX },
+	agents: { live: U32_MAX, done: U32_MAX, failed: U32_MAX, mergeReady: U32_MAX },
+	changes: { added: U32_MAX, modified: U32_MAX, deleted: U32_MAX, plus: U64_MAX, minus: U64_MAX },
 };
 
 const whole = (value: number, max: number): number =>
@@ -100,6 +104,8 @@ export class BridgeFooter {
 				typeof value === "number" && !Number.isFinite(value) ? (value > 0 ? U64_MAX : 0) : value,
 			),
 		) as Record<string, unknown>;
+		if (typeof copy.changes === "object" && copy.changes !== null)
+			delete (copy.changes as Record<string, unknown>).only;
 		boundCounts(copy);
 		const name = typeof copy.sessionName === "string" ? copy.sessionName : undefined;
 		for (const key of HOST_OWNED) delete copy[key];

@@ -360,12 +360,18 @@ impl ApplicationProjection {
         Ok(step(out, self.projection().run_id()))
     }
 
-    /// A notice the session's UI showed; an identical one within ten seconds makes no event.
+    /// A notice the session's UI showed (`topic`: what it is about, when a client keys on it); an identical one within
+    /// ten seconds makes no event.
     #[napi]
-    pub fn notice(&mut self, text: String, level: String) -> napi::Result<ProjectionStep> {
+    pub fn notice(
+        &mut self,
+        text: String,
+        level: String,
+        topic: Option<String>,
+    ) -> napi::Result<ProjectionStep> {
         let out = self
             .projection()
-            .notice(&text, &level, &NoDisplays)
+            .notice(&text, &level, topic.as_deref(), &NoDisplays)
             .map_err(unported)?;
         Ok(step(out, self.projection().run_id()))
     }

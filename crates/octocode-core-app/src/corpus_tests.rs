@@ -536,6 +536,29 @@ fn host_facts_and_receipts_show_in_the_snapshot_as_the_typescript_state_keeps_th
     assert!(projection.snapshot().get("model").is_none());
 }
 
+/// A notice about a topic (a quiet model request) carries it in its data, and the same words with another topic are
+/// not a repeat.
+#[test]
+fn a_notice_topic_travels_in_the_activity_data() {
+    let mut projection = Projection::with_clock("s", "e", || 1000);
+    projection.listen(true);
+    let data = |out: crate::projection::Received| {
+        let event = out.events.first().expect("one event").to_string();
+        serde_json::from_str::<serde_json::Value>(&event).unwrap()["activity"]["data"].clone()
+    };
+    let stall = projection
+        .notice("quiet", "warning", Some("model_stall"), &TestRenderers)
+        .unwrap();
+    assert_eq!(
+        data(stall),
+        serde_json::json!({ "level": "warning", "topic": "model_stall" })
+    );
+    let plain = projection
+        .notice("quiet", "warning", None, &TestRenderers)
+        .unwrap();
+    assert_eq!(data(plain), serde_json::json!({ "level": "warning" }));
+}
+
 /// Notices repeat at most every ten seconds, warnings replace themselves, and a user command's card ends with its
 /// result (`ApplicationActivities.notice`, `warningsChanged`, `shellStarted`, `shellEnded`).
 #[test]
@@ -547,20 +570,20 @@ fn host_activities_dedupe_replace_and_end_as_the_typescript_activities_do() {
     projection.listen(true);
     let frames = |out: crate::projection::Received| out.events.len();
     assert_eq!(
-        frames(projection.notice("hi", "info", &TestRenderers).unwrap()),
+        frames(projection.notice("hi", "info", None, &TestRenderers).unwrap()),
         1
     );
     assert_eq!(
-        frames(projection.notice("hi", "info", &TestRenderers).unwrap()),
+        frames(projection.notice("hi", "info", None, &TestRenderers).unwrap()),
         0
     );
     assert_eq!(
-        frames(projection.notice("hi", "error", &TestRenderers).unwrap()),
+        frames(projection.notice("hi", "error", None, &TestRenderers).unwrap()),
         1
     );
     now.store(11_001, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(
-        frames(projection.notice("hi", "info", &TestRenderers).unwrap()),
+        frames(projection.notice("hi", "info", None, &TestRenderers).unwrap()),
         1
     );
     projection.warnings_changed(1, &TestRenderers).unwrap();

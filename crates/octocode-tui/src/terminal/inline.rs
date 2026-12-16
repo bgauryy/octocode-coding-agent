@@ -18,7 +18,7 @@ use ratatui::backend::IntoCrossterm as _;
 use ratatui::buffer::{Buffer, Cell, CellDiffOption};
 use ratatui::crossterm::style::SetStyle;
 use ratatui::layout::{Position, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use unicode_width::UnicodeWidthStr;
 
 use super::modes::ansi;
@@ -280,7 +280,7 @@ fn move_rows(out: &mut String, from: usize, to: usize) {
 fn is_blank(cell: &Cell) -> bool {
     cell.symbol() == " "
         && cell.diff_option == CellDiffOption::None
-        && matches!(cell.bg, Color::Reset)
+        && !crate::theme::is_set_color(cell.bg)
         && !cell
             .modifier
             .intersects(Modifier::REVERSED | Modifier::UNDERLINED | Modifier::CROSSED_OUT)

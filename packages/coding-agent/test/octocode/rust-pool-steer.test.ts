@@ -1,7 +1,28 @@
 import { fauxAssistantMessage, fauxToolCall, type TranscriptContext } from "@octocodeai/octocode-ai";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type * as ChildModule from "../../src/octocode/subagents/run-host/child.ts";
 import { hardLimit, steerMessage } from "../../src/octocode/subagents/budget.ts";
 import { hostRuns, inside, type PooledChild, pooledChild, turns, writeInput } from "./run-host/pool-harness.ts";
+
+/** Makes a child host's steer and follow-up reject while `failing` is set; otherwise the real host runs. */
+const delivery = vi.hoisted(() => ({ failing: false }));
+vi.mock("../../src/octocode/subagents/run-host/child.ts", async (importOriginal) => {
+	const real = await importOriginal<typeof ChildModule>();
+	return {
+		...real,
+		createChildHost: async (...args: Parameters<typeof real.createChildHost>) => {
+			const host = await real.createChildHost(...args);
+			return new Proxy(host, {
+				get(target, key) {
+					if (delivery.failing && (key === "steer" || key === "followUp"))
+						return () => Promise.reject(new Error(`${key} refused`));
+					const value = Reflect.get(target, key, target);
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			});
+		},
+	};
+});
 
 const open: PooledChild[] = [];
 afterEach(async () => {
@@ -72,6 +93,21 @@ describe.runIf(hostRuns)("a pooled run's steering through the runtime", () => {
 		expect(carried(contexts[1])).toContain("one more question");
 	}, 120_000);
 
+	it("refuses steer and follow-up once the pool is closing", async () => {
+		const child = await keep(pooledChild("implementer"));
+		child.faux.setResponses(turns(() => fauxAssistantMessage("Done: finished")));
+		const accepted: boolean[] = [];
+		let closing: Promise<void> | undefined;
+		child.run.onProgress = () => {
+			if (closing) return;
+			closing = child.pool.close();
+			accepted.push(child.pool.steer(runIdOf(child), "too late"), child.pool.followUp(runIdOf(child), "too late"));
+		};
+		await child.execute();
+		await closing;
+		expect(accepted).toEqual([false, false]);
+	}, 120_000);
+
 	it("steers a pooled run once when it reaches its soft request limit, and the hard limit still ends it", async () => {
 		const soft = 3;
 		const hard = hardLimit(soft);
@@ -98,5 +134,29 @@ describe.runIf(hostRuns)("a pooled run's steering through the runtime", () => {
 		// It is sent once.
 		expect(carried(contexts[hard - 1]).split(steer).length).toBe(2);
 		expect(carried(contexts.at(-1)!).split(steer).length).toBe(2);
+	}, 120_000);
+
+	it("warns instead of swallowing when a running child's steer or follow-up delivery rejects", async () => {
+		const child = await keep(pooledChild("implementer"));
+		child.faux.setResponses(turns(() => fauxAssistantMessage("Done: finished")));
+		const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+		delivery.failing = true;
+		try {
+			let sent = false;
+			child.run.onProgress = () => {
+				if (sent) return;
+				sent = true;
+				expect(child.pool.steer(runIdOf(child), "lost steer")).toBe(true);
+				expect(child.pool.followUp(runIdOf(child), "lost follow-up")).toBe(true);
+			};
+			await child.execute();
+			await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(2));
+			const said = warn.mock.calls.map(([warning]) => String(warning));
+			expect(said.some((text) => text.includes("steer") && text.includes("steer refused"))).toBe(true);
+			expect(said.some((text) => text.includes("follow-up") && text.includes("followUp refused"))).toBe(true);
+		} finally {
+			delivery.failing = false;
+			warn.mockRestore();
+		}
 	}, 120_000);
 });

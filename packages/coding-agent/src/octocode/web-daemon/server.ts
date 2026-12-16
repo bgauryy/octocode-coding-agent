@@ -251,7 +251,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
 		if (await handleWebPrefsRequest(req, url.pathname, webPrefs, reply, WEB_PAGE_ASSETS)) return;
 		if (req.method === "GET" && url.pathname === DAEMON_ROUTES.sessions) {
 			const all = registry.list();
-			const unavailable = registry.unavailable();
+			const unavailable = registry.unavailable().slice(0, 50);
 			const body = {
 				sessions: all.slice(0, MAX_LISTED),
 				...(unavailable.length ? { unavailable } : {}),

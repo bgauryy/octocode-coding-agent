@@ -1,11 +1,9 @@
 //! Terminal colour capability and colour degradation (truecolor -> 256 -> 16 -> none).
 //!
-//! Ports the detection rules of `packages/common/src/terminal-capabilities.ts`
-//! (`getTerminalColorMode`, `isColorDisabled`, `is16ColorTerm`, the truecolor hints and per-terminal overrides) and
-//! `packages/common/src/force-color.ts`, and the per-mode mapping of `packages/tui/src/colors.ts` (`colorAnsi`):
-//! RGB goes to the nearest 256-palette index or ANSI16 colour, palette indices stay, `NO_COLOR` strips every colour
-//! while text attributes keep applying. The TypeScript host stays the policy owner for settings overrides: the Rust
-//! side only reads the process environment and an optional truecolor override from the host.
+//! Detection reads the process environment: `NO_COLOR`, `FORCE_COLOR`, the truecolor hints and the terminals known to
+//! draw 24-bit colour. RGB goes to the nearest 256-palette index or ANSI16 colour, palette indices stay, `NO_COLOR`
+//! strips every colour while text attributes keep applying. The host owns settings overrides: this side only reads the
+//! process environment and an optional truecolor override from the host.
 
 use ratatui::style::Color;
 
@@ -22,7 +20,7 @@ pub enum ColorMode {
     NoColor,
 }
 
-/// `FORCE_COLOR` asks for colour: set, and not empty, `0` or `false` (`isColorForced`).
+/// `FORCE_COLOR` asks for colour: set, and not empty, `0` or `false`.
 pub fn is_color_forced(env: &impl Fn(&str) -> Option<String>) -> bool {
     env("FORCE_COLOR").is_some_and(|value| {
         let value = value.trim().to_ascii_lowercase();
@@ -31,7 +29,7 @@ pub fn is_color_forced(env: &impl Fn(&str) -> Option<String>) -> bool {
 }
 
 /// The environment asks for no colour: a non-empty `NO_COLOR` or `OCTOCODE_NO_COLOR`, or `TERM=dumb`, unless
-/// `FORCE_COLOR` forces colour on (`isColorDisabled`).
+/// `FORCE_COLOR` forces colour on.
 pub fn is_color_disabled(env: &impl Fn(&str) -> Option<String>) -> bool {
     if is_color_forced(env) {
         return false;
@@ -51,52 +49,88 @@ pub fn is_16_color_term(term: Option<&str>) -> bool {
     ) || name.ends_with("-16color")
 }
 
+/// One environment test: how a variable identifies a terminal. Values compare lower-cased.
+#[derive(Clone, Copy)]
+enum Probe {
+    /// The variable is set and not empty.
+    Set(&'static str),
+    /// The variable equals the value.
+    Is(&'static str, &'static str),
+    /// The variable starts with the value.
+    StartsWith(&'static str, &'static str),
+    /// The variable contains the value.
+    Contains(&'static str, &'static str),
+}
+
+impl Probe {
+    fn matches(self, env: &impl Fn(&str) -> Option<String>) -> bool {
+        let lower = |name: &str| env(name).unwrap_or_default().to_lowercase();
+        match self {
+            Self::Set(name) => env(name).is_some_and(|value| !value.is_empty()),
+            Self::Is(name, value) => lower(name) == value,
+            Self::StartsWith(name, value) => lower(name).starts_with(value),
+            Self::Contains(name, value) => lower(name).contains(value),
+        }
+    }
+}
+
+/// Multiplexers pass on the colour hint only, whatever the outer terminal is.
+const MULTIPLEXERS: &[Probe] = &[
+    Probe::Set("TMUX"),
+    Probe::Set("STY"),
+    Probe::StartsWith("TERM", "tmux"),
+    Probe::StartsWith("TERM", "screen"),
+];
+
+/// Terminals that pass on the hint only (a host that wraps another terminal).
+const HINT_ONLY: &[Probe] = &[Probe::Is("TERM_PROGRAM", "herdr")];
+
+/// Terminals known to draw 24-bit colour without saying so. Add a terminal here, not in code.
+const TRUE_COLOR_TERMINALS: &[Probe] = &[
+    // rex
+    Probe::Is("TERM_PROGRAM", "rex"),
+    // kitty
+    Probe::Set("KITTY_WINDOW_ID"),
+    Probe::Is("TERM_PROGRAM", "kitty"),
+    Probe::Is("TERM", "xterm-kitty"),
+    // Ghostty
+    Probe::Is("TERM_PROGRAM", "ghostty"),
+    Probe::Contains("TERM", "ghostty"),
+    Probe::Set("GHOSTTY_RESOURCES_DIR"),
+    // WezTerm
+    Probe::Set("WEZTERM_PANE"),
+    Probe::Is("TERM_PROGRAM", "wezterm"),
+    // Warp
+    Probe::Is("TERM_PROGRAM", "warpterminal"),
+    Probe::Set("WARP_SESSION_ID"),
+    Probe::Set("WARP_TERMINAL_SESSION_UUID"),
+    // iTerm2
+    Probe::Set("ITERM_SESSION_ID"),
+    Probe::Is("TERM_PROGRAM", "iterm.app"),
+    // Windows Terminal, Alacritty, VS Code, Zed, JetBrains
+    Probe::Set("WT_SESSION"),
+    Probe::Is("TERM_PROGRAM", "alacritty"),
+    Probe::Is("TERM_PROGRAM", "vscode"),
+    Probe::Is("TERM_PROGRAM", "zed"),
+    Probe::Is("TERMINAL_EMULATOR", "jetbrains-jediterm"),
+];
+
 /// Whether the terminal draws 24-bit colour: `COLORTERM`/`TERM=*-direct` hints, and the terminals known to
-/// (`detectCapabilitiesFromEnvironment`). Multiplexers pass on the hint only; Windows consoles are truecolor.
+/// (`TRUE_COLOR_TERMINALS`). Multiplexers pass on the hint only; Windows consoles are truecolor.
 pub fn supports_true_color(env: &impl Fn(&str) -> Option<String>, windows: bool) -> bool {
     let lower = |name: &str| env(name).unwrap_or_default().to_lowercase();
-    let term_program = lower("TERM_PROGRAM");
-    let terminal_emulator = lower("TERMINAL_EMULATOR");
-    let term = lower("TERM");
     let color_term = lower("COLORTERM");
-    let hint = color_term == "truecolor" || color_term == "24bit" || term.ends_with("-direct");
-    let present = |name: &str| env(name).is_some_and(|value| !value.is_empty());
-
-    // tmux and screen pass on the hint only, whatever the outer terminal is.
-    let tmux_or_screen =
-        present("TMUX") || present("STY") || term.starts_with("tmux") || term.starts_with("screen");
-    if tmux_or_screen {
+    let hint =
+        color_term == "truecolor" || color_term == "24bit" || lower("TERM").ends_with("-direct");
+    let any = |probes: &[Probe]| probes.iter().any(|probe| probe.matches(env));
+    if any(MULTIPLEXERS) || any(HINT_ONLY) {
         return hint;
     }
-    if term_program == "herdr" {
-        return hint;
-    }
-    if term_program == "rex"
-        || present("KITTY_WINDOW_ID")
-        || term_program == "kitty"
-        || term == "xterm-kitty"
-        || term_program == "ghostty"
-        || term.contains("ghostty")
-        || present("GHOSTTY_RESOURCES_DIR")
-        || present("WEZTERM_PANE")
-        || term_program == "wezterm"
-        || term_program == "warpterminal"
-        || present("WARP_SESSION_ID")
-        || present("WARP_TERMINAL_SESSION_UUID")
-        || present("ITERM_SESSION_ID")
-        || term_program == "iterm.app"
-        || present("WT_SESSION")
-        || matches!(term_program.as_str(), "alacritty" | "vscode" | "zed")
-        || terminal_emulator == "jetbrains-jediterm"
-        || windows
-    {
-        return true;
-    }
-    hint
+    windows || any(TRUE_COLOR_TERMINALS) || hint
 }
 
 impl ColorMode {
-    /// The host's `host.meta.terminal.colorMode` (`getTerminalColorMode()`): `none`, `16color`, `256color` or
+    /// The host's `host.meta.terminal.colorMode`: `none`, `16color`, `256color` or
     /// `truecolor`; `None` for anything else, and the client detects the mode itself (`--demo`).
     pub fn from_host(name: &str) -> Option<Self> {
         match name {
@@ -119,7 +153,7 @@ impl ColorMode {
     }
 
     /// Detects the mode with an explicit platform and a truecolor override (the host's capability setting wins over
-    /// detection, as `setCapabilityOverrides` does). `OCTOCODE_TRUE_COLOR=1|0` overrides detection too.
+    /// detection). `OCTOCODE_TRUE_COLOR=1|0` overrides detection too.
     pub fn detect_with(
         env: impl Fn(&str) -> Option<String>,
         windows: bool,
@@ -145,7 +179,7 @@ impl ColorMode {
         }
     }
 
-    /// Whether the terminal can show a blend of two colours: truecolor or 256 colours (`canBlendColors`).
+    /// Whether the terminal can show a blend of two colours: truecolor or 256 colours .
     pub const fn can_blend(self) -> bool {
         matches!(self, Self::TrueColor | Self::Ansi256)
     }
@@ -174,7 +208,7 @@ fn ansi16_color(index: u8) -> Color {
 }
 
 /// The sRGB value of a ratatui colour, where it has one.
-fn color_rgb(color: Color) -> Option<Rgb> {
+pub(crate) fn color_rgb(color: Color) -> Option<Rgb> {
     match color {
         Color::Rgb(r, g, b) => Some(Rgb(r, g, b)),
         Color::Indexed(index) => Some(indexed_to_rgb(index)),
@@ -234,6 +268,24 @@ mod tests {
 
     fn detect(pairs: &[(&str, &str)]) -> ColorMode {
         ColorMode::detect_with(env(pairs), false, None)
+    }
+
+    #[test]
+    fn every_listed_terminal_is_truecolor_alone_and_only_a_hint_behind_a_multiplexer() {
+        let probe_env = |probe: Probe| -> Vec<(&'static str, &'static str)> {
+            match probe {
+                Probe::Set(name) => vec![(name, "1")],
+                Probe::Is(name, value) | Probe::StartsWith(name, value) => vec![(name, value)],
+                Probe::Contains(name, value) => vec![(name, value)],
+            }
+        };
+        for probe in TRUE_COLOR_TERMINALS {
+            let mut pairs = probe_env(*probe);
+            pairs.push(("TERM", "xterm-256color"));
+            assert!(supports_true_color(&env(&pairs), false));
+            pairs.push(("TMUX", "/tmp/x"));
+            assert!(!supports_true_color(&env(&pairs), false));
+        }
     }
 
     #[test]

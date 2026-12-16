@@ -1,5 +1,5 @@
 //! File references and link targets in Markdown text: a hand-written port of
-//! `packages/tui/src/components/markdown/linkify.ts` and `markdownReferenceUrl` (`packages/tui/src/markdown-content.ts`).
+//! `packages/tui/src/components/markdown/linkify.ts` and `markdownReferenceUrl`.
 //! `src/a.ts`, `~/x/b.md`, `src/a.ts:12[:3]` and `main.ts:4` are references; versions (`v1.2.3`), times (`12:30`),
 //! names (`Node.js`), URLs and emails are not. Bare URLs, `www.` hosts and emails are GFM autolinks, found with the
 //! rules `marked` 18 uses (`url`, `_backpedal`, `email`), since `pulldown-cmark` has no extended autolinks.

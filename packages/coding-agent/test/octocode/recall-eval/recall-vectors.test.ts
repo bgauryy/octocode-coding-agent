@@ -5,7 +5,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { closeSharedAgentDb, compactions, recallVectors, sessions } from "../../../../db/src/api.ts";
 import { writeSessionRecord } from "../../../src/octocode/history/archive/record.ts";
 import { type Segment, writeSegment } from "../../../src/octocode/history/archive.ts";
-import { closeArchiveIndex, embedInWorker } from "../../../src/octocode/history/index/client.ts";
+import { closeArchiveIndex } from "../../../src/octocode/history/index/client.ts";
+import { embedInProcess } from "../../../src/octocode/history/vectors/embed-process.ts";
 import { flushEmbedding, noteWorkspace } from "../../../src/octocode/history/vectors/schedule.ts";
 import { resetAnnouncement } from "../../../src/octocode/history/vectors/notice.ts";
 import { embedLocal } from "../../../src/octocode/history/vectors/local-model.ts";
@@ -352,10 +353,10 @@ describe("embedding at write time and cancellation", () => {
 		await expect(pending).rejects.toThrow("stopped");
 	});
 
-	it("embedInWorker rejects at once for a signal that is already aborted", async () => {
+	it("embedInProcess rejects at once for a signal that is already aborted", async () => {
 		const controller = new AbortController();
 		controller.abort(new Error("stopped"));
-		await expect(embedInWorker("m", ["x"], "query", { signal: controller.signal })).rejects.toThrow("stopped");
+		await expect(embedInProcess("m", ["x"], "query", { signal: controller.signal })).rejects.toThrow("stopped");
 	});
 
 	it("announces a failed model once per session after a search, and never when the setting is off", async () => {

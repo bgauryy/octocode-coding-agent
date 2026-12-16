@@ -1,13 +1,38 @@
-//! The TUI design system: one owner for state lights, semantic tones, chrome borders, rules, selection styles,
-//! tree guides, separators and empty states.
+//! The TUI design system: one owner for token taxonomy, state lights, semantic tones, spacing, border weights,
+//! rules, selection styles, tree guides, separators, empty states and ASCII/`NO_COLOR`/16-colour fallbacks.
 //!
-//! Every surface (footer, cells, banner, working row, queue, modals, popups, pointer menus, rich widgets) reads its
-//! state glyphs/colours and shared chrome from here rather than keeping private tables or hardcoded Unicode literals.
-//! Every glyph honours `theme::glyphs::set()` (Unicode vs ASCII locale), and every colour flows through `Theme`.
+//! ## Token Taxonomy (see [`crate::theme::Token`])
+//! - **Surfaces**: `SelectedBg` (focused/hovered row), `UserMessageBg` (prompt band), `CustomMessageBg` (report/card
+//!   band), `ToolPendingBg` / `ToolSuccessBg` / `ToolErrorBg` (tool state bands), `ThinkingBg`. Under `NO_COLOR`,
+//!   surfaces degrade to `Color::Reset` and selection falls back to `Modifier::REVERSED` ([`selected_row_style`]).
+//! - **Text & Muted**: `Text` (primary prose), `UserMessageText`, `CustomMessageText`, `Muted` (secondary copy,
+//!   captions, summaries), `Dim` (timestamps, chrome separators, hints; carries `Modifier::DIM` without colour).
+//! - **Accent & Brand**: `Accent` (interactive focus, running lights), `BrandStart` → `BrandMid` → `BrandEnd` +
+//!   `BrandGlow` (OKLCH ramp for wordmark and cosine-eased loaders), `BashMode`, `ThinkingOff..ThinkingXhigh`.
+//! - **Borders**: `Border` ( subtle rules/ dividers), `BorderAccent` (user rail, active frame), `BorderMuted` (idle
+//!   editor/modal chrome).
+//! - **Semantic Status**: `Success` (settled done), `Warning` (attention/waiting/high context), `Error` (failures,
+//!   context alarm; bold under `NO_COLOR`).
+//! - **Code & Markdown**: `MdHeading`, `MdLink`, `MdLinkUrl`, `MdCode`, `MdCodeBlock`, `MdCodeBlockBorder`,
+//!   `MdQuote`, `MdQuoteBorder`, `MdHr`, `MdListBullet`, `SyntaxComment..SyntaxPunctuation`.
+//! - **Diff & Tools**: `ToolTitle`, `ToolOutput`, `ToolReason`, `ToolDiffAdded`, `ToolDiffRemoved`, `ToolDiffContext`
+//!   ([`DiffRole`]); 24-bit/256-colour line & word tints fall back to foreground + bold words in 16-colour/`NO_COLOR`.
+//!
+//! ## Spacing, Borders & Glyph Fallbacks
+//! - **Spacing** ([`space`]): `GAP` (2 cells between columns/zones), `PAD` (1 cell frame inset), `INDENT` (2 cells
+//!   nested continuation), `TOOL_HANG` (5-column result gutter hang). `output_pad` shrinks symmetrically on narrow
+//!   terminals before the last printable column disappears.
+//! - **Borders**: [`border_symbols`] gives the rounded frame set for overlays and the editor; Markdown tables draw
+//!   their own square grid from the glyph set. Both degrade to `+-|` in ASCII mode.
+//! - **Glyphs & Colour Degradation** ([`crate::theme::glyphs::GlyphSet`], [`crate::theme::ColorMode`]): every surface
+//!   reads `glyphs::set()` (`OCTOCODE_ASCII=1` / `TERM=dumb` switches to pure 7-bit ASCII) and `Theme` (OKLab
+//!   perceptual nearest-palette degradation for 256-colour and 16-colour terminals; zero raw `Color::Rgb` in `ui/`).
 
 use std::time::Duration;
 
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
 use ratatui::symbols::border;
 use ratatui::text::Span;
 use ratatui::widgets::{Block, Borders};
@@ -139,6 +164,8 @@ pub mod space {
     pub const PAD: usize = 1;
     /// Continuation and nested content.
     pub const INDENT: usize = 2;
+    /// Five-column hang under a tool result gutter (`  ⎿  `).
+    pub const TOOL_HANG: &str = "     ";
 }
 
 /// What a diff line is, independent of colour: the one place a diff role picks its token.
@@ -209,6 +236,16 @@ impl Emphasis {
     }
 }
 
+/// Dims every cell of `area` (the first step of a cell's fade-in): colour-free, so it holds in every colour mode.
+pub fn dim_area(buf: &mut Buffer, area: Rect) {
+    let area = area.intersection(buf.area);
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            buf[(x, y)].modifier.insert(Emphasis::Dim.modifier());
+        }
+    }
+}
+
 /// Adds an `Emphasis` to a `Style`; the one way surfaces stress text.
 pub trait Stress {
     fn emphasize(self, emphasis: Emphasis) -> Self;
@@ -265,7 +302,7 @@ pub fn sep(theme: &Theme) -> Span<'static> {
 /// never invisible.
 pub fn selected_row_style(theme: &Theme) -> Style {
     let bg = theme.bg(Token::SelectedBg);
-    if theme.mode == ColorMode::NoColor || bg == Color::Reset {
+    if theme.mode == ColorMode::NoColor || !crate::theme::is_set_color(bg) {
         Style::default().add_modifier(Modifier::REVERSED)
     } else {
         Style::default().bg(bg)

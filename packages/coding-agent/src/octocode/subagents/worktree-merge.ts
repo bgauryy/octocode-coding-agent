@@ -1,5 +1,4 @@
-import { execFile, spawn } from "node:child_process";
-import { promisify } from "node:util";
+import { spawn } from "node:child_process";
 import { gitQuiet } from "../../utils/git-run.ts";
 import { heldChanges, mergeRef } from "../worktrees/merge.ts";
 import { ID_PATTERN, REF_PREFIX, repoRoot } from "./worktree-base.ts";
@@ -23,9 +22,16 @@ export async function mergeAgent(
 	const repo = repoRoot(cwd);
 	const ref = await savedRef(repo, agentId);
 	if (!ref) return { ok: false, text: `No isolated changes for ${agentId} (${REF_PREFIX}${agentId} does not exist).` };
+	const oid = (await gitQuiet(repo, ["rev-parse", "--verify", ref]))?.trim();
+	if (!oid) return { ok: false, text: `Could not read ${ref}.` };
 	const merged = await mergeRef(repo, ref, signal);
 	if (!merged.ok) return merged;
-	await gitQuiet(repo, ["update-ref", "-d", ref]);
+	// Delete only the commit that was merged: a ref moved meanwhile (a late save) keeps its newer work.
+	if ((await gitQuiet(repo, ["update-ref", "-d", ref, oid])) === undefined)
+		return {
+			ok: false,
+			text: `Merged ${ref} into ${merged.into}, but could not delete it (it moved or is locked); it is kept for review.`,
+		};
 	return { ok: true, ref, into: merged.into, text: `Merged ${ref} into ${merged.into}.` };
 }
 
@@ -50,6 +56,8 @@ function reverseApplies(repo: string, patch: string): Promise<boolean> {
 		});
 		child.once("error", reject);
 		child.once("close", (code) => resolve(code === 0));
+		// git may exit before reading the patch: the write error is that exit, which `close` reports.
+		child.stdin.on("error", () => {});
 		child.stdin.end(patch);
 	});
 }
@@ -63,10 +71,12 @@ export async function changesInTree(cwd: string, agentId: string): Promise<boole
 	const repo = repoRoot(cwd);
 	const ref = await savedRef(repo, agentId);
 	if (!ref) return false;
-	const { stdout } = await promisify(execFile)("git", ["-C", repo, "diff", "--binary", `HEAD...${ref}`], {
+	// No merge base (an unrelated history) or a failed diff: nothing to compare.
+	const stdout = await gitQuiet(repo, ["diff", "--binary", `HEAD...${ref}`], {
+		raw: true,
 		maxBuffer: 256 * 1024 * 1024,
 	});
-	return stdout.length > 0 && reverseApplies(repo, stdout);
+	return !!stdout && reverseApplies(repo, stdout);
 }
 
 /** Deletes the saved ref of `agentId` without merging it; the ref it deleted, or why there was none. */
@@ -103,7 +113,9 @@ export async function pendingRefs(cwd: string): Promise<string[]> {
 			out
 				.split("\n")
 				.filter(Boolean)
-				.map((ref) => ref.slice(REF_PREFIX.length)),
+				.map((ref) => ref.slice(REF_PREFIX.length))
+				// Nested names belong to other features (`snapshots/`, `qa-baseline/`), not to an agent's result.
+				.filter((id) => !id.includes("/")),
 		),
 	];
 }

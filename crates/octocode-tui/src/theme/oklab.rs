@@ -525,6 +525,28 @@ pub fn rgb_to_ansi256(color: Rgb) -> u8 {
     cube_index as u8
 }
 
+/// The 256-palette index nearest `color` whose contrast with every `(background, floor)` pair holds. The plain nearest
+/// colour stays when it already holds, or when nothing in the palette does.
+pub fn rgb_to_ansi256_readable(color: Rgb, against: &[(Rgb, f64)]) -> u8 {
+    let holds = |index: u8| {
+        let candidate = indexed_to_rgb(index);
+        against
+            .iter()
+            .all(|(background, floor)| wcag_contrast(candidate, *background) >= *floor)
+    };
+    let nearest = rgb_to_ansi256(color);
+    if holds(nearest) {
+        return nearest;
+    }
+    (16..=255u8)
+        .filter(|index| holds(*index))
+        .min_by(|a, b| {
+            color_distance(color, indexed_to_rgb(*a))
+                .total_cmp(&color_distance(color, indexed_to_rgb(*b)))
+        })
+        .unwrap_or(nearest)
+}
+
 const CHROMATIC: [usize; 12] = [1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14];
 const GRAYS: [usize; 4] = [0, 7, 8, 15];
 /// Below this OKLab chroma a colour reads as gray.

@@ -61,10 +61,20 @@ function entryLabel(merged: Fields): string {
 	return typeof item === "string" && item ? item : "(no goal)";
 }
 
+/**
+ * An entry's fields: the top-level defaults under its own. A top-level `item` is never copied (every child would claim
+ * the same item), and a top-level `goal` only fills an entry that names neither its own goal nor an item.
+ */
+function entryFields(defaults: Fields, entry: Fields): Fields {
+	const { item: _item, goal, ...rest } = defaults;
+	const inherits = goal !== undefined && entry.goal === undefined && entry.item === undefined;
+	return { ...rest, ...(inherits ? { goal } : {}), ...entry };
+}
+
 /** Resolve the same per-entry defaults for execution and both display surfaces. */
 export function batchGoals(args: unknown): string[] {
 	const defaults = isRecord(args) ? args : {};
-	return (batchOf(args) ?? []).map((entry) => entryLabel({ ...defaults, ...entry }));
+	return (batchOf(args) ?? []).map((entry) => entryLabel(entryFields(defaults, entry)));
 }
 
 /** The call line of a batch, one goal per entry; `tool.ts` wraps it, so the SDK entry does not reach the TUI here. */
@@ -104,7 +114,7 @@ export async function runBatch(
 	// Each entry's goal, its own or the batch default: a row names it whether the entry ran, was refused or crashed.
 	const goals = batchGoals(fields);
 	const runs = tasks.map(async (entry, index): Promise<Outcome> => {
-		const merged = { ...defaults, ...entry };
+		const merged = entryFields(defaults, entry);
 		const goal = goals[index] ?? "(no goal)";
 		const foreign = Object.keys(entry).filter((field) => !allowed.has(field));
 		if (foreign.length > 0) throw new Error(`does not take ${foreign.join(", ")}.`);
@@ -161,7 +171,7 @@ export async function runBatch(
 	const usage = metered.length ? emptyUsage() : undefined;
 	if (usage) for (const each of metered) addUsage(usage, each.usage);
 	return {
-		...(outcomes.some((each) => !each.ok || each.isError) ? { isError: true } : {}),
+		...(outcomes.every((each) => !each.ok || each.isError) ? { isError: true } : {}),
 		...(usage ? { usage } : {}),
 		content: [{ type: "text", text }],
 		details: {

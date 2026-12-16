@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::protocol::{BacklogCounts, HostMeta, WarningEntry};
@@ -36,7 +36,7 @@ use crate::store::Store;
 use crate::text::home_tilde;
 use crate::text::sanitize::sanitized;
 use crate::text::{line_width, truncate_line};
-use crate::theme::color_mode::{ColorMode, degrade};
+use crate::theme::color_mode::ColorMode;
 use crate::theme::effects::gradient_at;
 use crate::theme::oklab::{Rgb, mix_oklch};
 use crate::theme::{Theme, Token, glyphs};
@@ -138,7 +138,7 @@ impl BacklogRow {
     }
 }
 
-/// How many actionable entries the collapsed summary names (`COLLAPSED_ENTRIES` in `warning-summary.ts`).
+/// How many actionable entries the collapsed summary names.
 const COLLAPSED_ENTRIES: usize = 2;
 
 /// One line of the warnings summary.
@@ -332,7 +332,7 @@ fn summary_lines(theme: &Theme, summary: &Summary, fit: usize) -> Vec<Line<'stat
     lines
 }
 
-/// One kind of the status strip (`StatusStrip` in `startup-strip.ts`): `Skills ✓ 17`.
+/// One kind of the status strip: `Skills ✓ 17`.
 #[derive(Debug, Clone, PartialEq)]
 struct StripKind {
     label: String,
@@ -564,7 +564,7 @@ fn art_row(
 ) -> Line<'static> {
     let paint = |rgb: Rgb| {
         Style::default()
-            .fg(degrade(Color::Rgb(rgb.0, rgb.1, rgb.2), theme.mode))
+            .fg(theme.degrade_rgb(rgb))
             .emphasize(crate::ui::design::Emphasis::Strong)
     };
     let mut spans: Vec<Span<'static>> = Vec::new();
@@ -983,7 +983,7 @@ mod tests {
     use super::*;
     use crate::protocol::{BacklogStates, StartupInfo, StripEntry, WarningEntry, WarningFix};
     use crate::text::str_width;
-    use ratatui::style::Modifier;
+    use ratatui::style::{Color, Modifier};
 
     fn store(startup: Option<(&str, bool)>) -> Store {
         let mut store = Store::new();

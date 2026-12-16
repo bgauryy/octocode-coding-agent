@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { APPLICATION_NOTICE_MODEL_STALL } from "@octocodeai/octocode-contracts";
 import { getApplicationPortForSession, getWarningRegistry } from "../../core/application/index.ts";
 import { modelWaitText } from "../../core/agent-session/model-wait.ts";
 import type { FeatureContext, FeatureSetup } from "../../core/features/index.ts";
@@ -42,6 +43,6 @@ export function registerWebNotices(api: FeatureSetup): void {
 		const message = `${modelWaitText(event.idleMs)}${model}`;
 		publishUserNotice(api.channels, { type: "model_stalled", title: "Octocode: model not answering", message });
 		recordNotice(message, "warning");
-		portOf(ctx)?.publishNotice(message, "warning");
+		portOf(ctx)?.publishNotice(message, "warning", APPLICATION_NOTICE_MODEL_STALL);
 	});
 }

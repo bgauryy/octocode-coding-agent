@@ -176,7 +176,7 @@ pub fn type_in(query: &mut String, key: &KeyEvent) -> bool {
     }
 }
 
-/// Appends a paste to `query` as one line of search text (`list-view.ts`): line breaks and tabs become spaces, other
+/// Appends a paste to `query` as one line of search text: line breaks and tabs become spaces, other
 /// controls go. Returns whether it changed.
 pub fn paste_into(query: &mut String, text: &str) -> bool {
     let line: String = crate::text::sanitize::sanitize_terminal_text(text)
@@ -817,7 +817,7 @@ fn skip_columns(line: &Line<'static>, columns: usize) -> Line<'static> {
 }
 
 /// The spans of a selected row's first line: the accented spans take the selected-row gradient (the flat accent where
-/// the terminal has none), the others keep their style (`theme/gradients.ts` `selectedRow`).
+/// the terminal has none), the others keep their style.
 fn selected_spans(
     theme: &crate::theme::Theme,
     line: &Line<'static>,
@@ -1123,7 +1123,7 @@ impl<S: PickSource> Layer for PickerLayer<S> {
         let count = self.count(store);
         self.selected = self.selected.min(count.saturating_sub(1));
         let searchable = self.source.placeholder().is_some();
-        // The cancel key clears a typed query before it cancels (`list-view.ts`); an open input of the source closes
+        // The cancel key clears a typed query before it cancels; an open input of the source closes
         // first.
         if searchable && !self.source.editing() && is_cancel(store, key) && !self.query.is_empty() {
             let before = self.current(store);

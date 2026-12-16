@@ -1,4 +1,4 @@
-//! Column helpers (`theme/columns.ts`): text laid out in columns for a width, shared by every surface that prints a
+//! Column helpers: text laid out in columns for a width, shared by every surface that prints a
 //! table or a label/value list as plain text (`notice.rs` cuts its `label  value` rows with it).
 //!
 //! A row is never wrapped: when the rows are wider than `width`, the widest column that may

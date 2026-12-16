@@ -12,15 +12,35 @@ import { isSyntheticPath } from "./source-info.ts";
 export interface CrashRecord {
 	timestamp: string;
 	version: string;
-	kind: "uncaught_exception" | "fatal_error";
+	/**
+	 * `recovered`: an error caught at a host boundary; the session went on. `host_exit`: the terminal client saw the
+	 * host process die outside JavaScript (a signal, an abort, a native crash); the client's launcher writes it
+	 * (`crates/octocode-tui/src/crash_log.rs` mirrors this file's format; `fixtures/crash-log/` holds its records).
+	 */
+	kind: "uncaught_exception" | "fatal_error" | "recovered" | "host_exit";
 	message: string;
+	/** The host boundary that caught a `recovered` error. */
+	boundary?: string;
+	/** How many times a `recovered` error happened, when its repeats were folded into one record. */
+	count?: number;
 	stack: string | null;
 	sessionFile: string | null;
 	cwd: string;
 	notified?: boolean;
+	/** The session the record belongs to, when the writer knew it (the terminal client's records). */
+	sessionId?: string | null;
+	/** `host_exit`: the signal that ended the host, or its exit code when it was not a signal. */
+	signal?: number | null;
+	exitCode?: number | null;
+	/** `host_exit`: the end of the host's stderr, bounded by the writer. */
+	stderrTail?: string;
 }
 
 const MAX_CRASH_RECORDS = 5;
+/** Recovered errors are kept apart from crashes, so a storm of them never pushes a crash out of the log. */
+const MAX_RECOVERED_RECORDS = 50;
+const MAX_RECOVERED_MESSAGE = 2_000;
+const MAX_RECOVERED_STACK = 8_000;
 const MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 
 function crashLogPath(agentDir = getAgentDir()): string {
@@ -179,7 +199,50 @@ export function recordCrash(
 			sessionFile: crash.sessionFile ?? null,
 			cwd: crash.cwd,
 		};
-		updateCrashLog(path, (records) => [...records, record].slice(-MAX_CRASH_RECORDS));
+		updateCrashLog(path, (records) => keepNewest([...records, record]));
+		return record;
+	} catch {
+		return undefined;
+	}
+}
+
+/** The newest crashes and, apart from them, the newest recovered errors, in their recorded order. */
+function keepNewest(records: CrashRecord[]): CrashRecord[] {
+	const recovered = records.filter((record) => record.kind === "recovered");
+	const crashes = records.filter((record) => record.kind !== "recovered").slice(-MAX_CRASH_RECORDS);
+	const keep = new Set([...crashes, ...recovered.slice(-MAX_RECOVERED_RECORDS)]);
+	return records.filter((record) => keep.has(record));
+}
+
+/**
+ * Best-effort record of an error a host boundary caught and the session survived. It is marked announced (the user
+ * saw it as a notice), bounded in size, and never throws: a log that cannot be written returns `undefined`.
+ */
+export function recordRecovered(
+	recovered: {
+		boundary: string;
+		message: string;
+		stack: string | null;
+		count?: number;
+		sessionFile?: string;
+		cwd: string;
+	},
+	path = crashLogPath(),
+): CrashRecord | undefined {
+	try {
+		const record: CrashRecord = {
+			timestamp: new Date().toISOString(),
+			version: VERSION,
+			kind: "recovered",
+			boundary: recovered.boundary,
+			message: redactSecrets(recovered.message).slice(0, MAX_RECOVERED_MESSAGE),
+			stack: recovered.stack === null ? null : redactSecrets(recovered.stack).slice(0, MAX_RECOVERED_STACK),
+			...(recovered.count !== undefined && recovered.count > 1 ? { count: recovered.count } : {}),
+			sessionFile: recovered.sessionFile ?? null,
+			cwd: recovered.cwd,
+			notified: true,
+		};
+		updateCrashLog(path, (records) => keepNewest([...records, record]));
 		return record;
 	} catch {
 		return undefined;

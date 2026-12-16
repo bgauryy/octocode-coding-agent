@@ -10,9 +10,7 @@ import {
 	type ApplicationHistory,
 	type ApplicationMessage,
 	type ApplicationNoticeLevel,
-	type ApplicationOperation,
-	type ApplicationOperationArgs,
-	type ApplicationOperationResult,
+	type ApplicationNoticeTopic,
 	type ApplicationReceipt,
 	type ApplicationSnapshot,
 	type LocalApplicationPort,
@@ -51,14 +49,16 @@ import { RustFrameStream } from "./service/rust-stream.ts";
 import { SlimFeed, withoutPartial } from "./service/slim-feed.ts";
 import { countedApplicationState } from "./service/state-source.ts";
 import type { ApplicationStateSource } from "./state.ts";
-import type { ApplicationReceiptStore, ToolOutputProjector } from "./service/types.ts";
+import type {
+	ApplicationReceiptStore,
+	OperationArgs,
+	OperationName,
+	OperationResult,
+	ToolOutputProjector,
+} from "./service/types.ts";
 import { createApplicationState, initialApplicationState } from "./state.ts";
 import { terminalCommandsFor } from "./terminal-commands.ts";
 import { getWarningRegistry } from "./warnings.ts";
-
-type Method = ApplicationOperation<ApplicationOperations>;
-type Args<K extends Method> = ApplicationOperationArgs<ApplicationOperations, K>;
-type Result<K extends Method> = ApplicationOperationResult<ApplicationOperations, K>;
 
 /**
  * The application port of a session whose frames, events, transcript and activities the Rust projection makes
@@ -258,10 +258,10 @@ export class RustApplicationService implements LocalApplicationPort<AgentSession
 		});
 	}
 
-	/** Shows a notice the session's UI showed; an identical one sent just before is dropped. */
-	publishNotice(text: string, level: ApplicationNoticeLevel): void {
+	/** Shows a notice the session's UI showed; an identical one sent just before is dropped. `topic` marks a notice a client draws itself. */
+	publishNotice(text: string, level: ApplicationNoticeLevel, topic?: ApplicationNoticeTopic): void {
 		if (this.disposed) throw new Error("Application service is closed");
-		this.delivery.run(() => this.feedStep(() => this.projection.notice(text, level)));
+		this.delivery.run(() => this.feedStep(() => this.projection.notice(text, level, topic)));
 	}
 
 	/** False once publishing closed the service. */
@@ -342,7 +342,7 @@ export class RustApplicationService implements LocalApplicationPort<AgentSession
 		return this.delivery.subscribeNative(listener, onError);
 	}
 
-	invoke<K extends Method>(operation: K, ...args: Args<K>): Result<K> {
+	invoke<K extends OperationName>(operation: K, ...args: OperationArgs<K>): OperationResult<K> {
 		if (this.disposed) throw new Error("Application service is closed");
 		return invokeProjected(
 			this.session,

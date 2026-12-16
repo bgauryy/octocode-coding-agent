@@ -7,6 +7,7 @@
 
 import type { ApiKeyHostOption, Credential, Provider } from "@octocodeai/octocode-ai";
 import { builtinProviders } from "@octocodeai/octocode-ai/providers/all";
+import { clipText } from "@octocodeai/octocode-common/clip";
 import type { ProviderAuthMethods, ProviderCredentialStatus } from "@octocodeai/octocode-contracts/config";
 import type { KeychainBackend } from "../../core/auth-storage/keychain.ts";
 import {
@@ -88,17 +89,20 @@ export function effectiveBaseUrl(
 	saved: SavedHost | undefined,
 	custom: CustomProviderInfo | undefined,
 ): ProviderCredentialStatus["baseUrl"] {
-	if (saved)
+	if (saved?.baseUrl)
 		return {
-			url: saved.baseUrl,
+			url: clipText(saved.baseUrl, 512),
 			source: "saved",
-			...(saved.region ? { region: saved.region } : {}),
-			...(saved.api ? { api: saved.api } : {}),
+			...(saved.region ? { region: clipText(saved.region, 64) } : {}),
+			...(saved.api ? { api: clipText(saved.api, 64) } : {}),
 		};
-	if (custom?.baseUrl && !definition) return { url: custom.baseUrl, source: "models-json" };
-	if (definition?.baseUrl) return { url: definition.baseUrl, source: "default" };
+	if (custom?.baseUrl && !definition) return { url: clipText(custom.baseUrl, 512), source: "models-json" };
+	if (definition?.baseUrl) return { url: clipText(definition.baseUrl, 512), source: "default" };
 	return undefined;
 }
+
+const clampModelLimit = (value: number, fallback: number): number =>
+	Number.isFinite(value) ? Math.min(100_000_000, Math.max(1, Math.round(value))) : fallback;
 
 /** What the page can edit on a custom provider of Octocode's models.json; undefined for any other provider. */
 export function customEdit(
@@ -107,10 +111,19 @@ export function customEdit(
 ): ProviderCredentialStatus["customEdit"] {
 	if (definition || !custom?.own) return undefined;
 	return {
-		models: custom.models.slice(0, 64).map((id) => ({
-			id,
-			contextWindow: (custom.limits[id] ?? DEFAULT_MODEL_LIMITS).contextWindow,
-			maxOutput: (custom.limits[id] ?? DEFAULT_MODEL_LIMITS).maxTokens,
-		})),
+		models: custom.models
+			.filter((id) => id.length > 0)
+			.slice(0, 64)
+			.map((id) => ({
+				id: clipText(id, 256),
+				contextWindow: clampModelLimit(
+					(custom.limits[id] ?? DEFAULT_MODEL_LIMITS).contextWindow,
+					DEFAULT_MODEL_LIMITS.contextWindow,
+				),
+				maxOutput: clampModelLimit(
+					(custom.limits[id] ?? DEFAULT_MODEL_LIMITS).maxTokens,
+					DEFAULT_MODEL_LIMITS.maxTokens,
+				),
+			})),
 	};
 }

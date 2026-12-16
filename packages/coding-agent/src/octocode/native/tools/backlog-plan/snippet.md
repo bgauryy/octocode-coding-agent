@@ -1,1 +1,1 @@
-File work, follow-ups, failures, requests; edit, list, count
+Plan requests as items, file follow-ups; edit, list, count

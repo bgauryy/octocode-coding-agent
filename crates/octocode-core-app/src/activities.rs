@@ -815,15 +815,17 @@ impl Activities {
         self.put(&input, identity, Some(&id), assets)
     }
 
-    /// A notice the session's UI showed, as a live activity; nothing when the same notice was sent just before.
+    /// A notice the session's UI showed, as a live activity (`topic`: what a client that treats it apart keys on);
+    /// nothing when the same notice was sent just before.
     pub fn notice(
         &mut self,
         text: &str,
         level: &str,
+        topic: Option<&str>,
         now: u64,
         assets: &mut dyn Assets,
     ) -> Result<Option<Value>, AssetError> {
-        let key = format!("{level}\n{text}");
+        let key = format!("{level}\n{}\n{text}", topic.unwrap_or(""));
         if self
             .noticed
             .get(&key)
@@ -837,7 +839,10 @@ impl Activities {
         let input = ActivityData {
             kind: "notice".to_owned(),
             text: text.to_owned(),
-            data: Some(json!({ "level": level })),
+            data: Some(match topic {
+                Some(topic) => json!({ "level": level, "topic": topic }),
+                None => json!({ "level": level }),
+            }),
             failed: level == "error",
         };
         let identity = vec![

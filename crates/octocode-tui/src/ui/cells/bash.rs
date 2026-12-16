@@ -434,7 +434,7 @@ pub fn outcome_parts(header: &str) -> (String, Option<f64>, Option<String>) {
     (text, seconds.filter(|ms| *ms >= 1000.0), path)
 }
 
-/// Shell output as a terminal shows it (`bash-execution.ts` `appendOutput`): CRLF is one break, and a CR redraws its
+/// Shell output as a terminal shows it: CRLF is one break, and a CR redraws its
 /// line, so only the text after the last one stays (progress bars). A CR that ends the output redraws nothing.
 pub fn overwrite_carriage_returns(output: &str) -> std::borrow::Cow<'_, str> {
     if !output.contains('\r') {
@@ -1218,8 +1218,8 @@ mod tests {
             panic!("not a message");
         };
         let (tick, next) = animation(message, &ctx).unwrap_or_else(|| panic!("animates"));
-        assert_eq!(tick, 2);
-        assert_eq!(next, Duration::from_millis(150));
+        assert_eq!(tick, 3);
+        assert_eq!(next, Duration::from_millis(30));
         // Unfocused, the spinner keeps going on the slower 500 ms grid.
         let mut unfocused = ctx;
         unfocused.focused = false;

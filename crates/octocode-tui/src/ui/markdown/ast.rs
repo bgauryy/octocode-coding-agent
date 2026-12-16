@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event, Options, Parser, Tag};
+use pulldown_cmark::{Alignment, BlockQuoteKind, CodeBlockKind, Event, Options, Parser, Tag};
 
 /// A GitHub alert kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +92,7 @@ pub struct Item {
 pub struct Table {
     pub header: Vec<Vec<Inline>>,
     pub rows: Vec<Vec<Vec<Inline>>>,
+    pub align: Vec<Alignment>,
     /// The table's source, for the narrow-width fallback.
     pub raw: String,
 }
@@ -370,7 +371,7 @@ impl<'a> Builder<'a> {
         )
     }
 
-    /// A display-math block opening at `line` (`latexBlock` in `parser.ts`): the index of its last line and its
+    /// A display-math block opening at `line`: the index of its last line and its
     /// source, trimmed. A closed block ends at the line of its closing `$$` or `\]`; an unclosed `\[`, or an unclosed
     /// `$$` whose text looks like math, runs to the end of the paragraph.
     fn display_math(&self, lines: &[SourceLine], line: usize) -> Option<(usize, String)> {
@@ -611,7 +612,7 @@ impl<'a> Builder<'a> {
                 Some(node(Block::Code { lang, text }, range))
             }
             Tag::List(start) => Some(self.list(start, range)),
-            Tag::Table(_) => Some(self.table(range)),
+            Tag::Table(align) => Some(self.table(align, range)),
             Tag::HtmlBlock => {
                 let mut raw = String::new();
                 while let Some((event, _)) = self.peek().cloned() {
@@ -685,7 +686,7 @@ impl<'a> Builder<'a> {
         )
     }
 
-    fn table(&mut self, range: Range<usize>) -> BlockNode {
+    fn table(&mut self, align: Vec<Alignment>, range: Range<usize>) -> BlockNode {
         let mut header = Vec::new();
         let mut rows: Vec<Vec<Vec<Inline>>> = Vec::new();
         while let Some((event, _)) = self.peek().cloned() {
@@ -706,7 +707,15 @@ impl<'a> Builder<'a> {
         }
         self.skip_end();
         let raw = self.src[range.clone()].trim_end().to_string();
-        node(Block::Table(Table { header, rows, raw }), range)
+        node(
+            Block::Table(Table {
+                header,
+                rows,
+                align,
+                raw,
+            }),
+            range,
+        )
     }
 
     fn cells(&mut self) -> Vec<Vec<Inline>> {
@@ -869,8 +878,14 @@ fn looks_like_pending_math(text: &str) -> bool {
         .any(|pair| pair[0] == b'\\' && pair[1].is_ascii_alphabetic())
         || text
             .chars()
-            .any(|ch| "_^=+*/<>()[]|±≤≥≠≈∈→⇒∞∫∑√-".contains(ch))
+            .any(|ch| "_^=+*/<>()[]|-".contains(ch) || MATH_SYMBOLS.contains(&ch))
 }
+
+/// Math symbols that mark pending `$…$` text: ± ≤ ≥ ≠ ≈ ∈ → ⇒ ∞ ∫ ∑ √.
+const MATH_SYMBOLS: [char; 12] = [
+    '\u{b1}', '\u{2264}', '\u{2265}', '\u{2260}', '\u{2248}', '\u{2208}', '\u{2192}', '\u{21d2}',
+    '\u{221e}', '\u{222b}', '\u{2211}', '\u{221a}',
+];
 
 /// `isEscaped`: an odd number of backslashes before `index`.
 fn is_escaped(source: &str, index: usize) -> bool {

@@ -1,0 +1,13 @@
+---
+source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
+expression: style_runs(&harness)
+---
+19   0..100 fg=#c084fc bg=- NONE
+20   0..1   fg=#c084fc bg=- NONE
+20   2..3   fg=- bg=- REVERSED
+20   4..55  fg=#a7b0bc bg=- NONE
+20  99..100 fg=#c084fc bg=- NONE
+21   0..100 fg=#c084fc bg=- NONE
+23   0..1   fg=#8b949e bg=- NONE
+23   2..10  fg=#c084fc bg=- NONE
+23  84..100 fg=#8b949e bg=- NONE

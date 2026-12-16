@@ -3,7 +3,7 @@
 //! ranges, and the three-row box with its buttons.
 //!
 //! The corpus of a cell joins its rows with single spaces, so a match found across a
-//! wrap maps back to one segment per row (`search-corpus.ts`, `search-matches.ts`). Rows a rich block draws are not
+//! wrap maps back to one segment per row. Rows a rich block draws are not
 //! indexed; folded blocks are not searched, and the box says so when nothing matched (`No matches · collapsed
 //! blocks not searched`).
 
@@ -799,7 +799,7 @@ fn input_spans(query: &str, cursor: usize, width: usize, base: Style) -> Vec<Spa
     spans
 }
 
-/// The three rows of the search box at `width` (`search-index.ts` `render`). `previous_key` and `next_key` are the
+/// The three rows of the search box at `width`. `previous_key` and `next_key` are the
 /// bound keys (`None` shows `Unbound`).
 pub fn render_box(
     width: u16,

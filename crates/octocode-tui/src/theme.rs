@@ -16,7 +16,10 @@
 //! Everything a frame would otherwise recompute is resolved once per theme (`build`): the degraded colours, the
 //! static gradients and the brand spinner styles.
 
+pub mod ansi16;
 pub mod color_mode;
+#[cfg(test)]
+mod contrast;
 pub mod effects;
 pub mod glyphs;
 pub mod oklab;
@@ -89,6 +92,60 @@ fn guessed_defaults(appearance: Appearance) -> (Rgb, Rgb) {
     }
 }
 
+/// The terminal background to keep contrast against while the terminal has not reported one: the lighter of the dark
+/// and the darker of the light terminals in common use, so a pass here holds on plain black and white as well.
+pub fn contrast_reference(appearance: Appearance) -> Rgb {
+    match appearance {
+        Appearance::Dark => Rgb(0x1e, 0x1e, 0x1e),
+        Appearance::Light => Rgb(0xf0, 0xf0, 0xf0),
+    }
+}
+
+/// The key semantic tokens take their hand-picked ANSI colour in 16 colours (`ansi16::reduce`).
+fn pin_ansi16(raw: &[ThemeColor], colors: &mut [Color], appearance: Appearance) {
+    for &token in Token::ALL {
+        if let ThemeColor::Rgb(rgb) = raw[token.index()]
+            && let Some(index) = ansi16::reduce(token, rgb, appearance)
+        {
+            colors[token.index()] = color_mode::degrade(Color::Indexed(index), ColorMode::Ansi16);
+        }
+    }
+}
+
+/// The colour reduction to 256 colours moves a colour to the nearest cube entry, which can cost it its contrast. A
+/// foreground token whose reduced colour falls under its floor on the terminal background or on a band it is drawn on
+/// takes the nearest palette colour that holds instead.
+fn keep_readable(raw: &[ThemeColor], colors: &mut [Color], terminal_background: Rgb) {
+    let band_rgb = |colors: &[Color], band: Token| match raw[band.index()] {
+        ThemeColor::Default => None,
+        _ => color_mode::color_rgb(colors[band.index()]),
+    };
+    for &token in Token::ALL {
+        if token.slot() != Slot::Foreground {
+            continue;
+        }
+        let ThemeColor::Rgb(rgb) = raw[token.index()] else {
+            continue;
+        };
+        if token.is_lane() {
+            continue;
+        }
+        let floor = token.contrast_floor();
+        let mut against: Vec<(Rgb, f64)> = token
+            .bands()
+            .iter()
+            .filter_map(|band| band_rgb(colors, *band))
+            .map(|band| (band, floor))
+            .collect();
+        if !token.is_band_text() {
+            against.push((terminal_background, floor));
+        }
+        if !against.is_empty() {
+            colors[token.index()] = Color::Indexed(oklab::rgb_to_ansi256_readable(rgb, &against));
+        }
+    }
+}
+
 /// The palette colours asked for (OSC 4).
 pub const PALETTE_SIZE: usize = 16;
 
@@ -154,6 +211,11 @@ pub enum ThemeColor {
     Rgb(Rgb),
     /// A 256-palette index.
     Indexed(u8),
+}
+
+/// Whether a ratatui `Color` is explicitly set (anything other than `Color::Reset`).
+pub const fn is_set_color(color: Color) -> bool {
+    !matches!(color, Color::Reset)
 }
 
 impl ThemeColor {
@@ -228,7 +290,7 @@ pub struct Theme {
     /// The appearance the theme declares or its colours show; `None` follows the terminal.
     own_appearance: Option<Appearance>,
     terminal: TerminalColors,
-    /// Built once per theme (`theme/gradients.ts` keeps one painter per theme and terminal colours).
+    /// Built once per theme.
     selected: Option<Gradient>,
     rule: Option<Gradient>,
     search_match: Option<Gradient>,
@@ -505,10 +567,19 @@ impl Theme {
                 }
             })
             .collect();
-        let colors = raw
+        let mut colors: Vec<Color> = raw
             .iter()
             .map(|color| color_mode::degrade(color.to_color(), mode))
             .collect();
+        if mode == ColorMode::Ansi16 {
+            pin_ansi16(&raw, &mut colors, appearance);
+        }
+        if mode == ColorMode::Ansi256 {
+            let reference = terminal
+                .background
+                .unwrap_or_else(|| contrast_reference(appearance));
+            keep_readable(&raw, &mut colors, reference);
+        }
         let mut theme = Self {
             name,
             appearance,
@@ -589,6 +660,12 @@ impl Theme {
     #[cfg(test)]
     pub fn terminal(&self) -> TerminalColors {
         self.terminal
+    }
+
+    /// Degrades an sRGB colour to this theme's active `ColorMode` (OKLab perceptual nearest in 256/16-colour,
+    /// `Color::Reset` under `NO_COLOR`).
+    pub fn degrade_rgb(&self, rgb: Rgb) -> Color {
+        color_mode::degrade(Color::Rgb(rgb.0, rgb.1, rgb.2), self.mode)
     }
 
     /// The token's colour, degraded to the colour mode.

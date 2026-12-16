@@ -1,3 +1,4 @@
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { isRustCoreNapiAvailable } from "../../../core/rust-core/napi-bridge.ts";
 import { SharedRuntime } from "../../../core/rust-core/shared-runtime.ts";
 import "./native-hooks.ts";
@@ -110,18 +111,29 @@ export class RustPoolExecutor implements SubagentExecutor {
 	 * next request and every later one are made without tools.
 	 */
 	steer(runId: string, content: string, options: { readonly toolChoice?: "none" } = {}): boolean {
-		const child = this.#active.get(runId);
-		if (!child || this.#runtime.handle === undefined) return false;
-		void child.host.steer(content, options).catch(() => undefined);
+		const child = this.#deliverable(runId);
+		if (!child) return false;
+		void child.host.steer(content, options).catch((error: unknown) => this.#deliveryFailed("steer", runId, error));
 		return true;
 	}
 
 	/** Queues `content` as a follow-up: another turn once pooled run `runId` would otherwise settle. */
 	followUp(runId: string, content: string): boolean {
-		const child = this.#active.get(runId);
-		if (!child || this.#runtime.handle === undefined) return false;
-		void child.host.followUp(content).catch(() => undefined);
+		const child = this.#deliverable(runId);
+		if (!child) return false;
+		void child.host.followUp(content).catch((error: unknown) => this.#deliveryFailed("follow-up", runId, error));
 		return true;
+	}
+
+	/** The live child of `runId` when the pool can still deliver to it: not closing, the runtime running. */
+	#deliverable(runId: string): ActiveChild | undefined {
+		if (this.#lifetime.signal.aborted || this.#runtime.handle === undefined) return undefined;
+		return this.#active.get(runId);
+	}
+
+	/** A queued message the child never got: said once as a warning, never thrown into the caller that already moved on. */
+	#deliveryFailed(kind: string, runId: string, error: unknown): void {
+		process.emitWarning(`The ${kind} for pooled run ${runId} was not delivered: ${errorMessage(error)}`);
 	}
 
 	/** The cache ledger entry of agent `agentId`'s live run: what its replies reported so far, or the earlier run's facts it continues. */

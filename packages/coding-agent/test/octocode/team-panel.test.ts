@@ -536,6 +536,22 @@ describe("background subagents in the footer", () => {
 		expect(ctx.ui.statuses.get("octocode-running")).toBeUndefined();
 		team.stop();
 	});
+
+	it("counts a child resumed after it stopped with the previous process, not its stale stopped row", () => {
+		const f = fakeHost();
+		const team = new Team(f.api, { OCTOCODE_AGENT_DB: path.join(tmp(), "none", "team.sqlite") });
+		const ctx = fakeCtx({ cwd: tmp() });
+		team.start(ctx);
+		const view = new AgentsView(team);
+		view.start(ctx);
+		view.restoreFinished([
+			{ member: member("general-1a2b"), end: { outcome: "stopped", headline: "stopped with the session" } },
+		]);
+		view.setBackground(["general-1a2b"]);
+		expect(ctx.ui.statuses.get("octocode-running")).toBe("🐙 1 agent");
+		view.stop(ctx);
+		team.stop();
+	});
 });
 
 describe("the subagent list: a head row and an action row per live agent", () => {

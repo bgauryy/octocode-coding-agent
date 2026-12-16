@@ -35,7 +35,7 @@ impl WheelLines {
     }
 }
 
-/// Wheel events to line counts (`packages/tui/src/wheel-scroll.ts`): an isolated event moves three lines; faster
+/// Wheel events to line counts: an isolated event moves three lines; faster
 /// notches move more on terminals that do not accelerate; terminals that accelerate themselves get a flick
 /// detector. The lines of one 60 Hz frame move at most 24 together, the rest waits for the next frame.
 #[derive(Debug, Clone)]

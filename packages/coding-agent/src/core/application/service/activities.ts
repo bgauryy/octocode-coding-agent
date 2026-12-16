@@ -7,6 +7,7 @@ import {
 	type ApplicationActivity,
 	type ApplicationHistory,
 	type ApplicationNoticeLevel,
+	type ApplicationNoticeTopic,
 } from "@octocodeai/octocode-contracts";
 import type { AgentSessionEvent } from "../../agent-session/types.ts";
 import type { SessionEntry } from "../../session-manager.ts";
@@ -169,14 +170,24 @@ export class ApplicationActivities {
 		return cloneDisplay(activity);
 	}
 	/** A notice the session's UI showed, as a live activity; undefined when the same notice was sent just before. */
-	notice(text: string, level: ApplicationNoticeLevel, now = Date.now()): ApplicationActivity | undefined {
-		const key = `${level}\n${text}`;
+	notice(
+		text: string,
+		level: ApplicationNoticeLevel,
+		now = Date.now(),
+		topic?: ApplicationNoticeTopic,
+	): ApplicationActivity | undefined {
+		const key = `${level}\n${topic ?? ""}\n${text}`;
 		const last = this.noticed.get(key);
 		if (last !== undefined && now - last < APPLICATION_NOTICE_REPEAT_MS) return undefined;
 		for (const [seen, at] of this.noticed) if (now - at >= APPLICATION_NOTICE_REPEAT_MS) this.noticed.delete(seen);
 		this.noticed.set(key, now);
 		return this.put(
-			{ kind: APPLICATION_NOTICE_KIND, text, data: { level }, ...(level === "error" ? { failed: true } : {}) },
+			{
+				kind: APPLICATION_NOTICE_KIND,
+				text,
+				data: topic ? { level, topic } : { level },
+				...(level === "error" ? { failed: true } : {}),
+			},
 			{ id: `notice:${randomUUID()}`, at: now, source: "live" },
 		);
 	}

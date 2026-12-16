@@ -41,8 +41,9 @@ maybe("rust napi fs index", () => {
 		write("a/z.ts", "z");
 		write(".git/config", "x");
 		write("node_modules/p/index.js", "x");
+		write("Cargo.toml", '[package]\nname = "t"\n');
 		write("target/debug/out", "x");
-		expect(await api().listWorkspaceFiles(dir)).toEqual(["a/z.ts", "b.txt"]);
+		expect(await api().listWorkspaceFiles(dir)).toEqual(["Cargo.toml", "a/z.ts", "b.txt"]);
 	});
 
 	it("caps listed entries", async () => {

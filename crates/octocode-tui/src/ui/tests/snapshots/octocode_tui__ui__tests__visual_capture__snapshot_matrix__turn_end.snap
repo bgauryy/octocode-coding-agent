@@ -1,0 +1,24 @@
+---
+source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
+expression: text
+---
+||
+|▄██▄ █▀█ █▀▀ ▀█▀ █▀█ █▀▀ █▀█ █▀▄ █▀▀|
+|▀▌▐▀ █▄█ █▄▄  █  █▄█ █▄▄ █▄█ █▄▀ ██▄|
+|v1.3.0 beta · demo-model · report issues: github.com/bgauryy/octocodecode/issues|
+| ▲ Done 4m12s · waited 1m05s · 23 tools · 3 files +1 ~2 (+88 −12) · 2 agents · $0.41 · cache 61% · /rewind · ▲ 1 open|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+|╭── octocode ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮|
+|│                                                                                                                      │|
+|╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯|
+|~/…/crates/octocode-tui ⎇ main · workspace · shift+tab     ctx ▰▱▱▱▱▱▱▱ 12% of 200k · 8.9k tok · 33% cached     Σ ≈$0.42|
+|○ demo-model:medium · demo                                                      demo mode · /model · /resume · … /status|

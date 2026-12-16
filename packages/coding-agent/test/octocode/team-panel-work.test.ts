@@ -249,6 +249,21 @@ describe("typed counts and the footer", () => {
 		expect(heard).toBe(3);
 	});
 
+	it("counts a foreground subagent that has no team row in the footer's running status", () => {
+		const f = fakeHost();
+		const team = new Team(f.api, { OCTOCODE_AGENT_DB: path.join(tmp(), "none", "team.sqlite") });
+		const ctx = fakeCtx({ cwd: tmp() });
+		team.start(ctx);
+		const view = new AgentsView(team, new RunningWork());
+		view.start(ctx);
+		view.setForeground(["scout-1a2b"]);
+		expect(ctx.ui.statuses.get("octocode-running")).toBe("🐙 1 agent");
+		view.setForeground([]);
+		expect(ctx.ui.statuses.get("octocode-running")).toBeUndefined();
+		view.stop(ctx);
+		team.stop();
+	});
+
 	it("sets the footer's running status from the store, mounts the widget for work alone, and clears both at idle", () => {
 		const f = fakeHost();
 		const team = new Team(f.api, { OCTOCODE_AGENT_DB: path.join(tmp(), "none", "team.sqlite") });

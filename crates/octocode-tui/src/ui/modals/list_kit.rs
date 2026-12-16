@@ -692,7 +692,7 @@ impl ListState {
                 }
             }
             PointerEvent::Scroll { dy, .. } if *dy != 0 => {
-                // One row a notch, never wrapping (`list-view.ts` `handleMouse`).
+                // One row a notch, never wrapping.
                 let wrap = std::mem::replace(&mut self.wrap, false);
                 self.step(if *dy < 0 { -1 } else { 1 }, visible.len());
                 self.wrap = wrap;
@@ -727,7 +727,7 @@ pub fn row_line(
     } else {
         theme.style(label_token)
     };
-    // The selected row's label is the selected-row gradient (`theme/gradients.ts`), the flat accent without one.
+    // The selected row's label is the selected-row gradient, the flat accent without one.
     let label_spans = |label: String| -> Vec<Span<'static>> {
         if selected && !style.plain {
             theme.selected_spans(

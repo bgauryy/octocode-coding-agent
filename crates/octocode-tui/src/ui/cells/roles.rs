@@ -1,4 +1,4 @@
-//! Notice styling roles (`theme/notice.ts`): a command says what it found as a title, label/value rows, warnings and a
+//! Notice styling roles: a command says what it found as a title, label/value rows, warnings and a
 //! hint line, and the terminal colours each part by its role with theme tokens. The text itself stays plain; only the
 //! interactive status line paints it.
 //!

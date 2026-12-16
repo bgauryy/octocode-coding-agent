@@ -460,7 +460,7 @@ fn tables_fit_naturally_and_draw_box_glyphs() {
             "┌───┬────┐",
             "│ a │ bb │",
             "├───┼────┤",
-            "│ 1 │ 2  │",
+            "│ 1 │  2 │",
             "└───┴────┘"
         ]
     );
@@ -633,7 +633,7 @@ fn the_cache_resets_when_the_width_changes() {
     assert_eq!(text(&wide), ["aaa bbb ccc ddd", "", "next"]);
 }
 
-/// Rows the Node renderer (`packages/tui/src/components/markdown.ts` with identity styles, `cwd` `/w`) draws for each
+/// Rows the Node renderer draws for each
 /// source: `(source, width, hyperlinks, user-message options, rows)`, trailing spaces trimmed.
 const NODE_CASES: &[(&str, u16, bool, bool, &[&str])] = &[
     (
@@ -730,7 +730,7 @@ const NODE_CASES: &[(&str, u16, bool, bool, &[&str])] = &[
             "┌───┬────┐",
             "│ a │ bb │",
             "├───┼────┤",
-            "│ 1 │ 2  │",
+            "│ 1 │  2 │",
             "└───┴────┘",
         ],
     ),

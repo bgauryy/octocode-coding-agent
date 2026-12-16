@@ -295,7 +295,7 @@ export const TerminalFooterStateSchema = Type.Object(
 		chip: Type.Optional(PermissionChipSchema),
 		/** Reports and artifacts saved this session (distinct paths) and the newest one's name. Counts only: Rust decides the row. */
 		outputs: Type.Optional(Type.Object({ count: u32(), last: Type.Optional(Type.String()) }, closed)),
-		/** Distinct sources the session consulted, by kind: web pages and searches, files read, MCP tool calls. */
+		/** Distinct sources the session consulted, by kind: web pages and searches, files read (by resolved path), MCP tools used. */
 		sources: Type.Optional(Type.Object({ web: u32(), files: u32(), mcp: u32() }, closed)),
 		/**
 		 * Subagents by state: `live` now, `done` and `failed` since the session began, `mergeReady` isolated results waiting on

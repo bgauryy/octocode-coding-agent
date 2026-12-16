@@ -21,7 +21,8 @@ function usage(cost = 3) {
 }
 
 const taskParameters = Type.Object({
-	goal: Type.String(),
+	goal: Type.Optional(Type.String()),
+	item: Type.Optional(Type.String()),
 	task: Type.String(),
 	background: Type.Optional(Type.Boolean()),
 });
@@ -114,7 +115,7 @@ it("preserves an explicit schema failure and still discovers the dispatched chil
 	expect(children.map((child) => child.id)).toEqual(["batch#1"]);
 });
 
-it("keeps spend and an error signal when one entry refuses and another finishes", async () => {
+it("keeps spend, and flags no error, when one entry is refused and another runs fine", async () => {
 	const { run } = unified(async (id, args) => {
 		if (args.task === "refused") throw new Error("Refused before launch");
 		return result(id, args.goal, { usage: usage() });
@@ -125,9 +126,29 @@ it("keeps spend and an error signal when one entry refuses and another finishes"
 			{ goal: "yes", task: "runs" },
 		],
 	});
-	expect(actual.isError).toBe(true);
+	expect(actual.isError).toBeUndefined();
 	expect(actual.details.batch.map((row: { ok: boolean }) => row.ok)).toEqual([false, true]);
 	expect(actual.usage.cost.total).toBe(3);
+});
+
+it("does not copy a top-level item into every entry, nor a top-level goal over an entry's item", async () => {
+	const seen: Record<string, unknown>[] = [];
+	const { run } = unified(async (id, args) => {
+		seen.push(args);
+		return result(id, args.goal);
+	});
+	await run({
+		item: "B1",
+		goal: "Shared",
+		tasks: [{ task: "a" }, { task: "b", item: "B2" }, { task: "c", goal: "Own" }],
+	});
+	const byTask = Object.fromEntries(seen.map((args) => [args.task as string, args]));
+	expect(byTask.a).not.toHaveProperty("item");
+	expect(byTask.a?.goal).toBe("Shared");
+	expect(byTask.b?.item).toBe("B2");
+	expect(byTask.b).not.toHaveProperty("goal");
+	expect(byTask.c).toMatchObject({ goal: "Own" });
+	expect(byTask.c).not.toHaveProperty("item");
 });
 
 it("adds no spend for background starts before their eventual reports", async () => {
@@ -176,6 +197,27 @@ it("counts dispatched identities once without usage and keeps background launche
 	expect(totals.totals().agents).toBe(3);
 	totals.message({ role: "custom", customType: "octocode-agent-result", details: { id: "batch#1", usage: usage() } });
 	expect(totals.totals()).toMatchObject({ agents: 3, cost: 3 });
+});
+
+it("does not mark the whole batch as an error when some tasks start and one returns isError", async () => {
+	const { run } = unified(async (id, args) => {
+		if (args.task === "reserved") {
+			return { ...result(id, "paths reserved", { details: { id, status: "failed" } }), isError: true };
+		}
+		return result(id, args.goal, { details: { id, status: "background" } });
+	});
+	const partial = await run({
+		tasks: [
+			{ task: "ok", goal: "ok" },
+			{ task: "reserved", goal: "reserved" },
+		],
+	});
+	expect(partial.isError).toBeUndefined();
+	expect(partial.content[0].text).toContain("#1 background:");
+	expect(partial.content[0].text).toContain("#2 failed:");
+
+	const allFailed = await run({ tasks: [{ task: "reserved", goal: "reserved" }] });
+	expect(allFailed.isError).toBe(true);
 });
 
 it("counts wave members once and only charges the digest total", () => {

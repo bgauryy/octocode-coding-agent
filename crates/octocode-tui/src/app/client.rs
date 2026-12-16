@@ -27,7 +27,38 @@ pub struct Client {
     session_rev: u64,
     /// Regular mode: the theme or the session changed, so scrollback is written again (`inline::draw`).
     pub inline_replay: bool,
+    /// Frames in a row whose draw panicked, and the last such kind (`fault_key`): a frame that fails is skipped, shown as an
+    /// error row and noticed once; past `MAX_RENDER_FAULTS` in a row the panic is real (`render_failed`).
+    render_faults: u32,
+    render_error: Option<String>,
+    last_render_fault: Option<String>,
+    /// The crash log a contained render panic is written to; unset (nothing is written) until the event loop sets it.
+    pub crash_log: Option<std::path::PathBuf>,
 }
+
+/// The kind of a render panic: its message with the numbers (indices, sizes, addresses) that change from frame to
+/// frame folded away, so one failure is one kind however its message varies.
+fn fault_key(message: &str) -> String {
+    let mut key = String::with_capacity(message.len());
+    let mut in_number = false;
+    for ch in message.chars() {
+        if ch.is_ascii_hexdigit() && (in_number || ch.is_ascii_digit()) {
+            if !in_number {
+                key.push('#');
+            }
+            in_number = true;
+        } else if in_number && matches!(ch, 'x' | 'X') {
+            // The `x` of `0x..` stays in the number.
+        } else {
+            in_number = false;
+            key.push(ch);
+        }
+    }
+    key
+}
+
+/// Consecutive failed frames the client survives before treating the panic as fatal.
+const MAX_RENDER_FAULTS: u32 = 30;
 
 impl Client {
     pub fn new(store: Store, detected: ColorMode, theme_file: Option<Value>) -> Self {
@@ -48,6 +79,10 @@ impl Client {
             theme_file,
             pending_resize: None,
             inline_replay: false,
+            render_faults: 0,
+            render_error: None,
+            last_render_fault: None,
+            crash_log: None,
         }
     }
 
@@ -205,7 +240,8 @@ impl Client {
     /// One frame: layers whose deadline passed answer themselves first (a confirmation's timeout answers No), then
     /// the draw, then the image bytes visible blocks asked for.
     pub fn render(&mut self, frame: &mut ratatui::Frame<'_>, now: Instant, wall: f64) -> Drawn {
-        self.render_with(now, |client| {
+        let area = frame.area();
+        let drawn = self.render_with(now, |client| {
             ui::draw(
                 frame,
                 &client.store,
@@ -214,7 +250,9 @@ impl Client {
                 now,
                 wall,
             )
-        })
+        });
+        self.paint_render_error(frame.buffer_mut(), area);
+        drawn
     }
 
     /// One frame into `buf` (regular mode's live area), with the same deadlines and image fetches as `render`.
@@ -225,7 +263,7 @@ impl Client {
         now: Instant,
         wall: f64,
     ) -> Drawn {
-        self.render_with(now, |client| {
+        let drawn = self.render_with(now, |client| {
             ui::render_root(
                 &client.store,
                 &client.theme,
@@ -235,10 +273,85 @@ impl Client {
                 now,
                 wall,
             )
-        })
+        });
+        self.paint_render_error(buf, area);
+        drawn
     }
 
-    fn render_with(&mut self, now: Instant, draw: impl FnOnce(&mut Self) -> DrawReport) -> Drawn {
+    /// The failed frame's message on the last row of `area`, over whatever part of the frame was drawn.
+    pub(super) fn paint_render_error(
+        &mut self,
+        buf: &mut ratatui::buffer::Buffer,
+        area: ratatui::layout::Rect,
+    ) {
+        let Some(message) = self.render_error.take() else {
+            return;
+        };
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
+        let text = format!(
+            " Octocode hit an internal drawing error and skipped this frame: {message} — resize terminal or press Ctrl+C"
+        );
+        let style = self.theme.bold(crate::theme::Token::Error);
+        let row = area.y + area.height - 1;
+        buf.set_style(
+            ratatui::layout::Rect::new(area.x, row, area.width, 1),
+            style,
+        );
+        buf.set_stringn(area.x, row, text, usize::from(area.width), style);
+    }
+
+    /// A frame's draw panicked (`terminal::contain`): the frame is skipped, its message is shown on the last row, and the
+    /// first failure of a kind is also noticed in the transcript and written to stderr (which the launcher prints after
+    /// the terminal is restored). The view may be half updated, so a panic that repeats `MAX_RENDER_FAULTS` frames in a
+    /// row is not survived: it is raised again for the panic hook, which restores the terminal and ends the process.
+    // The repeated panic is deliberate: the panic hook restores the terminal and ends the process.
+    #[allow(clippy::panic)]
+    fn render_failed(&mut self, message: String, drawn: &mut Drawn) {
+        self.render_faults += 1;
+        if self.render_faults >= MAX_RENDER_FAULTS {
+            panic!("the frame failed {MAX_RENDER_FAULTS} times in a row: {message}");
+        }
+        // The alternate screen is up, so nothing is printed here: the notice, the row and the crash log say it.
+        let key = fault_key(&message);
+        if self.last_render_fault.as_deref() != Some(key.as_str()) {
+            self.store.notice(
+                NoticeLevel::Error,
+                format!("A frame failed to draw and was skipped: {message}. Logged to fix later."),
+            );
+            self.record_render_panic(&message);
+            self.last_render_fault = Some(key);
+            // The notice is a change to show.
+            drawn.changed = true;
+        }
+        self.render_error = Some(message);
+    }
+
+    /// The first panic of a kind goes to the crash log (`recovered`, boundary `tui-render`); a failure to write it is said.
+    fn record_render_panic(&self, message: &str) {
+        let Some(path) = &self.crash_log else {
+            return;
+        };
+        let record = crate::crash_log::recovered_record(
+            "tui-render",
+            message,
+            self.store.session_id(),
+            &std::env::current_dir()
+                .map(|dir| dir.display().to_string())
+                .unwrap_or_default(),
+            std::time::SystemTime::now(),
+        );
+        if let Err(error) = crate::crash_log::append(path, record) {
+            eprintln!("octocode-tui: the crash log could not be written: {error}");
+        }
+    }
+
+    pub(super) fn render_with(
+        &mut self,
+        now: Instant,
+        draw: impl FnOnce(&mut Self) -> DrawReport,
+    ) -> Drawn {
         let metrics = self.store.debug.enabled().then(|| {
             (
                 Instant::now(),
@@ -255,7 +368,17 @@ impl Client {
             self.apply(ticked);
         }
         let frame_started = Instant::now();
-        drawn.report = draw(self);
+        match crate::terminal::contain(|| draw(self)) {
+            Ok(report) => {
+                drawn.report = report;
+                self.render_faults = 0;
+                self.last_render_fault = None;
+            }
+            Err(message) => {
+                self.render_failed(message, &mut drawn);
+                return drawn;
+            }
+        }
         self.frame_timing.record(frame_started.elapsed());
         if let Some((started, builds, repaints, rebuilds)) = metrics {
             self.store.debug.record("render.frame", || {
@@ -330,5 +453,36 @@ mod render_diagnostics_tests {
                 .iter()
                 .any(|line| line.contains("private conversation fixture"))
         );
+    }
+
+    fn client_logging_to(path: &std::path::Path) -> Client {
+        let mut client = Client::new(Store::new(), ColorMode::default(), None);
+        client.crash_log = Some(path.to_path_buf());
+        client
+    }
+
+    #[test]
+    fn a_panic_whose_message_varies_per_frame_is_noticed_and_logged_once() {
+        let dir = std::env::temp_dir().join(format!("octocode-fault-key-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("crashes.json");
+        let mut client = client_logging_to(&path);
+        let notices = |client: &Client| client.store.transcript.cells().len();
+        let before = notices(&client);
+        let now = Instant::now();
+        for n in 0..10 {
+            client.render_with(now, |_| panic!("cell {n} overflowed at 0x{n:x}"));
+        }
+        assert_eq!(notices(&client), before + 1, "one notice for one kind");
+        let records: Vec<serde_json::Value> =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(records.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_fault_key_ignores_digits_and_addresses() {
+        assert_eq!(fault_key("row 12 of 40"), fault_key("row 7 of 3"));
+        assert_ne!(fault_key("row 12 of 40"), fault_key("column 12 of 40"));
     }
 }

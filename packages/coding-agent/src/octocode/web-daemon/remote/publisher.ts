@@ -1,4 +1,5 @@
 import os from "node:os";
+import { clipText } from "@octocodeai/octocode-common/clip";
 import type { RemoteAccess, RemoteLink, RemotePublish, RemoteStatus } from "@octocodeai/octocode-contracts/daemon";
 import { RelayClient } from "./relay-client.ts";
 import { encodeKey, fingerprintOf, newKey } from "./seal.ts";
@@ -103,9 +104,9 @@ export class RemotePublisher {
 			link: {
 				transport: "ssh",
 				access,
-				url: `http://127.0.0.1:${port}/#access=${token}`,
+				url: clipText(`http://127.0.0.1:${port}/#access=${token}`, 1024),
 				issuedAt: Date.now(),
-				forward: `ssh -N -L ${port}:127.0.0.1:${port} ${user ? `${user}@` : ""}${hostname}`,
+				forward: clipText(`ssh -N -L ${port}:127.0.0.1:${port} ${user ? `${user}@` : ""}${hostname}`, 512),
 			},
 		};
 	}
@@ -113,13 +114,16 @@ export class RemotePublisher {
 	private relayLink(request: RemotePublish): Published {
 		const relayUrl = validRelayUrl(request.relayUrl);
 		if (!relayUrl) throw new Error("A relay link needs a ws:// or wss:// relay address (remote.relayUrl).");
+		const page = relayPageUrl(relayUrl);
+		const key = newKey();
+		page.hash = `k=${encodeKey(key)}`;
+		if (page.href.length > 1024) throw new Error("The relay URL is too long (at most 1024 characters with its key).");
 		const previous = this.relays.get(request.access);
 		if (previous && previous.url !== relayUrl) {
 			previous.stop();
 			this.relays.delete(request.access);
 			this.forget(({ link }) => link.transport === "relay" && link.access === request.access);
 		}
-		const key = newKey();
 		const loopback = (): Loopback => ({
 			port: this.options.port(),
 			origin: this.options.origin(),
@@ -135,8 +139,6 @@ export class RemotePublisher {
 		});
 		this.relays.set(request.access, relay);
 		relay.start();
-		const page = relayPageUrl(relayUrl);
-		page.hash = `k=${encodeKey(key)}`;
 		return {
 			fingerprint: fingerprintOf(key),
 			link: { transport: "relay", access: request.access, url: page.href, issuedAt: Date.now() },

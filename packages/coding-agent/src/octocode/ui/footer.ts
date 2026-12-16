@@ -136,6 +136,21 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 			set({ planBilled: { replies: plan.replies + 1, cost: plan.cost + usage.cost - before } });
 		}
 	};
+	/** Looks at the quota again when its window resets: the shown reading is of a window that has ended by then. */
+	let resetTimer: ReturnType<typeof setTimeout> | undefined;
+	const watchReset = (resetsAt: number | undefined, ctx: FeatureContext) => {
+		clearTimeout(resetTimer);
+		resetTimer = undefined;
+		if (resetsAt === undefined) return;
+		// A timer longer than 2^31 ms fires at once; a window never lasts that long, and a late look is a look.
+		const wait = Math.min(Math.max(resetsAt - Date.now(), 0) + 1_000, 2 ** 31 - 1);
+		resetTimer = setTimeout(() => {
+			resetTimer = undefined;
+			sample(ctx);
+			commit();
+		}, wait);
+		resetTimer.unref?.();
+	};
 	const sample = (ctx: FeatureContext) => {
 		const model = ctx.model;
 		const usage = ctx.getContextUsage();
@@ -152,6 +167,7 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 				: undefined);
 		// The provider's readings come with each response (`quotaStep`); a plan window near its cap shows (`quotaPart`).
 		const quota = model?.provider ? tightestPlanWindow(quotas.current(model.provider)) : undefined;
+		watchReset(quota?.resetsAt, ctx);
 		set({
 			model: model?.id,
 			kind: model ? ctx.modelRegistry.getProviderKind(model.provider) : undefined,
@@ -206,6 +222,7 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 		stopClient = undefined;
 		const setFooterState = ctx.ui.setFooterState?.bind(ctx.ui);
 		if (!setFooterState) return;
+		// A client that rejects the state is recovered at the host boundary that owns it (`BoundaryRecovery`).
 		const send = () => setFooterState(clientState());
 		// Back-to-back store changes in one tick send one state, the last.
 		let disposed = false;
@@ -247,7 +264,7 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 		stopClient?.();
 		stopClient = undefined;
 		if (!drawn(ctx)) return;
-		tally.reset();
+		tally.reset(ctx.cwd);
 		set({ running: false, usage: emptyTotals(), planBilled: undefined, reported: new Set() });
 		setWork();
 		followActivity(ctx.sessionManager.getSessionId());
@@ -354,6 +371,8 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 	});
 	api.bus.on("agent_settled", async () => setRunning(false));
 	api.bus.on("session_shutdown", async () => {
+		clearTimeout(resetTimer);
+		resetTimer = undefined;
 		followActivity(undefined);
 		setRunning(false);
 		stopClient?.();

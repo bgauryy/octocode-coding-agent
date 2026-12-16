@@ -80,8 +80,6 @@ const COLLAPSED_SUB_LINES: usize = 3;
 const TOOL_PREVIEW_LINES: usize = 5;
 /// Waits shorter than this are not shown.
 const WAIT_SHOW_MS: f64 = 250.0;
-/// The columns a body hangs under the gutter.
-const INDENT: &str = "     ";
 /// The summary budget of a result row.
 const RESULT_SUMMARY_CHARS: usize = 400;
 /// Characters of one generic argument shown expanded.
@@ -89,7 +87,7 @@ const EXPANDED_VALUE_CHARS: usize = 4096;
 /// The width `hasHiddenContent` draws the reason row at to tell whether expanding shows more of it.
 const REASON_PROBE_WIDTH: usize = 80;
 /// The plain text of a reason list leads with this (`reasonListBlock`).
-const REASON_LIST_MARK: &str = "\u{21b3} ";
+const HOST_REASON_LIST_MARK: &str = "\u{21b3} ";
 
 // ---------------------------------------------------------------------------------------------------------------
 // State, light and time
@@ -103,7 +101,7 @@ fn outcome_text(tool: &Tool) -> Option<&str> {
         .map(|outcome| outcome.text.as_str())
 }
 
-/// A finished tool whose display has nothing to show draws nothing (`hideComponent`, `tool-execution.ts`): a renderer
+/// A finished tool whose display has nothing to show draws nothing: a renderer
 /// that produced no content leaves no row. Nothing means no title, summary, meta, sub-lines, reason, outcome or blocks,
 /// and no image in the result (Node keeps a row that shows an image).
 fn draws_nothing(tool: &Tool) -> bool {
@@ -327,7 +325,7 @@ impl Row {
         if rows.is_empty() {
             Self::gutter(ctx)
         } else {
-            Span::raw(INDENT)
+            Span::raw(crate::ui::design::space::TOOL_HANG)
         }
     }
 }
@@ -486,6 +484,21 @@ fn budget_notice_text(omitted_lines: usize, omitted_bytes: usize, preview: Previ
 }
 
 /// `resultBlock`: the `⎿` summary row, then the body under the collapse rules.
+/// Whether a call's outcome is its whole result and moves up beside the time: collapsed, completed, not failed, no
+/// body to expand (the hint needs its own row), no spill and plain text (a styled summary such as a diff count keeps its row).
+fn folds_into_header(tool: &Tool, spec: &ResultSpec<'_>) -> bool {
+    !spec.open
+        && !spec.failed
+        && spec.stopped != Some(true)
+        && tool.status == ToolStatus::Completed
+        && !spec.summary.is_empty()
+        && !spec.summary.contains(['\n', '\r'])
+        && spec.styled_summary.is_none()
+        && spec.spill.is_none()
+        && spec.max == Some(0)
+        && matches!(spec.body, Body::None)
+}
+
 fn result_rows(spec: ResultSpec<'_>, ctx: &Ctx<'_>) -> Vec<Row> {
     let theme = ctx.theme;
     let summary = spec.summary;
@@ -633,7 +646,7 @@ fn result_rows(spec: ResultSpec<'_>, ctx: &Ctx<'_>) -> Vec<Row> {
             let label = sanitize_terminal_text(&label).replace(['\n', '\t'], " ");
             let shown = clip(&short_path(&path, &meta.cwd, meta.home.as_deref()), 300);
             rows.push(Row {
-                lead: Some(Span::raw(INDENT)),
+                lead: Some(Span::raw(crate::ui::design::space::TOOL_HANG)),
                 line: Line::from(Span::styled(
                     format!("{label}: {shown}"),
                     theme.style(Token::Dim),
@@ -742,8 +755,12 @@ fn draw_rows(rows: Vec<Row>, width: usize) -> (Vec<Line<'static>>, Vec<(usize, L
         let lead_width = row.lead.as_ref().map_or(0, |span| str_width(&span.content));
         if row.wrap {
             let options = WrapOptions::with(
-                vec![row.lead.clone().unwrap_or_else(|| Span::raw(INDENT))],
-                vec![Span::raw(INDENT)],
+                vec![
+                    row.lead
+                        .clone()
+                        .unwrap_or_else(|| Span::raw(crate::ui::design::space::TOOL_HANG)),
+                ],
+                vec![Span::raw(crate::ui::design::space::TOOL_HANG)],
             );
             let wrapped_rows = wrap_line(&row.line, width_u16, &options);
             let mut row_metas = Vec::new();
@@ -757,7 +774,11 @@ fn draw_rows(rows: Vec<Row>, width: usize) -> (Vec<Line<'static>>, Vec<(usize, L
                     wrapped
                 };
                 if row.link.is_some() {
-                    let row_lead = if idx == 0 { lead_width } else { INDENT.len() };
+                    let row_lead = if idx == 0 {
+                        lead_width
+                    } else {
+                        crate::ui::design::space::TOOL_HANG.len()
+                    };
                     let total = if measured > width {
                         line_width(&fitted)
                     } else {
@@ -899,20 +920,50 @@ fn block_body(block: &DisplayBlock, ctx: &Ctx<'_>, markdown_width: u16) -> Vec<S
             .iter()
             .flat_map(|item| list_item_lines(item, ctx))
             .collect(),
-        DisplayBlock::Fields(fields) => fields
-            .entries
-            .iter()
-            .map(|entry| {
-                StyledLine::plain(Line::from(vec![
-                    Span::styled(
-                        format!("{}:", clip(&entry.label, 60)),
-                        theme.style(Token::Muted),
-                    ),
-                    Span::raw(" "),
-                    Span::styled(clip(&entry.value, 300), theme.style(Token::ToolOutput)),
-                ]))
-            })
-            .collect(),
+        DisplayBlock::Fields(fields) => {
+            let entries = &fields.entries;
+            let align_right = entries.len() > 1
+                && entries
+                    .iter()
+                    .all(|entry| crate::text::is_numeric_cell(&entry.value));
+            let label_width = if align_right {
+                entries
+                    .iter()
+                    .map(|entry| str_width(&clip(&entry.label, 60)) + 1)
+                    .max()
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let value_width = if align_right {
+                entries
+                    .iter()
+                    .map(|entry| str_width(&clip(&entry.value, 300)))
+                    .max()
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            entries
+                .iter()
+                .map(|entry| {
+                    let label = format!("{}:", clip(&entry.label, 60));
+                    let value = clip(&entry.value, 300);
+                    let gap = if align_right {
+                        let label_pad = label_width.saturating_sub(str_width(&label));
+                        let val_pad = value_width.saturating_sub(str_width(&value));
+                        " ".repeat(label_pad + 2 + val_pad)
+                    } else {
+                        " ".to_string()
+                    };
+                    StyledLine::plain(Line::from(vec![
+                        Span::styled(label, theme.style(Token::Muted)),
+                        Span::raw(gap),
+                        Span::styled(value, theme.style(Token::ToolOutput)),
+                    ]))
+                })
+                .collect()
+        }
         DisplayBlock::Text(text) => plain_lines(
             resolved_text(&text.text, text.full.as_ref(), ctx),
             tone_token(text.tone.as_ref()),
@@ -1188,7 +1239,8 @@ fn display_result<'a>(
         }
         return spec;
     }
-    let markdown_width = u16::try_from(inner.saturating_sub(INDENT.len())).unwrap_or(1);
+    let markdown_width =
+        u16::try_from(inner.saturating_sub(crate::ui::design::space::TOOL_HANG.len())).unwrap_or(1);
     let lines: Vec<StyledLine> = shown
         .iter()
         .flat_map(|block| block_body(block, ctx, markdown_width))
@@ -1429,7 +1481,7 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
     let inner = total.saturating_sub(2 * pad).max(1);
     let display = tool.data.display.as_ref();
 
-    let (header, header_path) = render_header(tool, ctx, open, inner);
+    let (mut header, mut header_path) = render_header(tool, ctx, open, None, inner);
     let mut lines: Vec<Line<'static>> = vec![header];
     if let Some(display) = display {
         lines.extend(subject_rows(display, ctx, open, inner));
@@ -1472,7 +1524,7 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
     if has_result(tool) {
         let mut notes = Vec::new();
         let mut deferred = None;
-        let spec = if let Some(display) = display {
+        let mut spec = if let Some(display) = display {
             let (shown, shell_notes) = display_blocks(display, ctx, open);
             notes = shell_notes;
             let mut spec = display_spec(tool, display, open);
@@ -1517,6 +1569,26 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
             generic_result(tool, open, ctx)
         };
         let loading_output = is_loading_output(cell, tool, ctx);
+        // A finished, collapsed call whose only result is its one-line outcome reads as one row: `● Bash(…) · 1.2s · 34 lines`.
+        if deferred.is_none()
+            && !loading_output
+            && display.is_some_and(|display| {
+                display.blocks.is_empty()
+                    && display.reason.is_none()
+                    && reason_list(display).is_none()
+            })
+            && !tool
+                .data
+                .content
+                .iter()
+                .flatten()
+                .any(|block| matches!(block, ContentBlock::Image(_)))
+            && folds_into_header(tool, &spec)
+        {
+            let outcome = std::mem::take(&mut spec.summary);
+            (header, header_path) = render_header(tool, ctx, open, Some(&outcome), inner);
+            lines[0] = header.clone();
+        }
         let spilled_whole = loading_output && tool.data.full.is_some();
         let mut loader_in_result: Option<usize> = None;
         let (mut result_lines, mut result_links) = if spilled_whole {
@@ -1538,7 +1610,7 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
             let lead = if result_lines.is_empty() {
                 Span::styled(gutter(), ctx.theme.style(Token::Dim))
             } else {
-                Span::raw(INDENT)
+                Span::raw(crate::ui::design::space::TOOL_HANG)
             };
             let (loader_lines, _) = draw_rows(
                 vec![Row {
@@ -1597,8 +1669,10 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
         spill: deferred_spill,
     }) = deferred_rich
     {
-        let markdown_width = u16::try_from(inner.saturating_sub(INDENT.len())).unwrap_or(1);
-        let rich_col = u16::try_from(pad + INDENT.len()).unwrap_or(0);
+        let markdown_width =
+            u16::try_from(inner.saturating_sub(crate::ui::design::space::TOOL_HANG.len()))
+                .unwrap_or(1);
+        let rich_col = u16::try_from(pad + crate::ui::design::space::TOOL_HANG.len()).unwrap_or(0);
         let rich_width = width
             .saturating_sub(rich_col.saturating_add(u16::try_from(pad).unwrap_or(0)))
             .max(1);
@@ -1625,7 +1699,7 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
                         emitted_result = true;
                         Span::styled(gutter(), ctx.theme.style(Token::Dim))
                     } else {
-                        Span::raw(INDENT)
+                        Span::raw(crate::ui::design::space::TOOL_HANG)
                     };
                     rows.push(Row {
                         lead: Some(lead),
@@ -1653,7 +1727,7 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
             let label = sanitize_terminal_text(&label).replace(['\n', '\t'], " ");
             let shown_path = clip(&short_path(&path, &meta.cwd, meta.home.as_deref()), 300);
             let spill_row = Row {
-                lead: Some(Span::raw(INDENT)),
+                lead: Some(Span::raw(crate::ui::design::space::TOOL_HANG)),
                 line: Line::from(Span::styled(
                     format!("{label}: {shown_path}"),
                     ctx.theme.style(Token::Dim),
@@ -1789,7 +1863,7 @@ pub fn animated_rows(
         let lead = if uses_gutter {
             Span::styled(gutter(), ctx.theme.style(Token::Dim))
         } else {
-            Span::raw(INDENT)
+            Span::raw(crate::ui::design::space::TOOL_HANG)
         };
         let (mut loader_lines, _) = draw_rows(
             vec![Row {
@@ -1805,7 +1879,7 @@ pub fn animated_rows(
         return (crate::text::line_width(&line) == crate::text::line_width(&old[0]))
             .then(|| vec![line]);
     }
-    let (spans, _) = header_parts(tool, ctx, expanded(cell, ctx), inner);
+    let (spans, _) = header_parts(tool, ctx, expanded(cell, ctx), None, inner);
     // The clock changes width as it counts (`9.8s`, `10s`), and the summary is cut to what the clock leaves. Only the
     // clock and the band's fill may differ from the row drawn last time, else the cell lays out again.
     let rest_len = spans.len().checked_sub(1)?;
@@ -1854,8 +1928,10 @@ pub fn animation(tool: &Tool, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
     };
     if tool.status != ToolStatus::Running {
         // A call that just finished: its done or failed light settles, then the layout stops changing. A finished
-        // call is never on the clock otherwise, whatever state its display names.
-        if !matches!(light, UiState::Done | UiState::Failed) {
+        // call is never on the clock otherwise, whatever state its display names. Under NO_COLOR, colour-only settle
+        // flashes produce identical cells and schedule zero wakeups.
+        if ctx.theme.mode == ColorMode::NoColor || !matches!(light, UiState::Done | UiState::Failed)
+        {
             return None;
         }
         let next = design::state_light_frame_in(&light, light_options(tool, &light, ctx))?;

@@ -143,7 +143,21 @@ impl TableBlock {
     }
 
     fn alignment(&self, column: usize) -> Align {
-        self.align.get(column).copied().unwrap_or_default()
+        if let Some(explicit) = self.align.get(column).copied() {
+            return explicit;
+        }
+        let mut saw_value = false;
+        for row in &self.rows {
+            let text = cell(row, column).trim();
+            if text.is_empty() {
+                continue;
+            }
+            if !crate::text::is_numeric_cell(text) {
+                return Align::Left;
+            }
+            saw_value = true;
+        }
+        if saw_value { Align::Right } else { Align::Left }
     }
 
     pub fn render(&self, ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer) {
@@ -352,5 +366,25 @@ mod tests {
     #[test]
     fn empty_table_has_no_height() {
         assert_eq!(TableBlock::default().desired_height(30), 0);
+    }
+
+    #[test]
+    fn numeric_columns_right_align_automatically() {
+        let block = table(
+            &["surface", "count", "cost"],
+            &[
+                &["transcript", "12.3k", "$0.42"],
+                &["footer", "900", "$1.20"],
+            ],
+            vec![],
+        );
+        assert_eq!(
+            rows(&draw(&block, 40)),
+            vec![
+                "surface     count   cost",
+                "transcript  12.3k  $0.42",
+                "footer        900  $1.20",
+            ]
+        );
     }
 }

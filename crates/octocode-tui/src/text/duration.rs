@@ -1,4 +1,4 @@
-//! Duration formatting, mirroring `formatDuration` (`packages/coding-agent/src/utils/duration.ts`):
+//! Duration formatting, mirroring `formatDuration`:
 //! `45s`, `2m14s`, `15m`, `1h03m`, `2h`; precise adds `850ms`, `1.2s`; compact is `45m`, `1h 33m`, `2d 3h`.
 
 use std::time::Duration;

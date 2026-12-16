@@ -166,8 +166,8 @@ mod pty_idle_and_fps {
             .count()
     }
 
-    #[test]
-    fn pty_idle_writes_zero_bytes_and_streaming_fps_stays_bounded() {
+    /// Starts the client, answers its probes and loads an idle two-message session; returns once it has drawn.
+    fn boot_idle_session() -> Harness {
         let mut harness = Harness::start();
 
         // Answer the client's startup DECRQM 2026 + DA1 probe so synchronized output (`CSI ?2026h`) is active
@@ -199,6 +199,12 @@ mod pty_idle_and_fps {
             !initial.is_empty(),
             "client drew nothing after initial snapshot"
         );
+        harness
+    }
+
+    #[test]
+    fn pty_idle_writes_zero_bytes_and_streaming_fps_stays_bounded() {
+        let mut harness = boot_idle_session();
 
         // (a) Focused idle check: 0 bytes written over 1.5s.
         let idle_focused = harness.read_pty_for(Duration::from_millis(1500));
@@ -268,6 +274,42 @@ mod pty_idle_and_fps {
         assert!(
             fps <= 45.0,
             "streaming frame rate exceeded 45 fps cap: {fps:.1} fps ({frames} frames in {elapsed:?})"
+        );
+    }
+
+    /// While a run shows its spinner the client draws at the decoration rate: at most 12 frames a second focused
+    /// (a spinner step and a clock turn each second), and at most 3 a second once the terminal loses focus.
+    #[test]
+    fn a_working_run_draws_at_the_decoration_rate_and_slows_when_unfocused() {
+        let mut harness = boot_idle_session();
+        harness.send_ipc_line(
+            r#"{"type":"event","protocolVersion":1,"cursor":{"sessionId":"s1","epoch":"e1","sequence":1},"at":0.0,"event":{"type":"run.started","runId":"r1"}}"#,
+        );
+        let _ = harness.drain_until_quiet(Duration::from_millis(100), Duration::from_millis(600));
+
+        let window = Duration::from_secs(3);
+        let focused = count_frames(&harness.read_pty_for(window));
+        let focused_fps = focused as f64 / window.as_secs_f64();
+        assert!(
+            focused >= 3,
+            "a working run must animate, drew {focused} frames in {window:?}"
+        );
+        assert!(
+            focused_fps <= 12.0,
+            "focused working fps {focused_fps:.1} is over 12"
+        );
+
+        harness.send_pty(b"\x1b[O");
+        let _ = harness.drain_until_quiet(Duration::from_millis(600), Duration::from_secs(2));
+        let unfocused = count_frames(&harness.read_pty_for(window));
+        let unfocused_fps = unfocused as f64 / window.as_secs_f64();
+        assert!(
+            unfocused_fps <= 3.0,
+            "unfocused working fps {unfocused_fps:.1} is over 3 ({unfocused} frames in {window:?})"
+        );
+        assert!(
+            unfocused < focused,
+            "losing focus must slow the spinner: {unfocused} vs {focused} frames"
         );
     }
 }

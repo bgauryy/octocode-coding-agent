@@ -9,10 +9,10 @@
 //!   message or tool whose `timestamp` / `startedAt` is no younger than their `at`, by `at` and then arrival among
 //!   those, and before everything when none is that old. Live activities that arrive as events keep their place.
 //! * Truncated bodies are read with `asset.read` once their message is final, as the Node transcript resolves them on
-//!   every render (`FullContentReader.message`, `contentText` in `application-content.ts`): a message-level `full` (the
+//!   every render: a message-level `full` (the
 //!   whole message as JSON, nested `full` links followed up to 8 deep) always; the block-level `full` texts of user
 //!   and assistant messages always; other blocks (a shell output file) when their cell is expanded. When the message
-//!   asset is gone the message ends with `[Full message unavailable: <id>]` (`application-content.ts:94-101`);
+//!   asset is gone the message ends with `[Full message unavailable: <id>]`;
 //!   a gone block asset leaves the preview (`contentText`).
 //!
 //! The reducer hooks live in `store.rs` and `store/wire.rs`.
@@ -438,7 +438,7 @@ fn merge(slice: &mut TranscriptSlice, page: History, asked: Asked) -> Merge {
     let mut added: HashSet<CellId> = HashSet::new();
     if asked.activities {
         for activity in activities {
-            if is_known(slice, &activity) {
+            if activity.is_stall_notice() || is_known(slice, &activity) {
                 continue;
             }
             let id = CellId::Activity(activity.id.clone());
@@ -699,7 +699,7 @@ fn combine(complete: Message, preview: Message) -> Message {
     }
 }
 
-/// The preview with `[Full message unavailable: <asset id>]` after its content (`application-content.ts:94-101`).
+/// The preview with `[Full message unavailable: <asset id>]` after its content.
 fn unavailable_message(mut message: Message, asset_id: &str) -> Message {
     let mut content = message.content.take().unwrap_or_default();
     content.push(ContentBlock::Unsupported(UnsupportedContent {
@@ -1363,7 +1363,7 @@ mod tests {
             .unwrap_or_default()
     }
 
-    /// The host's slim form of a large message (`normalize.ts`): the whole message lives in `full`.
+    /// The host's slim form of a large message: the whole message lives in `full`.
     #[test]
     fn expansion_covers_the_calls_a_batch_row_hides() {
         let mut store = Store::new();

@@ -1,4 +1,4 @@
-//! The footer fit algorithm (`octocode/ui/footer/fit.ts`): three zones per line (gap 2, centre zone centred), parts
+//! The footer fit algorithm: three zones per line (gap 2, centre zone centred), parts
 //! with forms `text`, `middle`, `short`, `bare`, shrink by priority, cut with `…`, undo where room allows.
 //!
 //! Pure and width-exact: every part carries its forms as styled spans, steps are taken lowest
@@ -195,12 +195,17 @@ pub fn layout(left: Spans, centre: Spans, right: Spans, width: usize) -> Spans {
         out.extend(right);
         return out;
     }
+    // Nothing on the right: push the middle zone flush to the right edge so two-zone rows align cleanly.
+    if right.is_empty() {
+        out.push(spaces(free.max(min_left)));
+        out.extend(centre);
+        return out;
+    }
     let mut gap_left = min_left.max(free / 2);
     if free - gap_left < min_right {
         gap_left = free - min_right;
     }
-    // Nothing on the right: the centre ends the line, with no trailing spaces.
-    let gap_right = if right.is_empty() { 0 } else { free - gap_left };
+    let gap_right = free - gap_left;
     out.push(spaces(gap_left));
     out.extend(centre);
     out.push(spaces(gap_right));

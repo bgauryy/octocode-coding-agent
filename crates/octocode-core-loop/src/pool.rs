@@ -54,6 +54,9 @@ impl Drop for RunningGuard {
 /// spawner can make the pool retain.
 pub const DEFAULT_MAX_PENDING: usize = 256;
 
+/// Bounded capacity of the pool-to-host [`PoolEvent`] channel (~256 runs × 64 unacked deltas, with headroom).
+pub const DEFAULT_EVENT_CAPACITY: usize = 16_384;
+
 /// Holds one admitted child's place (running or pending) until its task ends, on every exit path.
 struct AdmittedGuard(Arc<AtomicUsize>);
 
@@ -75,7 +78,7 @@ pub struct AgentPool {
     running: Arc<AtomicUsize>,
     /// Children admitted and not yet settled (running or pending): at most `max_concurrency + max_pending`.
     admitted: Arc<AtomicUsize>,
-    events_tx: mpsc::UnboundedSender<PoolEvent>,
+    events_tx: mpsc::Sender<PoolEvent>,
     host_ports: HostPorts,
 }
 
@@ -91,7 +94,7 @@ impl AgentPool {
     pub fn new(
         max_concurrency: usize,
         shell_concurrency: usize,
-        events_tx: mpsc::UnboundedSender<PoolEvent>,
+        events_tx: mpsc::Sender<PoolEvent>,
     ) -> Result<Self, String> {
         let clamped_runs = max_concurrency.clamp(1, 256);
         let shared = SharedRuntimeResources {
@@ -176,7 +179,7 @@ impl AgentPool {
         }
         match cmd {
             PoolCommand::Ping { id } => {
-                let _ = self.events_tx.send(PoolEvent::Pong {
+                let _ = self.events_tx.try_send(PoolEvent::Pong {
                     id,
                     active_runs: self.active_runs(),
                 });
@@ -244,7 +247,7 @@ impl AgentPool {
 
     /// Settles `run_id` as failed before it started: nothing ran and nothing was sent to the model.
     fn refuse(&self, run_id: String, error: String, overloaded: bool) {
-        let _ = self.events_tx.send(PoolEvent::RunSettled {
+        let event = PoolEvent::RunSettled {
             run_id,
             text: String::new(),
             usage: octocode_core_contracts::messages::TokenUsage::default(),
@@ -255,7 +258,13 @@ impl AgentPool {
             overloaded,
             session_file: None,
             cache: None,
-        });
+        };
+        if let Err(mpsc::error::TrySendError::Full(ev)) = self.events_tx.try_send(event) {
+            let events_tx = self.events_tx.clone();
+            tokio::spawn(async move {
+                let _ = events_tx.send(ev).await;
+            });
+        }
     }
 
     /// Why the pool refuses `req`, if it does: every run is host-backed (the host keeps its messages and builds every
@@ -350,23 +359,26 @@ impl AgentPool {
             let main_lane = req.lane == RunLane::Main;
             let permit = acquire_run_place(&sem, &cancel, main_lane).await;
             let Some(_permit) = permit else {
+                drop(admitted);
+                let settled_permit = events_tx.reserve().await;
                 let mut active = active_runs
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 active.remove(&run_id);
-                drop(admitted);
-                let _ = events_tx.send(PoolEvent::RunSettled {
-                    run_id,
-                    text: String::new(),
-                    usage: octocode_core_contracts::messages::TokenUsage::default(),
-                    error: None,
-                    requests: 0,
-                    exposed: false,
-                    cancelled: true,
-                    overloaded: false,
-                    session_file: None,
-                    cache: settled_cache(&cache),
-                });
+                if let Ok(permit) = settled_permit {
+                    permit.send(PoolEvent::RunSettled {
+                        run_id,
+                        text: String::new(),
+                        usage: octocode_core_contracts::messages::TokenUsage::default(),
+                        error: None,
+                        requests: 0,
+                        exposed: false,
+                        cancelled: true,
+                        overloaded: false,
+                        session_file: None,
+                        cache: settled_cache(&cache),
+                    });
+                }
                 return;
             };
 
@@ -399,7 +411,7 @@ impl AgentPool {
             let summary = session_loop
                 .run_owned(&cancel, |loop_ev| match loop_ev {
                     AgentLoopEvent::MessageStart { turn } => {
-                        let _ = progress_tx.send(PoolEvent::Progress {
+                        let _ = progress_tx.try_send(PoolEvent::Progress {
                             run_id: progress_run_id.clone(),
                             phase: ProgressPhase::Requesting,
                             detail: Some(format!("turn {turn}")),
@@ -410,7 +422,7 @@ impl AgentPool {
                     AgentLoopEvent::MessageUpdate { turn, .. } => {
                         if responded_turn != Some(turn) {
                             responded_turn = Some(turn);
-                            let _ = progress_tx.send(PoolEvent::Progress {
+                            let _ = progress_tx.try_send(PoolEvent::Progress {
                                 run_id: progress_run_id.clone(),
                                 phase: ProgressPhase::Responding,
                                 detail: None,
@@ -420,7 +432,7 @@ impl AgentPool {
                         }
                     }
                     AgentLoopEvent::ToolExecutionStart { tool_name, .. } => {
-                        let _ = progress_tx.send(PoolEvent::Progress {
+                        let _ = progress_tx.try_send(PoolEvent::Progress {
                             run_id: progress_run_id.clone(),
                             phase: ProgressPhase::ToolStart,
                             detail: None,
@@ -436,7 +448,7 @@ impl AgentPool {
                             .and_then(|d| d.get("gateDenied"))
                             .and_then(serde_json::Value::as_bool)
                             .unwrap_or(false);
-                        let _ = progress_tx.send(PoolEvent::Progress {
+                        let _ = progress_tx.try_send(PoolEvent::Progress {
                             run_id: progress_run_id.clone(),
                             phase: if gate_denied {
                                 ProgressPhase::Denied
@@ -449,7 +461,7 @@ impl AgentPool {
                         });
                     }
                     AgentLoopEvent::TurnEnd { usage, .. } => {
-                        let _ = progress_tx.send(PoolEvent::Progress {
+                        let _ = progress_tx.try_send(PoolEvent::Progress {
                             run_id: progress_run_id.clone(),
                             phase: ProgressPhase::Responding,
                             detail: None,
@@ -461,6 +473,10 @@ impl AgentPool {
                 })
                 .await;
 
+            drop(running_guard);
+            drop(admitted);
+            let settled_permit = events_tx.reserve().await;
+
             // Keep the id reserved through host cleanup and publication of the settlement.
             // Otherwise a new run with the same id can lose its first call to end_run.
             let mut active = active_runs
@@ -468,43 +484,45 @@ impl AgentPool {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             active.remove(&run_id);
             host_ports.end_run(&run_id);
-            drop(running_guard);
-            drop(admitted);
-
-            let _ = events_tx.send(PoolEvent::RunSettled {
-                run_id,
-                text: summary.text,
-                usage: summary.usage,
-                error: summary.error,
-                requests: summary.requests,
-                exposed: summary.exposed,
-                cancelled: summary.cancelled,
-                overloaded: false,
-                session_file: summary.session_file,
-                cache: settled_cache(&cache),
-            });
+            if let Ok(permit) = settled_permit {
+                permit.send(PoolEvent::RunSettled {
+                    run_id,
+                    text: summary.text,
+                    usage: summary.usage,
+                    error: summary.error,
+                    requests: summary.requests,
+                    exposed: summary.exposed,
+                    cancelled: summary.cancelled,
+                    overloaded: false,
+                    session_file: summary.session_file,
+                    cache: settled_cache(&cache),
+                });
+            }
         });
 
         // A panic in the run task must still settle the run and release its cancel handle.
         tokio::spawn(async move {
             if let Err(err) = body.await {
+                let settled_permit = guard_events_tx.reserve().await;
                 let mut active = guard_active_runs
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 active.remove(&guard_run_id);
                 guard_host_ports.end_run(&guard_run_id);
-                let _ = guard_events_tx.send(PoolEvent::RunSettled {
-                    run_id: guard_run_id,
-                    text: String::new(),
-                    usage: octocode_core_contracts::messages::TokenUsage::default(),
-                    error: Some(format!("run task failed: {err}")),
-                    requests: 0,
-                    exposed: false,
-                    cancelled: err.is_cancelled(),
-                    overloaded: false,
-                    session_file: None,
-                    cache: settled_cache(&guard_cache),
-                });
+                if let Ok(permit) = settled_permit {
+                    permit.send(PoolEvent::RunSettled {
+                        run_id: guard_run_id,
+                        text: String::new(),
+                        usage: octocode_core_contracts::messages::TokenUsage::default(),
+                        error: Some(format!("run task failed: {err}")),
+                        requests: 0,
+                        exposed: false,
+                        cancelled: err.is_cancelled(),
+                        overloaded: false,
+                        session_file: None,
+                        cache: settled_cache(&guard_cache),
+                    });
+                }
             }
         });
         true
@@ -549,7 +567,7 @@ mod place_tests {
 
     #[tokio::test]
     async fn dropping_pool_cancels_running_and_queued_children_without_a_host_reply() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(DEFAULT_EVENT_CAPACITY);
         let pool = AgentPool::new(1, 1, tx).unwrap();
         let admitted = Arc::clone(&pool.admitted);
         let running = Arc::clone(&pool.running);
@@ -581,7 +599,7 @@ mod place_tests {
 
     #[tokio::test]
     async fn a_silent_host_cannot_strand_cancelled_runs_or_accept_work_after_shutdown() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(DEFAULT_EVENT_CAPACITY);
         let pool = AgentPool::new(1, 1, tx).unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             for id in ["cancel", "shutdown"] {
@@ -675,5 +693,85 @@ mod place_tests {
         let place = acquire_run_place(&sem, &Cancellation::new(), true).await;
         assert!(matches!(place, Some(None)));
         assert_eq!(sem.available_permits(), 1);
+    }
+
+    #[tokio::test]
+    async fn refused_run_settles_after_full_event_channel_drains() {
+        let unbacked = |id: &str| PoolCommand::StartRun {
+            run: Box::new(
+                serde_json::from_value(serde_json::json!({
+                    "runId": id,
+                    "lease": { "runId": id, "agentId": "a", "cwd": ".", "hooks": "off" },
+                    "endpoint": { "model": "m", "provider": "faux" },
+                    "hostModel": { "provider": "faux", "id": "m", "api": "faux" }
+                }))
+                .unwrap(),
+            ),
+        };
+
+        let (tx, mut rx) = mpsc::channel(2);
+        let pool = AgentPool::new(1, 1, tx).unwrap().with_max_pending(0);
+
+        assert!(pool.handle_command(start("holder")));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !matches!(rx.recv().await.unwrap(), PoolEvent::HostCall(_)) {}
+        })
+        .await
+        .unwrap();
+        while rx.try_recv().is_ok() {}
+
+        while pool.events_tx.capacity() > 0 {
+            assert!(pool.handle_command(PoolCommand::Ping { id: "fill".into() }));
+        }
+        assert_eq!(pool.events_tx.capacity(), 0);
+
+        assert!(pool.handle_command(start("refused-overloaded")));
+        assert!(pool.handle_command(unbacked("refused-direct")));
+
+        let mut refused = BTreeMap::new();
+        tokio::time::timeout(Duration::from_millis(500), async {
+            while refused.len() < 2 {
+                if let PoolEvent::RunSettled {
+                    run_id,
+                    error,
+                    requests,
+                    cancelled,
+                    overloaded,
+                    ..
+                } = rx.recv().await.unwrap()
+                {
+                    assert!(!cancelled);
+                    assert_eq!(requests, 0);
+                    refused.insert(run_id, (overloaded, error.unwrap_or_default()));
+                }
+            }
+        })
+        .await
+        .expect("refused runs must settle once channel space opens");
+
+        let (overloaded, over_err) = &refused["refused-overloaded"];
+        assert!(*overloaded);
+        assert!(over_err.contains("agent pool is full"), "{over_err}");
+
+        let (direct_overloaded, direct_err) = &refused["refused-direct"];
+        assert!(!*direct_overloaded);
+        assert!(direct_err.contains(NOT_HOST_BACKED), "{direct_err}");
+
+        assert!(!pool.handle_command(PoolCommand::Shutdown));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let PoolEvent::RunSettled {
+                    run_id, cancelled, ..
+                } = rx.recv().await.unwrap()
+                {
+                    assert_eq!(run_id, "holder");
+                    assert!(cancelled);
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(pool.admitted_children(), 0);
     }
 }

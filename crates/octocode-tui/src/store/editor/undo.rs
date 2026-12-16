@@ -1,6 +1,6 @@
 //! Undo and redo for the editor.
 //!
-//! At most 200 steps (`packages/tui/src/undo-stack.ts:7`). Coalescing (a typed word is one
+//! At most 200 steps. Coalescing (a typed word is one
 //! step, each space its own) is decided by the caller through `EditorSlice::last_action`; this stack stores what it
 //! is given. A snapshot is the text, the cursor and the paste registry, so undoing a paste restores its markers.
 //! Snapshots share paste text (`Arc<str>`), so a step costs the draft's length, not the pastes'.

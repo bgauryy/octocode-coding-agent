@@ -40,7 +40,18 @@ describe("session tally", () => {
 		tally.tool(change(outcome("write", "tmp.ts", "+a", null)));
 		tally.tool(change(outcome("delete", "tmp.ts", "-a")));
 		tally.tool({ ...change(outcome("edit", "x.ts", "+z")), isError: true });
-		expect(tally.state().changes).toEqual({ added: 0, modified: 0, deleted: 0, plus: 1, minus: 1 });
+		expect(tally.state().changes).toBeUndefined();
+	});
+
+	it("keeps plus and minus net: an edited file deleted again counts only the lines it had", () => {
+		const tally = new SessionTally();
+		tally.tool(change(outcome("write", "tmp.ts", "+a\n+b", null)));
+		tally.tool(change(outcome("edit", "old.ts", "-x\n+y\n+z")));
+		// old.ts had 3 lines, +2 -1 made it 4; deleting removes those 4.
+		tally.tool(change(outcome("delete", "old.ts", "-1\n-2\n-3\n-4")));
+		expect(tally.state().changes).toEqual({ added: 1, modified: 0, deleted: 1, plus: 2, minus: 3 });
+		tally.tool(change(outcome("delete", "tmp.ts", "-a\n-b")));
+		expect(tally.state().changes).toEqual({ added: 0, modified: 0, deleted: 1, plus: 0, minus: 3 });
 	});
 
 	it("counts distinct sources and saved reports", () => {
@@ -51,8 +62,11 @@ describe("session tally", () => {
 		expect(call("web", { url: "https://a.dev" })).toBe(false);
 		call("web", { query: "rust" });
 		call("read", { path: "a.ts" });
-		call("mcp__octocode__localFetch", { path: "b.ts" });
+		expect(call("read", { path: `${process.cwd()}/a.ts` })).toBe(false);
+		expect(call("read", { path: "./sub/../a.ts" })).toBe(false);
 		call("mcp__docs__search", {});
+		expect(call("mcp__docs__search", { q: "again" })).toBe(false);
+		call("mcp__octocode__localFetch", { path: "b.ts" });
 		call("agent", {}, { reportArtifact: { sha256: "0".repeat(64), path: "/s/report-1.md" } });
 		call("agent", {}, { reportArtifact: { sha256: "1".repeat(64), path: "/s/report-2.md" } });
 		expect(tally.state()).toMatchObject({
@@ -107,5 +121,25 @@ describe("footer wire", () => {
 		const footer = frames.find((frame) => frame.type === "host.footer" && frame.state.agents);
 		expect(footer).toBeDefined();
 		expect(Value.Check(TerminalHostFrameSchema, footer)).toBe(true);
+	});
+});
+
+describe("footer state carries only what the wire allows", () => {
+	it("a single changed file gives a state the footer schema accepts", () => {
+		const tally = new SessionTally();
+		tally.tool(change(outcome("edit", "/work/a.ts", "+a\n-b")));
+		const { changes } = tally.state();
+		expect(
+			Value.Check(TerminalFooterStateSchema, {
+				usage: { input: 0, cacheRead: 0, output: 0, cost: 0, unpriced: false },
+				changes,
+			}),
+		).toBe(true);
+	});
+
+	it("names the one file for the turn line when given a folder", () => {
+		const tally = new SessionTally();
+		tally.tool(change(outcome("edit", "/work/a.ts", "+a\n-b")));
+		expect(tally.state("/work").changes?.only).toEqual({ path: "a.ts", plus: 1, minus: 1 });
 	});
 });

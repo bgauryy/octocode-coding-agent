@@ -1,5 +1,5 @@
 //! The skill-word hint: while the cursor is on or right after a word that points to a loaded skill, the prompt's
-//! bottom rule reads `word → skill` (`octocode/ui/skill-words.ts` `hintAt`, shown by `octocode/ui/editor.ts`).
+//! bottom rule reads `word → skill`.
 //!
 //! The vocabulary is closed: each part of a skill's name and its declared triggers (the `triggers`
 //! of a skill row in `host.commands`); descriptions are never read.
@@ -11,7 +11,7 @@ const GENERIC: [&str; 10] = [
     "skill", "skills", "code", "local", "agentic", "clean", "test", "plan", "doc", "docs",
 ];
 
-/// The shared root of a word's inflections (`stem` of `octocode/history/rank/terms.ts`).
+/// The shared root of a word's inflections.
 fn stem(word: &str) -> String {
     let chars: Vec<char> = word.chars().collect();
     let len = chars.len();

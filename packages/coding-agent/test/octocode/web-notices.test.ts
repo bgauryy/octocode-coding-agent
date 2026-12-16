@@ -78,7 +78,9 @@ describe("web notices", () => {
 		await fake.emit("model_stall", { idleMs: 21_000 }, ctx);
 		const message = "Model not answering for 21s (faux/model)";
 		expect(notices).toEqual([{ type: "model_stalled", title: "Octocode: model not answering", message }]);
-		expect(notes()).toEqual([expect.objectContaining({ text: message, data: { level: "warning" } })]);
+		expect(notes()).toEqual([
+			expect.objectContaining({ text: message, data: { level: "warning", topic: "model_stall" } }),
+		]);
 	});
 
 	it("streams a notice to an attached daemon as a session.activity event", async () => {

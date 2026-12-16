@@ -90,6 +90,151 @@ fn message_text(store: &Store, id: &str) -> String {
     }
 }
 
+/// One reply holding `thinking → call → thinking → call → text`: what follows a call draws after that call's row,
+/// never above it.
+#[test]
+fn a_reply_draws_its_blocks_around_its_tool_calls() {
+    let reply = json!({
+        "id": "m1", "role": "assistant", "text": "", "complete": true, "order": 0,
+        "content": [
+            { "id": "a", "type": "thinking", "text": "first thought" },
+            { "id": "c1", "type": "toolCall", "toolCallId": "t1", "name": "read", "arguments": {} },
+            { "id": "b", "type": "thinking", "text": "second thought" },
+            { "id": "c2", "type": "toolCall", "toolCallId": "t2", "name": "read", "arguments": {} },
+            { "id": "d", "type": "text", "text": "answer" }
+        ]
+    });
+    let tools = json!([
+        { "toolCallId": "t1", "order": 1, "toolName": "read", "text": "", "status": "completed" },
+        { "toolCallId": "t2", "order": 2, "toolName": "read", "text": "", "status": "completed" }
+    ]);
+    let (store, _) = store_with(vec![snapshot(json!([reply]), tools)]);
+    assert_eq!(
+        ids(&store),
+        vec![
+            CellId::Message("m1".to_string()),
+            CellId::Tool("t1".to_string()),
+            CellId::Message("m1#after:t1".to_string()),
+            CellId::Tool("t2".to_string()),
+            CellId::Message("m1#after:t2".to_string()),
+        ]
+    );
+    // Each segment holds only the blocks between two calls.
+    let texts: Vec<String> = store
+        .transcript
+        .cells()
+        .iter()
+        .filter_map(|cell| cell.message())
+        .map(|message| message.text.clone())
+        .collect();
+    assert_eq!(texts[1], "second thought");
+    assert_eq!(texts[2], "answer");
+}
+
+/// A progress or start event that arrives after a call finished (a host re-emit) does not bring its spinner back.
+#[test]
+fn a_finished_call_stays_finished_when_progress_follows() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    reduce(
+        &mut store,
+        event(
+            1,
+            json!({ "type": "tool.started", "toolCallId": "t", "toolName": "read", "order": 0 }),
+        ),
+    );
+    reduce(
+        &mut store,
+        event(
+            2,
+            json!({ "type": "tool.completed", "toolCallId": "t", "toolName": "read", "order": 0 }),
+        ),
+    );
+    reduce(
+        &mut store,
+        event(
+            3,
+            json!({ "type": "tool.progress", "toolCallId": "t", "toolName": "read", "order": 0 }),
+        ),
+    );
+    let status = store
+        .transcript
+        .get(&CellId::Tool("t".to_string()))
+        .and_then(|cell| cell.tool())
+        .map(|tool| tool.status.clone());
+    assert_eq!(status, Some(crate::protocol::ToolStatus::Completed));
+}
+
+/// A feature row that goes above a streaming reply has its own place in the order, so a re-sort by key keeps it above.
+#[test]
+fn a_feature_row_above_a_streaming_reply_sorts_before_it_by_key() {
+    let streaming = json!({ "id": "m2", "role": "assistant", "text": "", "complete": false,
+        "status": "streaming", "order": 2, "content": [] });
+    let (store, _) = store_with(vec![
+        snapshot(json!([message("m0", "user", 0, "hi")]), json!([])),
+        event(
+            1,
+            json!({ "type": "message.started", "message": streaming }),
+        ),
+        event(2, json!({ "type": "run.started", "runId": "r1" })),
+        event(
+            3,
+            json!({ "type": "session.activity", "activity": activity("f1", "custom", 3.0, "feature", json!(null)) }),
+        ),
+    ]);
+    let key_of = |store: &Store, id: CellId| store.transcript.get(&id).map(|cell| cell.key);
+    let feature = key_of(&store, CellId::Activity("f1".to_string())).expect("feature row");
+    let reply = key_of(&store, CellId::Message("m2".to_string())).expect("reply");
+    assert!(feature < reply, "{feature:?} vs {reply:?}");
+}
+
+/// A read that fails, and a read that has not started, stay in their Read & Search group: the group does not split or
+/// change its head as calls start and fail.
+#[test]
+fn a_failed_or_queued_read_stays_in_its_group() {
+    let tools = json!([
+        { "toolCallId": "a", "order": 1, "toolName": "read", "text": "", "status": "completed",
+          "display": { "kind": "read", "title": "a", "blocks": [] } },
+        { "toolCallId": "b", "order": 2, "toolName": "read", "text": "", "status": "failed",
+          "display": { "kind": "read", "title": "b", "blocks": [] } },
+        { "toolCallId": "c", "order": 3, "toolName": "read", "text": "", "status": "running",
+          "display": { "kind": "read", "title": "c", "blocks": [] } }
+    ]);
+    let (store, _) = store_with(vec![snapshot(
+        json!([message("m0", "user", 0, "hi")]),
+        tools,
+    )]);
+    let batch = store.transcript.tool_batch(&CellId::Tool("a".to_string()));
+    assert_eq!(
+        batch.len(),
+        3,
+        "{:?}",
+        batch.iter().map(|cell| &cell.id).collect::<Vec<_>>()
+    );
+}
+
+/// A live notice said while a run works goes above the work in progress, so it never sits between a reply and its
+/// calls or inside a Read & Search group.
+#[test]
+fn a_notice_mid_batch_does_not_split_the_group() {
+    let read = |id: &str, order: u64| {
+        json!({ "type": "tool.started", "toolCallId": id, "toolName": "read", "order": order, "startedAt": 10,
+            "display": { "title": "Read", "summary": id, "kind": "read", "blocks": [] } })
+    };
+    let (store, _) = store_with(vec![
+        snapshot(json!([message("u1", "user", 0, "hi")]), json!([])),
+        event(1, json!({ "type": "run.started", "runId": "r1" })),
+        event(2, read("t1", 1)),
+        event(
+            3,
+            json!({ "type": "session.activity", "activity": activity("n1", "notice", 5.0,
+                "Model not answering for 20s", json!({ "level": "warning" })) }),
+        ),
+        event(4, read("t2", 2)),
+    ]);
+    let batch = store.transcript.tool_batch(&CellId::Tool("t1".to_string()));
+    assert_eq!(batch.len(), 2, "{:?}", ids(&store));
+}
+
 #[test]
 fn interleaves_messages_and_tools_by_wire_order() {
     let tool = json!({ "toolCallId": "t1", "order": 1, "toolName": "read", "text": "", "status": "completed" });
@@ -1214,6 +1359,44 @@ fn a_startup_notice_after_the_snapshot_is_not_drawn_twice() {
     assert_eq!(visible_texts(&store), vec![text]);
 }
 
+/// The working row and the editor border show a quiet model request live; the host's stall notice (tagged
+/// `topic: "model_stall"`) is for clients without them. It is never a transcript row, whatever the status is by the
+/// time it arrives, live or replayed, and repeats of it do not group into `×N`.
+#[test]
+fn a_stall_tagged_notice_is_never_drawn() {
+    let stall = |id: &str, at: f64, text: &str| {
+        activity(
+            id,
+            "notice",
+            at,
+            text,
+            json!({ "level": "warning", "topic": "model_stall" }),
+        )
+    };
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    // Live, with the status not stalled (the quiet already ended) and with different seconds.
+    for (n, secs) in [(1, 20), (2, 23), (3, 31)] {
+        reduce(
+            &mut store,
+            event(
+                n,
+                json!({ "type": "session.activity", "activity": stall(
+                    &format!("n{n}"), 9.0 + f64::from(n as u32), &format!("Model not answering for {secs}s (m/x)")) }),
+            ),
+        );
+    }
+    assert_eq!(visible_texts(&store), Vec::<String>::new());
+    // Replayed in a snapshot.
+    let (store, _) = store_with(vec![host(json!({
+        "type": "snapshot", "protocolVersion": 1, "cursor": cursor(0), "at": 0,
+        "snapshot": { "sessionId": "s1", "streaming": false, "steering": [], "followUp": [], "receipts": [],
+            "capabilities": [], "messages": [], "tools": [], "activities": [
+                stall("n9", 3.0, "Model not answering for 20s (m/x)"),
+            ] }
+    }))]);
+    assert_eq!(visible_texts(&store), Vec::<String>::new());
+}
+
 /// `/new` kept the old session's notices on screen; the chat is cleared when the session is replaced.
 #[test]
 fn a_new_session_drops_the_old_sessions_notices() {
@@ -1771,7 +1954,7 @@ fn feature_rows_go_above_the_streaming_reply() {
     }
     assert_eq!(
         visible_texts(&store),
-        vec!["hi", "B-1 done", "B-2 done", "", "Disk low"]
+        vec!["hi", "B-1 done", "B-2 done", "Disk low", ""]
     );
     // Once nothing streams, a feature row goes after the last row.
     reduce(
@@ -2570,9 +2753,7 @@ fn a_refresh_needs_a_folder_and_a_first_index() {
 }
 
 fn thinking_hidden(store: &Store, id: &CellId, run: usize, host_hidden: bool) -> bool {
-    store
-        .transcript
-        .thinking_run_view(id, run, host_hidden, false)
+    store.transcript.thinking_run_view(id, run, host_hidden)
         == crate::store::transcript::ThinkingView::Hidden
 }
 

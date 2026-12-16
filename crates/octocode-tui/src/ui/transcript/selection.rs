@@ -4,7 +4,7 @@
 //! Points name a cell and a row inside it, not a screen row, so a selection survives
 //! scrolling, rewrap and history prepends; the layout cache freezes the selected cells' revisions while the drag
 //! lasts. Copy reads the plain rows of the layouts that were drawn, drops the left padding every copied line shares
-//! and the trailing blanks of each row (`selection-lines.ts`, `selection.ts`).
+//! and the trailing blanks of each row.
 
 use std::sync::Arc;
 

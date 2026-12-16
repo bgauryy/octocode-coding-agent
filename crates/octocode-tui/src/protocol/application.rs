@@ -686,6 +686,18 @@ impl Activity {
         self.is_system_line()
     }
 
+    /// The host's notice that a model request went quiet (`topic: "model_stall"`): the terminal shows that quiet
+    /// itself, so it never draws this one.
+    pub fn is_stall_notice(&self) -> bool {
+        self.kind == "notice"
+            && self
+                .data
+                .as_ref()
+                .and_then(|data| data.get("topic"))
+                .and_then(Value::as_str)
+                == Some("model_stall")
+    }
+
     /// `applicationNotice`: the notice an activity repeats (`kind == "notice"`), else `None`.
     pub fn notice_level(&self) -> Option<NoticeLevelWire> {
         if self.kind != "notice" {

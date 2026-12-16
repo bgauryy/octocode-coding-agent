@@ -36,6 +36,9 @@ export function sessionSpend(
 const level = (multiple: number): number => (multiple < 1 ? 0 : Math.floor(Math.log2(multiple)) + 1);
 
 /** The highest band each session's coordinator was told about, by its runs: a band is named once. */
+/** Delegated spend below this (USD) is not worth a notice at 1x. */
+const MIN_NOTICE_COST = 0.25;
+
 const told = new WeakMap<object, number>();
 
 /**
@@ -62,6 +65,8 @@ export function delegatedCostNote(
 	const passed = Math.max(level(Math.floor(delegated / basis)), told.get(scope) ?? 0);
 	const multiple = Math.floor((delegated + runCost) / basis);
 	if (level(multiple) <= passed) return "";
+	// A few cents of delegated spend is not news, however small the session's own.
+	if (delegated + runCost < MIN_NOTICE_COST) return "";
 	told.set(scope, level(multiple));
 	const shown = formatCost({ cost: basis, unpriced: false });
 	const note = renderPrompt("notices/subagents/cost.md", {

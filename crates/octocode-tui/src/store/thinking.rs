@@ -115,10 +115,19 @@ impl ThinkingSpans {
 /// The index (among runs with text) of the thinking run `message` is still streaming: the message streams and its
 /// last blocks are thinking with text. Runs are consecutive thinking blocks, as the thinking cell counts them.
 pub fn active_run(message: &Message) -> Option<usize> {
-    if !(message.status == Some(MessageStatus::Streaming) || !message.complete) {
+    if !(message.status == Some(MessageStatus::Streaming) || !message.complete)
+        || super::segments::head_len(message).is_some()
+    {
         return None;
     }
     let content = message.content.as_ref()?;
+    // The live end: the last block that is not a tool call (its own row) or blank text. A thinking run is active
+    // when nothing but those follows it, however many calls or blank texts came after it.
+    let live_end = content.iter().rposition(|block| match block {
+        ContentBlock::ToolCall(_) => false,
+        ContentBlock::Text(text) => !text.text.trim().is_empty(),
+        _ => true,
+    });
     let mut runs = 0usize;
     let mut index = 0;
     while index < content.len() {
@@ -131,14 +140,37 @@ pub fn active_run(message: &Message) -> Option<usize> {
             shown |= !thought.text.trim().is_empty();
             index += 1;
         }
-        if shown {
-            runs += 1;
-            if index == content.len() {
-                return Some(runs - 1);
+        let active = live_end.is_none_or(|end| end < index);
+        // A blank run is counted only while it is the live one: it draws its header and nothing else.
+        if shown || active {
+            if active {
+                return Some(runs);
             }
+            runs += 1;
         }
     }
     None
+}
+
+/// Whether `message` is streaming text now: it streams whole (not split around tool calls) and its live end, the last
+/// block that is not a tool call or blank text, is text.
+pub fn writing(message: &Message) -> bool {
+    if !(message.status == Some(MessageStatus::Streaming) || !message.complete)
+        || super::segments::head_len(message).is_some()
+    {
+        return false;
+    }
+    let live_end = message
+        .content
+        .iter()
+        .flatten()
+        .rev()
+        .find(|block| match block {
+            ContentBlock::ToolCall(_) => false,
+            ContentBlock::Text(text) => !text.text.trim().is_empty(),
+            _ => true,
+        });
+    matches!(live_end, Some(ContentBlock::Text(_)))
 }
 
 /// The span clock: monotonic milliseconds since the first reading.

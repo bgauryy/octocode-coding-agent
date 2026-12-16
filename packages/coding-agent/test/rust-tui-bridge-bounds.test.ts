@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { TerminalHostFrame } from "@octocodeai/octocode-contracts";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Bridge } from "../src/modes/rust-tui/bridge.ts";
 import { BridgeFooter } from "../src/modes/rust-tui/footer.ts";
 import { type RustTuiOutcome, runRustTuiMode } from "../src/modes/rust-tui/index.ts";
@@ -74,12 +74,26 @@ describe("bounded wire numbers", () => {
 			context: { percent: 12.5, window: 200000.9, compactAt: 160000.4 },
 			planBilled: { replies: 3.2, cost: 1 },
 			compactions: 2.5,
+			outputs: { count: 4.9, last: "r.md" },
+			sources: { web: -1, files: 2.7, mcp: 2 ** 40 },
+			agents: { live: 1.9, done: -2, failed: 0, mergeReady: 3.3 },
+			changes: { added: 1.4, modified: 2 ** 40, deleted: -1, plus: 2 ** 70, minus: 3.8 },
 		});
 		const state = (published.at(-1) as Extract<TerminalHostFrame, { type: "host.footer" }>).state;
 		expect(state.context).toEqual({ percent: 12.5, window: 200000, compactAt: 160000 });
 		expect(state.usage).toMatchObject({ input: 10, cacheRead: 0, output: Number.MAX_SAFE_INTEGER });
 		expect(state.planBilled?.replies).toBe(3);
 		expect(state.compactions).toBe(2);
+		expect(state.outputs).toEqual({ count: 4, last: "r.md" });
+		expect(state.sources).toEqual({ web: 0, files: 2, mcp: 0xffffffff });
+		expect(state.agents).toEqual({ live: 1, done: 0, failed: 0, mergeReady: 3 });
+		expect(state.changes).toEqual({
+			added: 1,
+			modified: 0xffffffff,
+			deleted: 0,
+			plus: Number.MAX_SAFE_INTEGER,
+			minus: 3,
+		});
 	});
 
 	it("sends the footer values the client draws: alarm point, cached share, Σ runs and the chip's short form", () => {
@@ -152,6 +166,13 @@ describe("bounded wire numbers", () => {
 		const footer = new BridgeFooter(process.cwd(), (frame) => published.push(frame));
 		cleanups.push(() => footer.dispose());
 		footer.setState({ usage: { input: 9, cacheRead: 0, output: 1, cost: 0, unpriced: false } });
+		// Even if a caller passes SessionTally.state(cwd) with changes.only, BridgeFooter strips it before schema check.
+		expect(() =>
+			footer.setState({
+				usage: { input: 9, cacheRead: 0, output: 1, cost: 0, unpriced: false },
+				changes: { added: 1, modified: 0, deleted: 0, plus: 4, minus: 1, only: { path: "a.ts", plus: 4, minus: 1 } },
+			}),
+		).not.toThrow();
 		const before = published.length;
 		footer.data.clearFeatureStatuses();
 		footer.data.setFeatureStatus("a", "one");
@@ -165,7 +186,7 @@ describe("bounded wire numbers", () => {
 		expect(published.length).toBe(marker + 1);
 	});
 
-	it("throws under test on an invalid frame written to the client", async () => {
+	it("recovers an invalid frame written to the client: reported at the boundary, not thrown, the next frame goes out", async () => {
 		const env = await createBridgeRuntime();
 		cleanups.push(env.cleanup);
 		const sent: TerminalHostFrame[] = [];
@@ -181,7 +202,12 @@ describe("bounded wire numbers", () => {
 		};
 		const bridge = new Bridge(env.runtime, client, helloFrame());
 		cleanups.push(() => bridge.close());
-		expect(() => bridge.send({ type: "notify", sequence: "" })).toThrow();
+		const report = vi.spyOn(bridge.recovery, "report").mockImplementation(() => {});
+		expect(() => bridge.send({ type: "notify", sequence: "" })).not.toThrow();
+		expect(report).toHaveBeenCalledWith(
+			"host frame",
+			expect.objectContaining({ message: expect.stringContaining("Invalid notify frame") }),
+		);
 		expect(sent).toEqual([]);
 		bridge.send({ type: "notify", sequence: "\u0007" });
 		expect(sent).toEqual([{ type: "notify", sequence: "\u0007" }]);

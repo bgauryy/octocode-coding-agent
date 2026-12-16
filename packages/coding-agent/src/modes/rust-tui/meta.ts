@@ -8,10 +8,11 @@ import { homedir } from "node:os";
 import {
 	TERMINAL_BRIDGE_PROTOCOL_VERSION,
 	type TerminalHostMeta,
-	type WarningEntry,
 	type TerminalHostSettings,
 	U16_MAX,
+	U32_MAX,
 	U64_MAX,
+	type WarningEntry,
 } from "@octocodeai/octocode-contracts";
 import {
 	detectMultiplexer,
@@ -171,14 +172,53 @@ function backlog(session: AgentSession): NonNullable<TerminalHostMeta["startup"]
 	return native ? startupBacklogCounts(session.featureHost.createCommandContext()) : undefined;
 }
 
+function sanitizeBacklog(
+	counts: NonNullable<TerminalHostMeta["startup"]>["backlog"],
+): NonNullable<TerminalHostMeta["startup"]>["backlog"] {
+	if (!counts) return undefined;
+	const stateCounts = (row: Record<"backlog" | "todo" | "ongoing" | "done", number>) => ({
+		backlog: bounded(row.backlog, 0, U32_MAX),
+		todo: bounded(row.todo, 0, U32_MAX),
+		ongoing: bounded(row.ongoing, 0, U32_MAX),
+		done: bounded(row.done, 0, U32_MAX),
+	});
+	return {
+		items: stateCounts(counts.items),
+		epics: stateCounts(counts.epics),
+		closed: bounded(counts.closed, 0, U32_MAX),
+	};
+}
+
 /** What the banner says about the session start: read once per bound session, never again by a resend. */
 export function startupFacts(session: AgentSession, reason: StartupReason): TerminalStartup {
-	const counts = reason === "reload" ? undefined : backlog(session);
+	const counts = reason === "reload" ? undefined : sanitizeBacklog(backlog(session));
 	return {
 		reason,
 		hasMessages: session.messages.length > 0,
 		...(counts ? { backlog: counts } : {}),
-		strip: startupStrip(session),
+		strip: startupStrip(session).slice(0, 8),
+	};
+}
+
+function sanitizeWarning(entry: WarningEntry): WarningEntry {
+	return {
+		id: entry.id || "warning",
+		source: entry.source,
+		severity: entry.severity,
+		title: entry.title,
+		detail: [...entry.detail],
+		...(entry.fix
+			? {
+					fix: {
+						...(entry.fix.command !== undefined ? { command: entry.fix.command } : {}),
+						...(entry.fix.url !== undefined ? { url: entry.fix.url } : {}),
+					},
+				}
+			: {}),
+		firstSeen: Number.isFinite(entry.firstSeen) ? Math.max(0, Math.round(entry.firstSeen)) : 0,
+		lastSeen: Number.isFinite(entry.lastSeen) ? Math.max(0, Math.round(entry.lastSeen)) : 0,
+		count: Number.isFinite(entry.count) ? Math.min(0xffffffff, Math.max(1, Math.round(entry.count))) : 1,
+		...(entry.resolved !== undefined ? { resolved: entry.resolved } : {}),
 	};
 }
 
@@ -202,7 +242,7 @@ export function hostMeta(input: MetaInput): TerminalHostMeta {
 		theme: input.theme,
 		settings: hostSettings(settings, input.keybindings, { verbose: input.verbose }),
 		startup: input.startup,
-		...(input.warnings?.length ? { warnings: [...input.warnings] } : {}),
+		...(input.warnings?.length ? { warnings: input.warnings.map(sanitizeWarning) } : {}),
 		keybindings: bindings(input.keybindings),
 		// The client keeps WSL's own key defaults and display text apart from Linux.
 		platform: isWSL() ? "wsl" : process.platform,

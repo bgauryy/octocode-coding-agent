@@ -5,9 +5,10 @@
  */
 
 import { listByScope } from "../../core/session-ops/session-list.ts";
-import type { TerminalResponseData } from "@octocodeai/octocode-contracts";
+import { clipText } from "@octocodeai/octocode-common/clip";
+import { type TerminalResponseData, U64_MAX } from "@octocodeai/octocode-contracts";
 import { type SessionInfo, SessionManager } from "../../core/session-manager.ts";
-import type { SessionPickerOptions, SessionRemoval, SessionScope } from "../../core/session-picker.ts";
+import type { SessionExtras, SessionPickerOptions, SessionRemoval, SessionScope } from "../../core/session-picker.ts";
 import { checkoutText } from "../../core/worktree-path.ts";
 import { isTranscriptOnlyMatch } from "./host/components/session-selector-search.ts";
 import { askDialog, type DialogPorts } from "./dialog.ts";
@@ -16,7 +17,31 @@ type SessionList = TerminalResponseData<"sessions.list">;
 type SessionRow = SessionList["sessions"][number];
 type ListedExtras = NonNullable<SessionList["extras"]>[string];
 
-/** A listed session as the client receives it: no message text, dates as ISO strings. */
+const clampCount = (value: unknown): number =>
+	typeof value === "number" && Number.isFinite(value) ? Math.min(U64_MAX, Math.max(0, Math.round(value))) : 0;
+
+/** Picks and bounds only the closed `SessionExtrasSchema` keys so extra host fields never fail `sessions.list`. */
+function wireExtras(source: SessionExtras | undefined, worktree?: string, matched?: boolean): ListedExtras | undefined {
+	const items = source?.items?.filter((item) => item.length > 0).map((item) => clipText(item, 64));
+	const extraWorktree = (source as { worktree?: unknown } | undefined)?.worktree;
+	const resolvedWorktree = worktree || (typeof extraWorktree === "string" ? extraWorktree : undefined);
+	const out: ListedExtras = {
+		...(source?.live !== undefined ? { live: source.live } : {}),
+		...(source?.activity !== undefined ? { activity: source.activity } : {}),
+		...(source?.branch ? { branch: clipText(source.branch, 256) } : {}),
+		...(source?.checkout ? { checkout: clipText(source.checkout, 256) } : {}),
+		...(resolvedWorktree ? { worktree: clipText(resolvedWorktree, 256) } : {}),
+		...(source?.cost ? { cost: clipText(source.cost, 64) } : {}),
+		...(source?.files !== undefined ? { files: clampCount(source.files) } : {}),
+		...(items?.length ? { items } : {}),
+		...(source?.agent ? { agent: clipText(source.agent, 256) } : {}),
+		...(source?.children !== undefined ? { children: clampCount(source.children) } : {}),
+		...(matched ? { matchedTranscript: true as const } : {}),
+	};
+	return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** A listed session as the client receives it: no message text, dates as ISO strings, counts clamped to `u64`. */
 function row(info: SessionInfo): SessionRow {
 	return {
 		path: info.path,
@@ -27,7 +52,7 @@ function row(info: SessionInfo): SessionRow {
 		...(info.parentSessionPath !== undefined ? { parentSessionPath: info.parentSessionPath } : {}),
 		created: info.created.toISOString(),
 		modified: info.modified.toISOString(),
-		messageCount: info.messageCount,
+		messageCount: clampCount(info.messageCount),
 		firstMessage: info.firstMessage,
 	};
 }
@@ -117,17 +142,14 @@ export class SessionPickers {
 		}
 		const infos = listed.filter((info) => !only || only.has(info.id));
 		for (const info of infos) picker.known.set(info.path, info);
-		const extras = new Map<string, ListedExtras>(picker.options.extras?.(infos.map((info) => info.id)));
+		const rawExtras = picker.options.extras?.(infos.map((info) => info.id));
+		const extras = new Map<string, ListedExtras>();
 		const query = request.query?.trim() ? request.query : undefined;
 		for (const info of infos) {
 			const worktree = this.checkout(picker, info.cwd);
 			const matched = query !== undefined && isTranscriptOnlyMatch(info, query);
-			if (!worktree && !matched) continue;
-			extras.set(info.id, {
-				...extras.get(info.id),
-				...(worktree ? { worktree } : {}),
-				...(matched ? { matchedTranscript: true as const } : {}),
-			});
+			const clean = wireExtras(rawExtras?.get(info.id), worktree, matched);
+			if (clean) extras.set(info.id, clean);
 		}
 		return {
 			sessions: infos.map(row),
