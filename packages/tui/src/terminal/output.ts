@@ -27,7 +27,7 @@ function emptyTelemetry(): OutputTelemetry {
 }
 
 /** Node makes POSIX TTY writes blocking by default; libuv must queue them so input and health timers can run. */
-export function setTerminalOutputBlocking(blocking: boolean): void {
+function setTerminalOutputBlocking(blocking: boolean): void {
 	if (!process.stdout.isTTY || process.platform === "win32") return;
 	const stream = process.stdout as NodeJS.WriteStream & { _handle?: { setBlocking?: (value: boolean) => void } };
 	stream._handle?.setBlocking?.(blocking);

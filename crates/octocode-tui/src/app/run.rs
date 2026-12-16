@@ -27,6 +27,7 @@ pub async fn run(args: Args) -> Result<i32> {
     let mut store = Store::new();
     store.app.demo = args.demo;
     store.app.pre_session = args.pre_session;
+    store.app.exit_when_closed = args.open_settings;
     store.app.owns_host = args.owns_host;
     open_debug_log(&mut store, args.debug_log.as_deref());
     let mut first_frame_logged = false;
@@ -112,6 +113,11 @@ pub async fn run(args: Args) -> Result<i32> {
             level: NoticeLevel::Warning,
             text: "No host: start through Octocode or pass --demo".to_string(),
         });
+    }
+    if args.open_settings {
+        startup_actions.push(Action::Overlay(OverlayAction::Open(
+            OverlayKind::SettingsPicker,
+        )));
     }
     client.apply(startup_actions);
     frames.schedule_frame();

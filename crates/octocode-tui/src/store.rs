@@ -162,6 +162,8 @@ pub struct AppFlags {
     /// `--pre-session`: the questions asked before a session exists. Only the host's dialogs are drawn, and the host
     /// closing its channel is how they end (a plain exit, not a failure).
     pub pre_session: bool,
+    /// `--open settings`: the client ends when the last view closes (`octocode configuration`).
+    pub exit_when_closed: bool,
     /// This process started the host (`launcher.rs`): the host ending is reported by the launcher with the host's exit
     /// status, and the questions before a session end on the same client (the session's `host.meta` follows them).
     pub owns_host: bool,
@@ -203,6 +205,7 @@ impl Default for AppFlags {
             quit: false,
             demo: false,
             pre_session: false,
+            exit_when_closed: false,
             owns_host: false,
             focused: true,
             mouse_capture: true,

@@ -100,7 +100,7 @@ Clipboard handler failures appear as a transient error and leave input and selec
 
 ## Terminal interface
 
-`ProcessTerminal` implements `Terminal` over `process.stdin`/`stdout`. The virtual terminal used in tests is a test helper, not an export.
+`Terminal` is the interface a renderer draws on; the package ships no implementation over `process.stdin`/`stdout` (the Rust client owns the real terminal). The virtual terminal used in tests is a test helper, not an export.
 
 | Member                                                                                                              | Purpose                                                                                            |
 | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |

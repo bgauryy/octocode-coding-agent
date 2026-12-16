@@ -11,29 +11,23 @@ Terminal UI framework: components, input handling and a differential renderer wi
 
 ## Quick start
 
+The package draws components; it no longer owns a real terminal. The interactive terminal is the Rust client (`crates/octocode-tui`), and the host renders components to lines for it. A renderer takes any `Terminal` implementation, so components can be mounted and rendered on a virtual one:
+
 ```typescript
-import { Editor, matchesKey, ProcessTerminal, Text, TuiMainScreen, type TUI } from "@octocodeai/octocode-tui";
+import { Editor, Text, TuiMainScreen, type Terminal, type TUI } from "@octocodeai/octocode-tui";
+
+declare const terminal: Terminal; // your implementation (tests use an xterm-headless one)
 
 const id = (s: string) => s;
-const tui: TUI = new TuiMainScreen(new ProcessTerminal());
+const tui: TUI = new TuiMainScreen(terminal);
 
 tui.addChild(new Text("Welcome to my app!"));
 const editor = new Editor(tui, {
 	borderColor: id,
 	selectList: { selectedText: id, description: id, scrollInfo: id, noMatch: id },
 });
-editor.onSubmit = (text) => tui.addChild(new Text(`You said: ${text}`));
 tui.addChild(editor);
 tui.setFocus(editor); // the focused component receives keyboard input
-
-// Raw mode sends Ctrl+C as input, not SIGINT: exit here.
-tui.addInputListener((data) => {
-	if (matchesKey(data, "ctrl+c")) {
-		tui.stop();
-		process.exit(0);
-	}
-	return undefined;
-});
 tui.start();
 ```
 

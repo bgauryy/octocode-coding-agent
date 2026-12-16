@@ -3419,3 +3419,21 @@ fn moved_terminal_colours_invalidate_the_laid_out_cells() {
         "same colours: nothing to lay out again"
     );
 }
+
+#[test]
+fn the_settings_start_ends_when_its_list_closes() {
+    let mut store = Store::new();
+    store.app.exit_when_closed = true;
+    reduce(
+        &mut store,
+        Action::Overlay(OverlayAction::Open(OverlayKind::SettingsPicker)),
+    );
+    reduce(
+        &mut store,
+        Action::Overlay(OverlayAction::Open(OverlayKind::ThemePicker)),
+    );
+    reduce(&mut store, Action::Overlay(OverlayAction::CloseTop));
+    assert!(!store.app.quit, "the theme picker closing leaves the list");
+    reduce(&mut store, Action::Overlay(OverlayAction::CloseTop));
+    assert!(store.app.quit);
+}

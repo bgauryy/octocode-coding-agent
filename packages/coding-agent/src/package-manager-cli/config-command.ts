@@ -1,5 +1,5 @@
 import { cliStyle } from "../utils/cli-style.ts";
-import { selectConfiguration } from "../cli/configuration-selector.ts";
+import { configureOnStartupScreen } from "../cli/startup-screen.ts";
 import { APP_NAME, getAgentDir } from "../config.ts";
 import { parseConfigWords, runConfigWords } from "../configuration/command.ts";
 import { createConfiguration } from "../configuration/index.ts";
@@ -8,7 +8,7 @@ import { createCommandSettingsManager, reportProjectTrustWarnings, reportSetting
 
 /**
  * `octocode configuration [verb] [args] [--local|-l] [--trust] [--json]`: the catalog's verbs from the shell. Without a
- * verb it opens the selector on a terminal and lists otherwise. A refused change sets a non-zero exit code.
+ * verb it opens the Rust terminal client's settings list on a terminal and lists otherwise. A refused change sets a non-zero exit code.
  */
 export async function handleConfigCommand(args: string[]): Promise<boolean> {
 	const [command, ...rest] = args;
@@ -46,8 +46,10 @@ export async function handleConfigCommand(args: string[]): Promise<boolean> {
 	});
 
 	if (own.words.length === 0 && !own.json && process.stdin.isTTY && process.stdout.isTTY) {
-		await selectConfiguration({ catalog, settingsManager, agentDir, local: own.local });
-		return true;
+		if (await configureOnStartupScreen(settingsManager, cwd, catalog)) {
+			await settingsManager.flush();
+			return true;
+		}
 	}
 
 	const outcome = await runConfigWords(catalog, rest, `${APP_NAME} configuration`);

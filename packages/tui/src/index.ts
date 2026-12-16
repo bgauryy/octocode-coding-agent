@@ -187,8 +187,8 @@ export { formatProgramStatus, type ProgramStatus } from "./program-status.ts";
 // Input buffering for batch splitting
 export { StdinBuffer, type StdinBufferEventMap, type StdinBufferOptions } from "./stdin-buffer.ts";
 // Terminal interface and implementations
-export { isAppleTerminalSession, type OutputTelemetry, ProcessTerminal, type Terminal } from "./terminal.ts";
-export { isScreenOwned, onScreenOwnerChange } from "./terminal/screen-owner.ts";
+export { isAppleTerminalSession } from "./terminal/environment.ts";
+export type { OutputTelemetry, Terminal } from "./terminal/types.ts";
 // Terminal colors
 export {
 	parseTerminalColorSchemeReport,

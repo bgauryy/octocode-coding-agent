@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import type { Terminal } from "../src/terminal.ts";
+import type { Terminal } from "../src/terminal/types.ts";
 import { RenderScheduler } from "../src/tui/render-scheduler.ts";
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

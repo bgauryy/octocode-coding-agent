@@ -25,6 +25,7 @@ import type { SessionPickerOptions } from "../../core/session-picker.ts";
 import type { SettingsManager } from "../../core/settings-manager.ts";
 import { getAvailableThemesWithPaths } from "../../theme/theme-loader.ts";
 import { folderTrustView, type TrustChoice, type TrustPromptInput } from "../../octocode/trust/prompt-view.ts";
+import { type ConfigurationPort, isConfigurationRequest, serveConfiguration } from "./configuration-screen.ts";
 import { askDialog, type DialogPorts } from "./dialog.ts";
 import { hostSettings } from "./meta.ts";
 import { PendingDialogs } from "./pending-dialogs.ts";
@@ -55,11 +56,15 @@ export interface PreSessionScreen {
 	}): Promise<string | undefined>;
 	/** The session picker over the sessions `manager` names; the session picked, or undefined when cancelled. */
 	pickSession(manager: PickerManager, options: SessionPickerOptions): Promise<SessionInfo | undefined>;
+	/** The settings list (`octocode configuration`), served over `options.configuration`: resolves when the client ends. */
+	configure(): Promise<void>;
 }
 
 export interface PreSessionOptions {
 	settings: SettingsManager;
 	cwd: string;
+	/** The catalog the client's settings list shows and writes; without it those requests are refused. */
+	configuration?: ConfigurationPort;
 }
 
 /** `host.meta` without a session: who the host is, the theme, the display settings and the keybindings. */
@@ -140,6 +145,16 @@ export async function servePreSession<T>(
 
 	const respond = async (frame: Extract<TerminalClientFrame, { id: string }>): Promise<void> => {
 		try {
+			if (options.configuration && isConfigurationRequest(frame)) {
+				const data = await serveConfiguration(frame, {
+					port: options.configuration,
+					settings: options.settings,
+					themeState,
+					changed: sendMeta,
+				});
+				send({ type: "response", id: frame.id, ok: true, data });
+				return;
+			}
 			switch (frame.type) {
 				case "sessions.list":
 					send({ type: "response", id: frame.id, ok: true, data: await pickers.list(frame) });
@@ -206,6 +221,7 @@ export async function servePreSession<T>(
 
 	sendMeta();
 	const screen: PreSessionScreen = {
+		configure: () => closed,
 		trust: (input) => {
 			const view = folderTrustView(input);
 			const offered = new Set<string>(view.rows.map((row) => row.value));

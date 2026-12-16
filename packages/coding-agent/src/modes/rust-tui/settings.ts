@@ -14,6 +14,7 @@ import {
 	type ConfigScope,
 	createConfiguration,
 } from "../../configuration/index.ts";
+import type { SettingsManager } from "../../core/settings-manager.ts";
 import { findLeaf } from "../../configuration/settings-leaves.ts";
 import { getAvailableThemesWithPaths, getThemeByName } from "../../theme/theme-loader.ts";
 import { parseAutoThemeSetting } from "../../theme/theme-terminal.ts";
@@ -95,20 +96,24 @@ function settingRow(entry: ConfigEntry, scope: ConfigScope): SettingRow | undefi
 	};
 }
 
-/** The rows as `scope` (the user's settings by default) holds them. */
-export async function listSettings(bridge: Bridge, scope: ConfigScope = "global"): Promise<Catalog> {
-	const entries = await sessionCatalog(bridge).list();
+/** The rows of `catalog` as `scope` (the user's settings by default) holds them. */
+export async function listCatalogSettings(catalog: ConfigCatalog, scope: ConfigScope = "global"): Promise<Catalog> {
+	const entries = await catalog.list();
 	return { settings: entries.flatMap((entry) => settingRow(entry, scope) ?? []) };
 }
 
-/** Writes one entry at `scope` (the user's settings by default); a refusal fails the request with the owner's reason. */
-export async function setSetting(
-	bridge: Bridge,
+/** The rows as `scope` (the user's settings by default) holds them in the session's catalog. */
+export function listSettings(bridge: Bridge, scope: ConfigScope = "global"): Promise<Catalog> {
+	return listCatalogSettings(sessionCatalog(bridge), scope);
+}
+
+/** Writes one entry of `catalog` at `scope` (the user's settings by default); a refusal fails with the owner's reason. */
+export async function setCatalogSetting(
+	catalog: ConfigCatalog,
 	key: string,
 	value: unknown,
 	scope: ConfigScope = "global",
-): Promise<Record<string, never>> {
-	const catalog = sessionCatalog(bridge);
+): Promise<void> {
 	const entry = await catalog.get(key);
 	if (!entry) throw new Error(`Unknown setting: ${key}`);
 	const result = await catalog.apply(
@@ -120,13 +125,27 @@ export async function setSetting(
 	);
 	if (result.status === "refused") throw new Error(result.reason);
 	await catalog.settle([result]);
+}
+
+/** Writes one entry at `scope` (the user's settings by default); a refusal fails the request with the owner's reason. */
+export async function setSetting(
+	bridge: Bridge,
+	key: string,
+	value: unknown,
+	scope: ConfigScope = "global",
+): Promise<Record<string, never>> {
+	await setCatalogSetting(sessionCatalog(bridge), key, value, scope);
 	bridge.settingsChanged();
 	return {};
 }
 
 /** The themes the picker lists, each with its appearance, and the light/dark pair the setting names. */
 export function listThemes(bridge: Bridge): TerminalResponseData<"themes.list"> {
-	const settings = bridge.session.settingsManager;
+	return listThemesOf(bridge.session.settingsManager);
+}
+
+/** The themes the picker lists for `settings`. */
+export function listThemesOf(settings: SettingsManager): TerminalResponseData<"themes.list"> {
 	const auto = parseAutoThemeSetting(settings.getThemeSetting());
 	return {
 		current: settings.getTheme() ?? settings.getThemeSetting(),
@@ -139,6 +158,15 @@ export function listThemes(bridge: Bridge): TerminalResponseData<"themes.list"> 
 	};
 }
 
+/** Refuses a theme `themes.list` does not offer, and a name that is not half of the automatic pair. */
+export function checkTheme(name: string, auto?: { lightTheme: string; darkTheme: string }): void {
+	const available = getAvailableThemesWithPaths();
+	for (const theme of auto ? [name, auto.lightTheme, auto.darkTheme] : [name])
+		if (!available.some((info) => info.name === theme)) throw new Error(`Unknown theme: ${theme}`);
+	if (auto && name !== auto.lightTheme && name !== auto.darkTheme)
+		throw new Error(`${name} is neither theme of the automatic pair`);
+}
+
 /**
  * `theme.set`: applies one of the themes `themes.list` offers; without `preview` it is also saved as the setting. Any
  * other name is refused before it reaches the loader, which would read `<name>.json` relative to the themes folder.
@@ -149,11 +177,7 @@ export function setTheme(
 	preview: boolean,
 	auto?: { lightTheme: string; darkTheme: string },
 ): Record<string, never> {
-	const available = getAvailableThemesWithPaths();
-	for (const theme of auto ? [name, auto.lightTheme, auto.darkTheme] : [name])
-		if (!available.some((info) => info.name === theme)) throw new Error(`Unknown theme: ${theme}`);
-	if (auto && name !== auto.lightTheme && name !== auto.darkTheme)
-		throw new Error(`${name} is neither theme of the automatic pair`);
+	checkTheme(name, auto);
 	const result = bridge.setTheme(name, !preview);
 	if (!result.success) throw new Error(result.error ?? `Theme ${name} could not be applied`);
 	// The setting names the pair; `name` is only the half that fits the terminal's appearance now.
