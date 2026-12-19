@@ -165,4 +165,14 @@ mod tests {
         session.status = SessionStatus::Compacting;
         assert_eq!(session.light().label, "compacting");
     }
+
+    #[test]
+    fn a_finished_run_reports_done_and_a_cancelled_one_stopped() {
+        use crate::protocol::{NoFields, PhaseStopped, UiState};
+        let mut session = SessionSlice::default();
+        session.phase = Some(Phase::Done(NoFields {}));
+        assert_eq!(session.light().state, UiState::Done);
+        session.phase = Some(Phase::Stopped(PhaseStopped::default()));
+        assert_eq!(session.light().state, UiState::Stopped);
+    }
 }
