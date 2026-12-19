@@ -205,6 +205,12 @@ export function registerBacklogTool(
 							undefined,
 							signal,
 							{ operation: op, verb: VERBS[op] },
+							// An entry that repeats the call's own op says nothing new; a different op stays refused.
+							(entry) => {
+								if (!("op" in entry) || entry.op !== op) return entry;
+								const { op: _same, ...rest } = entry;
+								return rest as typeof entry;
+							},
 						);
 					} finally {
 						ahead?.stop();

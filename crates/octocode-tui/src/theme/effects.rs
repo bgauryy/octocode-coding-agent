@@ -254,14 +254,7 @@ const FLARE_REACH: f32 = 0.6;
 /// `STATE_COLOR`, the one colour role of each state on every surface (lights and outcome marks): pending dim,
 /// running accent, waiting the attention hue (warning), done success, failed error, stopped/cancelled muted.
 pub fn state_token(state: &UiState) -> Token {
-    match state {
-        UiState::Pending | UiState::Other(_) => Token::Dim,
-        UiState::Running => Token::Accent,
-        UiState::Waiting => Token::Warning,
-        UiState::Done => Token::Success,
-        UiState::Failed => Token::Error,
-        UiState::Stopped => Token::Muted,
-    }
+    super::state::spec(state).token
 }
 
 /// What a surface needs to draw a state's light.
@@ -278,7 +271,10 @@ pub struct LightOptions {
 /// glows toward a bright green, `failed` flares toward a bright red). A stopped call was the user's own choice and
 /// stays quiet.
 const fn flashes(state: &UiState) -> bool {
-    matches!(state, UiState::Done | UiState::Failed)
+    matches!(
+        super::state::spec(state).motion,
+        super::state::Motion::Settle | super::state::Motion::Flare
+    )
 }
 
 /// How far toward its bright end a light is drawn (0 = the role colour): a fresh `done` or `failed` light settles from
@@ -403,7 +399,7 @@ pub fn light_style(theme: &Theme, state: &UiState, options: LightOptions) -> Sty
 // ---------------------------------------------------------------------------------------------------------------
 
 /// `MOTION.shimmerFrameMs`: one cell of shimmer travel per step (about 8 Hz, under the 16 Hz decoration cap).
-pub const SHIMMER_FRAME: Duration = Duration::from_millis(120);
+pub const SHIMMER_FRAME: Duration = super::glyphs::MOTION_STEP;
 /// Cells from the shimmer's centre to where it fades out.
 const SHIMMER_REACH: f32 = 3.0;
 /// Resting cells after each pass, so the band reads as a sweep rather than a scroll.

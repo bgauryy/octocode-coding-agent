@@ -1,8 +1,9 @@
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
-import { MEMORY_KINDS } from "../record.ts";
 import { replyObject } from "../file/passes.ts";
+import { parseMemoryId } from "../query.ts";
+import { MEMORY_KINDS } from "../record.ts";
 
 /**
  * The only changes a database consolidation pass may make, as a model proposes them (mem0's ADD / UPDATE / DELETE /
@@ -115,6 +116,63 @@ function checkOp(op: DbOp, shown: ShownNotes): string | undefined {
 	}
 }
 
+/** Coerces `"M4"`, `"m4"`, `"#4"` or `"4"` to integer `4` so model replies matching `memoryLabel` in the prompt validate cleanly. */
+function normalizeId(value: unknown): unknown {
+	if (typeof value === "number") return value;
+	if (typeof value === "string") {
+		const trimmed = value.trim();
+		const stripped = trimmed.startsWith("#") ? trimmed.slice(1) : trimmed;
+		try {
+			return parseMemoryId(stripped);
+		} catch {
+			return value;
+		}
+	}
+	return value;
+}
+
+/** Coerces `["foo", "bar"]` → `"foo bar"` and drops `null` on optional keywords. */
+function normalizeKeywords(value: unknown): unknown {
+	if (Array.isArray(value) && value.every((entry) => typeof entry === "string")) {
+		return value
+			.map((entry) => entry.trim())
+			.filter(Boolean)
+			.join(" ");
+	}
+	return value;
+}
+
+/** Strips `null` optional fields and normalizes enum casing, `M<id>` strings and `string[]` keywords before strict TypeBox validation. */
+function normalizeRawOp(raw: Record<string, unknown>): Record<string, unknown> {
+	const out: Record<string, unknown> = {};
+	for (const [key, val] of Object.entries(raw)) {
+		if (val === null && (key === "keywords" || key === "kind")) continue;
+		out[key] = val;
+	}
+	if (typeof out.op === "string") out.op = out.op.trim().toLowerCase();
+	if (typeof out.scope === "string") out.scope = out.scope.trim().toLowerCase();
+	if (typeof out.kind === "string") out.kind = out.kind.trim().toLowerCase();
+	if ("id" in out) out.id = normalizeId(out.id);
+	if ("old" in out) out.old = normalizeId(out.old);
+	if ("by" in out) out.by = normalizeId(out.by);
+	if (Array.isArray(out.targets)) out.targets = out.targets.map(normalizeId);
+	if ("keywords" in out) out.keywords = normalizeKeywords(out.keywords);
+	if (Array.isArray(out.parts)) {
+		out.parts = out.parts.map((part) => {
+			if (typeof part !== "object" || part === null || Array.isArray(part)) return part;
+			const nextPart: Record<string, unknown> = {};
+			for (const [pk, pv] of Object.entries(part as Record<string, unknown>)) {
+				if (pv === null && (pk === "keywords" || pk === "kind")) continue;
+				if (pk === "keywords") nextPart[pk] = normalizeKeywords(pv);
+				else if (pk === "kind" && typeof pv === "string") nextPart[pk] = pv.trim().toLowerCase();
+				else nextPart[pk] = pv;
+			}
+			return nextPart;
+		});
+	}
+	return out;
+}
+
 /** A reply's ops, or an Error naming every problem; nothing is applied on an error. `noop` ops are dropped. */
 export function parseDbOps(text: string, shown: ShownNotes, maxOps = MAX_DB_OPS): DbOp[] {
 	let value: unknown;
@@ -123,19 +181,23 @@ export function parseDbOps(text: string, shown: ShownNotes, maxOps = MAX_DB_OPS)
 	} catch (error) {
 		throw new Error(`the reply is not JSON (${errorMessage(error)})`, { cause: error });
 	}
+	if (Array.isArray(value)) value = { ops: value };
 	if (!Value.Check(ReplyEnvelopeSchema, value)) {
 		const problems = [...Value.Errors(ReplyEnvelopeSchema, value)]
 			.slice(0, 5)
 			.map((error) => `${error.instancePath || "/"} ${error.message}`);
 		throw new Error(`the reply is not {"ops": [...]} of valid ops: ${problems.join("; ")}`);
 	}
+	const normalizedOps: unknown[] = [];
 	const schemaProblems: string[] = [];
-	for (const [index, item] of value.ops.entries()) {
-		if (typeof item !== "object" || item === null || Array.isArray(item)) {
+	for (const [index, rawItem] of value.ops.entries()) {
+		if (typeof rawItem !== "object" || rawItem === null || Array.isArray(rawItem)) {
 			schemaProblems.push(`/ops/${index} must be object`);
 			continue;
 		}
-		const op = (item as Record<string, unknown>).op;
+		const item = normalizeRawOp(rawItem as Record<string, unknown>);
+		const op = item.op;
+		if (op === "noop") continue;
 		if (typeof op !== "string" || !Object.hasOwn(DB_OP_SCHEMAS, op)) {
 			schemaProblems.push(`/ops/${index}/op must be one of ${DB_OP_NAMES} (got ${JSON.stringify(op) ?? "undefined"})`);
 			continue;
@@ -146,12 +208,14 @@ export function parseDbOps(text: string, shown: ShownNotes, maxOps = MAX_DB_OPS)
 				schemaProblems.push(`/ops/${index} (${op})${error.instancePath} ${error.message}`);
 				if (schemaProblems.length >= 5) break;
 			}
+		} else {
+			normalizedOps.push(item);
 		}
 		if (schemaProblems.length >= 5) break;
 	}
 	if (schemaProblems.length > 0)
 		throw new Error(`the reply is not {"ops": [...]} of valid ops: ${schemaProblems.slice(0, 5).join("; ")}`);
-	const ops = (value.ops as DbOp[]).filter((op) => op.op !== "noop");
+	const ops = (normalizedOps as DbOp[]).filter((op) => op.op !== "noop");
 	const problems = ops.flatMap((op, index) => {
 		const problem = checkOp(op, shown);
 		return problem ? [`op ${index + 1} (${op.op}): ${problem}`] : [];

@@ -12,6 +12,9 @@ use std::time::Duration;
 
 use crate::protocol::UiState;
 
+/// The one animation step: every decoration (spinner, phase light, pulse, sparkle, snake, shimmer) advances on this
+/// grid, so their redraw deadlines coincide.
+pub const MOTION_STEP: Duration = Duration::from_millis(120);
 /// Joins parts within a zone or a row: ` · `.
 pub const SEPARATOR: &str = " · ";
 /// `GLYPH.gutter`: result block gutter.
@@ -39,25 +42,25 @@ pub const ELLIPSIS: &str = "…";
 pub const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 /// The phase circle of a running light (plan steps and task lists).
 pub const PHASE: [&str; 4] = ["◐", "◓", "◑", "◒"];
-/// Step of the phase circle: 10 Hz, inside the 10–16 Hz ceiling.
-pub const PHASE_FRAME: Duration = Duration::from_millis(110);
+/// Step of the phase circle: the shared motion step.
+pub const PHASE_FRAME: Duration = MOTION_STEP;
 /// The pulse of waiting for a first token and of thinking.
 pub const PULSE: [&str; 6] = ["·", "∙", "•", "●", "•", "∙"];
 /// Step of the pulse.
-pub const PULSE_FRAME: Duration = Duration::from_millis(120);
+pub const PULSE_FRAME: Duration = MOTION_STEP;
 /// The sparkle of a streaming assistant header.
 pub const SPARKLE: [&str; 4] = ["·", "✦", "✧", "✦"];
 /// Step of the sparkle.
-pub const SPARKLE_FRAME: Duration = Duration::from_millis(120);
+pub const SPARKLE_FRAME: Duration = MOTION_STEP;
 /// The braille snake of indexing, LSP and background search.
 pub const SNAKE: [&str; 10] = ["⠋", "⠙", "⠚", "⠞", "⠖", "⠦", "⠴", "⠲", "⠳", "⠓"];
 /// Step of the snake.
-pub const SNAKE_FRAME: Duration = Duration::from_millis(80);
+pub const SNAKE_FRAME: Duration = MOTION_STEP;
 /// `SPINNER.braille` in an ASCII locale.
 pub const SPINNER_ASCII: [&str; 4] = ["|", "/", "-", "\\"];
 
 /// Step of the braille spinner. Every decoration steps on this 120 ms grid so their redraws coincide.
-pub const SPINNER_INTERVAL: Duration = Duration::from_millis(120);
+pub const SPINNER_INTERVAL: Duration = MOTION_STEP;
 /// `MOTION.spinnerDelayMs`: the spinner stays hidden this long after work starts.
 pub const SPINNER_DELAY: Duration = Duration::from_millis(200);
 /// `MOTION.flashMs`: how long a just-finished mark glows before it settles.
@@ -204,6 +207,10 @@ pub struct GlyphSet {
     pub bar_heavy: &'static str,
     /// Repeat count multiplier (`×` / `x`).
     pub times: &'static str,
+    /// The mark of a session picked for deletion (not a state).
+    pub mark_delete: &'static str,
+    /// The Caution alert (not a state).
+    pub alert_caution: &'static str,
     /// Folded line-break mark (`⏎` / `\n`).
     pub return_mark: &'static str,
     /// Free-text edit badge (`✎` / `[edit]`).
@@ -224,8 +231,8 @@ impl GlyphSet {
             reason: REASON,
             user_bar: USER_BAR,
             none: "∅",
-            lights: ["○", "◐", "◇", "●", "✗", "⊘"],
-            outcomes: ["○", "◐", "◇", "✓", "✗", "⊘"],
+            lights: super::state::lights(false),
+            outcomes: super::state::outcomes(false),
             phase: &PHASE,
             spinner: &SPINNER,
             thinking: "∴",
@@ -284,6 +291,8 @@ impl GlyphSet {
             alert_important: "‼",
             bar_heavy: "┃",
             times: "×",
+            mark_delete: "✗",
+            alert_caution: "✗",
             return_mark: "⏎",
             edit: "✎",
         }
@@ -302,8 +311,8 @@ impl GlyphSet {
             reason: "L",
             user_bar: "|",
             none: "-",
-            lights: ["o", "*", "?", "+", "x", "#"],
-            outcomes: ["o", "*", "?", "+", "x", "#"],
+            lights: super::state::lights(true),
+            outcomes: super::state::outcomes(true),
             phase: &SPINNER_ASCII,
             spinner: &SPINNER_ASCII,
             thinking: ":",
@@ -362,6 +371,8 @@ impl GlyphSet {
             alert_important: "!",
             bar_heavy: "|",
             times: "x",
+            mark_delete: "x",
+            alert_caution: "x",
             return_mark: "\\n",
             edit: "[edit]",
         }
@@ -379,7 +390,7 @@ impl GlyphSet {
 
     /// The outcome glyph of a state (`GLYPH[state]`): `✓ ✗ ⊘`; waiting is `◇`.
     pub fn state(&self, state: &UiState) -> &'static str {
-        self.outcomes[state_index(state)]
+        self.outcomes[super::state::slot(state)]
     }
 
     /// The branch stem of a tree connector, without its dash (`├` / `└`; `|` / `` ` `` in ASCII).
@@ -392,19 +403,7 @@ impl GlyphSet {
 
     /// The state light of a state (`LIGHT_GLYPH[state]`).
     pub fn light(&self, state: &UiState) -> &'static str {
-        self.lights[state_index(state)]
-    }
-}
-
-/// A state's row in the state table (`GlyphSet::lights`).
-const fn state_index(state: &UiState) -> usize {
-    match state {
-        UiState::Pending | UiState::Other(_) => 0,
-        UiState::Running => 1,
-        UiState::Waiting => 2,
-        UiState::Done => 3,
-        UiState::Failed => 4,
-        UiState::Stopped => 5,
+        self.lights[super::state::slot(state)]
     }
 }
 
@@ -996,6 +995,22 @@ mod tests {
         assert_eq!(settle(1450.0, 1000.0, FLASH), 0.0);
         assert_eq!(settle(9000.0, 1000.0, FLASH), 0.0);
         assert_eq!(settle(900.0, 1000.0, FLASH), 1.0);
+    }
+
+    #[test]
+    fn every_family_steps_on_the_motion_grid() {
+        let grid = MOTION_STEP.as_millis();
+        for family in [
+            Family::Braille,
+            Family::Phase,
+            Family::Pulse,
+            Family::Sparkle,
+            Family::Snake,
+        ] {
+            assert_eq!(family.interval().as_millis() % grid, 0, "{family:?}");
+        }
+        assert_eq!(240 % grid, 0);
+        assert_eq!(super::super::effects::SHIMMER_FRAME, MOTION_STEP);
     }
 
     #[test]

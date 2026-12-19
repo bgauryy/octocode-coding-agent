@@ -20,7 +20,6 @@ const TITLE_CHARS = 48;
  * nothing open.
  */
 function backlogDigest(store: BacklogStore, session: string): string | undefined {
-	store.releaseEnded({ id: session });
 	const { todo, backlog: proposed, ongoing: running } = store.counts().items;
 	if (todo + proposed + running === 0) return undefined;
 	const items = store.list({ states: ["ongoing"] }).items;
@@ -68,11 +67,14 @@ function backlogDigest(store: BacklogStore, session: string): string | undefined
  */
 export function registerBacklogDigest(api: FeatureSetup, options: BacklogOptions): void {
 	let pending: string | undefined;
-	api.bus.on("session_start", (event, ctx) => {
+	api.bus.on("session_start", async (event, ctx) => {
 		pending = undefined;
 		if (event.reason !== "startup" && event.reason !== "new" && event.reason !== "resume") return;
 		try {
 			const backlog = openBacklog(ctx, options);
+			if (event.reason !== "resume") {
+				await backlog.store.transactionWhenReady(() => backlog.store.releaseEnded({ id: backlog.session }));
+			}
 			pending =
 				event.reason === "resume"
 					? backlogIndex(backlog.store.agent, backlog.store.repo, backlog.session)

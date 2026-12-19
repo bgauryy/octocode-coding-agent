@@ -39,9 +39,12 @@ describe("package distribution entrypoints", () => {
 		const local = Object.entries(packageJson.dependencies)
 			.filter(([, specifier]) => /^(?:link|file):/.test(specifier))
 			.map(([name]) => name);
-		expect(Object.keys(packageJson.octocodeRelease.registry).sort()).toEqual(local.sort());
-		for (const version of Object.values(packageJson.octocodeRelease.registry))
+		const registry = packageJson.octocodeRelease.registry;
+		for (const name of local) expect(registry[name]).toBeDefined();
+		for (const [name, version] of Object.entries(registry)) {
+			expect(packageJson.dependencies[name]).toBeDefined();
 			expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+		}
 		for (const name of packageJson.octocodeRelease.runtime) expect(packageJson.dependencies[name]).toBeDefined();
 	});
 

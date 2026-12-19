@@ -172,8 +172,9 @@ export function createMcpToolDefinition(options: McpToolDefinitionOptions): McpT
 			return hints.length ? hints.join("\n\n") : undefined;
 		},
 		// The server owns its input: arguments are checked against its schema as the model sent them and reach the server
-		// unchanged, with no field added, moved, converted or parsed. A call the schema rejects fails with its hint. The one
-		// field dropped is a top-level string `reason` that the schema neither declares nor accepts (`refusesReason`).
+		// unchanged, with no field added, moved or converted. A call the schema rejects fails with its hint, except one
+		// retry: a container field sent as a JSON string is parsed when that makes the call valid (`validateToolArguments`);
+		// a valid call is never changed. The one field dropped is a top-level string `reason` that the schema neither declares nor accepts (`refusesReason`).
 		coerceArguments: false,
 		...(dropsReason
 			? {

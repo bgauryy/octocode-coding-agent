@@ -210,7 +210,7 @@ async function review(ctx: CommandContext, store: MemoryStore, args: string, dep
 		.join(" ");
 	if (dryRun) return reviewDryRun(ctx, store);
 	if (rest === "dismiss") {
-		dismissReviews(store);
+		await store.whenReady(() => dismissReviews(store));
 		return say(ctx, "Queued consolidation proposals dismissed.", "info");
 	}
 	const days = rest ? Number(rest) : REVIEW_DAYS;

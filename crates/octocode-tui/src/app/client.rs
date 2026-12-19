@@ -20,6 +20,8 @@ pub struct Client {
     pub(super) detected: ColorMode,
     /// `--theme`, for `--demo` and before `host.meta.theme`.
     pub(super) theme_file: Option<Value>,
+    /// Built-in theme name from settings (`octocode-light` / `octocode-dark`), before `host.meta.theme`.
+    pub initial_theme_name: Option<String>,
     /// The size of the last resize and when its frame is due: until then frames keep the drawn size.
     pending_resize: Option<(u16, u16, Instant)>,
     theme_rev: u64,
@@ -77,6 +79,7 @@ impl Client {
             decor: TerminalDecor::default(),
             detected,
             theme_file,
+            initial_theme_name: None,
             pending_resize: None,
             inline_replay: false,
             render_faults: 0,
@@ -95,8 +98,14 @@ impl Client {
     }
 
     /// Builds the theme again; with `report`, a host theme that does not load is reported once for this change.
-    fn rebuild_theme(&mut self, report: bool) {
-        let (theme, failure) = build_theme(&self.store, self.detected, self.theme_file.as_ref());
+    pub(super) fn rebuild_theme(&mut self, report: bool) {
+        let (mut theme, failure) = build_theme(&self.store, self.detected, self.theme_file.as_ref());
+        if self.store.session.meta.theme.is_none()
+            && self.theme_file.is_none()
+            && let Some(initial) = read_initial_theme(self.initial_theme_name.as_deref(), self.detected)
+        {
+            theme = initial;
+        }
         let colors = self.store.app.terminal_colors;
         self.theme = if colors.foreground.is_none() && colors.background.is_none() {
             theme

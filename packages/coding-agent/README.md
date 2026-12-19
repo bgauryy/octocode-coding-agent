@@ -4,13 +4,19 @@ A terminal coding agent that researches code before it changes it, and splits bi
 
 ## Install and first run
 
-Needs Node 24.15 or later (Node 24 line).
+Needs Node 24.15 or later.
 
 ```sh
 npm install -g @octocodeai/octocode-agent
 cd your-project
 octocode
 ```
+
+| Way to run                               | Command                                                    |
+| ---------------------------------------- | ---------------------------------------------------------- |
+| Global npm install                       | `octocode` (and `octocode-api` for the session API)        |
+| From the package folder (after building) | `npm start` (pass flags after `--`: `npm start -- --help`) |
+| From a source checkout                   | `./install.sh` once (or to rebuild), then `./start.sh`     |
 
 > [!NOTE]
 > Octocode first asks whether you trust the folder. Until you do, it reads nothing from it: no `AGENTS.md`, settings, MCP servers, hooks or skills.

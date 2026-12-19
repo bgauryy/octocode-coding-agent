@@ -597,8 +597,20 @@ fn escape(view: &mut ViewState, store: &Store, now: Instant) -> KeyOutcome {
     KeyOutcome::consumed()
 }
 
-/// Ctrl+C: stops a run like Esc, else clears the draft; a second within a second exits (`handleCtrlC`).
+/// Ctrl+C: a draft is cleared first (never aborting or quitting); an empty editor stops a run or `!` command;
+/// when idle, a second press within a second exits (`handleCtrlC`).
 fn ctrl_c(view: &mut ViewState, store: &Store, now: Instant) -> KeyOutcome {
+    if !store.editor.is_empty() {
+        view.last_ctrl_c = None;
+        view.ctrl_c_cleared = true;
+        // The store records the cleared draft in history (`EditorAction::Clear`).
+        return KeyOutcome::action(Action::Editor(EditorAction::Clear));
+    }
+    view.ctrl_c_cleared = false;
+    if let Some(actions) = abort_actions(view, store, now) {
+        view.last_ctrl_c = None;
+        return KeyOutcome::Consumed(actions);
+    }
     let again = view
         .last_ctrl_c
         .is_some_and(|at| now.saturating_duration_since(at) < EXIT_PRESS_WINDOW);
@@ -607,16 +619,7 @@ fn ctrl_c(view: &mut ViewState, store: &Store, now: Instant) -> KeyOutcome {
         return KeyOutcome::action(Action::Quit);
     }
     view.last_ctrl_c = Some(now);
-    view.ctrl_c_cleared = false;
-    match abort_actions(view, store, now) {
-        Some(actions) => KeyOutcome::Consumed(actions),
-        None if store.editor.is_empty() => KeyOutcome::consumed(),
-        // The store records the cleared draft in history (`EditorAction::Clear`).
-        None => {
-            view.ctrl_c_cleared = true;
-            KeyOutcome::action(Action::Editor(EditorAction::Clear))
-        }
-    }
+    KeyOutcome::consumed()
 }
 
 /// Enter and Alt+Enter: `\` + Enter is a newline, so is Enter inside a paste burst; a busy `!` shell refuses.

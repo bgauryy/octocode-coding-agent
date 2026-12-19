@@ -133,10 +133,16 @@ export async function sendMessage(
 	if (!from) return { error: 'Join first: call `coordinate` with action "join".' };
 	const { db, signal, check, ready } = outbound(host, from, options.signal);
 	const answered = options.replyTo === undefined ? undefined : db.replyTarget(options.replyTo);
-	if (options.replyTo !== undefined && !answered)
+	if (options.replyTo !== undefined && !answered) {
+		// A named recipient needs no message to answer: send it as a new message, and say the link was dropped.
+		if (recipient?.trim()) {
+			const sent = await sendMessage(host, recipient, text, { ...options, replyTo: undefined });
+			return "error" in sent ? sent : { ...sent, unlinkedReply: options.replyTo };
+		}
 		return {
 			error: `No message #${options.replyTo} in this repository to reply to; omit replyTo or use the number from the message you answer. Nothing was sent.`,
 		};
+	}
 	const trimmedRecipient = recipient?.trim() || undefined;
 	// A reply goes to the sender of the message it answers unless the caller says otherwise.
 	const rawTo = trimmedRecipient ?? answered?.from;
@@ -263,7 +269,7 @@ export async function sendMessage(
 			);
 			if (id === undefined)
 				return { error: `${targets} Your coordinator ${parent} left, so it could not be relayed. Nothing was sent.` };
-			callbacks.sent(id, [to]);
+			await patiently(db, () => callbacks.sent(id, [to]), signal);
 			return { sent: [to], id, relayed: parent };
 		}
 		const resumed = await resumeWith(
@@ -288,7 +294,7 @@ export async function sendMessage(
 			signal,
 		);
 		if (!resumed) return { error: finishedText(host, to) };
-		callbacks.sent(resumed.id, [to]);
+		await patiently(db, () => callbacks.sent(resumed.id, [to]), signal);
 		return { sent: [to], ...resumed };
 	}
 	const runner = targets.some(runnerMember);
@@ -353,7 +359,7 @@ export async function sendMessage(
 					: working.has(recipient)
 						? "next-step"
 						: "queued-quiet";
-	callbacks.sent(id, sent);
+	await patiently(db, () => callbacks.sent(id, sent), signal);
 	if (from === USER_SENDER) host.mail.createdForUser(id, delivered, sent);
 	return {
 		sent,

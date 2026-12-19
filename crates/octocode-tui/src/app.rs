@@ -68,8 +68,19 @@ pub struct Args {
     pub debug_log: Option<PathBuf>,
     /// The questions before a session (`--pre-session`): only the host's dialogs, no session chrome.
     pub pre_session: bool,
+    /// A theme name read from settings before Node loads (`octocode-dark`, `octocode-light`, etc.).
+    pub initial_theme_name: Option<String>,
+    /// Initial model label read from settings before Node loads.
+    pub initial_model: Option<String>,
+    /// Initial thinking level read from settings before Node loads.
+    pub initial_thinking: Option<String>,
     /// `--open settings`: the settings list is the whole screen (`octocode configuration`); closing it ends the client.
     pub open_settings: bool,
+    /// `--local` with `--open settings`: start the settings list in project scope (`octocode configuration --local`).
+    pub settings_local: bool,
+    /// The launcher owns a lazy host (`launcher.rs`): draw the first frame in pure Rust before spawning Node.
+    #[cfg(unix)]
+    pub lazy_host: Option<crate::launcher::LazyHostSpec>,
     /// The launcher started the host (`launcher.rs`): the host's end is the launcher's to report.
     pub owns_host: bool,
     /// Regular mode (`--inline`): the main screen and its scrollback instead of the alternate screen.
@@ -89,6 +100,7 @@ impl Args {
                 "--inline" => parsed.inline = true,
                 "--pre-session" => parsed.pre_session = true,
                 "--open" => parsed.open_settings = args.next().as_deref() == Some("settings"),
+                "--local" | "-l" => parsed.settings_local = true,
                 "--debug-log" => parsed.debug_log = args.next().map(PathBuf::from),
                 _ => {}
             }

@@ -17,6 +17,15 @@ function reviewOf<State extends string>(row: Row<State>): ItemReview | undefined
 	};
 }
 
+function parseClosed(raw: string | null): Closed | undefined {
+	if (!raw) return undefined;
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Closed) : undefined;
+	} catch {
+		return undefined;
+	}
+}
 /** A stored list (one entry per line) as entries. */
 const lines = (text: string): string[] => (text ? text.split("\n") : []);
 
@@ -45,7 +54,12 @@ const storedFields = <State extends string>(row: Row<State>) => ({
 	...(row.done_at ? { doneAt: row.done_at } : {}),
 	...(row.from_seq ? { from: row.from_seq } : {}),
 	version: row.version,
-	...(row.closed ? { closed: JSON.parse(row.closed) as Closed } : {}),
+	...(row.closed
+		? (() => {
+				const c = parseClosed(row.closed);
+				return c ? { closed: c } : {};
+			})()
+		: {}),
 });
 
 export const toItem = <State extends string>(row: Row<State>) => {

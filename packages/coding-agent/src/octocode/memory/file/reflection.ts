@@ -4,7 +4,7 @@ import type { SessionEntry } from "../../../core/session-manager.ts";
 import { clipText } from "../../shared/util.ts";
 import type { MemoryStore } from "../store.ts";
 import { isQuarantined } from "./candidate-tags.ts";
-import { type Defect, proposeDefect, taggedLine } from "./defects.ts";
+import { type Defect, proposeDefectWhenReady, taggedLine } from "./defects.ts";
 import { listCandidates, pendingCandidates } from "./candidates.ts";
 import { MEMORY_LINE_MAX_CHARS } from "./format.ts";
 import {
@@ -134,7 +134,7 @@ export async function reflectOnSession(
 	const outcomes: PassFileOutcome[] = [];
 	const proposed: string[] = [];
 	if (defect) {
-		const filed = proposeDefect(deps.store, defect, { session: input.session, env: deps.env });
+		const filed = await proposeDefectWhenReady(deps.store, defect, { session: input.session, env: deps.env });
 		if (filed && "refused" in filed) proposed.push(`nothing (${filed.refused})`);
 		else if (filed) {
 			proposed.push(`${filed.ref} (${defect.title})`);

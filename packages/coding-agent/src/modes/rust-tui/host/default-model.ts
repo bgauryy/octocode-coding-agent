@@ -1,7 +1,6 @@
-import { modelsAreEqual } from "@octocodeai/octocode-ai/compat";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { getApplicationPort } from "../../../core/application/index.ts";
-import { includeDefaultModel } from "../../../core/agent-session/model-default.ts";
+import { keepDefaultInScope } from "../../../core/agent-session/model-default.ts";
 import { applyProviderVisibility, isModelHidden, setProviderHiddenModels } from "../../../core/provider-models.ts";
 import { noticeDisabledProvider } from "../../../core/provider-sources/notice.ts";
 import type { AgentSession } from "../../../core/agent-session.ts";
@@ -100,22 +99,14 @@ export async function saveGlobalDefaultModel(
 ): Promise<{ unhidden: boolean; projectOverride?: string }> {
 	const { settingsManager, modelRuntime } = host.session;
 	const unhidden = unhideModelIfNeeded(host, provider, modelId);
-	const enabledModels = includeDefaultModel(settingsManager.getGlobalSettings?.().enabledModels, {
-		provider,
-		id: modelId,
-	});
+	const resolved = modelRuntime.getModel?.(provider, modelId);
+	const globalPatterns = settingsManager.getGlobalSettings?.().enabledModels;
+	const enabledModels = resolved
+		? keepDefaultInScope(host.session.scopedModels, host.session.setScopedModels, globalPatterns, resolved)
+		: undefined;
 	await (enabledModels
 		? settingsManager.saveDefaultModelSelection(provider, modelId, { enabledModels })
 		: settingsManager.saveDefaultModelSelection(provider, modelId));
-	const resolved = modelRuntime.getModel?.(provider, modelId);
-	if (
-		resolved &&
-		host.session.scopedModels &&
-		host.session.scopedModels.length > 0 &&
-		!host.session.scopedModels.some((scoped) => modelsAreEqual(scoped.model, resolved))
-	) {
-		host.session.setScopedModels?.([...host.session.scopedModels, { model: resolved }]);
-	}
 	host.updateAvailableProviderCount();
 	const projectOverride = projectDefaultOverrideWarning(settingsManager, provider, modelId);
 	const note = unhidden ? " Turned it back on so new chats can use it." : "";

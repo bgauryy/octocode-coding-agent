@@ -8,7 +8,7 @@ use crate::text::home_tilde;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
-use crate::protocol::{ActivityLight, FooterState, PermissionChip, UiState};
+use crate::protocol::{ActivityLight, FooterState, LightTone, PermissionChip, UiState};
 use crate::text::{format_tokens, js_round, truncate};
 use crate::theme::effects::LightOptions;
 use crate::theme::{Theme, Token, glyphs};
@@ -512,40 +512,27 @@ pub fn sigma_spans(paint: &Paint<'_>, state: &FooterState) -> Option<Spans> {
     })
 }
 
-/// The design state named by a wire string.
-fn ui_state(state: &str) -> UiState {
-    match state {
-        "running" => UiState::Running,
-        "waiting" => UiState::Waiting,
-        "done" => UiState::Done,
-        "failed" => UiState::Failed,
-        "stopped" => UiState::Stopped,
-        _ => UiState::Pending,
-    }
-}
-
 /// The light of an activity (`stateLight`): its glyph in its colour; the running light ramps while animating
 /// (one decoration clock: reduced motion and focus freeze it).
-pub fn light_span(paint: &Paint<'_>, state: &str) -> Span<'static> {
-    let state = ui_state(state);
+pub fn light_span(paint: &Paint<'_>, state: &UiState) -> Span<'static> {
     let options = LightOptions {
         now_ms: paint.wall_ms,
-        since_ms: if matches!(state, UiState::Done) {
+        since_ms: if *state == UiState::Done {
             paint.done_since_ms
         } else {
             None
         },
         reduced_motion: !paint.animate,
     };
-    crate::ui::design::state_light(paint.theme, &state, options)
+    crate::ui::design::state_light(paint.theme, state, options)
 }
 
 /// The word of an activity light: loud only when it asks for the user or reports a failure.
 pub fn activity_word(paint: &Paint<'_>, activity: &ActivityLight) -> Span<'static> {
-    let token = match activity.state.as_str() {
-        "running" => Token::Muted,
-        "waiting" => Token::Warning,
-        "failed" => Token::Error,
+    let token = match activity.state {
+        UiState::Running => Token::Muted,
+        UiState::Waiting => Token::Warning,
+        UiState::Failed => Token::Error,
         _ => Token::Dim,
     };
     paint.span(token, activity.label.clone())
@@ -569,7 +556,7 @@ pub fn identity_part(
             .unwrap_or_default()
     ));
     let short_model = plain_row(&truncate(&model, usize::from(width / 3).max(1)));
-    let word: Spans = if light.tone == "idle" {
+    let word: Spans = if light.tone == LightTone::Idle {
         Spans::new()
     } else {
         vec![activity_word(paint, light), paint.dot()]
@@ -817,8 +804,8 @@ mod tests {
             ..FooterState::default()
         };
         let waiting = ActivityLight {
-            tone: "waiting".to_string(),
-            state: "waiting".to_string(),
+            tone: LightTone::Waiting,
+            state: UiState::Waiting,
             label: "needs you".to_string(),
         };
         let part = identity_part(&paint, &state, &waiting, 90);
@@ -826,8 +813,8 @@ mod tests {
         assert_eq!(plain(part.middle.as_ref().unwrap()), "◇ claude-sonnet:high");
         assert_eq!(part.priority, 45);
         let idle = ActivityLight {
-            tone: "idle".to_string(),
-            state: "pending".to_string(),
+            tone: LightTone::Idle,
+            state: UiState::Pending,
             label: "idle".to_string(),
         };
         let part = identity_part(&paint, &FooterState::default(), &idle, 90);

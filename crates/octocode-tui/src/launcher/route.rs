@@ -64,6 +64,31 @@ fn route_with(routes: &Routes, argv: &[String], terminal: bool, no_input_env: bo
     Route::Terminal
 }
 
+/// Whether `argv` asks for a fresh session (`octocode` or `octocode --trust`, with no session/continue/prompt/settings
+/// arguments) so the client can draw the startup banner and editor in pure Rust before spawning Node on the user's first
+/// service action.
+pub fn is_lazy_start(argv: &[String], env: impl Fn(&str) -> Option<String>) -> bool {
+    let mut words = argv.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "--trust" | "--tui-mode=fullscreen" | "--tui-mode=regular" => {}
+            "--tui-mode" => {
+                let Some(next) = words.next() else {
+                    return false;
+                };
+                if !matches!(next.as_str(), "fullscreen" | "regular") {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    if env("OCTOCODE_LAZY_NODE").is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false")) {
+        return false;
+    }
+    true
+}
+
 /// `octocode configuration` or `octocode settings` with no verb: the settings list is drawn by the terminal UI
 /// (`--open settings`). A verb, `--json` or `--help` is Node's alone.
 pub fn opens_settings(argv: &[String]) -> bool {
@@ -73,6 +98,14 @@ pub fn opens_settings(argv: &[String]) -> bool {
     ) && argv[1..]
         .iter()
         .all(|word| matches!(word.as_str(), "--local" | "-l" | "--trust"))
+}
+
+/// Whether `octocode configuration` / `settings` asked for the project settings file (`--local` or `-l`).
+pub fn opens_settings_local(argv: &[String]) -> bool {
+    opens_settings(argv)
+        && argv[1..]
+            .iter()
+            .any(|word| matches!(word.as_str(), "--local" | "-l"))
 }
 
 fn is_command_like(word: &str) -> bool {
@@ -120,10 +153,13 @@ pub fn find_cli(env: impl Fn(&str) -> Option<String>, exe: &Path) -> Option<Path
 /// way the host does (`--tui-mode`, then the folder's `.octocode/settings.json`, then the global settings file:
 /// `tuiMode`, `terminal.showImages`). The folder's trust is the host's to decide: if it resolves another value, the
 /// host's wins for the session and this only picks the first frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Screen {
     pub inline: bool,
     pub images: bool,
+    pub theme_name: Option<String>,
+    pub model_hint: Option<String>,
+    pub thinking_hint: Option<String>,
 }
 
 pub fn screen(argv: &[String], cwd: &Path, env: impl Fn(&str) -> Option<String>) -> Screen {
@@ -135,11 +171,14 @@ pub fn screen(argv: &[String], cwd: &Path, env: impl Fn(&str) -> Option<String>)
         read(Some(cwd.join(".octocode").join("settings.json"))),
         read(settings_file(&env)),
     ];
-    let mut mode = layers
-        .iter()
-        .flatten()
-        .find_map(|value| value.get("tuiMode").and_then(|value| value.as_str()))
-        .map(str::to_string);
+    let find_str = |key: &str| {
+        layers
+            .iter()
+            .flatten()
+            .find_map(|value| value.get(key).and_then(|value| value.as_str()))
+            .map(str::to_string)
+    };
+    let mut mode = find_str("tuiMode");
     let mut words = argv.iter().take_while(|word| word.as_str() != "--");
     while let Some(word) = words.next() {
         if word == "--tui-mode" {
@@ -153,9 +192,21 @@ pub fn screen(argv: &[String], cwd: &Path, env: impl Fn(&str) -> Option<String>)
         .flatten()
         .find_map(|value| value.get("terminal")?.get("showImages")?.as_bool())
         .unwrap_or(true);
+    let theme_name = find_str("theme");
+    let model_hint = match (find_str("defaultProvider"), find_str("defaultModel")) {
+        (Some(provider), Some(model)) if !provider.is_empty() && !model.is_empty() => {
+            Some(format!("{provider}/{model}"))
+        }
+        (_, Some(model)) if !model.is_empty() => Some(model),
+        _ => None,
+    };
+    let thinking_hint = find_str("defaultThinkingLevel");
     Screen {
         inline: mode.as_deref() == Some("regular"),
         images,
+        theme_name,
+        model_hint,
+        thinking_hint,
     }
 }
 
@@ -217,6 +268,10 @@ mod tests {
             assert_eq!(routed(words), Route::Terminal, "{words:?}");
             assert!(opens_settings(&args(words)), "{words:?}");
         }
+        assert!(!opens_settings_local(&args(&["configuration"])));
+        assert!(!opens_settings_local(&args(&["settings"])));
+        assert!(opens_settings_local(&args(&["configuration", "--local"])));
+        assert!(opens_settings_local(&args(&["settings", "-l", "--trust"])));
         for words in [
             &["configuration", "list"][..],
             &["configuration", "--json"],
@@ -237,6 +292,33 @@ mod tests {
     fn no_terminal_or_no_input_goes_to_node() {
         assert_eq!(route(&args(&[]), false, false), Route::Node);
         assert_eq!(route(&args(&[]), true, true), Route::Node);
+    }
+
+    #[test]
+    fn lazy_start_accepts_bare_trust_and_both_tui_mode_forms() {
+        let none = |_: &str| None;
+        for words in [
+            &[][..],
+            &["--trust"],
+            &["--tui-mode=fullscreen"],
+            &["--tui-mode=regular"],
+            &["--tui-mode", "fullscreen"],
+            &["--tui-mode", "regular", "--trust"],
+        ] {
+            assert!(is_lazy_start(&args(words), none), "{words:?}");
+        }
+        for words in [
+            &["--continue"][..],
+            &["--tui-mode"],
+            &["--tui-mode", "invalid"],
+            &["configuration"],
+            &["hello"],
+        ] {
+            assert!(!is_lazy_start(&args(words), none), "{words:?}");
+        }
+        assert!(!is_lazy_start(&args(&["--trust"]), |name| {
+            (name == "OCTOCODE_LAZY_NODE").then(|| "0".to_string())
+        }));
     }
 
     fn write(dir: &Path, relative: &str, text: &str) {

@@ -92,6 +92,7 @@ export function closeIdleWorkspaceFiles(idleMs: number, now = Date.now(), keep?:
 	for (const [key, at] of lastUsed) {
 		if (now - at < idleMs) continue;
 		const connection = shared.get(key);
+		if (connection?.hasListeners()) continue;
 		if (keep && (keep.has(key) || (connection && keep.has(connection.file)))) continue;
 		connection?.close();
 		shared.delete(key);
@@ -101,6 +102,16 @@ export function closeIdleWorkspaceFiles(idleMs: number, now = Date.now(), keep?:
 	return closed;
 }
 
+const closeListeners = new Set<() => void>();
+
+/** Registers a callback to run whenever `closeSharedConnections` resets process-owned database state. */
+export function onSharedConnectionsClosed(listener: () => void): () => void {
+	closeListeners.add(listener);
+	return () => {
+		closeListeners.delete(listener);
+	};
+}
+
 /** Closes all process-owned connections; `api.ts`'s `closeSharedAgentDb` also stops their writers (`writer/shared.ts`). */
 export function closeSharedConnections(): void {
 	sharedGeneration += 1;
@@ -108,4 +119,5 @@ export function closeSharedConnections(): void {
 	shared.clear();
 	refused.clear();
 	lastUsed.clear();
+	for (const listener of closeListeners) listener();
 }

@@ -57,6 +57,19 @@ pub(super) fn build_theme(
     (theme, failure)
 }
 
+/// Resolves a built-in theme name from settings (`octocode-light`, `octocode-dark`, `auto:<light>/<dark>`, etc.) before Node sends `host.meta`.
+pub(super) fn read_initial_theme(name: Option<&str>, mode: ColorMode) -> Option<Theme> {
+    let raw = name?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let chosen = raw
+        .strip_prefix("auto:")
+        .and_then(|pair| pair.split_once('/'))
+        .map_or(raw, |(_light, dark)| dark);
+    Theme::builtin(chosen, mode)
+}
+
 /// The transcript as plain rows at `width`, for the main screen after exit (`fullscreenExitOutput: transcript`): the
 /// last `EXIT_TRANSCRIPT_MAX_LINES` rows, after `EXIT_TRANSCRIPT_OMITTED` when there were more.
 pub fn exit_transcript(store: &Store, theme: &Theme, width: u16) -> String {

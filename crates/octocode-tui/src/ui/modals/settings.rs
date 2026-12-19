@@ -148,6 +148,17 @@ fn items(store: &Store) -> Option<&[SettingItem]> {
 }
 
 impl SettingsSource {
+    pub fn new(project_scope: bool) -> Self {
+        Self {
+            editing: None,
+            scope: if project_scope {
+                Scope::Project
+            } else {
+                Scope::Global
+            },
+        }
+    }
+
     /// `settings.set` of `key` in the scope shown, then the rows again as that scope holds them. The user's file is
     /// the host's default, so the global scope sends the frames without one.
     fn save(&self, key: String, value: Value) -> Vec<Action> {

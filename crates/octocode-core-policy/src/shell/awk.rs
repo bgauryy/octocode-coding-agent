@@ -122,15 +122,17 @@ fn read_call(words: &[Word]) -> AwkCall {
 }
 
 /// Returns true if `program` contains a `>` that could be an output redirection
-/// (`>>`, any `>` at parenthesis depth 0, or any `>` in a program with unbalanced
-/// parens / unclosed strings). In POSIX/GNU AWK, a single `>` inside `(...)` is
-/// always a relational comparison, never a file redirect.
+/// (`>>`, any `>` at parenthesis depth 0, any `/` outside strings/comments that could
+/// hide quotes or parens inside a regex literal, or unbalanced parens / unclosed strings).
+/// In POSIX/GNU AWK, a single `>` inside `(...)` is always a relational comparison, never a file redirect.
 fn has_possible_redirect(program: &str) -> bool {
+    if !program.contains('>') {
+        return false;
+    }
     let bytes = program.as_bytes();
     let mut i = 0;
     let mut paren_depth: usize = 0;
     let mut in_string = false;
-    let mut saw_gt = false;
     while i < bytes.len() {
         let b = bytes[i];
         if in_string {
@@ -156,24 +158,21 @@ fn has_possible_redirect(program: &str) -> bool {
                 continue;
             }
             b'"' => in_string = true,
+            // `/` can start an AWK regex literal containing `"`, `(` or `)`: fail closed when `>` is present.
+            b'/' => return true,
             b'(' => paren_depth += 1,
             b')' => {
                 if paren_depth == 0 {
-                    return program.contains('>');
+                    return true;
                 }
                 paren_depth -= 1;
             }
-            b'>' => {
-                saw_gt = true;
-                if bytes.get(i + 1) == Some(&b'>') || paren_depth == 0 {
-                    return true;
-                }
-            }
+            b'>' if bytes.get(i + 1) == Some(&b'>') || paren_depth == 0 => return true,
             _ => {}
         }
         i += 1;
     }
-    saw_gt && (in_string || paren_depth != 0)
+    in_string || paren_depth != 0
 }
 
 /// Text that makes an awk program uncertain, in the order the TypeScript list checks it.
@@ -328,6 +327,17 @@ mod tests {
         assert!(awk_effect("awk", &w(&["{print $1 >> \"out\"}", "f"])).is_some());
         assert!(awk_effect("awk", &w(&["{($1 >> \"out\")}", "f"])).is_some());
         assert!(awk_effect("awk", &w(&["/\\(/ {print $1 > \"out\"} /\\)/", "f"])).is_some());
+        assert!(
+            awk_effect(
+                "awk",
+                &w(&[
+                    "function f() { return /\"/ } { print > \"src/a.ts\"; y = \"z\" }",
+                    "src/a.ts",
+                ]),
+            )
+            .is_some()
+        );
+        assert!(awk_effect("awk", &w(&["{ if (/x>y/) print }", "src/a.ts"])).is_some());
         assert!(awk_effect("awk", &w(&["# (\n{print $1 > \"out\"}", "f"])).is_some());
     }
 

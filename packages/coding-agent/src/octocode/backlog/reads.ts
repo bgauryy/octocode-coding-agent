@@ -303,6 +303,15 @@ export function comments(db: Db, repo: string, ref: string): BacklogComment[] {
  * to ids below it. `archived` (the same columns, read from the history archive) is merged in by id; a row in both
  * (archived, not yet deleted) is read once.
  */
+function safeJson<T>(raw: string | number | null | undefined, fallback: T): T {
+	if (typeof raw !== "string") return fallback;
+	try {
+		return JSON.parse(raw) as T;
+	} catch {
+		return fallback;
+	}
+}
+
 export function audit(
 	db: Db,
 	repo: string,
@@ -323,11 +332,11 @@ export function audit(
 			id: Number(row.id),
 			backlogId: String(row.backlog_id),
 			at: Number(row.at),
-			actor: JSON.parse(String(row.actor)),
+			actor: safeJson<BacklogAudit["actor"]>(row.actor, { id: "unknown", kind: "agent" }),
 			action: String(row.action),
 			entity: String(row.entity),
-			before: row.before_value ? JSON.parse(String(row.before_value)) : null,
-			after: row.after_value ? JSON.parse(String(row.after_value)) : null,
+			before: row.before_value ? safeJson(row.before_value, null) : null,
+			after: row.after_value ? safeJson(row.after_value, null) : null,
 		})),
 	);
 }

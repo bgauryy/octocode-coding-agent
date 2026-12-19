@@ -14,6 +14,7 @@ use std::time::Duration;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
+use crate::protocol::UiState;
 use crate::theme::glyphs;
 use crate::ui::ViewState;
 use crate::ui::component::{Component, Ctx};
@@ -26,7 +27,7 @@ pub struct FooterView {
     /// Wall clock (ms) when the activity light last transitioned to `done` (drives the 450 ms settle).
     pub done_since_ms: Option<f64>,
     /// Previous activity light state for edge detection.
-    pub last_light_state: String,
+    pub last_light_state: Option<UiState>,
 }
 
 /// The footer component.
@@ -39,14 +40,19 @@ impl Component for Footer {
 
     fn render(&self, ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, view: &mut ViewState) {
         let light_state = ctx.store.session.light().state;
-        if light_state == "done" {
-            if !view.footer.last_light_state.is_empty() && view.footer.last_light_state != "done" {
+        if light_state == UiState::Done {
+            if view
+                .footer
+                .last_light_state
+                .as_ref()
+                .is_some_and(|last| *last != UiState::Done)
+            {
                 view.footer.done_since_ms = Some(ctx.wall_ms);
             }
         } else {
             view.footer.done_since_ms = None;
         }
-        view.footer.last_light_state = light_state;
+        view.footer.last_light_state = Some(light_state);
         let lines = rows::footer_lines_with_done(ctx, area.width, view.footer.done_since_ms);
         view.footer.rows = u16::try_from(lines.len()).unwrap_or(0);
         for (index, line) in lines.iter().enumerate().take(usize::from(area.height)) {
@@ -63,7 +69,7 @@ impl Component for Footer {
             return None;
         }
         let state = ctx.store.session.light().state;
-        if state == "running" {
+        if state == UiState::Running {
             let step = if ctx.focused {
                 glyphs::SPINNER_INTERVAL
             } else {
@@ -73,7 +79,7 @@ impl Component for Footer {
             let into = ctx.wall_ms.rem_euclid(step);
             return Some(Duration::from_secs_f64((step - into).max(1.0) / 1000.0));
         }
-        if state == "done" && ctx.theme.mode != crate::theme::ColorMode::NoColor {
+        if state == UiState::Done && ctx.theme.mode != crate::theme::ColorMode::NoColor {
             let opts = crate::theme::effects::LightOptions {
                 now_ms: ctx.wall_ms,
                 since_ms: view.footer.done_since_ms,

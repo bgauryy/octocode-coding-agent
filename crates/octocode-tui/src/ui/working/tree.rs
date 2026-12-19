@@ -94,8 +94,8 @@ pub fn render(ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer) {
         if offset >= area.height {
             break;
         }
-        let state = UiState::Running;
-        let mark = if decor_moves(ctx) {
+        let state = crate::ui::cells::tool::shown_state(node.tool, ctx);
+        let mark = if state == UiState::Running && decor_moves(ctx) {
             spinner_span(
                 ctx,
                 SpinnerPaint::Tone(state_token(&state)),

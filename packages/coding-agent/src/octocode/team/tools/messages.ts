@@ -235,9 +235,15 @@ export function registerSendMessageTool(
 				"have not been seen for over a minute: the message waits, and you are told if they never recover (it then becomes a dead letter).",
 			),
 		].filter(Boolean);
+		const unlinked =
+			result.unlinkedReply === undefined ? "" : ` replyTo #${result.unlinkedReply} not found: sent as a new message.`;
 		const asked = params.replyRequired === true ? " (reply requested)" : "";
 		return textResult(
-			[`Sent #${result.id} to ${result.sent.join(", ")}${asked}.`, ...notes].join(" ") + departed + starting + waits,
+			[`Sent #${result.id} to ${result.sent.join(", ")}${asked}.`, ...notes].join(" ") +
+				departed +
+				starting +
+				unlinked +
+				waits,
 			details,
 		);
 	};

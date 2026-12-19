@@ -25,7 +25,7 @@ import { agentScratch, dropEmptyScratch, type ReadReports, scratchNames } from "
 import { type CacheChoice, childCachePreferences, defaultTaskCache, type Identity } from "./process/env.ts";
 import { childHookMode, type HookMode } from "../shared/hook-mode.ts";
 import { routeThinking } from "../render/route-thinking.ts";
-import { maxRequests, taskRequestLimit } from "./budget.ts";
+import { maxRequests, requestLimitNote, taskRequestLimit } from "./budget.ts";
 import type { Team } from "../team/session.ts";
 import { sessionHeap } from "../shared/session-heap.ts";
 import { joinTeamNow, type RunTeamJoin } from "./team-join.ts";
@@ -203,7 +203,7 @@ function childAvailable(registry: FeatureContext["modelRegistry"] | undefined, e
  * What a call asks for, checked before anything waits, asks or starts: its profile, the model it routes to and, when
  * the task caps it, its soft request limit (`requests`).
  */
-export type RunPlan = Pick<Run, "profile" | "route"> & { requests?: number };
+export type RunPlan = Pick<Run, "profile" | "route"> & { requests?: number; note?: string };
 
 /**
  * Checks the profile and routes the model; throws the refusal (unknown profile, unavailable model). `refused` holds why
@@ -290,6 +290,7 @@ export function planRun(
 		profile,
 		route: { ...route, ...(via ? { via } : {}), ...(parent ? { parent } : {}) },
 		...(requests !== undefined ? { requests } : {}),
+		...(requestLimitNote(params.maxRequests, requests) ? { note: requestLimitNote(params.maxRequests, requests) } : {}),
 	};
 }
 

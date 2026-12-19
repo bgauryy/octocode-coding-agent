@@ -2,7 +2,8 @@
 //! reports saved, sources consulted, subagents that ended, and isolated results waiting to merge. The host sends counts;
 //! the forms, marks and the order parts leave in are decided here.
 
-use crate::protocol::FooterState;
+use crate::protocol::{FooterState, UiState};
+use crate::theme::effects::state_token;
 use crate::theme::Token;
 use crate::theme::glyphs::{self, GlyphSet};
 
@@ -23,7 +24,7 @@ pub mod priority {
 
 fn mark(set: &GlyphSet) -> &'static str {
     // `✓` (an artifact written, a file edited); ASCII `+`.
-    set.outcomes[3]
+    set.state(&crate::protocol::UiState::Done)
 }
 
 /// `✓ 3 files +1 ~2 −1 (+88 −12)`, then `✓3 +88−12`, then `✓3`.
@@ -149,7 +150,10 @@ pub fn agents_part(paint: &Paint<'_>, state: &FooterState) -> Part {
         return Part::empty(priority::AGENTS);
     }
     let set = glyphs::set();
-    let (done, failed) = (set.outcomes[3], set.outcomes[4]);
+    let (done, failed) = (
+        set.state(&UiState::Done),
+        set.state(&UiState::Failed),
+    );
     let bucket = |n: u32, glyph: &str, token: Token, word: Option<&str>| -> Spans {
         if n == 0 {
             return Vec::new();
@@ -171,12 +175,12 @@ pub fn agents_part(paint: &Paint<'_>, state: &FooterState) -> Part {
         out
     };
     let wide = join([
-        bucket(agents.done, done, Token::Success, Some("done")),
-        bucket(agents.failed, failed, Token::Error, Some("failed")),
+        bucket(agents.done, done, state_token(&UiState::Done), Some("done")),
+        bucket(agents.failed, failed, state_token(&UiState::Failed), Some("failed")),
     ]);
     let short = join([
-        bucket(agents.done, done, Token::Success, None),
-        bucket(agents.failed, failed, Token::Error, None),
+        bucket(agents.done, done, state_token(&UiState::Done), None),
+        bucket(agents.failed, failed, state_token(&UiState::Failed), None),
     ]);
     let part = Part::new(
         wide,
@@ -254,8 +258,8 @@ mod tests {
                 ..FooterState::default()
             },
             light: ActivityLight {
-                tone: "idle".to_string(),
-                state: "idle".to_string(),
+                tone: crate::protocol::LightTone::Idle,
+                state: crate::protocol::UiState::Pending,
                 label: "idle".to_string(),
             },
             busy: false,

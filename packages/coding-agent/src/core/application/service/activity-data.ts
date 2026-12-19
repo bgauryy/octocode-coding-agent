@@ -247,17 +247,19 @@ export function nativeActivity(event: AgentSessionEvent): ActivityData | undefin
 				data: pick(event, ["attempt", "maxAttempts", "delayMs", "errorMessage", "offlineSince"]),
 			};
 		case "auto_retry_end": {
-			// A series that gave up is a failure, worded as the terminal reports it (`run-state-events.ts`).
-			const failed = !event.cancelledBeforeRetry && !event.success;
+			// A user cancel is never a failed retry series; only a series that gave up is a failure.
+			const cancelled = Boolean(event.cancelled || event.cancelledBeforeRetry);
+			const failed = !cancelled && !event.success;
+			const attempts = `${event.attempt} ${event.attempt === 1 ? "attempt" : "attempts"}`;
 			return {
 				kind: event.type,
-				text: event.cancelledBeforeRetry
+				text: cancelled
 					? "Retry cancelled"
 					: event.success
 						? "Retry succeeded"
-						: `Retry failed after ${event.attempt} attempts: ${event.finalError || "Unknown error"}`,
+						: `Retry failed after ${attempts}: ${event.finalError || "Unknown error"}`,
 				...(failed ? { failed: true } : {}),
-				data: pick(event, ["success", "attempt", "finalError", "offlineMs", "cancelledBeforeRetry"]),
+				data: pick(event, ["success", "attempt", "finalError", "offlineMs", "cancelled", "cancelledBeforeRetry"]),
 			};
 		}
 		case "summarization_retry_attempt_start":

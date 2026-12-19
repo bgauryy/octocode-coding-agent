@@ -42,7 +42,7 @@ function recordedProcesses(journal) {
 async function main() {
 	assert(values.python, "Provide --python pointing to an environment with agent-client-protocol==0.12.1.");
 	const [major, minor] = process.versions.node.split(".").map(Number);
-	assert(major === 24 && minor >= 15, "Use Node 24.15+ within Node 24.");
+	assert(major > 24 || (major === 24 && minor >= 15), "Use Node 24.15 or newer.");
 	const python = resolve(values.python);
 	const packageDir = fileURLToPath(new URL("../../../", import.meta.url));
 	const root = resolve(packageDir, "../..");

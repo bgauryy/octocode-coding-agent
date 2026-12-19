@@ -104,6 +104,34 @@ describe("validation error messages", () => {
 			expect(message.length).toBeLessThan(3_000);
 		});
 
+		it("names the nested home of a field sent at the top level", () => {
+			const nested: Tool = {
+				name: "notify",
+				description: "n",
+				parameters: {
+					type: "object",
+					additionalProperties: false,
+					properties: {
+						filter: { type: "object", properties: { command: { type: "string" } } },
+						queries: { type: "array", items: { type: "object", properties: { hidden: { type: "boolean" } } } },
+					},
+				},
+			};
+			const fail = (args: JsonObject): string => {
+				try {
+					validateToolArguments(nested, { type: "toolCall", id: "1", name: "notify", arguments: args });
+				} catch (error) {
+					return (error as Error).message;
+				}
+				throw new Error("expected validation to fail");
+			};
+			expect(fail({ command: "ls" })).toContain(
+				'command: goes inside filter, not at the top level of the input: {"filter":{"command":"ls"}}',
+			);
+			expect(fail({ hidden: true })).toContain("hidden: goes inside each queries[n] entry");
+			expect(fail({ bogus: 1 })).not.toContain("goes inside");
+		});
+
 		it("accepts the corrected form", () => {
 			expect(
 				validateToolArguments(paging, { type: "toolCall", id: "1", name: "localSearch", arguments: { cursor: "abc" } }),

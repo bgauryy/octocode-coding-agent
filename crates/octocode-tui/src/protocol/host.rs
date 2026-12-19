@@ -450,13 +450,22 @@ pub struct LiveAgent {
     pub extra: BTreeMap<String, Value>,
 }
 
+string_enum! {
+    /// `Activity.tone`: how loud a session's light is.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum LightTone {
+        "working" => Working,
+        "waiting" => Waiting,
+        "error" => Error,
+        "idle" => Idle,
+    }
+}
+
 /// `Activity` (`packages/contracts/src/activity-light.ts`): a light as a surface receives it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ActivityLight {
-    /// `working` | `waiting` | `error` | `idle`.
-    pub tone: String,
-    /// `UiState`.
-    pub state: String,
+    pub tone: LightTone,
+    pub state: super::UiState,
     pub label: String,
 }
 

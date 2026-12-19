@@ -88,6 +88,7 @@ export {
 export {
 	closeIdleWorkspaceFiles,
 	hasOpenSharedConnection,
+	onSharedConnectionsClosed,
 	prepareSharedDatabase,
 	sharedDatabase,
 } from "./db-shared.ts";

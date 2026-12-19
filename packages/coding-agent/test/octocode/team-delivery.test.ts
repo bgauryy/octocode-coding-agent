@@ -87,14 +87,19 @@ describe("message wake rule", () => {
 		expect(store.replyTarget(999_999)).toBeUndefined();
 	});
 
-	it("refuses a replyTo that names no message in the repository", async () => {
+	it("sends a replyTo that names no message as a new message when a recipient is named", async () => {
 		const cwd = repo();
 		const db = path.join(tmp(), "team.sqlite");
 		const a = agent(db, cwd);
 		const b = agent(db, cwd);
 		a.team.join();
 		b.team.join();
-		expect(await a.team.send(b.team.id, "hi", { replyTo: 424242 })).toEqual({
+		expect(await a.team.send(b.team.id, "hi", { replyTo: 424242 })).toMatchObject({
+			sent: [b.team.id],
+			unlinkedReply: 424242,
+		});
+		// With no recipient there is nobody to send to: still refused.
+		expect(await a.team.send(undefined, "hi", { replyTo: 424242 })).toEqual({
 			error: expect.stringContaining("No message #424242"),
 		});
 	});

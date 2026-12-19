@@ -1,5 +1,5 @@
 import path from "node:path";
-import { needBacklog, splitList, staleHint, watchBacklog } from "./backlog-wait.ts";
+import { needBacklog, normalizeBacklogRef, splitRefs, staleHint, watchBacklog } from "./backlog-wait.ts";
 import { parseSince } from "./changed.ts";
 import { type BaseCondition, type ConditionSpec, fields, text } from "./types.ts";
 
@@ -18,13 +18,14 @@ export const landedSpec: ConditionSpec<Landed> = {
 	parse(value) {
 		const given = fields(value, "landed", ["ref", "path", "agent", "since"]);
 		const ref = text(given.ref, "until.landed.ref");
-		if (splitList(ref).length !== 1) throw new Error("until.landed.ref names one item: the peer's.");
+		const parsedRefs = splitRefs(ref);
+		if (parsedRefs.length !== 1) throw new Error("until.landed.ref names one item: the peer's.");
 		const pathText = opt(given.path, "until.landed.path");
 		const agent = opt(given.agent, "until.landed.agent");
 		const since = parseSince(given.since, "until.landed.since");
 		return {
 			kind: "landed",
-			ref: splitList(ref)[0],
+			ref: parsedRefs[0],
 			...(pathText ? { path: pathText } : {}),
 			...(agent ? { agent } : {}),
 			...(since !== undefined ? { since } : {}),
@@ -32,15 +33,19 @@ export const landedSpec: ConditionSpec<Landed> = {
 	},
 	encode: (condition) => JSON.stringify(condition),
 	decode(stored) {
-		const parsed = JSON.parse(stored) as Record<string, unknown>;
-		if (typeof parsed.ref !== "string") return undefined;
-		return {
-			kind: "landed",
-			ref: parsed.ref,
-			...(typeof parsed.path === "string" ? { path: parsed.path } : {}),
-			...(typeof parsed.agent === "string" ? { agent: parsed.agent } : {}),
-			...(typeof parsed.since === "number" ? { since: parsed.since } : {}),
-		};
+		try {
+			const parsed = JSON.parse(stored) as Record<string, unknown>;
+			if (typeof parsed.ref !== "string") return undefined;
+			return {
+				kind: "landed",
+				ref: normalizeBacklogRef(parsed.ref),
+				...(typeof parsed.path === "string" ? { path: parsed.path } : {}),
+				...(typeof parsed.agent === "string" ? { agent: parsed.agent } : {}),
+				...(typeof parsed.since === "number" ? { since: parsed.since } : {}),
+			};
+		} catch {
+			return undefined;
+		}
 	},
 	describe: (condition) =>
 		`${condition.ref} landed${condition.path ? ` or ${condition.path} released` : ""}${condition.agent ? ` or ${condition.agent} ended` : ""}`,

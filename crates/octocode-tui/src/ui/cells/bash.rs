@@ -510,15 +510,15 @@ fn padded(line: Line<'static>, pad: usize, width: u16) -> Vec<Line<'static>> {
 
 /// `stateMark`: the outcome glyph (`✓ ✗ ⊘`, ASCII `+ x #`) in the state's colour; none while it runs.
 fn state_mark(run: Run, ctx: &Ctx<'_>) -> Option<Span<'static>> {
-    let (state, token) = match run {
+    let state = match run {
         Run::Running => return None,
-        Run::Done => (UiState::Done, Token::Success),
-        Run::Failed => (UiState::Failed, Token::Error),
-        Run::Stopped => (UiState::Stopped, Token::Error),
+        Run::Done => UiState::Done,
+        Run::Failed => UiState::Failed,
+        Run::Stopped => UiState::Stopped,
     };
     Some(Span::styled(
         format!("{} ", glyphs::state_glyph(&state)),
-        ctx.theme.style(token),
+        ctx.theme.style(crate::theme::effects::state_token(&state)),
     ))
 }
 
@@ -707,7 +707,8 @@ pub fn message_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16)
             _ => "done".to_string(),
         });
         let token = match bash.run {
-            Run::Failed | Run::Stopped => Token::Error,
+            Run::Failed => Token::Error,
+            Run::Stopped => crate::theme::effects::state_token(&UiState::Stopped),
             _ => Token::Muted,
         };
         let mut spans = vec![Span::styled(gutter(), theme.style(Token::Dim))];

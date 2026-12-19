@@ -83,6 +83,8 @@ pub struct PickerData {
     /// The search the model picker opens with (`open{view: "model", query}`). Set before the picker opens and
     /// dropped when it closes, so a later Ctrl+L starts empty.
     pub model_query: Option<String>,
+    /// Whether `SettingsPicker` opens in project scope (`octocode configuration --local`).
+    pub settings_project_scope: bool,
 }
 
 /// Overlay changes.
@@ -249,7 +251,15 @@ fn open_effects(store: &mut Store, kind: &OverlayKind) -> Vec<Effect> {
             vec![Outgoing::Rpc(RpcCommand::GetForkMessages)]
         }
         OverlayKind::ThinkingPicker => vec![Outgoing::Rpc(RpcCommand::GetAvailableThinkingLevels)],
-        OverlayKind::SettingsPicker => vec![Outgoing::SettingsList],
+        OverlayKind::SettingsPicker => {
+            if store.overlay.data.settings_project_scope {
+                vec![Outgoing::SettingsListAt {
+                    scope: "project".to_string(),
+                }]
+            } else {
+                vec![Outgoing::SettingsList]
+            }
+        }
         OverlayKind::ThemePicker => vec![Outgoing::ThemesList],
         _ => Vec::new(),
     };

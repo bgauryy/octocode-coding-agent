@@ -12,7 +12,7 @@ A terminal coding agent that researches code before it changes it, and splits bi
 
 ## Quick start
 
-Needs Node.js 24.15 or later on the Node 24 line.
+Needs Node.js 24.15 or later.
 
 ```sh
 npm install -g @octocodeai/octocode-agent
@@ -20,7 +20,14 @@ cd your-project
 octocode
 ```
 
-From a checkout: `./install.sh` once, then `./start.sh` ([development](DEVELOPMENT.md#run-from-source)).
+### How to run
+
+| Where you are | Command | Notes |
+| --- | --- | --- |
+| Anywhere (global npm install) | `octocode` (or `octocode-api`) | Installed by `npm install -g @octocodeai/octocode-agent` |
+| Repository root (built checkout) | `./start.sh` (rebuild with `./install.sh`) | `./install.sh` builds Rust + TypeScript and links `~/.local/bin/octocode` |
+| `packages/coding-agent` (built package) | `npm start` (or `npm start -- --help`) | Runs the built bundle (`dist/bundle/cli.js`) and hands off to the Rust TUI |
+| Repository root (TypeScript source) | `yarn start` | Runs directly from source; see [development](DEVELOPMENT.md#run-from-source) |
 
 1. Trust the folder when asked. Until you do, Octocode reads nothing from it.
 2. Connect a provider with `/providers`, then pick a model with `/model`.

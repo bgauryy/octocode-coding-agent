@@ -47,8 +47,8 @@ export function maxRequests(
 
 /**
  * The soft limit of one task: its own `maxRequests` (`cap`), which may only lower its profile's limit (`maxRequests`;
- * any cap lowers a budget that is off), else that limit. The hard limit scales with it (`hardLimit`). Throws the
- * refusal, naming that limit, for a cap that is not a positive integer or is above it.
+ * any cap lowers a budget that is off), else that limit. The hard limit scales with it (`hardLimit`). A cap above it is
+ * clamped to it. Throws for a cap that is not a positive integer.
  */
 export function taskRequestLimit(
 	profile: Pick<AgentProfile, "name" | "maxRequests"> | undefined,
@@ -60,11 +60,8 @@ export function taskRequestLimit(
 	if (cap === undefined) return limit;
 	if (typeof cap !== "number" || !Number.isInteger(cap) || cap < 1)
 		throw new Error(`maxRequests must be a positive integer, not ${JSON.stringify(cap)}.`);
-	if (limit > 0 && cap > limit)
-		throw new Error(
-			`maxRequests ${cap} is above ${profile ? `the ${profile.name} profile's` : "the default"} limit of ${limit} requests: pass at most ${limit}, or omit it.`,
-		);
-	return cap;
+	// A cap only lowers the limit: one above it is clamped, never granted (`requestLimitNote` says so in the reply).
+	return limit > 0 && cap > limit ? limit : cap;
 }
 
 /**
@@ -304,4 +301,11 @@ export function withStopFacts(
 ): SubagentOutcome {
 	if (outcome.budget) return { ...outcome, text: `${outcome.text}${stopFacts(details, team)}` };
 	return outcome.error ? { ...outcome, text: `${outcome.text}${stopFacts(details, team, true)}` } : outcome;
+}
+
+/** The reply's note for a task cap above its limit (`taskRequestLimit` clamped it); empty when the cap stood. */
+export function requestLimitNote(cap: unknown, limit: number | undefined): string {
+	return typeof cap === "number" && limit !== undefined && cap > limit
+		? `\n\nmaxRequests ${cap} is above the limit of ${limit} requests: lowered to ${limit}.`
+		: "";
 }

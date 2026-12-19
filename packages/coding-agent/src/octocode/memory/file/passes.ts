@@ -4,7 +4,9 @@ import type { FeatureContext, FeatureSetup } from "../../../core/features/index.
 import { publishUserNotice } from "../../shared/user-notice.ts";
 import { BACKGROUND_RETRY } from "../../shared/side-retry.ts";
 import type { SmallModel as SmallModelOf } from "../../shared/small-model.ts";
+import { replyObject } from "../../shared/reply-json.ts";
 import { clipText } from "../../shared/util.ts";
+export { replyObject };
 import type { MemoryStore } from "../store.ts";
 import { queueCandidates } from "./candidates.ts";
 import { quarantineReason, type Taint } from "./quarantine.ts";
@@ -89,20 +91,6 @@ export async function askSmallModel(
 	if ("error" in reply) return reply;
 	api.usage.record(request.kind, reply.provider, reply.modelId, reply.usage);
 	return { text: reply.text, model: reply.model };
-}
-
-/** A reply's JSON object: bare, or inside one fenced block (even with brief surrounding text). */
-export function replyObject(text: string): unknown {
-	const trimmed = text.trim();
-	const fenced = /^\s*```(?:json)?\s*\n?([\s\S]*?)\s*```\s*$/.exec(trimmed);
-	if (fenced) return JSON.parse(fenced[1]);
-	try {
-		return JSON.parse(trimmed);
-	} catch (firstError) {
-		const blocks = [...trimmed.matchAll(/```(?:json)?\s*\n?([\s\S]*?)\s*```/g)];
-		if (blocks.length === 1) return JSON.parse(blocks[0][1]);
-		throw firstError;
-	}
 }
 
 /**
@@ -250,7 +238,7 @@ export async function applyPassOps(
 				deps.env,
 			);
 			// Lines the pass wrote get notes, so the file holds nothing the database cannot reach.
-			if (update.changed) adoptFileLines(deps.store, file, update.lines);
+			if (update.changed) await deps.store.whenReady(() => adoptFileLines(deps.store, file, update.lines));
 			const skippedOps = new Set(update.skipped.map(({ op }) => op));
 			Object.assign(outcome, {
 				changed: update.changed,
@@ -274,17 +262,21 @@ export async function applyPassOps(
 			if (error instanceof MemoryFileTrackedError) outcome.diff = error.diff;
 		}
 	}
-	queueCandidates(
-		deps.store,
-		held.map(({ text, reason }) => ({
-			text,
-			kind: "fact",
-			origin: "reflection",
-			evidence: source.evidence,
-			quarantine: reason,
-		})),
-		source.session,
-	);
+	if (held.length > 0) {
+		await deps.store.whenReady(() =>
+			queueCandidates(
+				deps.store,
+				held.map(({ text, reason }) => ({
+					text,
+					kind: "fact",
+					origin: "reflection",
+					evidence: source.evidence,
+					quarantine: reason,
+				})),
+				source.session,
+			),
+		);
+	}
 	return outcome;
 }
 

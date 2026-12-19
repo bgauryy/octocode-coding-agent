@@ -28,8 +28,23 @@ export async function persistDefaultModel(
 	}
 }
 
+/**
+ * Keep a newly saved startup model in a non-empty shortcut list: the session's cycling list (`scoped`, extended in
+ * place through `setScoped`) and the saved global `enabledModels`. Returns the global list to save, when it changes.
+ */
+export function keepDefaultInScope<T extends { model: Model<any> }>(
+	scoped: readonly T[] | undefined,
+	setScoped: ((models: T[]) => void) | undefined,
+	globalPatterns: string[] | undefined,
+	model: Model<any>,
+): string[] | undefined {
+	const known = scoped?.some((entry) => entry.model.provider === model.provider && entry.model.id === model.id);
+	if (scoped?.length && !known) setScoped?.([...scoped, { model } as T]);
+	return includeDefaultModel(globalPatterns, model);
+}
+
 /** Keep a newly saved startup model reachable when a global shortcut list is in use. */
-export function includeDefaultModel(patterns: string[] | undefined, model: Selection): string[] | undefined {
+function includeDefaultModel(patterns: string[] | undefined, model: Selection): string[] | undefined {
 	if (!patterns?.length) return;
 	const reference = `${model.provider}/${model.id}`;
 	if (!patterns.some((pattern) => pattern.toLowerCase() === reference.toLowerCase())) return [...patterns, reference];

@@ -76,11 +76,11 @@ describe("discarding an unmerged result", () => {
 		}
 	});
 
-	it("says so when nothing is saved", async () => {
+	it("succeeds as a no-op when there is nothing to discard", async () => {
 		const dir = repository();
 		const confirm = vi.fn(async () => true);
 		const result = await discardChild(team, "nobody-1", fakeCtx({ cwd: dir }), confirm);
-		expect(result.ok).toBe(false);
+		expect(result).toMatchObject({ ok: true, text: expect.stringContaining("Nothing to discard") });
 		expect(confirm).not.toHaveBeenCalled();
 	});
 });

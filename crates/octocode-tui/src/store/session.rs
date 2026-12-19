@@ -72,37 +72,50 @@ impl SessionSlice {
     /// The session's activity light, the one place it is decided: the application snapshot's facts through the same
     /// rule as `activity` of `packages/projections` (the footer, the tab progress and the working row read it).
     pub fn light(&self) -> ActivityLight {
-        let light = |tone: &str, state: &str, label: &str| ActivityLight {
-            tone: tone.to_string(),
-            state: state.to_string(),
+        use crate::protocol::{LightTone as Tone, UiState as State};
+        let light = |tone: Tone, state: State, label: &str| ActivityLight {
+            tone,
+            state,
             label: label.to_string(),
         };
         if self.awaiting.is_some() || matches!(self.phase, Some(Phase::Blocked(_))) {
-            return light("waiting", "waiting", "needs you");
+            return light(Tone::Waiting, State::Waiting, "needs you");
         }
         match self.status {
-            SessionStatus::Compacting => return light("working", "running", "compacting"),
-            SessionStatus::Retrying => return light("working", "running", "retrying"),
-            SessionStatus::Stalled => return light("working", "running", "not answering"),
+            SessionStatus::Compacting => return light(Tone::Working, State::Running, "compacting"),
+            SessionStatus::Retrying => return light(Tone::Working, State::Running, "retrying"),
+            SessionStatus::Stalled => return light(Tone::Working, State::Running, "not answering"),
             SessionStatus::Idle | SessionStatus::Other(_) => {}
         }
         if self.streaming || matches!(self.phase, Some(Phase::Working(_))) {
-            return light("working", "running", "working");
+            return light(Tone::Working, State::Running, "working");
         }
         match &self.phase {
-            Some(Phase::Waiting(_)) => light("working", "running", "background"),
-            Some(Phase::Resuming(_)) => light("working", "running", "resuming"),
-            Some(Phase::Scheduled(_)) => light("idle", "pending", "scheduled"),
-            Some(Phase::Failed(_)) => light("error", "failed", "failed"),
-            Some(Phase::Stopped(_)) => light("error", "failed", "stopped"),
-            Some(Phase::Done(_)) => light("idle", "pending", "done"),
-            _ => light("idle", "pending", "idle"),
+            Some(Phase::Waiting(_)) => light(Tone::Working, State::Running, "background"),
+            Some(Phase::Resuming(_)) => light(Tone::Working, State::Running, "resuming"),
+            Some(Phase::Scheduled(_)) => light(Tone::Idle, State::Pending, "scheduled"),
+            Some(Phase::Failed(_)) => light(Tone::Error, State::Failed, "failed"),
+            Some(Phase::Stopped(_)) => light(Tone::Error, State::Stopped, "stopped"),
+            Some(Phase::Done(_)) => light(Tone::Idle, State::Done, "done"),
+            _ => light(Tone::Idle, State::Pending, "idle"),
+        }
+    }
+
+    /// Whether the session still lists background work (agents, jobs or a resume): tools it started outlive the
+    /// stream and keep running.
+    pub fn lists_background_work(&self) -> bool {
+        match &self.phase {
+            Some(Phase::Waiting(waiting)) => {
+                waiting.agents + waiting.bash + waiting.external + waiting.queued > 0
+            }
+            Some(Phase::Resuming(_)) => true,
+            _ => false,
         }
     }
 
     /// Whether the terminal's tab progress should show: `showTerminalProgress` is on and the light is `working`.
     pub fn terminal_progress(&self) -> bool {
-        self.meta.settings.show_terminal_progress && self.light().tone == "working"
+        self.meta.settings.show_terminal_progress && self.light().tone == crate::protocol::LightTone::Working
     }
 
     /// Whether the host advertises `capability`.
@@ -139,16 +152,16 @@ mod tests {
     #[test]
     fn without_a_host_light_the_phase_decides() {
         let mut session = SessionSlice::default();
-        assert_eq!(session.light().tone, "idle");
+        assert_eq!(session.light().tone, crate::protocol::LightTone::Idle);
         session.streaming = true;
-        assert_eq!(session.light().tone, "working");
+        assert_eq!(session.light().tone, crate::protocol::LightTone::Working);
         session.streaming = false;
         session.phase = Some(Phase::Failed(crate::protocol::PhaseFailed {
             error: "boom".to_string(),
             open: None,
             words: None,
         }));
-        assert_eq!(session.light().tone, "error");
+        assert_eq!(session.light().tone, crate::protocol::LightTone::Error);
         session.status = SessionStatus::Compacting;
         assert_eq!(session.light().label, "compacting");
     }

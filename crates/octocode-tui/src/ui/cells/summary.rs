@@ -499,7 +499,8 @@ fn context_row(
         } else {
             CONTEXT_PREVIEW
         };
-        clip_chars(preview.replace('\t', " ").trim(), limit)
+        crate::text::truncate(&clip_chars(preview.replace('\t', " ").trim(), limit), limit)
+            .into_owned()
     };
     let rows = wrap_plain(
         &format!("{} {label}: {shown}", glyphs::set().sep.trim()),

@@ -1678,6 +1678,54 @@ fn a_retried_attempt_reads_as_retried_until_the_retry_is_cancelled() {
     assert!(!shows(&rows, "Retried after error"), "{rows:#?}");
 }
 
+/// interrupting a retry after its request started keeps `Retried after error:` on the failed attempt and shows one
+/// `Interrupted` stop row without a duplicate `Retry cancelled` or `Retry failed` row.
+#[test]
+fn an_interrupted_retried_request_keeps_retried_mark_and_draws_one_stop_row() {
+    let mut failed = message("a1", "assistant", 1, "");
+    failed["content"] = json!([{ "id": "t1", "type": "thinking", "text": "checking" }]);
+    failed["stopReason"] = json!("error");
+    failed["errorMessage"] = json!("terminated");
+    let (mut store, _) = store_with(vec![snapshot(
+        json!([message("u1", "user", 0, "hi"), failed]),
+        json!([]),
+    )]);
+    reduce(
+        &mut store,
+        event(
+            1,
+            json!({ "type": "session.activity", "activity": activity("s1", "auto_retry_start", 1.0,
+            "Retry 1/3 scheduled", json!({ "attempt": 1, "maxAttempts": 3, "delayMs": 1000 })) }),
+        ),
+    );
+    let mut retried_reply = message("a2", "assistant", 2, "");
+    retried_reply["content"] = json!([]);
+    retried_reply["status"] = json!("aborted");
+    retried_reply["stopReason"] = json!("aborted");
+    retried_reply["errorMessage"] = json!("Request was aborted");
+    reduce(
+        &mut store,
+        event(
+            2,
+            json!({ "type": "message.completed", "message": retried_reply }),
+        ),
+    );
+    reduce(
+        &mut store,
+        event(
+            3,
+            json!({ "type": "session.activity", "activity": activity("e1", "auto_retry_end", 2.0,
+            "Retry cancelled", json!({ "success": false, "attempt": 1, "finalError": "Retry cancelled", "cancelled": true })) }),
+        ),
+    );
+    let rows = screen(&store, 80, 20);
+    assert!(shows(&rows, "Thinking stopped"), "{rows:#?}");
+    assert!(shows(&rows, "Retried after error: terminated"), "{rows:#?}");
+    assert!(shows(&rows, "Interrupted"), "{rows:#?}");
+    assert!(!shows(&rows, "Retry cancelled"), "{rows:#?}");
+    assert!(!shows(&rows, "Retry failed"), "{rows:#?}");
+}
+
 /// a resumed session replays the retry as the context edit that set the failed attempt aside: that attempt reads
 /// `Retried after error:`, also after a later reply; an edit that omitted another message marks nothing.
 #[test]

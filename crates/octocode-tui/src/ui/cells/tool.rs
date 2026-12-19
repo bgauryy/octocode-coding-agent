@@ -162,12 +162,14 @@ pub fn state(tool: &Tool) -> UiState {
 
 /// Whether a session the client knows has no run (a store before its first snapshot has no session to judge).
 fn run_is_over(ctx: &Ctx<'_>) -> bool {
-    !ctx.store.session.session_id.is_empty() && !ctx.store.session.streaming
+    !ctx.store.session.session_id.is_empty()
+        && !ctx.store.session.streaming
+        && !ctx.store.session.lists_background_work()
 }
 
 /// The light as drawn: a call still `running` or `waiting` while the session has no run is a call whose end the host
 /// never reported (a lost frame, a run cut short); it shows as stopped, not as a spinner that never ends.
-fn shown_state(tool: &Tool, ctx: &Ctx<'_>) -> UiState {
+pub(crate) fn shown_state(tool: &Tool, ctx: &Ctx<'_>) -> UiState {
     match state(tool) {
         UiState::Running | UiState::Waiting
             if tool.status == ToolStatus::Running && run_is_over(ctx) =>
@@ -1942,11 +1944,7 @@ pub fn animation(tool: &Tool, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
     }
     let started = tool.data.started_at?;
     if let Some(next) = design::state_light_frame_in(&light, light_options(tool, &light, ctx)) {
-        let step = if light == UiState::Running {
-            glyphs::PHASE_FRAME.as_millis() as f64
-        } else {
-            interval
-        };
+        let step = interval;
         return Some((
             (wall / step) as u64,
             slowed(next).max(Duration::from_millis(1)),

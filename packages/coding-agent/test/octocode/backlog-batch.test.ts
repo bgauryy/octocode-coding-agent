@@ -211,3 +211,18 @@ describe("backlogPlan batch edit", () => {
 		await expect(text({ op: "edit", items: [{ id: "B1" }] })).rejects.toThrow(/edit needs something to change/);
 	});
 });
+
+describe("backlog items entry op", () => {
+	it("accepts an entry op equal to the call's op and still refuses a different one", async () => {
+		const { text } = await setup();
+		const out = await text({
+			op: "note",
+			items: [
+				{ id: "B1", op: "note", note: "same" },
+				{ id: "B2", op: "done", note: "other" },
+			],
+		});
+		expect(out).not.toMatch(/B1: refused/);
+		expect(out).toMatch(/B2: refused - Unknown items fields: op/);
+	});
+});

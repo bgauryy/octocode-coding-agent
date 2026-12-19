@@ -70,10 +70,11 @@ export function registerMemoryReflection(api: FeatureSetup, options: MemoryRefle
 	 */
 	const started = new Map<string, { done: Promise<Error | undefined>; stop: AbortController }>();
 
-	const queue = (ctx: FeatureContext, items: readonly CandidateInput[]) => {
+	const queue = async (ctx: FeatureContext, items: readonly CandidateInput[]) => {
 		if (items.length === 0) return;
 		try {
-			queueCandidates(options.store(ctx), items, ctx.sessionManager.getSessionId());
+			const store = options.store(ctx);
+			await store.whenReady(() => queueCandidates(store, items, ctx.sessionManager.getSessionId()));
 		} catch (error) {
 			// A busy or missing database: the next compaction carries the same bullets again.
 			if (!storeUnavailable(error)) throw error;
@@ -91,7 +92,7 @@ export function registerMemoryReflection(api: FeatureSetup, options: MemoryRefle
 		if (found.length === 0) return;
 		const taint = sessionTaint(ctx.sessionManager.getBranch());
 		const evidence = `session ${ctx.sessionManager.getSessionId()}, entry ${event.compactionEntry.id}`;
-		queue(
+		await queue(
 			ctx,
 			found.map(({ text, kind }) =>
 				tagged(text, quarantineReason(text, taint), { kind, origin: "checkpoint", evidence }),
@@ -106,13 +107,13 @@ export function registerMemoryReflection(api: FeatureSetup, options: MemoryRefle
 		else cleanChildren.delete(child);
 	});
 	/** A child's report, from its `agent` result or the message that delivered it in the background (including `waveDigest`). */
-	const harvestReport = (ctx: FeatureContext, text: string, details: unknown) => {
+	const harvestReport = async (ctx: FeatureContext, text: string, details: unknown): Promise<void> => {
 		if (!automatic()) return;
 		if (isRecord(details) && Array.isArray(details.waveReports)) {
 			for (const member of details.waveReports) {
 				if (!isRecord(member) || !isRecord(member.details) || !Array.isArray(member.signals)) continue;
 				const signalBlock = member.signals.filter((line): line is string => typeof line === "string").join("\n");
-				if (signalBlock) harvestReport(ctx, signalBlock, member.details);
+				if (signalBlock) await harvestReport(ctx, signalBlock, member.details);
 			}
 			return;
 		}
@@ -123,7 +124,7 @@ export function registerMemoryReflection(api: FeatureSetup, options: MemoryRefle
 		const taint =
 			child !== undefined && cleanChildren.has(child) ? sessionTaint(ctx.sessionManager.getBranch()) : undefined;
 		const evidence = `session ${ctx.sessionManager.getSessionId()}, report of ${child ?? "a child"}`;
-		queue(
+		await queue(
 			ctx,
 			lines.map((line) =>
 				tagged(
@@ -135,13 +136,14 @@ export function registerMemoryReflection(api: FeatureSetup, options: MemoryRefle
 		);
 	};
 	api.bus.on("tool_result", async (event, ctx) => {
-		if (event.toolName === "agent" && !event.isError) harvestReport(ctx, contentText(event.content), event.details);
+		if (event.toolName === "agent" && !event.isError)
+			await harvestReport(ctx, contentText(event.content), event.details);
 		return undefined;
 	});
 	api.bus.on("message_end", async (event, ctx) => {
 		const { message } = event;
 		if (message.role === "custom" && message.customType === AGENT_RESULT_TYPE)
-			harvestReport(ctx, contentText(message.content), message.details);
+			await harvestReport(ctx, contentText(message.content), message.details);
 	});
 
 	const consolidate = async (
@@ -186,6 +188,7 @@ export function registerMemoryReflection(api: FeatureSetup, options: MemoryRefle
 		const done = consolidate(ctx, "start", START_PASS_TIMEOUT_MS, NO_TAINT, stop.signal).then(
 			() => undefined,
 			(error: unknown) => {
+				if (stop.signal.aborted || (error instanceof Error && error.name === "AbortError")) return undefined;
 				notify(ctx.ui, `Memory consolidation failed: ${errorMessage(error)}`, "error");
 				return error instanceof Error ? error : new Error(errorMessage(error));
 			},

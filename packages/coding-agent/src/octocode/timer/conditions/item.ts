@@ -1,5 +1,5 @@
 import { LIST_STATES } from "@octocodeai/octocode-contracts/snapshot";
-import { staleHint, watchBacklog } from "./backlog-wait.ts";
+import { splitRefs, staleHint, watchBacklog } from "./backlog-wait.ts";
 import { parseSince } from "./changed.ts";
 import { type ConditionSpec, fields, text } from "./types.ts";
 
@@ -8,7 +8,7 @@ type Item = { kind: "item"; ref: string; state: string; since?: number };
 /** Not a stored state: every `dependsOn` item of the ref is done or closed. */
 const READY = "ready";
 
-const refsOf = (ref: string) => ref.split(/[\s,]+/).filter(Boolean);
+const refsOf = (ref: string) => splitRefs(ref);
 
 /** The refs of an `until.item.ref`: one string (comma or space joined) or an array, as the backlog tool's `ids`. */
 function parseRefs(value: unknown): string {
@@ -39,15 +39,19 @@ export const itemSpec: ConditionSpec<Item> = {
 			...(condition.since !== undefined ? { since: condition.since } : {}),
 		}),
 	decode(stored) {
-		const parsed = JSON.parse(stored) as Partial<Item>;
-		return typeof parsed.ref === "string" && typeof parsed.state === "string"
-			? {
-					kind: "item",
-					ref: parsed.ref,
-					state: parsed.state,
-					...(typeof parsed.since === "number" ? { since: parsed.since } : {}),
-				}
-			: undefined;
+		try {
+			const parsed = JSON.parse(stored) as Partial<Item>;
+			return typeof parsed.ref === "string" && typeof parsed.state === "string"
+				? {
+						kind: "item",
+						ref: splitRefs(parsed.ref).join(","),
+						state: parsed.state,
+						...(typeof parsed.since === "number" ? { since: parsed.since } : {}),
+					}
+				: undefined;
+		} catch {
+			return undefined;
+		}
 	},
 	describe: (condition) =>
 		`${refsOf(condition.ref).length > 1 ? "any of " : ""}${condition.ref.replaceAll(",", ", ")} is ${condition.state}`,

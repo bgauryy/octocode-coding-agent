@@ -589,8 +589,8 @@ mod tests {
         FooterView {
             state,
             light: ActivityLight {
-                tone: "working".to_string(),
-                state: "running".to_string(),
+                tone: crate::protocol::LightTone::Working,
+                state: crate::protocol::UiState::Running,
                 label: "working".to_string(),
             },
             busy: false,
@@ -900,7 +900,7 @@ mod tests {
         store.session.streaming = true;
         let ctx = Ctx::new(&store, &theme, std::time::Instant::now(), 0.0);
         let view = effective_state(&ctx);
-        assert_eq!(view.light.state, "running");
+        assert_eq!(view.light.state, crate::protocol::UiState::Running);
         assert!(view.busy);
         store.session.streaming = false;
         let ctx = Ctx::new(&store, &theme, std::time::Instant::now(), 0.0);

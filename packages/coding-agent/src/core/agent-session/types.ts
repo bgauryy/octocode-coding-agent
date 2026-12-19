@@ -85,6 +85,7 @@ export type AgentSessionEvent =
 			success: boolean;
 			attempt: number;
 			finalError?: string;
+			cancelled?: true;
 			cancelledBeforeRetry?: true;
 			/** How long the machine was offline, when the series ended an outage. */
 			offlineMs?: number;

@@ -8,7 +8,7 @@ import { codingAgentName, smokeTestCodingAgent } from "./coding-agent-smoke.mjs"
 import { execNpmSync } from "../lib/npm-command.mjs";
 
 /** The research tools this version is built around (the `roles` of `octocode` in `packages/mcp/src/default_mcp_config.json`, `subagents/core-tools.ts`). */
-const REQUIRED_RESEARCH_TOOLS = ["localFetch", "localSearch", "structureSearch", "astSearch", "lspSearch"];
+const REQUIRED_RESEARCH_TOOLS = ["localFetch", "localSearch", "structureSearch", "lspSearch"];
 const TOOL_PREFIX = "mcp__octocode__";
 const FINAL_TEXT = "PREFLIGHT-FINAL";
 const BASH_COMMAND = "echo preflight-$((40+2)) | cat";

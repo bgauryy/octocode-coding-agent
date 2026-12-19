@@ -274,6 +274,7 @@ export class SessionRetry {
 		this.resetAttempts();
 	}
 
+	/** Close a retry series the user cancelled after its retry request already started. */
 	finishCancelled(): void {
 		this.finishOpen("cancelled", "Retry cancelled");
 	}
@@ -296,6 +297,7 @@ export class SessionRetry {
 			success: false,
 			attempt,
 			finalError,
+			...(end === "cancelled" ? { cancelled: true as const } : {}),
 			...(cancelledBeforeRetry ? { cancelledBeforeRetry: true as const } : {}),
 			...(offlineMs === undefined ? {} : { offlineMs }),
 		});
@@ -375,6 +377,11 @@ export class SessionRetry {
 
 		// Back online: the note goes in before the retry, so the resumed request already knows how long it was away.
 		if (this._offlineSince !== undefined && !(await isMachineOffline())) this.endOutage("resumed");
+		if (controller.signal.aborted) {
+			if (omittedId) this.host.session.sessionManager.appendCustomEntry(RETRY_CANCELLED_ENTRY, omittedId);
+			this.finishOpen("cancelled", "Retry cancelled", true);
+			return "cancelled";
+		}
 		return "retry";
 	}
 

@@ -57,9 +57,28 @@ export interface FileQuery {
  */
 export function prepareChangeArguments(args: unknown): Static<typeof Params> {
 	if (!isRecord(args)) return args as Static<typeof Params>;
+	args = wrapFlatChange(args);
 	const shapeError = fileShapeError(args);
 	if (shapeError) throw shapeError;
 	return withQueryReasons(args) as Static<typeof Params>;
+}
+
+const FLAT_CHANGE_FIELDS = ["type", "path", "content", "fromAttachment"] as const;
+
+/**
+ * One change sent at the root (`{type, path, content}`) is exactly one query: wrap it. Only a write or delete with a
+ * path and no `queries` or `patch`; anything else keeps its refusal.
+ */
+function wrapFlatChange(args: Record<string, unknown>): Record<string, unknown> {
+	if (args.queries !== undefined || args.patch !== undefined) return args;
+	if ((args.type !== "write" && args.type !== "delete") || typeof args.path !== "string") return args;
+	const query = Object.fromEntries(
+		FLAT_CHANGE_FIELDS.filter((name) => args[name] !== undefined).map((n) => [n, args[n]]),
+	);
+	const rest = Object.fromEntries(
+		Object.entries(args).filter(([name]) => !(FLAT_CHANGE_FIELDS as readonly string[]).includes(name)),
+	);
+	return { ...rest, queries: [query] };
 }
 
 /** `args` with each query lacking a `reason` given the call's, and a call lacking one given its queries', joined. */

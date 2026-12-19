@@ -9,7 +9,7 @@
  */
 
 /** UTF-8 bytes per model token, roughly. */
-export const BYTES_PER_TOKEN = 4;
+const BYTES_PER_TOKEN = 4;
 
 /** What one tool result keeps whole when the call asks for no size: 5,000 tokens. */
 export const RESULT_DEFAULT_BYTES = 5_000 * BYTES_PER_TOKEN;

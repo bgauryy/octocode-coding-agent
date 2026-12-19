@@ -1,3 +1,4 @@
+import { isBusy } from "../../../../../db/src/api.ts";
 import type { FeatureContext, FeatureSetup } from "../../../core/features/index.ts";
 import { sharedAgentDb } from "../../../storage/database.ts";
 import { claimConsolidationWhenReady } from "../file/lease.ts";
@@ -70,7 +71,7 @@ export async function consolidateDatabase(
 		deps.api.session.appendEntry(MEMORY_PASS_TYPE, { pass: "db-consolidation", trigger, ...entry, text });
 	};
 	try {
-		const archived = archiveUnused(store, now);
+		const archived = await store.whenReady(() => archiveUnused(store, now), deps.signal);
 		const selection = select(store);
 		if (isEmpty(selection)) {
 			finished = true;
@@ -108,7 +109,13 @@ export async function consolidateDatabase(
 		} catch (problem) {
 			return failed(`the model's reply was refused (${(problem as Error).message})`, true, reply.model);
 		}
-		const result = applyDbOps(store, ops, now);
+		let result;
+		try {
+			result = await store.whenReady(() => applyDbOps(store, ops, now), deps.signal);
+		} catch (problem) {
+			if (isBusy(problem)) return failed(`the database was busy (${(problem as Error).message})`, false, reply.model);
+			throw problem;
+		}
 		finished = true;
 		const parts = [
 			...archived,

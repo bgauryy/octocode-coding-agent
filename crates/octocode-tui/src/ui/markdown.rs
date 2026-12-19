@@ -399,7 +399,7 @@ fn alert_label(kind: AlertKind) -> String {
         AlertKind::Warning => format!("{} Warning", set.warning),
         AlertKind::Caution => format!(
             "{} Caution",
-            glyphs::light(&crate::protocol::UiState::Failed)
+            crate::theme::glyphs::set().alert_caution
         ),
     }
 }

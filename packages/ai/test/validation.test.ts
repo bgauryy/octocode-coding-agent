@@ -305,13 +305,15 @@ describe("validateToolArguments", () => {
 			expect(prepare).toHaveBeenCalledWith({ note: null });
 		});
 
+		it("parses a container sent as a JSON string, only after the call failed validation", () => {
+			expect(validateToolArguments(tool, call({ queries: '["a"]', note: "n" }))).toEqual({ queries: ["a"], note: "n" });
+			// Still invalid once parsed, or not a container: refused with the hint.
+			expect(() => validateToolArguments(tool, call({ queries: "[1]" }))).toThrow(/server hint/);
+			expect(() => validateToolArguments(tool, call({ queries: "a", count: 1 }))).toThrow(/server hint/);
+		});
+
 		it("rejects what coercion would have repaired, with the tool's hint", () => {
-			const rejected: Record<string, JsonValue>[] = [
-				{ count: "2" },
-				{ queries: '["a"]' },
-				{ note: null },
-				{ reason: "why" },
-			];
+			const rejected: Record<string, JsonValue>[] = [{ count: "2" }, { note: null }, { reason: "why" }];
 			for (const args of rejected) {
 				expect(() => validateToolArguments(tool, call(args))).toThrow(/server hint/);
 			}

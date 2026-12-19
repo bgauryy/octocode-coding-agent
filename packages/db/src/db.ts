@@ -62,6 +62,8 @@ export interface AgentDb {
 	onCommit(listener: () => void): () => void;
 	/** After a transaction of this connection that appended agent events: their sequences, `from` to `to` inclusive. */
 	onEvents(listener: (from: number, to: number) => void): () => void;
+	/** Whether any `onCommit` or `onEvents` listener is currently attached to this connection. */
+	hasListeners(): boolean;
 	withActor<T>(actor: { id: string; kind?: string; surface?: string }, fn: () => T): T;
 	close(): void;
 }
@@ -264,6 +266,7 @@ interface Connection {
 	withActor<T>(actor: { id: string; kind?: string; surface?: string }, fn: () => T): T;
 	onEvents(listener: (from: number, to: number) => void): () => void;
 	onCommit(listener: () => void): () => void;
+	hasListeners(): boolean;
 	close(): void;
 }
 
@@ -374,6 +377,7 @@ function connect(
 					committed.delete(listener);
 				};
 			},
+			hasListeners: () => committed.size > 0 || appended.size > 0,
 			close: () => {
 				committed.clear();
 				appended.clear();

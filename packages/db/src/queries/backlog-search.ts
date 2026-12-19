@@ -32,6 +32,8 @@ export function hasBacklogIndex(db: DatabaseSync): boolean {
 				.get() as { sql?: string } | undefined)
 		: undefined;
 	const needsTriggerUpgrade = found && !triggerRow?.sql?.includes("note_id IS NULL");
+	// A missing FTS5 module is permanent for this SQLite build; busy/read-only handles stay uncached so they can retry.
+	let noFts = false;
 	if (!found || needsTriggerUpgrade) {
 		try {
 			db.exec("SAVEPOINT backlog_fts_build");
@@ -45,12 +47,15 @@ export function hasBacklogIndex(db: DatabaseSync): boolean {
 				throw error;
 			}
 		} catch (error) {
-			if (!(error instanceof Error && /no such module: fts5|readonly|read-only|locked|busy/i.test(error.message)))
+			if (error instanceof Error && /no such module: fts5/i.test(error.message)) {
+				noFts = true;
+			} else if (!(error instanceof Error && /readonly|read-only|locked|busy/i.test(error.message))) {
 				throw error;
+			}
 		}
 	}
-	// A busy or read-only handle may succeed later, so only a present index is remembered.
 	if (found) ready.set(db, true);
+	else if (noFts) ready.set(db, false);
 	return found;
 }
 

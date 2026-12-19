@@ -265,6 +265,12 @@ export class Tickets {
 	resolveEvent(event: { topic: Topic; payload: Record<string, unknown>; source: Source; digest: string }): number[] {
 		const rule = RESOLVES[event.topic];
 		if (!rule) return [];
+		const hasCandidate = rule.on.some((on) =>
+			tickets
+				.pendingOfKind(this.agent.db, this.options.workspaceId, on)
+				.some((row) => (!rule.agent || event.payload[rule.agent] === row.target) && filterHolds(row, event.payload)),
+		);
+		if (!hasCandidate) return [];
 		return this.agent.transaction(() => {
 			const resolved: number[] = [];
 			for (const on of rule.on) {

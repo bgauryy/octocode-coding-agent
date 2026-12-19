@@ -129,11 +129,11 @@ export function registerBacklog(api: FeatureSetup, options: RegisterBacklogOptio
 		);
 	if (!options.isSubagent)
 		// Claims follow the session: a resume takes back what its exit returned, before the digest and the counts read the board.
-		api.bus.on("session_start", (event, ctx) => {
+		api.bus.on("session_start", async (event, ctx) => {
 			if (event.reason !== "startup" && event.reason !== "resume") return;
 			try {
 				const { store, actor } = openBacklog(ctx, backlogOptions);
-				restoreOwn(store, actor);
+				await store.transactionWhenReady(() => restoreOwn(store, actor));
 			} catch {
 				// An unreadable database restores nothing; the backlog tool reports the cause when asked.
 			}
@@ -170,7 +170,7 @@ export function registerBacklog(api: FeatureSetup, options: RegisterBacklogOptio
 		stopRun();
 		stopRunFollowing = follower.subscribe(() => events.poke(ctx));
 	});
-	api.bus.on("session_shutdown", (event, ctx) => {
+	api.bus.on("session_shutdown", async (event, ctx) => {
 		stopFollowing?.();
 		stopFollowing = undefined;
 		stopRun();
@@ -183,7 +183,7 @@ export function registerBacklog(api: FeatureSetup, options: RegisterBacklogOptio
 		setItemTitles(new Map());
 		try {
 			const { store, actor } = openBacklog(ctx, backlogOptions);
-			releaseOwn(store, actor);
+			await store.transactionWhenReady(() => releaseOwn(store, actor));
 		} catch {
 			// An unreadable database must not hold up quitting; the claims then wait for the start-up sweep.
 		}

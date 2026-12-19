@@ -6,6 +6,7 @@ import {
 	DEFAULT_MAX_REQUESTS,
 	hardLimit,
 	RequestBudget,
+	requestLimitNote,
 	steerMessage,
 	taskRequestLimit,
 } from "../../src/octocode/subagents/budget.ts";
@@ -30,14 +31,14 @@ describe("a task's own request limit (maxRequests)", () => {
 		expect(field.description).toContain(`default ${DEFAULT_MAX_REQUESTS}`);
 	});
 
-	it("only lowers the profile's limit, and a higher one is refused with that limit", () => {
+	it("only lowers the profile's limit, and a higher one is clamped to it with a note", () => {
 		expect(taskRequestLimit(researcher, undefined)).toBe(40);
 		expect(taskRequestLimit(researcher, 12)).toBe(12);
 		expect(taskRequestLimit(researcher, 40)).toBe(40);
-		expect(() => taskRequestLimit(researcher, 41)).toThrow(
-			"maxRequests 41 is above the researcher profile's limit of 40 requests: pass at most 40, or omit it.",
-		);
-		expect(() => taskRequestLimit(undefined, 500, {})).toThrow(/above the default limit of 160 requests/);
+		expect(taskRequestLimit(researcher, 41)).toBe(40);
+		expect(requestLimitNote(41, 40)).toContain("lowered to 40");
+		expect(requestLimitNote(12, 12)).toBe("");
+		expect(taskRequestLimit(undefined, 500, {})).toBe(160);
 		for (const bad of [0, -3, 1.5, "20"]) expect(() => taskRequestLimit(researcher, bad)).toThrow(/positive integer/);
 		// A profile with its budget off (0) has no limit to exceed: any cap lowers it.
 		expect(taskRequestLimit({ name: "long", maxRequests: 0 }, 500)).toBe(500);
@@ -49,7 +50,7 @@ describe("a task's own request limit (maxRequests)", () => {
 		const plan = (maxRequests?: number) =>
 			planRun(profiles, { profile: "researcher", maxRequests }, { modelRegistry: registry } as never);
 		const limit = taskRequestLimit(profiles.get("researcher"), undefined);
-		expect(() => plan(limit + 1)).toThrow(`limit of ${limit} requests`);
+		expect(plan(limit + 1)).toMatchObject({ requests: limit, note: expect.stringContaining(`lowered to ${limit}`) });
 		expect(plan(12).requests).toBe(12);
 		expect(plan()).not.toHaveProperty("requests");
 		// A vendor runner keeps its own session and budget: the field is refused there, not ignored.

@@ -1,12 +1,10 @@
-import type { ThinkingLevel } from "@octocodeai/octocode-agent-core";
 import { effectiveSettings } from "./merge.ts";
 import type { SettingsPersistence } from "./persistence.ts";
 import type { SettingsState } from "./state.ts";
 
 export interface DefaultModelSelectionOptions {
-	thinkingLevel?: ThinkingLevel;
 	enabledModels?: string[];
-	/** `project` writes only the project's default model (a trusted project is required); thinking level and enabled models stay global. */
+	/** `project` writes only the project's default model (a trusted project is required); enabled models stay global. */
 	scope?: "global" | "project";
 }
 
@@ -113,17 +111,12 @@ async function commitSelection(
 	if (state.globalSettingsLoadError) throw state.globalSettingsLoadError;
 	const global = state.globalSettings;
 	const previous = { ...global };
-	const key = modelId !== undefined ? `${provider}/${modelId}` : undefined;
 	const enabledModels = options.enabledModels && [...options.enabledModels];
 	global.defaultProvider = provider;
 	if (modelId === undefined) delete global.defaultModel;
 	else global.defaultModel = modelId;
 	persistence.markModified("defaultProvider");
 	persistence.markModified("defaultModel");
-	if (options.thinkingLevel !== undefined && key !== undefined) {
-		global.modelThinkingLevels = { ...global.modelThinkingLevels, [key]: options.thinkingLevel };
-		persistence.markModified("modelThinkingLevels", key);
-	}
 	if (enabledModels !== undefined) {
 		global.enabledModels = enabledModels;
 		persistence.markModified("enabledModels");
@@ -136,17 +129,6 @@ async function commitSelection(
 		else global.defaultProvider = previous.defaultProvider;
 		if (previous.defaultModel === undefined) delete global.defaultModel;
 		else global.defaultModel = previous.defaultModel;
-	}
-	if (
-		options.thinkingLevel !== undefined &&
-		key !== undefined &&
-		global.modelThinkingLevels?.[key] === options.thinkingLevel
-	) {
-		const oldLevel = previous.modelThinkingLevels?.[key];
-		if (oldLevel === undefined) delete global.modelThinkingLevels[key];
-		else global.modelThinkingLevels[key] = oldLevel;
-		if (previous.modelThinkingLevels === undefined && Object.keys(global.modelThinkingLevels).length === 0)
-			delete global.modelThinkingLevels;
 	}
 	if (enabledModels !== undefined && global.enabledModels === enabledModels) {
 		if (previous.enabledModels === undefined) delete global.enabledModels;

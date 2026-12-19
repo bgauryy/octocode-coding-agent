@@ -1,5 +1,6 @@
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
+import { transactionWhenReady } from "../../../../../db/src/api.ts";
 import { registeredWorkspaceDb } from "../../../storage/workspace-database.ts";
 import { BacklogError } from "../../backlog/item.ts";
 import { SIGNATURE_EVIDENCE, signaturesOf } from "../../backlog/signature.ts";
@@ -32,14 +33,23 @@ const DefectSchema = Type.Object(
 );
 export type Defect = Static<typeof DefectSchema>;
 
-/** The reply's `defects` key: none, or one defect; throws, naming the problem, on anything else. */
+/**The reply's `defects` key: none, or one defect; throws, naming the problem, on anything else. */
 export function parseDefects(value: unknown): Defect | undefined {
-	if (value === undefined) return undefined;
+	if (value === undefined || value === null) return undefined;
 	if (!Array.isArray(value)) throw new Error("defects is not a list");
 	if (value.length > 1) throw new Error(`the reply has ${value.length} defects, over the 1 allowed`);
 	if (value.length === 0) return undefined;
-	if (Value.Check(DefectSchema, value[0])) return value[0];
-	const errors = [...Value.Errors(DefectSchema, value[0])]
+	let first = value[0];
+	if (typeof first === "object" && first !== null && !Array.isArray(first)) {
+		const cleaned: Record<string, unknown> = {};
+		for (const [k, v] of Object.entries(first as Record<string, unknown>)) {
+			if (v === null && (k === "signature" || k === "line")) continue;
+			cleaned[k] = v;
+		}
+		first = cleaned;
+	}
+	if (Value.Check(DefectSchema, first)) return first;
+	const errors = [...Value.Errors(DefectSchema, first)]
 		.slice(0, 3)
 		.map((error) => `${error.instancePath || "/"} ${error.message}`);
 	throw new Error(`Invalid defect: ${errors.join("; ")}`);
@@ -92,6 +102,17 @@ export function proposeDefect(
 		if (error instanceof BacklogError) return { refused: error.message };
 		throw error;
 	}
+}
+
+/** Async variant of `proposeDefect` that waits asynchronously if another process holds the workspace DB write lock. */
+export async function proposeDefectWhenReady(
+	store: MemoryStore,
+	defect: Defect,
+	context: { session: string; env: NodeJS.ProcessEnv },
+): Promise<{ ref: string } | { refused: string } | undefined> {
+	const agent = store.workspaceId && registeredWorkspaceDb(store.workspaceId, context.env)?.agent;
+	if (!agent || !store.workspaceId) return undefined;
+	return transactionWhenReady(agent, () => proposeDefect(store, defect, context));
 }
 
 /** Whether the item behind a `(fix B12)` tag is done (a closed item is done underneath). */

@@ -34,16 +34,20 @@
 	],
 	"octocodeRelease": {
 		"runtime": [
-			"@octocodeai/octocode-browser-tools"
+			"@huggingface/transformers",
+			"@octocodeai/octocode-browser-tools",
+			"@octocodeai/octocode-mcp"
 		],
 		"registry": {
 			"@octocodeai/octocode-browser-tools": "0.2.0",
+			"@octocodeai/octocode-mcp": "20.3.2",
 			"@octocodeai/octocode-native": "20.1.0"
 		}
 	},
 	"scripts": {
 		"clean": "shx rm -rf dist",
 		"build": "node ../../scripts/build/build-coding-agent.mjs",
+		"start": "node dist/bundle/cli.js",
 		"test": "node ../../scripts/test/test-coding-agent.mjs",
 		"test:live": "OCTOCODE_LIVE_TESTS=1 vitest run .live.test.",
 		"test:e2e": "vitest --run --config vitest.e2e.config.ts",

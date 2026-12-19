@@ -66,13 +66,15 @@ describe("file tool: query inputs", () => {
 		expect(prepared.queries?.[0]).not.toHaveProperty("mainGoal");
 	});
 
-	it("rejects a top-level change and accepts the declared queries form", async () => {
+	it("wraps a flat write at the root as one query, and still refuses one with no path", async () => {
 		const cwd = tmp();
 		const tool = fileTool();
-		await expect(
-			call(tool, { type: "write", path: "a.txt", content: "x", reason: "Create the file" }, cwd),
-		).rejects.toThrow(/Wrap the change as queries/);
-		expect(fs.existsSync(path.join(cwd, "a.txt"))).toBe(false);
+		const flat = await call(tool, { type: "write", path: "a.txt", content: "x", reason: "Create the file" }, cwd);
+		expect(flat.details.outcomes).toMatchObject([{ ok: true }]);
+		expect(fs.readFileSync(path.join(cwd, "a.txt"), "utf8")).toBe("x");
+		await expect(call(tool, { type: "write", content: "x", reason: "No path" }, cwd)).rejects.toThrow(
+			/Wrap the change as queries/,
+		);
 		const result = await call(
 			tool,
 			{ queries: [{ type: "write", path: "a.txt", content: "x" }], reason: "Create the file" },

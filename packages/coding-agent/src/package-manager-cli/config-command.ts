@@ -46,7 +46,7 @@ export async function handleConfigCommand(args: string[]): Promise<boolean> {
 	});
 
 	if (own.words.length === 0 && !own.json && process.stdin.isTTY && process.stdout.isTTY) {
-		if (await configureOnStartupScreen(settingsManager, cwd, catalog)) {
+		if (await configureOnStartupScreen(settingsManager, cwd, catalog, own.local ? "project" : undefined)) {
 			await settingsManager.flush();
 			return true;
 		}

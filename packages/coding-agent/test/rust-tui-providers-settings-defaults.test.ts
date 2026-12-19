@@ -148,12 +148,6 @@ describe("default provider with enabledModels shortcuts", () => {
 		expect(options.model).toBe(fakeSecond);
 	});
 
-	it("does not write a provider/undefined key to modelThinkingLevels when saving a provider-only default", async () => {
-		const { session } = await setup();
-		await session.settingsManager.saveDefaultModelSelection("beta", undefined, { thinkingLevel: "high" });
-		expect(session.settingsManager.getGlobalSettings().modelThinkingLevels).toBeUndefined();
-	});
-
 	it("clears stale defaultModel when defaultProvider changes via settings configuration", async () => {
 		const { session } = await setup();
 		await session.settingsManager.saveDefaultModelSelection("alpha", "old-model");

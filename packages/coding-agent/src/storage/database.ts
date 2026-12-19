@@ -3,9 +3,10 @@ import {
 	type AgentDb,
 	type DatabaseLocations,
 	type DbWriter,
+	isBusy,
+	onSharedConnectionsClosed,
 	openDatabase,
 	prepareSharedDatabase,
-	isBusy,
 	sharedDatabase,
 	sharedDbWriter,
 	sharedMirrorWriter,
@@ -33,6 +34,7 @@ export function workspaceFilesDir(file: string): string | undefined {
  * per process, so every open agrees on where workspace rows live; the next process that starts alone splits.
  */
 const splitDeferred = new Map<string, string>();
+onSharedConnectionsClosed(() => splitDeferred.clear());
 
 /** The put-off split's reason for the configured machine file, for the session's startup notice. */
 export const deferredSplit = (env: NodeJS.ProcessEnv = process.env): string | undefined =>

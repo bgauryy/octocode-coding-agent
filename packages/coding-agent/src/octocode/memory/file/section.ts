@@ -133,8 +133,14 @@ export function registerMemorySection(
 		// A main session gives every loaded line without a note one, so `memory` reaches what the prompt carries.
 		const orphans = files.filter((file) => file.lines.length > 0);
 		if (!options.isSubagent && options.store && orphans.length > 0) {
-			const store = options.store(ctx);
-			for (const file of orphans) adoptFileLines(store, file.ref, file.lines);
+			try {
+				const store = options.store(ctx);
+				await store.whenReady(() => {
+					for (const file of orphans) adoptFileLines(store, file.ref, file.lines);
+				});
+			} catch {
+				// A busy or unavailable DB never blocks session start; the next start adopts any remaining lines.
+			}
 		}
 		return { session: ctx.sessionManager.getSessionId(), text: renderMemorySection(files), files };
 	};

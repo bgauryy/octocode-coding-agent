@@ -188,6 +188,23 @@ pub enum ClientFrame {
     },
 }
 
+impl ClientFrame {
+    /// Whether this frame requests a host service (and therefore wakes a lazily-started Node host) rather than
+    /// reporting passive terminal/UI state that `hello` and `terminal.size` already carry on connect.
+    pub const fn requires_host(&self) -> bool {
+        !matches!(
+            self,
+            Self::Hello { .. }
+                | Self::FocusChanged { .. }
+                | Self::KeypressActivity
+                | Self::TerminalAppearance { .. }
+                | Self::TerminalSize { .. }
+                | Self::PanelSize { .. }
+                | Self::EditorChange { .. }
+        )
+    }
+}
+
 /// `hello.terminal`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HelloTerminal {

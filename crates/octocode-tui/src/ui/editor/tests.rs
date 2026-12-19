@@ -433,18 +433,17 @@ fn clicks_on_a_marker_wider_than_the_row_land_on_its_start() {
     );
 }
 
-/// Ctrl+C on a draft clears it and says how to get it back; on an empty editor only the exit note shows.
+/// Ctrl+C on a draft only clears it (no exit hint: another press never quits then); on an empty editor the exit note shows.
 #[test]
 fn ctrl_c_on_a_draft_says_up_restores_it() {
     let mut fixture = Fixture::new(30);
     fixture.text("line one\nline two");
     fixture.key(KeyCode::Char('c'), KeyModifiers::CONTROL);
     assert!(fixture.store.editor.is_empty());
+    assert!(fixture.view.last_ctrl_c.is_none());
     let screen = rows(&fixture.render(60));
     assert!(
-        screen
-            .iter()
-            .any(|row| row.contains(" cleared · ↑ restores · ctrl+c again to exit ")),
+        !screen.iter().any(|row| row.contains("again to exit")),
         "{screen:?}"
     );
     fixture.view.last_ctrl_c = None;
@@ -981,47 +980,68 @@ fn escape_interrupts_a_run_and_the_burst_after_it_is_no_gesture() {
     }
 }
 
+fn ctrl_c_at(fixture: &mut Fixture, at: Instant) -> Vec<Action> {
+    fixture.key_at(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL,
+        KeyEventKind::Press,
+        at,
+    )
+}
+
 #[test]
-fn ctrl_c_clears_or_interrupts_and_a_second_press_exits() {
+fn ctrl_c_on_a_draft_while_busy_clears_without_aborting() {
+    let mut fixture = Fixture::new(30);
+    fixture.store.session.streaming = true;
+    fixture.type_str("draft");
+    let actions = ctrl_c_at(&mut fixture, Instant::now());
+    assert!(fixture.store.editor.is_empty());
+    assert!(actions.contains(&Action::Editor(EditorAction::Clear)));
+    assert!(!actions.contains(&Action::Interrupt), "{actions:?}");
+}
+
+#[test]
+fn rapid_double_ctrl_c_with_a_draft_clears_and_never_quits() {
     let mut fixture = Fixture::new(30);
     let start = Instant::now();
     fixture.type_str("draft");
-    let first = fixture.key_at(
-        KeyCode::Char('c'),
-        KeyModifiers::CONTROL,
-        KeyEventKind::Press,
-        start,
-    );
+    let first = ctrl_c_at(&mut fixture, start);
     assert!(fixture.store.editor.is_empty());
-    assert!(
-        first
-            .iter()
-            .any(|a| matches!(a, Action::Editor(EditorAction::Clear)))
-    );
-    let second = fixture.key_at(
-        KeyCode::Char('c'),
-        KeyModifiers::CONTROL,
-        KeyEventKind::Press,
-        start + Duration::from_millis(800),
-    );
+    assert!(first.contains(&Action::Editor(EditorAction::Clear)));
+    // The draft is gone, so the second press only arms the exit.
+    let second = ctrl_c_at(&mut fixture, start + Duration::from_millis(100));
+    assert!(!second.contains(&Action::Quit), "{second:?}");
+    // A draft typed in between is cleared, not quit on.
+    fixture.type_str("again");
+    let third = ctrl_c_at(&mut fixture, start + Duration::from_millis(200));
+    assert!(!third.contains(&Action::Quit), "{third:?}");
+    assert!(fixture.store.editor.is_empty());
+}
+
+#[test]
+fn rapid_double_ctrl_c_on_an_empty_busy_editor_aborts_and_never_quits() {
+    let mut fixture = Fixture::new(30);
+    let start = Instant::now();
+    fixture.store.session.streaming = true;
+    let first = ctrl_c_at(&mut fixture, start);
+    assert!(first.contains(&Action::Interrupt), "{first:?}");
+    assert!(fixture.view.last_ctrl_c.is_none());
+    let second = ctrl_c_at(&mut fixture, start + Duration::from_millis(100));
+    assert!(!second.contains(&Action::Quit), "{second:?}");
+}
+
+#[test]
+fn double_ctrl_c_on_an_empty_idle_editor_within_a_second_quits() {
+    let mut fixture = Fixture::new(30);
+    let start = Instant::now();
+    let first = ctrl_c_at(&mut fixture, start);
+    assert!(first.is_empty(), "{first:?}");
+    assert!(fixture.view.last_ctrl_c.is_some());
+    let second = ctrl_c_at(&mut fixture, start + Duration::from_millis(800));
     assert_eq!(second, vec![Action::Quit]);
     // Further apart than a second it starts over.
-    let late = fixture.key_at(
-        KeyCode::Char('c'),
-        KeyModifiers::CONTROL,
-        KeyEventKind::Press,
-        start + Duration::from_millis(3000),
-    );
+    let late = ctrl_c_at(&mut fixture, start + Duration::from_millis(3000));
     assert!(!late.contains(&Action::Quit));
-    // During a run the first press interrupts.
-    fixture.store.session.streaming = true;
-    let run = fixture.key_at(
-        KeyCode::Char('c'),
-        KeyModifiers::CONTROL,
-        KeyEventKind::Press,
-        start + Duration::from_millis(9000),
-    );
-    assert!(run.contains(&Action::Interrupt));
 }
 
 #[test]

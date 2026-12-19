@@ -18,13 +18,17 @@ afterEach(() => {
 });
 
 /** `octocode configuration` on a pre-session client: the catalog is served until the client goes away. */
-function configure(trusted = true) {
+function configure(trusted = true, defaultScope?: "global" | "project") {
 	rig = fakeClient();
 	const ctx = context(sandbox, { trusted });
 	const catalog = configuration(sandbox, { trusted });
 	const served = servePreSession(
 		rig.client,
-		{ settings: ctx.settings, cwd: sandbox.cwd, configuration: { catalog } },
+		{
+			settings: ctx.settings,
+			cwd: sandbox.cwd,
+			configuration: { catalog, ...(defaultScope ? { defaultScope } : {}) },
+		},
 		(screen) => screen.configure(),
 	);
 	let next = 0;
@@ -88,6 +92,19 @@ describe("configuration on the terminal client's settings list", () => {
 		expect(await ask({ type: "theme.set", name: "light" })).toMatchObject({ ok: true });
 		await tick();
 		expect(readJson(globalSettingsFile(sandbox))?.theme).toBe("light");
+	});
+
+	it("defaults unscoped list and set frames to project scope when --local is passed", async () => {
+		const { ask, served } = configure(true, "project");
+		const listed = await ask({ type: "settings.list" });
+		expect(listed.ok && listed.data.settings.find((row: any) => row.key === "tool:timer")).toMatchObject({
+			value: true,
+		});
+		expect(await ask({ type: "settings.set", key: "tool:timer", value: false })).toMatchObject({ ok: true });
+		expect(readJson(projectSettingsFile(sandbox))?.defaultTools).toEqual(["-timer"]);
+		expect(readJson(globalSettingsFile(sandbox))).toBeUndefined();
+		rig.hangUp();
+		await served;
 	});
 
 	it("serves no settings without a catalog", async () => {

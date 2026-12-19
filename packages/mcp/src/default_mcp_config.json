@@ -22,7 +22,7 @@
 			},
 			"roles": {
 				"reader": ["localFetch"],
-				"search": ["localSearch", "structureSearch", "astSearch", "lspSearch"],
+				"search": ["localSearch", "structureSearch", "lspSearch"],
 				"judge": ["clasify"],
 				"readOnly": [
 					"ghSearchRepo",

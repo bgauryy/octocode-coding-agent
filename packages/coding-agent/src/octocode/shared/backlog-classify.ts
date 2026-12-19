@@ -27,18 +27,26 @@ export interface AuditRow {
 const lines = (text: string | null): string[] => (text ?? "").split("\n").filter(Boolean);
 
 const actorOf = (json: string): { id: string; surface?: string } => {
-	const parsed = JSON.parse(json) as { id?: unknown; surface?: unknown };
-	return {
-		id: typeof parsed.id === "string" ? parsed.id : "unknown",
-		...(typeof parsed.surface === "string" ? { surface: parsed.surface } : {}),
-	};
+	try {
+		const parsed = JSON.parse(json) as { id?: unknown; surface?: unknown };
+		return {
+			id: typeof parsed.id === "string" ? parsed.id : "unknown",
+			...(typeof parsed.surface === "string" ? { surface: parsed.surface } : {}),
+		};
+	} catch {
+		return { id: "unknown" };
+	}
 };
 
 /** The ref a stored link target (`{"id":"B5",…}`) names. */
 function targetRef(stored: string | null): string | undefined {
 	if (stored === null) return undefined;
-	const id = (JSON.parse(stored) as { id?: unknown }).id;
-	return typeof id === "string" ? id : undefined;
+	try {
+		const id = (JSON.parse(stored) as { id?: unknown }).id;
+		return typeof id === "string" ? id : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /** How an item row moved the item: its state, holder, paths or fields. */

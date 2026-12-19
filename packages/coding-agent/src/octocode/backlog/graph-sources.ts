@@ -102,9 +102,13 @@ function resourceSnaps(inputs: SourceInputs): ResourceSnap[] {
 
 function waitTarget(kind: string | null, stored: string | null): NodeId | undefined {
 	if (!stored || (kind !== "item" && kind !== "agent")) return undefined;
-	const parsed = JSON.parse(stored) as { ref?: unknown; name?: unknown };
-	if (kind === "agent") return typeof parsed.name === "string" ? nodeId("agent", parsed.name) : undefined;
-	return typeof parsed.ref === "string" ? nodeId("item", parsed.ref.split(",")[0] ?? "") : undefined;
+	try {
+		const parsed = JSON.parse(stored) as { ref?: unknown; name?: unknown };
+		if (kind === "agent") return typeof parsed.name === "string" ? nodeId("agent", parsed.name) : undefined;
+		return typeof parsed.ref === "string" ? nodeId("item", parsed.ref.split(",")[0] ?? "") : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /** The session's active waits; one that waits for an item or an agent names it, any other (a command, a file) waits for nothing in the graph. */

@@ -1,4 +1,5 @@
 import { sha256 } from "@octocodeai/octocode-common/atomic-file";
+import { replyObject } from "../shared/reply-json.ts";
 import { isRetryableErrorText, type Usage } from "@octocodeai/octocode-ai";
 import type { FeatureContext } from "../../core/features/index.ts";
 import type { SmallModel as SmallModelOf } from "../shared/small-model.ts";
@@ -52,15 +53,22 @@ function judgePrompt(request: Pick<JudgeRequest, "question" | "trigger" | "evide
 	].join("\n");
 }
 
-/** The verdict of a reply; anything that is not the one JSON object asked for is `unsure`. */
+/** The verdict of a reply; accepts fenced JSON (`replyObject`) and case/separator variants, treating anything else as `unsure`. */
 function parseVerdict(reply: string): { verdict: "met" | "not_met" | "unsure"; reason: string } {
 	try {
-		const parsed = JSON.parse(reply.trim()) as { verdict?: unknown; reason?: unknown };
+		const parsed = replyObject(reply) as { verdict?: unknown; reason?: unknown };
+		const normalized =
+			typeof parsed.verdict === "string"
+				? parsed.verdict
+						.trim()
+						.toLowerCase()
+						.replace(/[\s-]+/g, "_")
+				: "";
 		if (
-			(parsed.verdict === "met" || parsed.verdict === "not_met" || parsed.verdict === "unsure") &&
+			(normalized === "met" || normalized === "not_met" || normalized === "unsure") &&
 			typeof parsed.reason === "string"
 		)
-			return { verdict: parsed.verdict, reason: parsed.reason.slice(0, 200) };
+			return { verdict: normalized, reason: parsed.reason.slice(0, 200) };
 	} catch {
 		// Not JSON: the reply is not a verdict.
 	}

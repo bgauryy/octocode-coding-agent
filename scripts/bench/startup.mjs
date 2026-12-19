@@ -18,11 +18,13 @@ const { values } = parseArgs({
 	options: {
 		runs: { type: "string", default: "5" },
 		cli: { type: "string", default: "packages/coding-agent/dist/bundle/cli.js" },
+		bin: { type: "string" },
 		keep: { type: "boolean", default: false },
 	},
 });
 const runs = Number(values.runs);
 const cli = resolve(values.cli);
+const nativeBin = values.bin ? resolve(values.bin) : null;
 const socket = `octocode-startup-bench-${process.pid}`;
 const root = mkdtempSync(join(tmpdir(), "octocode-startup-bench-"));
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -53,7 +55,9 @@ function marks(logFile) {
 	const out = {};
 	for (const line of readFileSync(logFile, "utf8").split("\n")) {
 		const [at, kind] = line.split(" ");
-		if (kind === "startup.firstFrame" || kind === "startup.hostBound") out[kind] = Number(at);
+		if (kind === "startup.firstFrame" || kind === "startup.hostBound" || kind === "startup.nodeSpawned") {
+			out[kind] = Number(at);
+		}
 	}
 	return out;
 }
@@ -73,6 +77,7 @@ async function once(label, cacheDir) {
 		"LANG=en_US.UTF-8",
 	];
 	const t0 = Date.now();
+	const launchCmd = nativeBin ? `OCTOCODE_CLI=${cli} ${nativeBin} --trust` : `node ${cli} --trust`;
 	tmux(
 		"new-session",
 		"-d",
@@ -84,7 +89,7 @@ async function once(label, cacheDir) {
 		"40",
 		"-c",
 		work,
-		`env -i PATH=${process.env.PATH} ${env.join(" ")} node ${cli} --trust; echo exit=$?; sleep 60`,
+		`env -i PATH=${process.env.PATH} ${env.join(" ")} ${launchCmd}; echo exit=$?; sleep 60`,
 	);
 	const pane = Number(tmux("display-message", "-p", "-t", "b", "#{pane_pid}").stdout.trim());
 	const result = { firstFrameMs: null, hostBoundMs: null, typeableMs: null };
@@ -102,7 +107,7 @@ async function once(label, cacheDir) {
 		if (result.typeableMs === null && sent > 0 && tmux("capture-pane", "-p", "-t", "b").stdout.includes(marker)) {
 			result.typeableMs = Date.now() - t0;
 		}
-		if (result.typeableMs !== null && result.hostBoundMs !== null) break;
+		if (result.typeableMs !== null && (result.hostBoundMs !== null || !found["startup.nodeSpawned"])) break;
 		await sleep(40);
 	}
 	if (result.typeableMs === null) result.screen = tmux("capture-pane", "-p", "-t", "b").stdout.slice(-600);

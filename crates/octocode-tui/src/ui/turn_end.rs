@@ -41,20 +41,19 @@ impl End {
 
     /// The mark from the state table (`●` done, `✗` failed, `⊘` cancelled; ASCII keeps one silhouette each).
     fn mark(self) -> &'static str {
-        let lights = glyphs::set().lights;
+        glyphs::set().light(&self.state())
+    }
+
+    fn state(self) -> crate::protocol::UiState {
         match self {
-            Self::Done => lights[3],
-            Self::Failed => lights[4],
-            Self::Cancelled => lights[5],
+            Self::Done => crate::protocol::UiState::Done,
+            Self::Failed => crate::protocol::UiState::Failed,
+            Self::Cancelled => crate::protocol::UiState::Stopped,
         }
     }
 
     fn token(self) -> Token {
-        match self {
-            Self::Done => Token::Success,
-            Self::Failed => Token::Error,
-            Self::Cancelled => Token::Muted,
-        }
+        crate::theme::effects::state_token(&self.state())
     }
 }
 

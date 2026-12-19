@@ -371,6 +371,141 @@ if (mode === "hang") {
     }
 
     #[test]
+    fn lazy_start_draws_first_frame_before_node_and_spawns_node_only_on_service() {
+        let dir =
+            std::env::temp_dir().join(format!("octocode-launch-lazy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|error| panic!("{error}"));
+        let host = dir.join("host.cjs");
+        let lazy_host_js = format!(
+            r#"
+const fs = require("node:fs");
+const net = require("node:net");
+const out = {:?};
+const metaFile = {:?};
+fs.writeFileSync(out + ".pid", String(process.pid));
+const meta = fs.readFileSync(metaFile, "utf8").split(/\r?\n/)[0];
+const socket = new net.Socket({{ fd: Number(process.env.OCTOCODE_TERMINAL_HOST_FD), readable: true, writable: true }});
+let buffer = "";
+socket.setEncoding("utf8");
+socket.on("data", (chunk) => {{
+  buffer += chunk;
+  let at;
+  while ((at = buffer.indexOf("\x0a")) !== -1) {{
+    const frame = JSON.parse(buffer.slice(0, at));
+    fs.appendFileSync(out + ".frames", frame.type + "\x0a");
+    buffer = buffer.slice(at + 1);
+    if (frame.type === "hello") {{
+      socket.write(meta + "\x0a");
+    }} else if (frame.type === "submit") {{
+      fs.writeFileSync(out, frame.text || "submitted");
+      process.exit(0);
+    }}
+  }}
+}});
+"#,
+            dir.join("out"),
+            meta_file(),
+        );
+        std::fs::write(&host, lazy_host_js).unwrap_or_else(|error| panic!("{error}"));
+        let mut master = 0;
+        let mut slave = 0;
+        let mut size = libc::winsize {
+            ws_row: 40,
+            ws_col: 120,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        // SAFETY: `openpty` writes two descriptors into the given ints.
+        let opened = unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut size,
+            )
+        };
+        assert_eq!(opened, 0);
+        for fd in [master, slave] {
+            // SAFETY: `openpty` returned valid descriptors; setting `FD_CLOEXEC` is safe.
+            unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+        }
+        // SAFETY: `openpty` returned two newly allocated descriptors owned by this test.
+        let (master, slave) =
+            unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+        let stdio = |fd: &OwnedFd| {
+            Stdio::from(fd.try_clone().unwrap_or_else(|error| panic!("{error}")))
+        };
+        let child = Command::new(env!("CARGO_BIN_EXE_octocode-tui"))
+            .arg("--trust")
+            .env("OCTOCODE_CLI", &host)
+            .env("OCTOCODE_NODE", "node")
+            .env("OCTOCODE_HOME", dir.join("home"))
+            .env("OCTOCODE_TUI_DEBUG_LOG", dir.join("debug.log"))
+            .env("TERM", "xterm-256color")
+            .env_remove("OCTOCODE_NO_INPUT")
+            .env_remove("TMUX")
+            .current_dir(&dir)
+            .stdin(stdio(&slave))
+            .stdout(stdio(&slave))
+            .stderr(stdio(&slave))
+            .spawn()
+            .unwrap_or_else(|error| panic!("{error}"));
+        let mut run = Run {
+            child,
+            master: std::fs::File::from(master),
+            dir,
+            log: Vec::new(),
+        };
+        run.wait_drawn();
+        // Wait for the actual first frame (after terminal capability probes finish and the editor is reading keys).
+        let first_frame = run.read_until(Duration::from_secs(10), |bytes| {
+            contains(bytes, b"no model") || contains(bytes, b"/model")
+        });
+        assert!(
+            contains(&first_frame, b"no model") || contains(&first_frame, b"/model"),
+            "first frame did not render editor/footer"
+        );
+        // Give the event loop 300ms after first frame draw — Node must NOT be spawned yet!
+        run.read_until(Duration::from_millis(300), |_| false);
+        assert!(
+            !run.dir.join("out.pid").exists(),
+            "Node host spawned before any service action!"
+        );
+        // Typing plain text into the editor also stays in Rust without spawning Node.
+        run.send(b"hello");
+        let typed = run.read_until(Duration::from_secs(2), |bytes| contains(bytes, b"hello"));
+        assert!(
+            contains(&typed, b"hello"),
+            "editor did not render typed text; typed={:?}",
+            String::from_utf8_lossy(&typed),
+        );
+        // Pause past the 40 ms paste-burst hold window so Enter submits instead of inserting a newline.
+        run.read_until(Duration::from_millis(80), |_| false);
+        assert!(
+            !run.dir.join("out.pid").exists(),
+            "Node host spawned on plain editor keystrokes before submit!"
+        );
+        // Pressing Enter submits the prompt -> Effect::Send(Submit) lazily spawns Node, sends hello + submit!
+        run.send(b"\r");
+        let status = run.wait_exit(Duration::from_secs(15)).unwrap_or_else(|| {
+            panic!(
+                "the launcher did not exit after submit; pid={:?} frames={:?} out={:?}",
+                std::fs::read_to_string(run.dir.join("out.pid")),
+                std::fs::read_to_string(run.dir.join("out.frames")),
+                std::fs::read_to_string(run.dir.join("out")),
+            )
+        });
+        assert_eq!(status.code(), Some(0));
+        let submitted = std::fs::read_to_string(run.dir.join("out")).expect("host received submit");
+        assert_eq!(submitted, "hello");
+        let frames = run.frames();
+        assert!(frames.starts_with("hello\n"), "hello must arrive first: {frames:?}");
+        assert!(frames.contains("submit\n"), "submit must follow hello: {frames:?}");
+    }
+
+    #[test]
     fn a_hangup_ends_the_launcher_and_its_host() {
         let mut run = Run::start("hang", "hup");
         run.wait_drawn();

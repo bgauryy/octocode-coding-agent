@@ -61,9 +61,10 @@ pub fn build(entry: &OverlayEntry, store: &Store) -> Option<Box<dyn Layer>> {
         OverlayKind::ThinkingPicker => Box::new(PickerLayer::new(id, thinking::ThinkingSource)),
         OverlayKind::ForkPicker => Box::new(PickerLayer::new(id, fork::ForkSource)),
         OverlayKind::TreePicker => Box::new(PickerLayer::new(id, tree::TreeSource::new(store))),
-        OverlayKind::SettingsPicker => {
-            Box::new(PickerLayer::new(id, settings::SettingsSource::default()))
-        }
+        OverlayKind::SettingsPicker => Box::new(PickerLayer::new(
+            id,
+            settings::SettingsSource::new(store.overlay.data.settings_project_scope),
+        )),
         OverlayKind::ThemePicker => Box::new(PickerLayer::new(id, theme::ThemeSource::default())),
         OverlayKind::Hotkeys => Box::new(PickerLayer::new(id, hotkeys::HotkeysSource)),
         OverlayKind::Commands { query } => {

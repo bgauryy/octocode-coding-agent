@@ -164,6 +164,41 @@ function misplacedFieldLines(errors: ValidationError[], schema: unknown, args: u
 	return [...new Set(lines)];
 }
 
+/** Where a root property that the root does not take is accepted: inside a nested object, or inside each array entry. */
+function nestedHome(accepted: Record<string, unknown>, name: string): { property: string; each: boolean } | undefined {
+	const takes = (node: unknown): boolean =>
+		Object.hasOwn((node as { properties?: Record<string, unknown> } | undefined)?.properties ?? {}, name);
+	for (const [property, node] of Object.entries(accepted)) {
+		if (takes(node)) return { property, each: false };
+		const items = (node as { items?: unknown } | undefined)?.items;
+		if (items && takes(items)) return { property, each: true };
+	}
+	return undefined;
+}
+
+/** The reverse mistake: a field put at the top level that a nested object of the input takes (`command` beside `filter`). */
+function nestedFieldLines(errors: ValidationError[], schema: unknown, args: unknown): string[] {
+	const accepted = (schema as { properties?: Record<string, unknown> } | undefined)?.properties ?? {};
+	const lines: string[] = [];
+	for (const error of errors) {
+		if (error.keyword !== "additionalProperties" || error.instancePath) continue;
+		const names = (error.params as { additionalProperties?: string[] }).additionalProperties ?? [];
+		for (const name of names) {
+			if (Object.hasOwn(accepted, name)) continue;
+			const home = nestedHome(accepted, name);
+			if (!home) continue;
+			if (home.each)
+				lines.push(`${name}: goes inside each ${home.property}[n] entry, not at the top level of the input`);
+			else {
+				const value = JSON.stringify((args as Record<string, unknown> | undefined)?.[name]) ?? "";
+				const form = value.length > 500 ? `"${name}"` : `{"${home.property}":{"${name}":${value}}}`;
+				lines.push(`${name}: goes inside ${home.property}, not at the top level of the input: ${form}`);
+			}
+		}
+	}
+	return [...new Set(lines)];
+}
+
 /** The top-level properties the problems sit at or under; an unexpected root property counts by its own name. */
 function failingProperties(errors: ValidationError[]): string[] {
 	const names = new Set<string>();
@@ -209,7 +244,11 @@ export function validationFailure(
 			});
 		return describeError(error);
 	});
-	const lines = [...misplacedFieldLines(errors, schema, toolCall.arguments), ...problems].map((line) => `  - ${line}`);
+	const lines = [
+		...misplacedFieldLines(errors, schema, toolCall.arguments),
+		...nestedFieldLines(errors, schema, toolCall.arguments),
+		...problems,
+	].map((line) => `  - ${line}`);
 	const received = describeReceivedArguments(JSON.stringify(toolCall.arguments) ?? "undefined");
 	const failure = `Validation failed for tool "${toolCall.name}":\n${lines.join("\n") || "Unknown validation error"}\n\n${received}`;
 	// An envelope mistake: properties the root does not allow, with no problem inside a nested value. A `boolean` error

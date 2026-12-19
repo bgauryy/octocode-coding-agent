@@ -2,7 +2,7 @@ import { sharedClock } from "@octocodeai/octocode-common/clock";
 import type { FeatureSetup } from "../../core/features/index.ts";
 import { recordProblem } from "../../core/diagnostics-log.ts";
 import { workspaceDbWhenReady } from "../../storage/workspace-database.ts";
-import { type AgentDb, dbStamp, isBusy, withoutWaiting } from "../../../../db/src/api.ts";
+import { type AgentDb, dbStamp, isBusy, transactionWhenReady, withoutWaiting } from "../../../../db/src/api.ts";
 import { EventSubscribers } from "../events/subscribers.ts";
 import { Tickets } from "../events/tickets.ts";
 import type { AgentEvent, PayloadEvent } from "../events/topics.ts";
@@ -100,13 +100,16 @@ class TicketResults {
 				events.forEach((event, index) => {
 					const { kind, ...payload } = event;
 					const source = sources[index];
-					if (source)
-						this.tickets.resolveEvent({
-							topic: kind,
-							payload,
-							source,
-							digest: `${kind} ${JSON.stringify(payload).slice(0, 100)}`,
-						});
+					if (source) {
+						void transactionWhenReady(this.agent, () =>
+							this.tickets.resolveEvent({
+								topic: kind,
+								payload,
+								source,
+								digest: `${kind} ${JSON.stringify(payload).slice(0, 100)}`,
+							}),
+						).catch(this.failed);
+					}
 				});
 			}),
 		);

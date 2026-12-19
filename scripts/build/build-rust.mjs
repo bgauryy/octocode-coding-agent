@@ -3,11 +3,10 @@
 // target/release/octocode-core.node) and the `octocode-tui` binary.
 // Rust is required, so a missing cargo or a failed build fails the build with a clear message.
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCargo } from "../test/cargo-lock.ts";
-import { buildRustNapi } from "./build-rust-napi.mjs";
+import { buildRustNapi, stageRustToDist } from "./build-rust-napi.mjs";
 import { checkGateTables } from "./check-gate-tables.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -43,20 +42,6 @@ const tuiName = `octocode-tui${process.platform === "win32" ? ".exe" : ""}`;
 const tuiPath = path.join(repoRoot, "target", "release", tuiName);
 console.log(`build-rust: ${tuiPath}`);
 
-// Mirror freshly built binaries into coding-agent's dist/native/rust so parallel `build:offline` never races.
-const distRustDir = path.join(
-	repoRoot,
-	"packages",
-	"coding-agent",
-	"dist",
-	"native",
-	"rust",
-	`${process.platform}-${process.arch}`,
-);
-mkdirSync(distRustDir, { recursive: true });
-if (existsSync(tuiPath)) {
-	const tuiDest = path.join(distRustDir, tuiName);
-	cpSync(tuiPath, tuiDest);
-	if (process.platform !== "win32") chmodSync(tuiDest, 0o755);
-}
-if (existsSync(addonPath)) cpSync(addonPath, path.join(distRustDir, "octocode-core.node"));
+// When invoked standalone (`yarn build:rust`), mirror fresh binaries into coding-agent's dist/native/rust.
+// `build:offline` sets OCTOCODE_SKIP_DIST_RUST_STAGE=1 and stages once after both parallel builds finish.
+if (process.env.OCTOCODE_SKIP_DIST_RUST_STAGE !== "1") stageRustToDist(repoRoot);

@@ -271,6 +271,26 @@ describe("safety", () => {
 		expect(ctx.ui.notes).toEqual([]);
 	});
 
+	it("accepts M<id> strings, array/null keywords, and null optional fields emitted by small models", async () => {
+		const [a, b] = pair();
+		const { outcome } = await run(
+			ops({
+				op: "merge",
+				targets: [`M${a.id}`, `m${b.id}`],
+				title: "Publish from the tarball",
+				body: "Run publish from the tarball, then tag.",
+				keywords: ["tarball", "publish", "release"],
+				kind: null,
+			}),
+		);
+		expect(outcome.error).toBeUndefined();
+		expect(outcome.text).toContain(`merged M${a.id}, M${b.id}`);
+		const merged = store.list("all");
+		expect(merged).toHaveLength(1);
+		expect(merged[0]?.title).toBe("Publish from the tarball");
+		expect(merged[0]?.keywords).toContain("tarball publish release");
+	});
+
 	it("runs once a day on its lease, again on /memory review, and without a model does nothing", async () => {
 		pair();
 		expect((await run(ops({ op: "noop" }), "start")).small.prompts).toHaveLength(1);

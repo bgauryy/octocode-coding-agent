@@ -115,7 +115,7 @@ impl SessionLayer {
             .flatten();
         let mark = if marked {
             Span::styled(
-                glyphs::light(&UiState::Failed).to_string(),
+                glyphs::set().mark_delete.to_string(),
                 theme.style(Token::Error),
             )
         } else if current {

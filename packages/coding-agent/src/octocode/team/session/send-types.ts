@@ -33,6 +33,8 @@ export type SendResult =
 			departed?: string[];
 			/** A broadcast's children that were still starting (or writing their report): named, not reached. */
 			starting?: string[];
+			/** A `replyTo` that named no message: the text went out as a new message. */
+			unlinkedReply?: number;
 			resumed?: string;
 			relayed?: string;
 			delivery?: Record<string, DeliveryStatus>;

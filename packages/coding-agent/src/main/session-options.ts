@@ -3,6 +3,7 @@ import type { Args } from "../cli/args.ts";
 import type { AgentSessionRuntimeDiagnostic } from "../core/agent-session-services.ts";
 import type { CreateSessionFromServicesOptions } from "../core/agent-session/create-session.ts";
 import { resolveCliModel, type ScopedModel } from "../core/model-resolver.ts";
+import { savedDefaultNotice } from "../core/model-resolver/fallback-notice.ts";
 import type { ModelRuntime } from "../core/model-runtime.ts";
 import type { SettingsManager } from "../core/settings-manager.ts";
 import { isLocalPath, resolvePath } from "@octocodeai/octocode-common/paths";
@@ -15,7 +16,7 @@ export type CliSessionOptions = Pick<
 
 export function buildSessionOptions(
 	parsed: Args,
-	scopedModels: ScopedModel[],
+	shortcutModels: ScopedModel[],
 	hasExistingSession: boolean,
 	modelRuntime: ModelRuntime,
 	settingsManager: SettingsManager,
@@ -24,6 +25,8 @@ export function buildSessionOptions(
 	diagnostics: AgentSessionRuntimeDiagnostic[];
 } {
 	const options: CliSessionOptions = {};
+	// A usable saved default outside the shortcut list joins it below.
+	let scopedModels = shortcutModels;
 	const diagnostics: AgentSessionRuntimeDiagnostic[] = [];
 
 	// Model from CLI
@@ -67,14 +70,36 @@ export function buildSessionOptions(
 		const savedModel = savedProvider && savedModelId ? modelRuntime.getModel(savedProvider, savedModelId) : undefined;
 		const preferredProviderModelId =
 			savedProvider && !savedModelId ? settingsManager.getProviderModels()[savedProvider] : undefined;
+		// A saved default outside the shortcut list (saved with --local, or a project list replacing the global one) still
+		// starts the session when it is usable, and joins the list for cycling; an unusable one is named, never dropped silently.
+		const usableSaved =
+			savedModel &&
+			modelRuntime.hasConfiguredAuth(savedModel.provider) &&
+			modelRuntime.getAvailableSnapshot().some((candidate) => modelsAreEqual(candidate, savedModel))
+				? savedModel
+				: undefined;
 		const savedInScope = savedModel
-			? scopedModels.find((sm) => modelsAreEqual(sm.model, savedModel))
+			? (scopedModels.find((sm) => modelsAreEqual(sm.model, savedModel)) ??
+				(usableSaved ? { model: usableSaved } : undefined))
 			: savedProvider && !savedModelId
 				? ((preferredProviderModelId
 						? scopedModels.find((sm) => sm.model.provider === savedProvider && sm.model.id === preferredProviderModelId)
 						: undefined) ?? scopedModels.find((sm) => sm.model.provider === savedProvider))
 				: undefined;
 
+		if (savedInScope && !scopedModels.some((sm) => modelsAreEqual(sm.model, savedInScope.model))) {
+			scopedModels = [...scopedModels, savedInScope];
+		}
+		if (savedProvider && savedModelId && !savedInScope) {
+			diagnostics.push({
+				type: "warning",
+				message: savedDefaultNotice(
+					modelRuntime,
+					{ provider: savedProvider, modelId: savedModelId },
+					scopedModels[0].model,
+				),
+			});
+		}
 		if (savedInScope) {
 			options.model = savedInScope.model;
 			if (!parsed.thinking && savedInScope.thinkingLevel) {

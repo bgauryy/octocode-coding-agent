@@ -254,7 +254,7 @@ yarn build:rust   # once, from an Octocode source checkout
 octocode          # Rust terminal UI
 ```
 
-`octocode` is the Rust program: it draws the first screen, then runs Node as its host. Print mode, RPC, commands and piped input run in Node alone. Started as `node cli.js`, Octocode hands over to the binary in the `target/release` or `target/debug` folder of its checkout; to use one built elsewhere, set `OCTOCODE_RUST_TUI_BIN` to its path (a missing path is an error, with no search elsewhere).
+`octocode` is the Rust program: for a fresh interactive session it draws the first screen right away and starts Node as its host on your first action (`OCTOCODE_LAZY_NODE=0` starts Node immediately). Print mode, RPC, commands and piped input run in Node alone. Started through Node (`octocode` from npm or `npm start`), the CLI hands over to the packaged Rust binary (or `target/release` / `target/debug` in a source checkout); to use one built elsewhere, set `OCTOCODE_RUST_TUI_BIN` to its path (a missing path is an error, with no search elsewhere).
 
 When the Rust UI cannot run, Octocode prints the reason and exits with code 1, pointing at `yarn build:rust` and print mode:
 

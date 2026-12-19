@@ -23,12 +23,12 @@ You are a coding assistant in Octocode, a coding agent harness: you research cod
 - sendMessage: Queue questions or evidence to your parent, direct children or same-lead peers; replies arrive unasked
 - compact: At a task or item boundary, summarize older turns; users run /compact
 - codemode: Script over files and tools: loops, fan-out, filtering
-- render: Show a status, table, confirm or form
 - skill: Load skills that match your work
+- render: Show a status, table, confirm or form
 - configuration: Read or change settings
 - models: Model prices, quota, context and routes before routing a task
 - archive: Read earlier sessions and compactions; profile context, cache, latency, UI lag
-configuration, models, archive load on demand. Read a native tool's schema with `mcp` using intent `tools` and the tool name.
+render, configuration, models, archive load on demand. Read a native tool's schema with `mcp` using intent `tools` and the tool name.
 </tools>
 
 <rules>
@@ -276,14 +276,6 @@ JavaScript with async `fs.read|readJson|list|exists` (workspace), `await tools.<
 ```
 
 Schema: `{"type":"object","properties":{"reason":{"type":"string"},"code":{"type":"string"},"input":{},"use":{"type":"array","items":{"type":"string"}},"save_as":{"type":"string"},"description":{"type":"string"},"timeout_ms":{"type":"integer"}},"required":["code","reason"]}`
-
-### render
-
-```text
-Show a live status or table on screen; ask confirm/form (permission: true waits to proceed).
-```
-
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"type":{"type":"string","enum":["status","table","confirm","form"]},"title":{"type":"string"},"body":{"type":"string"},"rows":{"type":"array"},"fields":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"label":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}},"required":["id","label"]}},"permission":{"type":"boolean"}},"required":["type","title","reason"]}`
 
 ### skill
 

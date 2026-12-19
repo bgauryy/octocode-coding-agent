@@ -169,13 +169,15 @@ export async function archive(
 			continue;
 		}
 		try {
-			const { memory } = store.set({
-				title: line.text,
-				kind: KIND_OF_SECTION[line.section],
-				scope: noteScope(store, file),
-				keywords: `memory-file ${line.section.toLowerCase()} ${line.date ?? ""}`.trim(),
-				author: authorOfSource(line.source),
-			});
+			const { memory } = await store.whenReady(() =>
+				store.set({
+					title: line.text,
+					kind: KIND_OF_SECTION[line.section],
+					scope: noteScope(store, file),
+					keywords: `memory-file ${line.section.toLowerCase()} ${line.date ?? ""}`.trim(),
+					author: authorOfSource(line.source),
+				}),
+			);
 			names.push(`"${line.text.slice(0, 60)}" (${memoryLabel(memory.id)})`);
 		} catch (error) {
 			// A similar note already holds it; the database refuses a second.

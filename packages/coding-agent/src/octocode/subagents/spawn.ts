@@ -230,7 +230,7 @@ export async function spawnAgent(
 		const lingers = canLinger && params.background === true;
 		const args = buildRouteArgs(run.profile, run.route, session, run.identity.mcpNamed);
 		const prefix = childCacheGroup(run, run.model);
-		const notes = `${run.teamNote}${reserved}${launchOverlap(team, run.identity.id, goal, env.overlapWarned)}${itemHint(ctx, params)}`;
+		const notes = `${run.teamNote}${reserved}${launchOverlap(team, run.identity.id, goal, env.overlapWarned)}${itemHint(ctx, params)}${plan.note ?? ""}`;
 		/** The part of a start that needs its slot: a worktree exists only for a run that can use it, and the teammates are those of the moment it starts. */
 		const begin = async (beginSignal: AbortSignal) => {
 			const cwd = isolated ? await isolation.start(ctx, run.identity, params.workingCopy, beginSignal) : ctx.cwd;

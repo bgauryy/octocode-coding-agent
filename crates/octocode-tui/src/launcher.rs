@@ -94,6 +94,62 @@ pub async fn run(argv: Vec<String>) -> Result<i32> {
     }
 }
 
+/// Spec for spawning the Node host lazily after the TUI has drawn its first frame and the user first requests a host service.
+#[derive(Clone)]
+pub struct LazyHostSpec {
+    pub node: PathBuf,
+    pub cli: PathBuf,
+    pub argv: Vec<String>,
+    #[cfg(unix)]
+    pub spawned: Arc<Mutex<Option<SpawnedHost>>>,
+}
+
+impl std::fmt::Debug for LazyHostSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LazyHostSpec")
+            .field("node", &self.node)
+            .field("cli", &self.cli)
+            .field("argv", &self.argv)
+            .finish()
+    }
+}
+
+#[cfg(unix)]
+pub struct SpawnedHost {
+    host: Host,
+    started: std::time::SystemTime,
+    out: Tail,
+    err: Tail,
+}
+
+#[cfg(unix)]
+impl LazyHostSpec {
+    /// Spawns the Node host over a fresh Unix socketpair, returning our end's raw fd for `ipc::connect_fd`.
+    pub fn spawn_now(&self) -> Result<i32, String> {
+        let (ours, theirs) = socketpair().map_err(|error| error.to_string())?;
+        let (host, started, out, err) = spawn_host_process(&self.node, &self.cli, &self.argv, &ours, theirs)
+            .map_err(|error| {
+                format!(
+                    "octocode: cannot start {}: {}",
+                    self.node.display(),
+                    spawn_hint(&error)
+                )
+            })?;
+        let mut slot = self
+            .spawned
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *slot = Some(SpawnedHost {
+            host,
+            started,
+            out,
+            err,
+        });
+        Ok(ours.into_raw_fd())
+    }
+}
+
+#[cfg(unix)]
 fn spawn_hint(error: &std::io::Error) -> String {
     if error.kind() == std::io::ErrorKind::NotFound {
         format!("not found. Install Node.js 24.15 or newer, or set {NODE_ENV} to its path")
@@ -102,14 +158,18 @@ fn spawn_hint(error: &std::io::Error) -> String {
     }
 }
 
-async fn terminal_session(argv: Vec<String>, node: PathBuf, cli: PathBuf) -> Result<i32> {
-    let cwd = std::env::current_dir().unwrap_or_default();
-    let screen = route::screen(&argv, &cwd, env);
-    let (ours, theirs) = socketpair()?;
-    let mut command = Command::new(&node);
+#[cfg(unix)]
+fn spawn_host_process(
+    node: &PathBuf,
+    cli: &PathBuf,
+    argv: &[String],
+    ours: &OwnedFd,
+    theirs: OwnedFd,
+) -> std::io::Result<(Host, std::time::SystemTime, Tail, Tail)> {
+    let mut command = Command::new(node);
     command
-        .arg(&cli)
-        .args(&argv)
+        .arg(cli)
+        .args(argv)
         .env(HOST_FD_ENV, HOST_FD.to_string())
         .env_remove(LAUNCHED_ENV)
         .stdin(Stdio::null())
@@ -131,10 +191,90 @@ async fn terminal_session(argv: Vec<String>, node: PathBuf, cli: PathBuf) -> Res
             Ok(())
         });
     }
-    let channel = Channel::of(&ours)?;
+    let channel = Channel::of(ours).map_err(std::io::Error::other)?;
     let started = std::time::SystemTime::now();
-    let mut child = match command.spawn() {
-        Ok(child) => child,
+    let mut child = command.spawn()?;
+    // Only the host holds its end now: its death is the channel's end of file.
+    drop(theirs);
+    let out = Tail::spawn(child.stdout.take());
+    let err = Tail::spawn(child.stderr.take());
+    let host = Host::watch(child, channel).map_err(std::io::Error::other)?;
+    exit::set_host(host.pid, HOST_DISPOSE + HOST_TERM + Duration::from_secs(1));
+    Ok((host, started, out, err))
+}
+
+#[cfg(unix)]
+async fn terminal_session(argv: Vec<String>, node: PathBuf, cli: PathBuf) -> Result<i32> {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let screen = route::screen(&argv, &cwd, env);
+    let debug_log = env("OCTOCODE_TUI_DEBUG_LOG")
+        .filter(|path| !path.trim().is_empty())
+        .map(PathBuf::from);
+
+    if route::is_lazy_start(&argv, env) {
+        let spawned = Arc::new(Mutex::new(None));
+        let lazy_spec = LazyHostSpec {
+            node,
+            cli,
+            argv: argv.clone(),
+            spawned: Arc::clone(&spawned),
+        };
+        let args = Args {
+            ipc_fd: None,
+            pre_session: false,
+            open_settings: false,
+            settings_local: false,
+            lazy_host: Some(lazy_spec),
+            owns_host: true,
+            images: screen.images,
+            inline: screen.inline,
+            initial_theme_name: screen.theme_name,
+            initial_model: screen.model_hint,
+            initial_thinking: screen.thinking_hint,
+            debug_log,
+            ..Args::default()
+        };
+        let client = crate::app::run(args).await;
+        let taken = spawned
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(SpawnedHost {
+            host,
+            started,
+            out,
+            err,
+        }) = taken
+        {
+            let status = host.stop();
+            record_abnormal_end(
+                status,
+                host.was_forced(),
+                client.as_ref().ok().copied(),
+                started,
+                &err,
+            );
+            let client_code = match client {
+                Ok(code) => code,
+                Err(error) => {
+                    eprintln!("octocode: {error:#}");
+                    1
+                }
+            };
+            return Ok(report(client_code, status, &out, &err));
+        }
+        return match client {
+            Ok(code) => Ok(code),
+            Err(error) => {
+                eprintln!("octocode: {error:#}");
+                Ok(1)
+            }
+        };
+    }
+
+    let (ours, theirs) = socketpair()?;
+    let (host, started, out, err) = match spawn_host_process(&node, &cli, &argv, &ours, theirs) {
+        Ok(started) => started,
         Err(error) => {
             eprintln!(
                 "octocode: cannot start {}: {}",
@@ -144,23 +284,20 @@ async fn terminal_session(argv: Vec<String>, node: PathBuf, cli: PathBuf) -> Res
             return Ok(1);
         }
     };
-    // Only the host holds its end now: its death is the channel's end of file.
-    drop(theirs);
-    let out = Tail::spawn(child.stdout.take());
-    let err = Tail::spawn(child.stderr.take());
-    let host = Host::watch(child, channel)?;
-    exit::set_host(host.pid, HOST_DISPOSE + HOST_TERM + Duration::from_secs(1));
 
     let args = Args {
         ipc_fd: Some(ours.into_raw_fd().to_string()),
         pre_session: true,
         open_settings: route::opens_settings(&argv),
+        settings_local: route::opens_settings_local(&argv),
+        lazy_host: None,
         owns_host: true,
         images: screen.images,
         inline: screen.inline,
-        debug_log: env("OCTOCODE_TUI_DEBUG_LOG")
-            .filter(|path| !path.trim().is_empty())
-            .map(PathBuf::from),
+        initial_theme_name: screen.theme_name,
+        initial_model: screen.model_hint,
+        initial_thinking: screen.thinking_hint,
+        debug_log,
         ..Args::default()
     };
     // The terminal is restored when this returns, on every path the client has.

@@ -135,7 +135,8 @@ async function discardKept(
 	confirm: (ref: string, files: string[]) => Promise<boolean>,
 ): Promise<MergeResult> {
 	const kept = await keptWorktree(cwd, id);
-	if (!kept) return { ok: false, text: `No isolated changes for ${id} to discard.` };
+	// Discarding what is already gone is the end state asked for.
+	if (!kept) return { ok: true, text: `Nothing to discard: ${id} has no isolated changes.` };
 	if (!(await confirm(kept.path, kept.files))) return { ok: false, text: `Nothing discarded: ${kept.path} is kept.` };
 	await removeKeptWorktree(cwd, kept.path);
 	return { ok: true, text: `Removed the kept worktree ${kept.path}: its unsaved changes were not merged.` };

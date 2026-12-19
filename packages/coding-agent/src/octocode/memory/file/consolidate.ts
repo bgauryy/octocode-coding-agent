@@ -92,18 +92,47 @@ const MemoryOpSchema = Type.Union([
 const MAX_PARSED_OPS = 40;
 export type MemoryOp = Static<typeof MemoryOpSchema>;
 
+const CANONICAL_SECTIONS: Record<string, MemorySection> = {
+	preferences: "Preferences",
+	decisions: "Decisions",
+	gotchas: "Gotchas",
+	procedures: "Procedures",
+	pointers: "Pointers",
+	reflections: "Reflections",
+};
+
+/** Strips `null` optional fields and normalizes enum casing (`op`, `section`, `source`) small models vary on. */
+function normalizeRawMemoryOp(raw: Record<string, unknown>): Record<string, unknown> {
+	const OPTIONAL_KEYS = new Set(["source", "pinned", "date", "section", "reason"]);
+	const out: Record<string, unknown> = {};
+	for (const [key, val] of Object.entries(raw)) {
+		if (val === null && OPTIONAL_KEYS.has(key)) continue;
+		out[key] = val;
+	}
+	if (typeof out.op === "string") out.op = out.op.trim().toLowerCase();
+	if (typeof out.source === "string") out.source = out.source.trim().toLowerCase();
+	if (typeof out.section === "string") {
+		const canonical = CANONICAL_SECTIONS[out.section.trim().toLowerCase()];
+		if (canonical) out.section = canonical;
+	}
+	return out;
+}
+
 /** `value` as an op list (a model's JSON, say), or an error naming the first problems; nothing is applied. */
 export function parseMemoryOps(value: unknown): MemoryOp[] {
 	if (!Array.isArray(value)) throw new Error("Invalid memory ops: / must be array");
 	if (value.length > MAX_PARSED_OPS)
 		throw new Error(`Invalid memory ops: / must not have more than ${MAX_PARSED_OPS} items`);
+	const normalized: unknown[] = [];
 	const errors: string[] = [];
-	for (const [index, item] of value.entries()) {
-		if (typeof item !== "object" || item === null || Array.isArray(item)) {
+	for (const [index, rawItem] of value.entries()) {
+		if (typeof rawItem !== "object" || rawItem === null || Array.isArray(rawItem)) {
 			errors.push(`/${index} must be object`);
 			continue;
 		}
-		const op = (item as Record<string, unknown>).op;
+		const item = normalizeRawMemoryOp(rawItem as Record<string, unknown>);
+		const op = item.op;
+		if (op === "noop") continue;
 		if (typeof op !== "string" || !Object.hasOwn(OP_SCHEMAS, op)) {
 			errors.push(`/${index}/op must be one of ${OP_NAMES} (got ${JSON.stringify(op) ?? "undefined"})`);
 			continue;
@@ -114,11 +143,13 @@ export function parseMemoryOps(value: unknown): MemoryOp[] {
 				errors.push(`/${index} (${op})${error.instancePath} ${error.message}`);
 				if (errors.length >= 3) break;
 			}
+		} else {
+			normalized.push(item);
 		}
 		if (errors.length >= 3) break;
 	}
 	if (errors.length > 0) throw new Error(`Invalid memory ops: ${errors.slice(0, 3).join("; ")}`);
-	return value as MemoryOp[];
+	return normalized as MemoryOp[];
 }
 
 export interface AppliedOps {

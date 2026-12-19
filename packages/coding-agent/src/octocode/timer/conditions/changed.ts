@@ -1,5 +1,13 @@
 import { CHANGE_KINDS } from "../../shared/backlog-change.ts";
-import { describeChange, inScope, needBacklog, splitList, watchBacklog } from "./backlog-wait.ts";
+import {
+	describeChange,
+	inScope,
+	needBacklog,
+	normalizeBacklogRef,
+	splitList,
+	splitRefs,
+	watchBacklog,
+} from "./backlog-wait.ts";
 import { type BaseCondition, type ConditionSpec, fields, text } from "./types.ts";
 
 type Changed = Extract<BaseCondition, { kind: "changed" }>;
@@ -45,8 +53,8 @@ export const changedSpec: ConditionSpec<Changed> = {
 		const since = parseSince(given.since, "until.changed.since");
 		return {
 			kind: "changed",
-			...(refs ? { ref: [...new Set(splitList(refs))].join(",") } : {}),
-			...(epic ? { epic } : {}),
+			...(refs ? { ref: [...new Set(splitRefs(refs))].join(",") } : {}),
+			...(epic ? { epic: normalizeBacklogRef(epic) } : {}),
 			...(path ? { path } : {}),
 			...(change ? { change } : {}),
 			...(since !== undefined ? { since } : {}),
@@ -54,19 +62,23 @@ export const changedSpec: ConditionSpec<Changed> = {
 	},
 	encode: (condition) => JSON.stringify(condition),
 	decode(stored) {
-		const parsed = JSON.parse(stored) as Record<string, unknown>;
-		const str = (key: string) => (typeof parsed[key] === "string" ? parsed[key] : undefined);
-		const since = typeof parsed.since === "number" ? parsed.since : undefined;
-		const [ref, epic, path, change] = [str("ref"), str("epic"), str("path"), str("change")];
-		if (!ref && !epic && !path) return undefined;
-		return {
-			kind: "changed",
-			...(ref ? { ref } : {}),
-			...(epic ? { epic } : {}),
-			...(path ? { path } : {}),
-			...(change ? { change } : {}),
-			...(since !== undefined ? { since } : {}),
-		};
+		try {
+			const parsed = JSON.parse(stored) as Record<string, unknown>;
+			const str = (key: string) => (typeof parsed[key] === "string" ? parsed[key] : undefined);
+			const since = typeof parsed.since === "number" ? parsed.since : undefined;
+			const [ref, epic, path, change] = [str("ref"), str("epic"), str("path"), str("change")];
+			if (!ref && !epic && !path) return undefined;
+			return {
+				kind: "changed",
+				...(ref ? { ref: [...new Set(splitRefs(ref))].join(",") } : {}),
+				...(epic ? { epic: normalizeBacklogRef(epic) } : {}),
+				...(path ? { path } : {}),
+				...(change ? { change } : {}),
+				...(since !== undefined ? { since } : {}),
+			};
+		} catch {
+			return undefined;
+		}
 	},
 	describe(condition) {
 		const what = [
@@ -94,8 +106,8 @@ export const changedSpec: ConditionSpec<Changed> = {
 					"The audit history after this request began was pruned: reread the board, changes may have been missed.",
 			};
 		const scope = {
-			refs: splitList(condition.ref),
-			epic: condition.epic,
+			refs: splitRefs(condition.ref),
+			epic: condition.epic ? normalizeBacklogRef(condition.epic) : undefined,
 			path: condition.path,
 			kinds: splitList(condition.change),
 		};
@@ -113,7 +125,7 @@ export const changedSpec: ConditionSpec<Changed> = {
 		};
 	},
 	watch: (condition, { deps }, poke) => {
-		const refs = splitList(condition.ref);
+		const refs = splitRefs(condition.ref);
 		return watchBacklog(deps, (change) => refs.length === 0 || refs.includes(change.ref), poke);
 	},
 };

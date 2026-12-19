@@ -358,6 +358,9 @@ export function validateToolArguments(
 	const validator = getToolValidator(schema, tool.name);
 	if (tool.coerceArguments === false) {
 		if (validator.Check(args)) return args;
+		// The one repair of an external schema: a container field sent as a JSON string, only for a call that failed.
+		const recovered = structuredClone(input);
+		if (parseStringifiedContainers(recovered, schema) && validator.Check(recovered)) return recovered;
 		throw validationFailure(tool, { ...toolCall, arguments: input }, validator, args, schema);
 	}
 	normalizeOptionalNulls(args, schema);

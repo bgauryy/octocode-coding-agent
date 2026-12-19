@@ -85,7 +85,7 @@ describe("saving a default model", () => {
 		await settings.saveEnabledModels(["new/model"]);
 		expect(SettingsManager.fromStorage(storage).getEnabledModels()).toEqual(["new/model"]);
 	});
-	it("writes the model, provider, optional thinking and enabled scope in one transaction and survives reload", async () => {
+	it("writes the model, provider and enabled scope in one transaction, keeps thinking levels, and survives reload", async () => {
 		const storage = new Storage();
 		storage.content = JSON.stringify({
 			theme: "dark",
@@ -93,7 +93,6 @@ describe("saving a default model", () => {
 		});
 		const settings = SettingsManager.fromStorage(storage);
 		await settings.saveDefaultModelSelection("ollama", "qwen3:latest", {
-			thinkingLevel: "high",
 			enabledModels: ["ollama/qwen3:latest"],
 		});
 		expect(storage.writes).toBe(1);
@@ -103,7 +102,6 @@ describe("saving a default model", () => {
 		expect(restarted.getEnabledModels()).toEqual(["ollama/qwen3:latest"]);
 		expect(restarted.getAllModelThinkingLevels()).toEqual({
 			"previous/old-model": "low",
-			"ollama/qwen3:latest": "high",
 		});
 		expect(restarted.getTheme()).toBe("dark");
 	});
@@ -122,7 +120,6 @@ describe("saving a default model", () => {
 		const settings = SettingsManager.fromStorage(storage);
 		await expect(
 			settings.saveDefaultModelSelection("ollama", "qwen3:latest", {
-				thinkingLevel: "high",
 				enabledModels: ["ollama/qwen3:latest"],
 			}),
 		).rejects.toThrow("fixture write failed");

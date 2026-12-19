@@ -137,7 +137,13 @@ export class WakeGate {
 	): void | Promise<void> {
 		const eventList = Array.isArray(events) ? events : [events];
 		const sourceList = sources ?? eventList.map(sourceOfEvent);
-		for (const listener of this.emitListeners) listener(eventList, sourceList);
+		for (const listener of this.emitListeners) {
+			try {
+				listener(eventList, sourceList);
+			} catch (error) {
+				recordProblem("wake-gate", `emit listener failed: ${errorMessage(error)}`);
+			}
+		}
 		// An urgent wake stops the run of a busy session. With a loop attached the loop makes the stop; without one the
 		// gate stops it and holds the send until the run settles (`releaseHeld`). `message` says whether a step was stopped.
 		if (wakes && eventList.length > 0 && priorityOfEvents(eventList) === "urgent" && this.interrupts.busy()) {

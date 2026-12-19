@@ -41,7 +41,7 @@ export const NATIVE_USAGE_ONLY_TOOLS = [
  * on a transport that adds declarations after the cached prefix. A `nativeToolExposure` pin opts a tool out. Shows as
  * `deferred` on the Tools panel.
  */
-export const NATIVE_ON_DEMAND_TOOLS = ["archive", "models", "configuration"] as const;
+export const NATIVE_ON_DEMAND_TOOLS = ["archive", "models", "configuration", "render"] as const;
 
 /**
  * How a native tool's schema is declared. Every tool is listed by name and description in every session; the tier moves

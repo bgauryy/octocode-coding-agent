@@ -185,19 +185,25 @@ fn apply_event(store: &mut Store, event: ApplicationEvent) -> Result<Vec<Effect>
 }
 
 /// A live or replayed activity: a retry's start marks the attempt that failed as retried and a cancel before the retry
-/// takes that back (`markRetriedAttempt`); a feature's row goes above a reply that streams (`addAboveStreaming`); the
-/// rest goes after the last row.
+/// takes that back (`markRetriedAttempt`); an in-flight retry cancel whose retried reply already shows `Interrupted`
+/// drops its duplicate cancel row; a feature's row goes above a reply that streams (`addAboveStreaming`); the rest goes
+/// after the last row.
 fn apply_activity(store: &mut Store, activity: Activity) {
     if activity.source == ActivitySource::Live {
-        let cancelled = activity
-            .data
-            .as_ref()
-            .and_then(|data| data.get("cancelledBeforeRetry"))
-            .and_then(Value::as_bool)
-            == Some(true);
+        let flag = |key| {
+            activity
+                .data
+                .as_ref()
+                .and_then(|data| data.get(key))
+                .and_then(Value::as_bool)
+                == Some(true)
+        };
         match activity.kind.as_str() {
             "auto_retry_start" => store.transcript.mark_retried(true),
-            "auto_retry_end" if cancelled => store.transcript.mark_retried(false),
+            "auto_retry_end" if flag("cancelledBeforeRetry") => {
+                store.transcript.mark_retried(false);
+            }
+            "auto_retry_end" if flag("cancelled") && last_assistant_aborted(store) => return,
             _ => {}
         }
     }
@@ -221,6 +227,20 @@ fn apply_activity(store: &mut Store, activity: Activity) {
         None => store.transcript.key_after_last(),
     };
     store.transcript.upsert(id, key, body);
+}
+
+fn last_assistant_aborted(store: &Store) -> bool {
+    store
+        .transcript
+        .cells()
+        .iter()
+        .rev()
+        .filter_map(|cell| cell.message())
+        .find(|message| message.role == "assistant")
+        .is_some_and(|message| {
+            message.status == Some(MessageStatus::Aborted)
+                || message.stop_reason.as_deref() == Some("aborted")
+        })
 }
 
 /// What an activity draws as: a user command's live output that names its command is that command's running card

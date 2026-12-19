@@ -23,6 +23,7 @@ mod motion;
 mod tests;
 mod tree;
 
+use crate::theme::effects::state_token;
 use crate::keymap::cmd;
 use crate::protocol::{Phase, PhaseScheduled, SessionStatus, UiState};
 use crate::store::status::{CompactionInfo, CompactionReason};
@@ -349,17 +350,17 @@ fn mark_span(ctx: &Ctx<'_>, model: &Model) -> Span<'static> {
                 set.light(&UiState::Failed),
                 glyphs::problem_mark(ctx.store.session.meta.settings.emoji_marks)
             ),
-            ctx.theme.style(Token::Error),
+            ctx.theme.style(state_token(&UiState::Failed)),
         ),
         Kind::Phase => match model.phase_mark {
             PhaseMark::Waiting => Span::styled(
                 set.light(&UiState::Waiting).to_string(),
-                ctx.theme.style(Token::Warning),
+                ctx.theme.style(state_token(&UiState::Waiting)),
             ),
             PhaseMark::Running if moving => spinner_span(ctx, SpinnerPaint::Brand, model.family),
             PhaseMark::Running => Span::styled(
                 set.light(&UiState::Running).to_string(),
-                ctx.theme.style(Token::Accent),
+                ctx.theme.style(state_token(&UiState::Running)),
             ),
         },
         Kind::Working => {

@@ -29,9 +29,42 @@ pub async fn run(args: Args) -> Result<i32> {
     store.app.pre_session = args.pre_session;
     store.app.exit_when_closed = args.open_settings;
     store.app.owns_host = args.owns_host;
+    store.overlay.data.settings_project_scope = args.settings_local;
+    #[cfg(unix)]
+    let has_lazy_host = args.lazy_host.is_some();
+    #[cfg(not(unix))]
+    let has_lazy_host = false;
+    if has_lazy_host {
+        store.session.meta.cwd = std::env::current_dir()
+            .map(|dir| dir.display().to_string())
+            .unwrap_or_default();
+        if let Some(model_hint) = args.initial_model.as_deref() {
+            let (provider, id) = model_hint
+                .split_once('/')
+                .map_or((String::new(), model_hint.to_string()), |(p, m)| {
+                    (p.to_string(), m.to_string())
+                });
+            let thinking_level = args
+                .initial_thinking
+                .as_deref()
+                .and_then(|level| serde_json::from_value(serde_json::Value::String(level.to_string())).ok());
+            store.session.model = Some(crate::protocol::Model {
+                provider,
+                name: id.clone(),
+                id,
+                input: vec!["text".to_string()],
+                thinking_level,
+                thinking_levels: None,
+                billing: None,
+                kind: None,
+            });
+        }
+    }
     open_debug_log(&mut store, args.debug_log.as_deref());
     let mut first_frame_logged = false;
     let mut host_bound_logged = false;
+    #[cfg(unix)]
+    let mut lazy_host = args.lazy_host.clone();
     let host = match (inherited, args.demo) {
         (Some(host), _) => Some(host),
         (None, true) => Some(demo::spawn(action_tx.clone())),
@@ -70,6 +103,10 @@ pub async fn run(args: Args) -> Result<i32> {
     let mouse = store.app.mouse_capture && !args.inline;
     let (mut guard, startup) = TerminalGuard::enter(caps, mouse, args.inline)?;
     let mut client = Client::new(store, color_mode, read_theme_file(&args));
+    if args.initial_theme_name.is_some() {
+        client.initial_theme_name.clone_from(&args.initial_theme_name);
+        client.rebuild_theme(false);
+    }
     if !args.demo {
         client.crash_log = crate::crash_log::default_path();
     }
@@ -79,9 +116,12 @@ pub async fn run(args: Args) -> Result<i32> {
         inline::Inline::new(size.width, size.height)
     });
     // The image probe reads the terminal's replies: after the alt screen, before the input reader starts. Regular mode
-    // draws images as text.
-    client.view.images.picker =
-        ui::rich::image::probe(args.images && !args.inline, caps.multiplexer);
+    // draws images as text. Skip querying when the terminal did not answer our DA1 startup probe so `from_query_stdio`
+    // cannot hang for two seconds or leave an orphaned stdin reader thread that steals the first keystrokes.
+    client.view.images.picker = ui::rich::image::probe(
+        args.images && !args.inline && startup.answers.complete,
+        caps.multiplexer,
+    );
     let colors = startup.answers.colors();
     client.set_terminal_colors(colors);
     let mut answers = Answers {
@@ -108,7 +148,7 @@ pub async fn run(args: Args) -> Result<i32> {
     }];
     if runner.host.is_some() {
         startup_actions.push(Action::Connected);
-    } else {
+    } else if !has_lazy_host {
         startup_actions.push(Action::Notice {
             level: NoticeLevel::Warning,
             text: "No host: start through Octocode or pass --demo".to_string(),
@@ -146,6 +186,57 @@ pub async fn run(args: Args) -> Result<i32> {
     loop {
         // Run effects; terminal effects here. Effect results come back as actions.
         for effect in std::mem::take(&mut client.effects) {
+            #[cfg(unix)]
+            if runner.host.is_none()
+                && let Effect::Send(ref frame) = effect
+            {
+                if !frame.requires_host() {
+                    continue;
+                }
+                if let Some(spec) = lazy_host.take() {
+                    match spec.spawn_now().and_then(|fd| {
+                        ipc::connect_fd(fd, action_tx.clone()).map_err(|e| e.to_string())
+                    }) {
+                        Ok(spawned_host) => {
+                            runner.host = Some(spawned_host);
+                            // Enter pre_session while Node boots so any pre-session trust/theme dialog draws cleanly;
+                            // `HostMeta` immediately clears `pre_session = false` once the session opens.
+                            client.store.app.pre_session = true;
+                            client.store.debug.record("startup.nodeSpawned", || {
+                                vec![("ms", crate::debug_log::since_start_ms().to_string())]
+                            });
+                            client.apply(vec![Action::Connected]);
+                            // Flush the initial `ClientHello` first, then send the triggering frame below.
+                            let mut connect_failed = false;
+                            for connect_effect in std::mem::take(&mut client.effects) {
+                                if let Some(remaining) = runner.run(connect_effect) {
+                                    if matches!(remaining, Effect::Send(_)) {
+                                        connect_failed = true;
+                                        break;
+                                    }
+                                    client.effects.push(remaining);
+                                }
+                            }
+                            if connect_failed {
+                                client.apply(vec![Action::Disconnected {
+                                    reason: "the host stopped accepting requests".into(),
+                                }]);
+                                client.store.app.exit_message = Some(
+                                    "Host unavailable. Pending requests could not be sent.".into(),
+                                );
+                                break;
+                            }
+                        }
+                        Err(error) => {
+                            client.apply(vec![Action::Disconnected {
+                                reason: error.clone(),
+                            }]);
+                            client.store.app.exit_message = Some(error);
+                            break;
+                        }
+                    }
+                }
+            }
             let Some(effect) = runner.run(effect) else {
                 continue;
             };

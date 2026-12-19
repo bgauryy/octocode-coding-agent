@@ -525,7 +525,7 @@ pub fn native_activity(event: &Value) -> Result<Option<ActivityData>, Unported> 
             )
         }
         "auto_retry_end" => {
-            let cancelled = flag("cancelledBeforeRetry");
+            let cancelled = flag("cancelled") || flag("cancelledBeforeRetry");
             let success = flag("success");
             let failed = !cancelled && !success;
             let text = if cancelled {
@@ -536,10 +536,13 @@ pub fn native_activity(event: &Value) -> Result<Option<ActivityData>, Unported> 
                 let error = str_at(event, "finalError")
                     .filter(|text| !text.is_empty())
                     .unwrap_or("Unknown error");
-                format!(
-                    "Retry failed after {} attempts: {error}",
-                    plain(&event["attempt"])
-                )
+                let attempt = &event["attempt"];
+                let unit = if attempt.as_f64() == Some(1.0) {
+                    "attempt"
+                } else {
+                    "attempts"
+                };
+                format!("Retry failed after {} {unit}: {error}", plain(attempt))
             };
             let mut activity = data(
                 kind,
@@ -551,6 +554,7 @@ pub fn native_activity(event: &Value) -> Result<Option<ActivityData>, Unported> 
                         "attempt",
                         "finalError",
                         "offlineMs",
+                        "cancelled",
                         "cancelledBeforeRetry",
                     ],
                 )),
@@ -959,7 +963,8 @@ impl Activities {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_iso_ms;
+    use super::{native_activity, parse_iso_ms};
+    use serde_json::json;
 
     /// Values `Date.parse` gives in Node.
     #[test]
@@ -975,5 +980,35 @@ mod tests {
         ] {
             assert_eq!(parse_iso_ms(text), ms, "{text}");
         }
+    }
+
+    #[test]
+    fn auto_retry_end_pluralizes_attempt_and_treats_cancelled_as_non_failure() {
+        let in_flight_cancel = native_activity(&json!({
+            "type": "auto_retry_end",
+            "success": false,
+            "attempt": 1,
+            "finalError": "Retry cancelled",
+            "cancelled": true,
+        }))
+        .unwrap()
+        .unwrap();
+        assert!(!in_flight_cancel.failed);
+        assert_eq!(in_flight_cancel.text, "Retry cancelled");
+        assert_eq!(in_flight_cancel.data.unwrap()["cancelled"], json!(true));
+
+        let single_failure = native_activity(&json!({
+            "type": "auto_retry_end",
+            "success": false,
+            "attempt": 1,
+            "finalError": "503 Service Unavailable",
+        }))
+        .unwrap()
+        .unwrap();
+        assert!(single_failure.failed);
+        assert_eq!(
+            single_failure.text,
+            "Retry failed after 1 attempt: 503 Service Unavailable"
+        );
     }
 }

@@ -23,6 +23,7 @@ mod contrast;
 pub mod effects;
 pub mod glyphs;
 pub mod oklab;
+pub mod state;
 pub mod tokens;
 
 use std::collections::{BTreeMap, HashSet};
@@ -46,7 +47,6 @@ const OCTOCODE_DARK: &str =
     include_str!("../../../packages/coding-agent/src/theme/octocode-dark.json");
 
 /// Every built-in theme file, by name (the tests check each resolves; the host resolves the theme the user picked).
-#[cfg(test)]
 const BUILTIN_THEMES: [(&str, &str); 7] = [
     (
         "dark",
@@ -396,7 +396,6 @@ impl Theme {
 
     /// A built-in theme by name (`dark`, `light`, `octocode-dark`, `octocode-light`, `octocode-colorblind`,
     /// `octocode-colorblind-light`, `octocode-ansi`).
-    #[cfg(test)]
     pub fn builtin(name: &str, mode: ColorMode) -> Option<Self> {
         let (_, source) = BUILTIN_THEMES.iter().find(|(known, _)| *known == name)?;
         let value = serde_json::from_str::<Value>(source).ok()?;

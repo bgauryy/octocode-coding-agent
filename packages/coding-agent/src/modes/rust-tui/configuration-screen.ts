@@ -13,6 +13,7 @@ import type { ClientThemeState } from "./theme.ts";
 /** The catalog the screen lists and writes. */
 export interface ConfigurationPort {
 	catalog: ConfigCatalog;
+	defaultScope?: "global" | "project";
 }
 
 const CONFIGURATION_REQUESTS = ["settings.list", "settings.set", "themes.list", "theme.set"] as const;
@@ -37,9 +38,9 @@ export async function serveConfiguration(
 ): Promise<TerminalResponseData<ConfigurationRequest["type"]>> {
 	switch (frame.type) {
 		case "settings.list":
-			return listCatalogSettings(port.catalog, frame.scope);
+			return listCatalogSettings(port.catalog, frame.scope ?? port.defaultScope);
 		case "settings.set":
-			await setCatalogSetting(port.catalog, frame.key, frame.value, frame.scope);
+			await setCatalogSetting(port.catalog, frame.key, frame.value, frame.scope ?? port.defaultScope);
 			changed();
 			return {};
 		case "themes.list":

@@ -984,34 +984,31 @@ describe("bash rendering", () => {
 			content: "[exit 0 · 3s · log: /tmp/j.log]\nBackground bash bash-1 finished after 3s: yarn build\nok",
 			details: { id: "bash-1", command: "yarn build", how: "finished", ok: true, seconds: 3, log: "/tmp/j.log" },
 		};
-		expect(rendered(job(message, { expanded: false }, theme))).toBe(
-			" ◉ Bash(bash-1: yarn build) · background\n   ⎿  finished after 3s (ctrl+o to expand)",
-		);
-		expect(rendered(job(message, { expanded: true }, theme))).toBe(
-			" ◉ Bash(bash-1: yarn build) · background\n   ⎿  finished after 3s\n      ok\n      log: /tmp/j.log",
-		);
+		expect(job(message)).toMatchObject({
+			title: "Bash",
+			summary: "bash-1: yarn build",
+			meta: ["background"],
+			outcome: { text: "finished after 3s" },
+			blocks: [
+				{ type: "text", text: "ok", preview: "tail" },
+				{ type: "path", text: "log: /tmp/j.log", label: "log", path: "/tmp/j.log" },
+			],
+		});
 		// A job the user killed is interrupted, not failed.
-		const colored = { ...(theme as object), fg: (color: string, text: string) => `<${color}>${text}` };
-		const killed = rendered(
-			job(
-				{
-					content:
-						"[stopped (user) · 3s · log: /tmp/j.log]\nBackground bash bash-1 stopped (user) after 3s: yarn build\n(no output)",
-					details: {
-						id: "bash-1",
-						command: "yarn build",
-						how: "stopped (user)",
-						ok: false,
-						interrupted: true,
-						seconds: 3,
-					},
-				},
-				{ expanded: false },
-				colored,
-			),
-		);
-		// A stopped light is red like a failed one: the row says it was stopped by name, never `Error:`.
-		expect(killed).toContain("<error>⊘");
-		expect(killed).not.toContain("Error:");
+		const killed = job({
+			content:
+				"[stopped (user) · 3s · log: /tmp/j.log]\nBackground bash bash-1 stopped (user) after 3s: yarn build\n(no output)",
+			details: {
+				id: "bash-1",
+				command: "yarn build",
+				how: "stopped (user)",
+				ok: false,
+				interrupted: true,
+				seconds: 3,
+			},
+		});
+		// A stopped job carries stopped: true and never prefixes `Error:` on its outcome text.
+		expect(killed.outcome).toEqual({ text: "stopped (user) after 3s", tone: "error", stopped: true });
+		expect(killed.outcome.text).not.toContain("Error:");
 	});
 });

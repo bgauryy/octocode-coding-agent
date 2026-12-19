@@ -229,10 +229,14 @@ export async function consolidateDue(
 		}
 		// The model saw `remaining` and kept what it wanted; without a call only the candidates code settled did their work.
 		const used = model ? shown : resolved;
-		dropCandidates(
-			deps.store,
-			used.map((memory) => memory.id),
-		);
+		if (used.length > 0) {
+			await deps.store.whenReady(() =>
+				dropCandidates(
+					deps.store,
+					used.map((memory) => memory.id),
+				),
+			);
+		}
 		// A day's check that found nothing to do and spent nothing leaves no entry.
 		if (model || outcomes.length > 0 || unreadable.length > 0)
 			recordPass(deps.api, {

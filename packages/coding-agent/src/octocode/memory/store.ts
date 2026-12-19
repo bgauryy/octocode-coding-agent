@@ -3,6 +3,7 @@ import { repoKey } from "../../utils/git-repository.ts";
 import {
 	type AgentDb,
 	type DbWriter,
+	isBusy,
 	type MemoryFilter,
 	type MemoryScope,
 	memories,
@@ -169,7 +170,12 @@ export class MemoryStore {
 	/** Settles sources an interrupted save left pending (see `memorySources.reconcile`); run when the store opens. */
 	reconcileSources(): number {
 		if (!memorySources.hasPending(this.db)) return 0;
-		return this.agentDb.transaction(() => memorySources.reconcile(this.db));
+		try {
+			return this.agentDb.transaction(() => memorySources.reconcile(this.db));
+		} catch (error) {
+			if (isBusy(error)) return 0;
+			throw error;
+		}
 	}
 
 	/** The final source anchors of this version of `memory`; none for a note edited since they were linked. */

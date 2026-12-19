@@ -4,8 +4,17 @@ import type { BacklogChange } from "../../shared/backlog-change.ts";
 import { sharedPaths } from "../../shared/path-overlap.ts";
 import type { BacklogDeps, ConditionDeps, RunEnv } from "./types.ts";
 
+/** Normalizes `"12"`, `"b12"`, `"#12"`, or `"B12"` to `"B12"` so audit-feed equality matches `parseRef` lookups; leaves non-item tokens untouched. */
+export function normalizeBacklogRef(raw: string): string {
+	const match = /^\s*(?:[bB]|#)?(\d{1,9})\s*$/.exec(raw);
+	return match ? `B${Number(match[1])}` : raw.trim();
+}
+
 /** The refs of a comma or space separated `ref` field. */
 export const splitList = (value: string | undefined): string[] => (value ?? "").split(/[\s,]+/).filter(Boolean);
+
+/** The normalized `B<seq>` refs of a comma or space separated `ref` field. */
+export const splitRefs = (value: string | undefined): string[] => splitList(value).map(normalizeBacklogRef);
 
 /** The backlog deps of a host that has a backlog, or the refusal a wait on it answers with. */
 export function needBacklog(deps: ConditionDeps): BacklogDeps {

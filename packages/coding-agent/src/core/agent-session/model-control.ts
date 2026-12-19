@@ -12,7 +12,7 @@ import { DEFAULT_THINKING_LEVEL, THINKING_LEVEL_OPTIONS } from "../defaults.ts";
 import { findLatestResponse, getBranchSelection, isVirtualModel } from "../virtual-models.ts";
 import type { SessionInternals } from "./host.ts";
 import type { ModelCycleResult, ModelMutationOptions } from "./types.ts";
-import { includeDefaultModel, persistDefaultModel } from "./model-default.ts";
+import { keepDefaultInScope, persistDefaultModel } from "./model-default.ts";
 import { deadline } from "@octocodeai/octocode-common/deadline";
 import { SessionContextCapacity } from "./context-capacity.ts";
 export { workingContextTokens } from "./context-capacity.ts";
@@ -193,10 +193,14 @@ export class SessionModelControl {
 	}
 
 	private _addPersistedDefaultToNonEmptyScope(model: Model<any>): string[] | undefined {
-		if (this.scopedModels.length > 0 && !this.scopedModels.some((scoped) => modelsAreEqual(scoped.model, model)))
-			this.scopedModels = [...this.scopedModels, { model }];
-
-		return includeDefaultModel(this.host.session.settingsManager.getGlobalSettings().enabledModels, model);
+		return keepDefaultInScope(
+			this.scopedModels,
+			(models) => {
+				this.scopedModels = models;
+			},
+			this.host.session.settingsManager.getGlobalSettings().enabledModels,
+			model,
+		);
 	}
 
 	async cycleModel(

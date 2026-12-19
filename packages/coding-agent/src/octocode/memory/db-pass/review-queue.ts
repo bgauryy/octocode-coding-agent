@@ -24,10 +24,23 @@ const key = (store: Pick<MemoryStore, "repoKey">) => `memory_review_queue:${stor
 function read(store: MemoryStore): QueuedChange[] {
 	const raw = store.metaRead(key(store));
 	if (raw === undefined) return [];
-	const parsed: unknown = JSON.parse(raw);
-	if (!Array.isArray(parsed))
-		throw new Error("the memory review queue is damaged; dismiss it with /memory review dismiss");
-	return parsed as QueuedChange[];
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return [];
+	}
+	if (!Array.isArray(parsed)) return [];
+	return parsed.filter(
+		(entry): entry is QueuedChange =>
+			typeof entry === "object" &&
+			entry !== null &&
+			typeof (entry as QueuedChange).at === "number" &&
+			typeof (entry as QueuedChange).text === "string" &&
+			typeof (entry as QueuedChange).why === "string" &&
+			Array.isArray((entry as QueuedChange).ids) &&
+			(entry as QueuedChange).ids.every((id) => typeof id === "number"),
+	);
 }
 
 /** The queue as it stands: entries about notes that still exist, are live and are recent. */

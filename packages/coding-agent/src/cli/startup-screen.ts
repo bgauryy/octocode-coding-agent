@@ -68,9 +68,14 @@ export async function configureOnStartupScreen(
 	settings: SettingsManager,
 	cwd: string,
 	catalog: ConfigCatalog,
+	defaultScope?: "global" | "project",
 ): Promise<boolean> {
 	if (!startupScreenAvailable()) return false;
-	const handle = await openPreSession({ settings, cwd, configuration: { catalog } });
+	const handle = await openPreSession({
+		settings,
+		cwd,
+		configuration: { catalog, ...(defaultScope ? { defaultScope } : {}) },
+	});
 	if (!handle) return false;
 	try {
 		await handle.screen.configure();

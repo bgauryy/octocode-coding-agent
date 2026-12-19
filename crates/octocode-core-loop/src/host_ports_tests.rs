@@ -186,9 +186,8 @@ async fn full_event_channel_rejects_sync_publish_and_backpressures_async_call() 
         .expect_err("third delta on full channel must fail");
     assert_eq!(err.kind.as_deref(), Some(KIND_OVERLOADED));
 
-    let open_err = match ports.open("run-1", HostPort::Echo, Value::Null) {
-        Ok(_) => panic!("sync open on full channel must fail"),
-        Err(err) => err,
+    let Err(open_err) = ports.open("run-1", HostPort::Echo, Value::Null) else {
+        panic!("sync open on full channel must fail");
     };
     assert_eq!(open_err.kind.as_deref(), Some(KIND_OVERLOADED));
     assert_eq!(ports.pending_calls(), 0);

@@ -23,6 +23,7 @@
 //! - Identity (version, model, cwd with `~`) is captured once per session, as in Node; a part that arrives after the
 //!   first draw fills its gap once.
 
+use crate::theme::effects::state_token;
 use crate::ui::design::Stress as _;
 use std::time::{Duration, Instant};
 
@@ -310,7 +311,7 @@ fn summary_lines(theme: &Theme, summary: &Summary, fit: usize) -> Vec<Line<'stat
     let wrap_w = u16::try_from(fit).unwrap_or(u16::MAX);
     for row in &summary.rows {
         let (mark, token) = if row.error {
-            (set.state(&crate::protocol::UiState::Failed), Token::Error)
+            (set.state(&crate::protocol::UiState::Failed), state_token(&crate::protocol::UiState::Failed))
         } else {
             (set.warning, Token::Warning)
         };
@@ -379,10 +380,10 @@ fn strip_lines(theme: &Theme, strip: &Strip, fit: usize) -> Vec<Line<'static>> {
     let dim = theme.style(Token::Dim);
     let kind_spans = |kind: &StripKind| {
         let (mark, token) = match kind.state.as_str() {
-            "broken" => (set.state(&crate::protocol::UiState::Failed), Token::Error),
+            "broken" => (set.state(&crate::protocol::UiState::Failed), state_token(&crate::protocol::UiState::Failed)),
             "attention" => (set.warning, Token::Warning),
             "off" => (set.none, Token::Dim),
-            _ => (set.state(&crate::protocol::UiState::Done), Token::Success),
+            _ => (set.state(&crate::protocol::UiState::Done), state_token(&crate::protocol::UiState::Done)),
         };
         let mut spans = vec![
             Span::styled(
@@ -661,7 +662,7 @@ fn backlog_line(theme: &Theme, row: &BacklogRow) -> Line<'static> {
         (row.epics, Token::MdLink, set.diamond, epics),
         (
             row.done,
-            Token::Success,
+            state_token(&crate::protocol::UiState::Done),
             set.state(&crate::protocol::UiState::Done),
             "done",
         ),

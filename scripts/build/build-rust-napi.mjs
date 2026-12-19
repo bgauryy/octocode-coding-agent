@@ -2,7 +2,7 @@
 // Builds the in-process napi addon and stages it as target/release/octocode-core.node.
 // `buildRustNapi()` is shared with `build-rust.mjs`; run directly it is `yarn build:rust-napi`.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkGateTables } from "./check-gate-tables.mjs";
@@ -14,6 +14,38 @@ const libraryByPlatform = {
 	linux: "liboctocode_core_napi.so",
 	win32: "octocode_core_napi.dll",
 };
+
+function atomicCopy(source, destination, executable = false) {
+	const staged = `${destination}.tmp-${process.pid}`;
+	rmSync(staged, { force: true });
+	copyFileSync(source, staged);
+	if (executable && process.platform !== "win32") chmodSync(staged, 0o755);
+	renameSync(staged, destination);
+}
+
+/**
+ * Mirrors built Rust release binaries (`octocode-tui`, `octocode-core.node`) into `packages/coding-agent/dist/native/rust`
+ * using atomic renames so parallel consumers never observe partial files.
+ */
+export function stageRustToDist(root = repoRoot) {
+	const releaseDir = path.join(root, "target", "release");
+	const tuiName = `octocode-tui${process.platform === "win32" ? ".exe" : ""}`;
+	const tuiPath = path.join(releaseDir, tuiName);
+	const addonPath = path.join(releaseDir, "octocode-core.node");
+	if (!existsSync(tuiPath) && !existsSync(addonPath)) return;
+	const distRustDir = path.join(
+		root,
+		"packages",
+		"coding-agent",
+		"dist",
+		"native",
+		"rust",
+		`${process.platform}-${process.arch}`,
+	);
+	mkdirSync(distRustDir, { recursive: true });
+	if (existsSync(tuiPath)) atomicCopy(tuiPath, path.join(distRustDir, tuiName), true);
+	if (existsSync(addonPath)) atomicCopy(addonPath, path.join(distRustDir, "octocode-core.node"));
+}
 
 /** Build the addon and stage it; returns the staged path. Throws with a clear message on failure. */
 export function buildRustNapi({ cargoBuild = true } = {}) {
@@ -46,21 +78,17 @@ export function buildRustNapi({ cargoBuild = true } = {}) {
 		}
 	}
 	renameSync(staged, destination);
-	const distRustDir = path.join(
-		repoRoot,
-		"packages",
-		"coding-agent",
-		"dist",
-		"native",
-		"rust",
-		`${process.platform}-${process.arch}`,
-	);
-	if (existsSync(distRustDir)) {
-		const distDestination = path.join(distRustDir, "octocode-core.node");
-		const distStaged = `${distDestination}.tmp-${process.pid}`;
-		rmSync(distStaged, { force: true });
-		copyFileSync(destination, distStaged);
-		renameSync(distStaged, distDestination);
+	if (process.env.OCTOCODE_SKIP_DIST_RUST_STAGE !== "1") {
+		const distRustDir = path.join(
+			repoRoot,
+			"packages",
+			"coding-agent",
+			"dist",
+			"native",
+			"rust",
+			`${process.platform}-${process.arch}`,
+		);
+		if (existsSync(distRustDir)) atomicCopy(destination, path.join(distRustDir, "octocode-core.node"));
 	}
 	return destination;
 }
