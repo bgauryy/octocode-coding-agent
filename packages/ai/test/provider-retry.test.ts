@@ -116,6 +116,41 @@ describe("provider request retries", () => {
 		expect(request).toHaveBeenCalledTimes(1);
 		expect(vi.getTimerCount()).toBe(0);
 	});
+
+	it("invokes onRetryWait right before sleeping with attempt, maxRetries, delayMs and reason", async () => {
+		vi.useFakeTimers();
+		const events: string[] = [];
+		const waits: Array<{ attempt: number; maxRetries: number; delayMs: number; reason: string }> = [];
+		const request = vi
+			.fn<() => Promise<string>>()
+			.mockImplementationOnce(async () => {
+				events.push("attempt:1");
+				throw providerError(503, { "retry-after-ms": "2500" });
+			})
+			.mockImplementationOnce(async () => {
+				events.push("attempt:2");
+				return "ok";
+			});
+
+		const result = retryProviderRequest(request, {
+			maxRetries: 2,
+			onRetryWait: (info) => {
+				events.push(`wait:${info.attempt}/${info.maxRetries}:${info.delayMs}`);
+				waits.push(info);
+			},
+			onTransportRetry: () => {
+				events.push("retry");
+			},
+		});
+
+		await vi.advanceTimersByTimeAsync(0);
+		expect(waits).toEqual([{ attempt: 1, maxRetries: 2, delayMs: 2500, reason: "Provider error: 503" }]);
+		expect(events).toEqual(["attempt:1", "wait:1/2:2500"]);
+
+		await vi.advanceTimersByTimeAsync(2500);
+		await expect(result).resolves.toBe("ok");
+		expect(events).toEqual(["attempt:1", "wait:1/2:2500", "retry", "attempt:2"]);
+	});
 });
 
 describe("RetryDelayExceededError", () => {

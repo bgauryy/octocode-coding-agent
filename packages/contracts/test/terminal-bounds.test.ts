@@ -101,6 +101,25 @@ describe("terminal wire integer bounds", () => {
 		const fractional = { ...startup, backlog: { ...startup.backlog, items: { ...states, todo: 0.5 } } };
 		expect(Value.Check(TerminalStartupSchema, fractional)).toBe(false);
 	});
+
+	it("accepts optional checklist items and agents.stopped on TerminalFooterStateSchema", () => {
+		expect(
+			Value.Check(TerminalFooterStateSchema, {
+				...footer,
+				agents: { live: 1, done: 2, failed: 0, stopped: 1, mergeReady: 0 },
+				checklist: [
+					{ id: "T1", label: "Inspect diff", state: "done", kind: "step", detail: "B602" },
+					{ id: "sub-1", label: "sub-1: audit", state: "running", kind: "subagent", startedAt: 1000 },
+				],
+			}),
+		).toBe(true);
+		expect(
+			Value.Check(TerminalFooterStateSchema, {
+				...footer,
+				checklist: [{ id: "T1", label: "Bad state", state: "bogus", kind: "step" }],
+			}),
+		).toBe(false);
+	});
 });
 
 describe("ui.request integer bounds", () => {

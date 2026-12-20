@@ -157,11 +157,11 @@ export interface ProviderRequestOptions<TModel = Model<Api>> {
 	onPayload?: (payload: unknown, model: TModel) => unknown;
 	/** Chat transport is about to resend the prepared payload after backoff. Throw to stop before sending. */
 	onTransportRetry?: () => void | Promise<void>;
+	/** Chat transport is about to sleep before a retry attempt. */
+	onRetryWait?: (info: { attempt: number; maxRetries: number; delayMs: number; reason: string }) => void;
 	/** A physical request received a transient HTTP 429, before backoff or returning the error. */
 	onRateLimit?: (retryAfterMs?: number) => void | Promise<void>;
-	/**
-	 * Optional callback invoked after an HTTP response is received.
-	 */
+	/** Optional callback invoked after an HTTP response is received. */
 	onResponse?: (response: ProviderResponse, model: TModel) => void | Promise<void>;
 	/**
 	 * Optional custom HTTP headers to include in API requests.

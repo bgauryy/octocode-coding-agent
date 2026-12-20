@@ -45,10 +45,13 @@ export class ApplicationStream {
 		if (frame.type === "resumed") return frame.cursor.sequence === this.cursor.sequence ? "ignored" : this.resync();
 		if (frame.cursor.sequence <= this.cursor.sequence) return "ignored";
 		if (frame.cursor.sequence !== this.cursor.sequence + 1) {
+			const coalescedDelta =
+				frame.type === "event" &&
+				frame.event.type === "message.delta" &&
+				(frame.event.text !== undefined || frame.event.block !== undefined);
+			const coalescedToolProgress = frame.type === "event" && frame.event.type === "tool.progress";
 			if (
-				frame.type !== "event" ||
-				frame.event.type !== "message.delta" ||
-				(frame.event.text === undefined && frame.event.block === undefined) ||
+				(!coalescedDelta && !coalescedToolProgress) ||
 				frame.fromSequence !== this.cursor.sequence + 1 ||
 				frame.fromSequence >= frame.cursor.sequence
 			)

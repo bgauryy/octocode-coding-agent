@@ -163,8 +163,9 @@ export const SetThinkingCommandSchema = Type.Object(
 		...applicationCommandIdentity,
 		action: Type.Literal("setThinking"),
 		level: ApplicationThinkingLevelSchema,
-		/** Also save the level as the startup default. */
+		/** Also save the level as the startup default (in `scope`, global by default; `"model"` saves per-model). */
 		persist: Type.Optional(Type.Boolean()),
+		scope: Type.Optional(StringEnum(["global", "project", "model"] as const)),
 	},
 	{ additionalProperties: false },
 );
@@ -179,7 +180,11 @@ export function modelCommandFields(command: ModelCommand): Record<string, string
 				...(command.persist ? { persist: true } : {}),
 				...(command.scope ? { scope: command.scope } : {}),
 			}
-		: { level: command.level, ...(command.persist ? { persist: true } : {}) };
+		: {
+				level: command.level,
+				...(command.persist ? { persist: true } : {}),
+				...(command.scope ? { scope: command.scope } : {}),
+			};
 }
 
 export const SessionUsageEventSchema = Type.Object({

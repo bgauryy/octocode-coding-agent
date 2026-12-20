@@ -3,11 +3,19 @@ import { createAbortError, sleepUnlessAborted } from "./abort.ts";
 import { normalizeProviderError } from "./error-body.ts";
 import { isUsageLimitError, parseRetryAfterMs, validateRetryDelayMs } from "./retry.ts";
 
-interface ProviderRetryOptions {
+interface ProviderRetryWaitInfo {
+	attempt: number;
+	maxRetries: number;
+	delayMs: number;
+	reason: string;
+}
+
+export interface ProviderRetryOptions {
 	maxRetries?: number;
 	maxRetryDelayMs?: number;
 	signal?: AbortSignal;
 	onTransportRetry?: () => void | Promise<void>;
+	onRetryWait?: (info: ProviderRetryWaitInfo) => void;
 	onRateLimit?: (retryAfterMs?: number) => void | Promise<void>;
 	/** HTTP statuses that fail at once although the default policy would retry them. */
 	noRetryStatuses?: readonly number[];
@@ -138,11 +146,14 @@ export async function retryProviderRequest<T>(
 
 			const retryIndex = maxRetries - retriesRemaining;
 			retriesRemaining--;
-			await sleepUnlessAborted(
-				getRetryDelayMs(providerError, serverDelayMs, retryIndex, options.maxRetryDelayMs),
-				options.signal,
-				createAbortError,
-			);
+			const delayMs = getRetryDelayMs(providerError, serverDelayMs, retryIndex, options.maxRetryDelayMs);
+			options.onRetryWait?.({
+				attempt: retryIndex + 1,
+				maxRetries,
+				delayMs,
+				reason: providerError.message,
+			});
+			await sleepUnlessAborted(delayMs, options.signal, createAbortError);
 		}
 		options.signal?.throwIfAborted();
 		await options.onTransportRetry?.();

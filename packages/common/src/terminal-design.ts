@@ -89,23 +89,25 @@ export type UiState = "pending" | "running" | "waiting" | "done" | "failed" | "s
  */
 export const SPINNER = {
 	braille: ascii ? ["|", "/", "-", "\\"] : ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"],
+	phase: ascii ? ["|", "/", "-", "\\"] : ["◐", "◓", "◑", "◒"],
 } as const satisfies Record<string, readonly string[]>;
 
 /**
- * Marks. A state has exactly one glyph (an outcome inside a row: `✓ answered`, `✗ file: error`); the row's own state
- * is its state light (`LIGHT_GLYPH`). Presence and structure marks never stand for a state.
+ * Marks. A state has one outcome glyph (`✓` done, `✗` failed, `⊘` stopped, `◇` waiting, `◐` running, `○` pending)
+ * and one state light (`LIGHT_GLYPH`, where settled `done` is `●`); both match `crates/octocode-tui/src/theme/state.rs`.
+ * Presence and structure marks never stand for a state.
  */
 const UNICODE_GLYPH = {
 	pending: "○",
-	running: "⏺",
+	running: "◐",
 	waiting: "◇",
 	done: "✓",
 	failed: "✗",
-	stopped: "◼",
+	stopped: "⊘",
 	/** Presence: a live session or connected server, never a state. */
 	live: "●",
 	message: "✉",
-	warning: "⚠",
+	warning: "▲",
 	/** The empty or switched-off mark of a page badge (`∅ off`); never a state light. */
 	none: "∅",
 	turn: "✻",
@@ -119,6 +121,17 @@ const UNICODE_GLYPH = {
 	/** From one value to another (`A → B`), a state change or a question's answer. */
 	arrow: "→",
 	userBar: "▎",
+	branch: "⎇",
+	search: "⌕",
+	rule: "─",
+	bullet: "•",
+	range: "–",
+	up: "↑",
+	down: "↓",
+	gaugeFill: "▰",
+	gaugeTrack: "▱",
+	queued: "◷",
+	held: "⏸",
 } as const;
 
 const ASCII_GLYPH: Readonly<Record<keyof typeof UNICODE_GLYPH, string>> = {
@@ -141,21 +154,32 @@ const ASCII_GLYPH: Readonly<Record<keyof typeof UNICODE_GLYPH, string>> = {
 	note: ">",
 	arrow: "->",
 	userBar: "|",
+	branch: "@",
+	search: "?",
+	rule: "-",
+	bullet: "*",
+	range: "-",
+	up: "^",
+	down: "v",
+	gaugeFill: "#",
+	gaugeTrack: "-",
+	queued: "~",
+	held: "=",
 };
 
 export const GLYPH: Readonly<Record<keyof typeof UNICODE_GLYPH, string>> = ascii ? ASCII_GLYPH : UNICODE_GLYPH;
 
 /**
- * The state light: the one-cell circle in front of a tool, agent or work row and in the footer. It never moves, and
- * each state has its own shape, so it reads without colour: empty while idle or queued, full while running, half while
- * it waits for the user, a ringed dot when done, crossed when failed, barred when stopped.
+ * The state light: the one-cell mark in front of a tool, agent or work row and in the footer (`○ ◐ ◇ ● ✗ ⊘` in
+ * Unicode, `o * ? + x #` in ASCII), 1:1 with `crates/octocode-tui/src/theme/state.rs`. A running light steps
+ * `SPINNER.phase` when motion is active and holds `◐` in reduced motion.
  */
 const UNICODE_LIGHT = {
 	pending: "○",
-	running: UNICODE_GLYPH.running,
-	waiting: "◐",
-	done: "◉",
-	failed: "⊗",
+	running: "◐",
+	waiting: "◇",
+	done: "●",
+	failed: "✗",
 	stopped: "⊘",
 } as const satisfies Readonly<Record<UiState, string>>;
 
@@ -170,15 +194,17 @@ const ASCII_LIGHT: Readonly<Record<UiState, string>> = {
 
 export const LIGHT_GLYPH: Readonly<Record<UiState, string>> = ascii ? ASCII_LIGHT : UNICODE_LIGHT;
 
-/** Glyph marks: one cell wide in common terminals, none shared with a `GLYPH` state mark; the theme colours them. */
+/** Glyph marks: one cell wide in common terminals, none shared with a `GLYPH` mark; the theme colours them. */
 const TONE_GLYPH: Readonly<Record<"calm" | "caution" | "problem", string>> = ascii
 	? { calm: "~", caution: "^", problem: "!" }
-	: { calm: "≋", caution: "▲", problem: "◆" };
+	: { calm: "≋", caution: "∴", problem: "◆" };
 /** Sea emoji: the opt-in branding for the same three tones. */
 const TONE_EMOJI = { calm: "🐚", caution: "🦀", problem: "🦈" } as const;
-/** The mark of the main session in a terminal title. */
+/** The mark of the main session in a terminal title, and the non-emoji subagent mark. */
 const TITLE_GLYPH = ascii ? "*" : "◈";
+const SUBAGENT_GLYPH = ascii ? "&" : "◈";
 const TITLE_EMOJI = "🦑";
+const SUBAGENT_EMOJI = "🐙";
 
 let emojiMarks = false;
 
@@ -187,9 +213,20 @@ export function setEmojiMarks(enabled: boolean): void {
 	emojiMarks = enabled;
 }
 
+/** True when `emojiMarks` is enabled and the locale supports UTF-8. */
+export function isEmojiMarksEnabled(): boolean {
+	return emojiMarks && !ascii;
+}
+
 /** The main session's mark in a terminal title: a glyph, or the squid emoji when emoji marks are on. */
 export function titleMark(): string {
-	return emojiMarks ? TITLE_EMOJI : TITLE_GLYPH;
+	return isEmojiMarksEnabled() ? TITLE_EMOJI : TITLE_GLYPH;
+}
+
+/** Entity mark for a main or subagent label: emoji when `emojiMarks` is enabled on UTF-8, else a width-safe glyph. */
+export function entityMark(kind: "main" | "subagent"): string {
+	if (isEmojiMarksEnabled()) return kind === "main" ? TITLE_EMOJI : SUBAGENT_EMOJI;
+	return kind === "main" ? TITLE_GLYPH : SUBAGENT_GLYPH;
 }
 
 /**
@@ -198,24 +235,24 @@ export function titleMark(): string {
  */
 export const TONE = {
 	get calm(): string {
-		return emojiMarks ? TONE_EMOJI.calm : TONE_GLYPH.calm;
+		return isEmojiMarksEnabled() ? TONE_EMOJI.calm : TONE_GLYPH.calm;
 	},
 	get caution(): string {
-		return emojiMarks ? TONE_EMOJI.caution : TONE_GLYPH.caution;
+		return isEmojiMarksEnabled() ? TONE_EMOJI.caution : TONE_GLYPH.caution;
 	},
 	get problem(): string {
-		return emojiMarks ? TONE_EMOJI.problem : TONE_GLYPH.problem;
+		return isEmojiMarksEnabled() ? TONE_EMOJI.problem : TONE_GLYPH.problem;
 	},
 };
 
 /** The one ellipsis, and the one separator between items on a line. */
-export const ELLIPSIS = "…";
-export const SEPARATOR = " · ";
+export const ELLIPSIS = ascii ? "..." : "…";
+export const SEPARATOR = ascii ? " | " : " · ";
 
 /** Motion timings, in milliseconds. */
 export const MOTION = {
-	/** Spinner frame interval: each frame repaints the terminal (in VS Code also its renderer and the window server), so 5 a second. */
-	spinnerMs: 200,
+	/** Shared motion step (`crates/octocode-tui/src/theme/glyphs.rs` `MOTION_STEP = 120ms`). */
+	spinnerMs: 120,
 	/** How long a foreground spinner stays hidden after it starts: work that ends sooner never flashes one. */
 	spinnerDelayMs: 200,
 	/** A light band crossing a live label (thinking, the working verb); every band shares one epoch, so labels sweep in step. */

@@ -570,20 +570,36 @@ fn host_activities_dedupe_replace_and_end_as_the_typescript_activities_do() {
     projection.listen(true);
     let frames = |out: crate::projection::Received| out.events.len();
     assert_eq!(
-        frames(projection.notice("hi", "info", None, &TestRenderers).unwrap()),
+        frames(
+            projection
+                .notice("hi", "info", None, &TestRenderers)
+                .unwrap()
+        ),
         1
     );
     assert_eq!(
-        frames(projection.notice("hi", "info", None, &TestRenderers).unwrap()),
+        frames(
+            projection
+                .notice("hi", "info", None, &TestRenderers)
+                .unwrap()
+        ),
         0
     );
     assert_eq!(
-        frames(projection.notice("hi", "error", None, &TestRenderers).unwrap()),
+        frames(
+            projection
+                .notice("hi", "error", None, &TestRenderers)
+                .unwrap()
+        ),
         1
     );
     now.store(11_001, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(
-        frames(projection.notice("hi", "info", None, &TestRenderers).unwrap()),
+        frames(
+            projection
+                .notice("hi", "info", None, &TestRenderers)
+                .unwrap()
+        ),
         1
     );
     projection.warnings_changed(1, &TestRenderers).unwrap();

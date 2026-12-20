@@ -13,6 +13,7 @@ import {
 	TerminalHostMetaSchema,
 	TerminalHostQueueSchema,
 	TerminalHostTickSchema,
+	TerminalHostWidgetsSchema,
 	TerminalNotifySchema,
 	TerminalReportSchema,
 } from "./terminal-host.ts";
@@ -50,6 +51,7 @@ export const TerminalHostFrameSchema = Type.Union([
 	TerminalHostCommandsSchema,
 	TerminalHostQueueSchema,
 	TerminalHostTickSchema,
+	TerminalHostWidgetsSchema,
 	TerminalUiRequestFrameSchema,
 	TerminalUiDismissSchema,
 	TerminalNotifySchema,

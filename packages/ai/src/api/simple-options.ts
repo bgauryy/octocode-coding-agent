@@ -87,6 +87,7 @@ export function buildBaseOptions(
 		headers: options?.headers,
 		onPayload: options?.onPayload,
 		onTransportRetry: options?.onTransportRetry,
+		onRetryWait: options?.onRetryWait,
 		onRateLimit: options?.onRateLimit,
 		onResponse: options?.onResponse,
 		onProviderStreamEvent: options?.onProviderStreamEvent,

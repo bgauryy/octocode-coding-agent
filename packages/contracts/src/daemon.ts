@@ -193,6 +193,8 @@ export const AttachRequestSchema = Type.Union([
 	Type.Object({ ...requestId, method: Type.Literal("session.unwatch") }),
 	/** The daemon changed this session's board: the session repaints what it shows of it (the terminal footer counts). */
 	Type.Object({ ...requestId, method: Type.Literal("backlog.changed") }),
+	/** The daemon changed global or workspace configuration: the session reloads settings, models, budgets and commands. */
+	Type.Object({ ...requestId, method: Type.Literal("config.changed") }),
 ]);
 
 /** A request's answer: the same `id`, then a result or an error. */

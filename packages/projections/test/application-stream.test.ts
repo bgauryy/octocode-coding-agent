@@ -125,7 +125,23 @@ it("accepts an explicit coalesced range only for an authoritative full-text delt
 		),
 	).toBe("applied");
 	expect(stream.snapshot?.messages[0].text).toBe("whole text");
-	expect(stream.accept(frame(5, { type: "event", fromSequence: 4, event: { type: "run.started", runId: "r" } }))).toBe(
+	expect(
+		stream.accept(
+			frame(5, {
+				type: "event",
+				fromSequence: 4,
+				event: {
+					type: "tool.progress",
+					toolCallId: "tool-1",
+					toolName: "bash",
+					text: "step 2",
+					status: "running",
+				},
+			}),
+		),
+	).toBe("applied");
+	expect(stream.snapshot?.tools?.[0]).toMatchObject({ toolCallId: "tool-1", text: "step 2" });
+	expect(stream.accept(frame(7, { type: "event", fromSequence: 6, event: { type: "run.started", runId: "r" } }))).toBe(
 		"resync",
 	);
 });

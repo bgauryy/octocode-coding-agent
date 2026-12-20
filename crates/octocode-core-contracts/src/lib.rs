@@ -19,6 +19,7 @@ pub mod host;
 pub mod messages;
 pub mod rpc;
 pub mod session;
+pub mod status_widgets;
 pub mod task_callbacks;
 pub mod team_route;
 

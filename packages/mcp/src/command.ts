@@ -13,8 +13,23 @@ import { formatStatus } from "./report.ts";
 import { describeState, type McpServer } from "./server.ts";
 import type { McpFeatureState } from "./state.ts";
 import { getMcpSessionStatus } from "./status.ts";
+import { hideTools } from "./tool-registry.ts";
 import { registerMcpToolsPage } from "./tools-page.ts";
 import { showMcpManager } from "./ui.ts";
+
+const WEB_SETTINGS_CHANNEL = "web:open-settings:request";
+export type OpenMcpWeb = (ctx: McpCommandContext) => Promise<void> | void;
+
+function resolveOpenWeb(state: McpFeatureState, injected?: OpenMcpWeb): OpenMcpWeb | undefined {
+	if (injected) return injected;
+	type ChannelOpener = (ctx: McpCommandContext, section?: string) => Promise<void> | void;
+	const box: { fn?: ChannelOpener } = {};
+	state.api.channels.emit(WEB_SETTINGS_CHANNEL, (candidate: unknown) => {
+		if (typeof candidate === "function") box.fn = candidate as ChannelOpener;
+	});
+	const found = box.fn;
+	return found ? (ctx) => found(ctx, "mcp") : undefined;
+}
 
 /** `/mcp assign` and `/mcp exposure` moved to the server's tools page in the manager. */
 const switchMoved = (action: string, name: string): string =>
@@ -24,7 +39,7 @@ const switchMoved = (action: string, name: string): string =>
 const enableMoved = (action: string, name: string, extra: readonly string[]): string =>
 	`/mcp ${action} moved to /settings: run /settings ${action} mcp:${name || "<server>"}${extra.some((word) => word === "--local" || word === "-l") ? " --local" : ""}`;
 
-const MCP_USAGE = `Usage: /mcp [list|config|add], /mcp tools [server] [tool], /mcp login|logout [server], /mcp reconnect [server|all], ${CATALOG_USAGE}`;
+const MCP_USAGE = `Usage: /mcp [list|config|web|add], /mcp tools [server] [tool], /mcp login|logout [server], /mcp restart|reconnect [server|all], /mcp stop [server|all], ${CATALOG_USAGE}`;
 
 /** Resolve the server for a subcommand, asking when the name is omitted and ambiguous. */
 async function pickServer(
@@ -100,10 +115,11 @@ function getArgumentCompletions(state: McpFeatureState, prefix: string) {
 	const { api } = state;
 	const words = prefix.trimStart().split(/\s+/);
 	const [action = "", name = "", value = ""] = words;
-	if (words.length === 1)
-		return ["add", "list", "tools", "config", "login", "logout", "reconnect", ...CATALOG_ACTIONS]
-			.filter((item) => item.startsWith(action))
-			.map((item) => ({ value: `${item} `, label: item }));
+	if (words.length === 1) {
+		const base = ["add", "list", "tools", "config", "login", "logout", "reconnect", ...CATALOG_ACTIONS];
+		const pool = action ? [...base, "web", "restart", "stop"] : base;
+		return pool.filter((item) => item.startsWith(action)).map((item) => ({ value: `${item} `, label: item }));
+	}
 	if (action === "tools") {
 		if (words.length === 3)
 			return toolCatalog(state, name)
@@ -119,7 +135,7 @@ function getArgumentCompletions(state: McpFeatureState, prefix: string) {
 				.map((server) => ({ value: `tools ${server.name} `, label: server.name, description: server.state }));
 		return null;
 	}
-	if (words.length !== 2 || !["login", "logout", "reconnect"].includes(action)) return null;
+	if (words.length !== 2 || !["login", "logout", "reconnect", "restart", "stop"].includes(action)) return null;
 	return state.servers
 		.filter(
 			(candidate) =>
@@ -201,19 +217,52 @@ async function reconnectCommand(state: McpFeatureState, name: string, ctx: McpCo
 	}
 }
 
-export function registerMcpCommand(state: McpFeatureState): void {
+async function stopCommand(state: McpFeatureState, name: string | undefined, ctx: McpCommandContext): Promise<void> {
+	if (name === "all") {
+		const active = state.servers.filter((server) => server.connection && !server.connection.isStopped);
+		if (active.length === 0) return say(ctx, "No running MCP server to stop.", "info");
+		await Promise.all(
+			active.map(async (server) => {
+				await server.connection?.stop();
+				hideTools(state, server.entry.name);
+			}),
+		);
+		state.emitChange();
+		say(ctx, `Stopped ${active.length} MCP server${active.length === 1 ? "" : "s"}.`, "info");
+		return;
+	}
+	const server = await pickServer(state, name, ctx, {
+		eligible: (candidate) => Boolean(candidate.connection && !candidate.connection.isStopped),
+		preferred: (candidate) => candidate.connection?.state === "connected",
+		none: "No running MCP server to stop.",
+	});
+	if (!server?.connection) return;
+	await server.connection.stop();
+	hideTools(state, server.entry.name);
+	state.emitChange();
+	say(ctx, `Stopped MCP server "${server.entry.name}".`, "info");
+}
+
+export function registerMcpCommand(state: McpFeatureState, openWeb?: OpenMcpWeb): void {
 	registerMcpToolsPage(state.api.channels, state);
 	state.api.commands.register("mcp", {
 		description: "Manage MCP servers and their tools",
-		argumentHint: "[list|add|tools|login|logout|reconnect|config]",
+		argumentHint: "[list|config|web|add|tools|login|logout|restart|stop]",
 		getArgumentCompletions: (prefix) => getArgumentCompletions(state, prefix),
 		handler: async (args, ctx) => {
-			const [action, name, ...extra] = args.trim().split(/\s+/).filter(Boolean);
+			const raw = args.trim().split(/\s+/).filter(Boolean);
+			const cli = raw.includes("--cli");
+			const [action, name, ...extra] = raw.filter((word) => word !== "--cli");
+			const webOpener = resolveOpenWeb(state, openWeb);
+			const statusText = () => {
+				const base = formatStatus(state);
+				return webOpener && ctx.hasUI ? `${base}\n\nConfigure in Local Web: /mcp config` : base;
+			};
 			if (action === undefined) {
-				if (ctx.mode === "tui") await showMcpManager(ctx, (ui) => manage(state, ui, ctx));
+				if (ctx.mode === "tui" && !cli) await showMcpManager(ctx, (ui) => manage(state, ui, ctx));
 				else {
 					await state.pending;
-					say(ctx, formatStatus(state), "info");
+					say(ctx, statusText(), "info");
 				}
 				return;
 			}
@@ -225,11 +274,16 @@ export function registerMcpCommand(state: McpFeatureState): void {
 				return;
 			}
 			if (action === "list") {
-				say(ctx, name ? MCP_USAGE : formatStatus(state), name ? "warning" : "info");
+				say(ctx, name ? MCP_USAGE : statusText(), name ? "warning" : "info");
 				return;
 			}
-			if (action === "config") {
-				say(ctx, name ? MCP_USAGE : formatMcpConfigLocations(state.configLocations()), name ? "warning" : "info");
+			if (action === "web" || action === "config") {
+				if (name) return say(ctx, MCP_USAGE, "warning");
+				if (!cli && webOpener && ctx.hasUI) {
+					await webOpener(ctx);
+					return;
+				}
+				say(ctx, formatMcpConfigLocations(state.configLocations()), "info");
 				return;
 			}
 			if (action === "tools") {
@@ -278,7 +332,10 @@ export function registerMcpCommand(state: McpFeatureState): void {
 					return;
 				}
 				case "reconnect":
-					return reconnectCommand(state, name, ctx);
+				case "restart":
+					return reconnectCommand(state, name ?? "", ctx);
+				case "stop":
+					return stopCommand(state, name, ctx);
 				default:
 					say(ctx, MCP_USAGE, "warning");
 			}

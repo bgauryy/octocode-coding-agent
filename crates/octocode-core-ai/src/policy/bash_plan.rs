@@ -205,13 +205,18 @@ fn run(facts: &BashPlanFacts) -> Option<Value> {
         base
     };
     let explicit = finite_positive(requested.as_ref()).is_some();
-    let waits = explicit && !never_exits(command);
-    let capped = waits && movable && seconds > *deliberate_max_seconds;
-    let auto = movable && !waits && after > 0.0 && after < seconds;
+    let threshold = movable && after > 0.0 && after < seconds;
+    let capped = explicit
+        && !never_exits(command)
+        && movable
+        && seconds > *deliberate_max_seconds
+        && (!threshold || *deliberate_max_seconds < after);
     let (wait, auto, deliberate) = if capped {
         (*deliberate_max_seconds, true, false)
+    } else if threshold {
+        (after, true, false)
     } else {
-        (if auto { after } else { seconds }, auto, explicit && !auto)
+        (seconds, false, explicit)
     };
     let mut plan = json!({
         "op": "run", "timeout": number(wait), "clamped": clamped, "movable": movable,

@@ -1,5 +1,4 @@
 import { Type, type Static } from "typebox";
-import { ApplicationProviderKindSchema } from "./application-model.ts";
 import { StringEnum } from "./schema.ts";
 import {
 	AppearanceSchema,
@@ -8,8 +7,6 @@ import {
 	QueueModeSchema,
 	TERMINAL_BRIDGE_PROTOCOL_VERSION,
 	TerminalColorModeSchema,
-	TerminalPermissionModeSchema,
-	TerminalStatusToneSchema,
 } from "./terminal-shared.ts";
 import { u16, u32, u64 } from "./integer-bounds.ts";
 import { WarningEntrySchema } from "./warnings.ts";
@@ -209,116 +206,7 @@ export type TerminalHostMeta = Static<typeof TerminalHostMetaSchema>;
 // host.footer
 // ---------------------------------------------------------------------------------------------------------------
 
-/** `ChipParts`: the permission chip. */
-const PermissionChipSchema = Type.Object(
-	{
-		icon: Type.String(),
-		mode: TerminalPermissionModeSchema,
-		counters: Type.String(),
-		key: Type.String(),
-		/** The narrow form of the mode (`CHIPS[mode].short`), added by the host. */
-		short: Type.Optional(Type.String()),
-		/** The mode's theme colour (`CHIPS[mode].color`), added by the host. */
-		tone: Type.Optional(StringEnum(["accent", "muted", "warning"] as const)),
-	},
-	closed,
-);
-
-/** One styled run of the footer's `Σ` total, composed by the host. */
-const SigmaRunSchema = Type.Object(
-	{ text: Type.String(), tone: StringEnum(["text", "warning", "muted", "dim"] as const) },
-	closed,
-);
-
-/**
- * `FooterState` (`octocode/ui/footer/state.ts`) serialized: `reported` (a set) becomes an array. The folder, home and
- * session name live in `host.meta` only; the activity light and the busy flag are the client's, derived from the
- * application stream.
- */
-export const TerminalFooterStateSchema = Type.Object(
-	{
-		githubToken: Type.Optional(Type.Boolean()),
-		model: Type.Optional(Type.String()),
-		kind: Type.Optional(ApplicationProviderKindSchema),
-		thinking: Type.Optional(Type.String()),
-		context: Type.Optional(
-			Type.Object(
-				{
-					percent: Type.Union([Type.Number(), Type.Null()]),
-					window: u64(),
-					compactAt: Type.Optional(u64()),
-				},
-				closed,
-			),
-		),
-		usage: Type.Object(
-			{
-				input: u64(),
-				cacheRead: u64(),
-				cacheWrite: Type.Optional(u64()),
-				output: u64(),
-				cost: Type.Number(),
-				unpriced: Type.Boolean(),
-			},
-			closed,
-		),
-		/** Where the context gauge turns red, as a percent of the window; absent without `context`. Added by the host. */
-		contextAlarmAt: Type.Optional(Type.Number()),
-		/** The session's cached share of the prompt, in whole percent; absent until a cache read. Added by the host. */
-		cachedPercent: Type.Optional(Type.Number()),
-		/** The `Σ` total as styled runs; absent when nothing was spent. Added by the host. */
-		sigma: Type.Optional(Type.Array(SigmaRunSchema)),
-		planBilled: Type.Optional(Type.Object({ replies: u64(), cost: Type.Number() }, closed)),
-		reported: Type.Optional(Type.Array(Type.String())),
-		/** `LiveAgent`s: this session's live descendants. */
-		live: Type.Optional(
-			Type.Array(
-				Type.Object(
-					{
-						id: Type.String(),
-						parentId: Type.Optional(Type.String()),
-						cost: Type.Number(),
-						unpriced: Type.Boolean(),
-						billing: Type.Optional(StringEnum(["plan", "metered"] as const)),
-					},
-					closed,
-				),
-			),
-		),
-		quota: Type.Optional(
-			Type.Object(
-				{ label: Type.String(), usedFraction: Type.Number(), resetsAt: Type.Optional(Type.Number()) },
-				closed,
-			),
-		),
-		compactions: Type.Optional(u32()),
-		chip: Type.Optional(PermissionChipSchema),
-		/** Reports and artifacts saved this session (distinct paths) and the newest one's name. Counts only: Rust decides the row. */
-		outputs: Type.Optional(Type.Object({ count: u32(), last: Type.Optional(Type.String()) }, closed)),
-		/** Distinct sources the session consulted, by kind: web pages and searches, files read (by resolved path), MCP tools used. */
-		sources: Type.Optional(Type.Object({ web: u32(), files: u32(), mcp: u32() }, closed)),
-		/**
-		 * Subagents by state: `live` now, `done` and `failed` since the session began, `mergeReady` isolated results waiting on
-		 * `refs/octocode/<id>` for `/agents merge`.
-		 */
-		agents: Type.Optional(Type.Object({ live: u32(), done: u32(), failed: u32(), mergeReady: u32() }, closed)),
-		/** Files this session changed, net (a file created and deleted again is not counted), and the lines added and removed. */
-		changes: Type.Optional(
-			Type.Object({ added: u32(), modified: u32(), deleted: u32(), plus: u64(), minus: u64() }, closed),
-		),
-	},
-	closed,
-);
-export type TerminalFooterState = Static<typeof TerminalFooterStateSchema>;
-
-export const TerminalHostFooterSchema = frame("host.footer", {
-	/** `null` outside a repository or on a detached HEAD. */
-	branch: Type.Union([Type.String(), Type.Null()]),
-	statuses: Type.Array(
-		Type.Object({ key: Type.String(), text: Type.String(), tone: Type.Optional(TerminalStatusToneSchema) }, closed),
-	),
-	state: TerminalFooterStateSchema,
-});
+export * from "./terminal-footer.ts";
 
 // ---------------------------------------------------------------------------------------------------------------
 // host.commands, host.queue
@@ -389,3 +277,81 @@ export const TerminalHostTickSchema = frame("host.tick", {});
 
 /** A notification escape built by `registerNotify` (OSC 9, 777 or 99, or BEL, maybe inside a tmux passthrough). */
 export const TerminalNotifySchema = frame("notify", { sequence: Type.String({ minLength: 1 }) });
+
+// ---------------------------------------------------------------------------------------------------------------
+// host.widgets (structured built-in status widgets rendered natively by the Rust client)
+// ---------------------------------------------------------------------------------------------------------------
+
+export const TerminalDeliveryItemSchema = Type.Object(
+	{
+		label: Type.String(),
+		preview: Type.String(),
+	},
+	closed,
+);
+export type TerminalDeliveryItem = Static<typeof TerminalDeliveryItemSchema>;
+
+export const TerminalDeliveryWidgetSchema = Type.Object(
+	{
+		items: Type.Array(TerminalDeliveryItemSchema),
+		more: Type.Optional(u32()),
+	},
+	closed,
+);
+export type TerminalDeliveryWidget = Static<typeof TerminalDeliveryWidgetSchema>;
+
+export const TerminalAgentRowStateSchema = StringEnum([
+	"running",
+	"waiting",
+	"pending",
+	"done",
+	"failed",
+	"stopped",
+] as const);
+export type TerminalAgentRowState = Static<typeof TerminalAgentRowStateSchema>;
+
+export const TerminalAgentRowSchema = Type.Object(
+	{
+		id: Type.String(),
+		/** Optional tree prefix (e.g. "├─ ", "└─ "). */
+		prefix: Type.Optional(Type.String()),
+		name: Type.String(),
+		role: Type.Optional(Type.String()),
+		state: TerminalAgentRowStateSchema,
+		/** Short status/goal/activity summary. */
+		detail: Type.Optional(Type.String()),
+		/** Optional secondary action/note lines (e.g. expanded detail or latest message). */
+		sublines: Type.Optional(Type.Array(Type.String())),
+		/** Epoch ms when the row started running; Rust renders live elapsed duration on its own clock. */
+		startedAt: Type.Optional(Type.Number({ minimum: 0 })),
+		/** Optional fixed duration in ms for finished rows. */
+		durationMs: Type.Optional(Type.Number({ minimum: 0 })),
+		/** Whether clicking this row forwards widget.click to the host. */
+		clickable: Type.Optional(Type.Boolean()),
+		/** Line index reported back via widget.click when clicked. */
+		lineIndex: Type.Optional(u32()),
+	},
+	closed,
+);
+export type TerminalAgentRow = Static<typeof TerminalAgentRowSchema>;
+
+export const TerminalAgentsWidgetSchema = Type.Object(
+	{
+		/** Optional header line (e.g. root session summary). */
+		header: Type.Optional(Type.String()),
+		rows: Type.Array(TerminalAgentRowSchema),
+		/** Number of hidden rows beyond the budget. */
+		more: Type.Optional(u32()),
+		/** Optional footer summary (e.g. peer sessions). */
+		footer: Type.Optional(Type.String()),
+	},
+	closed,
+);
+export type TerminalAgentsWidget = Static<typeof TerminalAgentsWidgetSchema>;
+
+/** Structured built-in status widgets (`octocode-agents` below editor, `octocode-queued` delivery above editor). */
+export const TerminalHostWidgetsSchema = frame("host.widgets", {
+	agents: Type.Optional(Type.Union([TerminalAgentsWidgetSchema, Type.Null()])),
+	delivery: Type.Optional(Type.Union([TerminalDeliveryWidgetSchema, Type.Null()])),
+});
+export type TerminalHostWidgets = Static<typeof TerminalHostWidgetsSchema>;

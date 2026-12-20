@@ -5,7 +5,7 @@
 
 use crate::assets::AssetError;
 use crate::normalize::{Assets, Unported, normalize_content, str_at};
-use crate::text::{OUTPUT_CHARS, content_text, keep_ends, utf16_prefix};
+use crate::text::{OUTPUT_CHARS, content_text, from_utf16, keep_ends, utf16, utf16_prefix};
 use crate::transcript::Transcript;
 use octocode_core_session::js_json::{to_js_json, utf16_len};
 use octocode_core_session::redact::redact_secrets_cow;
@@ -15,6 +15,9 @@ use std::collections::{HashMap, VecDeque};
 
 /// The largest serialized tool the transcript keeps inline (`TOOL_CHARS`).
 const TOOL_CHARS: usize = 60_000;
+/// The live output a running tool keeps when its progress outgrows [`TOOL_CHARS`] (`LIVE_TAIL_CHARS`).
+const LIVE_TAIL_CHARS: usize = 16_000;
+const LIVE_TAIL_MARK: &str = "[… earlier output omitted while running …]\n";
 /// The structured data of a result stays inline up to this many characters.
 const STRUCTURED_CHARS: usize = 8_000;
 /// Tool results kept for display rebuilds (`putBounded` limit with no output projector).
@@ -378,16 +381,47 @@ fn tool_progress(value: Option<&Value>) -> Option<Value> {
     Some(Value::Object(progress))
 }
 
-/// `spillToolData`: an oversized result's data goes to an asset behind a placeholder.
+/// `liveTail`: the last [`LIVE_TAIL_CHARS`] UTF-16 units of `text`, never starting inside a surrogate pair.
+fn live_tail(text: &str) -> String {
+    let units = utf16(text);
+    let mut start = units.len().saturating_sub(LIVE_TAIL_CHARS);
+    if start > 0
+        && units
+            .get(start)
+            .is_some_and(|unit| (0xdc00..=0xdfff).contains(unit))
+    {
+        start += 1;
+    }
+    format!("{LIVE_TAIL_MARK}{}", from_utf16(&units[start..]))
+}
+
+/// `spillToolData`: an oversized result's data goes to an asset behind a placeholder. A running tool's oversized
+/// progress keeps only its live output tail instead, so each update stays cheap and visible; its completed result
+/// spills whole.
 fn spill_data(
     data: &mut Map<String, Value>,
     id: &str,
     assets: &mut dyn Assets,
     streaming: bool,
 ) -> Result<(), AssetError> {
-    let whole = to_js_json(&Value::Object(data.clone()));
+    let mut whole = to_js_json(&Value::Object(data.clone()));
     if utf16_len(&whole) <= TOOL_CHARS {
         return Ok(());
+    }
+    if streaming {
+        let tail = live_tail(data.get("text").and_then(Value::as_str).unwrap_or(""));
+        data.insert(
+            "content".to_owned(),
+            json!([{ "id": format!("tool:{id}:tail"), "type": "text", "text": tail }]),
+        );
+        data.insert("text".to_owned(), json!(tail));
+        for key in ["full", "usage", "details", "structuredContent"] {
+            data.shift_remove(key);
+        }
+        whole = to_js_json(&Value::Object(data.clone()));
+        if utf16_len(&whole) <= TOOL_CHARS {
+            return Ok(());
+        }
     }
     let slot = streaming.then(|| format!("tool:{id}:full"));
     let full = assets.put(&whole, "application/json", "utf8", None, slot.as_deref())?;
@@ -446,6 +480,65 @@ pub fn public_tool(tool: &Value) -> Value {
         map.shift_remove("notRun");
     }
     shown
+}
+
+/// A failed outcome that reads as an interruption carries `stopped: true`, the one structured flag surfaces read:
+/// the host decides it here, so a client never matches the words. A structural `stopped` (an aborted or not-run call)
+/// flags any outcome but a success; a result that arrives without its own signal (an Esc-aborted call, a killed
+/// shell, a session saved before the flag) is recognised by `is_stopped_text` on an error outcome.
+fn mark_stopped(mut display: Value, stopped: bool) -> Value {
+    let Some(outcome) = display.get_mut("outcome").and_then(Value::as_object_mut) else {
+        return display;
+    };
+    let tone = outcome.get("tone").and_then(Value::as_str);
+    if stopped {
+        if tone != Some("success") {
+            outcome.insert("stopped".to_owned(), json!(true));
+        }
+        return display;
+    }
+    let text = outcome.get("text").and_then(Value::as_str).unwrap_or("");
+    if tone == Some("error") && !outcome.contains_key("stopped") && is_stopped_text(text) {
+        outcome.insert("stopped".to_owned(), json!(true));
+    }
+    display
+}
+
+/// A failure summary that says the call was interrupted rather than failed: `aborted`, `This operation was aborted`,
+/// `interrupted`, `cancelled`, `stopped` or `not run`, after an optional `error:` and `MCP`.
+#[must_use]
+pub fn is_stopped_text(text: &str) -> bool {
+    let lower = text.trim().to_lowercase();
+    let mut rest = lower.as_str();
+    if let Some(after) = rest.strip_prefix("error:") {
+        rest = after.trim_start();
+    }
+    if let Some(after) = rest.strip_prefix("mcp ") {
+        rest = after;
+    }
+    for lead in ["the ", "this ", ""] {
+        let Some(after) = rest.strip_prefix(lead) else {
+            continue;
+        };
+        for noun in ["operation ", "request ", "run "] {
+            if let Some(after) = after.strip_prefix(noun) {
+                let after = after.strip_prefix("was ").unwrap_or(after);
+                if after.starts_with("aborted") {
+                    return true;
+                }
+            }
+        }
+    }
+    if ["aborted", "interrupted", "cancelled", "canceled"]
+        .iter()
+        .any(|word| rest.starts_with(word))
+    {
+        return true;
+    }
+    ["stopped", "not run"].iter().any(|word| {
+        rest.strip_prefix(word)
+            .is_some_and(|tail| !tail.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+    })
 }
 
 /// `stoppedToolText` for no retry attempts: the result text of a response that stopped before its tools ran.
@@ -549,7 +642,11 @@ impl Transcript {
             if let Some(map) = next.as_object_mut() {
                 map.extend(data);
             }
-            let display = self.tool_display(&next, &id, true, displays);
+            let was_stopped = next
+                .pointer("/display/outcome/stopped")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let display = self.tool_display(&next, &id, true, was_stopped, displays);
             next["display"] = display;
             self.put_tool(&id, next);
         }
@@ -648,9 +745,11 @@ impl Transcript {
         if let Some(arguments) = stored_arguments {
             tool.insert("arguments".to_owned(), arguments);
         }
+        let stopped = event.get("stopped") == Some(&Value::Bool(true))
+            || event.get("notRun") == Some(&Value::Bool(true));
         if let Some(data) = event.as_object() {
             for (key, value) in data {
-                if key != "type" && key != "failed" {
+                if key != "type" && key != "failed" && key != "stopped" {
                     tool.insert(key.clone(), value.clone());
                 }
             }
@@ -680,7 +779,7 @@ impl Transcript {
         };
         tool.insert("status".to_owned(), json!(status));
         let mut tool = Value::Object(tool);
-        let display = self.tool_display(&tool, &id, replaces_result, displays);
+        let display = self.tool_display(&tool, &id, replaces_result, stopped, displays);
         if let Some(map) = tool.as_object_mut() {
             map.insert("display".to_owned(), display);
             spill_tool(map, &mut self.assets, kind == "tool.completed")?;
@@ -702,6 +801,21 @@ impl Transcript {
         tool: &Value,
         id: &str,
         replaced: bool,
+        stopped: bool,
+        displays: &dyn ToolDisplays,
+    ) -> Value {
+        mark_stopped(
+            self.rebuilt_display(tool, id, replaced, stopped, displays),
+            stopped,
+        )
+    }
+
+    fn rebuilt_display(
+        &self,
+        tool: &Value,
+        id: &str,
+        replaced: bool,
+        stopped: bool,
         displays: &dyn ToolDisplays,
     ) -> Value {
         let status = str_at(tool, "status").unwrap_or("running");
@@ -755,7 +869,7 @@ impl Transcript {
         let mut outcome = Map::new();
         outcome.insert("text".to_owned(), json!(own_text));
         outcome.insert("tone".to_owned(), json!("error"));
-        if tool.get("notRun") == Some(&Value::Bool(true)) {
+        if stopped || tool.get("notRun") == Some(&Value::Bool(true)) {
             outcome.insert("stopped".to_owned(), json!(true));
         }
         shown["outcome"] = Value::Object(outcome);
@@ -859,6 +973,7 @@ impl Transcript {
             );
             if let Some(text) = stop {
                 event.insert("text".to_owned(), json!(text));
+                event.insert("stopped".to_owned(), json!(true));
                 if str_at(source, "stopReason") == Some("error") {
                     event.insert("notRun".to_owned(), json!(true));
                 }
@@ -915,5 +1030,167 @@ mod hint_tests {
         let ascii = tool_hint(&args, HintGlyphs::ASCII);
         assert!(unicode.ends_with('…') && unicode.chars().count() <= 80);
         assert!(ascii.ends_with("...") && ascii.is_ascii() && ascii.chars().count() <= 80);
+    }
+}
+
+#[cfg(test)]
+mod stopped_tests {
+    use super::*;
+
+    #[test]
+    fn interruption_wording_is_recognised_once_in_the_host() {
+        for text in [
+            "aborted",
+            "Error: This operation was aborted",
+            "MCP request aborted",
+            "operation aborted",
+            "Interrupted by user",
+            "Cancelled",
+            "stopped",
+            "Not run: the model response failed",
+        ] {
+            assert!(is_stopped_text(text), "{text}");
+        }
+        for text in ["stoppedx", "exit 1", "abort", "not running"] {
+            assert!(!is_stopped_text(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn only_a_failed_outcome_is_flagged_stopped() {
+        let flagged = mark_stopped(
+            json!({"outcome": {"text": "Operation aborted", "tone": "error"}}),
+            false,
+        );
+        assert_eq!(flagged["outcome"]["stopped"], json!(true));
+        let structural = mark_stopped(
+            json!({"outcome": {"text": "custom cancel message", "tone": "error"}}),
+            true,
+        );
+        assert_eq!(structural["outcome"]["stopped"], json!(true));
+        let ok = mark_stopped(json!({"outcome": {"text": "aborted the plan"}}), false);
+        assert!(ok["outcome"].get("stopped").is_none());
+        let failed = mark_stopped(
+            json!({"outcome": {"text": "exit 1", "tone": "error"}}),
+            false,
+        );
+        assert!(failed["outcome"].get("stopped").is_none());
+        let success = mark_stopped(
+            json!({"outcome": {"text": "3 files", "tone": "success"}}),
+            true,
+        );
+        assert!(success["outcome"].get("stopped").is_none());
+        let untoned = mark_stopped(json!({"outcome": {"text": "Operation aborted"}}), true);
+        assert_eq!(untoned["outcome"]["stopped"], json!(true));
+    }
+
+    #[test]
+    fn aborted_response_tool_gets_structural_stopped_outcome() {
+        struct NoDisplays;
+        impl ToolDisplays for NoDisplays {
+            fn display(&self, _tool_name: &str, _input: &Value) -> Option<Result<Value, String>> {
+                None
+            }
+        }
+
+        let mut transcript = Transcript::default();
+        let message = json!({ "id": "m1" });
+        let source = json!({
+            "role": "assistant",
+            "stopReason": "aborted",
+            "content": [{
+                "type": "toolCall",
+                "id": "call_1",
+                "name": "bash",
+                "arguments": { "command": "sleep 10" }
+            }]
+        });
+        transcript
+            .restore_tools(&message, &source, &NoDisplays)
+            .expect("restore aborted tool");
+        let tools: Vec<Value> = transcript.tools().collect();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0]["status"], json!("failed"));
+        assert_eq!(tools[0]["display"]["outcome"]["stopped"], json!(true));
+        assert!(tools[0].get("stopped").is_none());
+    }
+}
+
+#[cfg(test)]
+mod live_tail_tests {
+    use super::*;
+
+    /// Counts asset requests; the live tail must make none.
+    #[derive(Default)]
+    struct Counted(usize);
+    impl Assets for Counted {
+        fn put(
+            &mut self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&str>,
+        ) -> Result<Value, AssetError> {
+            self.0 += 1;
+            Ok(json!({ "id": format!("asset-{}", self.0) }))
+        }
+    }
+
+    fn oversized() -> Map<String, Value> {
+        let blocks: Vec<Value> = (0..70)
+            .map(|at| json!({ "type": "text", "text": format!("line-{at}:{}", "o".repeat(1000)) }))
+            .collect();
+        let mut data = Map::new();
+        data.insert("content".to_owned(), Value::Array(blocks));
+        data.insert("details".to_owned(), json!({ "rows": 1 }));
+        data.insert(
+            "text".to_owned(),
+            json!(format!("head{}end", "x".repeat(20_000))),
+        );
+        data
+    }
+
+    #[test]
+    fn oversized_progress_keeps_the_live_tail_inline() {
+        let mut assets = Counted::default();
+        let mut data = oversized();
+        spill_data(&mut data, "t", &mut assets, true).expect("spill");
+        assert_eq!(assets.0, 0);
+        let text = data["text"].as_str().unwrap_or("");
+        assert!(
+            text.starts_with(LIVE_TAIL_MARK) && text.ends_with("xend"),
+            "{text:.60}"
+        );
+        assert_eq!(
+            text.encode_utf16().count(),
+            LIVE_TAIL_MARK.encode_utf16().count() + LIVE_TAIL_CHARS
+        );
+        assert_eq!(
+            data["content"],
+            json!([{ "id": "tool:t:tail", "type": "text", "text": text }])
+        );
+        assert!(data.get("details").is_none() && data.get("full").is_none());
+        assert!(utf16_len(&to_js_json(&Value::Object(data))) <= TOOL_CHARS);
+    }
+
+    #[test]
+    fn a_completed_result_still_spills_whole() {
+        let mut assets = Counted::default();
+        let mut data = oversized();
+        spill_data(&mut data, "t", &mut assets, false).expect("spill");
+        assert_eq!(assets.0, 1);
+        assert_eq!(data["text"], json!("[Full tool result available]"));
+        assert!(data.get("full").is_some());
+    }
+
+    #[test]
+    fn the_tail_never_starts_inside_a_surrogate_pair() {
+        // 80,001 units: a 16,000-unit tail would start on the low half of a pair.
+        let text = format!("{}z", "\u{1F600}".repeat(40_000));
+        let tail = live_tail(&text);
+        let body = tail.strip_prefix(LIVE_TAIL_MARK).unwrap_or("");
+        assert_eq!(body.encode_utf16().count(), LIVE_TAIL_CHARS - 1);
+        assert!(body.starts_with('\u{1F600}') && !body.contains('\u{FFFD}'));
     }
 }
