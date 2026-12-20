@@ -47,14 +47,30 @@ export class SessionContextCapacity {
 		return receipt && !explicit ? { ...model, contextWindow: receipt.capacity } : model;
 	}
 
+	/** The working budget: this session's choice, else the model's saved default, else the global default (with margin). */
 	private budgeted(model: Model<any>): Model<any> {
 		const effective = this.effective(model);
-		const chosen = this.budgets.get(this.key(model));
+		const settings = this.host.session.settingsManager;
+		const chosen = this.budgets.get(this.key(model)) ?? settings.getModelContextBudget(model.provider, model.id);
+		const capacity = effective.contextWindow;
 		const tokens =
 			chosen === undefined
-				? workingContextTokens(effective.contextWindow, this.host.session.settingsManager.getContextBudget())
-				: Math.min(effective.contextWindow, chosen);
-		return tokens < effective.contextWindow ? { ...effective, contextWindow: tokens } : effective;
+				? workingContextTokens(capacity, settings.getContextBudget())
+				: chosen === "full"
+					? capacity
+					: Math.min(capacity, chosen);
+		return tokens < capacity ? { ...effective, contextWindow: tokens } : effective;
+	}
+
+	/** Re-read the saved defaults for the current model and tell listeners, without a model switch. */
+	refresh(): void {
+		const { session } = this.host;
+		const model = session.model;
+		if (!model || isVirtualModel(model) || !(model.contextWindow > 0)) return;
+		const original = this.original(model);
+		this.selected = original;
+		session.agent.state.model = this.budgeted(original);
+		this.host.emit({ type: "session_context_changed" });
 	}
 
 	select(model: Model<any>): Model<any> {

@@ -6,7 +6,16 @@ import type { ApplicationSession } from "../session-port.ts";
  * without them (a fixture) still runs the other commands; a model command then fails.
  */
 export type ModelCommandSession = Partial<
-	Pick<ApplicationSession, "model" | "modelRuntime" | "setModel" | "setThinkingLevel" | "getAvailableThinkingLevels">
+	Pick<
+		ApplicationSession,
+		| "model"
+		| "modelRuntime"
+		| "setModel"
+		| "setThinkingLevel"
+		| "getAvailableThinkingLevels"
+		| "thinkingLevel"
+		| "settingsManager"
+	>
 >;
 
 /** Switch to an available model, as RPC `set_model` does; a model the session does not list fails the command. */
@@ -25,16 +34,30 @@ export async function selectModel(
 
 /**
  * Ask for a thinking level, as RPC `set_thinking_level` does: the session clamps it to the levels the current model
- * accepts. A model without thinking control fails the command instead of ignoring it.
+ * accepts. A model without thinking control fails the command instead of ignoring it. `persist` also saves the level:
+ * as the global default (`scope` absent or `"global"`), this trusted project's default (`"project"`) or the current
+ * model's default (`"model"`, the level the model runs at).
  */
 export function selectThinking(
 	session: ModelCommandSession,
 	level: ApplicationThinkingLevel,
-	{ persist }: { persist?: boolean } = {},
+	{ persist, scope }: { persist?: boolean; scope?: "global" | "project" | "model" } = {},
 ): void {
 	const model = session.model;
 	if (!session.setThinkingLevel) throw new Error("This session cannot change its thinking level");
 	if (model && session.getAvailableThinkingLevels?.().length === 0)
 		throw new Error(`${model.provider}/${model.id} has no thinking levels`);
-	session.setThinkingLevel(level, persist ? { persist: true } : {});
+	if (!persist || !scope || scope === "global") {
+		session.setThinkingLevel(level, persist ? { persist: true } : {});
+		return;
+	}
+	const settings = session.settingsManager;
+	if (!settings) throw new Error("This session cannot save a default thinking level");
+	if (scope === "project" && !settings.isProjectTrusted())
+		throw new Error("This folder is not trusted: trust it with /trust before saving a project default.");
+	if (scope === "model" && !model) throw new Error("No model is selected yet: choose one with /model first.");
+	session.setThinkingLevel(level, {});
+	// A project default, like the global one, keeps the level asked for: each model clamps it when selected.
+	if (scope === "project") settings.setDefaultThinkingLevel(level, "project");
+	else if (model) settings.setModelThinkingLevel(model.provider, model.id, session.thinkingLevel ?? level, "global");
 }

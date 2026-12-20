@@ -17,10 +17,12 @@ export function registerTeamEvents(
 	beforeLeave?: (reason: string) => Promise<unknown>,
 	shellChanges?: (command: string) => Promise<string[]>,
 ): void {
-	api.bus.on("session_start", async (event, ctx) =>
-		team.start(ctx, teamNameToResume(ctx.sessionManager.getBranch(), event.reason)),
-	);
+	api.bus.on("session_start", async (event, ctx) => {
+		team.idle.bindSession(ctx.sessionManager.getSessionId());
+		return team.start(ctx, teamNameToResume(ctx.sessionManager.getBranch(), event.reason));
+	});
 	api.bus.on("session_shutdown", async (event) => {
+		team.idle.bindSession(undefined);
 		try {
 			// The shutdown's reason (`reload`, `quit`…) names what stopped the subagents in their reports.
 			await beforeLeave?.(event.reason);
@@ -30,7 +32,10 @@ export function registerTeamEvents(
 	});
 	api.bus.on("agent_start", async () => {
 		team.onAgentStart();
-		team.onProgress();
+		team.idle.attemptStarted();
+	});
+	api.bus.on("agent_end", async () => {
+		team.idle.attemptEnded();
 	});
 	// The model or its tools at work, as a subagent's parent counts it (`subagents/liveness.ts` MODEL_EVENTS): a main session's
 	// own progress for the idle-agent rule (`team/session/idle.ts`).
@@ -41,7 +46,16 @@ export function registerTeamEvents(
 		sampled(async () => team.onProgress()),
 	);
 	api.bus.on("tool_execution_update", async () => team.onProgress());
-	api.bus.on("agent_settled", async (event) => team.onAgentSettled(event.outcome?.status, event.aborted));
+	api.bus.on("session_before_compact", async () => {
+		team.idle.compactingStarted();
+	});
+	api.bus.on("session_compact_failed", async () => {
+		team.idle.compactingEnded();
+	});
+	api.bus.on("agent_settled", async (event) => {
+		team.idle.runSettled();
+		return team.onAgentSettled(event.outcome?.status, event.aborted);
+	});
 	// The loop reads queued steering right after `turn_end`: mail that arrived while the tools ran joins the next request
 	// instead of waiting for the tick. A final turn (no tools) is left to the tick, so waiting mail adds no model call.
 	api.bus.on("turn_end", async (event) => {
@@ -61,6 +75,7 @@ export function registerTeamEvents(
 	// Mail that reached the transcript and was then compacted away is carried by the summary: no later `context` event
 	// lists it, so it would stay unseen and hold back newer mail. Mail in the kept range is still seen by the next call.
 	api.bus.on("session_compact", async (event, ctx) => {
+		team.idle.compactingEnded();
 		const summarized: Array<{ role: "custom"; customType: string; details: unknown }> = [];
 		for (const entry of ctx.sessionManager.getBranch()) {
 			if (entry.id === event.compactionEntry.firstKeptEntryId || entry.id === event.compactionEntry.id) break;
@@ -77,8 +92,12 @@ export function registerTeamEvents(
 	// A change tool's `mainGoal` is on its start event only; it is recorded with the files the call changed.
 	const goals = new Map<string, string>();
 	api.bus.on("tool_execution_start", async (event) => {
-		team.onProgress();
-		if (!event.parentToolCallId) team.onToolStart();
+		if (!event.parentToolCallId) {
+			team.idle.toolStarted(event.toolCallId);
+			team.onToolStart();
+		} else {
+			team.onProgress();
+		}
 		if (isChangeTool(event.toolName) && isRecord(event.args)) {
 			const goal = optionalString(event.args.mainGoal)?.trim();
 			if (goal) goals.set(event.toolCallId, goal);
@@ -89,7 +108,8 @@ export function registerTeamEvents(
 		}
 	});
 	api.bus.on("tool_execution_end", async (event, ctx) => {
-		team.onProgress();
+		if (!event.parentToolCallId) team.idle.toolEnded(event.toolCallId);
+		else team.onProgress();
 		const command = commands.get(event.toolCallId);
 		commands.delete(event.toolCallId);
 		const mainGoal = goals.get(event.toolCallId);

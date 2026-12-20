@@ -1,3 +1,4 @@
+import type { AgentToolResult } from "@octocodeai/octocode-agent-core";
 import fs from "node:fs";
 import path from "node:path";
 import { formatDuration } from "../../shared/format.ts";
@@ -6,11 +7,19 @@ import { plural } from "../../shared/text.ts";
 import type { BashJob, VerificationReceipt } from "../bash-jobs/types.ts";
 import type { OrphanJob } from "../bash-jobs/records.ts";
 import { moveFile } from "../../shared/sweep.ts";
-import { firstLine } from "../../shared/util.ts";
+import { contentText, firstLine } from "../../shared/util.ts";
 import type { BashDetails } from "../outcome.ts";
-import { verificationJson, verificationLine, verificationText } from "./verification.ts";
+import {
+	type beginVerification,
+	foregroundReceipt,
+	verificationJson,
+	verificationLine,
+	verificationText,
+} from "./verification.ts";
 import { BashExecutionError } from "../../../core/tools/bash/outcome.ts";
-import { errorMessage } from "@octocodeai/octocode-contracts/guards";
+import { isBenignNoMatchExit } from "../../../core/tools/bash/no-match-exit.ts";
+import { carrySavedOutput } from "../../../core/tools/bash/stored-result.ts";
+import { asRecord, errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { RERUN_HINT } from "../outcome.ts";
 import { PRIVATE_FILE_MODE } from "@octocodeai/octocode-common/file-mode";
 import { cutText } from "@octocodeai/octocode-common/text";
@@ -29,7 +38,7 @@ export const DEFAULT_BASH_TIMEOUT = 15 * 60;
  * Octocode writes a truncated command's full output (`from`, its `details.fullOutputPath`) to the OS temp directory; move it
  * under `dir` and point `text` at the new path. Unchanged when the move fails.
  */
-export function adoptFullOutput(text: string, from: string | undefined, dir: string): { text: string; path?: string } {
+function adoptFullOutput(text: string, from: string | undefined, dir: string): { text: string; path?: string } {
 	if (!from || path.dirname(from) === dir || !fs.existsSync(from)) return { text };
 	const to = path.join(dir, path.basename(from));
 	if (fs.existsSync(to)) return { text };
@@ -72,7 +81,9 @@ function movedResult(
 	].join("\n");
 	const threshold =
 		how === "threshold"
-			? `(${AUTO_NOTE}; pass a timeout to wait in the foreground and stop the command then)`
+			? job.timeout
+				? `(${AUTO_NOTE}; the job is stopped after ${formatDuration(job.timeout * 1000)} more)`
+				: `(${AUTO_NOTE}; pass a timeout to wait in the foreground and stop the command then)`
 			: how === "cap"
 				? `(a foreground wait lasts at most 10 minutes${job.timeout ? `; the job is stopped after ${formatDuration(job.timeout * 1000)} more` : ""})`
 				: "";
@@ -176,4 +187,94 @@ export function orphanNotice(orphans: readonly OrphanJob[]): string {
 				]
 			: []),
 	].join("\n");
+}
+
+/** Reconcile `isError` on foreground bash output using unwrapped command syntax and `PIPESTATUS`. */
+export function normalizeBashExitResult<
+	T extends {
+		isError?: boolean;
+		structuredContent?: unknown;
+		details?: { exitCode?: number | null; output?: string; truncation?: { totalBytes?: number } };
+	},
+>(
+	raw: T,
+	options: { command: string; pipeFailure: string | undefined; verifying: boolean; allowPipeline: boolean },
+): T {
+	const exitCode = raw.details?.exitCode;
+	const totalBytes =
+		isRecord(raw.structuredContent) && typeof raw.structuredContent.total_bytes === "number"
+			? raw.structuredContent.total_bytes
+			: (raw.details?.truncation?.totalBytes ?? Buffer.byteLength(raw.details?.output ?? "", "utf8"));
+	const benign =
+		!options.verifying &&
+		options.pipeFailure === undefined &&
+		isBenignNoMatchExit({
+			command: options.command,
+			exitCode,
+			totalBytes,
+			allowPipeline: options.allowPipeline,
+		});
+	if (benign && raw.isError) {
+		const { isError: _cleared, ...rest } = raw;
+		return rest as T;
+	}
+	if (!benign && exitCode !== undefined && exitCode !== null && exitCode !== 0 && !raw.isError) {
+		return { ...raw, isError: true };
+	}
+	return raw;
+}
+
+/** Adopt spilled full output into `logDir` and attach any foreground verification receipt. */
+export function finalizeForegroundResult(
+	result: AgentToolResult<BashDetails | undefined>,
+	details: BashDetails,
+	options: {
+		logDir: string;
+		verification: ReturnType<typeof beginVerification> | undefined;
+		endedBy: NodeJS.Signals | null;
+	},
+): AgentToolResult<BashDetails> {
+	const completed = (
+		value: AgentToolResult<BashDetails | undefined>,
+		finalDetails: BashDetails,
+	): AgentToolResult<BashDetails> => {
+		if (!options.verification) return { ...value, details: finalDetails };
+		const output = value.structuredContent;
+		const receipt = foregroundReceipt(options.verification, options.endedBy, output, finalDetails);
+		const structuredContent = { ...asRecord(output), verification: verificationJson(receipt) };
+		carrySavedOutput(output, structuredContent);
+		return {
+			...value,
+			content: [
+				{
+					type: "text" as const,
+					text: [contentText(value.content), verificationText(receipt)].filter(Boolean).join("\n\n"),
+				},
+			],
+			structuredContent,
+			details: {
+				...finalDetails,
+				verification: receipt,
+				notices: [...(finalDetails.notices ?? []), verificationText(receipt)].filter(Boolean),
+			},
+		};
+	};
+	if (!details.fullOutputPath) return completed(result, details);
+	const moved = adoptFullOutput(contentText(result.content), details.fullOutputPath, options.logDir);
+	if (!moved.path) return completed(result, details);
+	const output = result.structuredContent;
+	const structured =
+		isRecord(output) && output.full_output_path
+			? { structuredContent: { ...output, full_output_path: moved.path } }
+			: {};
+	// The saved output moved: storing the result refers to it where it is now, without reading it.
+	carrySavedOutput(output, structured.structuredContent ?? asRecord(output), moved.path);
+	return completed(
+		{
+			...result,
+			...structured,
+			content: [{ type: "text" as const, text: moved.text }],
+		},
+		{ ...details, fullOutputPath: moved.path },
+	);
 }

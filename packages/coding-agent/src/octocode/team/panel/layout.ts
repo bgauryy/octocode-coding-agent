@@ -15,9 +15,9 @@ const MAX_AGENTS = 6;
 const MAX_PEERS = 2;
 
 /** The marks of work rows: the still state light the agents' rows use, running or (a timer) waiting. */
-const workMarks = (theme: Theme): Marks => ({
-	live: stateLight(theme, "running"),
-	waiting: stateLight(theme, "waiting"),
+const workMarks = (theme: Theme, staticMarks = false): Marks => ({
+	live: stateLight(theme, "running", staticMarks ? { reducedMotion: true } : undefined),
+	waiting: stateLight(theme, "waiting", staticMarks ? { reducedMotion: true } : undefined),
 });
 
 type Step = Detail & { peers: "rows" | "one" | "none" };
@@ -62,6 +62,8 @@ export function widgetRows(
 	precise = true,
 	/** Agents (by id) whose detail line shows. */
 	expanded: ReadonlySet<string> | "all" = new Set(),
+	/** Keep static glyphs and colours instead of stepping ANSI light ramps over IPC (`terminal-client`). */
+	staticMarks = false,
 ): WidgetRows {
 	const needs = needsYou(members, traffic, selfId);
 	const { others, tree } = roster(members, selfId, now, finished, needs);
@@ -72,7 +74,7 @@ export function widgetRows(
 		now,
 		theme,
 		width,
-		workMarks(theme),
+		workMarks(theme, staticMarks),
 		others.length > 0 && selfId ? Math.max(1, budget - 3) : budget,
 		precise,
 	);
@@ -85,7 +87,7 @@ export function widgetRows(
 
 	const build = (step: Step, agents: PanelEntry[]): WidgetRows => {
 		const shownPeers = step.peers === "none" ? [] : peerMembers.slice(0, MAX_PEERS);
-		const grid = gridRows(self, selfId, agents, shownPeers, now, theme);
+		const grid = gridRows(self, selfId, agents, shownPeers, now, theme, staticMarks);
 		const measured = step.peers === "rows" ? [grid.root, ...grid.agents, ...grid.peers] : [grid.root, ...grid.agents];
 		const f = frame(measured, theme, width, now);
 		const owned = grid.agents.flatMap((r) =>
@@ -97,7 +99,7 @@ export function widgetRows(
 		const head = rootLines(f, grid.root);
 		const listed = new Set(agents);
 		const hidden = tree.filter((entry) => !listed.has(entry));
-		const more = hidden.length > 0 ? [moreLine(hidden, now, theme, width)] : [];
+		const more = hidden.length > 0 ? [moreLine(hidden, now, theme, width, staticMarks)] : [];
 		const peerBlock = peerLines(f, grid.peers, peerMembers.length - grid.peers.length, step.peers === "one");
 		const none = (lines: string[]) => lines.map(() => undefined);
 		return {

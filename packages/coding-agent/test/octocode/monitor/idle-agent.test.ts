@@ -262,4 +262,81 @@ describe("idle-agent: a main session", () => {
 		s.check(12);
 		expect(s.selfTold()).toHaveLength(1);
 	});
+
+	it("excuses in-flight foreground tools, auto-retries, summarization/compaction and cooldown/transport-retry waits", async () => {
+		const s = await session();
+		await s.fake.emit("agent_start", {}, s.ctx);
+
+		// Long foreground tool execution + tool_execution_update progress.
+		await s.fake.emit("tool_execution_start", { toolCallId: "bash-1", toolName: "bash", args: {} }, s.ctx);
+		s.check(8);
+		expect(s.selfTold()).toEqual([]);
+		await s.fake.emit("tool_execution_update", { toolCallId: "bash-1", toolName: "bash", partialResult: {} }, s.ctx);
+		s.check(12);
+		expect(s.selfTold()).toEqual([]);
+		await s.fake.emit("tool_execution_end", { toolCallId: "bash-1", toolName: "bash", isError: false }, s.ctx);
+
+		// SDK transport retry / provider rate-limit cooldown wait.
+		s.team.idle.observeSessionEvent({
+			type: "model_wait",
+			idleMs: 0,
+			cooldown: { provider: "anthropic", until: Date.now() + 600_000, attempt: 1, maxAttempts: 2 },
+		});
+		s.check(18);
+		expect(s.selfTold()).toEqual([]);
+		s.team.idle.observeSessionEvent({ type: "model_wait", idleMs: 0 });
+
+		// Compaction & summarization retry backoff.
+		s.team.idle.observeSessionEvent({ type: "compaction_start", reason: "threshold" });
+		s.check(24);
+		expect(s.selfTold()).toEqual([]);
+		s.team.idle.observeSessionEvent({
+			type: "compaction_end",
+			reason: "threshold",
+			result: undefined,
+			aborted: false,
+			willRetry: true,
+		});
+		s.team.idle.observeSessionEvent({
+			type: "summarization_retry_scheduled",
+			source: "compaction",
+			attempt: 1,
+			maxAttempts: 3,
+			delayMs: 300_000,
+			errorMessage: "429",
+		});
+		s.check(30);
+		expect(s.selfTold()).toEqual([]);
+		s.team.idle.observeSessionEvent({
+			type: "summarization_retry_finished",
+			source: "compaction",
+			success: true,
+			attempts: 1,
+		});
+		s.team.idle.observeSessionEvent({
+			type: "compaction_end",
+			reason: "threshold",
+			result: undefined,
+			aborted: false,
+			willRetry: false,
+		});
+
+		// Auto-retry between agent_end and next agent_start.
+		await s.fake.emit("agent_end", {}, s.ctx);
+		s.team.idle.observeSessionEvent({
+			type: "auto_retry_start",
+			attempt: 1,
+			maxAttempts: 3,
+			delayMs: 300_000,
+			errorMessage: "overloaded",
+		});
+		s.check(36);
+		expect(s.selfTold()).toEqual([]);
+
+		// Once next attempt starts and truly stalls for 5m, self-idle fires normally.
+		s.team.idle.observeSessionEvent({ type: "auto_retry_end", success: true, attempt: 1 });
+		await s.fake.emit("agent_start", {}, s.ctx);
+		s.check(41);
+		expect(s.selfTold()).toHaveLength(1);
+	});
 });

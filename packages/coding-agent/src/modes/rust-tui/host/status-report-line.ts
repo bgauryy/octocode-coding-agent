@@ -9,7 +9,7 @@ const statusLabel = (key: string): string =>
 		.replace(/^octocode-/, "");
 
 /** Leading severity glyphs and variation selectors stripped from alert text before prepending the canonical mark. */
-const LEADING_SEVERITY_GLYPH = /^(?:[⚠✗✓!][\uFE0E\uFE0F]*\s*)+/u;
+const LEADING_SEVERITY_GLYPH = /^(?:[▲⚠✗✓!][\uFE0E\uFE0F]*\s*)+/u;
 
 /**
  * One status as a line: the mark and word of its state (`⚠`, `✗`) in its tone, then its label and text. A text that

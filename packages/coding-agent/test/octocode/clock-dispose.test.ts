@@ -45,7 +45,7 @@ async function beat(ms: number): Promise<void> {
 	await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
-it("a session disposed without a shutdown event leaves no clock listener of its backlog or title", async () => {
+it("a session disposed without a shutdown event leaves no clock listener of its backlog", async () => {
 	const backlog = track(sharedClock, "/octocode/backlog/");
 	const title = track(animationClock, "title-painter");
 	const rejected: unknown[] = [];
@@ -66,7 +66,7 @@ it("a session disposed without a shutdown event leaves no clock listener of its 
 		live.session.settingsManager.applyOverrides({ memory: { autoUpdate: "off" } });
 		await live.session.featureHost.emit({ type: "agent_start" });
 		expect(backlog.open()).toBeGreaterThan(0);
-		expect(title.open()).toBeGreaterThan(0);
+		expect(title.open()).toBe(0);
 		live.peer.stop();
 		live.team.stop();
 		live.session.dispose();

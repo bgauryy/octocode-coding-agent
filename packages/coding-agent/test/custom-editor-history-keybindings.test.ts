@@ -1,4 +1,5 @@
-import { setKeybindings, TuiMainScreen } from "@octocodeai/octocode-tui";
+import { setKeybindings } from "@octocodeai/octocode-tui";
+import { createStubTui } from "../../tui/test/stub-tui.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { defaultEditorTheme } from "../../tui/test/test-themes.ts";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal.ts";
@@ -16,7 +17,7 @@ describe("CustomEditor prompt history keybindings", () => {
 			"tui.editor.historyNext": "ctrl+n",
 		});
 		setKeybindings(keybindings);
-		const editor = new CustomEditor(new TuiMainScreen(new VirtualTerminal()), defaultEditorTheme, keybindings);
+		const editor = new CustomEditor(createStubTui(new VirtualTerminal()), defaultEditorTheme, keybindings);
 		let modelCycles = 0;
 		editor.onAction("app.model.cycleForward", () => {
 			modelCycles++;

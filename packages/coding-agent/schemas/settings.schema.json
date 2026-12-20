@@ -83,8 +83,26 @@
           "const": "full"
         }
       ],
-      "description": "Working context per session in tokens, capped at 90% of the model's capacity; \"full\" uses the whole capacity. /context overrides it for one session.",
+      "description": "Working context per session in tokens, capped at 90% of the model's capacity; \"full\" uses the whole capacity. /context or /context-window overrides it for one session.",
       "default": 300000
+    },
+    "modelContextBudgets": {
+      "type": "object",
+      "patternProperties": {
+        "^.*$": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 8192
+            },
+            {
+              "type": "string",
+              "const": "full"
+            }
+          ]
+        }
+      },
+      "description": "Per-model working context overrides keyed by \"provider/modelId\"; precedes contextBudget."
     },
     "transport": {
       "anyOf": [

@@ -3,9 +3,10 @@
  * mail. Both name sender → recipient, the kind and the message number; the body shows whole.
  */
 import fs from "node:fs";
-import { describe, expect, it } from "vitest";
+import { setEmojiMarks } from "@octocodeai/octocode-common/terminal-colors";
+import { afterEach, describe, expect, it } from "vitest";
 import { INTERNAL_MESSAGE_TYPE } from "../../src/octocode/shared/messages.ts";
-import { ENTITY } from "../../src/octocode/shared/entity.ts";
+import { ENTITY, terminalEntityOfRole } from "../../src/octocode/shared/entity.ts";
 import { registerMessageRenderer, registerSendMessageTool } from "../../src/octocode/team/tools/messages.ts";
 import type { Team } from "../../src/octocode/team/session.ts";
 import type { Endpoint } from "@octocodeai/octocode-contracts/team";
@@ -45,17 +46,17 @@ describe("outgoing agent message rows", () => {
 		);
 
 	it("names sender, recipient and kind on the call row", () => {
-		expect(call({ to: "parent", message: "m" })).toBe("◉ Send(you → parent · FYI)");
-		expect(call({ to: "ink", message: "m", replyRequired: true })).toBe("◉ Send(you → ink · request)");
-		expect(call({ replyTo: 17, message: "m" })).toBe("◉ Send(you → sender of #17 · reply)");
-		expect(call({ to: "ink", replyTo: 17, message: "m" })).toBe("◉ Send(you → ink · reply to #17)");
-		// a settled row draws its still state light (◉ done); ⏺ means running only.
-		expect(call({ to: "kelp", message: "m", delivery: "interrupt" })).toBe("◉ Send(you → kelp · interrupt)");
-		expect(call({ to: ["kelp", "ink"], message: "m" })).toBe("◉ Send(you → kelp, ink · FYI)");
-		expect(call({ to: "kelp", message: "m", delivery: "wake" })).toBe("◉ Send(you → kelp · FYI)");
-		expect(call({ to: "kelp", message: "m", delivery: "next" })).toBe("◉ Send(you → kelp · FYI · no wake)");
-		expect(call({ replyTo: 17, message: "m", delivery: "wake" })).toBe("◉ Send(you → sender of #17 · reply · wake)");
-		expect(call({ to: "eel", forward: 17 })).toBe("◉ Send(you → eel · forward #17)");
+		expect(call({ to: "parent", message: "m" })).toBe("● Send(you → parent · FYI)");
+		expect(call({ to: "ink", message: "m", replyRequired: true })).toBe("● Send(you → ink · request)");
+		expect(call({ replyTo: 17, message: "m" })).toBe("● Send(you → sender of #17 · reply)");
+		expect(call({ to: "ink", replyTo: 17, message: "m" })).toBe("● Send(you → ink · reply to #17)");
+		// a settled row draws its still state light (● done); ◐ means running only.
+		expect(call({ to: "kelp", message: "m", delivery: "interrupt" })).toBe("● Send(you → kelp · interrupt)");
+		expect(call({ to: ["kelp", "ink"], message: "m" })).toBe("● Send(you → kelp, ink · FYI)");
+		expect(call({ to: "kelp", message: "m", delivery: "wake" })).toBe("● Send(you → kelp · FYI)");
+		expect(call({ to: "kelp", message: "m", delivery: "next" })).toBe("● Send(you → kelp · FYI · no wake)");
+		expect(call({ replyTo: 17, message: "m", delivery: "wake" })).toBe("● Send(you → sender of #17 · reply · wake)");
+		expect(call({ to: "eel", forward: 17 })).toBe("● Send(you → eel · forward #17)");
 	});
 
 	it("shows the number and resolved recipients, with the whole body even collapsed", () => {
@@ -92,13 +93,25 @@ describe("delivered agent mail rows", () => {
 		return `${[card.title, ...(card.meta ?? [])].join(" · ")}\n${body}`;
 	};
 
+	afterEach(() => setEmojiMarks(false));
+
 	it("names the sender with its entity mark and role, the real recipient, number and kind", () => {
+		setEmojiMarks(false);
+		expect(terminalEntityOfRole("implementer")).toBe("◈");
+		expect(row({ id: 51, from: "ink", sender: { role: "implementer" }, to: "kraken" }, false).split("\n")[0]).toMatch(
+			/^✉ ◈ ink\(implementer\) → kraken · #51 · FYI · \d\d:\d\d:\d\d$/,
+		);
+		expect(row({ id: 52, from: "kraken", sender: { role: "main" }, to: "ink", replyRequired: true }, false)).toContain(
+			"✉ ◈ kraken(main) → ink · #52 · request ·",
+		);
+		setEmojiMarks(true);
 		expect(row({ id: 51, from: "ink", sender: { role: "implementer" }, to: "kraken" }, false).split("\n")[0]).toMatch(
 			new RegExp(`^✉ ${ENTITY.subagent} ink\\(implementer\\) → kraken · #51 · FYI · \\d\\d:\\d\\d:\\d\\d$`),
 		);
 		expect(row({ id: 52, from: "kraken", sender: { role: "main" }, to: "ink", replyRequired: true }, false)).toContain(
 			`✉ ${ENTITY.main} kraken(main) → ink · #52 · request ·`,
 		);
+		setEmojiMarks(false);
 		expect(row({ id: 53, from: "kelp", to: "ink", replyTo: 43 }, false)).toContain(
 			"✉ kelp → ink · #53 · reply to #43 ·",
 		);

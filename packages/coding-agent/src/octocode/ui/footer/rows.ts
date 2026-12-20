@@ -1,7 +1,8 @@
+import { ELLIPSIS, GLYPH, SEPARATOR } from "@octocodeai/octocode-common/terminal-colors";
 import { truncateToWidth, wrapTextWithAnsi } from "@octocodeai/octocode-tui";
 import { styledLine } from "@octocodeai/octocode-common/sanitize";
 import type { StatusEntry } from "../../../core/footer-data-provider.ts";
-import { activityMark, activityWord, paintStatus } from "../../../theme/status.ts";
+import { activityMark, activityWord, paintStatus, STATE_COLOR } from "../../../theme/status.ts";
 import { PERMISSION_ID } from "../../permission/mode.ts";
 import { STATUS } from "../../shared/status.ts";
 import { STEP_SEPARATOR } from "../../backlog/progress.ts";
@@ -37,7 +38,7 @@ const OWN = {
 	timers: STATUS.timers,
 } as const;
 /** Commands worth knowing, shown last and only when the line has room. */
-const HINTS = "/providers · /model · /resume";
+const HINTS = ["/providers", "/model", "/resume"].join(SEPARATOR);
 const HINTS_PRIORITY = 2;
 /** The activity light's word gives way before the session name; the light itself stays (`keep`). */
 const ACTIVITY_WORD_PRIORITY = 45;
@@ -60,7 +61,7 @@ export function footerLines(
 	const sigma = sigmaText(state, theme);
 	// `5 agents · 1 bash · 1 timer` collapses to its first count, which stays: work running is never hidden.
 	const running = text(OWN.running);
-	const firstCount = running.split(" · ")[0];
+	const firstCount = running.split(SEPARATOR)[0];
 	const team = statuses.get(OWN.team);
 	const counters = state.chip?.counters ?? "";
 	const top = fitFooterZones(
@@ -114,13 +115,13 @@ export function footerLines(
 
 	// `model:effort`, the spelling the agents panel uses for `name:effort`; the short form cuts it to a third of the row.
 	const model = plainRow(`${state.model ?? "no model"}${state.thinking ? `:${state.thinking}` : ""}`);
-	const shortModel = plainRow(truncateToWidth(model, Math.max(1, Math.floor(width / 3)), "…"));
-	// The session's light leads the agent's line, as the model's status lamp: `⏺ needs you · model:effort`, then
-	// `⏺ model:effort` (the word gives way before the session name), then the cut model. Idle shows the light alone.
+	const shortModel = plainRow(truncateToWidth(model, Math.max(1, Math.floor(width / 3)), ELLIPSIS));
+	// The session's light leads the agent's line, as the model's status lamp: `◇ needs you · model:effort`, then
+	// `◐ model:effort` (the word gives way before the session name), then the cut model. Idle shows the light alone.
 	const light = state.activity ? `${activityMark(theme, state.activity, false)} ` : "";
 	const word =
 		state.activity && state.activity.tone !== "idle"
-			? `${activityWord(theme, state.activity)}${theme.fg("dim", " · ")}`
+			? `${activityWord(theme, state.activity)}${theme.fg("dim", SEPARATOR)}`
 			: "";
 	const identity: FooterPart[] = [
 		{
@@ -162,8 +163,12 @@ export function footerLines(
 		state.githubToken === undefined
 			? { text: "", priority: 0 }
 			: state.githubToken
-				? { text: theme.fg("success", "✓ GitHub"), priority: 30 }
-				: { text: theme.fg("error", "✗ GitHub token"), priority: 60, short: theme.fg("error", "✗ GitHub") },
+				? { text: theme.fg(STATE_COLOR.done, `${GLYPH.done} GitHub`), priority: 30 }
+				: {
+						text: theme.fg(STATE_COLOR.failed, `${GLYPH.failed} GitHub token`),
+						priority: 60,
+						short: theme.fg(STATE_COLOR.failed, `${GLYPH.failed} GitHub`),
+					},
 		// The speed of the last run: hidden while the next one works.
 		{ text: text(OWN.speed) && !state.running ? theme.fg("dim", text(OWN.speed)) : "", priority: 10 },
 		// What judging timer conditions spent.
@@ -191,7 +196,7 @@ export function footerLines(
 	}));
 	let bottom = fitFooterLine(identity, [...moved, ...details], theme, width);
 	const detailsHidden = top.partlyHidden || bottom.detailsHidden;
-	const detailsRoute = width < 9 ? "/status" : "… /status";
+	const detailsRoute = width < 9 ? "/status" : `${ELLIPSIS} /status`;
 	if (detailsHidden) {
 		bottom = fitFooterLine(
 			identity,
@@ -218,7 +223,7 @@ export function footerLines(
 				continue;
 			}
 			const alert = paintStatus({ text: `${entry.tone}: ${text(key)}`, tone: entry.tone }, theme);
-			const clipped = truncateToWidth(alert, width * remainingRows, "…");
+			const clipped = truncateToWidth(alert, width * remainingRows, ELLIPSIS);
 			const wrapped = wrapTextWithAnsi(clipped, width);
 			const rows = wrapped.slice(0, remainingRows);
 			lines.push(...rows);
@@ -227,8 +232,8 @@ export function footerLines(
 		}
 		const needsRoute = width >= 7 && detailsHidden && !lines.some((line) => line.includes("/status"));
 		if (omitted > 0 || needsRoute) {
-			const route = omitted > 0 ? `+${omitted} alerts · /status` : detailsRoute;
-			lines.push(truncateToWidth(theme.fg(omitted > 0 ? "warning" : "dim", route), width, "…"));
+			const route = omitted > 0 ? `+${omitted} alerts${SEPARATOR}/status` : detailsRoute;
+			lines.push(truncateToWidth(theme.fg(omitted > 0 ? "warning" : "dim", route), width, ELLIPSIS));
 		}
 	}
 	return lines;

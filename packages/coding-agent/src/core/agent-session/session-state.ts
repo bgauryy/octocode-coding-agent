@@ -218,6 +218,9 @@ export abstract class AgentSessionState {
 	setContextWindow(tokens?: number): number {
 		return this._c.models.setContextWindow(tokens);
 	}
+	reapplyContextBudget(): boolean {
+		return this._c.models.reapplyContextBudget();
+	}
 	getContextUsage(): ContextUsage | undefined {
 		const model = this._c.models.limitsModel();
 		const usage = computeContextUsage(this.sessionManager, model);

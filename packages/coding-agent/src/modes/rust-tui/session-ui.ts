@@ -123,6 +123,22 @@ export function createClientUi(ports: ClientUiPorts): ClientUi {
 	};
 	const base = createSessionUI(output, ports.pending, { ask: true, signal: ports.signal });
 	const sentWidgetLines = new Map<string, { lines: readonly string[]; placement: string }>();
+	const structuredWidgets: {
+		agents?: Parameters<NonNullable<SessionUI["setStatusWidgets"]>>[0]["agents"];
+		delivery?: Parameters<NonNullable<SessionUI["setStatusWidgets"]>>[0]["delivery"];
+	} = {};
+	let lastStructuredWidgetsJson: string | undefined;
+	const sendStructuredWidgets = () => {
+		const frame = {
+			type: "host.widgets" as const,
+			...(structuredWidgets.agents ? { agents: structuredWidgets.agents } : {}),
+			...(structuredWidgets.delivery ? { delivery: structuredWidgets.delivery } : {}),
+		};
+		const serialized = JSON.stringify(frame);
+		if (serialized === lastStructuredWidgetsJson) return;
+		lastStructuredWidgetsJson = serialized;
+		ports.send(frame);
+	};
 	const sendLinesWidget = (
 		key: string,
 		lines: string[] | undefined,
@@ -184,6 +200,12 @@ export function createClientUi(ports: ClientUiPorts): ClientUi {
 		confirm: (title, message, opts) => countdown(opts, (own) => base.confirm(title, message, own)),
 		input: (title, placeholder, opts) => countdown(opts, (own) => base.input(title, placeholder, own)),
 		editor: (title, prefill, opts) => countdown(opts, (own) => base.editor(title, prefill, own)),
+		setStatusWidgets: (patch) =>
+			guard("status-widgets", () => {
+				if ("agents" in patch) structuredWidgets.agents = patch.agents ?? undefined;
+				if ("delivery" in patch) structuredWidgets.delivery = patch.delivery ?? undefined;
+				sendStructuredWidgets();
+			}),
 		setWidget: (key: string, content: unknown, options?: Parameters<SessionUI["setWidget"]>[2]) =>
 			guard(`widget (${key})`, () => {
 				// A component factory is rendered here to lines (`widgets.ts`); lines go as they are.
@@ -288,6 +310,11 @@ export function createClientUi(ports: ClientUiPorts): ClientUi {
 	const clearWidgets = () => {
 		for (const key of widgets) ui.setWidget(key, undefined);
 		sentWidgetLines.clear();
+		if (structuredWidgets.agents !== undefined || structuredWidgets.delivery !== undefined) {
+			structuredWidgets.agents = undefined;
+			structuredWidgets.delivery = undefined;
+			sendStructuredWidgets();
+		}
 		components.dispose();
 		extension.reset();
 	};

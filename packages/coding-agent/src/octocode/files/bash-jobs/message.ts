@@ -1,3 +1,6 @@
+import { formatDuration } from "../../shared/format.ts";
+import { shortPath } from "../../../utils/display-path.ts";
+import { firstLine } from "../../shared/util.ts";
 import { cutText } from "@octocodeai/octocode-common/text";
 import type { BashJob } from "./types.ts";
 
@@ -53,4 +56,20 @@ export function jobWhyLine(job: Pick<BashJob, "reason">, indent: string): string
 export function parseJobMessage(text: string): { head: string; log?: string; rest: string[] } {
 	const [head = "", ...rest] = text.replace(/^\[[^\n]*\]\n/, "").split("\n");
 	return { head, log: /^\[[^\n]*· log: ([^\n]+)\]\n/.exec(text)?.[1], rest };
+}
+
+/** One entry per running job, for `/jobs`: what it runs, why, and its log; `links` adds text after the command (`jobLinks`). */
+export function describeRunningJobs(
+	jobs: Iterable<BashJob>,
+	now = Date.now(),
+	links: ReadonlyMap<string, string> = new Map(),
+): string {
+	const list = [...jobs];
+	if (list.length === 0) return "No background bash jobs are running.";
+	return list
+		.map(
+			(job) =>
+				`${job.id} · ${formatDuration(now - job.startedAt)}${job.timeout ? ` of ${formatDuration(job.timeout * 1000)}` : ""} · pid ${job.pid} · ${firstLine(job.command).slice(0, 80)}${links.get(job.id) ?? ""}\n${jobWhyLine(job, "  ")}  log: ${shortPath(job.log)}`,
+		)
+		.join("\n");
 }

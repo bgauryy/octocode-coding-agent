@@ -112,6 +112,64 @@ export abstract class ModelSettingsAccessors extends SettingsAccessorBase implem
 			: SETTINGS_DEFAULTS.contextBudget;
 	}
 
+	setContextBudget(budget: number | "full" | undefined, scope: "global" | "project" = "global"): void {
+		const update = (settings: Settings) => {
+			if (budget === undefined) delete settings.contextBudget;
+			else settings.contextBudget = budget;
+		};
+		if (scope === "project") return this.updateProjectSettings("contextBudget", update);
+		update(this.globalSettings);
+		this.markModified("contextBudget");
+		this.save();
+	}
+
+	getModelContextBudget(provider: string, modelId: string): number | "full" | undefined {
+		const value: unknown = this.settings.modelContextBudgets?.[`${provider}/${modelId}`];
+		if (value === "full") return "full";
+		return Number.isSafeInteger(value) && (value as number) >= 8192 ? (value as number) : undefined;
+	}
+
+	getAllModelContextBudgets(): Record<string, number | "full"> {
+		return { ...this.settings.modelContextBudgets };
+	}
+
+	setModelContextBudget(
+		provider: string,
+		modelId: string,
+		budget: number | "full",
+		scope: "global" | "project" = "global",
+	): void {
+		const key = `${provider}/${modelId}`;
+		const update = (settings: Settings) => {
+			settings.modelContextBudgets = { ...settings.modelContextBudgets, [key]: budget };
+		};
+		if (scope === "project") return this.updateProjectSettings("modelContextBudgets", update);
+		this.globalSettings.modelContextBudgets ??= {};
+		this.globalSettings.modelContextBudgets[key] = budget;
+		this.markModified("modelContextBudgets", key);
+		this.save();
+	}
+
+	removeModelContextBudget(provider: string, modelId: string, scope: "global" | "project" = "global"): void {
+		const key = `${provider}/${modelId}`;
+		if (scope === "project") {
+			return this.updateProjectSettings("modelContextBudgets", (settings) => {
+				if (!settings.modelContextBudgets) return;
+				const next = { ...settings.modelContextBudgets };
+				delete next[key];
+				if (Object.keys(next).length === 0) delete settings.modelContextBudgets;
+				else settings.modelContextBudgets = next;
+			});
+		}
+		if (!this.globalSettings.modelContextBudgets) return;
+		delete this.globalSettings.modelContextBudgets[key];
+		if (Object.keys(this.globalSettings.modelContextBudgets).length === 0) {
+			delete this.globalSettings.modelContextBudgets;
+		}
+		this.markModified("modelContextBudgets", key);
+		this.save();
+	}
+
 	getSteeringMode(): "all" | "one-at-a-time" {
 		return this.settings.steeringMode || SETTINGS_DEFAULTS.steeringMode;
 	}
@@ -136,8 +194,13 @@ export abstract class ModelSettingsAccessors extends SettingsAccessorBase implem
 		return this.settings.defaultThinkingLevel;
 	}
 
-	setDefaultThinkingLevel(level: ThinkingLevel): void {
-		this.globalSettings.defaultThinkingLevel = level;
+	setDefaultThinkingLevel(level: ThinkingLevel | undefined, scope: "global" | "project" = "global"): void {
+		const update = (settings: Settings) => {
+			if (level === undefined) delete settings.defaultThinkingLevel;
+			else settings.defaultThinkingLevel = level;
+		};
+		if (scope === "project") return this.updateProjectSettings("defaultThinkingLevel", update);
+		update(this.globalSettings);
 		this.markModified("defaultThinkingLevel");
 		this.save();
 	}
@@ -150,20 +213,59 @@ export abstract class ModelSettingsAccessors extends SettingsAccessorBase implem
 		return { ...this.settings.modelThinkingLevels };
 	}
 
-	setModelThinkingLevel(provider: string, modelId: string, level: ThinkingLevel): void {
+	setModelThinkingLevel(
+		provider: string,
+		modelId: string,
+		level: ThinkingLevel,
+		scope: "global" | "project" = "global",
+	): void {
+		const key = `${provider}/${modelId}`;
+		if (scope === "project") {
+			return this.updateProjectSettings("modelThinkingLevels", (settings) => {
+				settings.modelThinkingLevels = { ...settings.modelThinkingLevels, [key]: level };
+			});
+		}
 		this.globalSettings.modelThinkingLevels ??= {};
-		this.globalSettings.modelThinkingLevels[`${provider}/${modelId}`] = level;
-		this.markModified("modelThinkingLevels", `${provider}/${modelId}`);
+		this.globalSettings.modelThinkingLevels[key] = level;
+		this.markModified("modelThinkingLevels", key);
 		this.save();
 	}
 
-	removeModelThinkingLevel(provider: string, modelId: string): void {
+	removeModelThinkingLevel(provider: string, modelId: string, scope: "global" | "project" = "global"): void {
+		const key = `${provider}/${modelId}`;
+		if (scope === "project") {
+			return this.updateProjectSettings("modelThinkingLevels", (settings) => {
+				if (!settings.modelThinkingLevels) return;
+				const next = { ...settings.modelThinkingLevels };
+				delete next[key];
+				if (Object.keys(next).length === 0) delete settings.modelThinkingLevels;
+				else settings.modelThinkingLevels = next;
+			});
+		}
 		if (!this.globalSettings.modelThinkingLevels) return;
-		delete this.globalSettings.modelThinkingLevels[`${provider}/${modelId}`];
+		delete this.globalSettings.modelThinkingLevels[key];
 		if (Object.keys(this.globalSettings.modelThinkingLevels).length === 0) {
 			delete this.globalSettings.modelThinkingLevels;
 		}
-		this.markModified("modelThinkingLevels", `${provider}/${modelId}`);
+		this.markModified("modelThinkingLevels", key);
+		this.save();
+	}
+
+	getSubagentModelRoute(purpose: "small" | "medium" | "large"): string | undefined {
+		return this.globalSettings.subagents?.models?.[purpose];
+	}
+
+	setSubagentModelRoute(purpose: "small" | "medium" | "large", value: string | undefined): void {
+		const current = this.globalSettings.subagents ?? {};
+		const models = { ...current.models };
+		if (value === undefined) delete models[purpose];
+		else models[purpose] = value;
+		const nextSubagents = { ...current };
+		if (Object.keys(models).length === 0) delete nextSubagents.models;
+		else nextSubagents.models = models;
+		if (Object.keys(nextSubagents).length === 0) delete this.globalSettings.subagents;
+		else this.globalSettings.subagents = nextSubagents;
+		this.markModified("subagents", "models");
 		this.save();
 	}
 

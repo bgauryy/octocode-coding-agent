@@ -1,6 +1,7 @@
+import { GLYPH, SEPARATOR } from "@octocodeai/octocode-common/terminal-colors";
 import type { ToolDisplay } from "@octocodeai/octocode-contracts";
 import { asRecord } from "@octocodeai/octocode-contracts/guards";
-import { entityOfRole } from "../../shared/entity.ts";
+import { terminalEntityOfRole } from "../../shared/entity.ts";
 import { formatClock } from "../../shared/format.ts";
 import { USER_SENDER } from "../../shared/messages.ts";
 import { clip, plural } from "../../shared/text.ts";
@@ -38,7 +39,7 @@ export function sendSummary(args: Record<string, unknown>): string {
 	// A new message to a named agent wakes it by default, so only a choice that differs is shown: `no wake`, or a waking reply.
 	if (args.wake === false || args.delivery === "next") kind.push("no wake");
 	else if ((args.wake === true || args.delivery === "wake") && args.replyTo !== undefined) kind.push("wake");
-	return [`you → ${to || "?"}`, ...kind].join(" · ");
+	return [`you ${GLYPH.arrow} ${to || "?"}`, ...kind].join(SEPARATOR);
 }
 
 /** The result line: `#42 queued for kraken`; a recipient the header names already is not repeated. */
@@ -52,7 +53,7 @@ export function sendOutcome(args: Record<string, unknown>, details: Record<strin
 	const relayed = typeof details.relayed === "string" ? ` via ${clip(details.relayed, 64)}` : "";
 	const departed =
 		Array.isArray(details.departed) && details.departed.length
-			? ` · not sent to ${details.departed.map(text).join(", ")}`
+			? `${SEPARATOR}not sent to ${details.departed.map(text).join(", ")}`
 			: "";
 	return `#${text(details.id)} ${verb}${recipients}${relayed}${departed}`;
 }
@@ -68,7 +69,7 @@ function mailEntry(entry: Record<string, unknown>, resolve: EndpointResolver | u
 		...known,
 		...(known.role === undefined && typeof recorded === "string" && !isUser ? { role: recorded } : {}),
 	};
-	const mark = sender.role !== undefined && !isUser ? `${entityOfRole(sender.role)} ` : "";
+	const mark = sender.role !== undefined && !isUser ? `${terminalEntityOfRole(sender.role)} ` : "";
 	const toId = text(entry.to) ? clip(text(entry.to), 64) : undefined;
 	const recipient: Endpoint | undefined = toId ? (resolve?.(toId) ?? { id: toId }) : undefined;
 	/** `ink(main) [worktree fix, tmux %2]`: the name, then where the agent works when that is known. */
@@ -87,7 +88,7 @@ function mailEntry(entry: Record<string, unknown>, resolve: EndpointResolver | u
 	// The user reads every message whole (a spilled one from its saved file); the model's copy is separate.
 	const body = `${note}${fullMessageText(text(entry.text))}`.trim();
 	return {
-		title: `✉ ${mark}${shown(sender)}${recipient ? ` → ${shown(recipient)}` : ""}`,
+		title: `${GLYPH.message} ${mark}${shown(sender)}${recipient ? ` ${GLYPH.arrow} ${shown(recipient)}` : ""}`,
 		meta,
 		blocks: body ? [{ type: "text", text: body }] : [],
 	};

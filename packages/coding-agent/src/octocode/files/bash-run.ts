@@ -155,7 +155,12 @@ function waitForExit(child: ChildProcess): {
 		let idle: NodeJS.Timeout | undefined;
 		let drain: NodeJS.Timeout | undefined;
 		let stopRequested = false;
-		const open = new Set([child.stdout, child.stderr].filter((pipe) => pipe !== null));
+		const open = new Set(
+			[child.stdout, child.stderr].filter(
+				(pipe): pipe is NonNullable<typeof pipe> =>
+					pipe !== null && !pipe.destroyed && !pipe.closed && !pipe.readableEnded,
+			),
+		);
 		const unlisten: Array<() => void> = [];
 		const listen = (target: NodeJS.EventEmitter, event: string, handler: Parameters<NodeJS.EventEmitter["on"]>[1]) => {
 			target.on(event, handler);
@@ -192,10 +197,12 @@ function waitForExit(child: ChildProcess): {
 			if (exited && !settled) armDrain();
 		};
 		for (const pipe of open) {
-			listen(pipe, "end", () => {
+			const onPipeDone = () => {
 				open.delete(pipe);
 				if (exited && open.size === 0) finalize();
-			});
+			};
+			listen(pipe, "end", onPipeDone);
+			listen(pipe, "close", onPipeDone);
 			listen(pipe, "data", () => {
 				if (exited && !settled) arm();
 			});
@@ -206,7 +213,7 @@ function waitForExit(child: ChildProcess): {
 			clearTimers();
 			reject(error);
 		});
-		listen(child, "exit", (exitCode) => {
+		const onChildExit = (exitCode: number | null) => {
 			exited = true;
 			code = exitCode;
 			if (open.size === 0) finalize();
@@ -214,11 +221,15 @@ function waitForExit(child: ChildProcess): {
 				arm();
 				if (stopRequested) armDrain();
 			}
-		});
+		};
+		listen(child, "exit", onChildExit);
 		listen(child, "close", (exitCode) => {
 			code ??= exitCode;
 			finalize();
 		});
+		if (child.exitCode !== null || child.signalCode !== null) {
+			queueMicrotask(() => onChildExit(child.exitCode));
+		}
 	});
 	return { done, detach: () => detach(), stopped: () => stopped() };
 }

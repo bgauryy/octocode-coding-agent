@@ -18,8 +18,17 @@ function setup(
 		defaultModel?: string;
 		enabledModels?: string[];
 		projectDefault?: { defaultProvider?: string; defaultModel?: string };
+		trusted?: boolean;
+		dialog?: string[];
 	} = {},
 ) {
+	const thinking: Record<string, string> = {};
+	const budgets: Record<string, number | "full"> = {};
+	const projectThinking: Record<string, string> = {};
+	const projectBudgets: Record<string, number | "full"> = {};
+	type Scope = "global" | "project";
+	let projectDefault = options.projectDefault;
+	const dialog = [...(options.dialog ?? [])];
 	let hidden: Record<string, string[]> = {};
 	let defaultProvider = options.defaultProvider;
 	let defaultModel = options.defaultModel;
@@ -40,7 +49,11 @@ function setup(
 			{ provider: "b", id: "n1" },
 		],
 		getModels: (id: string) => (id === "a" ? [{ id: "m1" }, { id: "m2" }] : [{ id: "n1" }]),
-		getModel: (provider: string, id: string) => ({ provider, id }),
+		getModel: (provider: string, id: string) => ({ provider, id, reasoning: true }),
+		getAvailable: async () => [
+			{ provider: "a", id: "m1" },
+			{ provider: "a", id: "m2" },
+		],
 		getPlanDisabledReason: () => undefined,
 		getProviderDefinitionFile: () => undefined,
 		listCredentials: async () => [],
@@ -53,20 +66,55 @@ function setup(
 		getDisabledProviders: () => ["b"],
 		getHiddenModels: () => hidden,
 		setHiddenModels: (next: Record<string, string[]>) => void (hidden = next),
-		getDefaultProvider: () => options.projectDefault?.defaultProvider ?? defaultProvider,
-		getDefaultModel: () => options.projectDefault?.defaultModel ?? defaultModel,
+		getDefaultProvider: () => projectDefault?.defaultProvider ?? defaultProvider,
+		getDefaultModel: () => projectDefault?.defaultModel ?? defaultModel,
 		getGlobalSettings: () => ({ defaultProvider, defaultModel, enabledModels }),
-		getProjectSettings: () => options.projectDefault ?? {},
+		getProjectSettings: () => ({
+			...projectDefault,
+			modelThinkingLevels: projectThinking,
+			modelContextBudgets: projectBudgets,
+		}),
+		isProjectTrusted: () => options.trusted ?? true,
 		saveDefaultModelSelection: vi.fn(
-			async (provider: string, model: string | undefined, opts?: { enabledModels?: string[] }) => {
+			async (
+				provider: string,
+				model: string | undefined,
+				opts?: { enabledModels?: string[]; scope?: "global" | "project" },
+			) => {
+				if (opts?.scope === "project") {
+					projectDefault = { defaultProvider: provider, defaultModel: model };
+					return;
+				}
 				defaultProvider = provider;
 				defaultModel = model;
 				if (opts?.enabledModels) enabledModels = opts.enabledModels;
 			},
 		),
+		saveEnabledModels: vi.fn(async (next: string[] | undefined) => void (enabledModels = next)),
+		getDefaultThinkingLevel: () => "medium",
+		getContextBudget: () => 300_000,
+		getModelThinkingLevel: (provider: string, id: string) =>
+			projectThinking[`${provider}/${id}`] ?? thinking[`${provider}/${id}`],
+		setModelThinkingLevel: (provider: string, id: string, level: string, scope: Scope = "global") =>
+			void ((scope === "project" ? projectThinking : thinking)[`${provider}/${id}`] = level),
+		removeModelThinkingLevel: (provider: string, id: string, scope: Scope = "global") =>
+			void delete (scope === "project" ? projectThinking : thinking)[`${provider}/${id}`],
+		getModelContextBudget: (provider: string, id: string) =>
+			projectBudgets[`${provider}/${id}`] ?? budgets[`${provider}/${id}`],
+		setModelContextBudget: (provider: string, id: string, budget: number | "full", scope: Scope = "global") =>
+			void ((scope === "project" ? projectBudgets : budgets)[`${provider}/${id}`] = budget),
+		removeModelContextBudget: (provider: string, id: string, scope: Scope = "global") =>
+			void delete (scope === "project" ? projectBudgets : budgets)[`${provider}/${id}`],
 	};
 	const host = {
-		session: { modelRuntime: runtime, settingsManager },
+		session: {
+			modelRuntime: runtime,
+			settingsManager,
+			scopedModels: [] as unknown[],
+			setScopedModels: vi.fn(),
+			reapplyContextBudget: vi.fn(),
+		},
+		showSelectorDialog: vi.fn(async () => dialog.shift()),
 		showSelector: (create: (done: () => void) => { component: unknown }) =>
 			void pages.push(create(vi.fn()).component as Page),
 		ui: { terminal: { rows: 40 } },
@@ -74,7 +122,18 @@ function setup(
 		showWarning: vi.fn(),
 		updateAvailableProviderCount: vi.fn(),
 	};
-	return { host, pages, settingsManager, hidden: () => hidden, enabledModels: () => enabledModels };
+	return {
+		host,
+		pages,
+		settingsManager,
+		hidden: () => hidden,
+		enabledModels: () => enabledModels,
+		thinking,
+		budgets,
+		projectThinking,
+		projectBudgets,
+		projectDefault: () => projectDefault,
+	};
 }
 
 const text = (page: Page) => stripAnsi(page.render(120).join("\n"));
@@ -120,7 +179,7 @@ describe("/models page", () => {
 		});
 		const run = showModelsPage(host as never);
 		const first = await open(pages, 0);
-		expect(text(first)).toContain("b/n1 (project)");
+		expect(text(first)).toMatch(/Project default.*b\/n1/);
 		first.handleInput("d");
 		const second = await open(pages, 1);
 		expect(settingsManager.saveDefaultModelSelection).toHaveBeenCalledWith("a", "m1", {
@@ -129,6 +188,92 @@ describe("/models page", () => {
 		expect(enabledModels()).toEqual(["a/m2", "a/m1"]);
 		expect(host.showWarning).toHaveBeenCalledWith(expect.stringContaining("b/n1"));
 		expect(text(second)).toContain("takes precedence here");
+		second.handleInput("\x1b");
+		await run;
+	});
+
+	it("shows the default facts and saves project default, per-model effort, context and shortcut from row keys", async () => {
+		const { host, pages, thinking, budgets, projectDefault, enabledModels } = setup({
+			defaultProvider: "a",
+			defaultModel: "m2",
+			dialog: ["low", "128k"],
+		});
+		const run = showModelsPage(host as never);
+		const first = await open(pages, 0);
+		const page = text(first);
+		expect(page).toMatch(/Global default.*a\/m2/);
+		expect(page).toMatch(/Default effort.*medium/);
+		expect(page).toMatch(/Default context.*300k/);
+		first.handleInput("D");
+		const second = await open(pages, 1);
+		expect(projectDefault()).toEqual({ defaultProvider: "a", defaultModel: "m1" });
+		expect(text(second)).toMatch(/m1 .*project default/);
+		second.handleInput("e");
+		const third = await open(pages, 2);
+		expect(thinking).toEqual({ "a/m1": "low" });
+		third.handleInput("c");
+		const fourth = await open(pages, 3);
+		expect(budgets).toEqual({ "a/m1": 128_000 });
+		expect(text(fourth)).toMatch(/m1 .*effort:low · ctx:128k/);
+		fourth.handleInput("s");
+		const fifth = await open(pages, 4);
+		expect(enabledModels()).toEqual(["a/m1"]);
+		expect(host.session.setScopedModels).toHaveBeenCalledWith([{ model: { provider: "a", id: "m1" } }]);
+		expect(text(fifth)).toMatch(/m1 .*shortcut/);
+		fifth.handleInput("\x1b");
+		await run;
+	});
+
+	it("saves project-scoped per-model effort and context with E/C and marks them local", async () => {
+		const { host, pages, thinking, budgets, projectThinking, projectBudgets } = setup({
+			dialog: ["high", "200k", "inherit (use the default effort)"],
+		});
+		const run = showModelsPage(host as never);
+		const first = await open(pages, 0);
+		first.handleInput("E");
+		const second = await open(pages, 1);
+		expect(projectThinking).toEqual({ "a/m1": "high" });
+		expect(thinking).toEqual({});
+		expect(host.showSelectorDialog).toHaveBeenLastCalledWith("Project effort for a/m1", expect.any(Array));
+		second.handleInput("C");
+		const third = await open(pages, 2);
+		expect(projectBudgets).toEqual({ "a/m1": 200_000 });
+		expect(budgets).toEqual({});
+		expect(text(third)).toMatch(/m1 .*effort:high \(local\) · ctx:200k \(local\)/);
+		// Inherit clears only the project override.
+		third.handleInput("E");
+		const fourth = await open(pages, 3);
+		expect(projectThinking).toEqual({});
+		expect(text(fourth)).not.toMatch(/m1 .*effort:/);
+		fourth.handleInput("\x1b");
+		await run;
+	});
+
+	it("refuses project-scoped per-model effort and context in an untrusted folder", async () => {
+		const { host, pages, projectThinking, projectBudgets } = setup({ trusted: false, dialog: ["high", "200k"] });
+		const run = showModelsPage(host as never);
+		const first = await open(pages, 0);
+		first.handleInput("E");
+		const second = await open(pages, 1);
+		expect(text(second)).toContain("not trusted");
+		second.handleInput("C");
+		const third = await open(pages, 2);
+		expect(text(third)).toContain("not trusted");
+		expect(host.showSelectorDialog).not.toHaveBeenCalled();
+		expect(projectThinking).toEqual({});
+		expect(projectBudgets).toEqual({});
+		third.handleInput("\x1b");
+		await run;
+	});
+
+	it("refuses a project default in an untrusted folder with an alert", async () => {
+		const { host, pages, projectDefault } = setup({ trusted: false });
+		const run = showModelsPage(host as never);
+		const first = await open(pages, 0);
+		first.handleInput("D");
+		const second = await open(pages, 1);
+		expect(projectDefault()).toBeUndefined();
+		expect(text(second)).toContain("not trusted");
 		second.handleInput("\x1b");
 		await run;
 	});

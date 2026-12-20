@@ -60,7 +60,11 @@ export async function startWebDaemon(
 	// The same opener `/web` uses, on the system's default browser: a drawn item link is a click in the user's terminal.
 	const browser = createAppWindow({ mode: () => "browser" });
 	const openPage = async (url: string) => (await openOnHost(url, browser.open, planOpen(env))) === undefined;
-	const { routes: configRoutes, signIns } = createConfigRoutes({ env, actor: () => `web:${nonce.slice(0, 8)}` });
+	const { routes: configRoutes, signIns } = createConfigRoutes({
+		env,
+		actor: () => `web:${nonce.slice(0, 8)}`,
+		onChanged: () => server?.registry.configChanged(),
+	});
 	const stopIdleTimer = sharedClock.subscribe(
 		() => {
 			if (!server || server.draining) return;

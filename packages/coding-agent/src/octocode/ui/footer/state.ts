@@ -1,4 +1,5 @@
 import type { Activity } from "@octocodeai/octocode-projections";
+import type { ChecklistItem } from "@octocodeai/octocode-contracts";
 import type { ProviderKind } from "../../../core/model-runtime/catalog.ts";
 import type { ChipParts } from "../../permission/mode.ts";
 import type { LiveAgent } from "../../shared/team-spend.ts";
@@ -54,5 +55,7 @@ export interface FooterState {
 	sources?: WorkTally["sources"];
 	changes?: WorkTally["changes"];
 	/** Subagents by state (`shared/agent-tally.ts`), added when the state is sent to a client. */
-	agents?: { live: number; done: number; failed: number; mergeReady: number } | undefined;
+	agents?: { live: number; done: number; failed: number; stopped?: number | undefined; mergeReady: number } | undefined;
+	/** Live task checklist rows (active backlog steps and active/recent subagents) for the working-line checklist. */
+	checklist?: ChecklistItem[] | undefined;
 }

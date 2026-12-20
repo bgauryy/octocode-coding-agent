@@ -31,8 +31,6 @@ import {
 	TerminalUiRequestSchema,
 } from "@octocodeai/octocode-contracts";
 import { sanitizeTerminalText, visibleControls } from "@octocodeai/octocode-common/sanitize";
-import { StdinBuffer } from "@octocodeai/octocode-tui";
-import { randomChunks, randomStream, rng } from "../../tui/test/helpers/key-corpus.ts";
 import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -718,7 +716,34 @@ function hostFrames(application: { history: unknown; asset: unknown; payload: un
 				compactions: 1,
 				outputs: { count: 3, last: "report.md" },
 				sources: { web: 12, files: 31, mcp: 4 },
-				agents: { live: 1, done: 3, failed: 1, mergeReady: 1 },
+				agents: { live: 1, done: 3, stopped: 1, failed: 1, mergeReady: 1 },
+				checklist: [
+					{ id: "T1", label: "Audit token colours", state: "done", kind: "step" },
+					{
+						id: "T2",
+						label: "Wire checklist frames",
+						state: "running",
+						kind: "step",
+						detail: "before 1/1 · after 0/1",
+						startedAt: NOW - 15000,
+					},
+					{ id: "T3", label: "Run parity tests", state: "pending", kind: "step" },
+					{
+						id: "agent-2",
+						label: "agent-2: Fix Rust TUI glyphs",
+						state: "running",
+						kind: "subagent",
+						detail: "Running bash",
+						startedAt: NOW - 42000,
+					},
+					{
+						id: "agent-1",
+						label: "agent-1: Audit contracts",
+						state: "stopped",
+						kind: "subagent",
+						detail: "Cancelled by coordinator",
+					},
+				],
 				changes: { added: 1, modified: 2, deleted: 0, plus: 88, minus: 12 },
 				chip: {
 					icon: "⏵⏵",
@@ -828,6 +853,28 @@ function hostFrames(application: { history: unknown; asset: unknown; payload: un
 		},
 		{ type: "host.queue", items: [], compacting: false },
 		{ type: "host.tick" },
+		{
+			type: "host.widgets",
+			agents: {
+				header: "◈ lead · 1 agent",
+				rows: [
+					{
+						id: "worker-1",
+						prefix: "└─ ",
+						name: "worker-1",
+						role: "implementer",
+						state: "running",
+						detail: "building widgets",
+						startedAt: NOW,
+					},
+				],
+			},
+			delivery: {
+				items: [{ label: "queued", preview: "check tests" }],
+				more: 1,
+			},
+		},
+		{ type: "host.widgets", agents: null, delivery: null },
 		// A report that grows in place: the second frame replaces the first block.
 		{ type: "report", id: "btw-1", title: "Side question", markdown: "**Question:** why\n\nThe" },
 		{
@@ -1372,6 +1419,25 @@ describe("rust tui wire fixtures", () => {
 		expect(hostSettings(settings, undefined, { verbose: true }).quietStartup).toBe(false);
 	});
 
+	it("validates checklist items, non-negative startedAt and agents.stopped on host.footer frames", async () => {
+		const validFooter = hostFrames(await applicationData())
+			.map(wire)
+			.find((frame) => frame.type === "host.footer" && "checklist" in frame.state);
+		expect(validFooter).toBeDefined();
+		expectValid(TerminalHostFrameSchema, validFooter, "footer with checklist and agents.stopped");
+
+		const negativeStartedAt = {
+			type: "host.footer",
+			branch: "main",
+			statuses: [],
+			state: {
+				usage: { input: 0, cacheRead: 0, output: 0, cost: 0, unpriced: false },
+				checklist: [{ id: "T1", label: "Step", state: "running", kind: "step", startedAt: -1 }],
+			},
+		};
+		expect(Value.Check(TerminalHostFrameSchema, negativeStartedAt)).toBe(false);
+	});
+
 	it("writes the sanitizer's answers for the Rust mirror", () => {
 		const pairs = SANITIZE_INPUTS.map((input) => ({
 			input,
@@ -1442,28 +1508,29 @@ describe("rust tui wire fixtures", () => {
 		fixture("activity/terminal-rows.ndjson", ndjson(pairs));
 	});
 
-	it("writes the key corpus the Rust input decoder replays: each stream, its reads and the sequences it splits into", () => {
-		const rows = Array.from({ length: 300 }, (_, seed) => {
-			const random = rng(seed);
-			const stream = randomStream(random, 30);
-			// A read cuts bytes, never a UTF-16 surrogate pair: such a cut has no UTF-8 form, so it joins the next read.
-			const chunks = randomChunks(random, stream).reduce<string[]>((whole, chunk) => {
-				const last = whole.at(-1);
-				if (last !== undefined && /[\ud800-\udbff]$/.test(last)) whole[whole.length - 1] = last + chunk;
-				else whole.push(chunk);
-				return whole;
-			}, []);
-			const sequences: Array<{ data: string } | { paste: string }> = [];
-			const buffer = new StdinBuffer({ typedRuns: false });
-			buffer.on("data", (data) => sequences.push({ data }));
-			buffer.on("paste", (paste) => sequences.push({ paste }));
-			buffer.process(stream);
-			for (const data of buffer.flush()) sequences.push({ data });
-			buffer.destroy();
-			expect(chunks.join("")).toBe(stream);
-			return { seed, stream, chunks, sequences };
-		});
-		expect(rows.some((row) => row.sequences.some((sequence) => "paste" in sequence))).toBe(true);
-		fixture("input/key-corpus.ndjson", ndjson(rows));
+	it("validates structured host.widgets frames against TerminalHostFrameSchema", () => {
+		const frame = {
+			type: "host.widgets",
+			agents: {
+				header: "◈ lead · 1 agent",
+				rows: [
+					{
+						id: "worker-1",
+						prefix: "└─ ",
+						name: "worker-1",
+						role: "implementer",
+						state: "running",
+						detail: "building widgets",
+						startedAt: 1_700_000_000_000,
+					},
+				],
+			},
+			delivery: {
+				items: [{ label: "queued", preview: "check tests" }],
+				more: 1,
+			},
+		};
+		expect(Value.Check(TerminalHostFrameSchema, frame)).toBe(true);
+		expect(Value.Check(TerminalHostFrameSchema, { type: "host.widgets", agents: null, delivery: null })).toBe(true);
 	});
 });

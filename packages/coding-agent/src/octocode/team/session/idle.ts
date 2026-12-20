@@ -1,3 +1,5 @@
+import { getApplicationPortForSession, onApplicationPortOpened } from "../../../core/application/index.ts";
+import type { AgentSessionEvent } from "../../../core/agent-session/types.ts";
 import type { FeatureContext, FeatureSetup } from "../../../core/features/index.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { Member } from "@octocodeai/octocode-contracts/team";
@@ -40,12 +42,131 @@ export class IdleAgents {
 	/** This session's last model or tool event (`registerTeamEvents`). */
 	private progressAt: number | undefined;
 	private marked = false;
+	private readonly activeTools = new Set<string>();
+	private betweenAttempts = false;
+	private retrying = false;
+	private compacting = false;
+	private summarizationRetrying = false;
+	private coolingDown = false;
+	private stopSessionPort: (() => void) | undefined;
 	private readonly api: FeatureSetup;
 	private readonly host: IdleHost;
 
 	constructor(api: FeatureSetup, host: IdleHost) {
 		this.api = api;
 		this.host = host;
+	}
+
+	/** Follows native retry, compaction and rate-limit cooldown events on `sessionId`'s application port. */
+	bindSession(sessionId: string | undefined): void {
+		this.stopSessionPort?.();
+		this.stopSessionPort = undefined;
+		if (!sessionId) return;
+		let stopNative: (() => void) | undefined;
+		const attach = () => {
+			stopNative?.();
+			const port = getApplicationPortForSession(sessionId);
+			stopNative = port?.subscribeNative?.((event) => this.observeSessionEvent(event));
+		};
+		const stopOpen = onApplicationPortOpened((handle) => {
+			if (handle.sessionId === sessionId) attach();
+		});
+		attach();
+		this.stopSessionPort = () => {
+			stopOpen();
+			stopNative?.();
+		};
+	}
+
+	/** Records an in-flight foreground tool execution so long tools never look like a stalled model. */
+	toolStarted(toolCallId: string, at = Date.now()): void {
+		if (toolCallId) this.activeTools.add(toolCallId);
+		this.progressed(at);
+	}
+
+	toolEnded(toolCallId: string, at = Date.now()): void {
+		this.activeTools.delete(toolCallId);
+		this.progressed(at);
+	}
+
+	attemptStarted(at = Date.now()): void {
+		this.betweenAttempts = false;
+		this.progressed(at);
+	}
+
+	attemptEnded(at = Date.now()): void {
+		this.betweenAttempts = true;
+		this.activeTools.clear();
+		this.progressed(at);
+	}
+
+	compactingStarted(at = Date.now()): void {
+		this.compacting = true;
+		this.progressed(at);
+	}
+
+	compactingEnded(at = Date.now()): void {
+		this.compacting = false;
+		this.progressed(at);
+	}
+
+	runSettled(): void {
+		this.activeTools.clear();
+		this.betweenAttempts = false;
+		this.retrying = false;
+		this.compacting = false;
+		this.summarizationRetrying = false;
+		this.coolingDown = false;
+	}
+
+	/** Tracks native retry, summarization/compaction and cooldown/transport-retry waits. */
+	observeSessionEvent(event: AgentSessionEvent | { type: string; [key: string]: unknown }, at = Date.now()): void {
+		switch (event.type) {
+			case "auto_retry_start":
+				this.retrying = true;
+				this.progressed(at);
+				break;
+			case "auto_retry_end":
+				this.retrying = false;
+				this.progressed(at);
+				break;
+			case "compaction_start":
+			case "summarization_start":
+				this.compacting = true;
+				this.progressed(at);
+				break;
+			case "compaction_progress":
+				this.progressed(at);
+				break;
+			case "compaction_end":
+			case "summarization_end":
+				if (!("willRetry" in event && event.willRetry === true)) this.compacting = false;
+				this.progressed(at);
+				break;
+			case "summarization_retry_scheduled":
+			case "summarization_retry_start":
+				this.summarizationRetrying = true;
+				this.progressed(at);
+				break;
+			case "summarization_retry_attempt_start":
+				this.progressed(at);
+				break;
+			case "summarization_retry_finished":
+			case "summarization_retry_end":
+				this.summarizationRetrying = false;
+				this.progressed(at);
+				break;
+			case "model_wait":
+				if ("cooldown" in event && event.cooldown !== undefined) {
+					this.coolingDown = true;
+					this.progressed(at);
+				} else if (this.coolingDown) {
+					this.coolingDown = false;
+					this.progressed(at);
+				}
+				break;
+			default:
+		}
 	}
 
 	/** This session made progress: a told silence is over, so its footer mark goes at once. */
@@ -85,15 +206,31 @@ export class IdleAgents {
 	}
 
 	reset(): void {
+		this.stopSessionPort?.();
+		this.stopSessionPort = undefined;
+		this.runSettled();
 		this.watch.reset();
 		this.progressAt = undefined;
 		if (this.marked) this.mark(undefined);
 	}
 
-	/** A main session waiting on the user's answer, or on its own agents and jobs, is not idle. */
-	private selfWaits(): boolean {
-		const { dialog, work } = sessionPhaseOf(this.api).factsNow();
-		return dialog !== undefined || work.agents + work.queued + work.bash + work.external > 0;
+	/** A main session waiting on the user's answer, retries, compaction, rate-limit cool-down, or tools/jobs is not idle. */
+	selfWaits(): boolean {
+		if (
+			this.activeTools.size > 0 ||
+			this.betweenAttempts ||
+			this.retrying ||
+			this.compacting ||
+			this.summarizationRetrying ||
+			this.coolingDown
+		) {
+			return true;
+		}
+		const sessionId = this.host.ctx()?.sessionManager?.getSessionId?.();
+		const portStatus = sessionId ? getApplicationPortForSession(sessionId)?.stateSource.getState().status : undefined;
+		if (portStatus === "retrying" || portStatus === "compacting") return true;
+		const { dialog, work, wakes } = sessionPhaseOf(this.api).factsNow();
+		return dialog !== undefined || work.agents + work.queued + work.bash + work.external > 0 || wakes.length > 0;
 	}
 
 	private tellSelf(id: string, thresholdMs: number, now: number): boolean {

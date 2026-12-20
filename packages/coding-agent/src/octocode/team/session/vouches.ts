@@ -13,6 +13,11 @@ export class Vouches {
 		};
 	}
 
+	/** How many subagent secrets are currently held. */
+	get size(): number {
+		return this.secrets.size;
+	}
+
 	/** Whether this session started subagent `id` and it is still running. */
 	has(id: string): boolean {
 		return this.secrets.has(id);

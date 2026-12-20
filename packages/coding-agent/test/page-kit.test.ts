@@ -101,6 +101,6 @@ describe("page-kit badges and the glyph set", () => {
 
 	it("keeps the Unicode marks in a UTF-8 locale", async () => {
 		const kit = await load("en_US.UTF-8");
-		expect(states.map((s) => kit.badge(s).glyph)).toEqual(["✓", "⚠", "✗", "∅"]);
+		expect(states.map((s) => kit.badge(s).glyph)).toEqual(["✓", "▲", "✗", "∅"]);
 	});
 });

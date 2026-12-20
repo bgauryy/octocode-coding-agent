@@ -1,3 +1,4 @@
+import { ELLIPSIS, GLYPH } from "@octocodeai/octocode-common/terminal-colors";
 import {
 	getCapabilities,
 	hyperlink,
@@ -14,7 +15,7 @@ import { shortcutText } from "./keys.ts";
 export { clip, plural, queryTarget };
 export { linkPath } from "@octocodeai/octocode-tui";
 
-export const GUTTER = "  ⎿  ";
+export const GUTTER = `  ${GLYPH.gutter}  `;
 export const INDENT = "     ";
 
 const UNBOUND = "unbound";
@@ -62,7 +63,7 @@ const TRUNCATION_RESET = /\x1b\[0m/g;
 export function clipColumns(text: string, max: number): string {
 	if (max <= 0) return "";
 	const line = clip(text, Number.MAX_SAFE_INTEGER);
-	return truncateToWidth(line, max, "…").replace(TRUNCATION_RESET, "");
+	return truncateToWidth(line, max, ELLIPSIS).replace(TRUNCATION_RESET, "");
 }
 
 /** `text` as display rows: terminal controls stripped, tabs widened, blank rows at both ends dropped. */

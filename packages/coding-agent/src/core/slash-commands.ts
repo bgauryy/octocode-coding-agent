@@ -89,8 +89,14 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{
 		name: "context",
 		description: "Show or set how much history the model sees",
-		argumentHint: "[all|size|reset|full|<tokens>]",
+		argumentHint: "[all|size|reset|full|<tokens>] [--set-default] [--local] [--model]",
 		argumentValues: ["all", "size", "reset", "full"],
+	},
+	{
+		name: "context-window",
+		description: "Set the working context for this chat or default",
+		argumentHint: "[tokens|full|auto|size] [--set-default] [--local] [--model]",
+		argumentValues: ["128k", "200k", "300k", "500k", "1m", "full", "auto", "size"],
 	},
 	{
 		name: "diff",
@@ -110,12 +116,16 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		description: "Pick a model for this chat or as the default",
 		argumentHint: "[provider/model] [--set-default] [--local]",
 	},
-	{ name: "models", description: "Turn models on or off and set the default" },
+	{
+		name: "models",
+		description: "Turn models on or off and set the default",
+		argumentHint: "[provider/model] [--set-default] [--local]",
+	},
 	{ name: "tree", description: "Browse session branches and jump to a message" },
 	{
 		name: "effort",
 		description: "Set reasoning effort: how hard the model thinks",
-		argumentHint: "[level] [--set-default]",
+		argumentHint: "[level] [--set-default] [--local] [--model]",
 	},
 	{
 		name: "modelsettings",

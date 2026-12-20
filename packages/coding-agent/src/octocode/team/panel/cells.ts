@@ -103,7 +103,14 @@ export interface Row {
 }
 
 /** One agent's row cells at `now`. `known`: false for this session's row before its team row exists (no clock, no spend). */
-export function row(entry: PanelEntry, kind: RowKind, now: number, theme: Theme, known = true): Row {
+export function row(
+	entry: PanelEntry,
+	kind: RowKind,
+	now: number,
+	theme: Theme,
+	known = true,
+	staticMarks = false,
+): Row {
 	const { member } = entry;
 	const state = panelState(entry, now);
 	const working = state.state === "running";
@@ -113,7 +120,7 @@ export function row(entry: PanelEntry, kind: RowKind, now: number, theme: Theme,
 	return {
 		entry,
 		kind,
-		mark: panelMark(theme, state, now),
+		mark: panelMark(theme, state, now, staticMarks),
 		// An agent that waits for the user reads as live as one that works.
 		lively: working || state.state === "waiting",
 		name: fitName(safe(member.id, 64), NAME_MAX),

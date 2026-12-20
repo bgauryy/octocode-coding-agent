@@ -29,7 +29,7 @@ describe("merge-ready notices", () => {
 		await ready.ended("ab12", "done");
 		await ready.ended("ab12", "done");
 		expect(notices).toEqual([["◈ ab12 finished · ready to merge (/agents merge ab12)", "info"]]);
-		expect(tallyCounts(store.getState())).toEqual({ done: 1, failed: 0, mergeReady: 1 });
+		expect(tallyCounts(store.getState())).toEqual({ done: 1, stopped: 0, failed: 0, mergeReady: 1 });
 		refs.current = [];
 		await ready.refresh();
 		expect(tallyCounts(store.getState()).mergeReady).toBe(0);
@@ -42,7 +42,7 @@ describe("merge-ready notices", () => {
 		await ready.ended("old1", "done");
 		await ready.ended("plain", "done");
 		expect(notices).toEqual([]);
-		expect(tallyCounts(store.getState())).toEqual({ done: 2, failed: 0, mergeReady: 1 });
+		expect(tallyCounts(store.getState())).toEqual({ done: 2, stopped: 0, failed: 0, mergeReady: 1 });
 	});
 
 	it("warns for a failed child whose ref is kept", async () => {

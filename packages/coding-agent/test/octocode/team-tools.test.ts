@@ -389,32 +389,29 @@ describe("team tools on a fake Octocode", () => {
 				],
 			},
 		};
-		const collapsed = rendered(renderer(message, { expanded: false }, theme));
-		expect(collapsed).toMatch(
-			new RegExp(
-				`^ ✉ 🐙 reviewer-1a2b\\(reviewer\\) → ${a.team.id}\\(main\\)( \\[[^\\]]*\\])? · #133 · request · \\d\\d:\\d\\d(:\\d\\d)?$`,
-				"m",
-			),
-		);
-		// The sender's role and goal are on its Agent row, not repeated here.
-		expect(collapsed).not.toContain("audit auth token refresh");
-		expect(collapsed).not.toContain("from ");
-		expect(collapsed).toMatch(/first\n\s*second/);
-		expect(rendered(renderer(message, { expanded: true }, theme))).toMatch(/first\n\s*second/);
+		// The renderer returns display data the Rust TUI draws (cards: message-cards.test.ts); here, its wiring and content.
+		const cards = renderer(message, { expanded: false }, theme);
+		expect(cards).toHaveLength(1);
+		expect(cards[0].title).toMatch(/^✉ \S+ reviewer-1a2b\(reviewer\) → \S+\(main\)(?: \[worktree [^\]]+\])?$/);
+		expect(cards[0].title).not.toContain("audit auth token refresh");
+		expect(cards[0].meta).toEqual(expect.arrayContaining(["#133", "request"]));
+		expect(cards[0].blocks).toEqual([{ type: "text", text: "first\nsecond" }]);
+		// Escape sequences reach the TUI as data; it strips them when drawing (`sanitize_terminal_text`).
 		expect(
-			rendered(
-				renderer({ details: { messages: [{ from: "x", text: "bad\u001b[31mred" }] } }, { expanded: false }, theme),
-			),
-		).toContain("badred");
-		expect(rendered(renderer({}, { expanded: false }, theme))).toContain("✉ agent");
-		// Details that are not a batch (another writer, a damaged entry) show the text the model got.
-		expect(rendered(renderer({ content: "plain text", details: { from: "x" } }, { expanded: false }, theme))).toContain(
-			"plain text",
-		);
+			renderer({ details: { messages: [{ from: "x", text: "bad\u001b[31mred" }] } }, { expanded: false }, theme)[0]
+				?.blocks,
+		).toEqual([{ type: "text", text: "bad\u001b[31mred" }]);
+		// Details that are not a batch (another writer, a damaged entry) show the text the model got, and `{}` falls back cleanly.
+		expect(renderer({ content: "plain text", details: { from: "x" } }, { expanded: false }, theme)[0]?.blocks).toEqual([
+			{ type: "text", text: "plain text" },
+		]);
+		expect(renderer({}, { expanded: false }, theme)).toEqual([
+			{ title: "✉ agent", meta: ["FYI", expect.stringMatching(/^\d\d:\d\d:\d\d$/)], blocks: [] },
+		]);
 
 		const coordinate = a.tools.get("coordinate");
 		expect(rendered(coordinate.renderCall({ action: "lock", paths: ["a.ts", "b/"], goal: "n" }, theme, {}))).toBe(
-			// A call not started yet draws the queued glyph: ⏺ means running only.
+			// A call not started yet draws the queued glyph: ◐ means running only.
 			'○ Coordinate(lock 2 paths "n")',
 		);
 		expect(rendered(coordinate.renderCall({ action: "unlock", paths: ["a.ts"] }, theme, {}))).toBe(
@@ -451,9 +448,9 @@ describe("team tools on a fake Octocode", () => {
 		expect(rendered(send.renderCall({}, theme, {}))).toBe("○ Send");
 		// Queueing is instant: a duration under a second is not shown, a slower send keeps its time.
 		const done = { isPartial: false, durationMs: 24 };
-		expect(rendered(send.renderCall({ to: "x", message: "m" }, theme, done))).toMatch(/^◉ Send\(you → x · FYI\)$/);
+		expect(rendered(send.renderCall({ to: "x", message: "m" }, theme, done))).toMatch(/^● Send\(you → x · FYI\)$/);
 		expect(rendered(send.renderCall({ to: "x", message: "m" }, theme, { ...done, durationMs: 1_500 }))).toMatch(
-			/^◉ Send\(you → x · FYI\) · 1\.5s$/,
+			/^● Send\(you → x · FYI\) · 1\.5s$/,
 		);
 		const delivered = {
 			content: [{ type: "text", text: "Queued message #42 for b." }],
@@ -504,8 +501,8 @@ describe("team tools on a fake Octocode", () => {
 		);
 		await tell.handler(`${b.team.id} #999999 nothing to answer`, a.ctx);
 		expect(a.ctx.ui.notes.at(-1)).toMatchObject({
-			type: "warning",
-			message: expect.stringContaining("No message #999999"),
+			type: "info",
+			message: `Queued for ${b.team.id}`,
 		});
 
 		expect(await agents.getArgumentCompletions(`tell ${b.team.id!.slice(0, 3)}`)).toEqual([
@@ -624,9 +621,9 @@ describe("AgentsView", () => {
 			const widget = factory({ requestRender }, theme);
 			widget.invalidate();
 			const lines = widget.render(120).join("\n");
-			// No summary line: each agent's mark says its state (⏺ working, ○ idle: ⏺ means running only).
+			// No summary line: each agent's mark says its state (◐ working, ○ idle: ◐ means running only).
 			// The head row is status, name, goal and the right-aligned time; the current tool is on the ⎿ row below it; an idle agent reads `idle`.
-			expect(lines).toMatch(/\n ├ ⏺ reviewer-1a2b · review the parser +5s\n/);
+			expect(lines).toMatch(/\n ├ ◐ reviewer-1a2b · review the parser +5s\n/);
 			expect(lines).toMatch(/\n └ ○ tester-3c4d   · review the parser +idle$/);
 			expect(lines).not.toContain("1 working · 1 idle");
 			// Only traffic between subagents: this session's own messages are already in its transcript.
@@ -654,7 +651,7 @@ describe("AgentsView", () => {
 			// Finished rows stay FINISHED_MS (30 s) so their outcome can be read.
 			vi.advanceTimersByTime(31_000);
 			expect(ctx.ui.widgets.has("octocode-agents")).toBe(false);
-			expect(ctx.ui.statuses.get("octocode-team")).toBe("🦑 me-0001");
+			expect(ctx.ui.statuses.get("octocode-team")).toBe("◈ me-0001");
 
 			members = [
 				peer("me-0001", "working", null),

@@ -22,10 +22,16 @@ import {
 	type AttachPeer,
 	type AttachSource,
 } from "./attach-server-dispatch.ts";
+import type { FeatureContext } from "../../core/features/index.ts";
 import { attachRecordPath, webDaemonPaths } from "./paths.ts";
 import { removeRecord, sweepAttachRecords, writeAttachRecord } from "./records.ts";
 
 export type { AttachSource } from "./attach-server-dispatch.ts";
+
+export interface SessionAttach {
+	/** Starts this session's attach endpoint when it is not running; undefined for a subagent or a host without a workspace. */
+	ensure(ctx: FeatureContext): Promise<AttachEndpoint | undefined>;
+}
 
 /** A peer that has not said hello by now is dropped: unauthenticated sockets are cheap for a stranger to open. */
 const HELLO_TIMEOUT_MS = 2000;

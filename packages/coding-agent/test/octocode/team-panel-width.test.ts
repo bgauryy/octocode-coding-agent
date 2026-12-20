@@ -91,8 +91,8 @@ describe("agents panel width", () => {
 	it("puts every agent's time and tokens at its head row's edge and keeps detail metrics distinct", () => {
 		for (const width of WIDTHS.filter((each) => each >= 100)) {
 			const lines = scene(width).map(plain);
-			// This session's row has no role and no clock.
-			expect(headOf(lines, ME)).toBe(" 🦑 sneaky-tide ⏺");
+			// This session's row has no role and no clock; at NOW=506_000 (step 4216 -> 4216 % 4 === 1), SPINNER.phase is `◓`.
+			expect(headOf(lines, ME)).toBe(" 🦑 sneaky-tide ◓");
 			for (const child of children) {
 				const at = lines.indexOf(headOf(lines, child.id));
 				// Contract: the head's stats are time, tokens and cost; the role is a plain column.

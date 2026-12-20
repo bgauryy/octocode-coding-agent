@@ -1,19 +1,9 @@
-import {
-	type Component,
-	isKeyRelease,
-	isKeyRepeat,
-	type TuiMouseEvent,
-	truncateToWidth,
-	visibleWidth,
-	watchSelection,
-} from "@octocodeai/octocode-tui";
+import { type TuiMouseEvent, truncateToWidth, visibleWidth } from "@octocodeai/octocode-tui";
 import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts";
-import { promptNote, promptNoteStore } from "./prompt-note.ts";
-import { skillWordHighlight, skillWordSources } from "./skill-words.ts";
-import { CustomEditor } from "../../theme/custom-editor.ts";
+import { promptNote } from "./prompt-note.ts";
+import type { CustomEditor } from "../../theme/custom-editor.ts";
 import type { Theme } from "../../theme/theme.ts";
 
-type EditorFactory = NonNullable<ReturnType<FeatureContext["ui"]["getEditorComponent"]>>;
 type Paint = Pick<Theme, "fg">;
 
 /** What the editor needs from the permission state: the Shift+Tab step (the footer shows the mode). */
@@ -152,14 +142,6 @@ export function decorateEditor(
 	return editor;
 }
 
-/** A `CustomEditor`, or another factory's editor with the same public surface (`visibleLineCount` marks a TUI `Editor`). */
-const isEditor = (component: Component): component is CustomEditor =>
-	component instanceof CustomEditor ||
-	("visibleLineCount" in component &&
-		["getText", "setWorkingStatusIndicator", "handleMouse"].every(
-			(name) => typeof (component as unknown as Record<string, unknown>)[name] === "function",
-		));
-
 /**
  * The main editor in the TUI: `app.permission.cycle` (Shift+Tab by default) cycles the permission mode before any
  * editor action sees the key; it is a reserved built-in binding, so the override
@@ -169,89 +151,20 @@ const isEditor = (component: Component): component is CustomEditor =>
  * its own editor; its `permission.cycle` event takes the same step.
  */
 export function registerEditor(api: FeatureSetup, permission: EditorPermission): void {
-	let installed: EditorFactory | undefined;
-	let context: FeatureContext;
-	let started = false;
-	// A passing note in the bottom rule (`prompt-note.ts`) repaints the prompt when its text changes. Its store is
-	// module-level, so the subscription ends with the session: kept, it would hold this host and its session after a
-	// /new, /resume or /reload.
-	let repaint: (() => void) | undefined;
-	let stopNotes: (() => void) | undefined;
 	/** Stops listening to the previous session's terminal client. */
 	let stopClient: (() => void) | undefined;
 	api.bus.on("session_shutdown", async () => {
-		stopNotes?.();
-		stopNotes = undefined;
-		repaint = undefined;
 		stopClient?.();
 		stopClient = undefined;
 	});
-	const sample = (ctx: FeatureContext) => {
-		started = ctx.sessionManager.getBranch().some((entry) => entry.type === "message");
-	};
-	api.bus.on("agent_start", async () => {
-		started = true;
-	});
-	api.bus.on("session_tree", async (_event, ctx) => sample(ctx));
 	api.bus.on("session_start", async (_event, ctx) => {
 		stopClient?.();
 		stopClient = undefined;
-		// A terminal client draws its own editor and sends the key as an event; its outcome answers the client.
+		// The Rust terminal client draws its own editor and sends permission.cycle as an event.
 		if (ctx.hasUI && ctx.mode === "terminal-client") {
 			stopClient = ctx.ui.onClientEvent?.((event) =>
 				event.type === "permission.cycle" ? permission.cycle(ctx) : undefined,
 			);
-			return;
 		}
-		// The rest decorates the TypeScript editor component; the Rust client drew its own above.
-		if (!ctx.hasUI || ctx.mode !== "tui") return;
-		stopNotes ??= watchSelection(
-			promptNoteStore,
-			(note) => note.text,
-			() => repaint?.(),
-		);
-		context = ctx;
-		sample(ctx);
-		const previous = ctx.ui.getEditorComponent();
-		// Replacing an editor closes its active selector. Session switches only need to update the callback's context.
-		if (installed && previous === installed) return;
-		installed = (tui, theme, keybindings) => {
-			repaint = () => tui.requestRender();
-			const editor = previous?.(tui, theme, keybindings) ?? new CustomEditor(tui, theme, keybindings);
-			const inner = editor.handleInput;
-			const handleInput = inner?.bind(editor);
-			// Preserve the editor object: Octocode copies its native action handlers and appearance onto this instance.
-			editor.handleInput = (data) => {
-				if (keybindings.matches(data, "app.permission.cycle")) {
-					if (!isKeyRelease(data) && !isKeyRepeat(data)) void permission.cycle(context);
-					return;
-				}
-				// The host's action owns thinking visibility; a held key toggles once, not on every repeat.
-				if (keybindings.matches(data, "app.thinking.toggle") && (isKeyRelease(data) || isKeyRepeat(data))) return;
-				handleInput?.(data);
-			};
-			// A typed run passes through this wrapper only at the keys it takes (read from the live bindings).
-			if (inner) {
-				Object.assign(editor.handleInput, {
-					wraps: inner,
-					takesTyped: (char: string) =>
-						keybindings.matches(char, "app.permission.cycle") || keybindings.matches(char, "app.thinking.toggle"),
-				});
-			}
-			const words = skillWordHighlight(
-				() => skillWordSources(api.resources.getCommands()),
-				(text) => context.ui.theme.fg("accent", text),
-			);
-			if (isEditor(editor)) editor.wordHighlight = words;
-			return isEditor(editor)
-				? decorateEditor(
-						editor,
-						() => context.ui.theme,
-						() => !started,
-						words.hintAt,
-					)
-				: editor;
-		};
-		ctx.ui.setEditorComponent(installed);
 	});
 }

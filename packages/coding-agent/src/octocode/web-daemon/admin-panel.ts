@@ -33,6 +33,7 @@ export async function handlePanel<Command extends { repoId?: string }>(
 	catalog: Pick<RepoCatalog, "resolve">,
 	panel: AdminPanel<Command>,
 	reply: Reply,
+	onChanged?: () => void,
 ): Promise<void> {
 	// The admin prefix already refused other tokens; this keeps it true if the prefix gate moves.
 	if (!canWrite(access))
@@ -58,7 +59,9 @@ export async function handlePanel<Command extends { repoId?: string }>(
 	const repo = body.repoId ? catalog.resolve(body.repoId) : undefined;
 	if (body.repoId && !repo) return reply(404, { error: "Unknown repository" });
 	try {
-		reply(200, await panel.write(body, repo));
+		const result = await panel.write(body, repo);
+		onChanged?.();
+		reply(200, result);
 	} catch (error) {
 		if (error instanceof ConfigWriteError) return reply(error.status, { error: error.message });
 		reply(500, { error: panel.words.failed });

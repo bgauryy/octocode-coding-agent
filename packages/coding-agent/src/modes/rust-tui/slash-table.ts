@@ -37,6 +37,8 @@ import { changelog, importSession } from "./surfaces.ts";
 import { bug, debug, share } from "./reports.ts";
 import { STATUS_OWNER } from "./session-ui.ts";
 import { openLogout, openModels, openProviders } from "./accounts.ts";
+import { pickContextWindow } from "./host/context-window-picker.ts";
+import { openWebSection, splitCliFlag, type WebSection, webSettingsAvailable } from "./host/web-section.ts";
 
 type Outcome = TerminalSubmitOutcome;
 type Row = (bridge: Bridge, args: string, text: string) => Outcome | Promise<Outcome>;
@@ -148,6 +150,24 @@ const status: Row = (bridge, args) => {
 	return { kind: "ran", command: "status" };
 };
 
+/** Runs a terminal page in the background. */
+const viaTerminal = (bridge: Bridge, name: string, terminal: () => Promise<void>): Outcome => {
+	bridge.run(terminal);
+	return { kind: "ran", command: name };
+};
+
+/** Opens `section` in the Local Web, else (no web settings, or it failed) runs the terminal page. */
+const viaWeb = (
+	bridge: Bridge,
+	name: string,
+	section: WebSection,
+	terminal: () => Promise<void>,
+	instead?: string,
+): Outcome =>
+	viaTerminal(bridge, name, async () => {
+		if (!(await openWebSection(bridge, section, instead))) await terminal();
+	});
+
 /** The submit's answer after the model controls ran: the picker they asked for, or nothing more to do. */
 const afterControls = (name: string, opened: OpenedPicker): Outcome =>
 	opened.view === "model"
@@ -164,23 +184,31 @@ const TABLE: Record<string, Row> = {
 		]),
 	),
 	modelsettings: (bridge, args, text) => {
-		const word = args.trim();
-		return word && word !== "check"
-			? { kind: "refused", message: "Usage: /modelsettings [check]" }
-			: native("modelsettings")(bridge, args, text);
+		const { cli, rest } = splitCliFlag(args);
+		if (rest && rest !== "check") return { kind: "refused", message: "Usage: /modelsettings [check] [--cli]" };
+		if (!rest && !cli && webSettingsAvailable(bridge))
+			return viaWeb(bridge, "modelsettings", "routes", async () => void native("modelsettings")(bridge, "", text));
+		return native("modelsettings")(bridge, rest, text);
 	},
 	status,
 	btw: (bridge, args) => btw(bridge, args.trim()),
 	context: (bridge, args) => context(bridge, args.trim()),
+	"context-window": async (bridge, args) => {
+		const typed = args.trim() || (await pickContextWindow(bridge));
+		return typed ? context(bridge, typed, "context-window") : { kind: "ran", command: "context-window" };
+	},
 	diff: (bridge, args) => diff(bridge, args.trim()),
 	help: (bridge, args) => {
 		const query = args.trim();
 		const named = query ? findCommand(menuCommandsOf(bridge.session), query) : undefined;
 		return named ? usage(named) : open("commands", query.replace(/^\//, ""));
 	},
+	/** `/settings` (`/config`): the Local Web settings when it serves them, `--cli` the terminal list; words run here. */
 	settings: async (bridge, args) => {
 		const words = splitConfigWords(args);
-		if (words.length === 0) return open("settings");
+		if (words.length === 0 && webSettingsAvailable(bridge))
+			return viaWeb(bridge, "settings", "settings", async () => {}, "use /settings --cli for the terminal list");
+		if (words.length === 0 || (words.length === 1 && words[0] === "--cli")) return open("settings");
 		const outcome = await runConfigWords(sessionCatalog(bridge), words, "/settings", { listRows: 40 });
 		bridge.settingsChanged();
 		return outcome.ok
@@ -242,19 +270,22 @@ const TABLE: Record<string, Row> = {
 	import: (bridge, _args, text) => importSession(bridge, text),
 	changelog: () => changelog(),
 	// The provider and model pages run in the background: their dialogs are the client's, and each answers as it is typed.
+	// `/providers` (`/login`) and `/logout` open the Local Web providers section; `--cli` or no web keeps the terminal page.
 	providers: (bridge, args) => {
+		const { cli, rest } = splitCliFlag(args);
 		const command = nativeCommand(bridge, "modelsettings");
-		const options = command ? { runNative: (name: string, rest: string) => runNativeByName(bridge, name, rest) } : {};
-		bridge.run(() => openProviders(bridge, args.trim() || undefined, options));
-		return { kind: "ran", command: "providers" };
+		const options = command ? { runNative: (name: string, more: string) => runNativeByName(bridge, name, more) } : {};
+		const terminal = () => openProviders(bridge, rest || undefined, options);
+		return cli ? viaTerminal(bridge, "providers", terminal) : viaWeb(bridge, "providers", "providers", terminal);
 	},
-	models: (bridge) => {
-		bridge.run(() => openModels(bridge));
+	models: (bridge, args) => {
+		bridge.run(() => openModels(bridge, args));
 		return { kind: "ran", command: "models" };
 	},
 	logout: (bridge, args) => {
-		bridge.run(() => openLogout(bridge, args.trim() || undefined));
-		return { kind: "ran", command: "logout" };
+		const { cli, rest } = splitCliFlag(args);
+		const terminal = () => openLogout(bridge, rest || undefined);
+		return cli ? viaTerminal(bridge, "logout", terminal) : viaWeb(bridge, "logout", "providers", terminal);
 	},
 	share: (bridge) => share(bridge),
 	bug: (bridge, args) => bug(bridge, args.trim() || undefined),

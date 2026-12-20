@@ -721,6 +721,8 @@ describe("the timer tool and check", () => {
 		await expect(call({ event: "agent.report" })).rejects.toThrow("You are already notified");
 		await expect(call({ event: "time.due" })).rejects.toThrow("use set with after or every");
 		await expect(call({ event: "path.unlocked" })).rejects.toThrow("path.unlocked needs filter.path");
+		// item.state without a ref is usually meant for a bash job, which wakes the session by itself.
+		await expect(call({ event: "item.state" })).rejects.toThrow("A bash job needs no notify");
 		await expect(call({ event: "path.unlocked", filter: { path: "a", ref: "B1" } })).rejects.toThrow(
 			"filters on path, not ref",
 		);

@@ -15,18 +15,16 @@ import {
 import { atomicWriteFileSync } from "@octocodeai/octocode-common/atomic-file";
 import { OWNER_JOB_ENV } from "@octocodeai/octocode-common/env";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import { formatDuration } from "../shared/format.ts";
-import { shortPath } from "../../utils/display-path.ts";
 import { privateDir, sessionOutputDir } from "../shared/home.ts";
 import { groupAlive, KILL_GRACE_MS, killTree, processStartTime, reapWithParent, stopTree } from "../shared/process.ts";
 import { RotatingLog } from "../shared/rotating-log.ts";
 import { shellGroupRegistration } from "../shared/shell-groups.ts";
-import { firstLine, wholeSeconds } from "../shared/util.ts";
+import { wholeSeconds } from "../shared/util.ts";
 import { sessionBashDirs } from "./bash-jobs/records.ts";
 import { type JobRecord, recordFile } from "../shared/job-records.ts";
 import { nonInteractiveEnv, type ShellSettings, shellScript } from "./bash-jobs/shell.ts";
 import type { BashJob, JobExit, ReloadedJob, VerificationReceipt } from "./bash-jobs/types.ts";
-import { jobWhyLine } from "./bash-jobs/message.ts";
+import { describeRunningJobs } from "./bash-jobs/message.ts";
 import { PRIVATE_FILE_MODE } from "@octocodeai/octocode-common/file-mode";
 
 /**
@@ -227,7 +225,19 @@ export class BashJobs {
 		child.unref();
 		const pipes = [child.stdout, child.stderr].filter((pipe) => pipe !== null) as Socket[];
 		const drained = Promise.all(
-			pipes.map((pipe) => new Promise<void>((resolve) => pipe.once("close", () => resolve()))),
+			pipes.map((pipe) =>
+				pipe.destroyed || pipe.closed || pipe.readableEnded
+					? Promise.resolve()
+					: new Promise<void>((resolve) => {
+							const settle = () => {
+								pipe.off("close", settle);
+								pipe.off("end", settle);
+								resolve();
+							};
+							pipe.once("close", settle);
+							pipe.once("end", settle);
+						}),
+			),
 		);
 		for (const pipe of pipes) {
 			pipe.on("data", (chunk: Buffer) => output.write(chunk));
@@ -264,13 +274,18 @@ export class BashJobs {
 			});
 			// The shell can exit while children it started (`server &`) still run in its group and write to the log: the
 			// job lasts until the group is gone, so they stay capped, stoppable and stopped at session end.
-			child.once("exit", (code, signal) => {
+			const onChildExit = (code: number | null, signal: NodeJS.Signals | null) => {
 				const wait = (): void => {
 					if (groupAlive(pid)) setTimeout(wait, GROUP_POLL_MS).unref();
 					else finish(code, signal);
 				};
 				wait();
-			});
+			};
+			if (child.exitCode !== null || child.signalCode !== null) {
+				queueMicrotask(() => onChildExit(child.exitCode, child.signalCode));
+			} else {
+				child.once("exit", onChildExit);
+			}
 		});
 		const job: BashJob = { id, command, cwd, pid, log, startedAt, verification, done };
 		if (reason) job.reason = reason;
@@ -375,12 +390,6 @@ export class BashJobs {
 
 	/** One entry per running job, for `/jobs`: what it runs, why, and its log; `links` adds text after the command (`jobLinks`). */
 	describe(now = Date.now(), links: ReadonlyMap<string, string> = new Map()): string {
-		if (this.jobs.size === 0) return "No background bash jobs are running.";
-		return [...this.jobs.values()]
-			.map(
-				(job) =>
-					`${job.id} · ${formatDuration(now - job.startedAt)}${job.timeout ? ` of ${formatDuration(job.timeout * 1000)}` : ""} · pid ${job.pid} · ${firstLine(job.command).slice(0, 80)}${links.get(job.id) ?? ""}\n${jobWhyLine(job, "  ")}  log: ${shortPath(job.log)}`,
-			)
-			.join("\n");
+		return describeRunningJobs(this.jobs.values(), now, links);
 	}
 }

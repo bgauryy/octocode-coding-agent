@@ -63,8 +63,7 @@ export function webLauncher(api: FeatureSetup, open?: (url: string) => Promise<s
 			const printed = () => registerSecretValue(url.pathname.slice(LAUNCH_DOOR_PREFIX.length));
 			let notice: string | undefined;
 			try {
-				// An item opened by click or `/web item` may come from an SSH or headless session: give the address there.
-				notice = (item ? await openOnHost(url.href, opener, planOpen()) : await opener(url.href)) || undefined;
+				notice = (await openOnHost(url.href, opener, planOpen())) || undefined;
 			} catch (error) {
 				// The server is running: give the address, so a headless or SSH session can still reach it.
 				printed();

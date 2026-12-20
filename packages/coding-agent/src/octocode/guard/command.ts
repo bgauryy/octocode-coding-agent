@@ -210,7 +210,7 @@ async function page(ctx: CommandContext): Promise<boolean> {
 /** Runs one text verb; returns whether a decision changed what loads. */
 function runVerb(ctx: CommandContext, sub: string, words: string[]): boolean {
 	const reviews = refreshed(knownReviews());
-	if (sub === "list" || sub === "check") {
+	if (sub === "list" || sub === "check" || sub === "scan") {
 		say(ctx, sub === "list" ? listText(reviews, enforced, words.join(" ") || undefined) : checkTable(reviews));
 		return false;
 	}
@@ -234,13 +234,25 @@ function runVerb(ctx: CommandContext, sub: string, words: string[]): boolean {
 export function registerSecurityCommand(commands: Subcommands): void {
 	commands.add("security", {
 		description: "Review hooks, MCP servers and skills",
-		argumentHint: "[list|show|check|approve|deny|forget]",
-		complete: (prefix) => wordCompletions([...SECURITY_VERBS], prefix),
+		argumentHint: "[web|--cli|list|show|check|approve|deny|forget]",
+		complete: (prefix) => wordCompletions([...SECURITY_VERBS, "web", "--cli"], prefix),
 		handler: async (args, ctx) => {
-			const [sub = "", ...words] = args.split(/\s+/).filter(Boolean);
+			const raw = args.split(/\s+/).filter(Boolean);
+			const cli = raw.includes("--cli");
+			const [sub = "", ...words] = raw.filter((word) => word !== "--cli");
+			if (sub === "web") {
+				if (words.length > 0) return say(ctx, USAGE, "warning");
+				const web = commands.get("web");
+				if (web && ctx.hasUI) return web.handler("settings security", ctx);
+				return say(ctx, "Local Web is unavailable here; run /security --cli.", "warning");
+			}
+			if (sub === "" && !cli && ctx.hasUI) {
+				const web = commands.get("web");
+				if (web) return web.handler("settings security", ctx);
+			}
 			let changed: boolean;
 			try {
-				if (sub === "" && ctx.hasUI && drawsPages(ctx)) changed = await page(ctx);
+				if (sub === "" && !cli && ctx.hasUI && drawsPages(ctx)) changed = await page(ctx);
 				else changed = runVerb(ctx, sub || "list", words);
 			} catch (error) {
 				if (!(error instanceof SecurityCommandError)) throw error;

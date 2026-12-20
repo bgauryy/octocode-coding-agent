@@ -1,4 +1,5 @@
-import { setKeybindings, TuiMainScreen } from "@octocodeai/octocode-tui";
+import { setKeybindings } from "@octocodeai/octocode-tui";
+import { createStubTui } from "../../tui/test/stub-tui.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { defaultEditorTheme } from "../../tui/test/test-themes.ts";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal.ts";
@@ -16,7 +17,7 @@ describe("CustomEditor Escape with the @ picker", () => {
 	it("cancels a pending request without calling the interrupt handler", async () => {
 		const keybindings = new KeybindingsManager();
 		setKeybindings(keybindings);
-		const editor = new CustomEditor(new TuiMainScreen(new VirtualTerminal()), defaultEditorTheme, keybindings);
+		const editor = new CustomEditor(createStubTui(new VirtualTerminal()), defaultEditorTheme, keybindings);
 		let release: (() => void) | undefined;
 		editor.setAutocompleteProvider({
 			getSuggestions: () =>
@@ -50,7 +51,7 @@ describe("CustomEditor Escape with the @ picker", () => {
 	it("keeps Ctrl+P and Ctrl+N for the open list instead of model cycling", async () => {
 		const keybindings = new KeybindingsManager();
 		setKeybindings(keybindings);
-		const editor = new CustomEditor(new TuiMainScreen(new VirtualTerminal()), defaultEditorTheme, keybindings);
+		const editor = new CustomEditor(createStubTui(new VirtualTerminal()), defaultEditorTheme, keybindings);
 		editor.setAutocompleteProvider({
 			getSuggestions: async () => ({
 				prefix: "@",

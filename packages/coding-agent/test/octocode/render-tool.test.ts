@@ -20,7 +20,7 @@ function session(answer: (questions: Question[]) => Reply[], hasUI = true) {
 					asked.push(questions);
 					return answer(questions);
 				},
-			} as never,
+			},
 		}),
 		{ mode: "rpc" },
 	);

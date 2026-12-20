@@ -6,7 +6,7 @@ export function uiStateOf(phase: Phase): UiState {
 	return phase === "error" ? "failed" : phase;
 }
 
-/** The row's mark: its state light, drawn by the one owner (`stateLight`). */
+/** The row's mark: its still state light (`◐` while running, since tool rows tick once a second rather than at 120ms spinner pace). */
 export function rowMark(theme: MarkTheme, ui: UiState): string {
-	return stateLight(theme, ui);
+	return stateLight(theme, ui, { now: 0 });
 }

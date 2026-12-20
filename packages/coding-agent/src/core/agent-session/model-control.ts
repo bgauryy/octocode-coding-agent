@@ -62,6 +62,14 @@ export class SessionModelControl {
 		if (session.model) session.agent.state.model = this.withContextBudget(session.model);
 	}
 
+	/** Re-read the saved context defaults for the current model when idle; false while a request or compaction runs. */
+	reapplyContextBudget(): boolean {
+		const { session } = this.host;
+		if (!session.isIdle || session.isCompacting) return false;
+		this.context.refresh();
+		return true;
+	}
+
 	/** The effective capacity, before this session's smaller working budget. */
 	getContextWindowLimit(): number | undefined {
 		return this.context.limit();

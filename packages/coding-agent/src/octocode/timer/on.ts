@@ -70,6 +70,10 @@ const EXAMPLES: Record<keyof typeof LISTENERS, string> = {
 const exampleCall = (event: string): string =>
 	Object.hasOwn(EXAMPLES, event) ? ` Example: ${EXAMPLES[event as keyof typeof EXAMPLES]}.` : "";
 
+/** `item.state` without a ref is often meant for a bash job, which already wakes the session when it exits. */
+const jobHint = (event: string): string =>
+	event === "item.state" ? " A bash job needs no notify: you are told when it exits." : "";
+
 /** The events `on` listens for. */
 export const LISTEN_EVENTS = Object.keys(LISTENERS) as [keyof typeof LISTENERS, ...(keyof typeof LISTENERS)[]];
 
@@ -95,7 +99,7 @@ export function untilOfEvent(event: unknown, filter: EventFilter | undefined, ch
 		return typeof value === "number" || (typeof value === "string" && value.trim() !== "");
 	};
 	for (const field of listener.required)
-		if (!set(field)) throw new Error(`${kind} needs filter.${field}.${exampleCall(kind)}`);
+		if (!set(field)) throw new Error(`${kind} needs filter.${field}.${exampleCall(kind)}${jobHint(kind)}`);
 	if (listener.oneOf && !listener.oneOf.some(set))
 		throw new Error(`${kind} needs one of filter.${listener.oneOf.join(", filter.")}.${exampleCall(kind)}`);
 	if (check !== undefined && filter?.command !== undefined && sameCommand(check, filter.command))

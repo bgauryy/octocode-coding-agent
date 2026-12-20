@@ -79,7 +79,7 @@ describe("session tally", () => {
 });
 
 describe("agent tally", () => {
-	it("counts the latest end of each child, and none for a stopped one", () => {
+	it("counts the latest end of each child, including stopped ones", () => {
 		const store = createAgentTallyStore();
 		noteAgentResult(store, "a", "done");
 		noteAgentResult(store, "b", "failed");
@@ -87,8 +87,8 @@ describe("agent tally", () => {
 		noteAgentResult(store, "d", "blocked");
 		noteAgentResult(store, "b", "done");
 		setMergeReady(store, ["x", "y"]);
-		expect(tallyCounts(store.getState())).toEqual({ done: 3, failed: 0, mergeReady: 2 });
-		expect(agentResult("stopped")).toBeUndefined();
+		expect(tallyCounts(store.getState())).toEqual({ done: 3, stopped: 1, failed: 0, mergeReady: 2 });
+		expect(agentResult("stopped")).toBe("stopped");
 	});
 
 	it("words the merge-ready notice once per child, with the command", () => {

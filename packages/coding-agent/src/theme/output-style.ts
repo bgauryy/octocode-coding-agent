@@ -1,3 +1,4 @@
+import { GLYPH } from "@octocodeai/octocode-common/terminal-colors";
 import { isUnifiedDiff } from "../utils/code-sniff.ts";
 import { isHighlightable, resolveLanguage } from "../utils/syntax-highlight.ts";
 import { renderDiff } from "./diff.ts";
@@ -6,8 +7,10 @@ import type { Theme } from "./theme-class.ts";
 import type { ThemeColor } from "./theme-types.ts";
 
 /** A line that starts with a failure word (`error:`, `fatal:`, `FAIL src/a.test.ts`, `npm ERR!`, `TypeError: x`) or mark. */
-const ERROR_LINE =
-	/^\s*(?:(?:npm )?(?:error|err!|fatal|failed|fail|panic|exception|traceback)\b|\w*(?:Error|Exception):|[✗✖×]\s)/i;
+const ERROR_LINE = new RegExp(
+	`^\\s*(?:(?:npm )?(?:error|err!|fatal|failed|fail|panic|exception|traceback)\\b|\\w*(?:Error|Exception):|[${GLYPH.failed}\\u2717✖×]\\s)`,
+	"i",
+);
 const WARNING_LINE = /^\s*(?:npm )?(?:warning|warn|deprecated)\b/i;
 /** `path:line` or `path:line:col` at the start of a line (compiler, grep and linter output), then a separator or the end. */
 const PATH_HEAD = /^(\s*)(\S+?):(\d+)(?::\d+)?(?=[:\s]|$)/;

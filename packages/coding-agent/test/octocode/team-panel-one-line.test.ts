@@ -44,7 +44,7 @@ describe("team panel: a head row and an action row per agent", () => {
 		const { lines } = widgetRows(team, "main-0001", NOW, theme, 140);
 		const row = strip(lines.find((line) => line.includes("sneaky-dolphin"))!);
 		expect(row).toBe(
-			edge(140, " ├ ⏺ sneaky-dolphin  implementer · B607: Sonnet LLM-judge eval", "8m57s · 209k tok · ≈$1.00"),
+			edge(140, " ├ ◓ sneaky-dolphin  implementer · B607: Sonnet LLM-judge eval", "8m57s · 209k tok · ≈$1.00"),
 		);
 		for (const hidden of ["claude-sonnet", "cached", "tool calls", "locks", "working", "shell:"])
 			expect(row).not.toContain(hidden);
@@ -127,7 +127,7 @@ describe("team panel: a head row and an action row per agent", () => {
 		expect(narrow).not.toContain("209k tok");
 		const tiny = widgetRows(team, "main-0001", NOW, theme, 8).lines.map(strip)[1];
 		expect(visibleWidth(tiny)).toBe(8);
-		expect(tiny).toContain("⏺");
+		expect(tiny).toContain("◓");
 		expect(tiny).not.toMatch(/8m57s|209k tok/);
 	});
 });

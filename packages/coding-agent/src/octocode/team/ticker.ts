@@ -21,6 +21,8 @@ export interface TeamView {
 interface TickerSource {
 	/** Whether the agent is joined: delivery and heartbeats need the ticker even with no watcher. */
 	joined(): boolean;
+	/** Whether this session has an active turn or active subagents, even before a team DB exists. */
+	active?(): boolean;
 	/** Delivery and heartbeat work, called on every tick. */
 	beat(): void;
 	/** The database file, or undefined when nobody created it yet (nothing to read). */
@@ -77,6 +79,11 @@ export class TeamTicker {
 		return this.cached;
 	}
 
+	/** Whether the 1 Hz clock is currently subscribed. */
+	get ticking(): boolean {
+		return this.stopClock !== undefined;
+	}
+
 	/** Call `listener` now and on every tick with a fresh `view`, until the returned function is called. */
 	watch(listener: () => void): () => void {
 		this.watchers.add(listener);
@@ -112,7 +119,10 @@ export class TeamTicker {
 
 	/** Start or stop the timer to match whether there is any work. */
 	sync(): void {
-		const needed = this.source.joined() || this.watchers.size > 0 || this.source.following?.() === true;
+		const active = this.source.active?.() === true;
+		const hasDb = this.source.dbFile() !== undefined;
+		const observing = (this.watchers.size > 0 || this.source.following?.() === true) && (hasDb || active);
+		const needed = this.source.joined() || observing;
 		if (needed && !this.stopClock) {
 			this.tickedAt = Date.now();
 			this.stopClock = onSecond(() => this.tick());
@@ -151,6 +161,7 @@ export class TeamTicker {
 		const now = Date.now();
 		if (this.tickedAt > 0 && now - this.tickedAt > SUSPEND_GAP_MS) this.source.resumed(this.tickedAt, now);
 		this.tickedAt = now;
+		this.polledAt = now;
 		this.source.beat();
 		this.follow();
 		if (this.watchers.size === 0) return;

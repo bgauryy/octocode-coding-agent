@@ -805,4 +805,46 @@ describe("consolidation", () => {
 		expect(refused.error).toContain('got "delete"');
 		expect(refused.error).not.toContain("required properties section, text");
 	});
+
+	it("coerces a single-target merge (folding a candidate into one existing line) to a rewrite instead of refusing the pass", async () => {
+		writeWorkspace(
+			"## Gotchas\n- Use yarn in this repo (user 2026-11-18)\n- Keep lockfiles committed (agent 2026-11-18)\n",
+		);
+		queue("Use yarn: npm rewrites yarn.lock and breaks CI");
+		const appendEntry = vi.fn();
+		const small = scripted(
+			JSON.stringify({
+				workspace: [
+					{
+						op: "merge",
+						targets: ["Use yarn in this repo"],
+						text: "Use yarn in this repo; npm rewrites yarn.lock and breaks CI",
+					},
+				],
+			}),
+		);
+		await consolidateDue(
+			ctxWith([]),
+			{
+				...deps(small),
+				api: {
+					session: { appendEntry },
+					usage: { record: vi.fn() },
+					channels: { emit: vi.fn(), on: vi.fn() },
+				} as never,
+			},
+			"start",
+		);
+		expect(small.prompts[0]).toContain("never `merge` with 1 target");
+		expect(parseMemoryFile(readWorkspace()).lines.map((line) => line.text)).toEqual([
+			"Use yarn in this repo; npm rewrites yarn.lock and breaks CI",
+			"Keep lockfiles committed",
+		]);
+		const pass = appendEntry.mock.calls.at(-1)?.[1] as {
+			error?: string;
+			files: Array<{ changed: boolean; added?: number; removed?: number; merged?: number }>;
+		};
+		expect(pass.error).toBeUndefined();
+		expect(pass.files[0]).toMatchObject({ changed: true, added: 1, removed: 1, merged: 0 });
+	});
 });

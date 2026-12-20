@@ -5,12 +5,13 @@ import { collapsedRows } from "../../src/octocode/team/panel/rows.ts";
 import { type Moving, PanelMotion } from "../../src/octocode/team/panel/motion.ts";
 import { panelMark, panelState } from "../../src/octocode/team/panel/state.ts";
 import { AgentsView } from "../../src/octocode/team/panel.ts";
+import { TeamTicker } from "../../src/octocode/team/ticker.ts";
 import { openWidgetLines as widgetLines } from "./two-line-panel.ts";
 import { initTheme, theme as liveTheme } from "../../src/theme/theme.ts";
 import { fakeCtx, theme } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
 
-const NOW = 1_000_000;
+const NOW = 1_000 * MOTION.spinnerMs * 4;
 const member = (id: string, extra: Partial<Member> = {}): Member => ({
 	id,
 	role: "general",
@@ -42,10 +43,9 @@ describe("panel state", () => {
 		expect(panelState(gone, NOW)).toEqual({ state: "pending", label: "left" });
 	});
 
-	// A working agent draws the full circle, still: never a spinner frame.
 	const lit = LIGHT_GLYPH.running;
 
-	it("draws the state marks: the full light for a working agent, the empty one for an idle agent, none of them moving", () => {
+	it("draws the state marks: ◐/phase for a working agent, ○ for an idle agent", () => {
 		const team = [
 			member("main-aaaaaa"),
 			member("busy-aaaa", { parentId: "main-aaaaaa", status: "working" }),
@@ -55,12 +55,10 @@ describe("panel state", () => {
 		// The mark says the state; an idle agent reads `idle` in its stats, a working one its elapsed time.
 		const edge = (left: string, right: string) =>
 			`${left}${" ".repeat(120 - visibleWidth(left) - visibleWidth(right))}${right}`;
-		// Idle rows draw ○: ⏺ means running only.
-		expect(lit).toBe("⏺");
+		expect(lit).toBe("◐");
 		const drawn = [" 🦑 main-aaaaaa ○", edge(` ├ ${lit} busy-aaaa`, "1m"), edge(" └ ○ rest-bbbb", "idle")];
 		expect(rows).toEqual(drawn);
-		// The same rows at any later moment of the same second, with motion on: no frame to step.
-		expect(widgetLines(team, "main-aaaaaa", NOW + 250, theme, 120)).toEqual(drawn);
+		expect(widgetLines(team, "main-aaaaaa", NOW + 4 * MOTION.spinnerMs, theme, 120)).toEqual(drawn);
 		const tree = [
 			{ member: team[1], depth: 0 },
 			{ member: team[2], depth: 0 },
@@ -70,11 +68,12 @@ describe("panel state", () => {
 		expect(compact).toEqual([` ├ ${lit} `, " ├ ○ ", " └ ○ "]);
 	});
 
-	it("holds a full ⏺ with motion on and in reduced motion, never a spinner frame", () => {
+	it("steps SPINNER.phase with motion on and holds ◐ in reduced motion", () => {
 		const state = panelState({ member: member("a", { status: "working" }), depth: 0 }, NOW);
-		expect(panelMark(theme, state)).toBe(LIGHT_GLYPH.running);
+		expect(panelMark(theme, state, NOW)).toBe("◐");
+		expect(panelMark(theme, state, NOW + MOTION.spinnerMs)).toBe("◓");
 		animationClock.setReducedMotion(true);
-		expect(panelMark(theme, state)).toBe(LIGHT_GLYPH.running);
+		expect(panelMark(theme, state, NOW + MOTION.spinnerMs)).toBe("◐");
 	});
 
 	it("keeps the root row free of a tally: each agent's mark says it works, and `left` is on the ⎿ line", () => {
@@ -141,7 +140,7 @@ describe("panel motion", () => {
 		vi.advanceTimersByTime(MOTION.tickMs * 3);
 		expect(repaint.mock.calls.length).toBeGreaterThanOrEqual(2);
 		marks = [idle];
-		vi.advanceTimersByTime(MOTION.tickMs);
+		vi.advanceTimersByTime(MOTION.tickMs + MOTION.spinnerMs);
 		const painted = repaint.mock.calls.length;
 		expect(motion.active).toBe(false);
 		vi.advanceTimersByTime(1_000);
@@ -155,11 +154,11 @@ describe("panel motion", () => {
 		const repaint = vi.fn();
 		const motion = new PanelMotion(() => marks, repaint);
 		motion.sync();
-		vi.advanceTimersByTime(2_000);
+		vi.advanceTimersByTime(3_000);
 		expect(motion.precise).toBe(true);
-		expect(repaint).toHaveBeenCalledTimes(2_000 / MOTION.spinnerMs + 2_000 / MOTION.tickMs);
+		expect(repaint).toHaveBeenCalledTimes(3_000 / MOTION.spinnerMs + 3_000 / MOTION.tickMs);
 		marks = [{ state: "failed" }, { state: "waiting" }];
-		vi.advanceTimersByTime(MOTION.tickMs);
+		vi.advanceTimersByTime(MOTION.tickMs + MOTION.spinnerMs);
 		expect(motion.precise).toBe(false);
 		expect(motion.active).toBe(false);
 		expect(animationClock.isRunning()).toBe(false);
@@ -291,5 +290,80 @@ describe("a stalled event loop", () => {
 		// Reduced motion holds one solid light at any time.
 		animationClock.setReducedMotion(true);
 		expect(markAt(base + step)).toBe(markAt(base + 2 * step));
+	});
+
+	it("keeps static marks and <= 1 Hz cadence in terminal-client mode instead of 8.33 Hz decor ticks", () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(NOW);
+		initTheme("dark");
+		animationClock.setReducedMotion(false);
+		const poll = vi.fn();
+		const team = {
+			id: "main-aaaaaa",
+			ticking: true,
+			view: {
+				members: [member("main-aaaaaa"), member("busy-aaaa", { parentId: "main-aaaaaa", status: "working" })],
+				traffic: [],
+			},
+			poll,
+			watch(listener: () => void) {
+				listener();
+				return () => {};
+			},
+		};
+		const view = new AgentsView(team as never);
+		const ctx = fakeCtx({ cwd: tmp(), mode: "terminal-client" });
+		view.start(ctx);
+		const factory = ctx.ui.widgets.get("octocode-agents") as (
+			tui: unknown,
+			theme: unknown,
+		) => { render: (width: number) => string[] };
+		const requestRender = vi.fn();
+		const widget = factory({ requestRender }, liveTheme);
+		const initial = widget.render(80);
+		vi.advanceTimersByTime(MOTION.spinnerMs * 2);
+		expect(requestRender).not.toHaveBeenCalled();
+		expect(widget.render(80)).toEqual(initial);
+		vi.advanceTimersByTime(1_000);
+		expect(requestRender).toHaveBeenCalledTimes(1);
+		expect(poll).not.toHaveBeenCalled();
+		view.stop(ctx);
+	});
+
+	it("quiesces TeamTicker when idle with no team DB, no active subagents and no active turn, waking on activity", () => {
+		vi.useFakeTimers();
+		const state: { joined: boolean; active: boolean; dbFile?: string } = { joined: false, active: false };
+		const ticker = new TeamTicker({
+			joined: () => state.joined,
+			active: () => state.active,
+			beat: () => {},
+			dbFile: () => state.dbFile,
+			read: () => ({ members: [], traffic: [] }),
+			resumed: () => {},
+			maxAgeMs: 5_000,
+		});
+		const stopWatch = ticker.watch(() => {});
+		expect(ticker.ticking).toBe(false);
+		expect(vi.getTimerCount()).toBe(0);
+
+		state.active = true;
+		ticker.sync();
+		expect(ticker.ticking).toBe(true);
+
+		state.active = false;
+		ticker.sync();
+		expect(ticker.ticking).toBe(false);
+
+		state.joined = true;
+		ticker.sync();
+		expect(ticker.ticking).toBe(true);
+
+		state.joined = false;
+		state.dbFile = "/tmp/team.sqlite";
+		ticker.sync();
+		expect(ticker.ticking).toBe(true);
+
+		stopWatch();
+		expect(ticker.ticking).toBe(false);
 	});
 });

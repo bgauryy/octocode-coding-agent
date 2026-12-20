@@ -55,4 +55,65 @@ describe("open targets", () => {
 		expect(sent.shows("https://example.com/page/0")).toBe(false);
 		expect(sent.size).toBeLessThanOrEqual(20_000);
 	});
+
+	it("skips non-link host frames and deduplicates unchanged widget lines per widget key", () => {
+		const sent = new SentText();
+		sent.record({ type: "host.tick" }, cwd);
+		sent.record({ type: "host.beat" } as never, cwd);
+		sent.record(
+			{
+				type: "host.footer",
+				branch: "https://example.com/branch",
+				statuses: [{ key: "k", text: "https://example.com/status" }],
+				state: { usage: { input: 0, cacheRead: 0, output: 0, cost: 0, unpriced: false } },
+			},
+			cwd,
+		);
+		sent.record(
+			{
+				type: "ui.request",
+				request: {
+					type: "extension_ui_request",
+					id: "1",
+					method: "setWorkingMessage",
+					message: "https://example.com/working",
+				},
+			},
+			cwd,
+		);
+		sent.record(
+			{
+				type: "ui.request",
+				request: {
+					type: "extension_ui_request",
+					id: "2",
+					method: "setStatus",
+					statusKey: "s",
+					statusText: "https://example.com/status-req",
+				} as never,
+			},
+			cwd,
+		);
+		sent.record(
+			{
+				type: "ui.request",
+				request: { type: "extension_ui_request", id: "3", method: "setTitle", title: "https://example.com/title" },
+			},
+			cwd,
+		);
+		expect(sent.size).toBe(0);
+
+		const widget = (lines: string[] | undefined): TerminalHostFrame => ({
+			type: "ui.request",
+			request: { type: "extension_ui_request", id: "w", method: "setWidget", widgetKey: "team", widgetLines: lines },
+		});
+		sent.record(widget(["row 1 https://example.com/w1", "row 2 `src/a.ts`"]), cwd);
+		expect(sent.shows("https://example.com/w1")).toBe(true);
+		expect(sent.shows(fileUrl(join(cwd, "src", "a.ts")))).toBe(true);
+		const sizeBeforeRepeat = sent.size;
+		sent.record(widget(["row 1 https://example.com/w1", "row 2 `src/a.ts`"]), cwd);
+		expect(sent.size).toBe(sizeBeforeRepeat);
+		sent.record(widget(["row 1 https://example.com/w1", "row 2 https://example.com/w2"]), cwd);
+		expect(sent.shows("https://example.com/w2")).toBe(true);
+	});
 });

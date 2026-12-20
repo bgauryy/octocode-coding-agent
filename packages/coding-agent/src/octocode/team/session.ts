@@ -303,11 +303,10 @@ export class Team extends TeamState {
 		return this.database.existing()?.edits;
 	}
 
-	private inRun = false;
-
 	// Activity the parent and the user see: state, current tool, tokens.
 	onAgentStart(): void {
 		this.inRun = true;
+		this.ticker.sync();
 		this.mail.runStarted();
 		this.activity.started();
 	}
@@ -316,6 +315,7 @@ export class Team extends TeamState {
 	async onAgentSettled(status?: string, aborted = false): Promise<void> {
 		const wasRunning = this.inRun;
 		this.inRun = false;
+		this.ticker.sync();
 		if (this.mail.settled()) return; // An interrupt stopped the run: its message starts the next turn.
 		if (this.mail.interrupted.aborted) {
 			if (!this.headless()) {

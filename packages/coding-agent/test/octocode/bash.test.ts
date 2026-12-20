@@ -792,7 +792,7 @@ describe("bash rendering", () => {
 			),
 		).toBe("○ Bash(sleep 1) · timeout 30s");
 		expect(rendered(tool.renderCall({ command: "serve", background: true }, theme, done({ durationMs: 4_000 })))).toBe(
-			"◉ Bash(serve) · background · 4s",
+			"● Bash(serve) · background · 4s",
 		);
 	});
 

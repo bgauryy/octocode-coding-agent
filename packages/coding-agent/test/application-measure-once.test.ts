@@ -6,6 +6,7 @@ import { normalizeApplicationMessage } from "../src/core/application/normalize.t
 import { ApplicationService } from "../src/core/application/service.ts";
 import { createApplicationState } from "../src/core/application/state.ts";
 import { ApplicationTranscript } from "../src/core/application/transcript.ts";
+import { spillToolData } from "../src/core/application/transcript-tools.ts";
 import { messageJsonLength } from "../src/core/application/transcript-stream.ts";
 
 const services: ApplicationService[] = [];
@@ -248,5 +249,50 @@ describe("display sizes are measured once", () => {
 		const settled = [...transcript.messages.values()].at(-1)!;
 		expect(settled.text).toBe("[Full message available]");
 		expect(settled.full).toBeDefined();
+	});
+});
+
+describe("a running tool's oversized progress", () => {
+	it("keeps the live output tail without serializing or spilling it, and spills whole once completed", () => {
+		const transcript = new ApplicationTranscript(createApplicationState("s"));
+		const put = vi.spyOn(transcript.assets, "put");
+		const send = (event: object) => transcript.acceptTool(transcript.tool(event as never) as never);
+		send({ type: "tool_execution_start", toolCallId: "t", toolName: "bash", args: { command: "make" } });
+		const content: { type: string; text: string }[] = [];
+		let tailed = 0;
+		for (let step = 0; step < 4; step++) {
+			for (let line = 0; line < 20; line++)
+				content.push({ type: "text", text: `line-${step}-${line}:`.padEnd(1000, "o") });
+			const partialResult = { content: [...content] };
+			put.mockClear();
+			send({ type: "tool_execution_update", toolCallId: "t", toolName: "bash", partialResult });
+			if (listJsonLength(content) <= 60_000) continue;
+			tailed++;
+			// Past 60 KB an update shows the live tail inline: no whole-buffer asset for the result or the tool state.
+			const state = transcript.tools.get("t")!;
+			expect(put).not.toHaveBeenCalled();
+			expect(state.full).toBeUndefined();
+			expect(state.text?.startsWith("[… earlier output omitted while running …]\n")).toBe(true);
+			expect(state.text?.endsWith(content.at(-1)!.text)).toBe(true);
+			expect(state.content).toEqual([{ id: "tool:t:tail", type: "text", text: state.text }]);
+			expect(recordJsonLength(state)).toBeLessThanOrEqual(60_000);
+		}
+		expect(tailed).toBeGreaterThan(0);
+		send({ type: "tool_execution_end", toolCallId: "t", toolName: "bash", result: { content }, isError: false });
+		const done = transcript.tools.get("t")!;
+		expect(done.text).toBe("[Full tool result available]");
+		expect(transcript.assets.get(done.full!.id)?.data).toContain("line-3-19:");
+	});
+
+	it("never starts the tail inside a surrogate pair", () => {
+		const assets = new ApplicationTranscript(createApplicationState("s")).assets;
+		const put = vi.spyOn(assets, "put");
+		// 80,001 code units: the 16,000-unit tail would start on the low half of a pair.
+		const data = spillToolData({ text: "\u{1F600}".repeat(40_000) + "z" }, "t", assets, true);
+		expect(put).not.toHaveBeenCalled();
+		const tail = data.text!.slice("[… earlier output omitted while running …]\n".length);
+		expect(tail.length).toBe(15_999);
+		expect(tail.codePointAt(0)).toBe(0x1f600);
+		expect(tail.endsWith("\u{1F600}z")).toBe(true);
 	});
 });

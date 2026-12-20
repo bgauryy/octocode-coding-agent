@@ -37,6 +37,8 @@ export class SentText {
 	private readonly urls = new Set<string>();
 	/** The files among them, by absolute path: a position does not make a file another one. */
 	private readonly files = new Set<string>();
+	/** Previous widget lines per widget key, so unchanged widget lines are not re-lexed on every tick. */
+	private readonly widgets = new Map<string, readonly string[]>();
 
 	get size(): number {
 		return this.urls.size;
@@ -46,6 +48,7 @@ export class SentText {
 	clear(): void {
 		this.urls.clear();
 		this.files.clear();
+		this.widgets.clear();
 	}
 
 	/**
@@ -55,15 +58,50 @@ export class SentText {
 	 * (`openForClient` lazily scans full session text on click misses). Relative files resolve against `cwd`.
 	 */
 	record(frame: TerminalHostFrame, cwd: string): void {
+		const frameType = frame.type as string;
+		if (
+			frameType === "host.tick" ||
+			frameType === "host.beat" ||
+			frameType === "host.footer" ||
+			frameType === "history.before"
+		) {
+			return;
+		}
 		if (frame.type === "response") {
 			if (!frame.ok || isAssetPayload(frame.data)) return;
+			this.recordValue(frame, cwd);
+			return;
+		}
+		if (frame.type === "ui.request") {
+			const method = frame.request.method as string;
+			if (
+				method === "setWorkingMessage" ||
+				method === "setWorkingIndicator" ||
+				method === "setStatus" ||
+				method === "setTitle"
+			) {
+				return;
+			}
+			if (frame.request.method === "setWidget") {
+				const lines = frame.request.widgetLines;
+				if (!lines || lines.length === 0) {
+					this.widgets.delete(frame.request.widgetKey);
+					return;
+				}
+				const previous = this.widgets.get(frame.request.widgetKey);
+				const seen = previous ? new Set(previous) : undefined;
+				this.widgets.set(frame.request.widgetKey, lines);
+				for (const line of lines) {
+					if (!seen?.has(line)) this.recordValue(line, cwd);
+				}
+				return;
+			}
 			this.recordValue(frame, cwd);
 			return;
 		}
 		// Session snapshots, message/tool stream events, and host tick/meta frames either have no clickable links
 		// or carry transcript content that `openForClient` scans lazily via `scanSession()` on click misses.
 		if (
-			frame.type === "ui.request" ||
 			frame.type === "notify" ||
 			frame.type === "panel.lines" ||
 			(frame.type === "event" && frame.event.type === "application.error")

@@ -10,7 +10,7 @@ import { keyText, type RankedHint } from "./theme-tui-helpers.ts";
 // ── Status badge ────────────────────────────────────────────────────────────────────────────────────────────────
 
 export type BadgeState = "ready" | "attention" | "broken" | "off";
-type BadgeTone = "success" | "warning" | "error" | "muted";
+export type BadgeTone = "accent" | "success" | "warning" | "error" | "muted";
 
 export interface Badge {
 	glyph: string;
@@ -55,7 +55,8 @@ export function activityBadge(tone: ActivityBadgeTone, word?: string): Badge {
 	if (!entry) throw new Error(`Unknown activity: ${tone}`);
 	const { glyph, color } = lightOf(entry.state, { now: 0 });
 	const shown = word ?? entry.word;
-	const badgeTone: BadgeTone = color === "success" || color === "warning" || color === "error" ? color : "muted";
+	const badgeTone: BadgeTone =
+		color === "accent" || color === "success" || color === "warning" || color === "error" ? color : "muted";
 	return { glyph, word: shown, tone: badgeTone, text: `${glyph} ${shown}` };
 }
 
@@ -124,7 +125,7 @@ export function windowList(total: number, selected: number, max: number): { star
 
 /** `1–20/48`: the visible span of a scrolling list, the one position label of every screen. */
 export function positionLabel(first: number, last: number, total: number): string {
-	return first === last ? `${first}/${total}` : `${first}–${last}/${total}`;
+	return first === last ? `${first}/${total}` : `${first}${GLYPH.range}${last}/${total}`;
 }
 
 // ── Named-outcome prompt ────────────────────────────────────────────────────────────────────────────────────────

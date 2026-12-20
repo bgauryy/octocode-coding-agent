@@ -28,6 +28,7 @@ export const LAUNCH_CODE_ROUTE = "/api/admin/launch-code";
 export const LAUNCH_DOOR_PREFIX = "/open/";
 export const CODE_LIFETIME_MS = 5 * 60_000;
 const VIEW = /^[a-z]{1,32}$/;
+const SECTION = /^[a-z][a-z0-9-]{0,31}$/;
 const SESSION = /^[\w.-]{1,128}$/;
 const CODE = /^[\w-]{1,128}$/;
 /** A local server that does not answer for this long is treated as gone. */
@@ -80,20 +81,23 @@ export function openDoor(
 	const session = url.searchParams.get("s");
 	const view = url.searchParams.get("view");
 	const item = url.searchParams.get("item");
+	const section = url.searchParams.get("section");
 	const workspace = url.searchParams.get("w");
 	const page = workspace && isWorkspaceRef(workspace) ? `/w/${workspace}/` : "/";
 	const query = session && SESSION.test(session) ? `?s=${session}` : "";
 	const knownView = view && VIEW.test(view) ? view : undefined;
 	const knownItem = item && ITEM_REF.test(item) ? item : undefined;
+	const knownSection = knownView === "settings" && section && SECTION.test(section) ? section : undefined;
 	const fragment = new URLSearchParams({
 		access: launchToken,
 		...(knownView ? { view: knownView } : {}),
 		...(knownItem ? { item: knownItem } : {}),
+		...(knownSection ? { section: knownSection } : {}),
 	});
 	const launch = {
 		key: LAUNCH_ACCESS_KEY,
 		access: launchToken,
-		to: `${page}${query}${launchHash(knownView, knownItem)}`,
+		to: `${page}${query}${launchHash(knownView, knownItem, knownSection)}`,
 		fallback: `${page}${query}#${fragment.toString()}`,
 	};
 	res.writeHead(200, {

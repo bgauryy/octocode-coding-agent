@@ -333,6 +333,11 @@ export class AttachClient {
 		return this.request("backlog.changed");
 	}
 
+	/** Tells the session the daemon changed configuration, so it reloads settings, models and context budget live. */
+	configChanged(): Promise<unknown> {
+		return this.request("config.changed");
+	}
+
 	readonly workspace = {
 		snapshot: () => this.request<WorkspaceSnapshot>("workspace.snapshot"),
 		execute: (command: WorkspaceCommand) => this.request<WorkspaceReceipt>("workspace.execute", { command }),

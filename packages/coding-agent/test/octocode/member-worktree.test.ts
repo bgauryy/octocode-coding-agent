@@ -149,7 +149,7 @@ describe("worktree root and compact rows", () => {
 		const entry = { member: isolated, depth: 0, isolated: { folder: isolated.cwd! } };
 		const [row] = collapsedRows([entry], 10, theme, 120);
 		// The head row names the worktree with the bare word and right-aligns the time; the default role shows no tag.
-		expect(row).toMatch(/^ └ ⏺ iso-1 · worktree +0s$/);
+		expect(row).toMatch(/^ └ ◐ iso-1 · worktree +0s$/);
 		const { agents } = gridRows(main, "main", [entry], [], 10, theme);
 		const detail = detailLine(theme, agents[0], 120);
 		expect(detail).toBe("worktree iso-1".padStart(120));

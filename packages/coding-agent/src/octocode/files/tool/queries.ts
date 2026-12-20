@@ -55,9 +55,9 @@ export interface FileQuery {
  * The call's arguments with a change that has no `reason` taking the call's. A call with no `reason` of its own whose every change has
  * one takes theirs, joined, instead of failing validation: the reasons were given, only one level lower.
  */
-export function prepareChangeArguments(args: unknown): Static<typeof Params> {
-	if (!isRecord(args)) return args as Static<typeof Params>;
-	args = wrapFlatChange(args);
+export function prepareChangeArguments(sent: unknown): Static<typeof Params> {
+	if (!isRecord(sent)) return sent as Static<typeof Params>;
+	const args = wrapFlatChange(sent);
 	const shapeError = fileShapeError(args);
 	if (shapeError) throw shapeError;
 	return withQueryReasons(args) as Static<typeof Params>;

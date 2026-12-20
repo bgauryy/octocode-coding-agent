@@ -175,7 +175,7 @@ describe("what the team shows about an agent", () => {
 		// whose right edge holds the model and counts from 120 columns; an idle agent takes one row and reads `idle`.
 		expect(lines).toEqual([
 			" 🦑 salty-squid ○ · ship the release",
-			edge(" ├ ⏺ inky-kraken    implementer · audit auth token refresh", "8m38s · ≈$2.28"),
+			edge(" ├ ◐ inky-kraken    implementer · audit auth token refresh", "8m38s · ≈$2.28"),
 			edge(" │   ⎿ Thinking", "claude-opus-5-5 · 56 tool calls · 20 locks"),
 			edge(" └ ○ deep-nautilus  reviewer    · review parser changes", "idle"),
 		]);
@@ -198,7 +198,7 @@ describe("what the team shows about an agent", () => {
 		// is the `⎿` row under the name.
 		for (const width of [104, 100, 80]) {
 			const lines = at(width);
-			expect(lines[1]).toMatch(/^ ├ ⏺ inky-kraken +implementer · audit auth .* {2}8m38s · 107k tok( · ≈\$2\.28)?$/);
+			expect(lines[1]).toMatch(/^ ├ ◐ inky-kraken +implementer · audit auth .* {2}8m38s · 107k tok( · ≈\$2\.28)?$/);
 			expect(visibleWidth(lines[1])).toBe(width);
 			expect(lines[1]).not.toContain("Thinking");
 			expect(lines.join("\n")).not.toContain("claude-opus-5-5");
@@ -209,7 +209,7 @@ describe("what the team shows about an agent", () => {
 		expect(wide[2]).not.toMatch(/8m38s|107k tok/);
 		for (const width of [70, 60]) {
 			const tight = at(width);
-			expect(tight[1]).toMatch(/^ ├ ⏺ inky-kraken +implementer .* {2}8m38s · 107k tok( · ≈\$2\.28)?$/);
+			expect(tight[1]).toMatch(/^ ├ ◐ inky-kraken +implementer .* {2}8m38s · 107k tok( · ≈\$2\.28)?$/);
 			expect(tight[1]).toContain("…");
 		}
 		const acting = busy.map((m) =>
@@ -221,7 +221,7 @@ describe("what the team shows about an agent", () => {
 		expect(at(60, acting)[2]).toBe(" │   ⎿ → localSearch refreshToken in packages/auth/src");
 		// Below 60 columns the same two rows hold: the goal is cut first, time and tokens stay on the head.
 		const compact = at(59);
-		expect(compact[1]).toMatch(/^ ├ ⏺ inky-kraken +implementer.*8m38s · 107k tok$/);
+		expect(compact[1]).toMatch(/^ ├ ◐ inky-kraken +implementer.*8m38s · 107k tok$/);
 		expect(visibleWidth(compact[1])).toBe(59);
 		expect(compact[2]).toBe(" │   ⎿ Thinking");
 		expect(compact.join("\n")).not.toMatch(/working|claude-opus/);

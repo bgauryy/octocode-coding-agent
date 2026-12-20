@@ -37,6 +37,7 @@ const SECTIONS: Record<string, (item: InventoryItem) => boolean> = {
 const PICKER_SECTIONS = Object.keys(HARNESS_SECTIONS);
 const MARKETPLACE_ACTIONS = ["install", "update", "remove"];
 const SUBCOMMANDS: Array<[string, string]> = [
+	["web", "Open Harness in Local Web"],
 	["overview", "Open the picker on the Overview"],
 	["skills", "Open the picker on Skills"],
 	["mcp", "Open the picker on MCPs"],
@@ -301,22 +302,30 @@ export function registerHarnessCommand(commands: Subcommands, hooks: HooksView, 
 
 	commands.add("harness", {
 		description: "Other agents' skills, MCPs, hooks and plugins",
-		argumentHint: "[overview|skills|mcp|hooks|sources|list|install|update|remove|config]",
+		argumentHint: "[web|--cli|overview|skills|mcp|hooks|sources|list|install|update|remove|config]",
 		// `enable` and `disable` stay so their moved-to-/configuration hint still shows.
-		argumentWords: [...SUBCOMMANDS.map(([name]) => name), "enable", "disable"],
+		argumentWords: [...SUBCOMMANDS.map(([name]) => name), "--cli", "enable", "disable"],
 		dialog: "interaction",
 		complete: (prefix): AutocompleteItem[] | null => {
 			const match = /^(\S+)\s+(.*)$/s.exec(prefix);
-			if (!match) return wordCompletions(SUBCOMMANDS, prefix);
+			if (!match) return wordCompletions([...SUBCOMMANDS, ["--cli", "Print status in the terminal"]], prefix);
 			const [, action, rest] = match;
 			const prefixWith = (items: AutocompleteItem[] | null) =>
 				items?.map((item) => ({ ...item, value: `${action} ${item.value}` })) ?? null;
 			if (action === "list") return prefixWith(wordCompletions(Object.keys(SECTIONS), rest));
-			if (action === "hooks") return prefixWith(wordCompletions(["events", "test"], rest));
+			if (action === "hooks") return prefixWith(wordCompletions(["web", "--cli", "events", "test"], rest));
 			return null;
 		},
 		handler: async (args, ctx) => {
-			const [action = "", ...words] = args.split(/\s+/).filter(Boolean);
+			const raw = args.split(/\s+/).filter(Boolean);
+			const cli = raw.includes("--cli");
+			const [action = "", ...words] = raw.filter((word) => word !== "--cli");
+			if (action === "web" || (action === "hooks" && words[0] === "web")) {
+				if (words.length > (action === "hooks" ? 1 : 0)) return say(ctx, USAGE, "warning");
+				const web = commands.get("web");
+				if (web && ctx.hasUI) return web.handler("settings harness", ctx);
+				return say(ctx, "Local Web is unavailable here; run /harness --cli.", "warning");
+			}
 			if (action === "enable" || action === "disable") {
 				const { manager } = await load(ctx);
 				const catalog = createConfiguration({
@@ -328,8 +337,11 @@ export function registerHarnessCommand(commands: Subcommands, hooks: HooksView, 
 				return say(ctx, await switchMoved(action, words, catalog), "warning");
 			}
 			if (MARKETPLACE_ACTIONS.includes(action)) return marketplace([action, ...words], ctx);
-			if (action === "hooks" && !words.length && (ctx.mode === "tui" || ctx.mode === "terminal-client") && ctx.hasUI)
-				return picker(ctx, "hooks");
+			if (action === "hooks" && !words.length && !cli && ctx.hasUI) {
+				const web = commands.get("web");
+				if (web) return web.handler("settings harness", ctx);
+				if (ctx.mode === "tui" || ctx.mode === "terminal-client") return picker(ctx, "hooks");
+			}
 			if (action === "hooks") {
 				if (words[0] === "events" && words.length === 1) return say(ctx, hookEventsReport());
 				if (words[0] === "test") return say(ctx, await hooks.testRun(ctx, words.slice(1)));
@@ -356,7 +368,11 @@ export function registerHarnessCommand(commands: Subcommands, hooks: HooksView, 
 			}
 			const section = PICKER_SECTIONS.includes(action) && !words.length ? (action as HarnessSection) : undefined;
 			if (action && !section) return say(ctx, USAGE, "warning");
-			if ((ctx.mode !== "tui" && ctx.mode !== "terminal-client") || !ctx.hasUI) {
+			if (!action && !cli && ctx.hasUI) {
+				const web = commands.get("web");
+				if (web) return web.handler("settings harness", ctx);
+			}
+			if (cli || (ctx.mode !== "tui" && ctx.mode !== "terminal-client") || !ctx.hasUI) {
 				const { inventory } = await load(ctx);
 				const keep = section && SECTIONS[section];
 				return say(ctx, renderInventory(inventory, keep ? inventory.items.filter(keep) : undefined));

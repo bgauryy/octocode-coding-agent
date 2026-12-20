@@ -26,20 +26,21 @@ describe("running tool row cadence", () => {
 			expanded: false,
 		};
 		const draw = () => rendered(toolHeader(theme, context, "Bash", "sleep 10"));
-		expect(draw()).toBe("⏺ Bash(sleep 10) · 0ms");
+		expect(draw()).toBe("◐ Bash(sleep 10) · 0ms");
 		// The row holds no animation subscription: the clock runs for its elapsed counter alone, once a second.
 		expect(animationClock.isRunning()).toBe(true);
-		for (let frame = 1; frame < MOTION.tickMs / MOTION.spinnerMs; frame++) {
+		const steps = Math.floor((MOTION.tickMs - 1) / MOTION.spinnerMs);
+		for (let frame = 1; frame <= steps; frame++) {
 			vi.advanceTimersByTime(MOTION.spinnerMs);
 			expect(invalidate).not.toHaveBeenCalled();
-			expect(draw()[0]).toBe("⏺");
+			expect(draw()[0]).toBe("◐");
 		}
-		vi.advanceTimersByTime(MOTION.spinnerMs);
+		vi.advanceTimersByTime(MOTION.tickMs - steps * MOTION.spinnerMs);
 		expect(invalidate).toHaveBeenCalledTimes(1);
-		expect(draw()).toBe("⏺ Bash(sleep 10) · 1s");
+		expect(draw()).toBe("◐ Bash(sleep 10) · 1s");
 		vi.advanceTimersByTime(MOTION.tickMs * 9);
 		expect(invalidate).toHaveBeenCalledTimes(10);
-		expect(draw()).toBe("⏺ Bash(sleep 10) · 10s");
+		expect(draw()).toBe("◐ Bash(sleep 10) · 10s");
 		stopRowTimers();
 		expect(animationClock.isRunning()).toBe(false);
 	});

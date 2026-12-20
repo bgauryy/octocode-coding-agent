@@ -199,7 +199,12 @@ describe("settings and trust", () => {
 		expect(snapshot.settings).toEqual([
 			{ key: "defaultProvider", source: "default" },
 			{ key: "defaultModel", source: "default" },
+			{ key: "defaultThinkingLevel", source: "default" },
+			{ key: "contextBudget", value: 300_000, default: 300_000, source: "default" },
 			{ key: "requestsPerMinute", value: 20, default: 20, source: "default" },
+			{ key: "subagents.models.small", source: "default" },
+			{ key: "subagents.models.medium", source: "default" },
+			{ key: "subagents.models.large", source: "default" },
 		]);
 		expect(snapshot.workspace).toBeUndefined();
 		expect(Value.Check(ConfigSnapshotSchema, snapshot)).toBe(true);
@@ -218,7 +223,12 @@ describe("settings and trust", () => {
 		expect(snapshot.settings).toEqual([
 			{ key: "defaultProvider", value: "openai", source: "global" },
 			{ key: "defaultModel", value: "gpt-b", source: "workspace" },
+			{ key: "defaultThinkingLevel", source: "default" },
+			{ key: "contextBudget", value: 300_000, default: 300_000, source: "default" },
 			{ key: "requestsPerMinute", value: 20, default: 20, source: "default" },
+			{ key: "subagents.models.small", source: "default" },
+			{ key: "subagents.models.medium", source: "default" },
+			{ key: "subagents.models.large", source: "default" },
 		]);
 		expect(snapshot.workspace).toEqual({ repo: "repo", trusted: true });
 	});

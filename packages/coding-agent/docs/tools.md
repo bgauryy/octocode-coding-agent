@@ -186,8 +186,8 @@ A command the shell runs under another name (a wrapper script) is not recognised
 flowchart TD
   C[Foreground command] -->|90 s, or 1 s after a queued user message| B[Moves to background as a job]
   C -->|known long command: build, test run, server, tail -f; bash.longCommandAfterSeconds, default 30| B30[Moves after that]
-  C -->|own timeout, up to 10 min| K[Stopped: SIGTERM then SIGKILL]
-  C -->|own timeout over 10 min, 1 h max| B10[Moves at 10 min; the job is stopped at the timeout]
+  C -->|own timeout at or below threshold| K[Stopped: SIGTERM then SIGKILL]
+  C -->|own timeout past threshold, 1 h max| B10[Moves at threshold; the job is stopped at the timeout]
   C -->|no timeout and the move is off: 15 min| B
   B --> J[Job log; stop with /jobs kill id]
 ```

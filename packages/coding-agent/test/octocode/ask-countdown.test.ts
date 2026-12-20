@@ -151,7 +151,7 @@ describe("askUser countdown on other hosts", () => {
 
 	it("dismisses the host's dialog and takes the recommended option", async () => {
 		const questions = asked([scope], 20);
-		const ctx = fakeCtx({ cwd: ".", mode: "rpc", ui: { ask: hang } as never });
+		const ctx = fakeCtx({ cwd: ".", mode: "rpc", ui: { ask: hang } });
 		const pending = ask(ctx, questions);
 		await vi.advanceTimersByTimeAsync(20_000);
 		expect(await pending).toEqual([{ id: "q1", picks: ["1"], auto: true }]);
@@ -159,7 +159,7 @@ describe("askUser countdown on other hosts", () => {
 
 	it("lets an answer given first win and releases the timer", async () => {
 		const answered = vi.fn(async (): Promise<Reply[]> => [{ id: "q1", picks: ["2"] }]);
-		const ctx = fakeCtx({ cwd: ".", mode: "rpc", ui: { ask: answered } as never });
+		const ctx = fakeCtx({ cwd: ".", mode: "rpc", ui: { ask: answered } });
 		expect(await ask(ctx, asked([scope], 20))).toEqual([{ id: "q1", picks: ["2"] }]);
 	});
 
@@ -168,7 +168,7 @@ describe("askUser countdown on other hosts", () => {
 		const ctx = fakeCtx({
 			cwd: ".",
 			mode: "rpc",
-			ui: { ask: async (questions: Question[]) => (seen.push(questions), [{ id: "q1", picks: ["1"] }]) } as never,
+			ui: { ask: async (questions: Question[]) => (seen.push(questions), [{ id: "q1", picks: ["1"] }]) },
 		});
 		await ask(ctx, asked([scope], 20));
 		expect(seen[0][0].timeoutSeconds).toBe(20);

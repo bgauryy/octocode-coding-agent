@@ -33,8 +33,7 @@ const hidden: PanelEntry[] = [
 describe("agents panel lights", () => {
 	afterEach(() => animationClock.setReducedMotion(false));
 
-	it("draws done green, failures red, waiting and idle steady yellow, and a working child pulsing yellow and grey", () => {
-		// Each state keeps its own circle; only the colour carries the four lights.
+	it("draws done green, failures red, stopped muted, waiting yellow, idle dim, and a working child stepping phase in accent", () => {
 		const at = (entry: PanelEntry, now = NOW) => panelMark(tagged(), panelState(entry, now), now);
 		const [working, needs, failed, done, idle] = hidden;
 		const stopped: PanelEntry = { member: member("f"), depth: 1, doneAt: NOW, end: { outcome: "stopped" } };
@@ -47,7 +46,7 @@ describe("agents panel lights", () => {
 		]);
 		expect([failed, stopped].map((entry) => at(entry))).toEqual([
 			`<error>${LIGHT_GLYPH.failed}`,
-			`<error>${LIGHT_GLYPH.stopped}`,
+			`<muted>${LIGHT_GLYPH.stopped}`,
 		]);
 		expect([needs, blocked].map((entry) => at(entry))).toEqual([
 			`<warning>${LIGHT_GLYPH.waiting}`,
@@ -57,15 +56,15 @@ describe("agents panel lights", () => {
 			`<dim>${LIGHT_GLYPH.pending}`,
 			`<dim>${LIGHT_GLYPH.pending}`,
 		]);
-		// Steady lights do not change from one second to the next; the working light is green and steps only in colour.
+		// Steady lights do not change from one second to the next; the working light steps SPINNER.phase in accent.
 		for (const entry of [needs, failed, done, idle]) expect(at(entry, NOW + 1_000)).toBe(at(entry, NOW));
-		for (const second of [0, 1, 2, 3])
-			expect(at(working, NOW + second * 1_000)).toBe(`<success>${LIGHT_GLYPH.running}`);
-		// Reduced motion holds solid green.
+		for (const step of [0, 1, 2, 3])
+			expect(at(working, 480_000 + step * 120)).toBe(`<accent>${["◐", "◓", "◑", "◒"][step]}`);
+		// Reduced motion holds still ◐ in accent.
 		animationClock.setReducedMotion(true);
 		expect([0, 1].map((second) => at(working, NOW + second * 1_000))).toEqual([
-			`<success>${LIGHT_GLYPH.running}`,
-			`<success>${LIGHT_GLYPH.running}`,
+			`<accent>${LIGHT_GLYPH.running}`,
+			`<accent>${LIGHT_GLYPH.running}`,
 		]);
 	});
 
@@ -87,7 +86,7 @@ describe("agents panel lights", () => {
 		expect(moreLine(hidden, NOW, tagged(), 400)).toContain(`<warning>${LIGHT_GLYPH.waiting}<warning> 1`);
 		expect(moreLine(hidden, NOW, tagged(), 400)).toContain(`<success>${LIGHT_GLYPH.done}<warning> 1`);
 		expect(moreLine(hidden, NOW, tagged(), 400)).toContain(`${LIGHT_GLYPH.running}<warning> 1`);
-		// No spinner frame and none of the old outcome marks stand in for a light.
-		expect(moreLine(hidden, NOW, tagged(), 400)).not.toMatch(/[◒◓◑⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏✓✗◇◼]/);
+		// No rotated phase or braille spinner frame and none of the non-light outcome marks stand in for a summary light.
+		expect(moreLine(hidden, NOW, tagged(), 400)).not.toMatch(/[◒◓◑⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏✓◼⏺◉⊗]/);
 	});
 });

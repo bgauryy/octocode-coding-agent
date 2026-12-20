@@ -1,7 +1,7 @@
 import { getSupportedThinkingLevels } from "@octocodeai/octocode-ai/compat";
 import { builtinDescription } from "../../core/slash-commands.ts";
 import type { CommandContext } from "../../core/features/index.ts";
-import { type Subcommands, say } from "../shared/commands.ts";
+import { type Subcommands, say, wordCompletions } from "../shared/commands.ts";
 import { modelSizeClass } from "./size-class.ts";
 import { formatTokens } from "../shared/format.ts";
 import { type Catalog, listedCost, lookup } from "../../core/model-catalog/index-shape.ts";
@@ -283,14 +283,29 @@ export async function modelCatalog(fetching?: () => void): Promise<{ catalog: Ca
 export function registerModels(commands: Subcommands, getProfiles: () => Map<string, AgentProfile>): void {
 	commands.add("modelsettings", {
 		description: builtinDescription("modelsettings"),
-		argumentHint: "[check]",
+		argumentHint: "[web|--cli|check]",
+		argumentWords: ["web", "--cli", "check"],
+		complete: (prefix) => wordCompletions(["web", "--cli", "check"], prefix),
 		handler: async (args, ctx: CommandContext) => {
-			if (args.trim() === "check") {
+			const raw = args.split(/\s+/).filter(Boolean);
+			const cli = raw.includes("--cli");
+			const [sub = "", ...extra] = raw.filter((word) => word !== "--cli");
+			if (extra.length > 0) return say(ctx, "Usage: /modelsettings [web|--cli|check]", "warning");
+			if (sub === "web") {
+				const web = commands.get("web");
+				if (web && ctx.hasUI) return web.handler("settings routes", ctx);
+				return say(ctx, "Local Web is unavailable here; run /modelsettings --cli.", "warning");
+			}
+			if (sub === "" && !cli && ctx.hasUI) {
+				const web = commands.get("web");
+				if (web) return web.handler("settings routes", ctx);
+			}
+			if (sub === "check") {
 				const available = ctx.modelRegistry.getAvailable();
 				const targets = checkCandidates(available, ctx.model);
 				say(ctx, `Checking ${targets.length} provider credential${targets.length === 1 ? "" : "s"}…`);
 				await checkProviders(ctx.modelRegistry, targets, providerHealth, ctx.signal, ctx.cwd);
-			} else if (args.trim()) return say(ctx, "Usage: /modelsettings [check]", "warning");
+			} else if (sub !== "") return say(ctx, "Usage: /modelsettings [web|--cli|check]", "warning");
 			const listing = await modelListing(ctx.modelRegistry.getAvailable(), ctx.model, getProfiles(), () =>
 				say(ctx, "Fetching model data from models.dev…"),
 			);

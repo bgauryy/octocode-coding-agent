@@ -27,14 +27,21 @@ export class PanelMotion {
 	private readonly marks: (now: number) => Moving[];
 	private readonly repaint: () => void;
 	private readonly coarse: ((now: number) => number | undefined) | undefined;
+	private readonly animateLight: () => boolean;
 	/**
 	 * `coarse` answers, while no mark moves, how many ms until the next repaint some still text needs (a count of whole
 	 * minutes), or undefined when nothing does: the clock then ticks once for it, and stops when it answers undefined.
 	 */
-	constructor(marks: (now: number) => Moving[], repaint: () => void, coarse?: (now: number) => number | undefined) {
+	constructor(
+		marks: (now: number) => Moving[],
+		repaint: () => void,
+		coarse?: (now: number) => number | undefined,
+		animateLight: () => boolean = () => true,
+	) {
 		this.marks = marks;
 		this.repaint = repaint;
 		this.coarse = coarse;
+		this.animateLight = animateLight;
 	}
 
 	/** Whether a row runs now: the panel then repaints often enough to show seconds. False on the coarse clock and when stopped. */
@@ -52,8 +59,11 @@ export class PanelMotion {
 		const fineMs = this.marks(now).some((mark) => mark.state === "running") ? MOTION.tickMs : 0;
 		const everyMs = fineMs > 0 ? fineMs : (this.coarse?.(now) ?? 0);
 		const fine = fineMs > 0;
-		if (fine) this.stopLight ??= animationClock.subscribe(this.repaint, { everyMs: MOTION.spinnerMs, kind: "decor" });
-		else this.releaseLight();
+		if (fine && this.animateLight()) {
+			this.stopLight ??= animationClock.subscribe(this.repaint, { everyMs: MOTION.spinnerMs, kind: "decor" });
+		} else {
+			this.releaseLight();
+		}
 		// A coarse tick still ahead is kept unless the boundary moved earlier (an older row appeared): a sync right at the
 		// boundary must not push the tick a minute out. The tick itself always re-aims at the next boundary.
 		const kept = fine

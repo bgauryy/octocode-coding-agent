@@ -15,8 +15,8 @@ const QUEUE_WIDGET = "octocode-queued";
 const QUEUE_LINES = 5;
 const PREVIEW = 90;
 
-/** `· report: first line` for one waiting message: its kind and what it says, past the source header. */
-function queuedLine(message: Message): string {
+/** Structured `{ label, preview }` for one waiting message: its kind and what it says, past the source header. */
+function queuedEntry(message: Message): { label: string; preview: string } {
 	const content: unknown = message.content;
 	const text =
 		typeof content === "string"
@@ -28,7 +28,7 @@ function queuedLine(message: Message): string {
 		displayOf(text)
 			.body.split("\n")
 			.find((line) => line.trim() !== "") ?? "";
-	return `· ${customTypeLabel(message.customType)}: ${clip(body, PREVIEW)}`;
+	return { label: customTypeLabel(message.customType), preview: clip(body, PREVIEW) };
 }
 
 /**
@@ -199,14 +199,21 @@ export class Delivery {
 				this.waiting.size > 0 ? `${GLYPH.message} ${this.waiting.size} queued` : undefined,
 				"accent",
 			);
-			// One line per waiting message, so the user sees what is queued and from whom, not only a count.
-			const lines = [...this.waiting.values()].map(({ message }) => queuedLine(message));
-			const more = lines.length - QUEUE_LINES;
-			ctx.ui.setWidget(
-				QUEUE_WIDGET,
-				lines.length > 0 ? [...lines.slice(0, QUEUE_LINES), ...(more > 0 ? [`· +${more} more`] : [])] : undefined,
-				{ placement: "aboveEditor" },
-			);
+			// Structured `host.widgets` for native Rust rendering; fallback to `setWidget` for non-structured hosts.
+			const entries = [...this.waiting.values()].map(({ message }) => queuedEntry(message));
+			const more = entries.length - QUEUE_LINES;
+			if (ctx.ui.setStatusWidgets) {
+				ctx.ui.setStatusWidgets({
+					delivery: entries.length > 0 ? { items: entries.slice(0, QUEUE_LINES), ...(more > 0 ? { more } : {}) } : null,
+				});
+			} else {
+				const lines = entries.map(({ label, preview }) => `· ${label}: ${preview}`);
+				ctx.ui.setWidget(
+					QUEUE_WIDGET,
+					lines.length > 0 ? [...lines.slice(0, QUEUE_LINES), ...(more > 0 ? [`· +${more} more`] : [])] : undefined,
+					{ placement: "aboveEditor" },
+				);
+			}
 		} catch {
 			// The session was replaced.
 		}

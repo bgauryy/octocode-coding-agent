@@ -65,7 +65,23 @@ export function showsToolResult(
 /** The largest serialized tool display the transcript keeps inline; a larger one moves to an asset. */
 const TOOL_CHARS = 60000;
 
-/** Move an oversized tool result display into an asset and leave a placeholder; smaller data is returned as is. */
+/** The characters of live output a running tool keeps when its progress outgrows [`TOOL_CHARS`]. */
+const LIVE_TAIL_CHARS = 16_000;
+const LIVE_TAIL_MARK = "[… earlier output omitted while running …]\n";
+
+/** The last [`LIVE_TAIL_CHARS`] of `text`, never starting inside a surrogate pair. */
+function liveTail(text: string): string {
+	let start = Math.max(0, text.length - LIVE_TAIL_CHARS);
+	const unit = text.charCodeAt(start);
+	if (start > 0 && unit >= 0xdc00 && unit <= 0xdfff) start++;
+	return LIVE_TAIL_MARK + text.slice(start);
+}
+
+/**
+ * Move an oversized tool result display into an asset and leave a placeholder; smaller data is returned as is. A
+ * running tool's oversized progress keeps only its live output tail instead, so each update stays cheap and visible;
+ * its completed result spills whole.
+ */
 export function spillToolData(
 	data: Partial<ApplicationTool>,
 	id: string,
@@ -73,6 +89,16 @@ export function spillToolData(
 	streaming: boolean,
 ): Partial<ApplicationTool> {
 	if (recordJsonLength(data) <= TOOL_CHARS) return data;
+	if (streaming) {
+		const tailText = liveTail(data.text ?? "");
+		data.text = tailText;
+		data.content = [{ id: `tool:${id}:tail`, type: "text", text: tailText }];
+		delete data.full;
+		delete data.usage;
+		delete data.details;
+		delete data.structuredContent;
+		if (recordJsonLength(data) <= TOOL_CHARS) return data;
+	}
 	data.full = assets.put(
 		JSON.stringify(data),
 		"application/json",

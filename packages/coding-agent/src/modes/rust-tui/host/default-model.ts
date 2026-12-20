@@ -12,7 +12,13 @@ type DefaultSettings = Pick<
 	Partial<
 		Pick<
 			AgentSession["settingsManager"],
-			"getDefaultProvider" | "getDefaultModel" | "getGlobalSettings" | "getProjectSettings" | "getDisabledProviders"
+			| "getDefaultProvider"
+			| "getDefaultModel"
+			| "getGlobalSettings"
+			| "getProjectSettings"
+			| "getDisabledProviders"
+			| "isProjectTrusted"
+			| "saveEnabledModels"
 		>
 	>;
 
@@ -113,6 +119,32 @@ export async function saveGlobalDefaultModel(
 	host.showStatus(`Saved global default model: ${provider}/${modelId}.${note}`);
 	if (projectOverride) host.showWarning?.(projectOverride);
 	return { unhidden, projectOverride };
+}
+
+/**
+ * Save `provider/modelId` as this project's startup default (a trusted project only), turning it back on when hidden and
+ * keeping it in a non-empty global `enabledModels` list, as the global default does.
+ */
+export async function saveProjectDefaultModel(
+	host: DefaultModelHost,
+	provider: string,
+	modelId: string,
+): Promise<{ unhidden: boolean }> {
+	const { settingsManager, modelRuntime } = host.session;
+	if (settingsManager.isProjectTrusted?.() === false)
+		throw new Error("This folder is not trusted: trust it with /trust before saving a project default.");
+	const unhidden = unhideModelIfNeeded(host, provider, modelId);
+	const resolved = modelRuntime.getModel?.(provider, modelId);
+	const globalPatterns = settingsManager.getGlobalSettings?.().enabledModels;
+	const enabledModels = resolved
+		? keepDefaultInScope(host.session.scopedModels, host.session.setScopedModels, globalPatterns, resolved)
+		: undefined;
+	await settingsManager.saveDefaultModelSelection(provider, modelId, { scope: "project" });
+	if (enabledModels) await settingsManager.saveEnabledModels?.(enabledModels);
+	host.updateAvailableProviderCount();
+	const note = unhidden ? " Turned it back on so new chats can use it." : "";
+	host.showStatus(`Saved project default model: ${provider}/${modelId}.${note}`);
+	return { unhidden };
 }
 
 /**

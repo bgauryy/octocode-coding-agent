@@ -21,6 +21,7 @@ import {
 	unpricedModel,
 } from "../shared/util.ts";
 import { SpendScan } from "../shared/spend.ts";
+import { checklistItems, checklistOf } from "../shared/checklist.ts";
 import { liveAgentsOf, reportedAgent } from "../shared/team-spend.ts";
 import { runningWorkOf } from "../shared/running-work.ts";
 import { agentTallyOf, tallyCounts } from "../shared/agent-tally.ts";
@@ -66,6 +67,7 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 	// This session's chip and live agents (a process may host several sessions).
 	const chipStore = chipOf(api);
 	const liveAgentsStore = liveAgentsOf(api);
+	const checklistStore = checklistOf(api);
 	const tallyStore = agentTallyOf(api);
 	const work = runningWorkOf(api);
 	const tally = new SessionTally();
@@ -201,19 +203,23 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 	/** The client's state is what the TUI's view reads, JSON-ready (`reported` as a list). */
 	const clientState = () => {
 		const { reported, ...state } = store.getState();
+		const checklist = checklistItems(checklistStore.getState());
 		return {
 			...state,
 			reported: [...(reported ?? [])],
 			chip: chipStore.getState().chip,
 			live: liveAgentsStore.getState().live,
 			...agentsState(),
+			...(checklist.length > 0 ? { checklist } : {}),
 		};
 	};
 	/** Subagents by state; absent while there are none, so the client draws nothing for them. */
 	const agentsState = () => {
 		const live = work.agents() ?? liveAgentsStore.getState().live.length;
 		const counts = tallyCounts(tallyStore.getState());
-		return live + counts.done + counts.failed + counts.mergeReady > 0 ? { agents: { live, ...counts } } : {};
+		return live + counts.done + counts.stopped + counts.failed + counts.mergeReady > 0
+			? { agents: { live, ...counts } }
+			: {};
 	};
 	/** Stops sending the footer state to the previous session's client. */
 	let stopClient: (() => void) | undefined;
@@ -239,6 +245,7 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 			store.subscribe(schedule),
 			chipStore.subscribe(schedule),
 			liveAgentsStore.subscribe(schedule),
+			checklistStore.subscribe(schedule),
 			tallyStore.subscribe(schedule),
 			work.subscribe(schedule),
 		];
@@ -267,7 +274,7 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 		tally.reset(ctx.cwd);
 		set({ running: false, usage: emptyTotals(), planBilled: undefined, reported: new Set() });
 		setWork();
-		followActivity(ctx.sessionManager.getSessionId());
+		followActivity(ctx.mode === "terminal-client" ? undefined : ctx.sessionManager.getSessionId());
 		scan.reset();
 		compactions = 0;
 		const find = memoizedModelLookup(modelLookup(ctx));
@@ -366,10 +373,9 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 		countCompactions();
 		await refresh(event, ctx);
 	});
-	api.bus.on("agent_start", async (_event, ctx) => {
-		if (drawn(ctx)) setRunning(true);
+	api.bus.on("agent_settled", async (_event, ctx) => {
+		if (ctx.mode !== "terminal-client") setRunning(false);
 	});
-	api.bus.on("agent_settled", async () => setRunning(false));
 	api.bus.on("session_shutdown", async () => {
 		clearTimeout(resetTimer);
 		resetTimer = undefined;

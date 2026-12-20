@@ -603,11 +603,11 @@ describe("the motion clock and the minute clock share one subscription", () => {
 		);
 		motion.sync();
 		expect(motion.precise).toBe(true);
-		vi.advanceTimersByTime(1_000);
-		// A running row repaints on the light ramp and the one-second clock.
-		expect(repaints).toBe(1_000 / MOTION.spinnerMs + 1_000 / MOTION.tickMs);
+		vi.advanceTimersByTime(3_000);
+		// A running row repaints on the light ramp and the one-second clock (3_000ms is an exact multiple of 120ms and 1_000ms).
+		expect(repaints).toBe(3_000 / MOTION.spinnerMs + 3_000 / MOTION.tickMs);
 		marks = [];
-		vi.advanceTimersByTime(1_000);
+		vi.advanceTimersByTime(1_000 + MOTION.spinnerMs);
 		expect(motion.precise).toBe(false);
 		expect(motion.active).toBe(true);
 		const still = repaints;

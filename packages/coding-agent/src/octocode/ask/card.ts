@@ -101,7 +101,7 @@ export const startRow = (view: AskView): number =>
 	);
 
 /** The index of the write-in row, or -1. Rows after it (a multi-select's submit row) are actions, not answers. */
-export const writeInRow = (view: AskView): number =>
+const writeInRow = (view: AskView): number =>
 	view.writeIn ? view.options.findIndex((option) => option.label === (view.writeIn || undefined)?.label) : -1;
 
 /**

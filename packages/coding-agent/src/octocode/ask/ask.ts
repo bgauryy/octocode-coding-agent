@@ -3,7 +3,6 @@ import type { FeatureContext } from "../../core/features/index.ts";
 import { withDialog } from "../shared/locks.ts";
 import { withDeadline } from "./countdown.ts";
 import { degrade } from "./degrade.ts";
-import { showAskDialog } from "./dialog.ts";
 import type { AskOptions } from "./question.ts";
 
 /** Where a question is shown: a context whose `ui` may offer `ask` (`SessionUI.ask`). */
@@ -33,16 +32,10 @@ export async function ask(ctx: AskContext, questions: Question[], opts: AskOptio
 	if (opts.signal?.aborted) return cancelledAll(questions, "aborted");
 	if (!ctx.hasUI) return cancelledAll(questions, "unavailable");
 	const host = ctx.ui.ask;
-	// Node-only: the tabbed dialog is a Node component; the Rust client draws `ui.ask` itself.
-	const drawn =
-		ctx.mode === "tui" && questions.every((q) => q.type === "text" || q.type === "choice" || q.type === "multi");
-	// The terminal dialog counts down itself (a key press stops it); every other host is dismissed when the time is up.
 	const show = (): Promise<Reply[]> =>
-		drawn
-			? showAskDialog(ctx, questions, opts.signal)
-			: withDeadline(questions, opts.signal, (signal, hold) => {
-					const own = { ...opts, ...(signal ? { signal } : {}), hold };
-					return host ? host.call(ctx.ui, questions, own) : degrade(ctx.ui, questions, own);
-				});
+		withDeadline(questions, opts.signal, (signal, hold) => {
+			const own = { ...opts, ...(signal ? { signal } : {}), hold };
+			return host ? host.call(ctx.ui, questions, own) : degrade(ctx.ui, questions, own);
+		});
 	return aligned(questions, await withDialog(show, opts.signal));
 }

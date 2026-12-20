@@ -8,19 +8,47 @@ import { formatWarnings } from "../../core/application/warnings-format.ts";
 
 /** The pages `/web` opens, which this session's own server can also serve. */
 export type WorkspaceView = "board" | "activity";
+/** Settings sections that `/web settings [section]` can deep-link into. */
+export const WEB_SETTINGS_SECTIONS = [
+	"providers",
+	"settings",
+	"routes",
+	"mcp",
+	"harness",
+	"runners",
+	"security",
+	"tools",
+	"research",
+	"sources",
+] as const;
+export type WebSettingsSection = (typeof WEB_SETTINGS_SECTIONS)[number];
 /** The pages the user-level daemon opens (`view` in the launch URL). */
-export type WebView = WorkspaceView | "warnings";
+export type WebView = WorkspaceView | "warnings" | "settings";
 
 /** The usage line: `stop` only where a daemon can be stopped. */
-const usage = (stop: boolean) => `Usage: /web [backlogs | item <id>${stop ? " | stop" : ""}]`;
+const usage = (stop: boolean) =>
+	`Usage: /web [backlogs | item <id> | settings [section] | providers${stop ? " | stop" : ""}]`;
 
-/** `/web` arguments: the view to open and, for `item B12`, the item. Undefined when the arguments are not valid. */
-export function parseWebArgs(args: string): { view: WorkspaceView; item?: string } | undefined {
-	const [word, id, ...extra] = args.trim().split(/\s+/).filter(Boolean);
+function isSettingsSection(value: string): value is WebSettingsSection {
+	return (WEB_SETTINGS_SECTIONS as readonly string[]).includes(value);
+}
+
+/** `/web` arguments: the view to open and optional item or settings section. Undefined when the arguments are not valid. */
+export function parseWebArgs(
+	args: string,
+): { view: WorkspaceView | "settings"; item?: string; section?: WebSettingsSection } | undefined {
+	const [word, second, ...extra] = args.trim().split(/\s+/).filter(Boolean);
 	if (word === undefined) return { view: "activity" };
-	if (word === "backlogs" && id === undefined) return { view: "board" };
-	if (word !== "item" || extra.length || id === undefined) return undefined;
-	const item = id.toUpperCase();
+	if (word === "backlogs" && second === undefined) return { view: "board" };
+	if (word === "providers" && second === undefined) return { view: "settings", section: "providers" };
+	if (word === "settings" || word === "config") {
+		if (extra.length > 0) return undefined;
+		if (second === undefined) return { view: "settings" };
+		const section = second.toLowerCase();
+		return isSettingsSection(section) ? { view: "settings", section } : undefined;
+	}
+	if (word !== "item" || extra.length || second === undefined) return undefined;
+	const item = second.toUpperCase();
 	return ITEM_REF.test(item) ? { view: "board", item } : undefined;
 }
 
@@ -51,14 +79,39 @@ export function webCommand(
 	/** This session's own server, the fallback: opens the page and resolves to its address. */
 	open: (ctx: FeatureContext, view: WorkspaceView, item?: string) => Promise<string>,
 	/** The user-level daemon: opens its page on this session; throws when it cannot. */
-	daemon?: (ctx: FeatureContext, view: WorkspaceView, item?: string) => Promise<DaemonOpened | undefined>,
+	daemon?: (
+		ctx: FeatureContext,
+		view: WorkspaceView | "settings",
+		item?: string,
+		section?: WebSettingsSection,
+	) => Promise<DaemonOpened | undefined>,
 	/** Stops the user-level daemon: the pid it stopped, or undefined when none runs. */
 	stop?: () => Promise<number | undefined>,
 ): Subcommand {
+	const firstWords = stop
+		? (["backlogs", "item", "settings", "config", "providers", "stop"] as const)
+		: (["backlogs", "item", "settings", "config", "providers"] as const);
 	return {
 		description: "Open the web workspace",
-		argumentHint: stop ? "[backlogs|item <id>|stop]" : "[backlogs|item <id>]",
-		complete: (prefix) => wordCompletions(stop ? ["backlogs", "item", "stop"] : ["backlogs", "item"], prefix),
+		argumentHint: stop ? "[backlogs|item <id>|settings [section]|stop]" : "[backlogs|item <id>|settings [section]]",
+		argumentWords: firstWords,
+		complete: (prefix) => {
+			const trimmed = prefix.trimStart();
+			const match = /^(settings|config)\s+(.*)$/i.exec(trimmed);
+			if (match) {
+				const head = (match[1] ?? "").toLowerCase();
+				const part = (match[2] ?? "").toLowerCase();
+				const hits = WEB_SETTINGS_SECTIONS.filter((section) => section.startsWith(part)).map((section) => ({
+					value: `${head} ${section}`,
+					label: section,
+				}));
+				return hits.length > 0 ? hits : null;
+			}
+			return wordCompletions(
+				stop ? ["backlogs", "item", "settings", "providers", "stop"] : ["backlogs", "item", "settings", "providers"],
+				prefix,
+			);
+		},
 		async handler(args, ctx) {
 			if (stop && args.trim() === "stop") {
 				try {
@@ -79,11 +132,12 @@ export function webCommand(
 				say(ctx, usage(Boolean(stop)), "warning");
 				return;
 			}
-			const { view, item } = parsed;
+			const { view, item, section } = parsed;
+			const daemonArgs: [string?, WebSettingsSection?] | [] = section ? [item, section] : item ? [item] : [];
 			const itemArg = item ? [item] : [];
 			if (daemon) {
 				try {
-					say(ctx, daemonText(await daemon(ctx, view, ...itemArg)));
+					say(ctx, daemonText(await daemon(ctx, view, ...daemonArgs)));
 					return;
 				} catch (error) {
 					say(
@@ -94,7 +148,8 @@ export function webCommand(
 				}
 			}
 			try {
-				const url = await open(ctx, view, ...itemArg);
+				const fallbackView: WorkspaceView = view === "settings" ? "activity" : view;
+				const url = await open(ctx, fallbackView, ...itemArg);
 				say(
 					ctx,
 					`Opened the web workspace at ${url}\nKeep this session open for live updates; it stops when the session ends.`,

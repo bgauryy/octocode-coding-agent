@@ -635,23 +635,20 @@ describe("askUser tool", () => {
 		expect(result.details).toMatchObject({ cancelled: false, answers: [{ answer: "Done.", custom: false }] });
 	});
 
-	it("opens the inline dialog in the TUI with headers clipped to 12 characters", async () => {
-		let headerSeen = "";
+	it("routes askUser through ctx.ui.ask in terminal-client mode with headers clipped to 12 characters", async () => {
+		let seenHeader = "";
 		const ctx = fakeCtx({
 			cwd: ".",
+			mode: "terminal-client",
 			ui: {
-				custom: (factory) =>
-					new Promise((resolve) => {
-						const dialog = factory(tui, theme, new KeybindingsManager(), resolve) as Dialog;
-						headerSeen = dialog.render(80).join("\n");
-						dialog.handleInput(KEY.escape);
-						dialog.dispose();
-					}),
+				ask: async (questions) => {
+					seenHeader = questions[0]?.header ?? "";
+					return questions.map((q) => ({ id: q.id, cancelled: "declined" as const }));
+				},
 			},
 		});
 		const result = await tool.execute("c", params, undefined, undefined, ctx);
-		expect(headerSeen).toContain("A very long…");
-		expect(headerSeen).not.toContain("A very long header");
+		expect(seenHeader).toBe("A very long…");
 		expect(result.content[0].text).toMatch(/declined/);
 	});
 

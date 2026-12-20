@@ -1,6 +1,7 @@
 import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts";
 import type { Subcommands } from "../shared/commands.ts";
 import { webLauncher } from "../browser/launcher.ts";
+import { checklistOf, publishChecklistSteps, tasksToChecklistItems } from "../shared/checklist.ts";
 import { STATUS } from "../shared/status.ts";
 import { sessionEnded } from "../shared/session-ended.ts";
 import { DatabaseFollower } from "../shared/database-follower.ts";
@@ -90,11 +91,26 @@ export function registerBacklog(api: FeatureSetup, options: RegisterBacklogOptio
 			const text = countsText(backlog.store.counts());
 			ctx.ui.setStatus(STATUS.backlog, text || undefined);
 			ctx.ui.setStatus(STATUS.steps, sessionProgressText(backlog.store, backlog.session));
+			const unfinished = backlog.store.tasks.tracked(backlog.session);
+			if (unfinished.length === 0) {
+				publishChecklistSteps(checklistOf(api), []);
+			} else {
+				const hasSession = unfinished.some((task) => task.owner.kind === "session");
+				const itemRefs = [
+					...new Set(unfinished.flatMap((task) => (task.owner.kind === "item" ? [task.owner.ref] : []))),
+				];
+				const activeTasks = [
+					...(hasSession ? backlog.store.tasks.list({ session: backlog.session }) : []),
+					...itemRefs.flatMap((ref) => backlog.store.tasks.list({ item: ref })),
+				];
+				publishChecklistSteps(checklistOf(api), tasksToChecklistItems(activeTasks));
+			}
 		} catch {
 			// An unreadable agent database (a foreign file) hides the counts; the tool and command report why.
 			lastAudit = undefined;
 			ctx.ui.setStatus(STATUS.backlog, undefined);
 			ctx.ui.setStatus(STATUS.steps, undefined);
+			publishChecklistSteps(checklistOf(api), []);
 		}
 	};
 
@@ -178,6 +194,7 @@ export function registerBacklog(api: FeatureSetup, options: RegisterBacklogOptio
 		feed = undefined;
 		currentContext = undefined;
 		board = undefined;
+		publishChecklistSteps(checklistOf(api), []);
 		// A reload continues this session; any other end returns its claims (a subagent holds none).
 		if (options.isSubagent || event.reason === "reload") return;
 		setItemTitles(new Map());

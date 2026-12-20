@@ -29,6 +29,30 @@ const other = (sequence: number): ProjectionFrame => ({
 	sequence,
 });
 
+const toolProgress = (sequence: number, toolCallId: string, text: string): ProjectionFrame => ({
+	line: JSON.stringify({
+		protocolVersion: 1,
+		cursor: cursor(sequence),
+		at: 1,
+		type: "event",
+		event: { type: "tool.progress", toolCallId, toolName: "bash", text, status: "running" },
+	}),
+	kind: "event",
+	sequence,
+});
+
+const toolCompleted = (sequence: number, toolCallId: string): ProjectionFrame => ({
+	line: JSON.stringify({
+		protocolVersion: 1,
+		cursor: cursor(sequence),
+		at: 1,
+		type: "event",
+		event: { type: "tool.completed", toolCallId, toolName: "bash", text: "done", status: "completed", isError: false },
+	}),
+	kind: "event",
+	sequence,
+});
+
 function window() {
 	const sent: ApplicationFrame[] = [];
 	let parsed = 0;
@@ -111,5 +135,42 @@ describe("the deltas of one window", () => {
 		delta.push(append(2, "b"));
 		vi.advanceTimersByTime(16);
 		expect(String(errors[0])).toContain("sink broke");
+	});
+
+	it("coalesces consecutive tool.progress snapshots for the same toolCallId and flushes before tool.completed", () => {
+		const { delta, sent, parsed } = window();
+		delta.push(toolProgress(1, "call-1", "line 1"));
+		expect(sent).toHaveLength(1);
+		delta.push(toolProgress(2, "call-1", "line 2"));
+		delta.push(toolProgress(3, "call-1", "line 3"));
+		expect(sent).toHaveLength(1);
+		expect(parsed()).toBe(1);
+		delta.push(toolCompleted(4, "call-1"));
+		expect(sent).toHaveLength(3);
+		expect(sent[1]).toMatchObject({
+			cursor: { sequence: 3 },
+			fromSequence: 2,
+			event: { type: "tool.progress", toolCallId: "call-1", text: "line 3" },
+		});
+		expect(sent[2]).toMatchObject({
+			cursor: { sequence: 4 },
+			event: { type: "tool.completed", toolCallId: "call-1" },
+		});
+		expect(parsed()).toBe(3);
+	});
+
+	it("does not coalesce tool.progress across different toolCallIds", () => {
+		const { delta, sent } = window();
+		delta.push(toolProgress(1, "call-1", "a1"));
+		delta.push(toolProgress(2, "call-1", "a2"));
+		delta.push(toolProgress(3, "call-2", "b1"));
+		delta.push(toolProgress(4, "call-2", "b2"));
+		vi.advanceTimersByTime(16);
+		expect(sent.map((frame) => frame.cursor.sequence)).toEqual([1, 2, 4]);
+		expect(sent[2]).toMatchObject({
+			cursor: { sequence: 4 },
+			fromSequence: 3,
+			event: { type: "tool.progress", toolCallId: "call-2", text: "b2" },
+		});
 	});
 });

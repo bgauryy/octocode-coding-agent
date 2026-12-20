@@ -13,6 +13,7 @@ import type { AuthSelectorProvider } from "./host/components/oauth-selector.ts";
 import { getLoginProviderOptions, showOAuthSelector } from "./host/login-flow.ts";
 import { completeProviderAuthentication, type LoginSurface, loginProvider } from "./host/login-core.ts";
 import { showModelsPage } from "./host/models-page.ts";
+import { saveModelsDefault } from "./host/models-quick.ts";
 import { noModelPageOptions } from "./host/no-model-start.ts";
 import type { ProviderManagerHost } from "./host/provider-manager-host.ts";
 import { showProviderManager } from "./host/provider-manager.ts";
@@ -138,22 +139,10 @@ async function signIn(
 ): Promise<void> {
 	const login = loginSurface(bridge, providerName);
 	const settingsManager = bridge.session.settingsManager;
-	const blocked = { setBlocked: () => {} };
 	try {
-		await loginProvider(
-			{ session: bridge.session, settingsManager, programStatus: blocked as never },
-			login.surface,
-			providerId,
-			providerName,
-			method,
-		);
+		await loginProvider({ session: bridge.session, settingsManager }, login.surface, providerId, providerName, method);
 		login.end();
-		await completeProviderAuthentication(
-			{ ...host, updateEditorBorderColor: () => {} },
-			providerId,
-			providerName,
-			method,
-		);
+		await completeProviderAuthentication(host, providerId, providerName, method);
 	} catch (error) {
 		login.end();
 		const message = errorMessage(error);
@@ -241,5 +230,11 @@ export const openProvidersWithoutModel = (bridge: Bridge): Promise<void> =>
 export const openLogout = (bridge: Bridge, query?: string): Promise<void> =>
 	showOAuthSelector(providerHost(bridge), "logout", query);
 
-/** `/models`. */
-export const openModels = (bridge: Bridge): Promise<void> => showModelsPage(providerHost(bridge));
+/** `/models`, or with arguments (`/models opus --local`) save that model as a default and use it. */
+export const openModels = (bridge: Bridge, args = ""): Promise<void> =>
+	args.trim()
+		? saveModelsDefault(providerHost(bridge), args).then(
+				() => bridge.settingsChanged(),
+				(error: unknown) => bridge.notice(errorMessage(error), "error"),
+			)
+		: showModelsPage(providerHost(bridge));

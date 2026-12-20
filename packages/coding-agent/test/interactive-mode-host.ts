@@ -6,7 +6,6 @@
 import type { InteractiveModeHost } from "../src/modes/rust-tui/host/host.ts";
 import { createInteractiveModeControllers } from "../src/modes/rust-tui/host/host-controllers.ts";
 import * as loginFlow from "../src/modes/rust-tui/host/login-flow.ts";
-import { createUiStore } from "../src/modes/rust-tui/host/state/store.ts";
 
 /** The host methods whose implementations the Rust terminal host still runs, each taking the host first. */
 const interactiveModeMethodImplementations: Record<string, unknown> = {
@@ -16,11 +15,9 @@ const interactiveModeMethodImplementations: Record<string, unknown> = {
 };
 
 /**
- * Adds the missing host methods to `fake`, and a UI store when it has none (the mode's host always has one), and
- * returns it typed as a host.
+ * Adds the missing host methods to `fake`, and returns it typed as a host.
  */
 export function createFakeHost<T extends object>(fake: T): T & InteractiveModeHost {
-	if (!("uiStore" in fake)) Object.assign(fake, { uiStore: createUiStore() });
 	const methods = fake as Record<string, unknown>;
 	for (const [name, implementation] of Object.entries(interactiveModeMethodImplementations)) {
 		if (name in fake) continue;

@@ -27,12 +27,7 @@ export interface LoginSurface {
 export async function completeProviderAuthentication(
 	connected: Pick<
 		InteractiveModeHost,
-		| "session"
-		| "showModelSelector"
-		| "showStatus"
-		| "showWarning"
-		| "updateAvailableProviderCount"
-		| "updateEditorBorderColor"
+		"session" | "showModelSelector" | "showStatus" | "showWarning" | "updateAvailableProviderCount"
 	>,
 	providerId: string,
 	providerName: string,
@@ -40,7 +35,6 @@ export async function completeProviderAuthentication(
 ): Promise<void> {
 	const actionLabel = authType === "oauth" ? `Logged in to ${providerName}` : `Saved API key for ${providerName}`;
 	connected.updateAvailableProviderCount();
-	connected.updateEditorBorderColor();
 	connected.showStatus(`${actionLabel}. Choose a model; Esc keeps the current model.`);
 	if (connected.session.modelRuntime.getProviderAuthStatus(providerId).source === "runtime") {
 		connected.showWarning(
@@ -77,56 +71,50 @@ async function confirmPastedKey(
 
 /** Runs a provider login on `surface`: the keychain choice, the pasted-key checks, then the runtime's login. */
 export async function loginProvider(
-	host: Pick<InteractiveModeHost, "programStatus" | "session" | "settingsManager">,
+	host: Pick<InteractiveModeHost, "session" | "settingsManager">,
 	surface: LoginSurface,
 	providerId: string,
 	providerName: string,
 	method: "api_key" | "oauth",
 ): Promise<void> {
-	host.programStatus.setBlocked("login", { kind: "auth", message: `Log in to ${providerName}` });
-	try {
-		// API keys and account sign-ins alike go to the system keychain when the user picks it (OAuth as one blob).
-		const keychain = detectKeychain(process.platform);
-		// A pasted key is checked before anything is saved: refused, or confirmed when it belongs to another provider.
-		const prompt = async (request: AuthPrompt) => {
-			const answer = await surface.prompt(request);
-			if (method === "api_key" && request.type === "secret")
-				await confirmPastedKey(host, surface, providerId, providerName, answer);
-			return answer;
-		};
-		const storage = keychain
-			? new KeychainLoginSession(keychain, providerId, async () => {
-					const choice = await surface.prompt({
-						type: "select",
-						message:
-							method === "oauth" ? "Where should this sign-in be stored?" : "Where should this API key be stored?",
-						signal: surface.signal,
-						options: [
-							{ id: "keychain", label: `${keychain.name} (recommended)` },
-							{ id: "file", label: "Local auth.json file (plaintext; created with owner-only permissions)" },
-						],
-					});
-					return choice === "keychain" ? "keychain" : "file";
-				})
-			: undefined;
-		if (!keychain) surface.showInfo(plaintextStorageNotice(method, path.join(getAgentDir(), "auth.json")));
-		if (method === "oauth") await storage?.chooseForSignIn();
-		await host.session.modelRuntime.login(
-			providerId,
-			method,
-			{
-				signal: surface.signal,
-				prompt: storage
-					? storage.wrapPrompt(prompt)
-					: confirmPlaintextHost(prompt, () => confirmPlaintextHostStorage(surface)),
-				notify: (event) => surface.notify(event),
-			},
-			{ getDeviceId: () => host.settingsManager.getOrCreateDeviceId(), agentName: APP_NAME },
-			storage ? { transformCredential: storage.transformCredential } : undefined,
-		);
-	} finally {
-		host.programStatus.setBlocked("login", undefined);
-	}
+	// API keys and account sign-ins alike go to the system keychain when the user picks it (OAuth as one blob).
+	const keychain = detectKeychain(process.platform);
+	// A pasted key is checked before anything is saved: refused, or confirmed when it belongs to another provider.
+	const prompt = async (request: AuthPrompt) => {
+		const answer = await surface.prompt(request);
+		if (method === "api_key" && request.type === "secret")
+			await confirmPastedKey(host, surface, providerId, providerName, answer);
+		return answer;
+	};
+	const storage = keychain
+		? new KeychainLoginSession(keychain, providerId, async () => {
+				const choice = await surface.prompt({
+					type: "select",
+					message: method === "oauth" ? "Where should this sign-in be stored?" : "Where should this API key be stored?",
+					signal: surface.signal,
+					options: [
+						{ id: "keychain", label: `${keychain.name} (recommended)` },
+						{ id: "file", label: "Local auth.json file (plaintext; created with owner-only permissions)" },
+					],
+				});
+				return choice === "keychain" ? "keychain" : "file";
+			})
+		: undefined;
+	if (!keychain) surface.showInfo(plaintextStorageNotice(method, path.join(getAgentDir(), "auth.json")));
+	if (method === "oauth") await storage?.chooseForSignIn();
+	await host.session.modelRuntime.login(
+		providerId,
+		method,
+		{
+			signal: surface.signal,
+			prompt: storage
+				? storage.wrapPrompt(prompt)
+				: confirmPlaintextHost(prompt, () => confirmPlaintextHostStorage(surface)),
+			notify: (event) => surface.notify(event),
+		},
+		{ getDeviceId: () => host.settingsManager.getOrCreateDeviceId(), agentName: APP_NAME },
+		storage ? { transformCredential: storage.transformCredential } : undefined,
+	);
 }
 
 /** Asks before a custom host is saved in auth.json, because no system keychain can hold it. */

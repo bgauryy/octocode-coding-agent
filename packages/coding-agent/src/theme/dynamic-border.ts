@@ -1,12 +1,13 @@
+import { GLYPH } from "@octocodeai/octocode-common/terminal-colors";
 import type { Component } from "@octocodeai/octocode-tui";
 import { borderRule } from "./gradients.ts";
 
 /**
- * One full-width `─` rule in the neutral `border` token, softened toward the background at both ends where colors
+ * One full-width rule in the neutral `border` token, softened toward the background at both ends where colors
  * blend (or `color`); empty for a width of 0.
  */
 export function ruleLine(width: number, color: (str: string) => string = (str) => borderRule(str)): string {
-	return width > 0 ? color("─".repeat(width)) : "";
+	return width > 0 ? color(GLYPH.rule.repeat(width)) : "";
 }
 
 /**

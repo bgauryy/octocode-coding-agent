@@ -48,8 +48,8 @@ describe("core bash tool row outcome", () => {
 			details: { exitCode: 0 },
 			durationMs: 1_200,
 		});
-		expect(header).toBe("◉ Bash(make) · 1.2s");
-		expect(rawHeader).toContain(theme.fg("success", "◉"));
+		expect(header).toBe("● Bash(make) · 1.2s");
+		expect(rawHeader).toContain(theme.fg("success", "●"));
 		expect(result).toContain("⎿  exit 0 · 1 line");
 		expect(result).not.toContain("1.2s");
 	});
@@ -59,9 +59,9 @@ describe("core bash tool row outcome", () => {
 			isError: true,
 			details: { exitCode: 1 },
 		});
-		// A settled row draws its state's light: ⏺ means running only.
-		expect(header.startsWith("⊗ Bash(make)")).toBe(true);
-		expect(rawHeader).toContain(theme.fg("error", "⊗"));
+		// A settled row draws its state's light: ◐ means running only.
+		expect(header.startsWith("✗ Bash(make)")).toBe(true);
+		expect(rawHeader).toContain(theme.fg("error", "✗"));
 		expect(result).toContain("⎿  Error: exit 1 · 1 line");
 		expect(raw).toContain(theme.fg("error", "boom!"));
 	});
@@ -83,12 +83,11 @@ describe("core bash tool row outcome", () => {
 	});
 
 	test("shows no outcome mark while the command still runs", () => {
-		// The running light steps up a green ramp with the clock's frame time; at the start of a step cycle it is the
-		// theme's own `success` green.
+		// The running light steps through SPINNER.phase (◐◓◑◒) in `accent` every 120ms; at t=0 its frame is ◐.
 		vi.useFakeTimers({ toFake: ["Date"], now: 0 });
 		try {
 			const { result, rawHeader } = row("partial", { isPartial: true });
-			expect(rawHeader).toContain(theme.fg("success", "⏺"));
+			expect(rawHeader).toContain(theme.fg("accent", "◐"));
 			for (const glyph of [GLYPH.done, GLYPH.failed, GLYPH.stopped]) expect(result).not.toContain(glyph);
 			expect(result).toContain("running · 1 line");
 		} finally {

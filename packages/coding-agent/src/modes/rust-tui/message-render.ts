@@ -55,10 +55,10 @@ function withOrigin(message: ApplicationMessage): ApplicationMessage {
 	const label = message.customType ? (context?.label ?? customTypeLabel(message.customType)) : undefined;
 	const tone = message.role === "custom" ? toneOf(message.details) : undefined;
 	const hasShown = label !== undefined || context !== undefined || tone !== undefined;
+	const stripMarker = (raw: string) => (context?.label === "after compaction" ? withoutCompactionMarker(raw) : raw);
 	// What the host restored after a compaction shows without its marker (the model keeps it).
-	const shownText = (text: string) =>
-		context?.label === "after compaction" ? withoutCompactionMarker(displayOf(text).body) : displayOf(text).body;
-	if (!origin && shownText(message.text) === message.text) {
+	const shownBody = stripMarker(body);
+	if (!origin && shownBody === message.text) {
 		if (!hasShown) return message;
 		return {
 			...message,
@@ -68,7 +68,9 @@ function withOrigin(message: ApplicationMessage): ApplicationMessage {
 		};
 	}
 	const content = message.content?.map((block) =>
-		block.type === "text" ? { ...block, text: shownText(block.text) } : block,
+		block.type === "text"
+			? { ...block, text: block.text === message.text ? shownBody : stripMarker(displayOf(block.text).body) }
+			: block,
 	);
 	return {
 		...message,
@@ -76,7 +78,7 @@ function withOrigin(message: ApplicationMessage): ApplicationMessage {
 		...(context ? { collapse: context.collapse } : {}),
 		...(tone ? { tone } : {}),
 		...(origin ? { origin } : {}),
-		text: context?.label === "after compaction" ? withoutCompactionMarker(body) : body,
+		text: shownBody,
 		...(content ? { content } : {}),
 	};
 }

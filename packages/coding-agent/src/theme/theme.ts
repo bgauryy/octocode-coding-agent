@@ -30,13 +30,7 @@ export {
 	resolveThemeSetting,
 	setTerminalColors,
 } from "./theme-terminal.ts";
-export {
-	getEditorTheme,
-	getLanguageFromPath,
-	getMarkdownTheme,
-	getSelectListTheme,
-	highlightCode,
-} from "./theme-tui-helpers.ts";
+export { getLanguageFromPath, getMarkdownTheme, getSelectListTheme, highlightCode } from "./theme-tui-helpers.ts";
 
 // Global Theme Instance
 

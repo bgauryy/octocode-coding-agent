@@ -106,15 +106,21 @@ async function stopActiveWork(bridge: Bridge, state: SubmitState): Promise<Termi
 /** A default saved from `/model` or `/effort`: the settings and badges refresh, and a project value that wins is named. */
 function savedDefault(
 	bridge: Bridge,
-	command: { action: "setModel" | "setThinking"; scope?: "global" | "project"; level?: string },
+	command: { action: "setModel" | "setThinking"; scope?: "global" | "project" | "model"; level?: string },
 ): void {
 	bridge.settingsChanged();
 	const project = bridge.session.settingsManager.getProjectSettings();
 	if (command.action === "setThinking") {
-		bridge.status(`Default thinking level: ${command.level}`);
-		if (project.defaultThinkingLevel !== undefined && project.defaultThinkingLevel !== command.level)
+		const scopeLabel = command.scope === "model" ? " (this model)" : command.scope === "project" ? " (project)" : "";
+		bridge.status(`Default thinking level${scopeLabel}: ${command.level}`);
+		if (
+			command.scope !== "project" &&
+			command.scope !== "model" &&
+			project.defaultThinkingLevel !== undefined &&
+			project.defaultThinkingLevel !== command.level
+		)
 			bridge.notice(
-				`This project's defaultThinkingLevel (${project.defaultThinkingLevel}) takes precedence here; change it with /settings set --local.`,
+				`This project's defaultThinkingLevel (${project.defaultThinkingLevel}) takes precedence here; change it with /effort --set-default --local.`,
 				"warning",
 			);
 		return;
@@ -122,7 +128,7 @@ function savedDefault(
 	bridge.status("Default model saved");
 	if (command.scope !== "project" && (project.defaultModel !== undefined || project.defaultProvider !== undefined))
 		bridge.notice(
-			`This project's default model (${project.defaultProvider ?? "?"}/${project.defaultModel ?? "?"}) takes precedence here; change it with /settings set --local.`,
+			`This project's default model (${project.defaultProvider ?? "?"}/${project.defaultModel ?? "?"}) takes precedence here; change it with /model --set-default --local.`,
 			"warning",
 		);
 }

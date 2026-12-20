@@ -11,6 +11,7 @@ import { sessionChildren } from "../child-sessions/session-children.ts";
 import { agentCacheText } from "./agent-cache.ts";
 import { UserQuestions } from "../team/asks.ts";
 import { runningWorkOf } from "../shared/running-work.ts";
+import { checklistOf } from "../shared/checklist.ts";
 import { liveAgentsOf } from "../shared/team-spend.ts";
 import { agentTallyOf } from "../shared/agent-tally.ts";
 import { MergeReady } from "./merge-ready.ts";
@@ -105,7 +106,7 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 	const registerTool = options.registerTool ?? ((tool) => api.tools.register(tool));
 	const limits = options.limits ?? swarmLimits(process.env, undefined, api.settings?.maxPoolAtLoad);
 	registerAgentMessageRenderer(api); // Per registration: a replaced session starts clean.
-	const panel = new AgentsView(team, runningWorkOf(api), liveAgentsOf(api));
+	const panel = new AgentsView(team, runningWorkOf(api), liveAgentsOf(api), checklistOf(api));
 	const budgets = new RunningBudgets();
 	/** The one limit of pooled runs: the slot lane below waits on it and the runtime is started with it. */
 	const poolLimit = () =>
@@ -192,17 +193,10 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 		if (!event.isError && background.size > 0) runs.read.observe(event.toolName, event.input, ctx.cwd, event.details);
 		return undefined;
 	});
-	// When this session asked the user: an answer the parent gives right after one may be the user's.
 	const questions = new UserQuestions();
 	const overlapWarned = new Set<string>(); // Live agent and goal pairs the launch result named (`team/overlap.ts`): once each.
-	api.bus.on("tool_execution_start", async (event) => {
-		if (event.toolName === "askUser") questions.begin(event.toolCallId);
-		return undefined;
-	});
-	api.bus.on("tool_execution_end", async (event) => {
-		if (event.toolName === "askUser") questions.end(event.toolCallId);
-		return undefined;
-	});
+	api.bus.on("tool_execution_start", async (e) => void (e.toolName === "askUser" && questions.begin(e.toolCallId)));
+	api.bus.on("tool_execution_end", async (e) => void (e.toolName === "askUser" && questions.end(e.toolCallId)));
 	/** Runs `work` and, once it ends, records the run's session file and its questions to this session's agent. */
 	const record = <T>(run: Run, details: RunDetails, session: ChildSession, work: Promise<T>): Promise<T> =>
 		recordRun(
@@ -266,11 +260,15 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 	});
 	const stopStalls = registerIdleItems(api, team, runs, lingering);
 	api.bus.on("before_agent_start", async () => {
+		panel.noteTurnStart();
 		runs.graph?.turnStarted();
 		runs.groups.nextStep();
 		return undefined;
 	});
+	api.bus.on("agent_start", () => panel.noteTurnStart());
+	api.bus.on("agent_end", () => panel.noteTurnEnd());
 	api.bus.on("agent_settled", async () => {
+		panel.noteTurnEnd();
 		runs.reports.retryExhausted();
 		// What the coordinator planned this turn: the items that wait, followed until an outside change ends a prerequisite.
 		watch.sync();
@@ -321,10 +319,7 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 			panel.restoreFinished(gone.rows);
 		}
 		const root = scratchRoot(ctx.cwd);
-		setImmediate(() => {
-			void sweepScratch(root);
-			return undefined;
-		});
+		setImmediate(() => void sweepScratch(root));
 		void startNotices(event, ctx)
 			.then((notes) => {
 				for (const note of notes) if (ctx.hasUI) notify(ctx.ui, note.text, note.level);

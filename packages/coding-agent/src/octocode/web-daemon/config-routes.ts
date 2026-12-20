@@ -89,6 +89,8 @@ export interface ConfigRoutes {
 	 * token are not recorded: anyone who can reach the port could grow the log.
 	 */
 	auditRefused?: (code: "invalid" | "forbidden") => void;
+	/** Called after any configuration write succeeds so attached sessions reload live. */
+	onChanged?: () => void;
 }
 
 async function snapshot(routes: ConfigRoutes, repo: Repo, access: TokenAccess, reply: Reply): Promise<void> {
@@ -131,6 +133,7 @@ async function handleCredentialWrite(
 	}
 	const repoParam = url.searchParams.get("repoId");
 	const repo = repoParam ? routes.catalog.resolve(repoParam) : undefined;
+	routes.onChanged?.();
 	await snapshot(routes, repo, access, reply);
 }
 
@@ -153,6 +156,7 @@ async function handleProviderWrite(
 		return reply(500, { error: "The provider setting could not be saved." });
 	}
 	const repoParam = url.searchParams.get("repoId");
+	routes.onChanged?.();
 	await snapshot(routes, repoParam ? routes.catalog.resolve(repoParam) : undefined, access, reply);
 }
 
@@ -171,6 +175,7 @@ async function handleSignIn(req: http.IncomingMessage, routes: ConfigRoutes, rep
 	try {
 		const state = await routes.signIn(body);
 		if (!Value.Check(SignInStateSchema, state)) return reply(500, { error: "The sign-in state is invalid." });
+		if (body.action !== "status" && (state.status === "succeeded" || state.credentialSaved)) routes.onChanged?.();
 		reply(200, state);
 	} catch (error) {
 		if (error instanceof ConfigWriteError) return reply(error.status, { error: error.message });
@@ -295,23 +300,23 @@ export async function handleConfigRequest(
 		return true;
 	}
 	if (url.pathname === DAEMON_ROUTES.configHarness) {
-		await handlePanel(req, url, access, routes.catalog, HARNESS_PANEL(routes), reply);
+		await handlePanel(req, url, access, routes.catalog, HARNESS_PANEL(routes), reply, routes.onChanged);
 		return true;
 	}
 	if (url.pathname === DAEMON_ROUTES.configSecurity) {
-		await handlePanel(req, url, access, routes.catalog, SECURITY_PANEL(routes), reply);
+		await handlePanel(req, url, access, routes.catalog, SECURITY_PANEL(routes), reply, routes.onChanged);
 		return true;
 	}
 	if (url.pathname === DAEMON_ROUTES.configRunners) {
-		await handlePanel(req, url, access, routes.catalog, RUNNERS_PANEL(routes), reply);
+		await handlePanel(req, url, access, routes.catalog, RUNNERS_PANEL(routes), reply, routes.onChanged);
 		return true;
 	}
 	if (url.pathname === DAEMON_ROUTES.configResearch) {
-		await handlePanel(req, url, access, routes.catalog, RESEARCH_PANEL(routes), reply);
+		await handlePanel(req, url, access, routes.catalog, RESEARCH_PANEL(routes), reply, routes.onChanged);
 		return true;
 	}
 	if (url.pathname === DAEMON_ROUTES.configTools) {
-		await handlePanel(req, url, access, routes.catalog, TOOLS_PANEL(routes), reply);
+		await handlePanel(req, url, access, routes.catalog, TOOLS_PANEL(routes), reply, routes.onChanged);
 		return true;
 	}
 	if (url.pathname === DAEMON_ROUTES.configProviderTest) {
@@ -366,6 +371,7 @@ export async function handleConfigRequest(
 		else reply(500, { error: "The setting could not be saved." });
 		return true;
 	}
+	routes.onChanged?.();
 	await snapshot(routes, repo, access, reply);
 	return true;
 }

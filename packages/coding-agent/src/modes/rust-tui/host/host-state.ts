@@ -2,9 +2,7 @@
  * The InteractiveMode state its collaborator modules read and write through the host.
  */
 
-import type { AutocompleteProvider, Component, Container, Spacer, TUI, TuiMainScreen } from "@octocodeai/octocode-tui";
-import type * as TuiLayouts from "@octocodeai/octocode-tui";
-import type { UiStore } from "./state/store.ts";
+import type { AutocompleteProvider, Component, Container, ScrollView, Spacer, TUI } from "@octocodeai/octocode-tui";
 import type { AgentSession } from "../../../core/agent-session.ts";
 import type { AgentSessionRuntime } from "../../../core/agent-session-runtime.ts";
 import type { AutocompleteProviderFactory, EditorFactory, MarkdownTransformer } from "../../../core/features/index.ts";
@@ -12,10 +10,7 @@ import type { FooterDataProvider } from "../../../core/footer-data-provider.ts";
 import type { KeybindingsManager } from "../../../core/keybindings.ts";
 import type { SessionManager } from "../../../core/session-manager.ts";
 import type { CustomEditor } from "../../../theme/custom-editor.ts";
-import type { DialogEditorComponent } from "./components/dialog-editor.ts";
 import type { DialogInputComponent } from "../../../theme/dialog-input.ts";
-import type { DialogSelectorComponent } from "./components/dialog-selector.ts";
-import type { SessionStatusReporter } from "./program-status-reporter.ts";
 import type { ActiveEditor, InteractiveModeOptions } from "./types.ts";
 import type { SettingsManager } from "../../../core/settings-manager.ts";
 
@@ -38,9 +33,7 @@ export interface InteractiveModeState {
 	readonly editorContainer: Container;
 	/** Entries a transcript rebuild already drew; their `entry_appended` announcement, which can follow it, draws nothing. */
 	readonly entriesRenderedByRebuild: Set<string>;
-	editorDialog: DialogEditorComponent | undefined;
 	inputDialog: DialogInputComponent | undefined;
-	selectorDialog: DialogSelectorComponent | undefined;
 	readonly featureTerminalInputSubscriptions: Set<{
 		handler: (data: string) => { consume?: boolean; data?: string } | undefined;
 		unsubscribe: () => void;
@@ -59,8 +52,6 @@ export interface InteractiveModeState {
 	readonly onRightClickPaste: () => void;
 	readonly options: InteractiveModeOptions;
 	readonly pendingMessagesContainer: Container;
-	readonly programStatus: SessionStatusReporter;
-	renderer: TuiMainScreen;
 	readonly runtimeHost: AgentSessionRuntime;
 	readonly session: AgentSession;
 	readonly sessionManager: SessionManager;
@@ -68,8 +59,7 @@ export interface InteractiveModeState {
 	signalCleanupHandlers: Array<() => void>;
 	readonly skillCommands: Map<string, string>;
 	readonly statusContainer: Container;
-	readonly uiStore: UiStore;
-	transcriptScrollView: TuiLayouts.ScrollView | undefined;
+	transcriptScrollView: ScrollView | undefined;
 	readonly ui: TUI;
 	unsubscribe: (() => void) | undefined;
 	readonly version: string;

@@ -251,12 +251,34 @@ it("opens the daemon page in the default browser when web.window is browser", as
 	const ctx = { hasUI: true, ui: { notify: vi.fn() } } as never;
 	const opener = daemonOpener(
 		{ ensure: async () => ({ sessionId: "s1", port: 1, close: async () => undefined }) },
-		{ env: {}, window: () => "browser" },
+		{ env: { DISPLAY: ":0" }, window: () => "browser" },
 	);
-	await opener(ctx, "activity");
+	await opener(ctx, "settings", undefined, "providers");
 	expect(openTarget).toHaveBeenCalledOnce();
 	const url = new URL(vi.mocked(openTarget).mock.calls[0]?.[0] ?? "");
 	expect(url.origin).toBe("http://127.0.0.1:7");
 	expect(url.searchParams.get("s")).toBe("s1");
+	expect(url.searchParams.get("view")).toBe("settings");
+	expect(url.searchParams.get("section")).toBe("providers");
 	expect(url.href).not.toContain("tok");
+});
+
+it("prints the clickable address instead of spawning a browser over SSH", async () => {
+	vi.mocked(openTarget).mockClear();
+	vi.stubEnv(OPEN_BROWSER_ENV, "1");
+	const notify = vi.fn();
+	const ctx = { hasUI: true, ui: { notify } } as never;
+	const open = vi.fn();
+	const opener = daemonOpener(
+		{ ensure: async () => ({ sessionId: "s1", port: 1, close: async () => undefined }) },
+		{ env: { SSH_CONNECTION: "10.0.0.1 50000 10.0.0.2 22" }, open },
+	);
+	const result = await opener(ctx, "settings", undefined, "mcp");
+	expect(open).not.toHaveBeenCalled();
+	expect(openTarget).not.toHaveBeenCalled();
+	expect(result.opened).toBe(false);
+	const message = String(notify.mock.calls[0]?.[0] ?? "");
+	expect(message).toContain("http://127.0.0.1:7/open/");
+	expect(message).toContain("view=settings");
+	expect(message).toContain("section=mcp");
 });

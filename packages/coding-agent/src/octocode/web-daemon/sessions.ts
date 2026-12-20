@@ -162,6 +162,12 @@ export class SessionRegistry {
 				void link.client.boardChanged().catch(() => undefined);
 	}
 
+	/** Tells every attached session that configuration changed, so each reloads settings and models live. */
+	configChanged(): void {
+		for (const link of this.links.values())
+			if (link.client?.connected) void link.client.configChanged().catch(() => undefined);
+	}
+
 	/** Sessions with a live attach connection, by attention (`byAttention`): needs you, working, failed, idle; newest first. */
 	list(): DaemonSession[] {
 		return [...this.links.values()]

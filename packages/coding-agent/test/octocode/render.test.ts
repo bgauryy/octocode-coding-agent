@@ -32,8 +32,8 @@ afterEach(() => {
 /** Tags each colour token, so a mark's colour reads in the text. */
 const tagged = { ...(theme as object), fg: (color: string, text: string) => `<${color}>${text}` } as never;
 
-/** A running row's light: the full ⏺, still with motion on or reduced. A row never draws a spinner frame. */
-const STILL_RUN = "⏺";
+/** A running row's light: still ◐ (`LIGHT_GLYPH.running`) in accent. A tool row never draws a spinner frame. */
+const STILL_RUN = "◐";
 
 describe("format helpers", () => {
 	it.each([
@@ -104,22 +104,20 @@ describe("toolHeader", () => {
 		expect(rendered(toolHeader(theme, row(), "Bash", "ls"))).toBe("○ Bash(ls)");
 	});
 
-	it("draws each phase as its light: grey, yellow, green while running and when done, red", () => {
+	it("draws each phase as its light: dim, warning, accent while running, success when done, error", () => {
 		vi.useFakeTimers();
 		const mark = (context: ReturnType<typeof row>, options?: { state: "waiting" }) =>
-			// ⏺ means running only: each settled phase draws its own circle (○ ◐ ◉ ⊗ ⊘), in its colour.
-			rendered(toolHeader(tagged, context, "Bash", "ls", options)).match(/^<(\w+)>[○◐⏺◉⊗⊘]/);
+			rendered(toolHeader(tagged, context, "Bash", "ls", options)).match(/^<(\w+)>[○◐◇●✗⊘]/);
 		try {
 			expect(mark(row())?.[1]).toBe("dim");
 			expect(mark(row({ executionStarted: true, toolCallId: "call-phase" }))?.[1]).toBe("warning");
 			void timed(async (_id: string) => ({ content: [] }))("call-phase");
 			const running = rendered(toolHeader(tagged, row({ executionStarted: true }), "Bash", "ls"));
-			// A tool row draws the shared state light: green while it runs and once its result returned, red on error.
-			expect(running).toMatch(new RegExp(`^<success>${STILL_RUN} `));
+			expect(running).toMatch(new RegExp(`^<accent>${STILL_RUN} `));
 			const done = rendered(
 				toolHeader(tagged, row({ executionStarted: true, isPartial: false, durationMs: 1_500 }), "Bash", "ls"),
 			);
-			expect(done).toContain("<success>◉");
+			expect(done).toContain("<success>●");
 			expect(running).toContain("· 0ms");
 			expect(done).toContain("· 1.5s");
 			expect(mark(row({ isPartial: false, isError: true }))?.[1]).toBe("error");
@@ -139,11 +137,11 @@ describe("toolHeader", () => {
 		const doneContext = { ...context, isPartial: false, durationMs: 1_900 };
 		const done = toolHeader(theme, { ...doneContext, lastComponent: header }, "Bash", "sleep 2");
 		expect(done).toBe(header);
-		expect(rendered(done)).toBe("◉ Bash(sleep 2) · 1.9s");
+		expect(rendered(done)).toBe("● Bash(sleep 2) · 1.9s");
 		expect(context.state.ticking).toBe(false);
 		vi.advanceTimersByTime(5_000);
 		expect(context.invalidate).toHaveBeenCalledTimes(2);
-		expect(rendered(toolHeader(theme, doneContext, "Bash", "sleep 2"))).toBe("◉ Bash(sleep 2) · 1.9s");
+		expect(rendered(toolHeader(theme, doneContext, "Bash", "sleep 2"))).toBe("● Bash(sleep 2) · 1.9s");
 	});
 
 	it("ticks every running row on its own: an older row keeps its time while a newer one runs", () => {
@@ -188,11 +186,11 @@ describe("toolHeader", () => {
 		vi.useFakeTimers();
 		try {
 			const context = row({ executionStarted: true, toolCallId: "call-wait" });
-			expect(rendered(toolHeader(theme, context, "Bash", "ls"))).toBe("◐ Bash(ls) · waiting");
+			expect(rendered(toolHeader(theme, context, "Bash", "ls"))).toBe("◇ Bash(ls) · waiting");
 			vi.advanceTimersByTime(5_000);
 			// Nothing to tick while waiting.
 			expect(context.invalidate).not.toHaveBeenCalled();
-			expect(rendered(toolHeader(theme, context, "Bash", "ls"))).toBe("◐ Bash(ls) · waiting");
+			expect(rendered(toolHeader(theme, context, "Bash", "ls"))).toBe("◇ Bash(ls) · waiting");
 			const run = timed(async (_id: string) => {
 				await new Promise((resolve) => setTimeout(resolve, 2_000));
 				return { content: [] };
@@ -210,7 +208,7 @@ describe("toolHeader", () => {
 			);
 			// Octocode's duration (the run only) matches the live clock.
 			expect(rendered(toolHeader(theme, { ...context, isPartial: false, durationMs: 2_000 }, "Bash", "ls"))).toBe(
-				"◉ Bash(ls) · 2s",
+				"● Bash(ls) · 2s",
 			);
 		} finally {
 			stopRowTimers();
@@ -275,10 +273,9 @@ describe("toolHeader", () => {
 			{ meta: "bg" },
 		);
 		const text = rendered(header, 40);
-		// A failed row draws ⊗ in red: ⏺ means running only.
-		expect(text.startsWith("⊗ Web(xxx")).toBe(true);
+		expect(text.startsWith("✗ Web(xxx")).toBe(true);
 		const red = rendered(toolHeader(tagged, row({ isPartial: false, isError: true }), "Web", "x"));
-		expect(red).toContain("<error>⊗");
+		expect(red).toContain("<error>✗");
 		expect(text.endsWith(") · bg · 1.5s")).toBe(true);
 		expect(visibleWidth(text)).toBeLessThanOrEqual(40);
 	});
@@ -290,7 +287,7 @@ describe("toolHeader", () => {
 
 	it("shows native duration immediately for restored rows without a result-driven redraw", async () => {
 		const context = row({ isPartial: false, durationMs: 1_200 });
-		expect(rendered(toolHeader(theme, context, "Read", "a.ts"))).toBe("◉ Read(a.ts) · 1.2s");
+		expect(rendered(toolHeader(theme, context, "Read", "a.ts"))).toBe("● Read(a.ts) · 1.2s");
 		resultBlock(theme, context, { summary: "Read 3 lines" });
 		await Promise.resolve();
 		expect(context.invalidate).not.toHaveBeenCalled();
@@ -298,20 +295,20 @@ describe("toolHeader", () => {
 
 	it("names a finished row's duration only from one second; a running row keeps its clock", () => {
 		for (const ms of [0, 21, 999]) {
-			expect(rendered(toolHeader(theme, row({ isPartial: false, durationMs: ms }), "Bash", "ls"))).toBe("◉ Bash(ls)");
+			expect(rendered(toolHeader(theme, row({ isPartial: false, durationMs: ms }), "Bash", "ls"))).toBe("● Bash(ls)");
 		}
 		expect(rendered(toolHeader(theme, row({ isPartial: false, durationMs: 1_000 }), "Bash", "ls"))).toBe(
-			"◉ Bash(ls) · 1s",
+			"● Bash(ls) · 1s",
 		);
 		expect(rendered(toolHeader(theme, row({ isPartial: false, durationMs: 125_000 }), "Bash", "ls"))).toBe(
-			"◉ Bash(ls) · 2m05s",
+			"● Bash(ls) · 2m05s",
 		);
 	});
 
 	it("does not invent completed durations when Octocode has no recorded timing", () => {
 		const context = row({ isPartial: false, state: { startedAt: Date.now() - 5_000, durationMs: 1_200 } });
-		expect(rendered(toolHeader(theme, context, "Read", "a.ts"))).toBe("◉ Read(a.ts)");
-		expect(rendered(toolHeader(theme, { ...context, durationMs: 0 }, "Read", "a.ts"))).toBe("◉ Read(a.ts)");
+		expect(rendered(toolHeader(theme, context, "Read", "a.ts"))).toBe("● Read(a.ts)");
+		expect(rendered(toolHeader(theme, { ...context, durationMs: 0 }, "Read", "a.ts"))).toBe("● Read(a.ts)");
 	});
 });
 
@@ -653,15 +650,15 @@ describe("interrupted rows and expandable prefaces", () => {
 		const state: ToolRow = {};
 		const invalidate = vi.fn();
 		const context = { isPartial: false, isError: true, executionStarted: true, state, invalidate };
-		expect(rendered(toolHeader(colored, context, "Bash", "sleep 9") as never)).toContain("<error>⊗");
+		expect(rendered(toolHeader(colored, context, "Bash", "sleep 9") as never)).toContain("<error>✗");
 		const body = rendered(resultBlock(colored, context, { summary: "Operation aborted" }));
-		// An interrupted row's text takes the stopped tone (`STATE_COLOR.stopped`), without the Error prefix.
-		expect(body).toContain("<error>Operation aborted");
+		// An interrupted row's text takes the stopped tone (`STATE_COLOR.stopped` = `muted`), without the Error prefix.
+		expect(body).toContain("<muted>Operation aborted");
 		expect(body).not.toContain("Error:");
 		await Promise.resolve();
 		expect(invalidate).toHaveBeenCalledTimes(1);
-		// The stopped light is red like the failed one, with its own glyph ⊘: the row's text says it was interrupted.
-		expect(rendered(toolHeader(colored, context, "Bash", "sleep 9") as never)).toContain("<error>⊘");
+		// The stopped light is muted with its own glyph ⊘, distinct from error ✗.
+		expect(rendered(toolHeader(colored, context, "Bash", "sleep 9") as never)).toContain("<muted>⊘");
 		// A real failure keeps its Error prefix and the red light.
 		const failed = rendered(
 			resultBlock(colored, { isPartial: false, isError: true, state: {} }, { summary: "exit 1" }),
@@ -673,10 +670,10 @@ describe("interrupted rows and expandable prefaces", () => {
 		const state: ToolRow = {};
 		const context = { isPartial: false, isError: true, executionStarted: true, state, invalidate: vi.fn() };
 		const body = rendered(resultBlock(colored, context, { summary: "Not run: the model response failed" }));
-		expect(body).toContain("<error>Not run: the model response failed");
+		expect(body).toContain("<muted>Not run: the model response failed");
 		expect(body).not.toContain("Error:");
 		await Promise.resolve();
-		expect(rendered(toolHeader(colored, context, "Bash", "ls") as never)).toContain("<error>⊘");
+		expect(rendered(toolHeader(colored, context, "Bash", "ls") as never)).toContain("<muted>⊘");
 	});
 
 	it("counts a preface apart from hidden body lines and shows it only when expanded", () => {
@@ -744,7 +741,7 @@ describe("tool row motion", () => {
 		toolHeader(theme, context, "Bash", "ls");
 		vi.advanceTimersByTime(MOTION.spinnerMs);
 		const done = { ...context, isPartial: false, durationMs: 1_500 };
-		expect(rendered(toolHeader(theme, done, "Bash", "ls"))).toBe("◉ Bash(ls) · 1.5s");
+		expect(rendered(toolHeader(theme, done, "Bash", "ls"))).toBe("● Bash(ls) · 1.5s");
 		expect(animationClock.isRunning()).toBe(false);
 		const calls = context.invalidate.mock.calls.length;
 		vi.advanceTimersByTime(5_000);
@@ -756,7 +753,7 @@ describe("tool row motion", () => {
 		toolHeader(theme, restored, "Read", "a.ts");
 		expect(animationClock.isRunning()).toBe(false);
 		const blocked = row({ isPartial: false });
-		expect(rendered(toolHeader(theme, blocked, "Agent", "x", { state: "waiting" }))).toMatch(/^◐ Agent\(x\)/);
+		expect(rendered(toolHeader(theme, blocked, "Agent", "x", { state: "waiting" }))).toMatch(/^◇ Agent\(x\)/);
 		expect(animationClock.isRunning()).toBe(false);
 	});
 
@@ -784,20 +781,19 @@ describe("tool row motion", () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(10_000);
 		const context = row({ executionStarted: true, toolCallId: "call-wait-bound" });
-		expect(rendered(toolHeader(tagged, context, "Bash", "ls"))).toContain("<warning>◐");
+		expect(rendered(toolHeader(tagged, context, "Bash", "ls"))).toContain("<warning>◇");
 		vi.advanceTimersByTime(10_000);
 		expect(context.invalidate).not.toHaveBeenCalled();
-		expect(rendered(toolHeader(theme, context, "Bash", "ls"))).toBe("◐ Bash(ls) · waiting");
+		expect(rendered(toolHeader(theme, context, "Bash", "ls"))).toBe("◇ Bash(ls) · waiting");
 	});
 
-	it("shows a row that waits for its checks or approval as a still yellow light, then the green running light when its run begins", () => {
+	it("shows a row that waits for its checks or approval as a still yellow light, then the accent running light when its run begins", () => {
 		vi.useFakeTimers();
 		const context = row({ executionStarted: true, toolCallId: "call-breathe" });
-		expect(rendered(toolHeader(tagged, context, "Bash", "ls"))).toContain("<warning>◐");
+		expect(rendered(toolHeader(tagged, context, "Bash", "ls"))).toContain("<warning>◇");
 		void timed(async (_id: string) => ({ content: [] }))("call-breathe");
-		// A running tool light is the green ⏺: the row draws no spinner frame.
 		expect(rendered(toolHeader(tagged, context, "Bash", "ls"))).toBe(
-			`<success>${STILL_RUN} <toolTitle>Bash<muted>(<muted>ls<muted>)<dim> · 0ms`,
+			`<accent>${STILL_RUN} <toolTitle>Bash<muted>(<muted>ls<muted>)<dim> · 0ms`,
 		);
 	});
 

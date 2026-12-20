@@ -1,10 +1,12 @@
+import { ELLIPSIS, GLYPH } from "@octocodeai/octocode-common/terminal-colors";
 import type { ProviderTestResult } from "@octocodeai/octocode-contracts/config";
 import { connectedProviders, testAll, testProvider } from "../../../octocode/subagents/provider-test.ts";
 import type { ProviderManagerHost } from "./provider-manager-host.ts";
 
 type TestView = Pick<ProviderManagerHost, "session" | "showStatus" | "showError" | "showWarning">;
 
-const mark = (result: ProviderTestResult) => (result.status === "ok" ? "✓" : result.status === "failed" ? "✗" : "–");
+const mark = (result: ProviderTestResult) =>
+	result.status === "ok" ? GLYPH.done : result.status === "failed" ? GLYPH.failed : GLYPH.range;
 const line = (result: ProviderTestResult) => `${mark(result)} ${result.name}: ${result.message}`;
 
 /**
@@ -14,7 +16,7 @@ const line = (result: ProviderTestResult) => `${mark(result)} ${result.name}: ${
  */
 export async function testProviderCredential(view: TestView, id: string, name: string): Promise<void> {
 	const { session } = view;
-	view.showStatus(`Testing ${name}…`);
+	view.showStatus(`Testing ${name}${ELLIPSIS}`);
 	const result = await testProvider({ runtime: session.modelRuntime, model: session.model }, id, name);
 	if (result.status === "skipped") view.showWarning(result.message);
 	else if (result.status === "ok") view.showStatus(line(result));
@@ -25,7 +27,7 @@ export async function testProviderCredential(view: TestView, id: string, name: s
 export async function testAllProviders(view: TestView): Promise<void> {
 	const { session } = view;
 	const count = connectedProviders(session.modelRuntime).length;
-	view.showStatus(`Testing ${count} provider${count === 1 ? "" : "s"} and the external agents…`);
+	view.showStatus(`Testing ${count} provider${count === 1 ? "" : "s"} and the external agents${ELLIPSIS}`);
 	const results = await testAll({ runtime: session.modelRuntime, model: session.model });
 	const text = results.map(line).join("\n");
 	if (results.length === 0) view.showWarning("No connected provider or external agent to test.");

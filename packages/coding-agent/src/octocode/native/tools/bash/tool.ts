@@ -4,7 +4,6 @@ import { renderPrompt } from "../../../../core/prompt-template.ts";
 import type { FeatureSetup, FeatureContext } from "../../../../core/features/index.ts";
 import { bashSessionEnv } from "../../../../core/tools/bash.ts";
 import { createBashToolDefinition } from "../../../../core/tools/index.ts";
-import { carrySavedOutput } from "../../../../core/tools/bash/stored-result.ts";
 import { type Subcommands, say } from "../../../shared/commands.ts";
 import { envFlag, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
 import { runningWorkOf } from "../../../shared/running-work.ts";
@@ -19,18 +18,17 @@ import { hostQuirkHint } from "../../../files/bash/host-hints.ts";
 import { shellTypeMisuse } from "../../../files/bash/shell-type.ts";
 import type { BashDetails } from "../../../files/outcome.ts";
 import { renderBashCall, renderBashResult } from "../../../files/render.ts";
-import { adoptFullOutput, CLAMP_NOTE, foregroundFailure, orphanNotice } from "../../../files/bash/results.ts";
 import {
-	beginVerification,
-	finishVerification,
-	foregroundReceipt,
-	pendingVerification,
-	verificationJson,
-	verificationText,
-} from "../../../files/bash/verification.ts";
+	CLAMP_NOTE,
+	finalizeForegroundResult,
+	foregroundFailure,
+	normalizeBashExitResult,
+	orphanNotice,
+} from "../../../files/bash/results.ts";
+import { beginVerification, finishVerification, pendingVerification } from "../../../files/bash/verification.ts";
 import { bashConcurrency, recordShellMutation } from "../../../files/bash/mutation.ts";
 import { timedTool } from "../../../render/rows.ts";
-import { asRecord, isRecord } from "@octocodeai/octocode-contracts/guards";
+import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import type { BashJob, JobExit } from "../../../files/bash-jobs/types.ts";
 import { JOB_TYPE } from "../../../shared/messages.ts";
 import { itemKey, wakeGateOf } from "../../../wake/gate.ts";
@@ -318,10 +316,17 @@ export function registerBashTool(
 						ctx,
 					);
 					const stray = group === undefined ? undefined : await strayNote(group);
+					const pipeFailure = pipes?.finish();
 					const quirk = raw.details?.exitCode ? hostQuirkHint(contentText(raw.content), params.command) : undefined;
-					const notices = [stray, pipes?.finish(), clamped ? `(${CLAMP_NOTE})` : undefined, quirk].filter(
+					const notices = [stray, pipeFailure, clamped ? `(${CLAMP_NOTE})` : undefined, quirk].filter(
 						(note) => note !== undefined,
 					);
+					const normalized = normalizeBashExitResult(raw, {
+						command: params.command,
+						pipeFailure,
+						verifying: Boolean(verification),
+						allowPipeline: settings.type === "bash",
+					});
 					// For the model only, so it stays out of `notices`, which the terminal shows.
 					const hint =
 						settings.type === "bash" && !raw.details?.exitCode
@@ -331,49 +336,13 @@ export function registerBashTool(
 					const waitHint = settings.type === "bash" ? sleepHint(params.command, timer) : undefined;
 					const notes = [...notices, ...(hint ? [hint] : []), ...(waitHint ? [waitHint] : [])].join("\n\n");
 					const result = notes
-						? { ...raw, content: [{ type: "text" as const, text: `${contentText(raw.content)}\n\n${notes}` }] }
-						: raw;
+						? {
+								...normalized,
+								content: [{ type: "text" as const, text: `${contentText(normalized.content)}\n\n${notes}` }],
+							}
+						: normalized;
 					const details: BashDetails = { ...result.details, ...(notices.length ? { notices } : {}) };
-					const completed = (value: typeof result, finalDetails: BashDetails) => {
-						if (!verification) return { ...value, details: finalDetails };
-						const output = value.structuredContent;
-						const receipt = foregroundReceipt(verification, endedBy, output, finalDetails);
-						const structuredContent = { ...asRecord(output), verification: verificationJson(receipt) };
-						carrySavedOutput(output, structuredContent);
-						return {
-							...value,
-							content: [
-								{
-									type: "text" as const,
-									text: [contentText(value.content), verificationText(receipt)].filter(Boolean).join("\n\n"),
-								},
-							],
-							structuredContent,
-							details: {
-								...finalDetails,
-								verification: receipt,
-								notices: [...(finalDetails.notices ?? []), verificationText(receipt)].filter(Boolean),
-							},
-						};
-					};
-					if (!details.fullOutputPath) return completed(result, details);
-					const moved = adoptFullOutput(contentText(result.content), details.fullOutputPath, jobs.logDir());
-					if (!moved.path) return completed(result, details);
-					const output = result.structuredContent;
-					const structured =
-						isRecord(output) && output.full_output_path
-							? { structuredContent: { ...output, full_output_path: moved.path } }
-							: {};
-					// The saved output moved: storing the result refers to it where it is now, without reading it.
-					carrySavedOutput(output, structured.structuredContent ?? asRecord(output), moved.path);
-					return completed(
-						{
-							...result,
-							...structured,
-							content: [{ type: "text" as const, text: moved.text }],
-						},
-						{ ...details, fullOutputPath: moved.path },
-					);
+					return finalizeForegroundResult(result, details, { logDir: jobs.logDir(), verification, endedBy });
 				} catch (error) {
 					pipes?.finish();
 					return foregroundFailure(error, {

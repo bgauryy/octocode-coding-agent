@@ -14,6 +14,7 @@ import {
 	U64_MAX,
 	type WarningEntry,
 } from "@octocodeai/octocode-contracts";
+import { setEmojiMarks } from "@octocodeai/octocode-common/terminal-colors";
 import {
 	detectMultiplexer,
 	getCapabilities,
@@ -91,6 +92,7 @@ export function hostSettings(
 	options: { verbose?: boolean } = {},
 ): TerminalHostSettings {
 	applyCapabilityOverrides(settings);
+	setEmojiMarks(settings.getEmojiMarks());
 	if (keybindings) setKeybindings(keybindings);
 	const wheel = settings.getFullscreenWheelScrollLines();
 	const screenReader = settings.isScreenReaderActive();

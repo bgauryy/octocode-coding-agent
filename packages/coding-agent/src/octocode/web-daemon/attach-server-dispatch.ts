@@ -30,6 +30,8 @@ export interface AttachSource {
 	tools?: () => AttachToolStates;
 	/** Repaints what the session shows of its board (the footer counts) after the daemon changed the board. */
 	boardChanged?: () => void;
+	/** Reloads settings, provider visibility, context budget and model facts after the daemon changed configuration. */
+	configChanged?: () => Promise<void> | void;
 }
 
 /** Everything a request needs from the daemon's connection, so the handler stays a plain function of the session. */
@@ -194,6 +196,9 @@ export async function answerAttachRequest(
 			return undefined;
 		case "backlog.changed":
 			source.boardChanged?.();
+			return undefined;
+		case "config.changed":
+			await source.configChanged?.();
 			return undefined;
 	}
 }

@@ -36,14 +36,14 @@ export function storedSilences(
 }
 
 /** A working line names one tool after `Running` or `Checking`; a working line without one waits on the model. */
-const TOOL_LINE = /^(?:⚠ )?(?:Running|Checking) (?!\d+ tools\b)(\S+)/;
+const TOOL_LINE = /^(?:(?:▲|⚠|!) )?(?:Running|Checking) (?!\d+ tools\b)(\S+)/;
 
 /** What the agent was waiting on when it went silent: the running tool, several tools, the model, or unknown. */
 export function silenceTool(activity: string | undefined): string {
 	if (!activity) return "unknown";
 	const tool = TOOL_LINE.exec(activity)?.[1];
 	if (tool) return tool.replace(/:$/, "");
-	return /^(?:⚠ )?Running \d+ tools\b/.test(activity) ? "several tools" : "model";
+	return /^(?:(?:▲|⚠|!) )?Running \d+ tools\b/.test(activity) ? "several tools" : "model";
 }
 
 /** The provider half of `provider/model`; the whole value when it has no provider. */

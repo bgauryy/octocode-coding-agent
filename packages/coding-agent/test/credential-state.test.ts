@@ -48,7 +48,7 @@ describe("credential state", () => {
 		};
 		const snapshot = await buildProviderSnapshot({ runtime: runtime as never, disabledProviders: [] });
 		const rows = providerRows(snapshot);
-		expect(rows.attention[0].badge).toBe("⚠ needs action");
+		expect(rows.attention[0].badge).toBe("▲ needs action");
 		expect(rows.attention[0].detail).toMatch(/expired · .*auth\.json · sign in again/);
 	});
 });

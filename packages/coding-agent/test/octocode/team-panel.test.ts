@@ -55,7 +55,7 @@ describe("agents panel", () => {
 		expect(shownWorking(member("peer-1a2b", { joinedAt: NOW - 1_000 }), NOW)).toBe(false);
 		const rows = widgetLines([member("me-0001"), fresh], "me-0001", NOW, theme, 120);
 		// The running light says it works; the mark is the only state shown, never a word.
-		expect(rows[1]).toBe(edge(120, " └ ⏺ general-1a2b", "1s"));
+		expect(rows[1]).toBe(edge(120, " └ ◐ general-1a2b", "1s"));
 		expect(rows).toHaveLength(2);
 		expect(rows.join("\n")).not.toMatch(/working|idle/);
 	});
@@ -113,7 +113,7 @@ describe("agents panel", () => {
 			48,
 		);
 		// Contract: narrow widths keep the same head row (the goal is cut first); the model shows only on a wide terminal.
-		expect(plain(rows)).toEqual([" 🦑 main ○", " └ ⏺ research-a · Investigate Investigate I…  1m"]);
+		expect(plain(rows)).toEqual([" 🦑 main ○", " └ ◐ research-a · Investigate Investigate I…  1m"]);
 		expect(rows.join("\n")).not.toMatch(/\b(age|working)\b/);
 		expect(rows.every((row) => visibleWidth(row) <= 48)).toBe(true);
 	});
@@ -122,12 +122,12 @@ describe("agents panel", () => {
 		const agents = [member("research-a", { parentId: "main", status: "working", goal: "Inspect ".repeat(20) })];
 		const wide = plain(widgetLines(agents, "main", NOW, theme, 80));
 		const [head] = groupOf(wide, "research-a");
-		expect(head).toMatch(/^ └ ⏺ research-a · Inspect Inspect .*… {2}1m$/);
+		expect(head).toMatch(/^ └ ◐ research-a · Inspect Inspect .*… {2}1m$/);
 		expect(wide).toHaveLength(2);
 		expect(widgetLines(agents, "main", NOW + 5_000, theme, 80)[1]).toMatch(/ {2}1m05s$/);
 		expect(plain(widgetLines(agents, "main", NOW, theme, 32))).toEqual([
 			" 🦑 main ○",
-			" └ ⏺ research-a · Inspect I…  1m",
+			" └ ◐ research-a · Inspect I…  1m",
 		]);
 	});
 
@@ -146,12 +146,12 @@ describe("agents panel", () => {
 		for (const width of [56, 52, 48]) {
 			const lines = plain(widgetLines([busy], "main", NOW, theme, width));
 			expect(lines).toHaveLength(3);
-			expect(lines[1]).toMatch(/^ └ ⏺ researcher-with-a-r… +researcher-….* {2}1m$/);
+			expect(lines[1]).toMatch(/^ └ ◐ researcher-with-a-r… +researcher-….* {2}1m$/);
 			expect(visibleWidth(lines[1])).toBe(width);
 			expect(lines[2]).toBe("     ⎿ localFetch x.ts");
 		}
 		const [wideHead, wideActivity] = groupOf(widgetLines([busy], "main", NOW, theme, 100), "researcher-with-a-r");
-		expect(wideHead).toBe(edge(100, " └ ⏺ researcher-with-a-r…  researcher-… · Inspect things", "1m"));
+		expect(wideHead).toBe(edge(100, " └ ◐ researcher-with-a-r…  researcher-… · Inspect things", "1m"));
 		expect(wideActivity).toBe("     ⎿ localFetch x.ts");
 	});
 
@@ -222,11 +222,11 @@ describe("agents panel", () => {
 		expect(squash(lines[0])).toBe(" 🦑 main-aaaaaa ○");
 		// The head says who, what, elapsed time, tokens and cost; the action and detail cells are on the row under it.
 		expect(squash(lines[1])).toBe(
-			" ├ ⏺ researcher-3fa9 researcher · Find where tools register 2m14s · 15k tok · ≈$0.04",
+			" ├ ◐ researcher-3fa9 researcher · Find where tools register 2m14s · 15k tok · ≈$0.04",
 		);
 		expect(squash(lines[2])).toBe(" │ ⎿ localSearch registerTool claude-opus-4-5 · 12 tool calls");
 		// A grandchild sits under its parent with the tree line beside it.
-		expect(squash(lines[3])).toBe(" │ └ ⏺ general-77aa 5s");
+		expect(squash(lines[3])).toBe(" │ └ ◐ general-77aa 5s");
 		expect(squash(lines[4])).toBe(" │ ⎿ bash yarn test claude-haiku-4-5 · 1 tool call");
 		// The waiting messages close the goal cell; the locks are on the detail row.
 		expect(squash(lines[5])).toBe(" └ ○ reviewer-a1b2 reviewer · Review the diff ✉ 1 idle · 5k tok");
@@ -250,18 +250,18 @@ describe("agents panel", () => {
 		// tool-call cells of an open agent join the `⎿` row from 120 columns.
 		const wide = at(120);
 		expect(wide.head).toBe(
-			edge(120, " ├ ⏺ researcher-3fa9  researcher   · Find where tools register", "2m14s · 15k tok · ≈$0.04"),
+			edge(120, " ├ ◐ researcher-3fa9  researcher   · Find where tools register", "2m14s · 15k tok · ≈$0.04"),
 		);
 		expect(wide.below[0]).toBe(edge(120, " │   ⎿ localSearch registerTool", "claude-opus-4-5 · 12 tool calls"));
 		const medium = at(70);
-		expect(medium.head).toMatch(/^ ├ ⏺ researcher-3fa9  researcher +· Find .*… {2}2m14s · 15k tok( · ≈\$0\.04)?$/);
+		expect(medium.head).toMatch(/^ ├ ◐ researcher-3fa9  researcher +· Find .*… {2}2m14s · 15k tok( · ≈\$0\.04)?$/);
 		expect(medium.below[0]).toBe(" │   ⎿ localSearch registerTool");
 		const narrow = at(60);
-		expect(narrow.head).toMatch(/^ ├ ⏺ researcher-3fa9  researcher +· .*2m14s · 15k tok( · ≈\$0\.04)?$/);
+		expect(narrow.head).toMatch(/^ ├ ◐ researcher-3fa9  researcher +· .*2m14s · 15k tok( · ≈\$0\.04)?$/);
 		expect(narrow.below[0]).toBe(" │   ⎿ localSearch registerTool");
 		expect(narrow.lines.join("\n")).toMatch(/reviewer-a1b2 +reviewer.*✉ 1/);
 		const compact = at(56);
-		expect(compact.head).toMatch(/^ ├ ⏺ researcher-3fa9  researcher +.*2m14s · 15k tok( · ≈\$0\.04)?$/);
+		expect(compact.head).toMatch(/^ ├ ◐ researcher-3fa9  researcher +.*2m14s · 15k tok( · ≈\$0\.04)?$/);
 		expect(compact.lines[2]).toBe(" │   ⎿ localSearch registerTool");
 		expect(compact.lines.join("\n")).toMatch(/ └ ○ reviewer-a1b2 +reviewer +.*✉ 1/);
 	});
@@ -281,12 +281,12 @@ describe("agents panel", () => {
 		});
 		const lines = widgetLines([member("main-aaaaaa"), busy], "main-aaaaaa", NOW, theme, 70);
 		const [row, stats] = groupOf(lines, "glowing-prawn");
-		expect(row).toBe(edge(70, " └ ⏺ glowing-prawn · ask parent a color, sleep, report", "5s · 410 tok"));
+		expect(row).toBe(edge(70, " └ ◐ glowing-prawn · ask parent a color, sleep, report", "5s · 410 tok"));
 		// Below 120 columns the action row carries no detail cells: the action stays whole and under the name.
 		expect(stats).toBe("     ⎿ Running shell: sleep 25");
 		const wide = widgetLines([member("main-aaaaaa"), busy], "main-aaaaaa", NOW, theme, 200);
 		expect(groupOf(wide, "glowing-prawn")[0]).toBe(
-			edge(200, " └ ⏺ glowing-prawn · ask parent a color, sleep, report", "5s · 410 tok"),
+			edge(200, " └ ◐ glowing-prawn · ask parent a color, sleep, report", "5s · 410 tok"),
 		);
 		expect(wide.some((line) => line.includes("⎿ Running shell: sleep 25"))).toBe(true);
 	});
@@ -306,7 +306,7 @@ describe("agents panel", () => {
 		// The root row has no tally: each agent's mark says its state, and `left` is on the departed agent's ⎿ line.
 		expect(lines).toEqual([
 			" 🦑 main-aaaaaa ○",
-			edge(120, " ├ ⏺ wobbly-siphon", "1m"),
+			edge(120, " ├ ◐ wobbly-siphon", "1m"),
 			edge(120, " └ ○ sly-crab", "15s"),
 			"     ⎿ left",
 		]);

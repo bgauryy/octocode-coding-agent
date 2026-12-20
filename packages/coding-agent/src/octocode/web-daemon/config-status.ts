@@ -19,11 +19,13 @@ import { Value } from "typebox/value";
 import {
 	CONFIG_PROTOCOL_VERSION,
 	CONFIG_SETTING_KEYS,
+	ModelOverrideEntrySchema,
 	ProviderIdSchema,
 	deriveAgentRoute,
 	type ConfigSetting,
 	type ConfigSnapshot,
 	type CredentialSourceStatus,
+	type ModelOverrideEntry,
 	type ProviderAuthMethods,
 	type ProviderCredentialStatus,
 	type SettingsFileError,
@@ -280,10 +282,56 @@ function settingRows(manager: SettingsManager): ConfigSetting[] {
 			const fallback = { value: manager.getRequestsPerMinute(), default: SETTINGS_DEFAULTS.requestsPerMinute };
 			return { key, ...fallback, source: validLimit(global[key]) ? "global" : "default" };
 		}
+		if (key === "contextBudget") {
+			if (project.contextBudget !== undefined) {
+				return { key, value: project.contextBudget, default: SETTINGS_DEFAULTS.contextBudget, source: "workspace" };
+			}
+			if (global.contextBudget !== undefined) {
+				return { key, value: global.contextBudget, default: SETTINGS_DEFAULTS.contextBudget, source: "global" };
+			}
+			return {
+				key,
+				value: SETTINGS_DEFAULTS.contextBudget,
+				default: SETTINGS_DEFAULTS.contextBudget,
+				source: "default",
+			};
+		}
+		if (key === "subagents.models.small" || key === "subagents.models.medium" || key === "subagents.models.large") {
+			const purpose = key.slice("subagents.models.".length) as "small" | "medium" | "large";
+			const value = manager.getSubagentModelRoute(purpose);
+			return value !== undefined ? { key, value, source: "global" } : { key, source: "default" };
+		}
 		if (project[key] !== undefined) return { key, value: project[key], source: "workspace" };
 		if (global[key] !== undefined) return { key, value: global[key], source: "global" };
 		return { key, source: "default" };
 	});
+}
+
+function modelOverrideRows(manager: SettingsManager, trusted: boolean): ModelOverrideEntry[] {
+	const scopes = [
+		["global", manager.getGlobalSettings()] as const,
+		...(trusted ? ([["workspace", manager.getProjectSettings()]] as const) : []),
+	];
+	const rows: ModelOverrideEntry[] = [];
+	for (const [scope, settings] of scopes) {
+		const levels = settings.modelThinkingLevels ?? {};
+		const budgets = settings.modelContextBudgets ?? {};
+		const models = [...new Set([...Object.keys(levels), ...Object.keys(budgets)])].sort((a, b) => a.localeCompare(b));
+		for (const model of models) {
+			const thinkingLevel = levels[model];
+			const contextBudget = budgets[model];
+			const entry = {
+				model,
+				scope,
+				...(thinkingLevel ? { thinkingLevel } : {}),
+				...(contextBudget !== undefined ? { contextBudget } : {}),
+			};
+			if ((thinkingLevel || contextBudget !== undefined) && Value.Check(ModelOverrideEntrySchema, entry)) {
+				rows.push(entry);
+			}
+		}
+	}
+	return rows.slice(0, 256);
 }
 
 export async function buildConfigSnapshot(options: ConfigStatusOptions): Promise<ConfigSnapshot> {
@@ -322,6 +370,8 @@ export async function buildConfigSnapshot(options: ConfigStatusOptions): Promise
 		trusted,
 	});
 
+	const modelOverrides = modelOverrideRows(manager, trusted);
+
 	return {
 		protocolVersion: CONFIG_PROTOCOL_VERSION,
 		generatedAt: Date.now(),
@@ -332,6 +382,7 @@ export async function buildConfigSnapshot(options: ConfigStatusOptions): Promise
 		sources: origins.sources,
 		...(credentialsError ? { credentialsError: clipText(credentialsError, 400) } : {}),
 		settings: settingRows(manager),
+		...(modelOverrides.length > 0 ? { modelOverrides } : {}),
 		...(settingsErrors.length > 0 ? { settingsErrors: settingsErrors.slice(0, 4) } : {}),
 		...(routes ? { routes } : {}),
 		...(options.cwd !== undefined

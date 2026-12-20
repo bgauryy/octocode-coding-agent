@@ -1,3 +1,4 @@
+import { GLYPH } from "@octocodeai/octocode-common/terminal-colors";
 import {
 	Editor,
 	type EditorOptions,
@@ -76,7 +77,7 @@ export class CustomEditor extends Editor {
 		let statusWidth = visibleWidth(status);
 		if (statusWidth === 0) return super.renderTopBorder(width, hiddenLineCount);
 
-		const overflowLabel = hiddenLineCount > 0 ? ` ↑ ${hiddenLineCount} more ` : undefined;
+		const overflowLabel = hiddenLineCount > 0 ? ` ${GLYPH.up} ${hiddenLineCount} more ` : undefined;
 		const overflowLabelWidth = overflowLabel ? visibleWidth(overflowLabel) : 0;
 		const overflowStart = Math.floor((width - overflowLabelWidth) / 2);
 		const canFitOverflow = () =>
@@ -90,25 +91,29 @@ export class CustomEditor extends Editor {
 		if (canFitOverflow()) {
 			const leftBlockWidth = 3 + statusWidth + 1;
 			return (
-				this.borderColor("── ") +
+				this.borderColor(`${GLYPH.rule.repeat(2)} `) +
 				status +
 				this.borderColor(
-					` ${"─".repeat(overflowStart - leftBlockWidth)}${overflowLabel}${"─".repeat(width - overflowStart - overflowLabelWidth)}`,
+					` ${GLYPH.rule.repeat(overflowStart - leftBlockWidth)}${overflowLabel}${GLYPH.rule.repeat(width - overflowStart - overflowLabelWidth)}`,
 				)
 			);
 		}
 
 		if (width >= statusWidth + 5) {
-			return this.borderColor("── ") + status + this.borderColor(` ${"─".repeat(width - statusWidth - 4)}`);
+			return (
+				this.borderColor(`${GLYPH.rule.repeat(2)} `) +
+				status +
+				this.borderColor(` ${GLYPH.rule.repeat(width - statusWidth - 4)}`)
+			);
 		}
 
 		status = this.workingStatusIndicator.renderSpinnerInBorder(width);
 		statusWidth = visibleWidth(status);
 		const prefixWidth = Math.min(3, Math.max(0, width - statusWidth));
 		return (
-			this.borderColor("─".repeat(prefixWidth)) +
+			this.borderColor(GLYPH.rule.repeat(prefixWidth)) +
 			status +
-			this.borderColor("─".repeat(Math.max(0, width - prefixWidth - statusWidth)))
+			this.borderColor(GLYPH.rule.repeat(Math.max(0, width - prefixWidth - statusWidth)))
 		);
 	}
 

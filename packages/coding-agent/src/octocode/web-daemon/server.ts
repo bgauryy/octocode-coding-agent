@@ -43,53 +43,13 @@ const SCOPE_ID = /^[\w.-]{1,128}$/;
 const MAX_LISTED = 200;
 const ADMIN_PREFIX = "/api/admin/";
 
-export interface DaemonServerOptions {
+export interface DaemonServerOptions extends Omit<ConfigRoutes, "catalog"> {
 	env: NodeJS.ProcessEnv;
 	page?: DaemonPage;
 	/** Called on each sign of use (a tab, an attached session, an authenticated request) so the idle timer restarts. */
 	onActivity: () => void;
 	/** The idle limit the caller enforces, reported in the authenticated health answer so `/web` can say it. */
 	idleMinutes?: number;
-	/** Builds the configuration answer for `GET /api/config`; the caller validates its shape. */
-	config: ConfigRoutes["config"];
-	/** Checks whether a complete running MCP registry is available before showing the add form. */
-	mcpAddStatus?: ConfigRoutes["mcpAddStatus"];
-	/** Saves a validated MCP definition without starting or approving it. */
-	addMcp?: ConfigRoutes["addMcp"];
-	/** Applies a validated `POST /api/admin/config/settings` change to the settings files. */
-	writeSetting?: ConfigRoutes["writeSetting"];
-	/** Applies a validated `POST /api/admin/config/credentials` change; the command carries a key, so it is never logged. */
-	writeCredential?: ConfigRoutes["writeCredential"];
-	/** Applies a validated `POST /api/admin/config/providers` switch (a provider or the Pi source on or off). */
-	writeProvider?: ConfigRoutes["writeProvider"];
-	/** Runs a validated `POST /api/admin/config/providers/test`; the reply is a `ProviderTestReport`. */
-	testProviders?: ConfigRoutes["testProviders"];
-	/** Runs a validated `POST /api/admin/config/signin` command; the reply is a `SignInState`. */
-	signIn?: ConfigRoutes["signIn"];
-	/** Lists the Harness panel's switches (`GET /api/admin/config/harness`). */
-	harness?: ConfigRoutes["harness"];
-	/** Scans one harness switch before it is written (`GET /api/admin/config/harness/preview`). */
-	previewHarness?: ConfigRoutes["previewHarness"];
-	/** Applies a validated `POST /api/admin/config/harness` switch. */
-	writeHarness?: ConfigRoutes["writeHarness"];
-	/** Lists the Security panel's reviewed items (`GET /api/admin/config/security`). */
-	security?: ConfigRoutes["security"];
-	/** Applies a validated `POST /api/admin/config/security` approve, deny or forget. */
-	writeSecurity?: ConfigRoutes["writeSecurity"];
-	/** Lists the research settings (`GET /api/admin/config/research`). */
-	research?: ConfigRoutes["research"];
-	/** Applies a validated `POST /api/admin/config/research` set or unset. */
-	writeResearch?: ConfigRoutes["writeResearch"];
-	/** Lists the External agents panel's runners (`GET /api/admin/config/runners`). */
-	runners?: ConfigRoutes["runners"];
-	/** Applies a validated `POST /api/admin/config/runners` command. */
-	writeRunners?: ConfigRoutes["writeRunners"];
-	/** Lists the Tools panel's rows (`GET /api/admin/config/tools`). */
-	tools?: ConfigRoutes["tools"];
-	/** Applies a validated `POST /api/admin/config/tools` pin. */
-	writeTools?: ConfigRoutes["writeTools"];
-	/** Records a credential request refused before it reached `writeCredential`; see `ConfigRoutes.auditRefused`. */
-	auditRefused?: ConfigRoutes["auditRefused"];
 	/** Opens a page in the user's browser for `GET /item/<workspace>/<id>` and `/item/<id>`; false when no browser could open. Without it that route is not served. */
 	openPage?: (url: string) => Promise<boolean>;
 	/** Asked by `POST /api/admin/drain`. */
@@ -219,6 +179,13 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
 		registry.boardChanged(repoId);
 		tabs.boardWritten(repoId);
 	};
+	const configOptions = {
+		...options,
+		onChanged: () => {
+			options.onChanged?.();
+			registry.configChanged();
+		},
+	};
 
 	const handle = async (req: http.IncomingMessage, res: http.ServerResponse, reply: Reply) => {
 		if (!ownHost(req, origin) || !ownOrigin(req, origin))
@@ -266,7 +233,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
 			if (!Value.Check(DaemonReposSchema, body)) return reply(500, { error: "Repository list is invalid" });
 			return reply(200, body);
 		}
-		if (await handleConfigRequest(req, url, access, { catalog, ...options }, reply)) return;
+		if (await handleConfigRequest(req, url, access, { catalog, ...configOptions }, reply)) return;
 		// Links carry capabilities: only the launch token may issue or revoke them.
 		if (url.pathname === DAEMON_ROUTES.remote) {
 			if (await handleRemoteRequest(req, reply, remote)) return;
@@ -296,7 +263,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
 				)
 			)
 				return;
-			if (await handleSessionSettings(req, scopedUrl, access, options, session, repo, reply)) return;
+			if (await handleSessionSettings(req, scopedUrl, access, configOptions, session, repo, reply)) return;
 			if (
 				await handleSessionRequest(req, scopedUrl, scope.id, session.client, reply, {
 					changed: () => void tabs.workspaceChanged(scope.id, true).catch(() => undefined),

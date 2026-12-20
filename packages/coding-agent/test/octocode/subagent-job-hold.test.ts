@@ -339,11 +339,16 @@ describe("a deliberate foreground wait on a command that never exits by itself",
 	});
 
 	it("still honours a deliberate wait on an ordinary command, and a plain tail", () => {
-		expect(foregroundPlan({ command: "make all", background: false, timeout: 600 }, 90, {})).toMatchObject({
+		expect(foregroundPlan({ command: "make all", background: false, timeout: 60 }, 90, {})).toMatchObject({
 			deliberate: true,
 			auto: false,
 		});
 		for (const command of ["tail -n 50 app.log", "tail -n 5 a.log && grep -f patterns b.log", "yarn watch-docs"])
-			expect(foregroundPlan({ command, background: false, timeout: 600 }, 90, {}).deliberate).toBe(true);
+			expect(foregroundPlan({ command, background: false, timeout: 60 }, 90, {}).deliberate).toBe(true);
+		// With the background threshold disabled, ordinary commands also honour longer deliberate waits up to deliberateMaxSeconds.
+		expect(foregroundPlan({ command: "make all", background: false, timeout: 600 }, 0, {})).toMatchObject({
+			deliberate: true,
+			auto: false,
+		});
 	});
 });

@@ -28,7 +28,14 @@ const receipt = (capacity: number, extra: Partial<AssistantMessage> = {}): Assis
 	...extra,
 });
 
-function fixture(options: { configured?: boolean; selected?: Model<string>; budget?: number | "full" } = {}) {
+function fixture(
+	options: {
+		configured?: boolean;
+		selected?: Model<string>;
+		budget?: number | "full";
+		modelBudgets?: Record<string, number | "full">;
+	} = {},
+) {
 	let id = "session-one";
 	const state = { model: options.selected ?? model };
 	const emit = vi.fn();
@@ -40,7 +47,10 @@ function fixture(options: { configured?: boolean; selected?: Model<string>; budg
 		isIdle: true,
 		isCompacting: false,
 		sessionManager: { getSessionId: () => id },
-		settingsManager: { getContextBudget: () => options.budget ?? 300_000 },
+		settingsManager: {
+			getContextBudget: () => options.budget ?? 300_000,
+			getModelContextBudget: (provider: string, id: string) => options.modelBudgets?.[`${provider}/${id}`],
+		},
 		modelRuntime: { getModel: () => model, hasContextWindowOverride: () => options.configured ?? false },
 	};
 	const control = new SessionContextCapacity({ session, emit } as unknown as Pick<
@@ -116,5 +126,35 @@ describe("observed context capacity", () => {
 		f.nextSession();
 		expect(f.control.limit()).toBe(200_000);
 		expect(f.state.model.contextWindow).toBe(180_000);
+	});
+});
+
+describe("saved context defaults", () => {
+	it("prefers the session choice, then the model's saved budget, then the global default", () => {
+		const modelBudgets: Record<string, number | "full"> = { "provider/alias": 128_000 };
+		const f = fixture({ budget: 150_000, modelBudgets });
+		// The per-model budget wins over the global one and skips its 90% margin.
+		expect(f.state.model.contextWindow).toBe(128_000);
+		f.control.set(64_000);
+		expect(f.state.model.contextWindow).toBe(64_000);
+		f.control.set();
+		expect(f.state.model.contextWindow).toBe(128_000);
+		modelBudgets["provider/alias"] = "full";
+		f.control.refresh();
+		expect(f.state.model.contextWindow).toBe(200_000);
+		delete modelBudgets["provider/alias"];
+		f.control.refresh();
+		expect(f.state.model.contextWindow).toBe(150_000);
+	});
+
+	it("refresh re-reads a changed default and tells listeners without a model switch", () => {
+		const modelBudgets: Record<string, number | "full"> = {};
+		const f = fixture({ modelBudgets });
+		expect(f.state.model.contextWindow).toBe(180_000);
+		f.emit.mockClear();
+		modelBudgets["provider/alias"] = 100_000;
+		f.control.refresh();
+		expect(f.state.model.contextWindow).toBe(100_000);
+		expect(f.emit).toHaveBeenCalledWith({ type: "session_context_changed" });
 	});
 });

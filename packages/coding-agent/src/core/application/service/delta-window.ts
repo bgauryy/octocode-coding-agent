@@ -63,19 +63,49 @@ class AppendRun {
 	}
 }
 
+const TOOL_CALL_ID_PATTERN = /"toolCallId"\s*:\s*"((?:[^"\\]|\\.)*)"/;
+
+function toolProgressCallId(info: ProjectionFrame): string | undefined {
+	if (info.kind !== "event" || !info.line.includes('"type":"tool.progress"')) return undefined;
+	return TOOL_CALL_ID_PATTERN.exec(info.line)?.[1];
+}
+
+/** Consecutive `tool.progress` snapshots of the same `toolCallId`: the latest replaces earlier snapshots in the window. */
+class ProgressRun {
+	readonly first: ProjectionFrame;
+	readonly toolCallId: string;
+	private last: ProjectionFrame;
+
+	constructor(first: ProjectionFrame, toolCallId: string) {
+		this.first = first;
+		this.last = first;
+		this.toolCallId = toolCallId;
+	}
+
+	add(next: ProjectionFrame, toolCallId: string): boolean {
+		if (toolCallId !== this.toolCallId || next.sequence !== this.last.sequence + 1) return false;
+		this.last = next;
+		return true;
+	}
+
+	frame(parse: (line: string) => ApplicationFrame): ApplicationFrame {
+		if (this.last === this.first) return parse(this.first.line);
+		return cacheApplicationFrame({ ...parse(this.last.line), fromSequence: this.first.sequence } as ApplicationFrame);
+	}
+}
+
 /**
- * Joins the appends of a stream that arrive within one window into one frame (`fromSequence` names the first), parsing
- * one line per frame sent, not one per delta. The first append after a quiet period goes out at once, so the first
- * token has no added latency; the appends after it wait for the window to end or for any other frame, which they never
- * overtake. A pending run is delivered, never dropped: by the timer, by the next other frame, by `flush` or by
- * `dispose`.
+ * Joins the appends of a stream (and consecutive `tool.progress` snapshots for the same `toolCallId`) that arrive within
+ * one window into one frame (`fromSequence` names the first), parsing one line per frame sent. The first frame after a
+ * quiet period goes out at once, so the first token/progress has no added latency; frames after it wait for the window
+ * to end or for any other frame, which they never overtake.
  */
 export class DeltaWindow {
 	private readonly send: (frame: ApplicationFrame) => void;
 	private readonly parse: (line: string) => ApplicationFrame;
 	private readonly onError: (error: unknown) => void;
 	private readonly windowMs: number;
-	private run: AppendRun | undefined;
+	private run: AppendRun | ProgressRun | undefined;
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private sentAt = Number.NEGATIVE_INFINITY;
 
@@ -91,15 +121,20 @@ export class DeltaWindow {
 		this.windowMs = windowMs;
 	}
 
-	/** A frame Rust made, with its meta: only plain appends wait in the window. */
+	/** A frame Rust made, with its meta: only plain appends and consecutive same-call `tool.progress` wait in the window. */
 	push(info: ProjectionFrame): void {
-		if (info.kind !== "delta") {
+		const progressId = info.kind === "delta" ? undefined : toolProgressCallId(info);
+		if (info.kind !== "delta" && progressId === undefined) {
 			this.flush();
 			this.send(this.parse(info.line));
 			return;
 		}
 		if (this.run) {
-			if (this.run.add(info)) return;
+			const joined =
+				this.run instanceof AppendRun
+					? info.kind === "delta" && this.run.add(info)
+					: progressId !== undefined && this.run.add(info, progressId);
+			if (joined) return;
 			this.flush();
 		}
 		const wait = this.sentAt + this.windowMs - Date.now();
@@ -108,7 +143,7 @@ export class DeltaWindow {
 			this.send(this.parse(info.line));
 			return;
 		}
-		this.run = new AppendRun(info);
+		this.run = info.kind === "delta" ? new AppendRun(info) : new ProgressRun(info, progressId!);
 		this.timer = setTimeout(() => {
 			this.timer = undefined;
 			try {

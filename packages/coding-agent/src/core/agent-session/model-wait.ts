@@ -21,10 +21,14 @@ export function modelWaitText(idleMs: number): string {
 	return `Model not answering for ${seconds(idleMs)}`;
 }
 
-/** A request waiting out its provider's rate-limit cool-down: whose, and until when (ms since the epoch). */
+/** A request waiting out its provider's rate-limit cool-down or SDK transport retry backoff. */
 export interface CooldownWait {
 	provider: string;
 	until: number;
+	attempt?: number;
+	maxAttempts?: number;
+	delayMs?: number;
+	reason?: string;
 }
 
 /** The line that says a request waits for its provider's rate limit; when it goes out travels beside it. */

@@ -36,8 +36,11 @@ function growingReport(bridge: Bridge, title: string, markdown: string, later: (
 	return { kind: "report", title, markdown, id };
 }
 
-/** `/context [all|size|reset|full|<tokens>]`: the budget controls, or the context report. */
-export async function context(bridge: Bridge, args: string): Promise<Outcome> {
+/**
+ * `/context [all|size|reset|full|<tokens>] [--set-default] [--local] [--model]` (and `/context-window`, `name`): the
+ * budget controls, or the context report.
+ */
+export async function context(bridge: Bridge, args: string, name = "context"): Promise<Outcome> {
 	const notes: string[] = [];
 	// The controls draw through these four host members only; the client asks and shows them instead.
 	const host = {
@@ -47,8 +50,10 @@ export async function context(bridge: Bridge, args: string): Promise<Outcome> {
 		showWarning: (message: string) => bridge.notice(message, "warning"),
 		render: () => {},
 	};
-	if (await handleContextSize(host, args))
-		return notes.length ? ranStatus("context", notes.join("\n")) : { kind: "ran", command: "context" };
+	if (await handleContextSize(host, args, name)) {
+		bridge.settingsChanged();
+		return notes.length ? ranStatus(name, notes.join("\n")) : { kind: "ran", command: name };
+	}
 	return report("Context", renderContextReport(bridge.port.invoke("getContextReport"), args === "all"));
 }
 

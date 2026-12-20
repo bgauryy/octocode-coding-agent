@@ -1,9 +1,8 @@
 import { registerToolDisplays } from "./tool-display.ts";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { animationClock, type Color, MOTION, mixColors, SPINNER } from "@octocodeai/octocode-tui";
-import type { FeatureSetup, FeatureContext, SessionStartEvent } from "../../core/features/index.ts";
+import type { FeatureSetup } from "../../core/features/index.ts";
 import type { Theme } from "../../theme/theme.ts";
 import { getPackageDir } from "../../config.ts";
 import { stopRowTimers } from "../render/rows.ts";
@@ -15,7 +14,7 @@ import { registerWebNotices } from "./web-notices.ts";
 import { backlogOpenItems, registerPhaseFeed } from "./phase-feed.ts";
 import { registerPhaseLine } from "./phase-line.ts";
 import { registerTurnLine } from "./turn-line.ts";
-import { backlogStatusLine, startupBacklogCounts } from "./backlog-status.ts";
+import { backlogStatusLine } from "./backlog-status.ts";
 import type { BacklogCounts } from "../backlog/counts.ts";
 
 let version: { value: string | undefined } | undefined;
@@ -179,11 +178,9 @@ export function registerUi(api: FeatureSetup, isSubagent: boolean): void {
 	registerWebNotices(api);
 	let generated = { output: 0, ms: 0 };
 	let messageStartedAt: number | undefined;
-	api.bus.on("session_start", async (event, ctx) => {
+	api.bus.on("session_start", async (_event, ctx) => {
 		if (!ctx.hasUI) return;
 		ctx.ui.setStatus(STATUS.speed, undefined);
-		// Node-only: the banner header is a Node component (`setHeader`); the Rust client draws its own.
-		if (ctx.mode === "tui") decorate(ctx, event.reason);
 	});
 	api.bus.on("agent_start", async () => {
 		generated = { output: 0, ms: 0 };
@@ -206,55 +203,6 @@ export function registerUi(api: FeatureSetup, isSubagent: boolean): void {
 		// A run too short to measure clears the previous run's figure rather than leaving it beside this run's time.
 		ctx.ui.setStatus(STATUS.speed, speed === undefined ? undefined : `${speed.toFixed(0)} tok/s`, "dim");
 	});
-}
-
-/** Whether the banner has wiped in this process: it does so once, at the first fresh start. */
-let revealed = false;
-
-/**
- * Whether the banner wipes in now: once per process, at a fresh start on a terminal (the animation clock is still off a
- * terminal, in CI and in reduced motion), never when the session already holds messages (resume, continue, fork).
- */
-function revealAtStart(ctx: FeatureContext, reason: SessionStartEvent["reason"]): boolean {
-	if (revealed || reason !== "startup" || animationClock.isReducedMotion()) return false;
-	if (ctx.sessionManager.getBranch().some((entry) => entry.type === "message")) return false;
-	revealed = true;
-	return true;
-}
-
-function decorate(ctx: FeatureContext, reason: SessionStartEvent["reason"]): void {
-	// The spinner is a painted string: repaint it whenever a theme switch invalidates the header. The backlog counts are
-	// read once per session start; the footer keeps them live.
-	const backlog = startupBacklogCounts(ctx);
-	// The model and directory are read once too: a changing header would redraw the scrollback.
-	const identity: BannerIdentity = {
-		version: packageVersion(),
-		model: ctx.model?.id,
-		cwd: displayCwd(ctx.cwd),
-	};
-	const wipe = revealAtStart(ctx, reason);
-	ctx.ui.setHeader((tui, current) =>
-		bannerHeader(
-			current,
-			() => paintIndicators(ctx),
-			backlog,
-			wipe ? { requestRender: () => tui.requestRender() } : undefined,
-			identity,
-		),
-	);
-	paintIndicators(ctx);
-}
-
-/** The directory with the home folder as `~`. */
-function displayCwd(cwd: string): string {
-	const home = os.homedir();
-	return cwd === home || cwd.startsWith(`${home}${path.sep}`) ? `~${cwd.slice(home.length)}` : cwd;
-}
-
-function paintIndicators(ctx: FeatureContext): void {
-	// Octocode's loader steps every 200 ms (`MOTION.spinnerMs`) when no interval is given; tool rows draw a still-shaped light mark, so the
-	// working line always keeps its spinner.
-	ctx.ui.setWorkingIndicator({ frames: spinnerFrames(ctx.ui.theme) });
 }
 
 /** Streaming shorter than this is mostly one network chunk: a reply of a few tokens would read as thousands per second. */

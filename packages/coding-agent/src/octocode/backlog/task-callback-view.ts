@@ -1,6 +1,7 @@
-import type { BacklogTask, TaskCallback } from "@octocodeai/octocode-contracts/backlogs";
-import { visibleControls } from "@octocodeai/octocode-common/sanitize";
 import { clip } from "@octocodeai/octocode-common/clip";
+import { visibleControls } from "@octocodeai/octocode-common/sanitize";
+import type { BacklogTask, TaskCallback } from "@octocodeai/octocode-contracts/backlogs";
+import { formatTaskCallbacks } from "../shared/checklist.ts";
 import { callbackPlan } from "./tasks/callbacks.ts";
 
 /** Work and callback queues both count as unfinished for handoffs and progress. */
@@ -12,13 +13,7 @@ export function unfinishedTask(task: BacklogTask): boolean {
 
 /** Compact status for boards; the next prompt is expanded only when an agent reads or advances the task. */
 export function callbackStatus(task: BacklogTask): string {
-	if (!task.callbacks) return "";
-	return (["before", "after"] as const)
-		.map((phase) => {
-			const queue = task.callbacks![phase];
-			return `${phase} ${queue.filter((p) => p.completed).length}/${queue.length}`;
-		})
-		.join(" · ");
+	return formatTaskCallbacks(task);
 }
 
 /** A bounded evidence line for an explicit task lookup, including after the final acknowledgement. */

@@ -10,7 +10,7 @@ import type { FolderTrustAsker } from "../../../core/folder-trust.ts";
 import type { SessionEntry } from "../../../core/session-manager.ts";
 import type { TuiMode } from "../../../core/settings-manager.ts";
 import type { SourceInfo } from "../../../core/source-info.ts";
-import type { TrustChoice, TrustPromptInput } from "./components/folder-trust-prompt.ts";
+import type { TrustChoice, TrustPromptInput } from "../../../octocode/trust/prompt-view.ts";
 import type { AuthSelectorProvider } from "./components/oauth-selector.ts";
 
 /** A link in a status line: the status helper validates `url` (http or https) and draws it as an OSC 8 hyperlink. */
@@ -26,16 +26,6 @@ export type StatusText = string | readonly (string | StatusLink)[];
 export interface ActiveEditor extends EditorComponent {
 	getCursor?(): { line: number; col: number };
 }
-
-export type CompactionQueuedMessage = {
-	text: string;
-	mode: "steer" | "followUp";
-	/**
-	 * Carried over a session switch rather than typed during compaction. A carried message waits for the user (Enter in
-	 * an empty editor, the queue list, Alt+Up, Esc); compaction and run events never send it.
-	 */
-	carried?: true;
-};
 
 export type CompactionCostNotice = {
 	type: "compaction_cost";

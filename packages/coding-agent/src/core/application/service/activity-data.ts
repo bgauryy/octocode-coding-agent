@@ -34,9 +34,9 @@ export const APPLICATION_EVENT_ROUTES = {
 	thinking_level_changed: "activity",
 	auto_retry_start: "status+activity",
 	auto_retry_end: "status+activity",
-	summarization_retry_scheduled: "activity",
-	summarization_retry_attempt_start: "activity",
-	summarization_retry_finished: "activity",
+	summarization_retry_scheduled: "status+activity",
+	summarization_retry_attempt_start: "status+activity",
+	summarization_retry_finished: "status+activity",
 	bash_execution_update: "activity",
 } satisfies Record<AgentSessionEvent["type"], string>;
 

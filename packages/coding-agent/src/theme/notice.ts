@@ -4,6 +4,8 @@
  * same notice reads the same in print mode, RPC and a log; only the interactive status line paints it.
  */
 
+import { GLYPH } from "@octocodeai/octocode-common/terminal-colors";
+
 export interface Notice {
 	title: string;
 	rows?: ReadonlyArray<readonly [label: string, value: string]>;
@@ -18,8 +20,8 @@ export function noticeText({ title, rows = [], warnings = [], hint }: Notice): s
 	return [
 		`${title}:`,
 		...rows.map(([label, value]) => `  ${label.padEnd(width)}  ${value}`),
-		...warnings.map((warning) => `  ⚠ ${warning}`),
-		...(hint ? [`→ ${hint}`] : []),
+		...warnings.map((warning) => `  ${GLYPH.warning} ${warning}`),
+		...(hint ? [`${GLYPH.arrow} ${hint}`] : []),
 	].join("\n");
 }
 
@@ -56,8 +58,9 @@ export function styleNoticeWith(text: string, paint: Paint): string {
 	return lines
 		.map((line, index) => {
 			if (line === "") return line;
-			if (/^\s*(⚠|Usage:|Warning:|Error:)/.test(line)) return paint("warning", line);
-			if (line.startsWith("→ ")) return paint("hint", line);
+			if (line.trimStart().startsWith(GLYPH.warning) || /^\s*(Usage:|Warning:|Error:)/.test(line))
+				return paint("warning", line);
+			if (line.startsWith(`${GLYPH.arrow} `)) return paint("hint", line);
 			if (index === 0 && lines.length > 1 && line.endsWith(":")) return paint("title", line);
 			const row = ROW.exec(line);
 			if (row && (index > 0 || lines.length === 1 || line.endsWith(":"))) {

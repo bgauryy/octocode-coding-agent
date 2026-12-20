@@ -12,7 +12,7 @@ interface PromptNoteState {
 }
 
 /** The note the prompt shows: a state source the editor watches. */
-export const promptNoteStore = createStore<PromptNoteState>(() => ({ text: undefined }));
+const promptNoteStore = createStore<PromptNoteState>(() => ({ text: undefined }));
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 

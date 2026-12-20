@@ -1,4 +1,5 @@
-import { GLYPH, Text } from "@octocodeai/octocode-tui";
+import { GLYPH, LIGHT_GLYPH } from "@octocodeai/octocode-common/terminal-design";
+import { Text } from "@octocodeai/octocode-tui";
 import type { FeatureSetup } from "../../core/features/index.ts";
 import { setToolInterruptShown } from "../../core/application/interrupted-tools.ts";
 import { formatTurnFilesSummary } from "@octocodeai/octocode-contracts";
@@ -18,7 +19,11 @@ type TurnState = "done" | "failed" | "cancelled";
 
 const STATES: readonly TurnState[] = ["done", "failed", "cancelled"];
 const STATE_WORD: Record<TurnState, string> = { done: "Done", failed: "Failed", cancelled: "Cancelled" };
-const STATE_GLYPH: Record<TurnState, string> = { done: "●", failed: "✗", cancelled: "⊘" };
+const STATE_GLYPH: Record<TurnState, string> = {
+	done: LIGHT_GLYPH.done,
+	failed: LIGHT_GLYPH.failed,
+	cancelled: LIGHT_GLYPH.stopped,
+};
 
 /** The session entry (`api.session.appendEntry`, never sent to the model) that carries one turn's summary line (`dropped`: wake nudges skipped after it). */
 export const TURN_LINE_TYPE = "octocode-turn";

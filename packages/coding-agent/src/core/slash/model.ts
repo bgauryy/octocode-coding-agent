@@ -2,7 +2,6 @@
 
 import type { Api, Model } from "@octocodeai/octocode-ai";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import type { ThinkingLevel } from "@octocodeai/octocode-agent-core";
 import { getApplicationPort } from "../application/index.ts";
 import { isBedrockCandidate, preflightBedrockSelection } from "../bedrock-model-access.ts";
 import { findExactModelReferenceMatch } from "../model-resolver.ts";
@@ -10,6 +9,8 @@ import { didYouMean, findUnlistedModel } from "../model-resolver/suggestions.ts"
 import { refreshModelCatalogs } from "../model-catalog-refresh.ts";
 import { DEFAULT_MODEL } from "../session-ops/outcomes.ts";
 import { switchCacheNotice } from "../switch-cache-cost.ts";
+import { parseDefaultFlags } from "./default-flags.ts";
+import { clearThinkingDefault, savedThinkingLevel, selectThinkingLevel } from "./effort.ts";
 import type { SlashPort } from "./port.ts";
 
 /**
@@ -57,27 +58,25 @@ export async function cycleModel(host: SlashPort, direction: "forward" | "backwa
 	}
 }
 
-/** Opens the effort picker without a level; supports `[level] [--set-default]` to save the global default. */
+/**
+ * `/effort [level|reset] [--set-default] [--local] [--model]`: opens the effort picker without a level or flags; a level
+ * runs this chat at it and, with the flags, saves it as the global, project or current-model default. Flags without a
+ * level save the level this chat runs at; `reset` with flags clears that default, without them returns to it.
+ */
 export async function handleThinkingCommand(host: SlashPort, searchTerm?: string): Promise<void> {
 	const { session } = host;
+	const flags = parseDefaultFlags(searchTerm ?? "");
+	const levelTerm = flags.rest.join(" ");
+	const reset = /^(reset|auto)$/i.test(levelTerm);
+	if (reset && flags.persist) return clearThinkingDefault(host, flags);
 	const availableLevels = session.getAvailableThinkingLevels();
 	if (availableLevels.length === 0) {
 		host.showStatus("This provider manages reasoning for this model. It exposes no selectable effort on this route.");
 		return;
 	}
-	const tokens = (searchTerm ?? "").trim().split(/\s+/).filter(Boolean);
-	let persist = false;
-	const levelTokens: string[] = [];
-	for (const token of tokens) {
-		if (token === "--set-default" || token === "--default") persist = true;
-		else levelTokens.push(token);
-	}
-	const levelTerm = levelTokens.join(" ");
+	if (reset) return selectThinkingLevel(host, savedThinkingLevel(host));
 	if (!levelTerm) {
-		if (persist) {
-			selectThinkingLevel(host, session.thinkingLevel, true);
-			return;
-		}
+		if (flags.persist) return selectThinkingLevel(host, session.thinkingLevel, flags);
 		const saved = host.settingsManager.getDefaultThinkingLevel();
 		if (saved && saved !== session.thinkingLevel)
 			host.showStatus(`Saved default thinking level: ${saved}; this session runs at ${session.thinkingLevel}`);
@@ -98,24 +97,7 @@ export async function handleThinkingCommand(host: SlashPort, searchTerm?: string
 		return;
 	}
 
-	selectThinkingLevel(host, level, persist);
-}
-
-function selectThinkingLevel(host: SlashPort, level: ThinkingLevel, persist: boolean): void {
-	try {
-		getApplicationPort(host.session).invoke("setThinkingLevel", level, { persist });
-		host.modelChanged();
-		const effective = host.session.thinkingLevel;
-		const clamped = effective !== level ? ` (this model runs at ${effective})` : "";
-		host.showStatus(`${persist ? "Default thinking level" : "Thinking level"}: ${level}${clamped}`);
-		const project = persist ? host.settingsManager.getProjectSettings().defaultThinkingLevel : undefined;
-		if (project !== undefined && project !== level)
-			host.showWarning(
-				`This project's defaultThinkingLevel (${project}) takes precedence here; change it with /settings set --local.`,
-			);
-	} catch (error) {
-		host.showError(errorMessage(error));
-	}
+	selectThinkingLevel(host, level, flags);
 }
 
 export async function handleModelCommand(host: SlashPort, searchTerm?: string): Promise<void> {

@@ -209,8 +209,8 @@ describe("skill tool", () => {
 		it("draws the call as `Skill(<name>)` and the result as one compact, expandable line", async () => {
 			const { call, tool } = setup(fixtures().snapshot);
 			expect(rendered(tool.renderCall({ names: ["alpha"] }, theme, context({ isPartial: true })))).toMatch(
-				// Running: the still ⏺ light, in any motion mode; never a spinner frame or a half-filled circle.
-				/^⏺ Skill\(alpha\)/,
+				// Running tool row: still ◐ light, never a mid-rotation spinner frame.
+				/^◐ Skill\(alpha\)/,
 			);
 			expect(rendered(tool.renderCall({ names: ["skill:alpha"] }, theme, context()))).toContain("Skill(alpha)");
 			const result = await call("alpha");

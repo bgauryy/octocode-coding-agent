@@ -1,4 +1,5 @@
-import { setKeybindings, TuiMainScreen } from "@octocodeai/octocode-tui";
+import { setKeybindings } from "@octocodeai/octocode-tui";
+import { createStubTui } from "../../tui/test/stub-tui.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultEditorTheme } from "../../tui/test/test-themes.ts";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal.ts";
@@ -15,7 +16,7 @@ afterEach(() => {
 function createEditor() {
 	const keybindings = new KeybindingsManager();
 	setKeybindings(keybindings);
-	const editor = new CustomEditor(new TuiMainScreen(new VirtualTerminal()), defaultEditorTheme, keybindings);
+	const editor = new CustomEditor(createStubTui(new VirtualTerminal()), defaultEditorTheme, keybindings);
 	const dequeue = vi.fn();
 	editor.onAction("app.message.dequeue", dequeue);
 	return { editor, dequeue };

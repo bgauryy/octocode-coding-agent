@@ -32,23 +32,22 @@ describe("waiting on you: the ask tool", () => {
 	const tool = fake.tools.get("askUser");
 	const args = { questions: [{ question: "Keep it?", header: "Export" }] };
 
-	it("draws an open question as a still ◐ in warning when motion is reduced", () => {
+	it("draws an open question as a still ◇ in warning when motion is reduced", () => {
 		animationClock.setReducedMotion(true);
 		const open = row({ isPartial: true, executionStarted: true });
-		expect(first(tool.renderCall(args, tagged, open))).toMatch(/^<warning>◐ /);
+		expect(first(tool.renderCall(args, tagged, open))).toMatch(/^<warning>◇ /);
 	});
 
-	it("shows answered ✓ in success, declined ✗ in error and interrupted ◼ in the stopped tone on the result, and the state light on the header", () => {
+	it("shows answered ✓ in success, declined ✗ in error and interrupted ⊘ in muted on the result, and the state light on the header", () => {
 		const cases = [
 			{
 				details: { cancelled: false, answers: [{ question: "Keep it?", answer: "Yes", custom: false }] },
 				mark: "<success>✓",
-				light: "<success>◉",
+				light: "<success>●",
 			},
-			{ details: { cancelled: true, answers: [] }, mark: "<error>✗", light: "<error>⊗" },
-			{ details: { cancelled: true, answers: [], reason: "unavailable" }, mark: "<error>✗", light: "<error>⊗" },
-			// Stopped is red like failed (`STATE_COLOR.stopped`); its own glyph ◼ tells it apart from a decline.
-			{ details: { cancelled: true, answers: [], reason: "aborted" }, mark: "<error>◼", light: "<error>⊘" },
+			{ details: { cancelled: true, answers: [] }, mark: "<error>✗", light: "<error>✗" },
+			{ details: { cancelled: true, answers: [], reason: "unavailable" }, mark: "<error>✗", light: "<error>✗" },
+			{ details: { cancelled: true, answers: [], reason: "aborted" }, mark: "<muted>⊘", light: "<muted>⊘" },
 		];
 		for (const { details, mark, light } of cases) {
 			const context = row();
@@ -151,8 +150,7 @@ describe("agent rows", () => {
 			tagged,
 			working,
 		);
-		// A tool row draws the shared state light: green while it runs and once its result returned.
-		expect(call(working)).toContain("<success>⏺");
+		expect(call(working)).toContain("<accent>◐");
 		const asking = row({ isPartial: true, executionStarted: true });
 		renderAgentResult(
 			{ content, details: details({ status: "running", waiting: true }) },
@@ -160,14 +158,13 @@ describe("agent rows", () => {
 			tagged,
 			asking,
 		);
-		expect(call(asking)).toBe("<warning>◐ <toolTitle>Agent<muted>(<muted>audit auth<muted>)");
+		expect(call(asking)).toBe("<warning>◇ <toolTitle>Agent<muted>(<muted>audit auth<muted>)");
 	});
 
 	it.each([
-		// A finished run draws its still state light: ⏺ means running only.
-		["done", {}, "<success>◉"],
-		["blocked", { outcome: "blocked" as const }, "<warning>◐"],
-		["failed", { outcome: "failed" as const }, "<error>⊗"],
+		["done", {}, "<success>●"],
+		["blocked", { outcome: "blocked" as const }, "<warning>◇"],
+		["failed", { outcome: "failed" as const }, "<error>✗"],
 	])("draws a finished %s foreground run's header mark", (_name, extra, mark) => {
 		animationClock.setReducedMotion(true);
 		const context = row();

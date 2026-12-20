@@ -18,6 +18,7 @@ const NEXT_STEPS: Readonly<Record<string, NextStep>> = {
 	plan: ["/plan <description>", "draft a plan"],
 	btw: ["/btw <question>", "ask a side question"],
 	context: ["/compact", "free context"],
+	"context-window": ["/compact", "free context"],
 	diff: ["/export", "save the session"],
 	effort: ["/model", "switch model"],
 	modelsettings: ["/modelsettings check", "verify models.json"],

@@ -5,6 +5,6 @@ import { type MarkTheme, stateLight, type UiState } from "../../../theme/status.
  * work row, the footer and a tool row show the same state the same way. A working agent's light steps up the green ramp
  * on the panel's repaints; it holds solid green in reduced motion.
  */
-export function paintAgentLight(theme: MarkTheme, state: UiState, now: number): string {
-	return stateLight(theme, state, { now });
+export function paintAgentLight(theme: MarkTheme, state: UiState, now: number, staticMarks = false): string {
+	return stateLight(theme, state, { now, ...(staticMarks ? { reducedMotion: true } : {}) });
 }

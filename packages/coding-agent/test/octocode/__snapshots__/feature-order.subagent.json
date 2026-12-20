@@ -8,8 +8,10 @@
 			"registerPlanning@octocode/plan/register.ts",
 			"registerCheckpoints@octocode/files/checkpoint-command.ts",
 			"registerBacklog@octocode/backlog/index.ts",
+			"registerTeamEvents@octocode/team/tools/events.ts",
 			"registerRecordedSpend@octocode/team/tools/spend.ts",
 			"registerStallRecorder@octocode/profiler/stalls.ts",
+			"registerActivity@octocode/ui/activity.ts",
 			"registerCompaction@octocode/compaction/register.ts",
 			"registerUsageRecording@octocode/usage/record.ts"
 		],
@@ -103,8 +105,10 @@
 			"registerSkills@octocode/skills.ts"
 		],
 		"session_before_compact": [
+			"registerTeamEvents@octocode/team/tools/events.ts",
 			"bindSessionSignals@octocode/wake/session-signals.ts",
 			"registerStallRecorder@octocode/profiler/stalls.ts",
+			"registerActivity@octocode/ui/activity.ts",
 			"registerPrewarmWatch@octocode/compaction/prewarm-watch.ts",
 			"registerCompaction@octocode/compaction/register.ts"
 		],
@@ -132,6 +136,7 @@
 			"registerConfinedNote@octocode/team/node-confine.ts",
 			"bindSessionSignals@octocode/wake/session-signals.ts",
 			"registerStallRecorder@octocode/profiler/stalls.ts",
+			"registerActivity@octocode/ui/activity.ts",
 			"registerTurnSetup@octocode/turn.ts",
 			"registerPrewarmWatch@octocode/compaction/prewarm-watch.ts",
 			"registerCompaction@octocode/compaction/register.ts",
@@ -140,7 +145,9 @@
 			"registerUsageRecording@octocode/usage/record.ts"
 		],
 		"session_compact_failed": [
+			"registerTeamEvents@octocode/team/tools/events.ts",
 			"bindSessionSignals@octocode/wake/session-signals.ts",
+			"registerActivity@octocode/ui/activity.ts",
 			"registerCompaction@octocode/compaction/register.ts"
 		],
 		"session_compact_prewarm": [

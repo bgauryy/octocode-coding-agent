@@ -55,16 +55,16 @@ describe("Activity: consequential calls", () => {
 		expect(activity.describe()).toBeUndefined();
 	});
 
-	it("marks a ⚠ call with the warning, and lets it replace a quiet line inside the window", () => {
+	it("marks a ▲ call with the warning, and lets it replace a quiet line inside the window", () => {
 		const activity = new Activity();
 		activity.start(0);
 		activity.toolStart("1", "bash", { command: "x" }, 0);
 		activity.consequential("shell", "ls", false, 0);
 		activity.consequential("shell.destructive", "rm -rf build", true, 100);
-		expect(activity.describe()).toBe("⚠ shell.destructive: rm -rf build");
-		// A quiet call does not push a ⚠ line out.
+		expect(activity.describe()).toBe("▲ shell.destructive: rm -rf build");
+		// A quiet call does not push a ▲ line out.
 		activity.consequential("shell", "ls", false, 200);
-		expect(activity.describe()).toBe("⚠ shell.destructive: rm -rf build +1");
+		expect(activity.describe()).toBe("▲ shell.destructive: rm -rf build +1");
 	});
 
 	it("reports nothing back from consequential", () => {
@@ -84,7 +84,7 @@ describe("Activity: consequential calls", () => {
 		activity.checking("2", true, 10);
 		activity.consequential("shell.destructive", "rm -rf build", true, 10);
 		activity.checking("2", false, 20);
-		expect(activity.describe()).toBe("⚠ shell.destructive: rm -rf build");
+		expect(activity.describe()).toBe("▲ shell.destructive: rm -rf build");
 		activity.toolEnd("2", 30);
 		expect(activity.describe()).toBe("Running bash sleep 9");
 		// A line whose call is another one stays until that one ends.
@@ -144,7 +144,7 @@ describe("Activity: the working-line vocabulary", () => {
 		activity.start(0);
 		activity.toolStart("1", "bash", { command: "rm -rf build" }, 0);
 		activity.consequential("shell.destructive", "rm -rf build", true, 0);
-		expect(activity.working()).toBe("⚠ Running Bash: rm -rf build");
+		expect(activity.working()).toBe("▲ Running Bash: rm -rf build");
 		expect(activity.working()).not.toMatch(/shell\.destructive|general-/);
 	});
 });
@@ -526,7 +526,7 @@ describe("Activity: the working line", () => {
 		activity.toolStart("1", "agent", { goal: "Audit the TUI footer" }, 0);
 		activity.consequential("agent.spawn", "general may edit files in the repository and run shell commands", true, 0);
 		const line = activity.working()!;
-		expect(line).toBe("⚠ Running subagent Audit the TUI footer");
+		expect(line).toBe("▲ Running subagent Audit the TUI footer");
 		expect(line).not.toContain("agent.spawn");
 	});
 
@@ -595,5 +595,45 @@ describe("Activity: nested dialogs", () => {
 		expect(activity.describe()).toBe("Waiting for you: Type your own");
 		activity.promptEnd("inner2");
 		expect(activity.describe()).toBeUndefined();
+	});
+
+	it("suppresses 1 Hz no-model-event silence updates while retrying between attempts or compacting", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(0);
+		const fake = fakeHost();
+		const ctx = fakeCtx({ cwd: "/work" });
+		let workingCalls = 0;
+		const origSetWorking = ctx.ui.setWorkingMessage.bind(ctx.ui);
+		ctx.ui.setWorkingMessage = (msg?: string) => {
+			workingCalls++;
+			origSetWorking(msg);
+		};
+		const ui = ctx.ui as typeof ctx.ui & { working?: string };
+		registerActivity(fake.api, { workingLine: true });
+		await fake.emit("session_start", {}, ctx);
+		await fake.emit("agent_start", {}, ctx);
+
+		// Retry backoff after agent_end: must not emit 1 Hz "no model event for Ns" spam.
+		await fake.emit("agent_end", {}, ctx);
+		workingCalls = 0;
+		vi.advanceTimersByTime(45_000);
+		expect(workingCalls).toBe(0);
+		expect(ui.working).toBe("Waiting for model");
+
+		// Next attempt starts, enters compaction: must also stay silent during compaction.
+		await fake.emit("agent_start", {}, ctx);
+		await fake.emit("session_before_compact", {}, ctx);
+		workingCalls = 0;
+		vi.advanceTimersByTime(45_000);
+		expect(workingCalls).toBe(0);
+		expect(ui.working).toBe("Waiting for model");
+
+		// Once compaction finishes, silence clock resets from 0 and only warns after 30s of real model silence.
+		await fake.emit("session_compact", {}, ctx);
+		vi.advanceTimersByTime(10_000);
+		expect(ui.working).toBe("Waiting for model");
+		vi.advanceTimersByTime(25_000);
+		expect(ui.working).toContain("no model event for 35s");
+		await fake.emit("session_shutdown", {}, ctx);
 	});
 });

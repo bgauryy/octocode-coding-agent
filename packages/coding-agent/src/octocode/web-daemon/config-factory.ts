@@ -53,6 +53,8 @@ export interface ConfigFactoryOptions {
 	actor: () => string;
 	/** The running session's native tools, for the Tools panel; absent in a process without a session. */
 	nativeTools?: () => NativeToolsLive;
+	/** Called when an async OAuth sign-in saves a credential. */
+	onChanged?: () => void;
 }
 
 /**
@@ -64,9 +66,9 @@ export function createConfigRoutes(options: ConfigFactoryOptions): {
 	routes: Omit<ConfigRoutes, "catalog">;
 	signIns: SignInManager;
 } {
-	const { env, actor, nativeTools: native } = options;
+	const { env, actor, nativeTools: native, onChanged } = options;
 	const audit = (entry: Parameters<typeof configAudits.record>[1]) => configAudits.record(sharedAgentDb(env).db, entry);
-	const signIns = new SignInManager({ ...runtimeSignIn(getAgentDir()), actor, audit });
+	const signIns = new SignInManager({ ...runtimeSignIn(getAgentDir()), actor, audit, onChanged });
 	const routes: Omit<ConfigRoutes, "catalog"> = {
 		config: async (repo) => {
 			const snapshot = await buildConfigSnapshot({ agentDir: getAgentDir(), cwd: repo?.root, env });

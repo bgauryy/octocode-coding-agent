@@ -77,7 +77,7 @@ describe("agents panel rows", () => {
 	it("shows who, goal, time, tokens and cost on the head; the action sits on the row below", () => {
 		const lines = widgetLines(team, "tidal-whale", NOW, theme, 200);
 		expect(rowOf(lines, "inky-kraken")).toBe(
-			edge(200, " ├ ⏺ inky-kraken   researcher · Checking vision routing refusal", "4m49s · 46.1k tok · ≈$0.41"),
+			edge(200, " ├ ◐ inky-kraken   researcher · Checking vision routing refusal", "4m49s · 46.1k tok · ≈$0.41"),
 		);
 		expect(rowOf(lines, "plucky-otter")).toContain("Checking timeout handling in serve_client.rs ✉ 1");
 		expect(rowOf(lines, "plucky-otter")).toMatch(/ {2}4m49s · 74.4k tok · ≈\$0\.41$/);
@@ -104,7 +104,7 @@ describe("agents panel rows", () => {
 			expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
 			for (const id of ["inky-kraken", "plucky-otter", "brave-squid"]) {
 				expect(rowOf(lines, id)).toMatch(
-					new RegExp(`^ [├└] [⏺○] ${id} +${id === "brave-squid" ? "" : "researcher +"}·`),
+					new RegExp(`^ [├└] [◐◓◑◒○] ${id} +${id === "brave-squid" ? "" : "researcher +"}·`),
 				);
 				const tokens = id === "plucky-otter" ? "74.4k" : "46.1k";
 				expect(rowOf(lines, id)).toMatch(new RegExp(` {2}(4m49s|idle) · ${tokens} tok( · ≈\\$0\\.41)?$`));
@@ -136,8 +136,8 @@ describe("agents panel rows", () => {
 	it("draws the tree: ├ for a child with later siblings, └ for the last, │ continuing beside a grandchild", () => {
 		const nested = [...team, agent("zesty-eel", "general", { parentId: "inky-kraken", goal: "Read routing.rs" })];
 		const lines = widgetLines(nested, "tidal-whale", NOW, theme, 200);
-		expect(rowOf(lines, "inky-kraken")).toMatch(/^ ├ ⏺ inky-kraken/);
-		expect(rowOf(lines, "zesty-eel")).toMatch(/^ │ └ ⏺ zesty-eel/);
+		expect(rowOf(lines, "inky-kraken")).toMatch(/^ ├ ◐ inky-kraken/);
+		expect(rowOf(lines, "zesty-eel")).toMatch(/^ │ └ ◐ zesty-eel/);
 		expect(rowOf(lines, "brave-squid")).toMatch(/^ └ ○ brave-squid/);
 		expect(lines.join("\n")).not.toContain("🐙");
 	});

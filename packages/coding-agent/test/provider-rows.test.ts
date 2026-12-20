@@ -93,7 +93,7 @@ describe("provider row sources", () => {
 		expect(groups.attention[0].detail).toMatch(
 			/needs key · no credential · add a key, or set its environment variable/,
 		);
-		expect(groups.attention[0].badge).toBe("⚠ needs action");
+		expect(groups.attention[0].badge).toBe("▲ needs action");
 	});
 
 	it("does not list a built-in provider that has no credential", async () => {
@@ -108,9 +108,9 @@ describe("provider row sources", () => {
 		expect(row.keys).toEqual({ e: "enable" });
 	});
 
-	it("declares the enable/disable key on provider rows only", async () => {
+	it("declares the default and disable keys on ready provider rows", async () => {
 		const row = await rowFor({ status: { configured: true, source: "environment", label: "K" } });
-		expect(row.keys).toEqual({ e: "disable" });
+		expect(row.keys).toEqual({ d: "default", e: "disable" });
 	});
 
 	it("lists a built-in with no credential and no definition in the Available group", async () => {

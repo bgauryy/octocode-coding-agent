@@ -123,6 +123,8 @@ export interface AgentSessionModelApi {
 	getContextWindowLimit(): number | undefined;
 	/** Set/reset this session's context budget within the model's capacity; requires an idle session. */
 	setContextWindow(tokens?: number): number;
+	/** Re-read saved context defaults (`contextBudget`, `modelContextBudgets`) now when idle; false when busy. */
+	reapplyContextBudget(): boolean;
 
 	/**
 	 * Cycle to next/previous model.

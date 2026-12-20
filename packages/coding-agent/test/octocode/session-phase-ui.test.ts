@@ -2,7 +2,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { animationClock, GLYPH, MOTION, SPINNER } from "@octocodeai/octocode-tui";
 import { closeSharedAgentDb } from "../../../db/src/api.ts";
 import { openBacklog } from "../../src/octocode/backlog/context.ts";
 import { runningWorkOf } from "../../src/octocode/shared/running-work.ts";
@@ -13,11 +12,10 @@ import { describeMembers } from "../../src/octocode/team/member-list.ts";
 import { backlogOpenItems, registerPhaseFeed } from "../../src/octocode/ui/phase-feed.ts";
 import { registerNotify } from "../../src/octocode/ui/notify.ts";
 import { registerPhaseLine } from "../../src/octocode/ui/phase-line.ts";
-import { phaseLine } from "../../src/octocode/ui/phase-line-view.ts";
 import { registerTurnLine, TURN_LINE_TYPE, turnLineText } from "../../src/octocode/ui/turn-line.ts";
 import { wakeGateOf } from "../../src/octocode/wake/gate.ts";
 import { registerWake } from "../../src/octocode/wake/register.ts";
-import { fakeCtx, fakeHost, rendered, theme } from "./fake-host.ts";
+import { fakeCtx, fakeHost } from "./fake-host.ts";
 
 afterEach(() => {
 	vi.useRealTimers();
@@ -87,7 +85,7 @@ describe("the turn line follows the session's phase", () => {
 			expect(turnEntries(s.fake)).toEqual([
 				{
 					customType: TURN_LINE_TYPE,
-					data: { ms: 8_000, waitedMs: 20_000, tools: 1, text: "✻ Worked 8s · waited 20s · 1 tool" },
+					data: { state: "done", ms: 8_000, waitedMs: 20_000, tools: 1, text: "● Done 8s · waited 20s · 1 tool" },
 				},
 			]);
 			expect(s.phase.phase().state).toBe("done");
@@ -109,7 +107,7 @@ describe("the turn line follows the session's phase", () => {
 		expect(turnEntries(s.fake)).toEqual([
 			{
 				customType: TURN_LINE_TYPE,
-				data: { ms: 5_000, waitedMs: 60_000, tools: 1, text: "✻ Worked 5s · waited 1m · 1 tool" },
+				data: { state: "done", ms: 5_000, waitedMs: 60_000, tools: 1, text: "● Done 5s · waited 1m · 1 tool" },
 			},
 		]);
 		s.work.setBackground(["later"]);
@@ -133,7 +131,7 @@ describe("the turn line follows the session's phase", () => {
 		await s.run(62, 5);
 		await s.settle();
 		expect(turnEntries(s.fake)).toEqual([
-			{ customType: TURN_LINE_TYPE, data: { ms: 62_000, tools: 5, text: "✻ Worked 1m02s · 5 tools" } },
+			{ customType: TURN_LINE_TYPE, data: { state: "done", ms: 62_000, tools: 5, text: "● Done 1m02s · 5 tools" } },
 		]);
 	});
 
@@ -234,73 +232,28 @@ describe("open items at settle", () => {
 		expect(turnEntries(fake)).toEqual([
 			{
 				customType: TURN_LINE_TYPE,
-				data: { ms: 5_000, open: [ref], tools: 0, text: `✻ Worked 5s · 1 item still open` },
+				data: { state: "done", ms: 5_000, open: [ref], tools: 0, text: `● Done 5s · 1 item still open` },
 			},
 		]);
 	});
 });
 
 describe("the live line", () => {
-	it("draws waiting, resuming and scheduled, and nothing during a run or after the job", () => {
-		vi.useFakeTimers({ now: 100_000 });
-		const store = sessionPhaseOf({});
-		const line = phaseLine({ requestRender: () => undefined }, theme, store);
-		try {
-			expect(line.render(80)).toEqual([]);
-			store.startRun();
-			vi.advanceTimersByTime(65_000);
-			expect(line.render(80)).toEqual([]);
-			store.setWork({ agents: 4, queued: 0, bash: 1, external: 0, timers: [] });
-			store.settleRun({ status: "done" }, []);
-			// The shared spinner frame of the clock's frame time, or the full ⏺ without motion: never a half-filled circle.
-			const frameAt = () => Math.floor(animationClock.frameTime() / MOTION.spinnerMs) % SPINNER.braille.length;
-			const mark = () => (animationClock.isReducedMotion() ? GLYPH.running : SPINNER.braille[frameAt()]);
-			expect(GLYPH.running).toBe("⏺");
-			const frame = frameAt();
-			expect(rendered(line)).toBe(`\n ${mark()} Waiting on 4 agents · 1 bash (1m05s)`);
-			// The line keeps no counter: one spinner interval later it draws the clock's next frame.
-			vi.advanceTimersByTime(MOTION.spinnerMs);
-			expect(frameAt()).toBe((frame + 1) % SPINNER.braille.length);
-			expect(rendered(line)).toBe(`\n ${mark()} Waiting on 4 agents · 1 bash (1m05s)`);
-			store.setWork({
-				agents: 0,
-				queued: 0,
-				bash: 0,
-				external: 0,
-				timers: [{ id: "#4", dueAt: 165_000 + 5 * 60_000 }],
-			});
-			// A phase that holds still (a timer) shows the still needs-you light, the half circle ◐.
-			expect(rendered(line)).toBe("\n ◐ Waiting for timer #4 · in 5m (1m05s)");
-			store.setWork({ agents: 0, queued: 0, bash: 0, external: 0, timers: [] });
-			expect(line.render(80)).toEqual([]);
-		} finally {
-			line.dispose();
-		}
-	});
-
-	it("mounts above the editor while the session waits and removes itself when it is done", async () => {
+	it("publishes waiting phase facts without mounting a Node animationClock widget", async () => {
 		const fake = fakeHost();
 		registerPhaseLine(fake.api);
-		const ctx = fakeCtx({ cwd: "/x" });
+		const ctx = fakeCtx({ cwd: "/x", mode: "terminal-client" });
 		await fake.emit("session_start", {}, ctx);
 		expect(ctx.ui.widgets.has("octocode-phase")).toBe(false);
 		await fake.emit("agent_start", {}, ctx);
 		expect(ctx.ui.widgets.has("octocode-phase")).toBe(false);
 		runningWorkOf(fake.api).setBackground(["kid"]);
 		await fake.emit("agent_settled", { aborted: false }, ctx);
-		expect(ctx.ui.widgets.has("octocode-phase")).toBe(true);
+		expect(ctx.ui.widgets.has("octocode-phase")).toBe(false);
+		expect(sessionPhaseOf(fake.api).phase()).toMatchObject({ state: "waiting", agents: 1 });
 		runningWorkOf(fake.api).setBackground([]);
-		expect(ctx.ui.widgets.has("octocode-phase")).toBe(false);
+		expect(sessionPhaseOf(fake.api).phase()).toMatchObject({ state: "done" });
 		await fake.emit("session_shutdown", {}, ctx);
-	});
-
-	it("is not mounted outside the terminal UI", async () => {
-		const fake = fakeHost();
-		registerPhaseLine(fake.api);
-		const ctx = fakeCtx({ cwd: "/x", mode: "rpc" });
-		await fake.emit("session_start", {}, ctx);
-		runningWorkOf(fake.api).setBackground(["kid"]);
-		expect(ctx.ui.widgets.has("octocode-phase")).toBe(false);
 	});
 });
 
@@ -313,7 +266,11 @@ describe("the desktop notice", () => {
 			env: { OCTOCODE_NOTIFY: "always", OCTOCODE_NOTIFY_METHOD: "osc9" },
 			write: (d) => writes.push(d),
 		});
-		const ctx = fakeCtx({ cwd: "/work/repo", ui: { onTerminalInput: () => () => undefined } as never });
+		const ctx = fakeCtx({
+			cwd: "/work/repo",
+			mode: "terminal-client",
+			ui: { signalTerminal: (d: string) => writes.push(d) },
+		});
 		await fake.fire("session_start", {}, ctx);
 		const answer = (text: string) => ({
 			messages: [{ role: "assistant", content: [{ type: "text", text }], stopReason: "stop" }],

@@ -1,3 +1,4 @@
+import { GLYPH } from "@octocodeai/octocode-common/terminal-colors";
 import { fileChanges } from "../tool-input/file-input.ts";
 import { visibleWidth } from "@octocodeai/octocode-tui";
 import { parseMcpToolName } from "@octocodeai/octocode-common/mcp-names";
@@ -210,7 +211,7 @@ export class Activity {
 		}
 		if (this.action && this.tools.size > 0)
 			return fitLine(
-				`${this.action.warn ? "⚠ " : ""}${this.action.head}`,
+				`${this.action.warn ? `${GLYPH.warning} ` : ""}${this.action.head}`,
 				": ",
 				this.action.text,
 				this.action.more > 0 ? ` +${this.action.more}` : "",
@@ -249,7 +250,7 @@ export class Activity {
 		}
 		const running = [...this.tools.values()];
 		const warn = this.action?.warn && running.length > 0 ? this.action : undefined;
-		const mark = warn ? "⚠ " : "";
+		const mark = warn ? `${GLYPH.warning} ` : "";
 		const one = (verb: string, tool: RunningTool) => {
 			const more = tool.more > 0 ? ` +${tool.more}` : "";
 			if (tool.name === "agent") return fit(`${mark}${verb} ${toolLabel(tool.name)}`, " ", tool.hint, more);

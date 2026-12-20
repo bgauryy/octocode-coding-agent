@@ -49,6 +49,8 @@ export interface SignInOptions {
 	actor: () => string;
 	/** Receives one entry when a sign-in ends. It must not throw; the sign-in does not depend on it. */
 	audit?: (entry: ConfigAuditEntry) => void;
+	/** Called when a sign-in saves a credential so attached sessions reload live. */
+	onChanged?: () => void;
 }
 
 interface Pending {
@@ -274,6 +276,13 @@ export class SignInManager {
 			this.options.audit?.(entry);
 		} catch {
 			// Best effort, like every audit row.
+		}
+		if (status === "succeeded" || result.credentialSaved) {
+			try {
+				this.options.onChanged?.();
+			} catch {
+				// Best effort.
+			}
 		}
 	}
 

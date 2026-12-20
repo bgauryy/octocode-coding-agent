@@ -332,7 +332,7 @@ describe("agents view", () => {
 		expect(lines).toHaveLength(4);
 		expect(lines[0]).toBe(" 🦑 main-aaaaaa ○");
 		expect(lines[1]).toBe(`${" └ ○ a-0001".padEnd(116)}idle`);
-		expect(lines[2]).toBe(`${"   └ ⏺ b-0002".padEnd(118)}1m`);
+		expect(lines[2]).toBe(`${"   └ ◐ b-0002".padEnd(118)}1m`);
 		expect(lines[3].trim()).toBe("⎿ → localSearch foo");
 		const goalRows = widgetLines(
 			[

@@ -380,4 +380,36 @@ describe("a chat request through the runtime", () => {
 		sent.observer.onEvent?.({ type: "error", reason: "error", error: quotaError });
 		expect(quota.remainingMs("openai")).toBe(0);
 	});
+
+	it("forwards SDK onRetryWait into onCooldownWait and clears it when onTransportRetry sends", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(10_000);
+		const waits: Array<unknown> = [];
+		const cooldowns = new ProviderCooldowns(() => sharedStore());
+		const step = cooldownStep(model("anthropic"), { onCooldownWait: (wait) => waits.push(wait) }, cooldowns);
+		await step.ready();
+		step.hooks.onRetryWait?.({ attempt: 1, maxRetries: 2, delayMs: 3_000, reason: "HTTP 503" });
+		expect(waits).toEqual([
+			{
+				provider: "anthropic",
+				until: 13_000,
+				attempt: 1,
+				maxAttempts: 2,
+				delayMs: 3_000,
+				reason: "HTTP 503",
+			},
+		]);
+		await step.hooks.onTransportRetry?.();
+		expect(waits).toEqual([
+			{
+				provider: "anthropic",
+				until: 13_000,
+				attempt: 1,
+				maxAttempts: 2,
+				delayMs: 3_000,
+				reason: "HTTP 503",
+			},
+			undefined,
+		]);
+	});
 });

@@ -2,7 +2,6 @@ import { primeTmuxCaches, resetMultiplexerCache } from "@octocodeai/octocode-tui
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type FakeTmux, installFakeTmux } from "../../../tui/test/helpers/fake-tmux.ts";
 import { titledDialog } from "../../src/octocode/shared/locks.ts";
-import { agentNameOf } from "../../src/octocode/shared/agent-name.ts";
 import { runningWorkOf } from "../../src/octocode/shared/running-work.ts";
 import {
 	type Notice,
@@ -14,15 +13,12 @@ import {
 import type { AgentSession } from "../../src/core/agent-session.ts";
 import { getApplicationPort } from "../../src/core/application/registry.ts";
 import type { ApplicationHandle } from "../../src/core/application/handle.ts";
+import type { ClientUiEvent } from "../../src/core/features/types/ui.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
 
 /** Application ports the tests opened, disposed after each. */
 const ports: ApplicationHandle[] = [];
 
-/**
- * The session's application port, as the host opens it: the feature's phase reaches it (`registerPhasePort`) and the tab
- * title follows the light it shows (contract change, RFC app-state T2: the title reads the light, not its own events).
- */
 function openPort(sessionId: string) {
 	const open = ports.find((port) => port.sessionId === sessionId);
 	if (open) return open;
@@ -32,12 +28,12 @@ function openPort(sessionId: string) {
 	return port;
 }
 
-function setup(env: NodeJS.ProcessEnv, mode = "tui", hasUI = true) {
+function setup(env: NodeJS.ProcessEnv, mode = "terminal-client", hasUI = true) {
 	const fake = fakeHost();
 	(fake.api.session as { getName: () => string | undefined }).getName = () => undefined;
 	const writes: string[] = [];
 	const notices: Notice[] = [];
-	let input: ((data: string) => unknown) | undefined;
+	let clientListener: ((event: ClientUiEvent) => void) | undefined;
 	let unsubscribed = false;
 	registerNotify(fake.api, { env, write: (data) => writes.push(data), onNotice: (notice) => notices.push(notice) });
 	const ctx = fakeCtx({
@@ -45,17 +41,28 @@ function setup(env: NodeJS.ProcessEnv, mode = "tui", hasUI = true) {
 		mode,
 		hasUI,
 		ui: {
-			onTerminalInput: (handler: (data: string) => unknown) => {
-				input = handler;
+			signalTerminal: (sequence: string) => {
+				writes.push(sequence);
+			},
+			onClientEvent: (listener: (event: ClientUiEvent) => void) => {
+				clientListener = listener;
 				return () => {
 					unsubscribed = true;
-					return unsubscribed;
 				};
 			},
-		} as never,
+		},
 	});
 	const port = openPort(ctx.sessionManager.getSessionId());
-	return { fake, ctx, writes, notices, port, type: (data: string) => input?.(data), unsubscribed: () => unsubscribed };
+	return {
+		fake,
+		ctx,
+		writes,
+		notices,
+		port,
+		focus: (focused: boolean) => clientListener?.({ type: "focus", focused }),
+		keypress: () => clientListener?.({ type: "keypress" }),
+		unsubscribed: () => unsubscribed,
+	};
 }
 
 const answer = (text: string, stopReason = "stop", errorMessage?: string) => ({
@@ -131,8 +138,6 @@ describe("notify settings", () => {
 		await primeTmuxCaches(env);
 		expect(notifyMethod(env)).toBe("bel");
 		fakeTmux.restore();
-		// No cache reset between the two answers. "No client" is believed for 30 s, so a detached session does not run
-		// the synchronous tmux query for every notification; after that a client that attached since is found.
 		fakeTmux = installFakeTmux({
 			clientTermtype: "ghostty 1.3.1",
 			clientTermname: "xterm-ghostty",
@@ -141,7 +146,6 @@ describe("notify settings", () => {
 		clock.mockReturnValue(start + 29_000);
 		expect(notifyMethod(env)).toBe("bel");
 		clock.mockReturnValue(start + 31_000);
-		// The first read after the answer went old asks in the background; the next one has it.
 		notifyMethod(env);
 		await primeTmuxCaches(env);
 		expect(notifyMethod(env)).toBe("osc777");
@@ -195,43 +199,17 @@ describe("notify settings", () => {
 });
 
 describe("registerNotify", () => {
-	it("notifies only while the terminal is unfocused, marks the title until focus returns", async () => {
+	it("notifies only while the terminal client is unfocused and unsubscribes on shutdown", async () => {
 		const s = setup({ TERM_PROGRAM: "iTerm.app" });
 		await s.fake.fire("session_start", {}, s.ctx);
-		expect(s.writes).toEqual(["\x1b[?1004h"]);
-		expect(s.ctx.ui.title).toBe("◈ Idle - repo");
-		expect(s.type("\x1b[I")).toEqual({ consume: true });
+		s.focus(true);
 		await run(s);
-		expect(s.writes).toHaveLength(1);
-		// Watching: the outcome is already seen.
-		expect(s.ctx.ui.title).toBe("◈ Idle - repo");
-		expect(s.type("\x1b[O")).toEqual({ consume: true });
+		expect(s.writes).toEqual([]);
+		s.focus(false);
 		await run(s);
-		expect(s.writes.at(-1)).toBe("\x1b]9;Octocode: answer ready: All done.\x07");
-		expect(s.ctx.ui.title).toBe("◈🟢 Done - repo");
-		s.type("\x1b[I");
-		expect(s.ctx.ui.title).toBe("◈ Idle - repo");
+		expect(s.writes).toEqual(["\x1b]9;Octocode: answer ready: All done.\x07"]);
 		await s.fake.fire("session_shutdown", {}, s.ctx);
-		expect(s.writes.at(-1)).toBe("\x1b[?1004l");
 		expect(s.unsubscribed()).toBe(true);
-	});
-
-	it("switches focus reporting off when the process exits without a session shutdown, and drops the hook at shutdown", async () => {
-		const before = new Set(process.listeners("exit"));
-		const s = setup({ TERM_PROGRAM: "iTerm.app" });
-		await s.fake.fire("session_start", {}, s.ctx);
-		const added = process.listeners("exit").filter((listener) => !before.has(listener));
-		expect(added).toHaveLength(1);
-		(added[0] as () => void)();
-		expect(s.writes.filter((data) => data === "\x1b[?1004l")).toHaveLength(1);
-		await s.fake.fire("session_start", {}, s.ctx);
-		expect(process.listeners("exit").filter((listener) => !before.has(listener))).toHaveLength(1);
-		await s.fake.fire("session_shutdown", {}, s.ctx);
-		expect(process.listeners("exit").filter((listener) => !before.has(listener))).toEqual([]);
-		// Off: focus reporting was never turned on, so nothing to undo.
-		const off = setup({ OCTOCODE_NOTIFY: "off" });
-		await off.fake.fire("session_start", {}, off.ctx);
-		expect(process.listeners("exit").filter((listener) => !before.has(listener))).toEqual([]);
 	});
 
 	it("skips interrupted runs, reports errors, debounces and signals dialogs", async () => {
@@ -239,7 +217,7 @@ describe("registerNotify", () => {
 		const s = setup({ OCTOCODE_NOTIFY: "always" });
 		await s.fake.fire("session_start", {}, s.ctx);
 		await run(s, "stopped", "aborted");
-		expect(s.writes).toEqual(["\x1b[?1004h"]);
+		expect(s.writes).toEqual([]);
 		await s.fake.fire("agent_start", {}, s.ctx);
 		await s.fake.fire("agent_end", answer("", "error", "rate limited"), s.ctx);
 		await s.fake.fire("agent_settled", {}, s.ctx);
@@ -247,15 +225,15 @@ describe("registerNotify", () => {
 		// A dialog the user opened between runs (a `/permissions` picker) signals nothing.
 		vi.advanceTimersByTime(3_000);
 		await s.fake.fire("ui_prompt_start", { kind: "select", title: "Permission mode" }, s.ctx);
-		expect(s.writes).toHaveLength(2);
+		expect(s.writes).toHaveLength(1);
 		expect(s.notices).toEqual([]);
 		await s.fake.fire("agent_start", {}, s.ctx);
 		await s.fake.fire("ui_prompt_start", { kind: "select", title: "Save?", approval: true }, s.ctx);
-		expect(s.writes).toHaveLength(3);
+		expect(s.writes).toHaveLength(2);
 		expect(s.notices).toEqual([{ type: "permission_prompt", title: "Octocode: waiting for you", message: "Save?" }]);
 		vi.advanceTimersByTime(3_000);
 		await s.fake.fire("ui_prompt_start", { kind: "select" }, s.ctx);
-		expect(s.writes).toHaveLength(4);
+		expect(s.writes).toHaveLength(3);
 		expect(s.notices.at(-1)).toEqual({
 			type: "elicitation_dialog",
 			title: "Octocode: waiting for you",
@@ -265,13 +243,9 @@ describe("registerNotify", () => {
 		vi.advanceTimersByTime(3_000);
 		await s.fake.fire("ui_prompt_start", { kind: "confirm", title: "Plain?" }, s.ctx);
 		expect(s.notices.at(-1)).toMatchObject({ type: "elicitation_dialog", message: "Plain?" });
-		expect(s.ctx.ui.title).toBe("◈⚠️ Needs you - repo");
-		// A keypress clears only a finished outcome; the run still waits on its dialog.
-		s.type("x");
-		expect(s.ctx.ui.title).toBe("◈⚠️ Needs you - repo");
 	});
 
-	it("signals a blocking dialog that opens while no run is active, and shows waiting in the tab", async () => {
+	it("signals a blocking dialog that opens while no run is active", async () => {
 		vi.useFakeTimers({ now: 1_000_000 });
 		const s = setup({ OCTOCODE_NOTIFY: "always" });
 		await s.fake.fire("session_start", {}, s.ctx);
@@ -281,12 +255,9 @@ describe("registerNotify", () => {
 		await s.fake.fire("ui_prompt_start", { kind: "select", title: "Run it?", approval: true, blocking: true }, s.ctx);
 		expect(s.writes.length).toBe(before + 1);
 		expect(s.notices.at(-1)).toMatchObject({ type: "permission_prompt", message: "Run it?" });
-		expect(s.ctx.ui.title).toBe("◈⚠️ Needs you - repo");
-		await s.fake.fire("ui_prompt_end", { kind: "select" }, s.ctx);
-		expect(s.ctx.ui.title).not.toContain("⚠️");
 	});
 
-	it("signals a blocking dialog nested over a dialog the user opened, and keeps waiting when that one closes first", async () => {
+	it("signals a blocking dialog nested over a dialog the user opened", async () => {
 		vi.useFakeTimers({ now: 1_000_000 });
 		const s = setup({ OCTOCODE_NOTIFY: "always" });
 		await s.fake.fire("session_start", {}, s.ctx);
@@ -302,148 +273,20 @@ describe("registerNotify", () => {
 		expect(s.notices.slice(before)).toEqual([
 			expect.objectContaining({ type: "permission_prompt", message: "Run it?" }),
 		]);
-		expect(s.ctx.ui.title).toBe("◈⚠️ Needs you - repo");
-		await s.fake.fire("ui_prompt_end", { id: "picker", kind: "select" }, s.ctx);
-		expect(s.ctx.ui.title).toBe("◈⚠️ Needs you - repo");
-		await s.fake.fire("ui_prompt_end", { id: "approval", kind: "select", nested: true }, s.ctx);
-		expect(s.ctx.ui.title).not.toContain("⚠️");
 	});
 
-	it("counts in the tab the agents the footer counts", async () => {
+	it("defers the desktop notice until background subagents finish", async () => {
 		vi.useFakeTimers({ now: 1_000_000 });
-		const s = setup({ OCTOCODE_NOTIFY: "off" });
-		const work = runningWorkOf(s.fake.api);
-		await s.fake.fire("session_start", {}, s.ctx);
-		await s.fake.fire("agent_start", {}, s.ctx);
-		work.setBackground(["general-1a2b"]);
-		work.setAgents(3);
-		vi.advanceTimersByTime(300);
-		expect(s.ctx.ui.title).toBe("◈⠋ Thinking - repo · 3 agents");
-	});
-
-	it("shows thinking, a running tool, and the outcome until a keypress; coalesces quick tool swaps", async () => {
-		vi.useFakeTimers({ now: 1_000_000 });
-		const s = setup({ OCTOCODE_NOTIFY: "off" });
-		const titles: string[] = [];
-		const setTitle = s.ctx.ui.setTitle.bind(s.ctx.ui);
-		s.ctx.ui.setTitle = (title: string) => {
-			titles.push(title);
-			setTitle(title);
-		};
-		await s.fake.fire("session_start", {}, s.ctx);
-		await s.fake.fire("agent_start", {}, s.ctx);
-		expect(s.ctx.ui.title).toBe("◈⠋ Thinking - repo");
-		// A tool that finishes within the window never reaches the tab.
-		await s.fake.fire("tool_execution_start", { toolCallId: "a", toolName: "read" }, s.ctx);
-		await s.fake.fire("tool_execution_end", { toolCallId: "a", toolName: "read" }, s.ctx);
-		vi.advanceTimersByTime(300);
-		expect(titles).toEqual(["◈ Idle - repo", "◈⠋ Thinking - repo"]);
-		await s.fake.fire("tool_execution_start", { toolCallId: "b", toolName: "bash" }, s.ctx);
-		vi.advanceTimersByTime(300);
-		expect(s.ctx.ui.title).toBe("◈⠋ Running - repo");
-		await s.fake.fire("tool_execution_end", { toolCallId: "b", toolName: "bash" }, s.ctx);
-		await s.fake.fire("agent_end", answer("", "error", "rate limited"), s.ctx);
-		// The title reads the light, whose failed job comes from the settled run's outcome.
-		await s.fake.fire(
-			"agent_settled",
-			{ aborted: false, outcome: { status: "failed", errorMessage: "rate limited" } },
-			s.ctx,
-		);
-		expect(s.ctx.ui.title).toBe("◈🔴 Error - repo");
-		s.type("k");
-		expect(s.ctx.ui.title).toBe("◈ Idle - repo");
-		// An interrupted run goes straight back to idle.
-		await s.fake.fire("agent_start", {}, s.ctx);
-		await s.fake.fire("agent_end", answer("partial", "aborted"), s.ctx);
-		await s.fake.fire("agent_settled", { aborted: true }, s.ctx);
-		expect(s.ctx.ui.title).toBe("◈ Idle - repo");
-		// A dialog opened between runs is the user's own and changes nothing.
-		await s.fake.fire("ui_prompt_start", { kind: "select" }, s.ctx);
-		expect(s.ctx.ui.title).toBe("◈ Idle - repo");
-		await s.fake.fire("ui_prompt_end", { kind: "select" }, s.ctx);
-	});
-
-	it("shows waiting while background subagents or jobs run after the main run, then the outcome", async () => {
-		vi.useFakeTimers({ now: 1_000_000 });
-		const s = setup({ OCTOCODE_NOTIFY: "off" });
+		const s = setup({ OCTOCODE_NOTIFY: "always", OCTOCODE_NOTIFY_METHOD: "osc9" });
 		const work = runningWorkOf(s.fake.api);
 		await s.fake.fire("session_start", {}, s.ctx);
 		await s.fake.fire("agent_start", {}, s.ctx);
 		work.setBackground(["general-1a2b"]);
 		await s.fake.fire("agent_end", answer("Started a child"), s.ctx);
 		await s.fake.fire("agent_settled", { aborted: false }, s.ctx);
-		vi.advanceTimersByTime(300);
-		expect(s.ctx.ui.title).toBe("◈⏳ Waiting - repo · 1 agent");
-		s.type("k"); // seeing the tab does not end the work
-		work.set("bash", [{ kind: "bash", id: "bash-1", title: "build" }]);
+		expect(s.writes).toEqual([]);
 		work.setBackground([]);
-		vi.advanceTimersByTime(300);
-		expect(s.ctx.ui.title).toBe("◈⏳ Waiting - repo");
-		work.set("bash", []);
-		expect(s.ctx.ui.title).toBe("◈🟢 Done - repo");
-		s.type("k");
-		expect(s.ctx.ui.title).toBe("◈ Idle - repo");
-	});
-
-	it("leaves no busy mark on the tab after shutdown while background work still runs", async () => {
-		const s = setup({ OCTOCODE_NOTIFY: "off" });
-		await s.fake.fire("session_start", {}, s.ctx);
-		runningWorkOf(s.fake.api).set("bash", [{ kind: "bash", id: "bash-1", title: "dev server" }]);
-		expect(s.ctx.ui.title).toBe("◈⏳ Waiting - repo");
-		await s.fake.fire("session_shutdown", {}, s.ctx);
-		expect(s.ctx.ui.title).toBe("repo");
-	});
-
-	it("never shows Done while a subagent still runs, even when the session's phase is final", async () => {
-		vi.useFakeTimers({ now: 1_000_000 });
-		const s = setup({ OCTOCODE_NOTIFY: "off" });
-		const work = runningWorkOf(s.fake.api);
-		await s.fake.fire("session_start", {}, s.ctx);
-		await s.fake.fire("agent_start", {}, s.ctx);
-		await s.fake.fire("agent_end", answer("done for now"), s.ctx);
-		await s.fake.fire("agent_settled", { aborted: false }, s.ctx);
-		expect(s.ctx.ui.title).toBe("◈🟢 Done - repo");
-		work.setBackground(["a", "b"]);
-		expect(s.ctx.ui.title).toBe("◈⏳ Waiting - repo · 2 agents");
-		work.setBackground(["b"]); // one of two finished: still waiting
-		expect(s.ctx.ui.title).toBe("◈⏳ Waiting - repo · 1 agent");
-		work.setBackground([]);
-		expect(s.ctx.ui.title).toBe("◈🟢 Done - repo");
-	});
-
-	it("names the agent in the tab as soon as it joins, rejoins or leaves the team, keeping the state", async () => {
-		const s = setup({ OCTOCODE_NOTIFY: "off" });
-		await s.fake.fire("session_start", {}, s.ctx);
-		const name = agentNameOf(s.fake.api);
-		name.set("shy-barnacle");
-		expect(s.ctx.ui.title).toBe("◈ shy-barnacle Idle - repo");
-		await s.fake.fire("agent_start", {}, s.ctx);
-		name.set("shy-barnacle-2");
-		expect(s.ctx.ui.title).toBe("◈⠋ shy-barnacle-2 Thinking - repo");
-		name.set(undefined);
-		expect(s.ctx.ui.title).toBe("◈⠋ Thinking - repo");
-		await s.fake.fire("session_shutdown", {}, s.ctx);
-		name.set("late");
-		expect(s.ctx.ui.title).toBe("repo");
-	});
-
-	it("describes the session by its name, else its first prompt, including one resumed from the file", async () => {
-		const s = setup({ OCTOCODE_NOTIFY: "off" });
-		await s.fake.fire("session_start", {}, s.ctx);
-		await s.fake.fire("before_agent_start", { messageType: "user", prompt: "fix the\nlogin bug" }, s.ctx);
-		await s.fake.fire("agent_start", {}, s.ctx);
-		expect(s.ctx.ui.title).toBe("◈⠋ Thinking - fix the login bug · repo");
-		await s.fake.fire("before_agent_start", { messageType: "user", prompt: "and the tests" }, s.ctx);
-		(s.fake.api.session as { getName: () => string }).getName = () => "login fix";
-		await s.fake.fire("session_info_changed", {}, s.ctx);
-		expect(s.ctx.ui.title).toBe("◈⠋ Thinking - login fix · repo");
-
-		const resumed = setup({ OCTOCODE_NOTIFY: "off" });
-		const entries = [{ type: "message", message: { role: "user", content: [{ type: "text", text: "earlier ask" }] } }];
-		(resumed.ctx as unknown as { sessionManager: { getEntries: () => unknown[] } }).sessionManager.getEntries = () =>
-			entries;
-		await resumed.fake.fire("session_start", {}, resumed.ctx);
-		expect(resumed.ctx.ui.title).toBe("◈ Idle - earlier ask · repo");
+		expect(s.writes).toEqual(["\x1b]9;Octocode: answer ready: Started a child\x07"]);
 	});
 
 	it("fires the idle_prompt hook after a minute without input, and none after a keypress", async () => {
@@ -457,7 +300,7 @@ describe("registerNotify", () => {
 			{ type: "idle_prompt", title: "Octocode is waiting for your input", message: "Answer" },
 		]);
 		await run(s, "Second");
-		s.type("k");
+		s.keypress();
 		vi.advanceTimersByTime(60_000);
 		expect(s.notices).toHaveLength(1);
 		expect(s.writes).toEqual([]);
@@ -468,12 +311,12 @@ describe("registerNotify", () => {
 		const s = setup({});
 		await s.fake.fire("session_start", {}, s.ctx);
 		await run(s, "quick");
-		expect(s.writes).toHaveLength(1);
+		expect(s.writes).toEqual([]);
 		await s.fake.fire("agent_start", {}, s.ctx);
 		vi.advanceTimersByTime(31_000);
 		await s.fake.fire("agent_end", answer("slow"), s.ctx);
 		await s.fake.fire("agent_settled", {}, s.ctx);
-		expect(s.writes.at(-1)).toBe("\x07");
+		expect(s.writes).toEqual(["\x07"]);
 	});
 
 	it("stays out of print and JSON modes; in RPC fires the hooks but writes nothing to the terminal", async () => {
@@ -495,7 +338,6 @@ describe("registerNotify", () => {
 		vi.advanceTimersByTime(60_000);
 		expect(rpc.notices.map((notice) => notice.type)).toEqual(["permission_prompt", "idle_prompt"]);
 		expect(rpc.writes).toEqual([]);
-		expect(rpc.ctx.ui.title).toBeUndefined();
 	});
 
 	it("names a custom dialog by the title its opener gave it", async () => {

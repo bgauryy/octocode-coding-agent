@@ -1,10 +1,4 @@
-import {
-	type EditorTheme,
-	GLYPH,
-	HighlightCache,
-	type MarkdownTheme,
-	type SelectListTheme,
-} from "@octocodeai/octocode-tui";
+import { GLYPH, HighlightCache, type MarkdownTheme, type SelectListTheme } from "@octocodeai/octocode-tui";
 import { guessLanguage } from "../utils/code-sniff.ts";
 import { highlight, isHighlightable, resolveLanguage } from "../utils/syntax-highlight.ts";
 import { selectedText } from "./gradients.ts";
@@ -224,14 +218,6 @@ export function getSelectListTheme(): SelectListTheme {
 		matchHighlight: (text: string) => theme.bold(theme.fg("accent", text)),
 		directory: (text: string) => theme.fg("mdLink", text),
 		hint: (text: string) => theme.fg("dim", text),
-	};
-}
-
-export function getEditorTheme(): EditorTheme {
-	return {
-		borderColor: (text: string) => theme.fg("borderMuted", text),
-		selectList: getSelectListTheme(),
-		ghostText: (text: string) => theme.fg("dim", text),
 	};
 }
 

@@ -251,7 +251,7 @@ describe("agent tool with a scripted child", () => {
 					isError: false,
 				}),
 			),
-		).toMatch(/^◉ Agent · background/);
+		).toMatch(/^● Agent · background/);
 		expect(rendered(s.agent.renderCall({}, theme, {}))).toBe("○ Agent");
 	});
 

@@ -36,13 +36,21 @@ export interface ModelSettingsApi {
 	getFollowUpMode(): "all" | "one-at-a-time";
 	setFollowUpMode(mode: "all" | "one-at-a-time"): void;
 	getDefaultThinkingLevel(): ThinkingLevel | undefined;
-	setDefaultThinkingLevel(level: ThinkingLevel): void;
+	setDefaultThinkingLevel(level: ThinkingLevel | undefined, scope?: "global" | "project"): void;
 	getModelThinkingLevel(provider: string, modelId: string): ThinkingLevel | undefined;
 	getAllModelThinkingLevels(): Record<string, ThinkingLevel>;
-	setModelThinkingLevel(provider: string, modelId: string, level: ThinkingLevel): void;
-	removeModelThinkingLevel(provider: string, modelId: string): void;
+	setModelThinkingLevel(provider: string, modelId: string, level: ThinkingLevel, scope?: "global" | "project"): void;
+	removeModelThinkingLevel(provider: string, modelId: string, scope?: "global" | "project"): void;
 	/** The default working context: a token count, or "full" for the model's whole capacity. */
 	getContextBudget(): number | "full";
+	setContextBudget(budget: number | "full" | undefined, scope?: "global" | "project"): void;
+	getModelContextBudget(provider: string, modelId: string): number | "full" | undefined;
+	getAllModelContextBudgets(): Record<string, number | "full">;
+	setModelContextBudget(provider: string, modelId: string, budget: number | "full", scope?: "global" | "project"): void;
+	removeModelContextBudget(provider: string, modelId: string, scope?: "global" | "project"): void;
+	/** Global-only subagent purpose route (`subagents.models.small|medium|large`). */
+	getSubagentModelRoute(purpose: "small" | "medium" | "large"): string | undefined;
+	setSubagentModelRoute(purpose: "small" | "medium" | "large", value: string | undefined): void;
 	getTransport(): TransportSetting;
 	setTransport(transport: TransportSetting): void;
 	getThinkingBudgets(): ThinkingBudgetsSettings | undefined;

@@ -10,6 +10,7 @@ import { OutputAccumulator } from "./output-accumulator.ts";
 import { wrapToolDefinition } from "./tool-definition-wrapper.ts";
 import { BASH_MAX_BYTES, BASH_MAX_LINES, bashBudget } from "./bash/budget.ts";
 import { type BashEnd, formatBashHeader } from "./bash/header.ts";
+import { isBenignNoMatchExit } from "./bash/no-match-exit.ts";
 import { BashExecutionError, type BashToolDetails, truncationFacts } from "./bash/outcome.ts";
 import { rememberSavedOutput, STRUCTURED_OUTPUT_MAX_BYTES } from "./bash/stored-result.ts";
 
@@ -305,11 +306,18 @@ function createShellToolDefinition(
 				// Known now, so storing the result need not read the 1 MiB back to prove it (`stored-result.ts`).
 				if (fullOutput.path) rememberSavedOutput(structuredContent, fullOutput.path);
 				const text = withHeader(snapshot, body, { kind: "exit", code: exitCode, seconds: wallTimeSeconds });
+				const isError =
+					exitCode !== 0 &&
+					!isBenignNoMatchExit({
+						command,
+						exitCode,
+						totalBytes: snapshot.truncation.totalBytes,
+					});
 				return {
 					content: [{ type: "text", text }],
 					details,
 					structuredContent,
-					...(exitCode !== 0 ? { isError: true } : {}),
+					...(isError ? { isError: true } : {}),
 				};
 			} finally {
 				clearUpdateTimer();

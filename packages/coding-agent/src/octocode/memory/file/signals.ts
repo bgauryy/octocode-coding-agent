@@ -54,7 +54,7 @@ const commandOf = (call: Call | undefined): string | undefined =>
 /** A check command as compared between runs: output pipes and redirects dropped, spacing folded. */
 const checkKey = (command: string): string =>
 	command
-		.replace(/\s*\|\s*(?:tail|head|grep|tee|cat|less)\b[^|]*$/g, "")
+		.replace(/\s*\|\s*(?:tail|head|grep|rg|tee|cat|less)\b[^|]*$/g, "")
 		.replace(/\s*\d?>&\d|\s*>\s*\S+/g, "")
 		.replace(/\s+/g, " ")
 		.trim();
@@ -71,7 +71,10 @@ const errorKey = (text: string): string =>
 
 const failed = (message: { isError?: boolean; details?: unknown }): boolean =>
 	message.isError === true ||
-	(isRecord(message.details) && typeof message.details.exitCode === "number" && message.details.exitCode !== 0);
+	(message.isError === undefined &&
+		isRecord(message.details) &&
+		typeof message.details.exitCode === "number" &&
+		message.details.exitCode !== 0);
 
 /** The user turns and outside signals of `entries` (a session's branch, oldest first). */
 export function reviewSession(entries: readonly SessionEntry[]): SessionReview {

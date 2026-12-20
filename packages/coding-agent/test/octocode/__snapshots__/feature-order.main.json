@@ -10,11 +10,14 @@
 			"registerCheckpoints@octocode/files/checkpoint-command.ts",
 			"registerSessions@octocode/sessions/register.ts",
 			"registerBacklog@octocode/backlog/index.ts",
+			"registerTeamEvents@octocode/team/tools/events.ts",
 			"registerRecordedSpend@octocode/team/tools/spend.ts",
+			"registerAgentTool@octocode/subagents/tool.ts",
 			"registerFooter@octocode/ui/footer.ts",
 			"registerTurnLine@octocode/ui/turn-line.ts",
 			"registerUi@octocode/ui/chrome.ts",
 			"registerStallRecorder@octocode/profiler/stalls.ts",
+			"registerActivity@octocode/ui/activity.ts",
 			"registerCompaction@octocode/compaction/register.ts",
 			"registerNotify@octocode/ui/notify.ts",
 			"registerUsageRecording@octocode/usage/record.ts",
@@ -35,6 +38,7 @@
 			"registerFooter@octocode/ui/footer.ts",
 			"registerPhaseFeed@octocode/ui/phase-feed.ts",
 			"registerTurnLine@octocode/ui/turn-line.ts",
+			"registerTurnLine@octocode/ui/turn-line.ts",
 			"registerAwaiting@octocode/ui/awaiting.ts",
 			"registerWake@octocode/wake/register.ts",
 			"bindSessionSignals@octocode/wake/session-signals.ts",
@@ -53,8 +57,7 @@
 			"registerBacklog@octocode/backlog/index.ts",
 			"registerMemoryReflection@octocode/memory/file/reflect.ts",
 			"registerTeamEvents@octocode/team/tools/events.ts",
-			"registerEditor@octocode/ui/editor.ts",
-			"registerFooter@octocode/ui/footer.ts",
+			"registerAgentTool@octocode/subagents/tool.ts",
 			"registerPhaseFeed@octocode/ui/phase-feed.ts",
 			"registerTurnLine@octocode/ui/turn-line.ts",
 			"registerUi@octocode/ui/chrome.ts",
@@ -88,7 +91,6 @@
 			"registerLoopGuard@octocode/loop-guard.ts",
 			"registerStuckWatch@octocode/monitor/attention/stuck.ts",
 			"registerNoticeLines@octocode/ui/notice-lines.ts",
-			"registerNotify@octocode/ui/notify.ts",
 			"registerWakeRetry@octocode/wake-retry.ts",
 			"registerNativeSessionLifecycle@octocode/session-lifecycle.ts"
 		],
@@ -160,8 +162,10 @@
 			"registerSkills@octocode/skills.ts"
 		],
 		"session_before_compact": [
+			"registerTeamEvents@octocode/team/tools/events.ts",
 			"bindSessionSignals@octocode/wake/session-signals.ts",
 			"registerStallRecorder@octocode/profiler/stalls.ts",
+			"registerActivity@octocode/ui/activity.ts",
 			"registerPreCompactHook@octocode/hooks/register/events.ts",
 			"registerPrewarmWatch@octocode/compaction/prewarm-watch.ts",
 			"registerCompaction@octocode/compaction/register.ts"
@@ -195,6 +199,7 @@
 			"registerTurnLine@octocode/ui/turn-line.ts",
 			"bindSessionSignals@octocode/wake/session-signals.ts",
 			"registerStallRecorder@octocode/profiler/stalls.ts",
+			"registerActivity@octocode/ui/activity.ts",
 			"registerTurnSetup@octocode/turn.ts",
 			"registerSessionStartHooks@octocode/hooks/register/session-start.ts",
 			"registerPostCompactHook@octocode/hooks/register/events.ts",
@@ -207,7 +212,9 @@
 			"OctocodeApi.observe@octocode/api/bridge.ts"
 		],
 		"session_compact_failed": [
+			"registerTeamEvents@octocode/team/tools/events.ts",
 			"bindSessionSignals@octocode/wake/session-signals.ts",
+			"registerActivity@octocode/ui/activity.ts",
 			"registerCompaction@octocode/compaction/register.ts"
 		],
 		"session_compact_prewarm": [
@@ -219,8 +226,7 @@
 		],
 		"session_info_changed": [
 			"registerSessions@octocode/sessions/register.ts",
-			"registerFooter@octocode/ui/footer.ts",
-			"registerNotify@octocode/ui/notify.ts"
+			"registerFooter@octocode/ui/footer.ts"
 		],
 		"session_shutdown": [
 			"Delivery.install@octocode/ui/delivery.ts",
@@ -245,7 +251,6 @@
 			"registerFooter@octocode/ui/footer.ts",
 			"registerPhaseFeed@octocode/ui/phase-feed.ts",
 			"registerPhasePort@octocode/ui/phase-port.ts",
-			"registerPhaseLine@octocode/ui/phase-line.ts",
 			"registerAwaiting@octocode/ui/awaiting.ts",
 			"registerWake@octocode/wake/register.ts",
 			"installLive@octocode/wake/live-host.ts",
@@ -316,7 +321,6 @@
 			"registerPhaseFeed@octocode/ui/phase-feed.ts",
 			"registerPhasePort@octocode/ui/phase-port.ts",
 			"registerTurnLine@octocode/ui/turn-line.ts",
-			"registerPhaseLine@octocode/ui/phase-line.ts",
 			"registerAwaiting@octocode/ui/awaiting.ts",
 			"registerUi@octocode/ui/chrome.ts",
 			"installLive@octocode/wake/live-host.ts",
@@ -356,7 +360,6 @@
 			"registerCheckpoints@octocode/files/checkpoint-command.ts",
 			"registerSessions@octocode/sessions/register.ts",
 			"registerRecordedSpend@octocode/team/tools/spend.ts",
-			"registerEditor@octocode/ui/editor.ts",
 			"registerFooter@octocode/ui/footer.ts",
 			"registerTurnLine@octocode/ui/turn-line.ts",
 			"registerCompaction@octocode/compaction/register.ts"
@@ -386,7 +389,6 @@
 			"registerStallRecorder@octocode/profiler/stalls.ts",
 			"registerActivity@octocode/ui/activity.ts",
 			"registerChangeNotices@octocode/team/change-notice/register.ts",
-			"registerNotify@octocode/ui/notify.ts",
 			"OctocodeApi.observe@octocode/api/bridge.ts",
 			"registerToolGates@octocode/tool-gates.ts"
 		],
@@ -402,7 +404,6 @@
 			"registerChangeNotices@octocode/team/change-notice/register.ts",
 			"registerLoopGuard@octocode/loop-guard.ts",
 			"registerStuckWatch@octocode/monitor/attention/stuck.ts",
-			"registerNotify@octocode/ui/notify.ts",
 			"OctocodeApi.observe@octocode/api/bridge.ts"
 		],
 		"tool_execution_update": [
@@ -420,6 +421,8 @@
 			"registerReadDigest@octocode/team/read-digest.ts",
 			"registerConfinedNote@octocode/team/node-confine.ts",
 			"registerAgentTool@octocode/subagents/tool.ts",
+			"registerFooter@octocode/ui/footer.ts",
+			"registerTurnLine@octocode/ui/turn-line.ts",
 			"registerPostToolUseHook@octocode/hooks/register/post-tool-use.ts",
 			"registerSkillFirstUse@octocode/skill/first-use.ts",
 			"registerReadDedupe@octocode/files/dedupe.ts",
@@ -450,8 +453,7 @@
 		"ui_prompt_end": [
 			"registerPhaseFeed@octocode/ui/phase-feed.ts",
 			"registerAwaiting@octocode/ui/awaiting.ts",
-			"registerActivity@octocode/ui/activity.ts",
-			"registerNotify@octocode/ui/notify.ts"
+			"registerActivity@octocode/ui/activity.ts"
 		],
 		"ui_prompt_start": [
 			"registerPhaseFeed@octocode/ui/phase-feed.ts",

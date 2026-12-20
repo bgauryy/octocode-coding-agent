@@ -279,6 +279,10 @@ export class Theme {
 		return styleTextWithAnsi(text, undefined, undefined, { bold: true });
 	}
 
+	dim(text: string): string {
+		return styleTextWithAnsi(text, undefined, undefined, { dim: true });
+	}
+
 	italic(text: string): string {
 		return styleTextWithAnsi(text, undefined, undefined, { italic: true });
 	}

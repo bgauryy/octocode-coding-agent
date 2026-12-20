@@ -96,6 +96,7 @@ export async function handleMcpAddRequest(
 		catalog: Pick<RepoCatalog, "resolve">;
 		mcpAddStatus?: (repo: ReturnType<RepoCatalog["resolve"]>) => Promise<McpAddAvailability>;
 		addMcp?: (command: McpAddCommand, repo: ReturnType<RepoCatalog["resolve"]>) => Promise<McpAddResult>;
+		onChanged?: () => void;
 	},
 	reply: Reply,
 ): Promise<void> {
@@ -140,7 +141,9 @@ export async function handleMcpAddRequest(
 		return;
 	}
 	try {
-		reply(200, await routes.addMcp(body, repo));
+		const saved = await routes.addMcp(body, repo);
+		routes.onChanged?.();
+		reply(200, saved);
 	} catch (cause) {
 		reply(cause instanceof ConfigWriteError ? cause.status : 500, {
 			error: cause instanceof ConfigWriteError ? cause.message : "Could not save the MCP definition.",

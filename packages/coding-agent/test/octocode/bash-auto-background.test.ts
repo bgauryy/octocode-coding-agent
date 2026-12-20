@@ -1,4 +1,5 @@
 import { withoutSourceHeader } from "../../src/octocode/shared/fence.ts";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@octocodeai/octocode-ai";
@@ -53,14 +54,22 @@ describe("the background threshold", () => {
 		expect(backgroundAfterSeconds(-4, {})).toBe(90);
 	});
 
-	it("applies unless the call names its own timeout or runs sleep", () => {
+	it("moves movable commands past the threshold and keeps short explicit timeouts as hard stops", () => {
 		const plan = (params: Parameters<typeof foregroundPlan>[0], setting = 90) => foregroundPlan(params, setting, {});
 		expect(plan({ command: "./slow-task" })).toMatchObject({ timeout: 90, auto: true, movable: true });
-		// An explicit timeout is a stop time (RFC core-tools B1): no move at the threshold, with or without `background: false`.
+		// An explicit timeout past the threshold moves at the threshold while keeping the call's stop time.
+		expect(plan({ command: "./slow-task", timeout: 180 })).toMatchObject({
+			timeout: 90,
+			auto: true,
+			deliberate: false,
+			capped: false,
+			stopAfterSeconds: 180,
+		});
 		expect(plan({ command: "./slow-task", timeout: 300 })).toMatchObject({
-			timeout: 300,
-			auto: false,
-			deliberate: true,
+			timeout: 90,
+			auto: true,
+			deliberate: false,
+			capped: false,
 			stopAfterSeconds: 300,
 		});
 		// A stream follower never exits by itself: it is stopped at a short timeout, and moves (keeping the stop time) at a long one.
@@ -73,13 +82,25 @@ describe("the background threshold", () => {
 		});
 		expect(plan({ command: "./slow-task" }).stopAfterSeconds).toBeUndefined();
 		expect(plan({ command: "./slow-task", timeout: 300, background: false })).toMatchObject({
-			timeout: 300,
+			timeout: 90,
+			auto: true,
+			deliberate: false,
+			stopAfterSeconds: 300,
+		});
+		// An explicit timeout at or below the threshold is a deliberate hard stop.
+		expect(plan({ command: "./slow-task", timeout: 30 })).toMatchObject({
+			timeout: 30,
 			auto: false,
 			deliberate: true,
+			stopAfterSeconds: 30,
 		});
-		expect(plan({ command: "./slow-task", timeout: 30 })).toMatchObject({ deliberate: true });
+		expect(plan({ command: "./slow-task", timeout: 90 })).toMatchObject({
+			timeout: 90,
+			auto: false,
+			deliberate: true,
+			stopAfterSeconds: 90,
+		});
 		expect(plan({ command: "./slow-task", background: false })).toMatchObject({ timeout: 90, auto: true });
-		expect(plan({ command: "./slow-task", timeout: 30 })).toMatchObject({ timeout: 30, auto: false });
 		expect(plan({ command: "sleep 200" })).toMatchObject({ timeout: 900, auto: false, movable: false });
 		expect(plan({ command: "./slow-task" }, 0)).toMatchObject({ timeout: 900, auto: false });
 	});
@@ -134,15 +155,35 @@ describe("the background threshold", () => {
 			timeout: 5,
 			auto: true,
 		});
+		// When the background threshold is off, deliberateMaxSeconds caps explicit long timeouts.
 		const own = { command: "./slow-task", timeout: 3000, background: false };
-		expect(foregroundPlan(own, 90, {}, { deliberateMaxSeconds: 120 })).toMatchObject({ timeout: 120, capped: true });
-		expect(foregroundPlan(own, 90, {})).toMatchObject({ timeout: 600, capped: true });
+		expect(foregroundPlan(own, 0, {}, { deliberateMaxSeconds: 120 })).toMatchObject({ timeout: 120, capped: true });
+		expect(foregroundPlan(own, 0, {})).toMatchObject({ timeout: 600, capped: true });
+		// When the background threshold is shorter than deliberateMaxSeconds, the threshold moves it sooner.
+		expect(foregroundPlan(own, 90, {})).toMatchObject({
+			timeout: 90,
+			auto: true,
+			deliberate: false,
+			capped: false,
+			stopAfterSeconds: 3000,
+		});
 	});
 
-	it("leaves a known long command alone when the threshold is off, shorter, or the call waits on purpose", () => {
+	it("leaves a known long command alone when the threshold is off, shorter, or timeout is at or below the threshold", () => {
 		expect(foregroundPlan({ command: "yarn test" }, 0, {})).toMatchObject({ timeout: 900, auto: false });
 		expect(foregroundPlan({ command: "yarn test" }, 10, {})).toMatchObject({ timeout: 10, auto: true });
-		expect(foregroundPlan({ command: "yarn test", timeout: 300, background: false }, 90, {})).toMatchObject({
+		expect(foregroundPlan({ command: "yarn test", timeout: 30, background: false }, 90, {})).toMatchObject({
+			timeout: 30,
+			auto: false,
+			deliberate: true,
+		});
+		expect(foregroundPlan({ command: "yarn test", timeout: 180 }, 90, {})).toMatchObject({
+			timeout: 30,
+			auto: true,
+			deliberate: false,
+			stopAfterSeconds: 180,
+		});
+		expect(foregroundPlan({ command: "yarn test", timeout: 300, background: false }, 0, {})).toMatchObject({
 			timeout: 300,
 			auto: false,
 			deliberate: true,
@@ -153,26 +194,26 @@ describe("the background threshold", () => {
 describe("a foreground wait with its own timeout", () => {
 	const envs = { "a top-level session": {}, "a subagent": { [SUBAGENT_ENV]: "1" } };
 	it.each(Object.entries(envs))(
-		"in %s, waits at most 10 minutes and then moves; 10 minutes or less is unchanged",
+		"in %s, waits at most 10 minutes when the background threshold is off; 10 minutes or less is unchanged",
 		(_, env) => {
-			const plan = (timeout: number) => foregroundPlan({ command: "./slow-task", timeout, background: false }, 90, env);
+			const plan = (timeout: number) => foregroundPlan({ command: "./slow-task", timeout, background: false }, 0, env);
 			expect(plan(3600)).toMatchObject({ timeout: 600, auto: true, deliberate: false, capped: true });
 			expect(plan(3600).stopAfterSeconds).toBe(3600);
-			expect(foregroundPlan({ command: "./slow-task", timeout: 3000 }, 90, env)).toMatchObject({
+			expect(foregroundPlan({ command: "./slow-task", timeout: 3000 }, 0, env)).toMatchObject({
 				timeout: 600,
 				capped: true,
 			});
 			expect(plan(600)).toMatchObject({ timeout: 600, auto: false, deliberate: true, capped: false });
 			expect(plan(300)).toMatchObject({ timeout: 300, auto: false, deliberate: true, capped: false });
-			expect(foregroundPlan({ command: "sleep 3000", timeout: 3600, background: false }, 90, env).capped).toBe(false);
+			expect(foregroundPlan({ command: "sleep 3000", timeout: 3600, background: false }, 0, env).capped).toBe(false);
 		},
 	);
 
 	it.runIf(posix).each(Object.entries(envs))(
-		"in %s, the real tool moves a 3600 s wait to the background at 10 minutes",
+		"in %s, the real tool moves a 3600 s wait to the background at 10 minutes when the threshold is off",
 		async (_, env) => {
 			for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
-			const { tool, jobs, ctx } = setup({ backgroundAfterSeconds: 90 });
+			const { tool, jobs, ctx } = setup({ backgroundAfterSeconds: 0 });
 			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 			try {
 				const call = tool.execute(
@@ -281,11 +322,11 @@ describe.runIf(posix)("a foreground command past the threshold", () => {
 		expect(jobs.jobs.size).toBe(0);
 	});
 
-	it("waits in the foreground when the call sets background: false with a timeout", async () => {
-		const { tool, jobs, ctx } = setup({ backgroundAfterSeconds: 1 });
+	it("waits in the foreground when the call's timeout is at or below the threshold", async () => {
+		const { tool, jobs, ctx } = setup({ backgroundAfterSeconds: 5 });
 		const result = await tool.execute(
 			"t1",
-			{ command: "echo f; sleep 2; echo finished", background: false, timeout: 20 },
+			{ command: "echo f; sleep 1; echo finished", background: false, timeout: 5 },
 			undefined,
 			undefined,
 			ctx,
@@ -304,17 +345,22 @@ describe.runIf(posix)("a foreground command past the threshold", () => {
 		expect(sent).toHaveLength(0);
 	});
 
-	it("stops a command at its explicit timeout without background: false, and starts no job", async () => {
+	it("moves a command with an explicit timeout past the threshold and keeps the remaining stop time on the job", async () => {
 		const { tool, jobs, sent, ctx } = setup({ backgroundAfterSeconds: 1 });
-		const started = Date.now();
-		const message = await tool
-			.execute("t1", { command: "echo f; sleep 30", timeout: 2 }, undefined, undefined, ctx)
-			.catch((error: Error) => error.message);
-		// Past the 1 s threshold, which no longer applies, and stopped at the 2 s the call named.
-		expect(Date.now() - started).toBeGreaterThanOrEqual(1_900);
-		expect(message).toMatch(/^\[timed out after 2s\][\s\S]*f[\s\S]*a longer timeout, or with background: true/);
-		expect(jobs.jobs.size).toBe(0);
-		expect(sent).toHaveLength(0);
+		try {
+			const result = await tool.execute("t1", { command: "echo f; sleep 30", timeout: 10 }, undefined, undefined, ctx);
+			expect(result.isError).toBeUndefined();
+			expect(result.content[0].text).toMatch(/^f\n\nDid not finish within 1s; moved to the background as bash-1/);
+			expect(result.content[0].text).toMatch(/the job is stopped after \d+s more/);
+			expect(result.content[0].text).not.toContain("pass a timeout to wait in the foreground");
+			expect(jobs.running()).toHaveLength(1);
+			const left = jobs.running()[0].timeout!;
+			expect(left).toBeGreaterThanOrEqual(7);
+			expect(left).toBeLessThanOrEqual(10);
+			expect(sent).toHaveLength(0);
+		} finally {
+			await jobs.stopAll("session end");
+		}
 	});
 
 	it("keeps what is left of the timeout on a command a waiting message moved", async () => {
@@ -469,5 +515,78 @@ describe.runIf(posix)("a message waiting while a foreground call runs", () => {
 		expect(timed.elapsed()).toBeLessThan(4000);
 		expect(second.text).toMatch(/timed out after 1s/i);
 		expect(second.text).not.toContain("message is waiting");
+	});
+});
+
+describe.runIf(posix)("handoff and exit race regressions", () => {
+	it("resolves done and cleans up when adopting a child that already exited", async () => {
+		const jobs = new BashJobs(tmp());
+		const child = spawn("sh", ["-c", "echo done; exit 0"], { detached: true, stdio: ["ignore", "pipe", "pipe"] });
+		// Drain pipes and wait until the child has already exited before calling adopt.
+		child.stdout?.resume();
+		child.stderr?.resume();
+		await new Promise<void>((resolve) => child.once("exit", () => resolve()));
+		expect(child.exitCode).toBe(0);
+
+		let reported: { code: number | null; signal: NodeJS.Signals | null } | undefined;
+		const startedAt = Date.now();
+		const job = jobs.adopt(
+			child,
+			"echo done; exit 0",
+			tmp(),
+			(_job, exit) => {
+				reported = { code: exit.code, signal: exit.signal };
+			},
+			{ output: Buffer.from("done\n"), startedAt },
+		);
+
+		const exit = await job.done;
+		expect(exit.code).toBe(0);
+		expect(exit.signal).toBeNull();
+		await until(() => reported !== undefined && jobs.jobs.size === 0);
+		expect(reported).toEqual({ code: 0, signal: null });
+	});
+
+	it("finishes promptly without waiting for the 1s drain fallback when adopting a child whose pipes already closed", async () => {
+		const jobs = new BashJobs(tmp());
+		// Close stdout and stderr immediately while keeping the shell alive briefly.
+		const child = spawn("sh", ["-c", "exec 1>&- 2>&-; sleep 0.2"], {
+			detached: true,
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+		child.stdout?.resume();
+		child.stderr?.resume();
+		await Promise.all([
+			new Promise<void>((resolve) => child.stdout.once("close", () => resolve())),
+			new Promise<void>((resolve) => child.stderr.once("close", () => resolve())),
+		]);
+		expect(child.exitCode).toBeNull();
+
+		let settled = false;
+		const job = jobs.adopt(
+			child,
+			"exec 1>&- 2>&-; sleep 0.2",
+			tmp(),
+			() => {
+				settled = true;
+			},
+			{
+				output: Buffer.alloc(0),
+				startedAt: Date.now(),
+			},
+		);
+
+		let fallbackFired = false;
+		const fallbackTimer = setTimeout(() => {
+			fallbackFired = true;
+		}, 700);
+		try {
+			const exit = await job.done;
+			expect(exit.code).toBe(0);
+			expect(fallbackFired).toBe(false);
+			await until(() => settled);
+		} finally {
+			clearTimeout(fallbackTimer);
+		}
 	});
 });

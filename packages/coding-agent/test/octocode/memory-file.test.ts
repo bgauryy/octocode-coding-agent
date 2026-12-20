@@ -175,9 +175,24 @@ describe("memory ops", () => {
 		expect(() => parseMemoryOps([{ op: "add", section: "Notes", text: "x" }])).toThrow(
 			/Invalid memory ops: \/0 \(add\)\/section/,
 		);
-		expect(() => parseMemoryOps([{ op: "merge", targets: ["one"], text: "x" }])).toThrow(
+		expect(() => parseMemoryOps([{ op: "merge", targets: [], text: "x" }])).toThrow(
 			/Invalid memory ops: \/0 \(merge\)\/targets/,
 		);
+		expect(
+			parseMemoryOps([
+				{ op: "merge", targets: ["one"], text: "combined", section: "Gotchas" },
+				{ op: "merge", targets: ["dup", "dup"], text: "deduped" },
+				{ op: "merge", target: "single", text: "rewritten" },
+				{ op: "rewrite", targets: ["only"], text: "rewritten-array" },
+				{ op: "rewrite", targets: ["first", "second"], text: "merged-array" },
+			]),
+		).toEqual([
+			{ op: "rewrite", target: "one", text: "combined", section: "Gotchas" },
+			{ op: "rewrite", target: "dup", text: "deduped" },
+			{ op: "rewrite", target: "single", text: "rewritten" },
+			{ op: "rewrite", target: "only", text: "rewritten-array" },
+			{ op: "merge", targets: ["first", "second"], text: "merged-array" },
+		]);
 		expect(() => parseMemoryOps([{ op: "rewrite", target: "a", text: "b", extra: 1 }])).toThrow(
 			/Invalid memory ops: \/0 \(rewrite\)\/extra/,
 		);

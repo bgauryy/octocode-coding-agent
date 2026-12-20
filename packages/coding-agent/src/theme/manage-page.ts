@@ -4,6 +4,7 @@
  * a detail page passes `facts` and a single "Actions" section.
  */
 
+import { ELLIPSIS, SEPARATOR } from "@octocodeai/octocode-common/terminal-colors";
 import {
 	type Component,
 	type Focusable,
@@ -18,7 +19,7 @@ import {
 import { ruleLine } from "./dynamic-border.ts";
 import { selectedText } from "./gradients.ts";
 import { theme } from "./theme.ts";
-import { type BadgeState, type EnterVerb, legend, pageHints, positionLabel } from "./page-kit.ts";
+import { type BadgeState, type BadgeTone, type EnterVerb, legend, pageHints, positionLabel } from "./page-kit.ts";
 import { cursorMark, hintLine, keyText, type RankedHint, renderHintLine } from "./theme-tui-helpers.ts";
 
 export interface PageRow {
@@ -28,7 +29,7 @@ export interface PageRow {
 	detail?: string;
 	/** Short state word at the right edge (`enabled`, `on`, `off`). */
 	badge?: string;
-	tone?: "success" | "muted" | "warning" | "error";
+	tone?: BadgeTone;
 	/**
 	 * Single keys that work on this row (key → verb). The footer shows the selected row's keys, and a page-level key
 	 * the row does not declare does nothing. A page where no row declares keys falls back to `ManagePageOptions.keys`.
@@ -193,7 +194,7 @@ export class ManagePageComponent implements Component, Focusable {
 			: factLines;
 		const head = [
 			border,
-			truncateToWidth(` ${theme.fg("accent", theme.bold(title))}`, width, "…"),
+			truncateToWidth(` ${theme.fg("accent", theme.bold(title))}`, width, ELLIPSIS),
 			"",
 			...shownFacts,
 			...(facts.length ? [""] : []),
@@ -217,9 +218,9 @@ export class ManagePageComponent implements Component, Focusable {
 		const last = Math.min(total, this.factScroll + shown);
 		const keys = `${keyText("tui.select.pageUp")}/${keyText("tui.select.pageDown")}`;
 		return truncateToWidth(
-			` ${theme.fg("muted", `${positionLabel(this.factScroll + 1, last, total)} facts`)}${theme.fg("dim", " · ")}${hintLine([[keys, "scroll"]])}`,
+			` ${theme.fg("muted", `${positionLabel(this.factScroll + 1, last, total)} facts`)}${theme.fg("dim", SEPARATOR)}${hintLine([[keys, "scroll"]])}`,
 			width,
-			"…",
+			ELLIPSIS,
 		);
 	}
 
@@ -238,8 +239,8 @@ export class ManagePageComponent implements Component, Focusable {
 	}
 
 	private renderLine(line: Line, width: number): string {
-		if ("heading" in line) return truncateToWidth(` ${theme.fg("muted", theme.bold(line.heading))}`, width, "…");
-		return truncateToWidth(`   ${theme.fg("muted", line.note)}`, width, "…");
+		if ("heading" in line) return truncateToWidth(` ${theme.fg("muted", theme.bold(line.heading))}`, width, ELLIPSIS);
+		return truncateToWidth(`   ${theme.fg("muted", line.note)}`, width, ELLIPSIS);
 	}
 
 	/** The row, and on a narrow terminal or a long row the selected row's detail on the lines under it. */
@@ -255,13 +256,13 @@ export class ManagePageComponent implements Component, Focusable {
 	private rowLine(row: PageRow, width: number, nameWidth: number, selected: boolean): string {
 		const name = pad(row.name, nameWidth);
 		const left = `${cursorMark(selected)}${selected ? selectedText(name) : theme.fg("text", name)}${row.detail ? `  ${theme.fg("muted", row.detail)}` : ""}`;
-		if (!row.badge) return truncateToWidth(` ${left}`, width, "…");
+		if (!row.badge) return truncateToWidth(` ${left}`, width, ELLIPSIS);
 		// Keep the selection marker and a name column while reserving room for the status.
-		const badge = truncateToWidth(theme.fg(row.tone ?? "muted", row.badge), Math.max(0, width - 5), "…");
+		const badge = truncateToWidth(theme.fg(row.tone ?? "muted", row.badge), Math.max(0, width - 5), ELLIPSIS);
 		const badgeWidth = visibleWidth(badge);
-		if (badgeWidth === 0) return truncateToWidth(` ${left}`, width, "…");
+		if (badgeWidth === 0) return truncateToWidth(` ${left}`, width, ELLIPSIS);
 		const room = width - badgeWidth - 2;
-		const head = pad(truncateToWidth(` ${left}`, room, "…"), room);
+		const head = pad(truncateToWidth(` ${left}`, room, ELLIPSIS), room);
 		return `${head}  ${badge}`;
 	}
 

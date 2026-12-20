@@ -1,5 +1,5 @@
 import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
-import { backgroundAnsi, mixColors } from "@octocodeai/octocode-common/terminal-colors";
+import { backgroundAnsi, mixColors, styleTextWithAnsi } from "@octocodeai/octocode-common/terminal-colors";
 import * as Diff from "diff";
 import { replaceTabs } from "../core/tools/render-utils.ts";
 import { isUnifiedDiff } from "../utils/code-sniff.ts";
@@ -20,11 +20,6 @@ export interface RenderDiffOptions {
 	filePath?: string;
 }
 
-/** A changed word without tints (16 colors, no color, a theme with its own tool backgrounds) is bold. */
-const BOLD_ON = "\x1b[1m";
-const BOLD_OFF = "\x1b[22m";
-/** Ends a tinted line: the terminal's default background. */
-const DEFAULT_BG = "\x1b[49m";
 /** How strongly a changed line, and a changed word inside it, are tinted toward the diff colour. */
 const LINE_TINT = { dark: 0.16, light: 0.12 };
 const WORD_TINT = { dark: 0.4, light: 0.3 };
@@ -216,8 +211,9 @@ export function renderDiff(diffText: string, options: RenderDiffOptions = {}): s
 	// A unified diff (`git diff`'s text) has no line numbers, and names each file in its head.
 	const unified = isUnifiedDiff(diffText);
 	let language = options.filePath ? getLanguageFromPath(options.filePath) : undefined;
-	const wordOn = (sign: "+" | "-") => tints?.word[sign] ?? BOLD_ON;
-	const wordOff = (sign: "+" | "-") => tints?.line[sign] ?? BOLD_OFF;
+	const [boldOn = "", boldOff = ""] = theme.bold("\0").split("\0");
+	const wordOn = (sign: "+" | "-") => tints?.word[sign] ?? boldOn;
+	const wordOff = (sign: "+" | "-") => tints?.line[sign] ?? boldOff;
 	const changedLine = (sign: "+" | "-", row: DiffRow, highlighted?: string, ranges: Range[] = []): string => {
 		const color = sign === "+" ? "toolDiffAdded" : "toolDiffRemoved";
 		const body = highlighted ?? theme.fg(color, row.content);
@@ -227,7 +223,7 @@ export function renderDiff(diffText: string, options: RenderDiffOptions = {}): s
 		// The sign and number carry the colour; the tint marks the whole changed line, so a line of only whitespace
 		// still shows as changed.
 		const text = visibleWidth(row.content) === 0 ? " " : marked;
-		return `${label}${tints.line[sign]}${text}${DEFAULT_BG}`;
+		return `${label}${styleTextWithAnsi(text, undefined, tints.line[sign], {})}`;
 	};
 	const out: string[] = [];
 	for (const segment of unified ? parseUnified(diffText) : parseSegments(diffText)) {
@@ -239,7 +235,7 @@ export function renderDiff(diffText: string, options: RenderDiffOptions = {}): s
 			segment.rows.forEach((row, index) => {
 				out.push(
 					highlighted
-						? `${theme.fg("toolDiffContext", unified ? " " : ` ${row.lineNum} `)}\x1b[2m${highlighted[index]}\x1b[22m`
+						? `${theme.fg("toolDiffContext", unified ? " " : ` ${row.lineNum} `)}${theme.dim(highlighted[index])}`
 						: theme.fg("toolDiffContext", unified ? ` ${row.content}` : ` ${row.lineNum} ${row.content}`),
 				);
 			});

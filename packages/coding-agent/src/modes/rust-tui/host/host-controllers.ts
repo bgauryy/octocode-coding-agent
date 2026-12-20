@@ -20,10 +20,7 @@ import type { MissingSessionCwdError } from "../../../core/session-cwd.ts";
 import type { SessionEntry, UsageEntry } from "../../../core/session-manager.ts";
 import type { Theme } from "../../../theme/theme.ts";
 import type { ToolStatus } from "../../../utils/tools-manager.ts";
-import type { BlockedStatus } from "./program-status-reporter.ts";
-import type { StatusIndicatorKind, StatusIndicatorRequest } from "./state/status-slice.ts";
 import type { AskView } from "../../../octocode/shared/ask-view.ts";
-import type { SessionRenderOptions } from "./session-render-options.ts";
 import type { CompactionCostNotice, RenderSessionItem, StatusText } from "./types.ts";
 
 /** A question drawn as a card over a selector: its view (option labels equal the selector's options) and where a typed note goes. */
@@ -49,7 +46,7 @@ export interface DialogController {
 		title: string,
 		options: string[],
 		opts?: DialogOptions & { stack?: boolean },
-		blocked?: BlockedStatus,
+		blocked?: unknown,
 		card?: SelectorCard,
 	): Promise<string | undefined>;
 }
@@ -59,7 +56,7 @@ export interface ChromeController {
 		handler: (data: string) => { consume?: boolean; data?: string } | undefined,
 	): () => void;
 	clearFeatureTerminalInputListeners(): void;
-	clearStatusIndicator(kind?: StatusIndicatorKind): void;
+	clearStatusIndicator(kind?: string): void;
 	rebindFeatureTerminalInputListeners(): void;
 	renderWidgets(): void;
 	resetFeatureUI(): void;
@@ -77,7 +74,7 @@ export interface ChromeController {
 	showFeatureError(source: string, error: string, stack?: string): void;
 	showManagedToolStatus(status: ToolStatus): void;
 	showStatus(message: StatusText): void;
-	showStatusIndicator(request: StatusIndicatorRequest): void;
+	showStatusIndicator(request: unknown): void;
 	showWarning(warningMessage: string): void;
 	showWorkingStatusIndicator(): void;
 	updateEditorBorderColor(): void;
@@ -95,8 +92,8 @@ export interface TranscriptController {
 	maybeSuggestBugReport(message: AssistantMessage): void;
 	rebuildChatFromMessages(): void;
 	renderInitialMessages(): void;
-	renderSessionEntries(entries: SessionEntry[], options?: SessionRenderOptions): void;
-	renderSessionItems(items: readonly RenderSessionItem[], options?: SessionRenderOptions): void;
+	renderSessionEntries(entries: SessionEntry[], options?: unknown): void;
+	renderSessionItems(items: readonly RenderSessionItem[], options?: unknown): void;
 }
 
 export interface SessionBindingController {

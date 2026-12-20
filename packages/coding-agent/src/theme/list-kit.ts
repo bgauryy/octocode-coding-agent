@@ -4,11 +4,9 @@
  * names its search.
  */
 
-import { type ListView, type ListViewTheme, truncateToWidth } from "@octocodeai/octocode-tui";
-import { keyText, noMatchMessage, type RankedHint } from "./theme-tui-helpers.ts";
-import { selectedText } from "./gradients.ts";
+import { type ListView, type ListViewTheme } from "@octocodeai/octocode-tui";
+import { noMatchMessage } from "./theme-tui-helpers.ts";
 import { theme } from "./theme.ts";
-import { plainText } from "./styled-line.ts";
 
 /** The colours of every list: accent cursor, muted foot and empty line. */
 export function listTheme(): ListViewTheme {
@@ -49,36 +47,4 @@ export function typeKeepingSelection<T>(
 /** Set the list's empty line to `No <things>`, or `No <things> match "q"` while it searches (ListView adds `esc clears`). */
 export function syncEmpty<T>(list: ListView<T>, things: string, recover?: readonly [key: string, verb: string]): void {
 	list.setEmpty({ message: noMatchMessage(things, list.getQuery()), ...(recover ? { recover } : {}) });
-}
-
-/**
- * One dialog answer: `1.`–`9.` (dim), the label (accent and bold when selected), then an optional muted note, cut to
- * `width`. Label and note are drawn without terminal controls.
- */
-export function numberedRow(
-	label: string,
-	index: number,
-	state: { selected: boolean; width: number },
-	note?: string,
-): string {
-	const number = index < 9 ? `${index + 1}. ` : "   ";
-	const text = plainText(label);
-	const shown = state.selected ? theme.bold(selectedText(text)) : theme.fg("text", text);
-	const after = note ? `  ${theme.fg("muted", plainText(note))}` : "";
-	return truncateToWidth(`${theme.fg("dim", number)}${shown}${after}`, state.width, "…");
-}
-
-/** The answer index a number key picks (`1` is the first), or undefined when `data` is no answer's number. */
-export function answerNumber(data: string, count: number): number | undefined {
-	if (!/^[1-9]$/.test(data)) return undefined;
-	const index = Number(data) - 1;
-	return index < count ? index : undefined;
-}
-
-/** A dialog's hint line: Enter's verb first, Esc's last. The rows show their numbers, so the hint does not. */
-export function dialogHints(enterVerb: string, cancelVerb = "cancel"): RankedHint[] {
-	return [
-		[keyText("tui.select.confirm"), enterVerb, 1],
-		[keyText("tui.select.cancel"), cancelVerb, 0],
-	];
 }

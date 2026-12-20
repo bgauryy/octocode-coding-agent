@@ -8,6 +8,7 @@
 
 import type { ConfigProviderCommand } from "@octocodeai/octocode-contracts/config";
 import type { ConfigAuditEntry } from "../../../../db/src/api.ts";
+import { keepDefaultInScope } from "../../core/agent-session/model-default.ts";
 import { setProviderHiddenModels } from "../../core/provider-models.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
 import { buildConfigSnapshot, type ConfigStatusOptions } from "./config-status.ts";
@@ -54,6 +55,13 @@ async function apply(command: ConfigProviderCommand, options: ProviderWriteOptio
 			)
 				throw new ConfigWriteError(400, "Choose a visible model from this provider.");
 			await manager.saveProviderModel(command.provider, command.model ?? undefined);
+			if (command.model) {
+				const nextEnabled = keepDefaultInScope(undefined, undefined, manager.getEnabledModels(), {
+					provider: command.provider,
+					id: command.model,
+				} as never);
+				if (nextEnabled) await manager.saveEnabledModels(nextEnabled);
+			}
 		}
 	} else if (command.action === "set-models") {
 		const known = (await buildConfigSnapshot({ ...options, cwd: undefined })).providers.some(

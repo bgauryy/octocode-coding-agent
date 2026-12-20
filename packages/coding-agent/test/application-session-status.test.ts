@@ -155,4 +155,50 @@ describe("session status precedence", () => {
 			{ reason: "threshold", elapsedMs: 2000, receivedChars: 400 },
 		]);
 	});
+
+	it("surfaces SDK transport retry waits and summarization retry backoffs as retrying", () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(1_000_000);
+		try {
+			const { feed } = follow();
+			expect(
+				feed({
+					type: "model_wait",
+					idleMs: 0,
+					cooldown: {
+						provider: "anthropic",
+						until: 1_005_000,
+						attempt: 1,
+						maxAttempts: 2,
+						delayMs: 5_000,
+						reason: "503 Service Unavailable",
+					},
+				} as AgentSessionEvent),
+			).toEqual({
+				status: "retrying",
+				detail: "Retry 1 of 2: 503 Service Unavailable",
+				until: 1_005_000,
+				retry: { kind: "attempt", attempt: 1, max: 2, label: "Retrying (1/2)" },
+			});
+			expect(feed(quiet(0))).toEqual({ status: "idle" });
+
+			expect(
+				feed({
+					type: "summarization_retry_scheduled",
+					attempt: 1,
+					maxAttempts: 3,
+					delayMs: 4_000,
+					errorMessage: "429 rate_limit",
+				}),
+			).toEqual({
+				status: "retrying",
+				detail: "Retry 1 of 3",
+				until: 1_004_000,
+				retry: { kind: "attempt", attempt: 1, max: 3, label: "Retrying (1/3)" },
+			});
+			expect(feed({ type: "summarization_retry_finished" })).toEqual({ status: "idle" });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

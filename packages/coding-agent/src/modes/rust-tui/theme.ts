@@ -98,6 +98,9 @@ function themeParts(
 		if (typeof value === "number") indexed[token] = value;
 	}
 	const dim = raw.dim.filter((token) => token in colors);
+	if ("dim" in colors && !dim.includes("dim") && (getTerminalColorMode() === "none" || raw.values.dim === "")) {
+		dim.push("dim");
+	}
 	for (const token of dim) {
 		const value = raw.values[token];
 		if (value !== undefined && value !== "") colors[token] = colorToHex(parseColor(value));

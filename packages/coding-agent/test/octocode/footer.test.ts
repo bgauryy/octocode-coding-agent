@@ -674,7 +674,11 @@ describe("footer wiring", () => {
 		const ctx = fakeCtx({
 			cwd: "/work/app",
 			mode: "terminal-client",
-			ui: { setFooterState: (state: object) => sent.push(state) } as never,
+			ui: {
+				setFooterState: (state: object) => {
+					sent.push(state);
+				},
+			},
 		}) as unknown as Record<string, any>;
 		ctx.model = { provider: "p", id: "m", reasoning: true, contextWindow: 100_000 };
 		await fake.emit("session_start", {}, ctx);

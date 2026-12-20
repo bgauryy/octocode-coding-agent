@@ -1,3 +1,4 @@
+import { ELLIPSIS } from "@octocodeai/octocode-common/terminal-colors";
 import {
 	type Component,
 	Container,
@@ -17,7 +18,7 @@ class HintText implements Component {
 	text = "";
 	invalidate(): void {}
 	render(width: number): string[] {
-		return [truncateToWidth(` ${this.text}`, width, "…")];
+		return [truncateToWidth(` ${this.text}`, width, ELLIPSIS)];
 	}
 }
 

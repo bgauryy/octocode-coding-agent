@@ -1,15 +1,19 @@
-import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { serialQueue } from "@octocodeai/octocode-common/serial-queue";
+import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts";
 import { openBacklog } from "../backlog/context.ts";
+import { say } from "../shared/commands.ts";
+import { plural } from "../shared/text.ts";
 import type { WorkspaceRuntime } from "../workspace/runtime.ts";
-import { startAttachServer, type AttachEndpoint } from "./attach-server.ts";
+import { startAttachServer, type AttachEndpoint, type SessionAttach } from "./attach-server.ts";
+import { daemonOpener } from "./open.ts";
+import { reloadAttachedSession } from "./session-reload.ts";
 import { sessionToolStates } from "./session-tools.ts";
 import type { NativeToolsLive } from "./tool-exposure.ts";
 
-export interface SessionAttach {
-	/** Starts this session's attach endpoint when it is not running; undefined for a subagent or a host without a workspace. */
-	ensure(ctx: FeatureContext): Promise<AttachEndpoint | undefined>;
-}
+export type { SessionAttach } from "./attach-server.ts";
+
+const WEB_SETTINGS_CHANNEL = "web:open-settings:request";
 
 /**
  * Every non-subagent session starts an owner-only attach endpoint at `session_start`, so the user-level web daemon can
@@ -25,6 +29,7 @@ export function registerSessionAttach(
 		env?: NodeJS.ProcessEnv;
 		nativeTools?: () => NativeToolsLive;
 		boardChanged?: (ctx: FeatureContext) => void;
+		configChanged?: (ctx: FeatureContext) => Promise<void> | void;
 	},
 ): SessionAttach {
 	const env = options.env ?? process.env;
@@ -38,7 +43,7 @@ export function registerSessionAttach(
 		});
 	const start = (ctx: FeatureContext) =>
 		enqueue(async () => {
-			const { workspace, nativeTools, boardChanged } = options;
+			const { workspace, nativeTools, boardChanged, configChanged } = options;
 			if (options.isSubagent || !workspace) return undefined;
 			const sessionId = ctx.sessionManager.getSessionId();
 			if (endpoint?.sessionId === sessionId) return endpoint;
@@ -54,15 +59,34 @@ export function registerSessionAttach(
 					workspace: workspace.bind(ctx, backlog),
 					...(nativeTools ? { tools: () => sessionToolStates(nativeTools()) } : {}),
 					...(boardChanged ? { boardChanged: () => boardChanged(ctx) } : {}),
+					configChanged: configChanged ? () => configChanged(ctx) : () => reloadAttachedSession(api, ctx, sessionId),
 				},
 				env,
 			);
 			return endpoint;
 		});
+	const attach: SessionAttach = { ensure: start };
 	if (!options.isSubagent && options.workspace) {
+		const openSettings = daemonOpener(attach, {
+			env,
+			window: () => api.settings.get().web?.window ?? "app",
+		});
+		api.channels.on(WEB_SETTINGS_CHANNEL, (reply) => {
+			if (typeof reply !== "function") return;
+			reply(async (ctx: FeatureContext, section?: string) => {
+				try {
+					const result = await openSettings(ctx, "settings", undefined, section);
+					const idle = result.idleMinutes ? plural(result.idleMinutes, "minute") : "its idle time";
+					const lead = result.opened ? "Opened the web workspace." : "The web workspace is ready at the link above.";
+					say(ctx, `${lead} It stops after ${idle} idle (/web stop ends it now).`);
+				} catch (error) {
+					say(ctx, `Could not open Local Web settings: ${errorMessage(error)}`, "warning");
+				}
+			});
+		});
 		// A session that cannot attach (an unreadable database, no free port) still works; `/web` tries again and says why.
 		api.bus.on("session_start", (_event, ctx) => void start(ctx).catch(() => undefined));
 		api.bus.on("session_shutdown", () => stop());
 	}
-	return { ensure: start };
+	return attach;
 }

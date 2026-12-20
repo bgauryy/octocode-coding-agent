@@ -1,4 +1,5 @@
 import type { Model } from "@octocodeai/octocode-ai";
+import { ELLIPSIS, SEPARATOR } from "@octocodeai/octocode-common/terminal-colors";
 import {
 	type Component,
 	Container,
@@ -13,6 +14,7 @@ import {
 import { getModelSearchText } from "../model-search.ts";
 import { keyText } from "../../../../theme/theme-tui-helpers.ts";
 import { selectedText } from "../../../../theme/gradients.ts";
+import { stateMark } from "../../../../theme/status.ts";
 import { theme } from "../../../../theme/theme.ts";
 import { DynamicBorder } from "../../../../theme/dynamic-border.ts";
 import { shortcutsFooter } from "./scoped-models-selector/footer.ts";
@@ -181,11 +183,11 @@ export class ScopedModelsSelectorComponent extends Container implements Focusabl
 		const provider = item.model?.provider;
 		const badge = provider ? providerBadge(plainText(provider), this.providerKind?.(provider)) : "[unavailable]";
 		const providerText = theme.fg("muted", ` ${badge}`);
-		const status = item.model && item.enabled ? theme.fg("accent", "✓ ") : "  ";
+		const status = item.model && item.enabled ? `${stateMark(theme, "done")} ` : "  ";
 		const badgeRoom = item.model ? Math.min(40, Math.floor(state.width / 3)) : visibleWidth(providerText);
-		const clippedBadge = truncateToWidth(providerText, Math.max(0, Math.min(state.width - 2, badgeRoom)), "…");
-		const label = truncateToWidth(modelText, Math.max(0, state.width - 2 - visibleWidth(clippedBadge)), "…");
-		return truncateToWidth(`${status}${label}${clippedBadge}`, state.width, "…");
+		const clippedBadge = truncateToWidth(providerText, Math.max(0, Math.min(state.width - 2, badgeRoom)), ELLIPSIS);
+		const label = truncateToWidth(modelText, Math.max(0, state.width - 2 - visibleWidth(clippedBadge)), ELLIPSIS);
+		return truncateToWidth(`${status}${label}${clippedBadge}`, state.width, ELLIPSIS);
 	}
 
 	/** The highlighted model's name and provider under the list. */
@@ -193,7 +195,7 @@ export class ScopedModelsSelectorComponent extends Container implements Focusabl
 		const selected = this.list.getSelectedItem();
 		if (!selected) return [];
 		const text = selected.model
-			? `${plainText(selected.model.name)} · ${providerBadge(plainText(selected.model.provider), this.providerKind?.(selected.model.provider))}`
+			? `${plainText(selected.model.name)}${SEPARATOR}${providerBadge(plainText(selected.model.provider), this.providerKind?.(selected.model.provider))}`
 			: `Unavailable: ${plainText(selected.fullId)}`;
 		return ["", theme.fg("muted", `  ${text}`)];
 	}

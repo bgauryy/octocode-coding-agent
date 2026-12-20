@@ -798,7 +798,7 @@ describe("provider setup flow", () => {
 		const output = textOf(page);
 		expect(output).toMatch(/^ External agents$/m);
 		// The list starts nothing: the runner is checked when its own page opens.
-		expect(output).toMatch(/Claude Code +not ready · CLI · not checked · open to check +⚠ needs action/);
+		expect(output).toMatch(/Claude Code +not ready · CLI · not checked · open to check +▲ needs action/);
 		expect(output).toMatch(/Codex CLI +CLI · not installed · codex not on PATH +∅ off/);
 		page.handleInput(ENTER);
 		await vi.waitFor(() => expect(value.showSelector.mock.calls.length).toBeGreaterThan(1), { timeout: 15_000 });

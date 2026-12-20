@@ -1,22 +1,23 @@
-import { animationClock, type Component, MOTION, type TuiMouseEvent } from "@octocodeai/octocode-tui";
 import type { Member, Traffic } from "@octocodeai/octocode-contracts/team";
 import type { FeatureContext } from "../../core/features/index.ts";
-import { billingFacts, runBilling } from "../../core/usage-totals.ts";
 import type { StatusTone } from "../../core/footer-data-provider.ts";
 import { notify } from "../shared/commands.ts";
 import { type QueuedWork, RunningWork, type WorkRow, workCounts } from "../shared/running-work.ts";
-import { ENTITY } from "../shared/entity.ts";
+import { terminalMainMark } from "../shared/entity.ts";
 import { STATUS } from "../shared/status.ts";
+import { type ChecklistStore, createChecklistStore } from "../shared/checklist.ts";
 import { createLiveAgentsStore, type LiveAgentsStore, publishLiveAgents } from "../shared/team-spend.ts";
+import { refreshLiveMembers, unlistedSubagents, WaveChecklist } from "./panel/checklist.ts";
 import { FINISHED_MS, safe } from "./panel/compact.ts";
+import { createPanelWidgetFactory } from "./panel/component.ts";
 import { FinishedTracker } from "./panel/finished.ts";
 import { ActivityHold } from "./panel/hold.ts";
-import { widgetLines, widgetRows } from "./panel/layout.ts";
+import { widgetLines } from "./panel/layout.ts";
 import { teamMarks } from "./panel/marks.ts";
 import { type Moving, PanelMotion } from "./panel/motion.ts";
+import { buildStructuredWidget } from "./panel/structured.ts";
 import { nextMinuteDelay } from "./panel/work.ts";
 import { TeamOutage } from "./panel/outage.ts";
-import { descendants, liveMembers } from "./panel/roster.ts";
 import { withEndpoints } from "./endpoint.ts";
 import { trafficRow } from "./panel/traffic.ts";
 import type { Team } from "./session.ts";
@@ -42,15 +43,11 @@ export class AgentsView {
 	private shown = false;
 	/** Agents whose detail line is open (a left click on any of their rows toggles it). */
 	private readonly expanded = new Set<string>();
-	/** The agent each line drawn last belongs to, for a click. */
-	private owners: Array<string | undefined> = [];
 	/** Last footer text sent: an unchanged one is not sent again on every tick. */
 	private status: string | undefined;
 	private render: (() => void) | undefined;
 	/** Bumped whenever the roster, traffic, work rows or open details change: a frame with the same stamp reuses its rows. */
 	private revision = 0;
-	private lastPollAt = 0;
-	private drawn: { key: string; theme: unknown; lines: string[] } | undefined;
 	/** Repaints once a second on the animation clock while an agent works or any work row runs, and not otherwise. */
 	private readonly motion = new PanelMotion(
 		(now) => [
@@ -61,23 +58,22 @@ export class AgentsView {
 				.map((): Moving => ({ state: "running" })),
 		],
 		() => {
-			// Decoration ticks step the running light at 5 Hz; poll the team database at most once per second and only
-			// while agents or unlisted background subagents are active.
-			const now = Date.now();
 			if (
-				(this.liveIds.size > 0 || this.work.background().length > 0 || this.work.foreground().length > 0) &&
-				now - this.lastPollAt >= MOTION.tickMs
+				!this.team.ticking &&
+				(this.liveIds.size > 0 || this.work.background().length > 0 || this.work.foreground().length > 0)
 			) {
-				this.lastPollAt = now;
 				this.team.poll();
 			}
 			this.render?.();
 		},
 		// With no row running, work that still has a clock repaints once a minute, on the oldest row's boundary.
 		(now) => nextMinuteDelay(this.workItems(), now),
+		() => this.ctx?.mode !== "terminal-client",
 	);
 	/** This session's live subagents as of the last team read. */
 	private liveIds = new Set<string>();
+	/** Live team rows from the latest successful refresh, used when unlisted work changes between polls. */
+	private liveSnapshot: Member[] = [];
 	/** The footer's typed counts last sent. */
 	private runningStatus: string | undefined;
 	private unwork: (() => void) | undefined;
@@ -89,12 +85,20 @@ export class AgentsView {
 	private readonly work: RunningWork;
 	/** Where this session's footer reads the live descendants it adds to `Σ` (`liveAgentsOf` the session's setup). */
 	private readonly live: LiveAgentsStore;
+	/** Publishes live, unlisted and wave-retained finished subagents to the working-line checklist. */
+	private readonly waveChecklist: WaveChecklist;
 
-	constructor(team: Team, work: RunningWork = new RunningWork(), live: LiveAgentsStore = createLiveAgentsStore()) {
+	constructor(
+		team: Team,
+		work: RunningWork = new RunningWork(),
+		live: LiveAgentsStore = createLiveAgentsStore(),
+		checklist: ChecklistStore = createChecklistStore(),
+	) {
 		this.team = team;
 		this.work = work;
 		this.live = live;
 		this.finished = new FinishedTracker((id) => team.approvals?.endOf(id));
+		this.waveChecklist = new WaveChecklist(checklist, this.finished, (id) => team.approvals?.endOf(id));
 	}
 
 	start(ctx: FeatureContext): void {
@@ -102,12 +106,15 @@ export class AgentsView {
 		this.stop(ctx);
 		this.ctx = ctx;
 		this.showRunning(ctx);
+		this.publishChecklist(Date.now());
 		this.unwork = this.work.subscribe(() => {
+			this.team.wake?.();
 			// The paint in progress publishes the count it just changed and renders once itself.
 			if (this.painting) return;
 			this.showRunning(ctx);
-			// A change of work mounts or repaints the widget now; the team's ticker is not what moves it.
+			// A change of work mounts or repaints the widget now; without a widget, publish unlisted subagent changes directly.
 			if (drawsWidget(ctx)) this.paint(ctx, true);
+			else this.publishChecklist(Date.now());
 		});
 		// A terminal widget: RPC/json/print clients ignore component factories, so there the ticker only keeps the live agents and the footer count.
 		if (!drawsWidget(ctx)) {
@@ -125,40 +132,31 @@ export class AgentsView {
 		this.showRunning(ctx);
 		// No widget names this session or shows the outage, so the footer's team status does (as `paint` does with none).
 		if (error) this.setStatus(ctx, retrying ? "team retrying" : "team off", retrying ? "warning" : "error");
-		else this.setStatus(ctx, this.team.id ? `${ENTITY.main} ${safe(this.team.id, 64)}` : undefined, "muted");
+		else this.setStatus(ctx, this.team.id ? `${terminalMainMark()} ${safe(this.team.id, 64)}` : undefined, "muted");
+	}
+
+	/** Marks the start of a foreground turn: clears finished subagents from a completed prior wave when no subagent is running. */
+	noteTurnStart(): void {
+		const active = this.liveIds.size > 0 || this.unlisted().length > 0;
+		this.waveChecklist.noteTurnStart(active, this.team.id, () => this.publishChecklist(Date.now()));
+	}
+
+	/** Marks the end of a foreground turn. */
+	noteTurnEnd(): void {
+		this.waveChecklist.noteTurnEnd(() => this.publishChecklist(Date.now()));
+	}
+
+	private publishChecklist(now: number): void {
+		this.waveChecklist.publish(this.liveSnapshot, this.unlisted(), now);
 	}
 
 	/** This session's live agents: a finished parent still links its running children, as the roster draws them. */
 	private refreshLive(error: unknown): Member[] {
 		const now = Date.now();
-		const self = this.team.id;
-		const compute = (): Member[] => {
-			const known = new Set(this.members.map((member) => member.id));
-			const left = this.finished.finished
-				.filter((entry) => now - entry.at <= FINISHED_MS && !known.has(entry.member.id))
-				.map((entry) => entry.member);
-			// A finished parent only bridges to its running children: it is not live itself.
-			const leftIds = new Set(left.map((member) => member.id));
-			return liveMembers(
-				descendants([...this.members, ...left], self).filter((member) => !leftIds.has(member.id)),
-				now,
-			);
-		};
-		let live = compute();
-		if (!error) {
-			// An agent that just left becomes a finished row first, so its running children stay linked in this very pass.
-			this.finished.update(self, this.members, live, now);
-			live = compute();
-			this.finished.update(self, this.members, live, now);
-			// The footer's one total adds what these agents spent until their results reach this session's ledger, each
-			// on the side of `Σ` its billing puts it (a plan's estimate apart from money), judged as `limits.cost.max` does.
-			const facts = this.ctx ? billingFacts(this.ctx) : undefined;
-			publishLiveAgents(
-				this.live,
-				facts ? live.map((member) => ({ ...member, billing: runBilling(member, facts) })) : live,
-			);
-		}
+		const live = refreshLiveMembers(this.members, this.team.id, this.finished, this.live, this.ctx, error, now);
+		this.liveSnapshot = live;
 		this.liveIds = new Set(live.map((member) => member.id));
+		if (!error) this.publishChecklist(now);
 		return live;
 	}
 
@@ -177,13 +175,17 @@ export class AgentsView {
 
 	/** A child that starts running again (resumed after it stopped) is no longer a finished row: its old end would hide it. */
 	private forgetStarted(before: readonly string[], names: readonly string[]): void {
-		this.finished.forget(names.filter((name) => !before.includes(name)));
+		const restarted = names.filter((name) => !before.includes(name));
+		this.finished.forget(restarted);
+		this.waveChecklist.forget(restarted);
 	}
 
-	/** The children queued behind prerequisites: they show as `queued` and `held` rows and count as `N queued`. */
 	/** Rows for children that ended with the previous process of a resumed session (`FinishedTracker.restore`). */
 	restoreFinished(ended: Parameters<FinishedTracker["restore"]>[0]): void {
-		this.finished.restore(ended, Date.now());
+		const now = Date.now();
+		this.finished.restore(ended, now);
+		this.waveChecklist.restore(ended, now);
+		this.publishChecklist(now);
 	}
 
 	setQueued(rows: readonly QueuedWork[]): void {
@@ -192,18 +194,7 @@ export class AgentsView {
 
 	/** Background subagents with no live team row: the rows the work block draws for them. */
 	private unlisted(): WorkRow[] {
-		// A child that just finished is a team row, not also a work row; one whose heartbeat stalled has no live row and still shows here.
-		const gone = new Set(this.finished.finished.map((entry) => entry.member.id));
-		const queued = new Map(this.work.queued().map((row) => [row.id, row]));
-		const foreground = this.work.foreground().filter((name) => !this.work.background().includes(name));
-		return [...this.work.background(), ...foreground]
-			.filter((name) => !this.liveIds.has(name) && !gone.has(name))
-			.map((id): WorkRow => {
-				const wait = queued.get(id);
-				return wait
-					? { kind: "agent", id, title: wait.title, mark: wait.held ? "held" : "queued" }
-					: { kind: "agent", id, title: foreground.includes(id) ? "running" : "running in the background" };
-			});
+		return unlistedSubagents(this.work, this.liveIds, this.finished);
 	}
 
 	/** Every row of running work outside the team's tree. */
@@ -236,6 +227,8 @@ export class AgentsView {
 		this.motion.dispose();
 		this.ctx = undefined;
 		this.liveIds = new Set();
+		this.liveSnapshot = [];
+		this.waveChecklist.reset();
 		publishLiveAgents(this.live, []);
 		this.work.setAgents(undefined);
 		if (ctx && this.runningStatus !== undefined) {
@@ -248,14 +241,12 @@ export class AgentsView {
 		}
 		if (ctx && (this.shown || this.status !== undefined)) this.clear(ctx);
 		this.render = undefined;
-		this.lastPollAt = 0;
 		this.revision++;
 		this.members = [];
 		this.traffic = [];
 		this.finished.clear();
 		this.hold.clear();
 		this.expanded.clear();
-		this.owners = [];
 		this.outage.reset();
 	}
 
@@ -271,7 +262,8 @@ export class AgentsView {
 		this.motion.dispose();
 		this.status = undefined;
 		try {
-			ctx.ui.setWidget(WIDGET_KEY, undefined);
+			if (ctx.ui.setStatusWidgets) ctx.ui.setStatusWidgets({ agents: null });
+			else ctx.ui.setWidget(WIDGET_KEY, undefined);
 			ctx.ui.setStatus(STATUS.team, undefined);
 		} catch {
 			// The session was replaced.
@@ -284,62 +276,29 @@ export class AgentsView {
 		this.shown = true;
 		ctx.ui.setWidget(
 			WIDGET_KEY,
-			(tui, theme): Component => {
-				this.render = () => tui.requestRender();
-				return {
-					render: (width: number) => {
-						const now = Date.now();
-						const rows = tui.terminal?.rows;
-						// Rows change with the second, or spinner tick when concrete colors animate, and with the revision.
-						const animatesLight =
-							this.motion.precise &&
-							!animationClock.isReducedMotion() &&
-							Boolean((theme as { colors?: unknown }).colors);
-						const tick = animatesLight ? Math.floor(now / MOTION.spinnerMs) : Math.floor(now / 1000);
-						const key = `${this.revision}|${tick}|${width}|${rows}|${this.motion.precise}`;
-						if (this.drawn?.key === key && this.drawn.theme === theme) return this.drawn.lines;
-						const members = this.hold.apply(this.members, now);
-						const singleChild =
-							members.filter((m) => m.id !== this.team.id && Boolean(m.parentId)).length +
-								this.finished.finished.filter((entry) => now - entry.at <= FINISHED_MS).length <=
-							1;
-						const drawn = widgetRows(
-							members,
-							this.team.id,
-							now,
-							theme,
-							width,
-							this.traffic,
-							rows,
-							this.finished.finished,
-							this.workItems(),
-							this.motion.precise,
-							ctx.mode === "terminal-client" && singleChild ? "all" : this.expanded,
-						);
-						this.owners = drawn.owners;
-						this.drawn = { key, theme, lines: drawn.lines };
-						return drawn.lines;
+			createPanelWidgetFactory(
+				ctx,
+				{
+					teamId: this.team.id,
+					members: () => this.members,
+					traffic: () => this.traffic,
+					finished: () => this.finished.finished,
+					workItems: () => this.workItems(),
+					holdApply: (members, now) => this.hold.apply(members, now),
+					revision: () => this.revision,
+					bumpRevision: () => {
+						this.revision++;
 					},
-					handleMouse: (event: TuiMouseEvent) => this.click(event),
-					invalidate: () => {
-						this.drawn = undefined;
-					},
-				};
-			},
+					motionPrecise: () => this.motion.precise,
+					expanded: this.expanded,
+				},
+				(fn) => {
+					this.render = fn;
+				},
+			),
 			{ placement: "belowEditor" },
 		);
 		return true;
-	}
-
-	/** A left click on an agent's row opens or closes its detail line. */
-	private click(event: TuiMouseEvent): { handled: true } | undefined {
-		if (event.type !== "click" || event.button !== "left") return undefined;
-		const id = this.owners[event.y];
-		if (id === undefined) return undefined;
-		if (!this.expanded.delete(id)) this.expanded.add(id);
-		this.revision++;
-		this.render?.();
-		return { handled: true };
 	}
 
 	/** `force`: the work rows changed, so repaint even when the team shows nothing new. */
@@ -366,10 +325,26 @@ export class AgentsView {
 				// Either way the widget keeps its state, and mounts once a read succeeds. The footer shows the state; the
 				// error itself went to the messages list above. Running work that needs no team still shows.
 				this.setStatus(ctx, retrying ? "team retrying" : "team off", retrying ? "warning" : "error");
-				if (hasWork && this.mount(ctx)) this.render?.();
+				if (hasWork) {
+					if (ctx.ui.setStatusWidgets) {
+						this.shown = true;
+						ctx.ui.setStatusWidgets({
+							agents: buildStructuredWidget(
+								this.hold.apply(this.members, now),
+								this.workItems(),
+								this.team.id,
+								this.traffic,
+								this.finished.finished,
+								now,
+							),
+						});
+					} else if (this.mount(ctx)) {
+						this.render?.();
+					}
+				}
 				return;
 			}
-			const named = self ? `${ENTITY.main} ${safe(self, 64)}` : undefined;
+			const named = self ? `${terminalMainMark()} ${safe(self, 64)}` : undefined;
 			if (!teamVisible && !hasWork) {
 				if (this.shown) this.clear(ctx);
 				this.setStatus(ctx, named, "muted");
@@ -377,6 +352,21 @@ export class AgentsView {
 			}
 			// The panel's root row names this session; the footer would repeat it.
 			this.setStatus(ctx, undefined);
+			if (ctx.ui.setStatusWidgets) {
+				this.shown = true;
+				this.motion.dispose();
+				ctx.ui.setStatusWidgets({
+					agents: buildStructuredWidget(
+						this.hold.apply(this.members, now),
+						this.workItems(),
+						this.team.id,
+						this.traffic,
+						this.finished.finished,
+						now,
+					),
+				});
+				return;
+			}
 			const mounted = this.mount(ctx);
 			// The team's rows repaint with its one-second read; work-only rows repaint when their owner says so.
 			this.motion.sync();

@@ -74,6 +74,25 @@ describe("writeConfigSetting", () => {
 		expect(readJson(globalFile())).toEqual({ theme: "dark" });
 	});
 
+	it("keeps enabledModels and hiddenModels in sync when modelDefault selects a model", async () => {
+		fs.writeFileSync(
+			globalFile(),
+			JSON.stringify({
+				enabledModels: ["other/first"],
+				hiddenModels: { local: ["qwen"] },
+			}),
+		);
+		await writeConfigSetting(
+			{ key: "modelDefault", scope: "global", value: { provider: "local", model: "qwen" } },
+			{ agentDir },
+		);
+		expect(readJson(globalFile())).toEqual({
+			defaultProvider: "local",
+			defaultModel: "qwen",
+			enabledModels: ["other/first", "local/qwen"],
+		});
+	});
+
 	it("refuses an unknown provider or model with the closest known ones, and writes nothing", async () => {
 		const pair = (provider: string, model: string) =>
 			writeConfigSetting({ key: "modelDefault", scope: "global", value: { provider, model } }, { agentDir });
@@ -168,6 +187,82 @@ describe("writeConfigSetting", () => {
 		fs.writeFileSync(workspaceFile(), "not json");
 		await expect(set({ scope: "workspace" }, true)).rejects.toMatchObject({ status: 409 });
 		expect(fs.readFileSync(workspaceFile(), "utf8")).toBe("not json");
+	});
+
+	it("round-trips modelThinkingLevel and modelContextBudget in global and workspace scopes into modelOverrides and clears cleanly", async () => {
+		await expect(
+			writeConfigSetting(
+				{ key: "modelThinkingLevel", scope: "workspace", value: { model: "openai/gpt-5", level: "high" } },
+				{ agentDir, cwd },
+			),
+		).rejects.toMatchObject({ status: 403 });
+
+		await writeConfigSetting(
+			{ key: "modelThinkingLevel", scope: "global", value: { model: "openai/gpt-5", level: "high" } },
+			{ agentDir },
+		);
+		await writeConfigSetting(
+			{ key: "modelContextBudget", scope: "global", value: { model: "openai/gpt-5", budget: 200000 } },
+			{ agentDir },
+		);
+		await writeConfigSetting(
+			{ key: "modelContextBudget", scope: "global", value: { model: "anthropic/claude-sonnet-4-5", budget: "full" } },
+			{ agentDir },
+		);
+
+		// Untrusted workspace does not leak project model overrides even if present on disk.
+		fs.writeFileSync(workspaceFile(), JSON.stringify({ modelThinkingLevels: { "local/qwen": "low" } }));
+		expect((await snapshotOf()).modelOverrides).toEqual([
+			{ model: "anthropic/claude-sonnet-4-5", scope: "global", contextBudget: "full" },
+			{ model: "openai/gpt-5", scope: "global", thinkingLevel: "high", contextBudget: 200000 },
+		]);
+
+		trustFolder(cwd);
+		await writeConfigSetting(
+			{ key: "modelThinkingLevel", scope: "workspace", value: { model: "openai/gpt-5", level: "max" } },
+			{ agentDir, cwd },
+		);
+		await writeConfigSetting(
+			{ key: "modelContextBudget", scope: "workspace", value: { model: "local/qwen", budget: 128000 } },
+			{ agentDir, cwd },
+		);
+
+		expect((await snapshotOf()).modelOverrides).toEqual([
+			{ model: "anthropic/claude-sonnet-4-5", scope: "global", contextBudget: "full" },
+			{ model: "openai/gpt-5", scope: "global", thinkingLevel: "high", contextBudget: 200000 },
+			{ model: "local/qwen", scope: "workspace", thinkingLevel: "low", contextBudget: 128000 },
+			{ model: "openai/gpt-5", scope: "workspace", thinkingLevel: "max" },
+		]);
+
+		// Clear all overrides in both scopes and confirm clean removal.
+		await writeConfigSetting(
+			{ key: "modelContextBudget", scope: "global", value: { model: "anthropic/claude-sonnet-4-5", budget: null } },
+			{ agentDir },
+		);
+		await writeConfigSetting(
+			{ key: "modelThinkingLevel", scope: "global", value: { model: "openai/gpt-5", level: null } },
+			{ agentDir },
+		);
+		await writeConfigSetting(
+			{ key: "modelContextBudget", scope: "global", value: { model: "openai/gpt-5", budget: null } },
+			{ agentDir },
+		);
+		await writeConfigSetting(
+			{ key: "modelThinkingLevel", scope: "workspace", value: { model: "local/qwen", level: null } },
+			{ agentDir, cwd },
+		);
+		await writeConfigSetting(
+			{ key: "modelContextBudget", scope: "workspace", value: { model: "local/qwen", budget: null } },
+			{ agentDir, cwd },
+		);
+		await writeConfigSetting(
+			{ key: "modelThinkingLevel", scope: "workspace", value: { model: "openai/gpt-5", level: null } },
+			{ agentDir, cwd },
+		);
+
+		expect((await snapshotOf()).modelOverrides).toBeUndefined();
+		expect(readJson(globalFile())).toEqual({});
+		expect(readJson(workspaceFile())).toEqual({});
 	});
 });
 

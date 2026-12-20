@@ -1,4 +1,5 @@
 import path from "node:path";
+import { ELLIPSIS, GLYPH, SEPARATOR } from "@octocodeai/octocode-common/terminal-colors";
 import { isScreenReaderMode, truncateToWidth } from "@octocodeai/octocode-tui";
 import { sanitizeTerminalText, styledLine } from "@octocodeai/octocode-common/sanitize";
 import { homeTilde } from "@octocodeai/octocode-common/home-tilde";
@@ -82,7 +83,7 @@ export function contextBar(percent: number, alarmAt = DEFAULT_ALARM_PERCENT): { 
 	const shown = Math.round(percent);
 	const filled = usageCells(percent, BAR_CELLS);
 	return {
-		bar: "▰".repeat(filled) + "▱".repeat(BAR_CELLS - filled),
+		bar: GLYPH.gaugeFill.repeat(filled) + GLYPH.gaugeTrack.repeat(BAR_CELLS - filled),
 		color: shown > alarmAt ? "error" : shown >= 50 ? "warning" : "success",
 	};
 }
@@ -94,12 +95,12 @@ export function contextBar(percent: number, alarmAt = DEFAULT_ALARM_PERCENT): { 
 export function wherePart(state: FooterState, branch: string | null, theme: FooterPaint, width: number): FooterPart {
 	const place = plainRow(state.home ? homeTilde(state.cwd, state.home) : state.cwd);
 	const segments = place.split(/(?<=[\\/])/);
-	const elided = segments.length > 3 ? `${segments[0]}…${path.sep}${segments.slice(-2).join("")}` : undefined;
+	const elided = segments.length > 3 ? `${segments[0]}${ELLIPSIS}${path.sep}${segments.slice(-2).join("")}` : undefined;
 	const shownBranch = branch
-		? plainRow(truncateToWidth(plainRow(branch), Math.max(1, Math.floor(width / 3)), "…"))
+		? plainRow(truncateToWidth(plainRow(branch), Math.max(1, Math.floor(width / 3)), ELLIPSIS))
 		: "";
 	const where = (dir: string) =>
-		`${theme.fg("text", dir)}${shownBranch ? ` ${theme.fg("muted", `⎇ ${shownBranch}`)}` : ""}`;
+		`${theme.fg("text", dir)}${shownBranch ? ` ${theme.fg("muted", `${GLYPH.branch} ${shownBranch}`)}` : ""}`;
 	return {
 		text: where(place),
 		keep: true,
@@ -117,7 +118,7 @@ export function chipPart(chip: ChipParts | undefined, theme: FooterPaint): Foote
 	if (!chip) return { text: "", priority: PRIORITY.chipWord, keep: true };
 	const bare = { ...chip, counters: "" };
 	const tone = CHIPS[chip.mode].color;
-	const key = theme.fg("dim", ` · ${chip.key}`);
+	const key = theme.fg("dim", `${SEPARATOR}${chip.key}`);
 	return {
 		text: `${theme.fg(tone, chipLabel(bare))}${key}`,
 		middle: `${theme.fg(tone, chipShortLabel(bare))}${key}`,

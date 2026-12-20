@@ -37,6 +37,7 @@ const RECENT_FINISHED_LIMIT = 128;
 export abstract class TeamState {
 	protected me: Member | undefined;
 	protected ctx: FeatureContext | undefined;
+	protected inRun = false;
 	/** The team database, opened on first use (`session/database.ts`). */
 	protected readonly database = new TeamDatabase({ ctx: () => this.ctx, env: () => this.env }, () =>
 		this.ticker.sync(),
@@ -48,6 +49,7 @@ export abstract class TeamState {
 	/** The one ticker: delivery and heartbeats while joined, a cached view for watchers (the panel). */
 	protected readonly ticker = new TeamTicker({
 		joined: () => this.me !== undefined,
+		active: () => this.hasActiveWork(),
 		beat: () => this.deliverMail(),
 		ended: () => this.ctx !== undefined && sessionEnded(this.ctx),
 		abandon: () => this.abandon(),
@@ -83,10 +85,12 @@ export abstract class TeamState {
 	trackRunner(id: string, mail: boolean): () => void {
 		const entry = { active: true, mail };
 		this.runnerTasks.set(id, entry);
+		this.ticker.sync();
 		return () => {
 			entry.active = false;
 			const inactive = [...this.runnerTasks].filter(([, state]) => !state.active);
 			for (const [old] of inactive.slice(0, -RECENT_FINISHED_LIMIT)) this.runnerTasks.delete(old);
+			this.ticker.sync();
 		};
 	}
 	/** Resumes a finished subagent that still lingers; `running` holds the subagents that have yet to report, by id (set by the subagents domain). */
@@ -175,7 +179,28 @@ export abstract class TeamState {
 	readonly approvals = new WaitingApprovals();
 	/** Registers the secret given to subagent `id` (its `PERMISSION_NONCE_FILE_ENV` file), so the user's messages to it are signed; returns what ends that. */
 	vouch(id: string, secret: string): () => void {
-		return this.vouches.vouch(id, secret);
+		const release = this.vouches.vouch(id, secret);
+		this.ticker.sync();
+		return () => {
+			release();
+			this.ticker.sync();
+		};
+	}
+
+	/** Whether `TeamTicker`'s 1 Hz interval is currently running. */
+	get ticking(): boolean {
+		return this.ticker.ticking;
+	}
+
+	/** Re-evaluates whether `TeamTicker` needs its 1 Hz interval now (e.g. turn start, subagent spawn, team join). */
+	wake(): void {
+		this.ticker.sync();
+	}
+
+	protected hasActiveWork(): boolean {
+		if (this.inRun || (this.running?.size ?? 0) > 0 || this.vouches.size > 0) return true;
+		for (const task of this.runnerTasks.values()) if (task.active) return true;
+		return false;
 	}
 
 	get id(): string | undefined {

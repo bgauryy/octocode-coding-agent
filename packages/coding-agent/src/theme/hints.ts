@@ -1,3 +1,4 @@
+import { ELLIPSIS, GLYPH } from "@octocodeai/octocode-common/terminal-colors";
 import {
 	type Component,
 	formatKeyText,
@@ -76,17 +77,17 @@ export function fitHints(hints: readonly RankedHint[], width: number): KeyHintPa
  */
 export function moveHint(rank = 5): RankedHint {
 	const arrow = (key: string | undefined, fallback: string) =>
-		(key ?? fallback).replace(/^up$/, "↑").replace(/^down$/, "↓");
+		(key ?? fallback).replace(/^up$/, GLYPH.up).replace(/^down$/, GLYPH.down);
 	const keys = getKeybindings();
-	const up = arrow(keys.getKeys("tui.select.up")[0], "↑");
-	const down = arrow(keys.getKeys("tui.select.down")[0], "↓");
+	const up = arrow(keys.getKeys("tui.select.up")[0], GLYPH.up);
+	const down = arrow(keys.getKeys("tui.select.down")[0], GLYPH.down);
 	return [`${up}/${down}`, "move", rank];
 }
 
 /** One line of key hints, indented by `indent` columns; the last hint left is cut with an ellipsis, never wrapped. */
 export function renderHintLine(hints: readonly RankedHint[], width: number, indent = 1): string {
 	const room = Math.max(1, width - indent);
-	return truncateToWidth(`${" ".repeat(indent)}${hintLine(fitHints(hints, room))}`, width, "…");
+	return truncateToWidth(`${" ".repeat(indent)}${hintLine(fitHints(hints, room))}`, width, ELLIPSIS);
 }
 
 /** The one key-hint line of every selector, fitted to the width. */
@@ -115,8 +116,8 @@ export class HintBar implements Component {
  * (`No sessions match "x" · esc clears`). Cut to `width` with an ellipsis when given.
  */
 export function emptyState(message: string, recover?: readonly [key: string, verb: string], width?: number): string {
-	const line = `  ${theme.fg("muted", message)}${recover ? `${theme.fg("dim", " · ")}${rawKeyHint(recover[0], recover[1])}` : ""}`;
-	return width === undefined ? line : truncateToWidth(line, width, "…");
+	const line = `  ${theme.fg("muted", message)}${recover ? `${theme.fg("dim", SEPARATOR)}${rawKeyHint(recover[0], recover[1])}` : ""}`;
+	return width === undefined ? line : truncateToWidth(line, width, ELLIPSIS);
 }
 
 /** `No things match "query"` when a search is active, else `No things`. */

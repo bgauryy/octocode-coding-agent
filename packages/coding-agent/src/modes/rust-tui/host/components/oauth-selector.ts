@@ -1,6 +1,8 @@
+import { ELLIPSIS, GLYPH, SEPARATOR } from "@octocodeai/octocode-common/terminal-colors";
 import { Container, type Focusable, ListView, Spacer, TruncatedText, truncateToWidth } from "@octocodeai/octocode-tui";
 import { HintBar, keyText, moveHint, type RankedHint } from "../../../../theme/theme-tui-helpers.ts";
 import { selectedText } from "../../../../theme/gradients.ts";
+import { STATE_COLOR } from "../../../../theme/status.ts";
 import { theme } from "../../../../theme/theme.ts";
 import { DynamicBorder } from "../../../../theme/dynamic-border.ts";
 import { listRows, listTheme, syncEmpty, typeKeepingSelection } from "../../../../theme/list-kit.ts";
@@ -10,18 +12,18 @@ export { type AuthSelectorProvider } from "../auth-provider-type.ts";
 
 /** Themed suffix describing whether and how a login option is configured, for example " ✓ configured". */
 function formatAuthSelectorProviderStatus(provider: AuthSelectorProvider): string {
-	if (!provider.status) return theme.fg("muted", " • not configured");
+	if (!provider.status) return theme.fg("muted", ` ${GLYPH.bullet} not configured`);
 	if (provider.status.type !== provider.authType) {
 		const label = `${formatAuthSelectorProviderType(provider.status.type, provider.subscription)} configured`;
-		return theme.fg("muted", " • ") + theme.fg("warning", label);
+		return theme.fg("muted", ` ${GLYPH.bullet} `) + theme.fg("warning", label);
 	}
 	if (!provider.status.source || provider.status.source === "OAuth" || provider.status.source === "stored credential") {
-		return theme.fg("success", " ✓ configured");
+		return theme.fg(STATE_COLOR.done, ` ${GLYPH.done} configured`);
 	}
 	const source = /^[A-Z][A-Z0-9_]*(?:, [A-Z][A-Z0-9_]*)*$/.test(provider.status.source)
 		? `env: ${provider.status.source}`
 		: provider.status.source;
-	return theme.fg("success", ` ✓ ${source}`);
+	return theme.fg(STATE_COLOR.done, ` ${GLYPH.done} ${source}`);
 }
 
 /**
@@ -69,13 +71,13 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 			row: (provider, { selected, width }) => {
 				const name = plainText(provider.name);
 				const status = provider.detail
-					? theme.fg("muted", ` · ${plainText(provider.detail)}`)
+					? theme.fg("muted", `${SEPARATOR}${plainText(provider.detail)}`)
 					: formatAuthSelectorProviderStatus(provider);
 				const type = showAuthTypeLabels
 					? theme.fg("muted", ` [${formatAuthSelectorProviderType(provider.authType, provider.subscription)}]`)
 					: "";
 				const label = selected ? theme.bold(selectedText(name)) : theme.fg("text", name);
-				return truncateToWidth(`${label}${type}${status}`, width, "…");
+				return truncateToWidth(`${label}${type}${status}`, width, ELLIPSIS);
 			},
 		});
 		this.list.onSelect = (provider) => onSelect(provider.id, provider.authType);

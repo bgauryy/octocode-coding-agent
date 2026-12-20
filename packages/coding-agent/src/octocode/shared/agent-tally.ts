@@ -1,7 +1,8 @@
+import { entityMark, GLYPH, SEPARATOR } from "@octocodeai/octocode-common/terminal-colors";
 import { createStore, type StoreApi } from "zustand/vanilla";
 
-/** How a subagent's run ended, for the footer's tally: `cancelled` (stopped by someone) is in neither bucket. */
-export type AgentResult = "done" | "failed";
+/** How a subagent's run ended, for the footer's tally (`done`, `stopped`, `failed`). */
+export type AgentResult = "done" | "stopped" | "failed";
 
 /**
  * What the footer says about the subagents that already ended: how each ended (the latest end of a child wins, a resumed
@@ -31,18 +32,17 @@ export function agentTallyOf(owner: object): AgentTallyStore {
 	return store;
 }
 
-/** The result an `AgentEnd.outcome` counts as: a failure, a run that reported (`done`, `partial`, `blocked`), or none (stopped). */
-export function agentResult(outcome: string | undefined): AgentResult | undefined {
-	if (outcome === "stopped") return undefined;
+/** The result an `AgentEnd.outcome` counts as: `stopped`, `failed`, or `done` (`done`, `partial`, `blocked`). */
+export function agentResult(outcome: string | undefined): AgentResult {
+	if (outcome === "stopped") return "stopped";
 	return outcome === "failed" ? "failed" : "done";
 }
 
-/** Records how child `id` ended; an end that counts as neither takes the child out of the tally. */
+/** Records how child `id` ended (the latest end of a resumed child wins). */
 export function noteAgentResult(store: AgentTallyStore, id: string, outcome: string | undefined): void {
 	const result = agentResult(outcome);
 	const ended = new Map(store.getState().ended);
-	if (result) ended.set(id, result);
-	else ended.delete(id);
+	ended.set(id, result);
 	store.setState({ ended });
 }
 
@@ -55,22 +55,33 @@ export function setMergeReady(store: AgentTallyStore, ready: readonly string[]):
 }
 
 /** The counts the footer sends. */
-export function tallyCounts(tally: AgentTally): { done: number; failed: number; mergeReady: number } {
+export function tallyCounts(tally: AgentTally): {
+	done: number;
+	stopped: number;
+	failed: number;
+	mergeReady: number;
+} {
 	let done = 0;
+	let stopped = 0;
 	let failed = 0;
 	for (const result of tally.ended.values()) {
 		if (result === "done") done++;
+		else if (result === "stopped") stopped++;
 		else failed++;
 	}
-	return { done, failed, mergeReady: tally.ready.length };
+	return { done, stopped, failed, mergeReady: tally.ready.length };
 }
 
 /**
- * The one-time line for an isolated child that ended with a saved result: where it is and what to run. A failed child's
- * ref is kept for inspection, so the line says that instead.
+ * The one-time line for an isolated child that ended with a saved result: where it is and what to run. A failed or
+ * stopped child's ref is kept for inspection, so the line says that instead.
  */
 export function mergeReadyNotice(id: string, result: AgentResult | undefined): string {
-	return result === "failed"
-		? `✗ ${id} failed · ref kept (/agents merge ${id} or /agents discard ${id})`
-		: `◈ ${id} finished · ready to merge (/agents merge ${id})`;
+	if (result === "failed") {
+		return `${GLYPH.failed} ${id} failed${SEPARATOR}ref kept (/agents merge ${id} or /agents discard ${id})`;
+	}
+	if (result === "stopped") {
+		return `${GLYPH.stopped} ${id} stopped${SEPARATOR}ref kept (/agents merge ${id} or /agents discard ${id})`;
+	}
+	return `${entityMark("subagent")} ${id} finished${SEPARATOR}ready to merge (/agents merge ${id})`;
 }

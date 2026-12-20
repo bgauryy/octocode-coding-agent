@@ -53,10 +53,11 @@ export function gridRows(
 	peers: Member[],
 	now: number,
 	theme: Theme,
+	staticMarks = false,
 ): { root: GridRow; agents: GridRow[]; peers: GridRow[] } {
 	const prefixes = treePrefixes(tree);
 	const grid = (entry: PanelEntry, kind: RowKind, prefix: string, trunk: string, known = true): GridRow => ({
-		...row(entry, kind, now, theme, known),
+		...row(entry, kind, now, theme, known, staticMarks),
 		prefix,
 		trunk,
 	});
@@ -147,12 +148,12 @@ export function peerLines(f: Frame, peers: readonly GridRow[], hidden: number, o
 const MORE_ORDER = ["waiting", "failed", "running", "done", "stopped", "pending"] as const;
 
 /** `+N more · ◐ 1 ⏺ 2 ◉ 1`: the agents left out, counted by their lights (each state's own glyph in its light colour, as in the rows); in warning while one of them waits. */
-export function moreLine(hidden: PanelEntry[], now: number, theme: Theme, width: number): string {
+export function moreLine(hidden: PanelEntry[], now: number, theme: Theme, width: number, staticMarks = false): string {
 	const states = hidden.map((entry) => panelState(entry, now).state);
 	const tone = (text: string) => theme.fg(states.includes("waiting") ? "warning" : "muted", text);
 	const counts = MORE_ORDER.flatMap((state) => {
 		const count = states.filter((shown) => shown === state).length;
-		return count ? [`${paintAgentLight(theme, state, now)}${tone(` ${count}`)}`] : [];
+		return count ? [`${paintAgentLight(theme, state, now, staticMarks)}${tone(` ${count}`)}`] : [];
 	});
 	const lead = tone(` +${hidden.length} more${counts.length ? SEPARATOR : ""}`);
 	return truncateToWidth(`${lead}${counts.join(tone(" "))}`, Math.max(1, width), "…");

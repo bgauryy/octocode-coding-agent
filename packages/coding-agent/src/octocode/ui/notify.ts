@@ -1,6 +1,5 @@
 import {
 	hasTmuxSession,
-	TitlePainter,
 	tmuxClientTerminalNames,
 	tmuxPaneAllowsPassthrough,
 	wrapTmuxPassthrough,
@@ -8,15 +7,10 @@ import {
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts";
 import { NOTIFY_ENV, NOTIFY_METHOD_ENV } from "@octocodeai/octocode-common/env";
-import { sessionEnded } from "../shared/session-ended.ts";
 import { promptTitle } from "../shared/locks.ts";
-import { agentNameOf } from "../shared/agent-name.ts";
-import { runningWorkOf } from "../shared/running-work.ts";
 import { sessionPhaseOf } from "../shared/session-phase.ts";
-import { followSessionActivity } from "../activity/session-activity.ts";
 import { beginRun, getRunClock, lastRunStart, settleRun } from "../../utils/run-clock.ts";
 import { clipText, contentText, firstLine } from "../shared/util.ts";
-import { plainTitle, TitleTracker, terminalTitle } from "./terminal-title.ts";
 import { registerNoticeLines } from "./notice-lines.ts";
 import { registerPhaseFeed } from "./phase-feed.ts";
 import { registerPresentWarming } from "./present-warming.ts";
@@ -50,10 +44,6 @@ export interface Notice {
 	message: string;
 }
 
-const FOCUS_ON = "\x1b[?1004h";
-const FOCUS_OFF = "\x1b[?1004l";
-const FOCUS_IN = "\x1b[I";
-const FOCUS_OUT = "\x1b[O";
 const BEL = "\x07";
 /** Without focus reports: a run this long with no keypress counts as "the user stepped away". */
 const AWAY_MS = 30_000;
@@ -162,54 +152,17 @@ export function registerNotify(api: FeatureSetup, options: NotifyOptions = {}): 
 	let focus: Focus = "unknown";
 	let lastInputAt = Date.now();
 	let lastNoticeAt = 0;
-	const title = new TitleTracker();
-	const work = runningWorkOf(api);
-	const name = agentNameOf(api);
 	registerPhaseFeed(api);
 	// The once-only session notes (a compaction's lifted rules, the lean prompt turning on) belong to the root session too.
 	registerNoticeLines(api);
 	const phase = sessionPhaseOf(api);
-	/** The first prompt of the session, its description in the tab until it has a name. */
-	let firstPrompt: string | undefined;
 	let unsubscribe: (() => void) | undefined;
-	/** Stops following the session's activity light, which the title shows. */
-	let stopLight: (() => void) | undefined;
 	let idleTimer: ReturnType<typeof setTimeout> | undefined;
 	let lastAnswer = "";
-	// Focus reporting outlives the process unless turned off: a crash or a terminal hand-off without session_shutdown
-	// would leave the shell printing ESC[I / ESC[O. Exit handlers run synchronously, so the write still lands.
-	const focusOffAtExit = () => write(FOCUS_OFF);
-	const dropExitHook = () => process.removeListener("exit", focusOffAtExit);
 
-	/** A person is at a terminal: the TUI, or a terminal client that writes what this sends. */
+	/** A person is at a terminal client that writes what this sends (Rust `TerminalDecor` owns the tab title natively). */
 	const terminal = (current: FeatureContext | undefined): current is FeatureContext =>
-		(current?.mode === "tui" || current?.mode === "terminal-client") && current.hasUI;
-	/** Node-only: this process draws in the terminal (the Rust client owns its own), so it turns focus reports on and off itself. */
-	const ownsTerminal = (current: FeatureContext | undefined): boolean => current?.mode === "tui" && current.hasUI;
-	const painter = new TitlePainter(
-		{
-			// The session's light (a running child keeps it working, so the tab waits) refined by its own run.
-			state: () => title.state,
-			target: () => {
-				// A session disposed with no shutdown event leaves this painter on the animation clock: it lets go of the tab.
-				if (ctx && sessionEnded(ctx)) ctx = undefined;
-				return terminal(ctx) ? { cwd: ctx.cwd, setTitle: (text) => ctx?.ui.setTitle(text) } : undefined;
-			},
-			description: () => api.session.getName()?.trim() || firstPrompt,
-			agents: () => work.agents() ?? work.background().length,
-		},
-		{
-			full: (state, description, cwd, agents, frame) =>
-				terminalTitle(state, description, cwd, agents, frame, name.get()),
-			plain: plainTitle,
-		},
-	);
-	const paintTitle = (force = false) => painter.paint(force);
-	/** The user is back: drop a finished or failed mark. */
-	const seen = () => {
-		title.seen();
-		paintTitle();
-	};
+		current?.mode === "terminal-client" && current.hasUI;
 	const clearIdle = () => {
 		if (idleTimer) clearTimeout(idleTimer);
 		idleTimer = undefined;
@@ -228,14 +181,10 @@ export function registerNotify(api: FeatureSetup, options: NotifyOptions = {}): 
 		if (condition === "off" || !away(now, since) || now - lastNoticeAt < DEBOUNCE_MS) return;
 		lastNoticeAt = now;
 		const sequence = notificationSequence(notifyMethod(env), notice.title, notice.message, env);
-		if (ctx.mode === "terminal-client") ctx.ui.signalTerminal?.(sequence);
+		if (ctx.ui.signalTerminal) ctx.ui.signalTerminal(sequence);
 		else write(sequence);
 	};
 
-	// Background subagents and jobs change the count the title ends with.
-	work.subscribe(() => paintTitle());
-	// Joining, rejoining or leaving the team renames the tab at once, not at the next state change.
-	name.subscribe(() => paintTitle(true));
 	// The answer is ready when the job ends, not at a settle that agents or a report are about to continue.
 	phase.onJobEnd((end) => {
 		const answer = lastAnswer;
@@ -259,85 +208,32 @@ export function registerNotify(api: FeatureSetup, options: NotifyOptions = {}): 
 		unsubscribe?.();
 		unsubscribe = undefined;
 		clearIdle();
-		painter.reset();
 		ctx = current;
-		title.reset();
-		stopLight?.();
-		stopLight = undefined;
-		firstPrompt = firstPromptOf(current);
 		if (!terminal(current)) return;
-		paintTitle(true);
-		// What the session is doing, as the footer's light shows it: someone watching has seen how a job ended.
-		stopLight = followSessionActivity(current.sessionManager.getSessionId(), (light) => {
-			title.setLight(light);
-			if (focus === "focused") title.seen();
-			paintTitle();
-		});
 		const focused = (value: boolean) => {
 			focus = value ? "focused" : "unfocused";
-			if (value) seen();
 		};
 		const typed = () => {
 			lastInputAt = Date.now();
 			clearIdle();
-			seen();
 		};
-		if (!ownsTerminal(current)) {
-			// The client reads the terminal's focus reports and keys itself.
-			unsubscribe = current.ui.onClientEvent?.((event) => {
-				if (event.type === "focus") focused(event.focused);
-				else if (event.type === "keypress") typed();
-				return undefined;
-			});
-			return;
-		}
-		unsubscribe = current.ui.onTerminalInput((data) => {
-			if (data === FOCUS_IN || data === FOCUS_OUT) {
-				focused(data === FOCUS_IN);
-				return { consume: true };
-			}
-			typed();
+		// The Rust client reads the terminal's focus reports and keys itself and forwards them via onClientEvent.
+		unsubscribe = current.ui.onClientEvent?.((event) => {
+			if (event.type === "focus") focused(event.focused);
+			else if (event.type === "keypress") typed();
 			return undefined;
 		});
-		if (condition !== "off") {
-			write(FOCUS_ON);
-			dropExitHook();
-			process.once("exit", focusOffAtExit);
-		}
-	});
-	// The host rewrites the plain title on a rename; put the state mark back.
-	api.bus.on("session_info_changed", async () => paintTitle(true));
-	api.bus.on("before_agent_start", async (event) => {
-		if (!firstPrompt && event.messageType === "user") firstPrompt = event.prompt.trim() || undefined;
-		return undefined;
 	});
 	api.bus.on("session_shutdown", async () => {
 		clearIdle();
 		unsubscribe?.();
 		unsubscribe = undefined;
-		dropExitHook();
-		if (ownsTerminal(ctx) && condition !== "off") write(FOCUS_OFF);
-		stopLight?.();
-		stopLight = undefined;
-		// Work still running after exit is no longer this tab's: leave the plain title, without a state.
-		title.reset();
-		painter.leave();
 		ctx = undefined;
 	});
 	api.bus.on("agent_start", async () => {
 		beginRun(Date.now());
 		lastAnswer = "";
 		clearIdle();
-		title.start();
-		paintTitle();
-	});
-	api.bus.on("tool_execution_start", async (event) => {
-		title.toolStart(event.toolCallId);
-		paintTitle();
-	});
-	api.bus.on("tool_execution_end", async (event) => {
-		title.toolEnd(event.toolCallId);
-		paintTitle();
 	});
 	api.bus.on("agent_end", async (event) => {
 		type Message = (typeof event.messages)[number];
@@ -352,22 +248,12 @@ export function registerNotify(api: FeatureSetup, options: NotifyOptions = {}): 
 				: contentText(last.content) || "Ready for input";
 	});
 	api.bus.on("agent_settled", async (event, next) => {
-		title.settle();
-		// Someone watching the terminal has already seen the outcome.
-		if (focus === "focused") title.seen();
-		paintTitle();
 		settleRun(Date.now(), event.willContinue ?? (next.hasPendingMessages() && !event.aborted));
 	});
-	api.bus.on("ui_prompt_end", async (event) => {
-		title.promptEnd(event.id);
-		paintTitle();
-	});
 	api.bus.on("ui_prompt_start", async (event) => {
-		const firstBlocking = title.promptStart(event.id, event.blocking === true);
-		paintTitle();
 		// A dialog over another is the same wait: one notification. A blocking one over a dialog the user opened (such as
 		// the `/permissions` picker) is a new wait.
-		if (event.nested && !firstBlocking) return;
+		if (event.nested && event.blocking !== true) return;
 		// Only the agent's dialogs: one the user opened (such as a `/permissions` picker) needs no call back. A blocking
 		// one (a background subagent's approval) still matters after the run settled.
 		if (getRunClock() === undefined && event.blocking !== true) return;
@@ -381,14 +267,4 @@ export function registerNotify(api: FeatureSetup, options: NotifyOptions = {}): 
 		focused: () => (focus === "unknown" ? undefined : focus === "focused"),
 		lastInputAt: () => lastInputAt,
 	});
-}
-
-/** The text of the session's first user message, for a resumed session that has no name. */
-function firstPromptOf(ctx: FeatureContext): string | undefined {
-	for (const entry of ctx.sessionManager?.getEntries() ?? []) {
-		if (entry.type !== "message" || entry.message.role !== "user") continue;
-		const text = contentText(entry.message.content).trim();
-		if (text) return text;
-	}
-	return undefined;
 }

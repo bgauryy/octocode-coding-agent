@@ -249,6 +249,10 @@ export interface FakeUi {
 	inputs: Array<string | undefined>;
 	confirms: boolean[];
 	custom?: (factory: any) => Promise<unknown>;
+	ask?: FeatureContext["ui"]["ask"];
+	signalTerminal?: FeatureContext["ui"]["signalTerminal"];
+	onClientEvent?: FeatureContext["ui"]["onClientEvent"];
+	setFooterState?: FeatureContext["ui"]["setFooterState"];
 }
 
 /** A ctx whose ui records notifications, statuses and widgets and answers dialogs from queued replies. */

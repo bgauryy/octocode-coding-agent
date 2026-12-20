@@ -1,6 +1,5 @@
 import { animationClock, rgbColor, styleText } from "@octocodeai/octocode-tui";
 import { describe, expect, it, vi } from "vitest";
-import { initTheme } from "../../src/theme/theme.ts";
 import { toolHeader } from "../../src/octocode/render/tool.ts";
 import {
 	bannerHeader,
@@ -28,16 +27,6 @@ const colorTheme = {
 } as never;
 
 describe("chrome", () => {
-	it("gives the working line a spinner that turns, whatever the tool rows do", async () => {
-		initTheme("dark", false);
-		const fake = fakeHost();
-		registerUi(fake.api, false);
-		const ctx = fakeCtx({ cwd: "/work/app" });
-		await fake.emit("session_start", { reason: "startup" }, ctx);
-		const indicator = (ctx.ui as typeof ctx.ui & { indicator?: { frames: string[] } }).indicator;
-		expect(indicator?.frames.length).toBeGreaterThan(1);
-	});
-
 	it("computes output tokens per second of streaming time", () => {
 		expect(tokensPerSecond(400, 4_000)).toBe(100);
 		expect(tokensPerSecond(0, 1_000)).toBeUndefined();
@@ -46,7 +35,7 @@ describe("chrome", () => {
 		expect(tokensPerSecond(10, 5)).toBeUndefined();
 	});
 
-	it("dresses the TUI once per session start: banner header, footer, spinner; speed after a run", async () => {
+	it("registers session chrome, leaves header/spinner to the Rust terminal client, and reports streaming speed after a run", async () => {
 		const fake = fakeHost();
 		registerUi(fake.api, false);
 		expect(packageVersion()).toMatch(/^\d+\.\d+\.\d+/);
@@ -54,22 +43,19 @@ describe("chrome", () => {
 			expect.arrayContaining(["agent_end", "agent_start", "message_end", "message_start", "session_start"]),
 		);
 
-		const ctx = fakeCtx({ cwd: "/work/app" });
+		let footerStateSent = false;
+		const ctx = fakeCtx({
+			cwd: "/work/app",
+			mode: "terminal-client",
+			ui: {
+				setFooterState: () => {
+					footerStateSent = true;
+				},
+			},
+		});
 		await fake.emit("session_start", { reason: "startup" }, ctx);
-		expect(typeof ctx.ui.header).toBe("function");
-		expect(ctx.ui.footer).toBeDefined();
-		expect((ctx.ui as never as { indicator: { frames: string[] } }).indicator.frames).toHaveLength(10);
-		const requestRender = vi.fn();
-		const header = (ctx.ui.header as (tui: unknown, theme: unknown) => { render(width: number): string[] })(
-			{ requestRender, children: [] },
-			theme,
-		);
-		const lines = header.render(120);
-		expect(lines).toHaveLength(3);
-		expect(lines[0]).toContain("█▀█");
-		expect(lines.join("\n")).toMatch(/beta · .*report issues: github\.com\/bgauryy\/octocodecode\/issues/);
-		// Static: building and drawing the header never asks for another frame.
-		expect(requestRender).not.toHaveBeenCalled();
+		expect(ctx.ui.header).toBeUndefined();
+		expect(footerStateSent).toBe(true);
 		expect(animationClock.isRunning()).toBe(false);
 		// Nothing goes into the session, so /resume and /fork never replay it.
 		expect(fake.entries).toEqual([]);

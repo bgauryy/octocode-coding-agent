@@ -131,15 +131,15 @@ Tokens are defined in `src/theme/theme-tokens.ts`. Each has a foreground or back
 
 Glyphs are defined in `packages/common/src/terminal-design.ts` and mirrored for the native terminal in `crates/octocode-tui/src/theme/glyphs.rs` and `crates/octocode-tui/src/ui/design.rs`. Two state maps exist: `GLYPH` (outcome marks inside a row) and `LIGHT_GLYPH` (the one-cell state light in front of a row). Every mark has a distinct ASCII fallback for non-UTF-8 locales (`LC_ALL=C`).
 
-### State lights (`LIGHT_GLYPH`, one-cell circle, never animated)
+### State lights (`LIGHT_GLYPH`, one-cell state light; `running` steps `Phase` `◐ ◓ ◑ ◒`)
 
 | Glyph | ASCII | State   | Use for                |
 | ----- | ----- | ------- | ---------------------- |
 | `○`   | `o`   | pending | Idle, queued           |
-| `⏺`   | `*`   | running | Working                |
-| `◐`   | `?`   | waiting | Needs user input       |
-| `◉`   | `+`   | done    | Completed successfully |
-| `⊗`   | `x`   | failed  | Error                  |
+| `◐`   | `*`   | running | Working                |
+| `◇`   | `?`   | waiting | Needs user input       |
+| `●`   | `+`   | done    | Completed successfully |
+| `✗`   | `x`   | failed  | Error                  |
 | `⊘`   | `#`   | stopped | Cancelled              |
 
 ### Outcome marks (`GLYPH`, inside a row's text)
@@ -147,11 +147,11 @@ Glyphs are defined in `packages/common/src/terminal-design.ts` and mirrored for 
 | Glyph | ASCII | State   | Use for                |
 | ----- | ----- | ------- | ---------------------- |
 | `○`   | `o`   | pending | Idle, queued           |
-| `⏺`   | `*`   | running | Working                |
+| `◐`   | `*`   | running | Working                |
 | `◇`   | `?`   | waiting | Needs user input       |
 | `✓`   | `+`   | done    | Completed successfully |
 | `✗`   | `x`   | failed  | Error                  |
-| `◼`   | `#`   | stopped | Cancelled              |
+| `⊘`   | `#`   | stopped | Cancelled              |
 
 ### Structure marks
 
@@ -159,7 +159,7 @@ Glyphs are defined in `packages/common/src/terminal-design.ts` and mirrored for 
 | ----- | ----- | ------------------------------------------------------ |
 | `●`   | `@`   | Live session or connected server (presence, not state) |
 | `✉`   | `=`   | Message                                                |
-| `⚠`   | `!`   | Warning                                                |
+| `▲`   | `!`   | Warning                                                |
 | `✻`   | `~`   | Turn                                                   |
 | `▸`   | `>`   | Collapsed                                              |
 | `▾`   | `v`   | Expanded                                               |
@@ -175,7 +175,7 @@ Glyphs are defined in `packages/common/src/terminal-design.ts` and mirrored for 
 | Glyph | ASCII | Emoji | Tone    | Use for               |
 | ----- | ----- | ----- | ------- | --------------------- |
 | `≋`   | `~`   | `🐚`  | calm    | Good news, plain note |
-| `▲`   | `^`   | `🦀`  | caution | Warning, trade-off    |
+| `∴`   | `^`   | `🦀`  | caution | Warning, trade-off    |
 | `◆`   | `!`   | `🦈`  | problem | Error, risk           |
 
 ### Separators
@@ -191,7 +191,7 @@ Timings are defined in `MOTION` in `packages/common/src/terminal-design.ts` and 
 
 | Timing             | Value  | Use for                                                    |
 | ------------------ | ------ | ---------------------------------------------------------- |
-| `spinnerMs`        | 200ms  | Working line spinner frame interval                        |
+| `spinnerMs`        | 120ms  | Shared motion step and phase spinner frame interval        |
 | `spinnerDelayMs`   | 200ms  | Delay before showing a spinner (avoids flash on fast work) |
 | `shimmerPeriodMs`  | 2000ms | Thinking label light band sweep                            |
 | `flashMs`          | 450ms  | Just-finished mark glow duration                           |
@@ -212,7 +212,7 @@ The working border and active indicators select one loader family from `Family` 
 | `Pulse`   | `· ∙ • ● • ∙`         | `\| / - \` | 140ms    | Waiting for first model token, retry countdowns   |
 | `Sparkle` | `· ✦ ✧ ✦`             | `\| / - \` | 160ms    | Streaming assistant reply in the editor border    |
 | `Braille` | `⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏` | `\| / - \` | 200ms    | Running tool calls (`BrandRamp` cosine glow loop) |
-| `Phase`   | `◐ ◓ ◑ ◒`             | `\| / - \` | 110ms    | Running state light on active rows and checklists |
+| `Phase`   | `◐ ◓ ◑ ◒`             | `\| / - \` | 120ms    | Running state light on active rows and checklists |
 | `Snake`   | `⠋ ⠙ ⠚ ⠞ ⠖ ⠦ ⠴ ⠲ ⠳ ⠓` | `\| / - \` | 80ms     | Context compaction, background indexing & phases  |
 
 ### Animation rules

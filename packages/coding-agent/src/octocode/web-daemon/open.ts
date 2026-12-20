@@ -3,7 +3,7 @@ import { createAppWindow, type WebWindowMode } from "../browser/app-window.ts";
 import { setItemDaemonOrigin } from "../shared/item-ref.ts";
 import { say } from "../shared/commands.ts";
 import type { DaemonOpened, WebView } from "../workspace/command.ts";
-import type { SessionAttach } from "./attach-register.ts";
+import type { SessionAttach } from "./attach-server.ts";
 import { openOnHost, planOpen } from "../browser/host-opener.ts";
 import { registerSecretValue } from "@octocodeai/octocode-common/sanitize";
 import { CODE_LIFETIME_MS, LAUNCH_CODE_ROUTE, LAUNCH_DOOR_PREFIX } from "./launch-code.ts";
@@ -54,11 +54,11 @@ export function daemonOpener(
 		window?: () => WebWindowMode;
 		sessionWaitMs?: number;
 	} = {},
-): (ctx: FeatureContext, view: WebView, item?: string) => Promise<DaemonOpened> {
+): (ctx: FeatureContext, view: WebView, item?: string, section?: string) => Promise<DaemonOpened> {
 	// The daemon outlives this session, so its window is never closed with it: it ends with the browser, and a profile
 	// left by an earlier crash is removed at the next launch.
 	const appWindow = createAppWindow(options.window ? { mode: options.window } : {});
-	return async (ctx, view, item) => {
+	return async (ctx, view, item, section) => {
 		// A page opened before the daemon can reach this session would show an error: use the per-session server instead.
 		const daemon = await attachedDaemon(attach, ctx, options);
 		const code = await launchCode(daemon);
@@ -66,9 +66,10 @@ export function daemonOpener(
 		url.searchParams.set("s", daemon.sessionId);
 		url.searchParams.set("view", view);
 		if (item) url.searchParams.set("item", item);
+		if (section) url.searchParams.set("section", section);
 		const open = options.open ?? appWindow.open;
-		// An item opened from a click or `/web item` may run over SSH or headless: give the address there.
-		const notice = item ? await openOnHost(url.href, open, planOpen(options.env)) : await open(url.href);
+		// Every `/web` open checks host-opener so SSH or headless sessions print the clickable address cleanly.
+		const notice = await openOnHost(url.href, open, planOpen(options.env));
 		// A notice that carries the address means nothing opened: the person copies it from here. Registered before it is
 		// said, the code shows in this terminal only.
 		const printed = Boolean(notice?.includes(url.href));

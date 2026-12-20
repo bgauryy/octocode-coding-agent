@@ -9,6 +9,8 @@ import type { ConfigSettingCommand } from "@octocodeai/octocode-contracts/config
 import { join } from "node:path";
 import type { ConfigAuditEntry } from "../../../../db/src/api.ts";
 import { closestIds } from "../../configuration/result.ts";
+import { keepDefaultInScope } from "../../core/agent-session/model-default.ts";
+import { setProviderHiddenModels } from "../../core/provider-models.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
 import { resolveFolderTrust } from "../trust/resolve.ts";
 
@@ -127,10 +129,56 @@ export async function writeConfigSetting(command: ConfigSettingCommand, options:
 		const pair = command.value
 			? { provider: command.value.provider.trim(), model: command.value.model.trim() }
 			: undefined;
-		if (pair) await assertKnownModel(options.agentDir, pair.provider, pair.model);
+		if (pair) {
+			await assertKnownModel(options.agentDir, pair.provider, pair.model);
+			const hidden = manager.getHiddenModels()[pair.provider] ?? [];
+			if (hidden.includes(pair.model)) {
+				setProviderHiddenModels(
+					manager,
+					pair.provider,
+					hidden.filter((id) => id !== pair.model),
+				);
+			}
+			const nextEnabled = keepDefaultInScope(undefined, undefined, manager.getEnabledModels(), {
+				provider: pair.provider,
+				id: pair.model,
+			} as never);
+			if (nextEnabled) await manager.saveEnabledModels(nextEnabled);
+		}
 		manager.setDefaultSelectionPair(scope, pair);
-	} else if (command.key === "requestsPerMinute") manager.setRequestsPerMinute(command.value ?? undefined);
-	else manager.setDefaultSelection(scope, command.key, command.value ?? undefined);
+	} else if (command.key === "requestsPerMinute") {
+		manager.setRequestsPerMinute(command.value ?? undefined);
+	} else if (command.key === "defaultThinkingLevel") {
+		manager.setDefaultThinkingLevel(command.value ?? undefined, scope);
+	} else if (command.key === "contextBudget") {
+		manager.setContextBudget(command.value ?? undefined, scope);
+	} else if (
+		command.key === "subagents.models.small" ||
+		command.key === "subagents.models.medium" ||
+		command.key === "subagents.models.large"
+	) {
+		if (workspace) throw new ConfigWriteError(400, `${command.key} is a global setting.`);
+		const purpose = command.key.slice("subagents.models.".length) as "small" | "medium" | "large";
+		manager.setSubagentModelRoute(purpose, command.value?.trim() || undefined);
+	} else if (command.key === "modelThinkingLevel") {
+		const slash = command.value.model.indexOf("/");
+		if (slash <= 0 || slash >= command.value.model.length - 1)
+			throw new ConfigWriteError(400, 'Model key must be "provider/modelId".');
+		const provider = command.value.model.slice(0, slash);
+		const modelId = command.value.model.slice(slash + 1);
+		if (command.value.level === null) manager.removeModelThinkingLevel(provider, modelId, scope);
+		else manager.setModelThinkingLevel(provider, modelId, command.value.level, scope);
+	} else if (command.key === "modelContextBudget") {
+		const slash = command.value.model.indexOf("/");
+		if (slash <= 0 || slash >= command.value.model.length - 1)
+			throw new ConfigWriteError(400, 'Model key must be "provider/modelId".');
+		const provider = command.value.model.slice(0, slash);
+		const modelId = command.value.model.slice(slash + 1);
+		if (command.value.budget === null) manager.removeModelContextBudget(provider, modelId, scope);
+		else manager.setModelContextBudget(provider, modelId, command.value.budget, scope);
+	} else {
+		manager.setDefaultSelection(scope, command.key, command.value ?? undefined);
+	}
 	await manager.flush();
 	if (manager.drainErrors().length > 0)
 		throw new ConfigWriteError(500, `The ${command.scope} settings file could not be written.`);

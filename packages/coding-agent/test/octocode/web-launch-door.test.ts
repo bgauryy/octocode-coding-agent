@@ -108,4 +108,21 @@ describe("the one-time launch door", () => {
 		expect((await open("view=board", code)).status).toBe(401);
 		expect((await open("view=board", "nope")).status).toBe(401);
 	});
+
+	it("threads settings section into #settings?section=<area> and drops invalid sections", async () => {
+		const { open } = await doorServer();
+		const { to } = await followDoor(await open("s=sess-1&view=settings&section=routes"));
+		expect(to.pathname + to.search + to.hash).toBe("/?s=sess-1#settings?section=routes");
+
+		const blocked = await followDoor(await open("s=sess-1&view=settings&section=harness"), { blockedStorage: true });
+		const fragment = new URLSearchParams(blocked.to.hash.slice(1));
+		expect(fragment.get("view")).toBe("settings");
+		expect(fragment.get("section")).toBe("harness");
+
+		const nonSettings = await followDoor(await open("s=sess-1&view=board&section=routes"));
+		expect(nonSettings.to.hash).toBe("#board");
+
+		const badSection = await followDoor(await open("s=sess-1&view=settings&section=../evil"));
+		expect(badSection.to.hash).toBe("#settings");
+	});
 });

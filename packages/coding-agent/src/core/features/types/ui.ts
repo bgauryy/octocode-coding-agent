@@ -9,7 +9,13 @@ import type {
 	OverlayOptions,
 	TUI,
 } from "@octocodeai/octocode-tui";
-import type { Question, Reply, WarningInput } from "@octocodeai/octocode-contracts";
+import type {
+	Question,
+	Reply,
+	TerminalAgentsWidget,
+	TerminalDeliveryWidget,
+	WarningInput,
+} from "@octocodeai/octocode-contracts";
 import type { ManagePageOptions } from "../../../theme/manage-page.ts";
 import type { Theme } from "../../../theme/theme.ts";
 import type { ReadonlyFooterDataProvider, StatusTone } from "../../footer-data-provider.ts";
@@ -337,6 +343,12 @@ export interface SessionUI {
 	 * agents), JSON-ready: the client draws the footer from it, the git branch and the statuses `setStatus` sets.
 	 */
 	setFooterState?(state: object): void;
+
+	/**
+	 * Publish structured built-in status widget state (`host.widgets`) rendered natively by the Rust terminal client
+	 * (`octocode-agents` below editor, `octocode-queued` delivery above editor).
+	 */
+	setStatusWidgets?(patch: { agents?: TerminalAgentsWidget | null; delivery?: TerminalDeliveryWidget | null }): void;
 
 	/** Bytes a feature would write to the terminal itself (a desktop notification or a bell), for the client to write. */
 	signalTerminal?(sequence: string): void;

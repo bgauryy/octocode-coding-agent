@@ -21,14 +21,44 @@ import { FrameQueue } from "./frame-queue.ts";
 import { readClient } from "./read-client.ts";
 import { encodeApplicationFrame, isEncodedApplicationFrame } from "../../core/application/service/frames.ts";
 
+const preEncodedHostFrames = new WeakMap<TerminalHostFrame, string>();
+
+export function attachEncodedHostFrame<T extends TerminalHostFrame>(frame: T, json: string): T {
+	preEncodedHostFrames.set(frame, json);
+	return frame;
+}
+
+export function encodedHostFrame(frame: TerminalHostFrame): string | undefined {
+	return preEncodedHostFrames.get(frame);
+}
+
 /**
- * The NDJSON line of `frame`. An application frame this process created and encoded once is sent as that JSON, not
- * serialized again.
+ * The NDJSON line of `frame`. An application or host frame this process created and encoded once is sent as that JSON,
+ * not serialized again.
  */
 export function frameLine(frame: TerminalHostFrame): string {
+	const preEncoded = preEncodedHostFrames.get(frame);
+	if (preEncoded !== undefined) return `${preEncoded}\n`;
 	const application = frame as ApplicationFrame;
 	const json = isEncodedApplicationFrame(application) ? encodeApplicationFrame(application) : JSON.stringify(frame);
 	return `${json}\n`;
+}
+
+/** Latest-wins slot key for frames whose stale intermediate snapshots can be replaced while socket output drains. */
+function replaceableSlot(frame: TerminalHostFrame): string | undefined {
+	switch (frame.type) {
+		case "host.tick":
+		case "host.footer":
+		case "host.queue":
+		case "host.widgets":
+			return frame.type;
+		case "ui.request":
+			if (frame.request.method === "setWorkingMessage") return "ui.request:setWorkingMessage";
+			if (frame.request.method === "setWidget") return `ui.request:setWidget:${frame.request.widgetKey}`;
+			return undefined;
+		default:
+			return undefined;
+	}
 }
 
 /** How long the client has to send `hello` after it starts. */
@@ -126,6 +156,8 @@ export function adoptClient(options: AdoptClientOptions = {}): TerminalClient {
 		exitResolve = resolve;
 	});
 	let draining: { promise: Promise<void>; finish(): void } | undefined;
+	const pending: Array<{ slot?: string; line: string; bytes: number }> = [];
+	let pendingBytes = 0;
 
 	const failHello = (error: Error) => {
 		const settle = helloSettle;
@@ -140,6 +172,8 @@ export function adoptClient(options: AdoptClientOptions = {}): TerminalClient {
 		if (closing.signal.aborted) return;
 		closing.abort();
 		clearTimeout(deadline);
+		pending.length = 0;
+		pendingBytes = 0;
 		draining?.finish();
 		if (!channel.destroyed) channel.destroy();
 		queue.end(error);
@@ -155,24 +189,55 @@ export function adoptClient(options: AdoptClientOptions = {}): TerminalClient {
 		deadlineMs,
 	);
 
+	const startDrain = (): Promise<void> => {
+		if (draining) return draining.promise;
+		const deferred = Promise.withResolvers<void>();
+		const onDrain = () => {
+			channel.off("drain", onDrain);
+			while (pending.length > 0 && !closing.signal.aborted && !channel.destroyed) {
+				const next = pending.shift()!;
+				pendingBytes -= next.bytes;
+				if (!channel.write(next.line)) {
+					channel.once("drain", onDrain);
+					return;
+				}
+			}
+			draining = undefined;
+			deferred.resolve();
+		};
+		const finish = () => {
+			channel.off("drain", onDrain);
+			draining = undefined;
+			deferred.resolve();
+		};
+		draining = { promise: deferred.promise, finish };
+		channel.once("drain", onDrain);
+		return deferred.promise;
+	};
+
 	const write = (frame: TerminalHostFrame): Promise<void> => {
 		if (closing.signal.aborted || channel.destroyed) throw new TransportClosedError();
 		const line = frameLine(frame);
-		if (channel.writableLength + Buffer.byteLength(line) > MAX_PENDING_OUTPUT_BYTES) {
+		const bytes = Buffer.byteLength(line);
+		if (draining) {
+			const slot = replaceableSlot(frame);
+			const existing = slot !== undefined ? pending.findIndex((entry) => entry.slot === slot) : -1;
+			const nextPendingBytes = existing >= 0 ? pendingBytes - pending[existing].bytes + bytes : pendingBytes + bytes;
+			if (channel.writableLength + nextPendingBytes > MAX_PENDING_OUTPUT_BYTES) {
+				close(new Error("The terminal client stopped reading; its output queue is full"));
+				throw new TransportClosedError();
+			}
+			pendingBytes = nextPendingBytes;
+			if (existing >= 0) pending[existing] = { slot, line, bytes };
+			else pending.push({ slot, line, bytes });
+			return draining.promise;
+		}
+		if (channel.writableLength + bytes > MAX_PENDING_OUTPUT_BYTES) {
 			close(new Error("The terminal client stopped reading; its output queue is full"));
 			throw new TransportClosedError();
 		}
 		if (channel.write(line)) return Promise.resolve();
-		if (draining) return draining.promise;
-		const pending = Promise.withResolvers<void>();
-		const finish = () => {
-			channel.off("drain", finish);
-			draining = undefined;
-			pending.resolve();
-		};
-		draining = { promise: pending.promise, finish };
-		channel.once("drain", finish);
-		return pending.promise;
+		return startDrain();
 	};
 
 	/** WIRE.md §6: a frame with an id always gets a response; one without is reported as an error notice. */

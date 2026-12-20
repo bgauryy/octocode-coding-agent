@@ -114,26 +114,26 @@ const heads = (lines: string[]) => lines.filter((line) => /^ (🦑|[├└│ ]*
 // finished agents take one row; this session's activity is inline on its own row; cost joins the stats on the head row;
 // the message body leaves first when the 10-row budget is short, so the peers fold to one row.
 const AT_80 = [
-	" 🦑 jolly-seahorse ⏺ · agent: spawn researcher",
-	" ├ ⏺ snappy-mantle  implementer · B657+B658: remove …  18m30s · 66k tok · ≈$1.12",
+	" 🦑 jolly-seahorse ◐ · agent: spawn researcher",
+	" ├ ◐ snappy-mantle  implementer · B657+B658: remove …  18m30s · 66k tok · ≈$1.12",
 	" │   ⎿ shell: ls .octocode/tmp/dd-myfile-with-a-long-name/output",
 	" │   ✉ #850 ↩#848 → other-peer · awaiting reply · 12s ago",
-	" ├ ◉ brave-otter                · Count footer parts   18m20s · 66k tok · ≈$0.02",
+	" ├ ● brave-otter                · Count footer parts   18m20s · 66k tok · ≈$0.02",
 	" │   ⎿ Footer has 14 parts; 3 duplicate token counts",
-	" └ ◐ cheeky-squid   researcher  · Panel row audit          5m · 66k tok · ≈$0.31",
+	" └ ◇ cheeky-squid   researcher  · Panel row audit          5m · 66k tok · ≈$0.31",
 	"     ⎿ waits for your approval",
-	" 🦑 2 peers · other-peer ⏺ second-peer ○",
+	" 🦑 2 peers · other-peer ◐ second-peer ○",
 ];
 const AT_120 = [
-	" 🦑 jolly-seahorse ⏺ · agent: spawn researcher",
-	" ├ ⏺ snappy-mantle  implementer · B657+B658: remove extension surface and llama.cpp leftovers  18m30s · 66k tok · ≈$1.12",
+	" 🦑 jolly-seahorse ◐ · agent: spawn researcher",
+	" ├ ◐ snappy-mantle  implementer · B657+B658: remove extension surface and llama.cpp leftovers  18m30s · 66k tok · ≈$1.12",
 	" │   ⎿ shell: ls .octocode/tmp/dd-myfile-with-a-long-name/output",
 	" │   ✉ #850 ↩#848 → other-peer · awaiting reply · 12s ago",
-	" ├ ◉ brave-otter                · Count footer parts                                           18m20s · 66k tok · ≈$0.02",
+	" ├ ● brave-otter                · Count footer parts                                           18m20s · 66k tok · ≈$0.02",
 	" │   ⎿ Footer has 14 parts; 3 duplicate token counts",
-	" └ ◐ cheeky-squid   researcher  · Panel row audit                                                  5m · 66k tok · ≈$0.31",
+	" └ ◇ cheeky-squid   researcher  · Panel row audit                                                  5m · 66k tok · ≈$0.31",
 	"     ⎿ waits for your approval",
-	" 🦑 2 peers · other-peer ⏺ second-peer ○",
+	" 🦑 2 peers · other-peer ◐ second-peer ○",
 ];
 /** A wide terminal (120+) puts an open agent's model, cache, tool and lock cells at the right edge of its `⎿` row. */
 const DETAIL_CELLS = {
@@ -162,11 +162,11 @@ describe("agents panel grid (panel.md §4 mockups)", () => {
 
 	it("reproduces the 200-column mockup with stats at the right edge of the head row", () => {
 		const lines = scene(200);
-		expect(lines[0]).toBe(" 🦑 jolly-seahorse ⏺ · agent: spawn researcher");
+		expect(lines[0]).toBe(" 🦑 jolly-seahorse ◐ · agent: spawn researcher");
 		expect(lines[1]).toBe(
 			edge(
 				200,
-				" ├ ⏺ snappy-mantle  implementer · B657+B658: remove extension surface and llama.cpp leftovers",
+				" ├ ◐ snappy-mantle  implementer · B657+B658: remove extension surface and llama.cpp leftovers",
 				"18m30s · 66k tok · ≈$1.12",
 			),
 		);
@@ -227,7 +227,7 @@ describe("agents panel row budget", () => {
 		expect(lines[at + 1]).toContain("⎿ waits for your approval");
 		expect(lines.findIndex((line) => line.includes("agent-0"))).toBeLessThan(at);
 		// Contract: live agents keep their `⎿` rows, so the budget (10 rows) leaves the others to `+N more`.
-		expect(lines.some((line) => /^ \+\d more · ⏺ \d$/.test(line))).toBe(true);
+		expect(lines.some((line) => /^ \+\d more · ◐ \d$/.test(line))).toBe(true);
 		expect(lines.join("\n")).toContain("other-peer");
 		// Every agent row still carries the tree.
 		for (const line of lines.slice(1, -1)) if (line.includes("agent-")) expect(line).toMatch(/^ [│ ]*[├└] /);
@@ -260,7 +260,7 @@ describe("agents panel role cell and message age", () => {
 	it("shows `role:?` on a runner child's head, whose effort its own process owns", () => {
 		const runner = member("codex-9a1b", { role: "implementer", mailbox: "pull" });
 		const lines = open([main, runner]);
-		expect(rowOf(lines, "codex-9a1b")).toBe(edge(120, " └ ⏺ codex-9a1b  implementer:?", HEAD));
+		expect(rowOf(lines, "codex-9a1b")).toBe(edge(120, " └ ◐ codex-9a1b  implementer:?", HEAD));
 		expect(detailOf(lines, "codex-9a1b")).toBe(edge(120, "     ", CELLS));
 		// The level its model carries is not the effort the runner works at: the `?` stays.
 		const reported = open([main, { ...runner, model: "openai/gpt-5:high" }]);
@@ -272,17 +272,17 @@ describe("agents panel role cell and message age", () => {
 		const named = member("researcher-3fa9", { role: "researcher", model: "anthropic/claude-sonnet-4-5:medium" });
 		const bare = member("general-77aa", { role: "general" });
 		const lines = open([main, named, bare]);
-		expect(rowOf(lines, "researcher-3fa9")).toBe(edge(120, " ├ ⏺ researcher-3fa9  researcher", HEAD));
+		expect(rowOf(lines, "researcher-3fa9")).toBe(edge(120, " ├ ◐ researcher-3fa9  researcher", HEAD));
 		expect(detailOf(lines, "researcher-3fa9")).toBe(edge(120, " │   ", `claude-sonnet-4-5:medium · ${CELLS}`));
 		// The default role carries no tag; any other role does.
-		expect(rowOf(lines, "general-77aa")).toBe(edge(120, " └ ⏺ general-77aa", HEAD));
+		expect(rowOf(lines, "general-77aa")).toBe(edge(120, " └ ◐ general-77aa", HEAD));
 		expect(detailOf(lines, "general-77aa")).toBe(edge(120, "     ", CELLS));
 	});
 
 	it("keeps the effort of a general runner child visible as `general:?`", () => {
 		const runner = member("codex-9a1b", { role: "general", mailbox: "pull" });
 		const lines = open([main, runner]);
-		expect(rowOf(lines, "codex-9a1b")).toBe(edge(120, " └ ⏺ codex-9a1b  general:?", HEAD));
+		expect(rowOf(lines, "codex-9a1b")).toBe(edge(120, " └ ◐ codex-9a1b  general:?", HEAD));
 	});
 
 	it("reads a message's age from its own timestamp", () => {

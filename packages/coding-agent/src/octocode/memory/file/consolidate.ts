@@ -101,7 +101,14 @@ const CANONICAL_SECTIONS: Record<string, MemorySection> = {
 	reflections: "Reflections",
 };
 
-/** Strips `null` optional fields and normalizes enum casing (`op`, `section`, `source`) small models vary on. */
+const nonEmptyStrings = (value: unknown): value is string[] =>
+	Array.isArray(value) && value.length > 0 && value.every((entry) => typeof entry === "string" && entry.length > 0);
+
+/**
+ * Strips `null` optional fields, normalizes enum casing (`op`, `section`, `source`), and reconciles
+ * single-target vs multi-target `merge`/`rewrite` shapes small models produce when folding a candidate
+ * into one existing line.
+ */
 function normalizeRawMemoryOp(raw: Record<string, unknown>): Record<string, unknown> {
 	const OPTIONAL_KEYS = new Set(["source", "pinned", "date", "section", "reason"]);
 	const out: Record<string, unknown> = {};
@@ -114,6 +121,29 @@ function normalizeRawMemoryOp(raw: Record<string, unknown>): Record<string, unkn
 	if (typeof out.section === "string") {
 		const canonical = CANONICAL_SECTIONS[out.section.trim().toLowerCase()];
 		if (canonical) out.section = canonical;
+	}
+	if (out.op === "merge") {
+		if (out.target === undefined && nonEmptyStrings(out.targets)) {
+			const unique = [...new Set(out.targets)];
+			if (unique.length === 1) {
+				delete out.targets;
+				out.op = "rewrite";
+				out.target = unique[0];
+			} else if (unique.length < out.targets.length) {
+				out.targets = unique;
+			}
+		} else if (out.targets === undefined && typeof out.target === "string" && out.target.length > 0) {
+			out.op = "rewrite";
+		}
+	} else if (out.op === "rewrite" && out.target === undefined && nonEmptyStrings(out.targets)) {
+		const unique = [...new Set(out.targets)];
+		if (unique.length === 1) {
+			delete out.targets;
+			out.target = unique[0];
+		} else {
+			out.op = "merge";
+			out.targets = unique;
+		}
 	}
 	return out;
 }
