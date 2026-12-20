@@ -1,13 +1,20 @@
-import type { ConfigSetting, ConfigSettingCommand, ConfigSettingScope } from "@octocodeai/octocode-contracts/config";
+import type {
+	ConfigSetting,
+	ConfigSettingCommand,
+	ConfigSettingScope,
+	ProviderCredentialStatus,
+} from "@octocodeai/octocode-contracts/config";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { type SubmitEvent, useId, useState } from "react";
 import { Button } from "../ui/primitives.tsx";
+import { availableProviderModels } from "./RuntimeSettingsEditors.tsx";
 
 export type SaveSetting = (command: ConfigSettingCommand) => Promise<void>;
 
 interface SettingEditorProps {
 	setting: ConfigSetting;
 	provider?: ConfigSetting;
+	providers?: readonly ProviderCredentialStatus[];
 	save: SaveSetting;
 	/** The workspace the page is showing, when one is selected; its settings file is a target only while trusted. */
 	workspace?: { id: string; trusted: boolean };
@@ -19,11 +26,16 @@ interface SettingEditorProps {
  * Changes one allow-listed setting in the global or the workspace file. The host decides: it refuses an untrusted
  * workspace and an invalid file, and the page shows its reason. Values are not secrets, so they stay in the field.
  */
-export function SettingEditor({ setting, provider, save, workspace, modelsPath }: SettingEditorProps) {
+export function SettingEditor({ setting, provider, providers, save, workspace, modelsPath }: SettingEditorProps) {
 	const id = useId();
 	const [value, setValue] = useState(typeof setting.value === "string" ? setting.value : "");
 	const [providerValue, setProviderValue] = useState(typeof provider?.value === "string" ? provider.value : "");
 	const paired = provider !== undefined;
+	const modelGroups = paired ? availableProviderModels(providers) : [];
+	const selectedPair = providerValue.trim() && value.trim() ? `${providerValue.trim()}/${value.trim()}` : "";
+	const hasSelectedInGroups = modelGroups.some(
+		(group) => group.provider === providerValue.trim() && group.models.includes(value.trim()),
+	);
 	const [scope, setScope] = useState<ConfigSettingScope>(
 		setting.source === "workspace" || provider?.source === "workspace" ? "workspace" : "global",
 	);
@@ -84,6 +96,35 @@ export function SettingEditor({ setting, provider, save, workspace, modelsPath }
 			onSubmit={submit}
 			aria-label={paired ? "Change startup model" : `Change ${setting.key}`}
 		>
+			{paired && modelGroups.length > 0 && (
+				<label htmlFor={`${id}-preset`}>
+					Configured model{" "}
+					<select
+						id={`${id}-preset`}
+						aria-label="Choose startup model"
+						value={hasSelectedInGroups ? selectedPair : ""}
+						onChange={(event) => {
+							const chosen = event.target.value;
+							const slash = chosen.indexOf("/");
+							if (slash > 0) {
+								setProviderValue(chosen.slice(0, slash));
+								setValue(chosen.slice(slash + 1));
+							}
+						}}
+					>
+						<option value="">Choose a configured model…</option>
+						{modelGroups.map((group) => (
+							<optgroup key={group.provider} label={group.label}>
+								{group.models.map((modelId) => (
+									<option key={`${group.provider}/${modelId}`} value={`${group.provider}/${modelId}`}>
+										{group.provider}/{modelId}
+									</option>
+								))}
+							</optgroup>
+						))}
+					</select>
+				</label>
+			)}
 			{paired && (
 				<label htmlFor={`${id}-provider`}>
 					Provider

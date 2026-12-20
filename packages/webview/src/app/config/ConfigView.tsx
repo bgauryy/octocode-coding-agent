@@ -6,166 +6,33 @@ import type {
 	SignInCommand,
 	SignInState,
 } from "@octocodeai/octocode-contracts/config";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { plural } from "../model/format.ts";
-import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { StateMark } from "../ui/StateMark.tsx";
-import { Badge, Button, EmptyState } from "../ui/primitives.tsx";
-import type { SaveSetting } from "./SettingEditor.tsx";
-import { RoutesPanel } from "./RoutesPanel.tsx";
-import { SettingsPanel } from "./SettingsPanel.tsx";
+import { Badge, Button } from "../ui/primitives.tsx";
+import { ConfigSection } from "./ConfigSection.tsx";
 import { ConfigSkeleton } from "./ConfigSkeleton.tsx";
-import { defaultProviderNotice } from "./default-provider-notice.ts";
-import { SourcesPanel, type SetProvider } from "./ProviderControls.tsx";
-import { TemplateProviderForm } from "./TemplateProviderForm.tsx";
-import { McpPanel, type McpAddStatus } from "./McpPanel.tsx";
-import type { AddMcp } from "./McpAddForm.tsx";
+import type { SaveCredential } from "./CredentialEditor.tsx";
 import { type HarnessApi, HarnessPanel } from "./HarnessPanel.tsx";
+import type { AddMcp } from "./McpAddForm.tsx";
+import { McpPanel, type McpAddStatus } from "./McpPanel.tsx";
+import { type SetProvider, SourcesPanel } from "./ProviderControls.tsx";
+import { ProviderTestProvider, type TestProviders } from "./ProviderTest.tsx";
+import { ProvidersPanel } from "./ProvidersPanel.tsx";
+import { type ResearchApi, ResearchPanel } from "./ResearchPanel.tsx";
+import { RoutesPanel } from "./RoutesPanel.tsx";
 import { type RunnersApi, RunnersPanel } from "./RunnersPanel.tsx";
 import { type SecurityApi, SecurityPanel } from "./SecurityPanel.tsx";
-import { type ResearchApi, ResearchPanel } from "./ResearchPanel.tsx";
+import type { SaveSetting } from "./SettingEditor.tsx";
+import { SettingsPanel } from "./SettingsPanel.tsx";
 import { type ToolsApi, ToolsPanel } from "./ToolsPanel.tsx";
-import type { SaveCredential } from "./CredentialEditor.tsx";
-import { ProviderTestProvider, TestAll, type TestProviders } from "./ProviderTest.tsx";
-import type { SignInRequest } from "./SignIn.tsx";
-import { type ConfigProviders, ProviderRow } from "./sources.tsx";
+import { defaultProviderNotice } from "./default-provider-notice.ts";
 
 type LoadState =
 	| { status: "loading" }
 	| { status: "error"; message: string; key: string }
 	| { status: "ready"; snapshot: ConfigSnapshot; key: string };
-
-function ProviderGroup({
-	title,
-	rows,
-	now,
-	open,
-	save,
-	keychainAvailable,
-	signIn,
-	onSignedIn,
-	setProvider,
-}: {
-	title: string;
-	setProvider?: SetProvider;
-	rows: ConfigProviders;
-	now: number;
-	open: boolean;
-	save?: SaveCredential;
-	keychainAvailable: boolean;
-	signIn?: SignInRequest;
-	onSignedIn: () => void;
-}) {
-	if (rows.length === 0) return null;
-	return (
-		<details className="config-group" open={open}>
-			<summary>
-				<h3>{title}</h3>
-				<span className="count">{rows.length}</span>
-			</summary>
-			<ul className="row-list" aria-label={title}>
-				{rows.map((row) => (
-					<ProviderRow
-						key={row.provider}
-						row={row}
-						now={now}
-						save={save}
-						keychainAvailable={keychainAvailable}
-						signIn={signIn}
-						onSignedIn={onSignedIn}
-						setProvider={setProvider}
-					/>
-				))}
-			</ul>
-		</details>
-	);
-}
-
-function Providers({
-	snapshot,
-	save,
-	signIn,
-	onSignedIn,
-	setProvider,
-	focus,
-}: {
-	/** Scroll here once loaded: the page was opened to fix a provider (a credential error's link). */
-	focus?: boolean;
-	setProvider?: SetProvider;
-	snapshot: ConfigSnapshot;
-	save?: SaveCredential;
-	signIn?: SignInRequest;
-	onSignedIn: () => void;
-}) {
-	const configured = snapshot.providers.filter((row) => row.configured);
-	const missing = snapshot.providers.filter((row) => !row.configured);
-	const ref = useRef<HTMLElement>(null);
-	useEffect(() => {
-		if (focus) ref.current?.scrollIntoView?.({ block: "start" });
-	}, [focus]);
-	return (
-		<section className="panel" aria-labelledby="config-providers" ref={ref}>
-			<div className="panel-header">
-				<h2 id="config-providers">Provider credentials</h2>
-				<p className="muted">
-					Configured means a credential source is present; access has not been verified. When several sources exist,
-					this page does not say which one a request uses. {save && "A key you save here is not shown again."}
-				</p>
-				<p className="config-keychain">
-					<StateMark state={snapshot.keychainAvailable ? "done" : "stopped"} size={12} />{" "}
-					{snapshot.keychainAvailable ? "OS keychain available" : "No OS keychain available on this machine"}
-				</p>
-			</div>
-			<TestAll />
-			{setProvider && snapshot.providerTemplates && (
-				<TemplateProviderForm
-					templates={snapshot.providerTemplates}
-					keychainAvailable={snapshot.keychainAvailable}
-					set={setProvider}
-				/>
-			)}
-			{snapshot.credentialsError && (
-				<p className="callout tone-danger" role="alert">
-					{snapshot.credentialsError}
-				</p>
-			)}
-			{snapshot.providers.length === 0 ? (
-				<EmptyState title="No providers">This build lists no model providers.</EmptyState>
-			) : (
-				<>
-					{configured.length === 0 && (
-						<p className="panel-empty muted">
-							No provider has a credential yet. {signIn || save ? "Sign in or set a key below. " : ""}
-							<code>/providers</code> in a terminal session does the same.
-						</p>
-					)}
-					<ProviderGroup
-						title="Configured"
-						rows={configured}
-						now={snapshot.generatedAt}
-						open
-						save={save}
-						keychainAvailable={snapshot.keychainAvailable}
-						signIn={signIn}
-						onSignedIn={onSignedIn}
-						setProvider={setProvider}
-					/>
-					<ProviderGroup
-						title="Not configured"
-						rows={missing}
-						now={snapshot.generatedAt}
-						open={configured.length === 0}
-						save={save}
-						keychainAvailable={snapshot.keychainAvailable}
-						signIn={signIn}
-						onSignedIn={onSignedIn}
-						setProvider={setProvider}
-					/>
-				</>
-			)}
-		</section>
-	);
-}
 
 function Workspace({ workspace }: { workspace: ConfigSnapshot["workspace"] }) {
 	return (
@@ -231,9 +98,8 @@ export interface ConfigViewProps {
 }
 
 /**
- * The Settings page: provider credential sources (read-only), the allow-listed settings with the file they come from
- * (editable through `save` when the host allows it), and workspace trust. Persistence, precedence and trust belong to
- * the host; the page only shows its answer and its refusals.
+ * The Settings page: provider credential sources, allow-listed settings, subagent routes, MCP, Harness, runners,
+ * security, tools, research, and workspace trust. Persistence, precedence and trust belong to the host.
  */
 export function ConfigView(props: ConfigViewProps) {
 	return <WorkspaceConfig key={props.repoId} {...props} />;
@@ -345,34 +211,60 @@ function WorkspaceConfig(props: ConfigViewProps) {
 				</Button>
 			</div>
 			{notice && <output className="callout">{notice}</output>}
-			<SourcesPanel sources={snapshot.sources ?? []} set={snapshot.writable ? setProvider : undefined} />
-			<ProviderTestProvider test={snapshot.writable ? testProviders : undefined}>
-				<Providers
-					setProvider={snapshot.writable ? setProvider : undefined}
+			<ConfigSection id="sources" activeSection={section}>
+				<SourcesPanel sources={snapshot.sources ?? []} set={snapshot.writable ? setProvider : undefined} />
+			</ConfigSection>
+			<ConfigSection id="providers" activeSection={section}>
+				<ProviderTestProvider test={snapshot.writable ? testProviders : undefined}>
+					<ProvidersPanel
+						setProvider={snapshot.writable ? setProvider : undefined}
+						snapshot={snapshot}
+						save={snapshot.writable ? saveKey : undefined}
+						signIn={snapshot.writable ? signIn : undefined}
+						onSignedIn={reload}
+					/>
+				</ProviderTestProvider>
+			</ConfigSection>
+			<ConfigSection id="settings" activeSection={section}>
+				<SettingsPanel
 					snapshot={snapshot}
-					save={snapshot.writable ? saveKey : undefined}
-					signIn={snapshot.writable ? signIn : undefined}
-					onSignedIn={reload}
-					focus={section === "providers"}
+					save={snapshot.writable ? saveSetting : undefined}
+					workspace={repoId && snapshot.workspace ? { id: repoId, trusted: snapshot.workspace.trusted } : undefined}
 				/>
-			</ProviderTestProvider>
-			<SettingsPanel
-				snapshot={snapshot}
-				save={snapshot.writable ? saveSetting : undefined}
-				workspace={repoId && snapshot.workspace ? { id: repoId, trusted: snapshot.workspace.trusted } : undefined}
-			/>
-			{snapshot.routes && <RoutesPanel routes={snapshot.routes} />}
-			<McpPanel
-				add={snapshot.writable && !refreshing ? addMcp : undefined}
-				status={mcpAddStatus}
-				repoId={repoId}
-				trusted={snapshot.workspace?.trusted === true}
-			/>
-			<HarnessPanel api={snapshot.writable ? harness : undefined} repoId={repoId} reloadKey={key} />
-			<RunnersPanel api={snapshot.writable ? runners : undefined} reloadKey={key} />
-			<SecurityPanel api={snapshot.writable ? security : undefined} repoId={repoId} reloadKey={key} />
-			<ToolsPanel api={snapshot.writable ? tools : undefined} repoId={repoId} reloadKey={key} />
-			<ResearchPanel api={snapshot.writable ? research : undefined} repoId={repoId} reloadKey={key} />
+			</ConfigSection>
+			{snapshot.routes && (
+				<ConfigSection id="routes" activeSection={section}>
+					<RoutesPanel
+						routes={snapshot.routes}
+						settings={snapshot.settings}
+						providers={snapshot.providers}
+						save={snapshot.writable ? saveSetting : undefined}
+					/>
+				</ConfigSection>
+			)}
+			<ConfigSection id="mcp" activeSection={section}>
+				<McpPanel
+					add={snapshot.writable && !refreshing ? addMcp : undefined}
+					status={mcpAddStatus}
+					repoId={repoId}
+					trusted={snapshot.workspace?.trusted === true}
+				/>
+			</ConfigSection>
+			<ConfigSection id="harness" activeSection={section}>
+				<HarnessPanel api={snapshot.writable ? harness : undefined} repoId={repoId} reloadKey={key} />
+			</ConfigSection>
+			<ConfigSection id="runners" activeSection={section}>
+				<RunnersPanel api={snapshot.writable ? runners : undefined} reloadKey={key} />
+			</ConfigSection>
+			<ConfigSection id="security" activeSection={section}>
+				<SecurityPanel api={snapshot.writable ? security : undefined} repoId={repoId} reloadKey={key} />
+			</ConfigSection>
+			<ConfigSection id="tools" activeSection={section}>
+				<ToolsPanel api={snapshot.writable ? tools : undefined} repoId={repoId} reloadKey={key} />
+			</ConfigSection>
+			<ConfigSection id="research" activeSection={section}>
+				<ResearchPanel api={snapshot.writable ? research : undefined} repoId={repoId} reloadKey={key} />
+			</ConfigSection>
 			<Workspace workspace={snapshot.workspace} />
 		</div>
 	);

@@ -1,6 +1,8 @@
 import type { ConfigSetting, ConfigSnapshot } from "@octocodeai/octocode-contracts/config";
 import { Badge } from "../ui/primitives.tsx";
+import { ModelOverridesEditor } from "./ModelOverridesEditor.tsx";
 import { RequestLimitEditor } from "./RequestLimitEditor.tsx";
+import { ContextBudgetEditor, ThinkingLevelEditor } from "./RuntimeSettingsEditors.tsx";
 import { SettingEditor, type SaveSetting } from "./SettingEditor.tsx";
 
 const SOURCE_LABELS = { global: "Global", workspace: "Workspace", default: "Default" } as const;
@@ -35,7 +37,9 @@ export function SettingsPanel({
 	workspace?: { id: string; trusted: boolean };
 }) {
 	const setting = (key: string): ConfigSetting =>
-		snapshot.settings.find((setting) => setting.key === key) ?? { key, source: "default" };
+		snapshot.settings.find((entry) => entry.key === key) ?? { key, source: "default" };
+	const hasSetting = (key: string): boolean => snapshot.settings.some((entry) => entry.key === key);
+	const visibleSettings = snapshot.settings.filter((entry) => !entry.key.startsWith("subagents.models."));
 	return (
 		<section className="panel" aria-labelledby="config-settings">
 			<div className="panel-header">
@@ -57,23 +61,46 @@ export function SettingsPanel({
 				</p>
 			))}
 			<ul className="row-list" aria-label="Settings">
-				{snapshot.settings.map((setting) => (
-					<SettingRow key={setting.key} setting={setting} />
+				{visibleSettings.map((entry) => (
+					<SettingRow key={entry.key} setting={entry} />
 				))}
 			</ul>
 			{save && (
 				<SettingEditor
-					key={workspace?.id ?? ""}
+					key={`model:${workspace?.id ?? ""}`}
 					setting={setting("defaultModel")}
 					provider={setting("defaultProvider")}
+					providers={snapshot.providers}
 					save={save}
 					workspace={workspace}
 					modelsPath={snapshot.modelsPath}
 				/>
 			)}
+			{save && hasSetting("defaultThinkingLevel") && (
+				<ThinkingLevelEditor
+					key={`thinking:${workspace?.id ?? ""}`}
+					setting={setting("defaultThinkingLevel")}
+					save={save}
+					workspace={workspace}
+				/>
+			)}
+			{save && hasSetting("contextBudget") && (
+				<ContextBudgetEditor
+					key={`budget:${workspace?.id ?? ""}`}
+					setting={setting("contextBudget")}
+					save={save}
+					workspace={workspace}
+				/>
+			)}
 			{save && typeof setting("requestsPerMinute").default === "number" && (
 				<RequestLimitEditor setting={setting("requestsPerMinute")} save={save} />
 			)}
+			<ModelOverridesEditor
+				key={`overrides:${workspace?.id ?? ""}`}
+				snapshot={snapshot}
+				save={save}
+				workspace={workspace}
+			/>
 		</section>
 	);
 }
