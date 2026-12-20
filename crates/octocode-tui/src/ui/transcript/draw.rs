@@ -20,6 +20,12 @@ pub(super) fn resolve_scroll(
         scroll.jump = None;
         return (bottom, bottom);
     }
+    let was_following = scroll.follow;
+    let user_moved_down = scroll.pending > 0
+        || matches!(
+            scroll.jump,
+            Some(Jump::Bottom | Jump::NextPrompt | Jump::Fraction(_))
+        );
     let mut pos = match (&scroll.anchor, scroll.follow) {
         (Some(anchor), false) => match find_cell(cells, &anchor.id, anchor.key) {
             Ok(idx) => Pos {
@@ -79,8 +85,18 @@ pub(super) fn resolve_scroll(
     }
     pos = scroll::normalize(pos, count, header, heights);
     if pos >= bottom {
-        scroll.follow = true;
-        scroll.anchor = None;
+        if was_following || user_moved_down {
+            scroll.follow = true;
+            scroll.anchor = None;
+            return (bottom, bottom);
+        }
+        // Content shrank above `bottom` while the reader was scrolled up: stay unfollowed and anchor at `bottom`.
+        scroll.follow = false;
+        scroll.anchor = Some(Anchor {
+            id: cells.at(bottom.idx).id.clone(),
+            key: cells.at(bottom.idx).key,
+            offset: bottom.off,
+        });
         return (bottom, bottom);
     }
     scroll.follow = false;
@@ -175,11 +191,17 @@ fn draw_cell_inner(
             buf.set_line(body.x, y, line, width);
         }
     }
-    for placed in &layout.blocks {
+    let block_start = layout
+        .blocks
+        .partition_point(|placed| placed.row.saturating_add(usize::from(placed.height)) <= first);
+    for placed in &layout.blocks[block_start..] {
+        if placed.row >= end {
+            break;
+        }
         let start = y0 + i64::try_from(placed.row).unwrap_or(0);
-        let end = start + i64::from(placed.height);
+        let end_y = start + i64::from(placed.height);
         let visible_start = start.max(top);
-        let visible_end = end.min(bottom);
+        let visible_end = end_y.min(bottom);
         if visible_start >= visible_end {
             continue;
         }
@@ -198,9 +220,9 @@ fn draw_cell_inner(
         // A screen reader reads the block's text projection.
         crate::ui::accessibility::render_rich_rows(ctx, &placed.block, rect, first_row, buf, view);
     }
-    for region in &layout.regions {
+    let mut register_region = |region: &crate::ui::cells::CellRegion| {
         let Some(y) = screen(region.row) else {
-            continue;
+            return;
         };
         let x = body.x + region.col.min(width);
         let region_width = if region.width == 0 {
@@ -223,6 +245,23 @@ fn draw_cell_inner(
             let mut entry = Region::new(rect, region.target.clone()).hover(region.hover);
             entry.tooltip.clone_from(&region.tooltip);
             view.interact.add(entry);
+        }
+    };
+    if let Some(split) = layout.regions_sorted_len {
+        let sorted = &layout.regions[..split];
+        let reg_start = sorted.partition_point(|region| region.row < first);
+        let reg_end = sorted.partition_point(|region| region.row < end);
+        for region in &sorted[reg_start..reg_end] {
+            register_region(region);
+        }
+        if first == 0 && end > 0 {
+            for region in &layout.regions[split..] {
+                register_region(region);
+            }
+        }
+    } else {
+        for region in &layout.regions {
+            register_region(region);
         }
     }
 }

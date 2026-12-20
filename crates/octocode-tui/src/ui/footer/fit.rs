@@ -124,7 +124,26 @@ pub fn truncate_spans(spans: &[Span<'static>], max: usize, ellipsis: Style) -> S
     if max == 0 {
         return Vec::new();
     }
-    let budget = max - 1;
+    let ell = crate::theme::glyphs::set().ellipsis;
+    let ell_w = crate::text::str_width(ell);
+    if max <= ell_w {
+        let mut cut = String::new();
+        let mut used = 0usize;
+        for grapheme in ell.graphemes(true) {
+            let width = grapheme_width(grapheme);
+            if used + width > max {
+                break;
+            }
+            cut.push_str(grapheme);
+            used += width;
+        }
+        return if cut.is_empty() {
+            Vec::new()
+        } else {
+            vec![Span::styled(cut, ellipsis)]
+        };
+    }
+    let budget = max - ell_w;
     let mut used = 0usize;
     let mut out: Spans = Vec::new();
     'outer: for span in spans {
@@ -144,7 +163,7 @@ pub fn truncate_spans(spans: &[Span<'static>], max: usize, ellipsis: Style) -> S
             out.push(Span::styled(kept, span.style));
         }
     }
-    out.push(Span::styled(crate::theme::glyphs::set().ellipsis, ellipsis));
+    out.push(Span::styled(ell, ellipsis));
     out
 }
 
@@ -567,5 +586,25 @@ mod tests {
             cut[0].style,
             Style::default().emphasize(crate::ui::design::Emphasis::Strong)
         );
+    }
+
+    #[test]
+    fn ascii_truncate_spans_never_overflows_max() {
+        crate::theme::glyphs::with_ascii(|| {
+            let dim = Style::default();
+            let input = spans("abcdefghij");
+            for max in 0..=10 {
+                let cut = truncate_spans(&input, max, dim);
+                assert!(
+                    spans_width(&cut) <= max,
+                    "max={max} overflowed: {:?} (w={})",
+                    plain(&cut),
+                    spans_width(&cut)
+                );
+            }
+            assert_eq!(plain(&truncate_spans(&input, 6, dim)), "abc...");
+            assert_eq!(plain(&truncate_spans(&input, 3, dim)), "...");
+            assert_eq!(plain(&truncate_spans(&input, 2, dim)), "..");
+        });
     }
 }

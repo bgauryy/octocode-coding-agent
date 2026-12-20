@@ -38,8 +38,8 @@ use crate::text::home_tilde;
 use crate::text::sanitize::sanitized;
 use crate::text::{line_width, truncate_line};
 use crate::theme::color_mode::ColorMode;
-use crate::theme::effects::gradient_at;
-use crate::theme::oklab::{Rgb, mix_oklch};
+use crate::theme::effects::BrandRamp;
+use crate::theme::oklab::Rgb;
 use crate::theme::{Theme, Token, glyphs};
 use crate::ui::ViewState;
 use crate::ui::accessibility;
@@ -62,8 +62,6 @@ const STEPS: f32 = 32.0;
 const TYPE_TRAIL: usize = 3;
 const SHIMMER_HALF_WIDTH: f32 = 0.16;
 const TYPE_PHASE_RATIO: f32 = 0.72;
-/// How far a glow of 1 mixes toward `brandGlow`.
-const GLOW_MIX: f32 = 0.78;
 /// `MOTION.bannerRevealMs` and `MOTION.bannerFrameMs` from `theme::glyphs`.
 const REVEAL: Duration = glyphs::BANNER_REVEAL;
 const FRAME: Duration = glyphs::BANNER_FRAME;
@@ -311,7 +309,10 @@ fn summary_lines(theme: &Theme, summary: &Summary, fit: usize) -> Vec<Line<'stat
     let wrap_w = u16::try_from(fit).unwrap_or(u16::MAX);
     for row in &summary.rows {
         let (mark, token) = if row.error {
-            (set.state(&crate::protocol::UiState::Failed), state_token(&crate::protocol::UiState::Failed))
+            (
+                set.state(&crate::protocol::UiState::Failed),
+                state_token(&crate::protocol::UiState::Failed),
+            )
         } else {
             (set.warning, Token::Warning)
         };
@@ -380,10 +381,16 @@ fn strip_lines(theme: &Theme, strip: &Strip, fit: usize) -> Vec<Line<'static>> {
     let dim = theme.style(Token::Dim);
     let kind_spans = |kind: &StripKind| {
         let (mark, token) = match kind.state.as_str() {
-            "broken" => (set.state(&crate::protocol::UiState::Failed), state_token(&crate::protocol::UiState::Failed)),
+            "broken" => (
+                set.state(&crate::protocol::UiState::Failed),
+                state_token(&crate::protocol::UiState::Failed),
+            ),
             "attention" => (set.warning, Token::Warning),
             "off" => (set.none, Token::Dim),
-            _ => (set.state(&crate::protocol::UiState::Done), state_token(&crate::protocol::UiState::Done)),
+            _ => (
+                set.state(&crate::protocol::UiState::Done),
+                state_token(&crate::protocol::UiState::Done),
+            ),
         };
         let mut spans = vec![
             Span::styled(
@@ -415,14 +422,44 @@ fn strip_lines(theme: &Theme, strip: &Strip, fit: usize) -> Vec<Line<'static>> {
             })
             .collect();
     }
-    let mut spans = Vec::new();
-    for (index, kind) in strip.kinds.iter().enumerate() {
-        if index > 0 {
-            spans.push(Span::styled(glyphs::set().sep, dim));
+    // Collapsed status strip: priority drop ladder keeping `"broken"` items last-dropped.
+    let priority = |state: &str| -> u8 {
+        match state {
+            "broken" => 3,
+            "attention" => 2,
+            "off" => 0,
+            _ => 1,
         }
-        spans.extend(kind_spans(kind));
+    };
+    let mut kept: Vec<usize> = (0..strip.kinds.len()).collect();
+    let render_kept = |indices: &[usize]| -> Line<'static> {
+        let mut spans = Vec::new();
+        for (pos, &idx) in indices.iter().enumerate() {
+            if pos > 0 {
+                spans.push(Span::styled(glyphs::set().sep, dim));
+            }
+            spans.extend(kind_spans(&strip.kinds[idx]));
+        }
+        Line::from(spans)
+    };
+    let mut line = render_kept(&kept);
+    while line_width(&line) > fit && kept.len() > 1 {
+        let min_prio = kept
+            .iter()
+            .map(|&idx| priority(&strip.kinds[idx].state))
+            .min()
+            .unwrap_or(0);
+        if let Some(drop_pos) = kept
+            .iter()
+            .rposition(|&idx| priority(&strip.kinds[idx].state) == min_prio)
+        {
+            kept.remove(drop_pos);
+            line = render_kept(&kept);
+        } else {
+            break;
+        }
     }
-    vec![truncate_line(&Line::from(spans), fit)]
+    vec![truncate_line(&line, fit)]
 }
 
 /// What follows the identity and backlog rows: the status strip, then the warnings summary.
@@ -516,18 +553,16 @@ struct Built {
     link: Option<(usize, usize, usize)>,
 }
 
-/// The brand ramp: Node's `brandColors` over `theme.colors` (the token fallbacks live in the theme).
+/// The brand ramp: delegates to `BrandRamp` (guarded by `Theme::blendable`, float OKLCH, zero `Color::Rgb` on
+/// `octocode-ansi`, `Ansi16`, and `NoColor`).
 struct Ramp {
-    stops: [Rgb; 3],
-    glow: Rgb,
+    brand: BrandRamp,
 }
 
 impl Ramp {
     fn of(theme: &Theme) -> Self {
-        let [start, mid, end, glow] = BRAND.map(|token| theme.concrete(token));
         Self {
-            stops: [start, mid, end],
-            glow,
+            brand: BrandRamp::from_theme(theme),
         }
     }
 }
@@ -557,36 +592,30 @@ fn column_glow(column: usize, revealed: usize, shimmer: Option<f32>) -> f32 {
 
 /// One art row, cut into runs that share a style (`paintArt`).
 fn art_row(
-    theme: &Theme,
+    _theme: &Theme,
     ramp: &Ramp,
     art: &str,
     revealed: usize,
     shimmer: Option<f32>,
 ) -> Line<'static> {
-    let paint = |rgb: Rgb| {
-        Style::default()
-            .fg(theme.degrade_rgb(rgb))
-            .emphasize(crate::ui::design::Emphasis::Strong)
-    };
+    let blends = ramp.brand.blends();
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut run = String::new();
     let mut run_style = Style::default();
     for (column, glyph) in art.chars().enumerate() {
         let (glyph, style) = if revealed > 0 && revealed < ART_WIDTH && column == revealed {
-            (CURSOR, paint(ramp.glow))
+            (CURSOR, ramp.brand.glow_style())
         } else if column >= revealed || glyph == ' ' {
             // Columns the reveal has not reached stay blank, so the width never changes.
             (' ', Style::default())
         } else {
             let t = (column as f32 / (ART_WIDTH - 1) as f32 * STEPS).round() / STEPS;
-            let base = gradient_at(&ramp.stops, t).unwrap_or(ramp.stops[0]);
-            let glow = column_glow(column, revealed, shimmer);
-            let color = if glow > 0.0 {
-                mix_oklch(base, ramp.glow, glow * GLOW_MIX)
+            let glow = if blends {
+                column_glow(column, revealed, shimmer)
             } else {
-                base
+                0.0
             };
-            (glyph, paint(color))
+            (glyph, ramp.brand.style(t, glow))
         };
         if style != run_style && !run.is_empty() {
             spans.push(Span::styled(std::mem::take(&mut run), run_style));
@@ -651,7 +680,9 @@ fn identity_row(
 }
 
 /// `Backlog  ▶ 3 ongoing · ☐ 6 to do · ⧗ 44 proposed · ◆ 2 epics · ✓ 120 done` (`backlogStatusLine`).
-fn backlog_line(theme: &Theme, row: &BacklogRow) -> Line<'static> {
+/// Priority drop ladder drops lower-priority buckets from the right (`done` -> `epics` -> `proposed` -> `todo`)
+/// before truncating, keeping `ongoing` last-dropped.
+fn backlog_line(theme: &Theme, row: &BacklogRow, fit: usize) -> Line<'static> {
     let set = glyphs::set();
     let dim = theme.style(Token::Dim);
     let epics = if row.epics == 1 { "epic" } else { "epics" };
@@ -667,20 +698,26 @@ fn backlog_line(theme: &Theme, row: &BacklogRow) -> Line<'static> {
             "done",
         ),
     ];
-    let mut spans = vec![Span::styled("Backlog ", dim), Span::raw(" ")];
-    for (index, (count, token, glyph, label)) in parts
-        .into_iter()
-        .filter(|(count, ..)| *count > 0)
-        .enumerate()
-    {
-        if index > 0 {
-            spans.push(Span::styled(set.sep, dim));
+    let active: Vec<_> = parts.into_iter().filter(|(count, ..)| *count > 0).collect();
+    let render = |count_shown: usize| -> Line<'static> {
+        let mut spans = vec![Span::styled("Backlog ", dim), Span::raw(" ")];
+        for (index, &(count, token, glyph, label)) in active.iter().take(count_shown).enumerate() {
+            if index > 0 {
+                spans.push(Span::styled(set.sep, dim));
+            }
+            spans.push(Span::styled(format!("{glyph} {count}"), theme.style(token)));
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(label, theme.style(Token::Muted)));
         }
-        spans.push(Span::styled(format!("{glyph} {count}"), theme.style(token)));
-        spans.push(Span::raw(" "));
-        spans.push(Span::styled(label, theme.style(Token::Muted)));
+        Line::from(spans)
+    };
+    let mut shown = active.len();
+    let mut line = render(shown);
+    while line_width(&line) > fit && shown > 1 {
+        shown -= 1;
+        line = render(shown);
     }
-    Line::from(spans)
+    truncate_line(&line, fit)
 }
 
 /// Every row of the banner at `width`: `reveal` is how much of the art shows (0..=1), `shimmer` the wave position.
@@ -722,7 +759,7 @@ fn build(
     }
     if let Some(row) = backlog {
         lines.push(if settled {
-            truncate_line(&backlog_line(theme, row), fit)
+            backlog_line(theme, row, fit)
         } else {
             Line::default()
         });
@@ -786,9 +823,9 @@ fn capture(state: &mut BannerState, store: &Store) -> bool {
     }
 }
 
-/// Whether the reveal may animate: no reduced motion, no screen reader. Without focus it only slows.
+/// Whether the reveal may animate: requires focus, no reduced motion, and no screen reader.
 fn motion(ctx: &Ctx<'_>) -> bool {
-    accessibility::motion_allowed(ctx)
+    ctx.focused && accessibility::motion_allowed(ctx)
 }
 
 /// Whether a `host.meta` has arrived (the empty meta before the handshake has none of these).
@@ -1336,8 +1373,8 @@ mod tests {
         let buf = draw_with(&store, &theme, &mut view, 80, Instant::now());
         let ramp = Ramp::of(&theme);
         // Column 0 is the ramp's start, column 35 its end.
-        assert_eq!(buf[(0, 0)].fg, rgb(gradient_at(&ramp.stops, 0.0).unwrap()));
-        assert_eq!(buf[(35, 0)].fg, rgb(gradient_at(&ramp.stops, 1.0).unwrap()));
+        assert_eq!(buf[(0, 0)].fg, rgb(ramp.brand.color(0.0, 0.0)));
+        assert_eq!(buf[(35, 0)].fg, rgb(ramp.brand.color(1.0, 0.0)));
         assert_ne!(buf[(0, 0)].fg, buf[(35, 0)].fg);
         for x in (0..36).filter(|x| buf[(*x, 0)].symbol() != " ") {
             assert!(buf[(x, 0)].modifier.contains(Modifier::BOLD), "column {x}");
@@ -1355,8 +1392,15 @@ mod tests {
         let mut view = ViewState::new();
         let ansi = Theme::builtin("octocode-ansi", ColorMode::TrueColor).unwrap();
         let buf = draw_with(&store, &ansi, &mut view, 80, Instant::now());
-        // Node mixes the palette colours (`theme.colors`), so a palette theme gets a ramp, not the split.
-        assert!(matches!(buf[(0, 0)].fg, Color::Rgb(..)));
+        // `octocode-ansi` uses discrete palette indices (never `Color::Rgb`).
+        for x in 0..36 {
+            assert!(
+                !matches!(buf[(x, 0)].fg, Color::Rgb(..)),
+                "column {x} emitted Color::Rgb: {:?}",
+                buf[(x, 0)].fg
+            );
+        }
+        assert!(matches!(buf[(0, 0)].fg, Color::Indexed(0..=15)));
         assert_ne!(buf[(0, 0)].fg, buf[(35, 0)].fg);
         let ansi16 = Theme::builtin("octocode-ansi", ColorMode::Ansi16).unwrap();
         let buf = draw_with(&store, &ansi16, &mut view, 80, Instant::now());
@@ -1398,7 +1442,7 @@ mod tests {
         );
         let ramp = Ramp::of(&theme);
         let x = u16::try_from(cursor).unwrap();
-        assert_eq!(mid[(x, 0)].fg, rgb(ramp.glow));
+        assert_eq!(mid[(x, 0)].fg, rgb(ramp.brand.glow));
         assert!(mid[(x, 0)].modifier.contains(Modifier::BOLD));
         // The trail behind the frontier glows, mixed toward brandGlow in OKLCH (`mixColors`).
         let behind = (1..=2)
@@ -1408,11 +1452,7 @@ mod tests {
         let glow = column_glow(usize::from(behind), cursor, None);
         assert!(glow >= 0.7);
         let t = (f32::from(behind) / 35.0 * STEPS).round() / STEPS;
-        let base = gradient_at(&ramp.stops, t).unwrap();
-        assert_eq!(
-            mid[(behind, 0)].fg,
-            rgb(mix_oklch(base, ramp.glow, glow * GLOW_MIX))
-        );
+        assert_eq!(mid[(behind, 0)].fg, rgb(ramp.brand.color(t, glow)));
         assert_eq!(row(&mid, 2).trim(), "");
         assert_eq!(
             frame(&store, &view, t0 + Duration::from_millis(590)),
@@ -1517,25 +1557,17 @@ mod tests {
     }
 
     #[test]
-    fn an_unfocused_terminal_slows_the_reveal_and_still_settles_it() {
+    fn an_unfocused_terminal_skips_the_reveal() {
         let t0 = Instant::now();
         let mut store = store(Some(("startup", false)));
-        let mut view = ViewState::new();
-        draw(&store, &mut view, 80, t0);
-        assert_eq!(frame(&store, &view, t0), Some(FRAME));
         store.app.focused = false;
-        let at = t0 + Duration::from_millis(100);
-        draw(&store, &mut view, 80, at);
+        let mut view = ViewState::new();
+        let done = draw(&store, &mut view, 80, t0);
         assert!(
-            view.banner.revealing(),
-            "focus loss does not end the reveal"
+            !view.banner.revealing(),
+            "unfocused startup skips the reveal and settles at once"
         );
-        assert_eq!(
-            frame(&store, &view, at),
-            Some(glyphs::UNFOCUSED_DECOR.min(REVEAL - Duration::from_millis(100)))
-        );
-        let done = draw(&store, &mut view, 80, t0 + REVEAL);
-        assert!(!view.banner.revealing());
+        assert_eq!(frame(&store, &view, t0), None);
         assert_eq!(row(&done, 0).trim_end(), ART[0]);
     }
 
@@ -1671,8 +1703,13 @@ mod tests {
             let buf = draw(&store, &mut view, width, Instant::now());
             let cut = row(&buf, 3);
             let cut = cut.trim_end();
-            assert!(cut.ends_with('…'), "{cut:?}");
-            assert!(str_width(cut) <= usize::from(width));
+            assert!(str_width(cut) <= usize::from(width), "{cut:?}");
+            if width == 8 {
+                assert!(cut.ends_with('…'), "{cut:?}");
+            } else {
+                // Priority drop ladder drops lower-priority buckets instead of cutting mid-word, keeping `ongoing`.
+                assert!(cut.contains("ongoing"), "{cut:?}");
+            }
         }
     }
 
@@ -1743,7 +1780,7 @@ mod tests {
         let light = Theme::builtin("octocode-light", ColorMode::TrueColor).unwrap();
         let after = draw_with(&store, &light, &mut view, 90, Instant::now());
         assert_ne!(dark[(0, 0)].fg, after[(0, 0)].fg);
-        let start = gradient_at(&Ramp::of(&light).stops, 0.0).unwrap();
+        let start = Ramp::of(&light).brand.color(0.0, 0.0);
         assert_eq!(after[(0, 0)].fg, rgb(start));
     }
 

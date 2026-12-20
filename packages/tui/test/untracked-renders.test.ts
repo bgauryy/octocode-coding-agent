@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { VisualLinePreview } from "../src/components/visual-truncate.ts";
 import { recordUntrackedRenders } from "../src/tui/render-signal.ts";
-import { Container } from "../src/tui.ts";
+import { Container } from "../src/tui/exports.ts";
 
 class Untracked {
 	render(): string[] {

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::protocol::{InvokeOp, RpcCommand};
+use crate::protocol::{AgentsWidget, DeliveryWidget, HostWidgets, InvokeOp, RpcCommand};
 
 use super::Store;
 use super::action::Outgoing;
@@ -229,6 +229,29 @@ pub struct StatusSlice {
     pub working_message: Option<String>,
     pub working_frames: Option<Vec<String>>,
     pub working_interval: Option<std::time::Duration>,
+    /// Structured `octocode-agents` below-editor widget (`host.widgets`).
+    pub agents_widget: Option<AgentsWidget>,
+    /// Structured `octocode-queued` delivery above-editor widget (`host.widgets`).
+    pub delivery_widget: Option<DeliveryWidget>,
+    /// Monotonic revision bumped whenever `agents_widget` or `delivery_widget` changes.
+    pub structured_widgets_rev: u64,
+}
+
+impl StatusSlice {
+    /// Whether `frame` would leave the structured status widgets unchanged.
+    pub fn structured_widgets_unchanged(&self, frame: &HostWidgets) -> bool {
+        self.agents_widget == frame.agents && self.delivery_widget == frame.delivery
+    }
+
+    /// Replaces the structured status widgets from `host.widgets`, bumping `structured_widgets_rev` on change.
+    pub fn apply_structured_widgets(&mut self, frame: HostWidgets) {
+        if self.structured_widgets_unchanged(&frame) {
+            return;
+        }
+        self.agents_widget = frame.agents;
+        self.delivery_widget = frame.delivery;
+        self.structured_widgets_rev = self.structured_widgets_rev.wrapping_add(1);
+    }
 }
 
 /// Alt+Up: take the last queued message out of the queue and put it in the editor ahead of the draft.

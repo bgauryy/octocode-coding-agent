@@ -2,11 +2,27 @@
 source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
 expression: style_runs(&harness)
 ---
- 0   1..16  fg=- bg=- BOLD | UNDERLINED
- 2  13..17  fg=- bg=- BOLD
-11   7..40  fg=- bg=- UNDERLINED
-15   3..7   fg=- bg=- BOLD
-18   3..7   fg=- bg=- BOLD
-19   4..41  fg=- bg=- ITALIC
-22   3..7   fg=- bg=- BOLD
+ 1   1..16  fg=- bg=- BOLD | UNDERLINED
+ 3  13..17  fg=- bg=- BOLD
+ 7   3..7   fg=- bg=- DIM
+ 7  93..99  fg=- bg=- DIM
+12   7..40  fg=- bg=- UNDERLINED
+14   3..57  fg=- bg=- DIM
+16   3..7   fg=- bg=- BOLD
+16  20..27  fg=- bg=- DIM
+17   1..6   fg=- bg=- DIM
+17  22..50  fg=- bg=- DIM
+19   3..7   fg=- bg=- BOLD
+19  35..56  fg=- bg=- DIM
+20   4..41  fg=- bg=- ITALIC
+21   1..6   fg=- bg=- DIM
+21  15..43  fg=- bg=- DIM
+23   3..7   fg=- bg=- BOLD
+24   1..46  fg=- bg=- DIM
 26   2..3   fg=- bg=- REVERSED
+28  32..35  fg=- bg=- DIM
+28  63..66  fg=- bg=- DIM
+28  74..77  fg=- bg=- DIM
+29   0..1   fg=- bg=- DIM
+29  19..22  fg=- bg=- DIM
+29  67..100 fg=- bg=- DIM

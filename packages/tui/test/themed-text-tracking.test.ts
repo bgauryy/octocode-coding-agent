@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { Text } from "../src/components/text.ts";
 import { ThemedText } from "../src/components/themed-text.ts";
-import { Container } from "../src/tui.ts";
+import { Container } from "../src/tui/exports.ts";
 
 describe("ThemedText in a transcript", () => {
 	it("is not drawn again while quiet, and is after invalidate or a width change", () => {

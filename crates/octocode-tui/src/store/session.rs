@@ -68,6 +68,9 @@ pub struct SessionSlice {
     pub history_session: Option<String>,
 }
 
+/// Silence from the host, during a run, that reads as a busy host (its beat is about a second).
+pub const HOST_QUIET: std::time::Duration = std::time::Duration::from_secs(2);
+
 impl SessionSlice {
     /// The session's activity light, the one place it is decided: the application snapshot's facts through the same
     /// rule as `activity` of `packages/projections` (the footer, the tab progress and the working row read it).
@@ -113,9 +116,26 @@ impl SessionSlice {
         }
     }
 
+    /// How long the host has been silent at `now`, whole seconds, once the silence reads as a busy host (`HOST_QUIET`).
+    pub fn host_quiet(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        let quiet = now.saturating_duration_since(self.host_heard?);
+        (quiet > HOST_QUIET).then(|| std::time::Duration::from_secs(quiet.as_secs()))
+    }
+
+    /// Whether the session only waits on background work (a `waiting` or `resuming` phase) while no reply streams, no
+    /// foreground run, retry or compaction is under way and nothing needs the user: decoration then steps at the calm
+    /// `glyphs::WAITING_STEP`.
+    pub fn background_only(&self) -> bool {
+        !self.streaming
+            && self.awaiting.is_none()
+            && matches!(self.status, SessionStatus::Idle | SessionStatus::Other(_))
+            && matches!(self.phase, Some(Phase::Waiting(_) | Phase::Resuming(_)))
+    }
+
     /// Whether the terminal's tab progress should show: `showTerminalProgress` is on and the light is `working`.
     pub fn terminal_progress(&self) -> bool {
-        self.meta.settings.show_terminal_progress && self.light().tone == crate::protocol::LightTone::Working
+        self.meta.settings.show_terminal_progress
+            && self.light().tone == crate::protocol::LightTone::Working
     }
 
     /// Whether the host advertises `capability`.
@@ -169,8 +189,10 @@ mod tests {
     #[test]
     fn a_finished_run_reports_done_and_a_cancelled_one_stopped() {
         use crate::protocol::{NoFields, PhaseStopped, UiState};
-        let mut session = SessionSlice::default();
-        session.phase = Some(Phase::Done(NoFields {}));
+        let mut session = SessionSlice {
+            phase: Some(Phase::Done(NoFields {})),
+            ..SessionSlice::default()
+        };
         assert_eq!(session.light().state, UiState::Done);
         session.phase = Some(Phase::Stopped(PhaseStopped::default()));
         assert_eq!(session.light().state, UiState::Stopped);

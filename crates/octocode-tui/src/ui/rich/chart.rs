@@ -23,7 +23,7 @@ use crate::text::{str_width, truncate};
 use crate::theme::Token;
 use crate::ui::component::Ctx;
 
-use super::gauge::tone_token;
+use crate::ui::design::tone_token;
 
 /// The series palette (theme tokens only), cycled when a series names no tone.
 const PALETTE: [Token; 5] = [
@@ -194,7 +194,7 @@ impl ChartBlock {
                     .tone
                     .as_ref()
                     .map_or(PALETTE[index % PALETTE.len()], |tone| {
-                        tone_token(Some(tone))
+                        tone_token(Some(tone), Token::Accent)
                     });
                 let mut dataset = Dataset::default()
                     .marker(marker)
@@ -354,7 +354,7 @@ impl BarChartBlock {
                 let style = ctx.theme.style(
                     bar.tone
                         .as_ref()
-                        .map_or(Token::Accent, |tone| tone_token(Some(tone))),
+                        .map_or(Token::Accent, |tone| tone_token(Some(tone), Token::Accent)),
                 );
                 let mut x = area.x;
                 if label_width > 0 {
@@ -417,7 +417,7 @@ impl BarChartBlock {
                     let token = bar
                         .tone
                         .as_ref()
-                        .map_or(Token::Accent, |tone| tone_token(Some(tone)));
+                        .map_or(Token::Accent, |tone| tone_token(Some(tone), Token::Accent));
                     Bar::default()
                         .label(truncate(&bar.label, bar_width.max(3)).into_owned())
                         .value(bar.value)
@@ -465,7 +465,7 @@ impl SparklineBlock {
         let token = self
             .tone
             .as_ref()
-            .map_or(Token::Accent, |tone| tone_token(Some(tone)));
+            .map_or(Token::Accent, |tone| tone_token(Some(tone), Token::Accent));
         let mut sparkline = Sparkline::default()
             .data(self.values[start..].iter().copied())
             .direction(RenderDirection::LeftToRight)

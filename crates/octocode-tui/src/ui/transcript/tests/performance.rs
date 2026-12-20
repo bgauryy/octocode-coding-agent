@@ -95,7 +95,10 @@ fn selection_and_resize_invalidate_metadata_once_per_transition() {
     assert_eq!(rig.view.transcript.rebuilds, dragging);
     rig.view.transcript.selection.dragging = false;
     rig.draw(100, 30);
-    assert_eq!(rig.view.transcript.rebuilds, dragging + 1);
+    assert_eq!(
+        rig.view.transcript.rebuilds, dragging,
+        "dragging does not rebuild Heights (LayoutCache::begin_frame freezes layouts in O(1))"
+    );
     rig.draw(80, 30);
     let resized = rig.view.transcript.rebuilds;
     rig.draw(80, 30);

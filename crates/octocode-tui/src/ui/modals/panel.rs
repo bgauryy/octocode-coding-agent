@@ -6,22 +6,25 @@ use std::cell::Cell;
 use std::time::Instant;
 
 use ratatui::buffer::Buffer;
-use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::Rect;
 
 use crate::protocol::ClientFrame;
-use crate::store::{Action, ExtensionAction, Store};
+use crate::store::{Action, ExtensionAction, OverlayKind, Store};
 use crate::terminal::encode::encode_key;
-use crate::text::ansi::parse_line;
+use crate::text::ansi::parse_line_in;
 use crate::theme::Token;
 use crate::ui::ViewState;
 use crate::ui::component::{Component, Ctx, KeyOutcome, Layer};
+use crate::ui::interact::{Accepts, Region, Target};
+use crate::ui::pointer::PointerEvent;
 
 use super::list_kit::{frame, modal_rect};
 
 pub struct PanelLayer {
     panel_id: String,
     body: Cell<(u16, u16)>,
+    sent_size: Option<(u16, u16)>,
 }
 
 impl PanelLayer {
@@ -29,6 +32,7 @@ impl PanelLayer {
         Self {
             panel_id: panel_id.to_string(),
             body: Cell::new((0, 0)),
+            sent_size: None,
         }
     }
 }
@@ -38,11 +42,19 @@ impl Component for PanelLayer {
         u16::MAX
     }
 
-    fn render(&self, ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, _view: &mut ViewState) {
+    fn render(&self, ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, view: &mut ViewState) {
         let Some(panel) = ctx.store.extension.panel(&self.panel_id) else {
             return;
         };
         let rect = modal_rect(area, area.width, area.height);
+        let layer_id = ctx
+            .store
+            .overlay
+            .stack()
+            .iter()
+            .rev()
+            .find(|entry| matches!(&entry.kind, OverlayKind::Panel { panel_id } if *panel_id == self.panel_id))
+            .map_or(0, |entry| entry.id);
         let inner = frame(
             ctx,
             rect,
@@ -51,6 +63,12 @@ impl Component for PanelLayer {
             buf,
         );
         self.body.set((inner.width, inner.height));
+        if inner.width > 0 && inner.height > 0 {
+            view.interact.add(
+                Region::scrollable(inner, Target::LayerBody { layer: layer_id })
+                    .accepts(Accepts::SCROLL),
+            );
+        }
         for (row, text) in panel
             .lines
             .iter()
@@ -58,7 +76,12 @@ impl Component for PanelLayer {
             .enumerate()
         {
             let y = inner.y + u16::try_from(row).unwrap_or(0);
-            buf.set_line(inner.x, y, &parse_line(text), inner.width);
+            buf.set_line(
+                inner.x,
+                y,
+                &parse_line_in(text, ctx.theme.mode),
+                inner.width,
+            );
         }
     }
 }
@@ -79,11 +102,29 @@ impl Layer for PanelLayer {
         }
     }
 
+    fn handle_pointer(&mut self, event: &PointerEvent, _store: &Store) -> KeyOutcome {
+        if let PointerEvent::Scroll { dy, .. } = event
+            && *dy != 0
+        {
+            let code = if *dy > 0 { KeyCode::Down } else { KeyCode::Up };
+            if let Some(data) = encode_key(&KeyEvent::new(code, KeyModifiers::NONE)) {
+                return KeyOutcome::action(Action::Extension(ExtensionAction::Send(
+                    ClientFrame::PanelKey {
+                        id: self.panel_id.clone(),
+                        data,
+                    },
+                )));
+            }
+        }
+        KeyOutcome::consumed()
+    }
+
     fn tick(&mut self, _now: Instant, _store: &Store) -> Vec<Action> {
         let (width, height) = self.body.get();
-        if width == 0 || height == 0 {
+        if width == 0 || height == 0 || self.sent_size == Some((width, height)) {
             return Vec::new();
         }
+        self.sent_size = Some((width, height));
         vec![Action::Extension(ExtensionAction::PanelSize {
             id: self.panel_id.clone(),
             width,
@@ -188,6 +229,43 @@ mod tests {
         assert_eq!(id, "p1");
         assert!(*width > 30 && *width <= 46, "{width}");
         assert!(*height > 5 && *height <= 10, "{height}");
+        // Same size on subsequent ticks emits nothing (deduplicated).
+        assert!(
+            layer.tick(Instant::now(), &store).is_empty(),
+            "unchanged size must not re-emit PanelSize"
+        );
+        // Resizing emits PanelSize once for the new dimensions.
+        let bigger = Rect::new(0, 0, 70, 20);
+        let mut buf2 = Buffer::empty(bigger);
+        layer.render(&ctx, bigger, &mut buf2, &mut view);
+        let resized = layer.tick(Instant::now(), &store);
+        assert_eq!(resized.len(), 1);
+        assert!(matches!(
+            resized[0],
+            Action::Extension(ExtensionAction::PanelSize { .. })
+        ));
+        assert!(layer.tick(Instant::now(), &store).is_empty());
+        // Scrollable region is registered and mouse wheel forwards as Down/Up PanelKey.
+        assert!(
+            view.interact
+                .at(ratatui::layout::Position::new(10, 5))
+                .is_some_and(|region| region.accepts.contains(Accepts::SCROLL)),
+            "panel body must register a scrollable Region"
+        );
+        let scroll = PointerEvent::Scroll {
+            target: Some(Target::LayerBody { layer: 1 }),
+            pos: ratatui::layout::Position::new(10, 5),
+            dx: 0,
+            dy: 1,
+        };
+        let wheeled = match layer.handle_pointer(&scroll, &store) {
+            KeyOutcome::Consumed(actions) => frames(&actions),
+            KeyOutcome::Pass => Vec::new(),
+        };
+        assert_eq!(
+            wheeled,
+            [json!({ "type": "panel.key", "id": "p1", "data": "\u{1b}[B" })]
+        );
     }
 
     #[test]

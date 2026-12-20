@@ -6,22 +6,167 @@
 //! while idle, so an idle screen requests no frame). Progress shows exactly while the session's light is `working` (a
 //! dialog turns it off), and only with `showTerminalProgress` (off by default).
 
+use std::path::Path;
 use std::time::{Duration, Instant};
+
+use crate::protocol::{LightTone, Phase};
+use crate::store::Store;
+use crate::theme::glyphs;
 
 use super::osc::ProgressIndicator;
 use super::title::TitleWriter;
+
+/// Busy tab title animation cadence (matches legacy `TITLE_FRAME_MS = 1000`).
+const TITLE_FRAME_MS: Duration = Duration::from_secs(1);
+const DESCRIPTION_MAX: usize = 40;
+const BRAILLE_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const ASCII_FRAMES: [&str; 4] = ["|", "/", "-", "\\"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TitleState {
+    Idle,
+    Thinking,
+    Running,
+    Background,
+    Waiting,
+    Done,
+    Failed,
+}
+
+impl TitleState {
+    fn is_busy(self) -> bool {
+        matches!(self, Self::Thinking | Self::Running)
+    }
+
+    fn is_finished(self) -> bool {
+        matches!(self, Self::Done | Self::Failed)
+    }
+}
+
+fn clean_segment(raw: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    for ch in raw.chars() {
+        if ch == '\n' || ch == '\r' {
+            break;
+        }
+        if ch.is_control() {
+            continue;
+        }
+        out.push(ch);
+        if out.chars().count() >= max_chars {
+            break;
+        }
+    }
+    out.trim().to_string()
+}
+
+fn base_subject(session_name: Option<&str>, cwd: &str) -> String {
+    let desc = session_name
+        .map(|s| clean_segment(s, DESCRIPTION_MAX))
+        .filter(|s| !s.is_empty());
+    let dir = Path::new(cwd)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| clean_segment(s, DESCRIPTION_MAX))
+        .filter(|s| !s.is_empty());
+    let sep = glyphs::set().sep;
+    match (desc, dir) {
+        (Some(d), Some(c)) => format!("{d} {sep} {c}"),
+        (Some(d), None) => d,
+        (None, Some(c)) => c,
+        (None, None) => String::new(),
+    }
+}
+
+fn derive_raw_state(store: &Store) -> TitleState {
+    let light = store.session.light();
+    match light.tone {
+        LightTone::Waiting => TitleState::Waiting,
+        LightTone::Working => {
+            if store.session.streaming || matches!(store.session.phase, Some(Phase::Working(_))) {
+                let running_tool = matches!(
+                    &store.session.phase,
+                    Some(Phase::Working(w)) if w.activity.as_deref().is_some_and(|a| a.starts_with("Running"))
+                );
+                if running_tool {
+                    TitleState::Running
+                } else {
+                    TitleState::Thinking
+                }
+            } else {
+                TitleState::Background
+            }
+        }
+        LightTone::Error => TitleState::Failed,
+        LightTone::Idle | LightTone::Other(_) => {
+            if light.label == "done" {
+                TitleState::Done
+            } else {
+                TitleState::Idle
+            }
+        }
+    }
+}
 
 /// Title and progress state.
 #[derive(Debug, Default)]
 pub struct TerminalDecor {
     title: TitleWriter,
     progress: ProgressIndicator,
+    /// Explicit static title override from host `ui.request setTitle`.
+    explicit_title: Option<String>,
+    /// Start instant of the current animated busy state (`None` when idle, reduced-motion, or overridden).
+    busy_since: Option<Instant>,
+    /// Finished state already seen while focused, so it settles back to `Idle`.
+    seen_finished: Option<TitleState>,
 }
 
 impl TerminalDecor {
-    /// The host's title (`ui.request setTitle`); written by the next `update`.
+    /// Explicit static title (`ui.request setTitle`); empty clears the override and resumes native titles.
     pub fn set_title(&mut self, title: &str) {
-        self.title.set(title);
+        if title.trim().is_empty() {
+            self.explicit_title = None;
+        } else {
+            self.explicit_title = Some(title.to_string());
+            self.busy_since = None;
+            self.title.set(title);
+        }
+    }
+
+    /// Computes the native tab title from `store.session` (unless overridden by `set_title`), updates the
+    /// OSC 9;4 progress indicator, and returns the terminal bytes to write when anything changed.
+    pub fn update_for_store(&mut self, store: &Store, now: Instant) -> Option<String> {
+        if let Some(explicit) = self.explicit_title.as_deref() {
+            self.busy_since = None;
+            self.title.set(explicit);
+        } else if !store.session.meta.cwd.is_empty() || store.session.meta.session_name.is_some() {
+            let raw = derive_raw_state(store);
+            if !raw.is_finished() {
+                self.seen_finished = None;
+            } else if store.app.focused {
+                self.seen_finished = Some(raw);
+            }
+            let effective = if raw.is_finished() && self.seen_finished == Some(raw) {
+                TitleState::Idle
+            } else {
+                raw
+            };
+            let reduced = store.session.meta.settings.reduced_motion;
+            let frame_idx = if effective.is_busy() && !reduced {
+                let since = *self.busy_since.get_or_insert(now);
+                let elapsed_ms = now.saturating_duration_since(since).as_millis();
+                let step_ms = TITLE_FRAME_MS.as_millis().max(1);
+                (elapsed_ms / step_ms) as usize
+            } else {
+                self.busy_since = None;
+                0
+            };
+            let formatted = format_native_title(store, effective, frame_idx);
+            self.title.set(&formatted);
+        } else {
+            self.busy_since = None;
+        }
+        self.update(store.session.terminal_progress(), now)
     }
 
     /// The bytes to write now (title and progress), or `None` when nothing changed. `progress_active` is whether the
@@ -51,10 +196,85 @@ impl TerminalDecor {
         self.progress.is_shown()
     }
 
-    /// The delay until the next progress keepalive.
+    /// The delay until the next title animation frame or progress keepalive (`None` when idle).
     pub fn next_in(&self, now: Instant) -> Option<Duration> {
-        self.progress.next_in(now)
+        let title_due = self.busy_since.map(|since| {
+            let elapsed = now.saturating_duration_since(since);
+            let step_ms = TITLE_FRAME_MS.as_millis().max(1);
+            let rem_ms = step_ms - (elapsed.as_millis() % step_ms);
+            Duration::from_millis(rem_ms as u64)
+        });
+        match (self.progress.next_in(now), title_due) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
     }
+}
+
+fn format_native_title(store: &Store, state: TitleState, frame_idx: usize) -> String {
+    let ascii = glyphs::set().sep.is_ascii();
+    let brand = if ascii {
+        "*"
+    } else if store.session.meta.settings.emoji_marks {
+        "🦑"
+    } else {
+        "◈"
+    };
+    let (state_mark, label) = match state {
+        TitleState::Idle => ("", "Idle"),
+        TitleState::Thinking => {
+            let f = if ascii {
+                ASCII_FRAMES[frame_idx % ASCII_FRAMES.len()]
+            } else {
+                BRAILLE_FRAMES[frame_idx % BRAILLE_FRAMES.len()]
+            };
+            (f, "Thinking")
+        }
+        TitleState::Running => {
+            let f = if ascii {
+                ASCII_FRAMES[frame_idx % ASCII_FRAMES.len()]
+            } else {
+                BRAILLE_FRAMES[frame_idx % BRAILLE_FRAMES.len()]
+            };
+            (f, "Running")
+        }
+        TitleState::Background => (if ascii { "~" } else { "⏳" }, "Waiting"),
+        TitleState::Waiting => (if ascii { "!" } else { "⚠️" }, "Needs you"),
+        TitleState::Done => (if ascii { "+" } else { "🟢" }, "Done"),
+        TitleState::Failed => (if ascii { "x" } else { "🔴" }, "Error"),
+    };
+    let subject = base_subject(
+        store.session.meta.session_name.as_deref(),
+        &store.session.meta.cwd,
+    );
+    let live_agents = if state == TitleState::Idle {
+        0
+    } else {
+        store
+            .session
+            .footer
+            .state
+            .agents
+            .as_ref()
+            .map_or(0, |a| a.live)
+    };
+    let sep = if ascii { " - " } else { " · " };
+    let agents_suffix = if live_agents > 0 {
+        format!(
+            "{sep}{live_agents} agent{}",
+            if live_agents == 1 { "" } else { "s" }
+        )
+    } else {
+        String::new()
+    };
+    let subject_suffix = if subject.is_empty() {
+        String::new()
+    } else {
+        format!(" - {subject}")
+    };
+    format!("{brand}{state_mark} {label}{subject_suffix}{agents_suffix}")
 }
 
 #[cfg(test)]
@@ -176,5 +396,45 @@ mod tests {
                 )
                 .is_some_and(|bytes| bytes.contains("◈ Idle - repo"))
         );
+    }
+
+    #[test]
+    fn native_title_animates_from_session_light_and_stops_when_idle_or_overridden() {
+        let start = Instant::now();
+        let mut decor = TerminalDecor::default();
+        let mut store = working_store();
+        store.session.meta.cwd = "/tmp/my-repo".to_string();
+        store.session.meta.session_name = Some("fix login".to_string());
+
+        let first = decor
+            .update_for_store(&store, start)
+            .expect("first native title");
+        assert!(first.contains("Thinking - fix login"));
+        assert!(first.contains("my-repo"));
+        assert!(decor.next_in(start).is_some());
+
+        // Advancing 1s steps the braille frame natively without any host setTitle IPC.
+        let second = decor
+            .update_for_store(&store, start + Duration::from_secs(1))
+            .expect("second frame");
+        assert_ne!(first, second);
+        assert!(second.contains("Thinking - fix login"));
+
+        // Explicit static title overrides native animation and requests no timer.
+        decor.set_title("Custom Tab");
+        let custom = decor
+            .update_for_store(&store, start + Duration::from_secs(2))
+            .expect("custom title");
+        assert_eq!(custom, "\x1b]0;Custom Tab\x07");
+        assert_eq!(decor.next_in(start + Duration::from_secs(2)), None);
+
+        // Clearing explicit title resumes native title; idle asks for no wake-up.
+        decor.set_title("");
+        store.session.streaming = false;
+        let idle = decor
+            .update_for_store(&store, start + Duration::from_secs(3))
+            .expect("idle native title");
+        assert!(idle.contains("Idle - fix login"));
+        assert_eq!(decor.next_in(start + Duration::from_secs(3)), None);
     }
 }

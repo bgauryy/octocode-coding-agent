@@ -46,6 +46,7 @@ pub fn handle_key(view: &mut ViewState, key: &KeyEvent, store: &Store) -> KeyOut
     };
     let page = st.page(store);
     let half = page_half(st);
+    let mut queued = st.take_pending_actions();
     let actions = match command {
         cmd::PAGE_UP => st.scroll_request(-page, store),
         cmd::PAGE_DOWN => st.scroll_request(page, store),
@@ -94,7 +95,8 @@ pub fn handle_key(view: &mut ViewState, key: &KeyEvent, store: &Store) -> KeyOut
         })],
         _ => return KeyOutcome::Pass,
     };
-    KeyOutcome::Consumed(actions)
+    queued.extend(actions);
+    KeyOutcome::Consumed(queued)
 }
 
 /// Commands that move the viewport: they win over the search box's input keys.
@@ -133,6 +135,8 @@ fn is_transcript_target(target: &Target) -> bool {
         Target::Transcript
             | Target::ToggleCell(_)
             | Target::ThinkingToggle(..)
+            | Target::BatchToggle(_)
+            | Target::CopyCode(_)
             | Target::Link { .. }
             | Target::Path { .. }
     )
@@ -165,10 +169,8 @@ pub fn handle_pointer(
             st.configure_wheel(store);
             let direction: i8 = if *dy < 0 { -1 } else { 1 };
             let ms = st.millis(store.now);
-            let mut lines = st.wheel.next(direction, ms);
-            if alt {
-                lines *= scroll::ALT_WHEEL_MULTIPLIER;
-            }
+            let multiplier = if alt { scroll::ALT_WHEEL_MULTIPLIER } else { 1 };
+            let lines = st.wheel.next_scaled(direction, ms, multiplier);
             Some(st.scroll_request(i64::from(direction) * lines, store))
         }
         PointerEvent::Click {
@@ -187,9 +189,8 @@ pub fn handle_pointer(
                 && !geometry.on_thumb(pos.y)
             {
                 let direction = if pos.y < geometry.thumb_top { -1 } else { 1 };
-                return Some(
-                    st.scroll_request(direction * i64::from(geometry.track_height), store),
-                );
+                let step = (i64::from(geometry.track_height) - scroll::PAGE_OVERLAP).max(1);
+                return Some(st.scroll_request(direction * step, store));
             }
             Some(Vec::new())
         }

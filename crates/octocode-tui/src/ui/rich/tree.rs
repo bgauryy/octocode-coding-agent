@@ -17,7 +17,7 @@ use crate::text::{str_width, truncate_line};
 use crate::theme::{Token, glyphs};
 use crate::ui::component::Ctx;
 
-use super::gauge::tone_token;
+use crate::ui::design::tone_token;
 use crate::ui::widgets::guide;
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -78,7 +78,7 @@ fn light(node: &TreeNode, ctx: &Ctx<'_>) -> Option<Span<'static>> {
 
 fn label_style(node: &TreeNode, ctx: &Ctx<'_>) -> ratatui::style::Style {
     match &node.tone {
-        Some(tone) => ctx.theme.style(tone_token(Some(tone))),
+        Some(tone) => ctx.theme.style(tone_token(Some(tone), Token::Accent)),
         None => ctx.theme.style(Token::Text),
     }
 }

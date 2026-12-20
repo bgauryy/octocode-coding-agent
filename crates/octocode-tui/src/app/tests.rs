@@ -1057,16 +1057,48 @@ fn a_panic_in_a_frame_is_skipped_noticed_once_and_shown_on_the_last_row() {
 }
 
 #[test]
-fn a_frame_that_fails_every_time_is_not_survived_for_ever() {
+fn repeated_draw_panics_enter_fallback_mode_and_retry_on_state_change() {
     let mut client = demo_client();
     let now = Instant::now();
-    let outcome = crate::terminal::contain(|| {
-        for _ in 0..100 {
-            client.render_with(now, |_| panic!("always"));
-        }
+    let mut calls = 0u32;
+    for _ in 0..40 {
+        client.render_with_area(now, (80, 24), |_| {
+            calls += 1;
+            panic!("bad transcript cell");
+        });
+    }
+    assert!(
+        client.in_fallback_mode(),
+        "repeated panics enter fallback mode instead of aborting"
+    );
+    assert_eq!(
+        calls, 30,
+        "once in fallback mode, unchanged state skips calling the panicking draw"
+    );
+
+    let area = ratatui::layout::Rect::new(0, 0, 80, 5);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    client.paint_fallback_frame(&mut buf, area);
+    let first_row: String = (0..80).map(|x| buf[(x, 0)].symbol().to_string()).collect();
+    assert!(
+        first_row.contains("render error: bad transcript cell — details in crash log"),
+        "{first_row}"
+    );
+
+    // State change (e.g., resize or new message) exits fallback mode and retries normal drawing.
+    client
+        .store
+        .notice(NoticeLevel::Info, "new turn".to_owned());
+    let mut retried = false;
+    client.render_with_area(now, (80, 24), |_| {
+        retried = true;
+        DrawReport::default()
     });
-    let message = outcome.expect_err("the repeated failure ends the loop");
-    assert!(message.contains("times in a row"), "{message}");
+    assert!(retried, "state change must retry normal drawing");
+    assert!(
+        !client.in_fallback_mode(),
+        "successful draw after state change clears fallback mode"
+    );
 }
 
 #[test]

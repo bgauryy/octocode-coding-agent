@@ -2,7 +2,7 @@ import assert from "node:assert";
 import { describe, it } from "node:test";
 import { Input } from "../src/components/input.ts";
 import { SelectList, type SelectListTheme } from "../src/components/select-list.ts";
-import { type TuiMouseEvent, type TuiMouseEventType } from "../src/tui.ts";
+import { type TuiMouseEvent, type TuiMouseEventType } from "../src/tui/exports.ts";
 
 function mouse(type: TuiMouseEventType, x: number, y: number, width = 80, height = 10): TuiMouseEvent {
 	return {

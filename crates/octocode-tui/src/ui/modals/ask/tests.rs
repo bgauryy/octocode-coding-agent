@@ -870,3 +870,61 @@ fn the_external_editor_result_lands_in_the_write_in() {
     rig.draw();
     assert!(rig.screen().contains("edited"), "{}", rig.screen());
 }
+
+#[test]
+fn multi_question_tabs_stay_pinned_and_windowed_at_80x12_with_six_questions() {
+    let mut rig = Rig::new(80, 12);
+    let questions: Vec<serde_json::Value> = (1..=6)
+        .map(|q| {
+            let options: Vec<serde_json::Value> = (1..=8)
+                .map(|o| json!({ "id": format!("o{o}"), "label": format!("Q{q} Option {o}") }))
+                .collect();
+            json!({
+                "id": format!("q{q}"),
+                "header": format!("Section {q}"),
+                "question": format!("Choose for section {q}:"),
+                "type": "choice",
+                "options": options
+            })
+        })
+        .collect();
+    ask(&mut rig, json!(questions), json!({}));
+    rig.draw();
+    let initial = rig.screen();
+    // Tab bar is windowed horizontally (arrow_right visible) with Section 1 active.
+    assert!(initial.contains("Section 1"), "{initial}");
+    assert!(
+        initial.contains('→'),
+        "overflowing tabs must show right arrow: {initial}"
+    );
+
+    // Scroll down to option 8 on an 80x12 viewport: tab header stays pinned on top!
+    for _ in 0..7 {
+        rig.key(KeyCode::Down);
+    }
+    rig.draw();
+    let scrolled = rig.screen();
+    assert!(
+        scrolled.contains("Section 1"),
+        "tab header must stay pinned when scrolled:\n{scrolled}"
+    );
+    assert!(
+        scrolled.contains("Q1 Option 8"),
+        "last option must scroll into view:\n{scrolled}"
+    );
+
+    // Navigate tabs right to Section 6: window slides to keep active tab visible with left arrow.
+    for _ in 0..5 {
+        rig.key(KeyCode::Tab);
+    }
+    rig.draw();
+    let shifted = rig.screen();
+    assert!(
+        shifted.contains("Section 6"),
+        "active tab 6 must be windowed into view:\n{shifted}"
+    );
+    assert!(
+        shifted.contains('←'),
+        "shifted window must show left arrow:\n{shifted}"
+    );
+}

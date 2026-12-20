@@ -1,4 +1,4 @@
-import type { Component } from "./tui.ts";
+import type { Component } from "./tui/exports.ts";
 
 export const LAYOUT_NODE = Symbol.for("@octocodeai/octocode-tui/layout-node");
 

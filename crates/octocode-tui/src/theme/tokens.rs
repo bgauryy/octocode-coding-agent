@@ -183,15 +183,71 @@ impl Token {
 
     /// The background tokens this foreground token is drawn on besides the terminal's own.
     pub const fn bands(self) -> &'static [Self] {
+        const TOOL_BANDS: &[Token] = &[
+            Token::ToolPendingBg,
+            Token::ToolSuccessBg,
+            Token::ToolErrorBg,
+        ];
+        const SELECTED_AND_TOOL_BANDS: &[Token] = &[
+            Token::SelectedBg,
+            Token::ToolPendingBg,
+            Token::ToolSuccessBg,
+            Token::ToolErrorBg,
+        ];
+        const CUSTOM_AND_TOOL_BANDS: &[Token] = &[
+            Token::CustomMessageBg,
+            Token::ToolPendingBg,
+            Token::ToolSuccessBg,
+            Token::ToolErrorBg,
+        ];
         match self {
             Self::UserMessageText => &[Self::UserMessageBg],
             Self::CustomMessageText | Self::CustomMessageLabel => &[Self::CustomMessageBg],
             Self::SearchMatchText => &[Self::SearchMatchBg],
-            Self::Text | Self::Accent | Self::Muted => &[Self::SelectedBg],
-            Self::ToolTitle | Self::ToolOutput | Self::ToolReason => {
-                &[Self::ToolPendingBg, Self::ToolSuccessBg, Self::ToolErrorBg]
-            }
+            Self::Text
+            | Self::Accent
+            | Self::Muted
+            | Self::Dim
+            | Self::Success
+            | Self::Warning
+            | Self::Error => SELECTED_AND_TOOL_BANDS,
+            Self::MdHeading
+            | Self::MdLink
+            | Self::MdLinkUrl
+            | Self::MdCode
+            | Self::MdCodeBlock
+            | Self::MdQuote
+            | Self::MdListBullet => CUSTOM_AND_TOOL_BANDS,
+            Self::ToolTitle
+            | Self::ToolOutput
+            | Self::ToolReason
+            | Self::ToolDiffAdded
+            | Self::ToolDiffRemoved
+            | Self::ToolDiffContext
+            | Self::SyntaxComment
+            | Self::SyntaxKeyword
+            | Self::SyntaxFunction
+            | Self::SyntaxVariable
+            | Self::SyntaxString
+            | Self::SyntaxNumber
+            | Self::SyntaxType
+            | Self::SyntaxOperator
+            | Self::SyntaxPunctuation => TOOL_BANDS,
             _ => &[],
+        }
+    }
+
+    /// The token corresponding to a model thinking level (`ThinkingOff..ThinkingMax`), if known.
+    pub fn for_thinking_level(level: &crate::protocol::ThinkingLevel) -> Option<Self> {
+        match level {
+            crate::protocol::ThinkingLevel::Off => Some(Self::ThinkingOff),
+            crate::protocol::ThinkingLevel::Minimal => Some(Self::ThinkingMinimal),
+            crate::protocol::ThinkingLevel::Low => Some(Self::ThinkingLow),
+            crate::protocol::ThinkingLevel::Medium => Some(Self::ThinkingMedium),
+            crate::protocol::ThinkingLevel::High => Some(Self::ThinkingHigh),
+            crate::protocol::ThinkingLevel::Xhigh => Some(Self::ThinkingXhigh),
+            crate::protocol::ThinkingLevel::Max => Some(Self::ThinkingMax),
+            _ => None,
         }
     }
 }

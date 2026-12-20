@@ -153,7 +153,7 @@ pub(super) fn apply_response(store: &mut Store, response: ResponseFrame) -> Vec<
         Purpose::AssetRead(asset_id) => {
             if let Some(payload) = parse::<crate::protocol::AssetPayload>(store, "asset", data) {
                 store.transcript.store_asset(asset_id.clone(), payload);
-                store.transcript.invalidate_layout();
+                store.transcript.touch_asset(&asset_id);
                 let mut effects = super::super::history::on_asset_loaded(store, &asset_id);
                 if let Some(confirm) = store.app.copy_pending {
                     effects.extend(super::super::copy_last_reply(store, confirm));

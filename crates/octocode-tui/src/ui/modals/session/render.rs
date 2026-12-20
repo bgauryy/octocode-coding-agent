@@ -119,13 +119,13 @@ impl SessionLayer {
                 theme.style(Token::Error),
             )
         } else if current {
-            Span::styled(glyphs::set().diamond, theme.style(Token::Accent))
+            Span::styled(glyphs::set().mark_selected, theme.style(Token::Accent))
         } else if let Some((glyph, _, token)) = shown {
             Span::styled(glyph.to_string(), theme.style(token))
         } else if live.is_some() {
             Span::styled(
                 glyphs::light(&UiState::Done).to_string(),
-                theme.style(Token::Success),
+                theme.style(crate::theme::effects::state_token(&UiState::Done)),
             )
         } else {
             Span::raw(" ")
@@ -174,7 +174,7 @@ impl SessionLayer {
     /// The hint line (`SessionSelectorHeader.renderFooter`): what Esc does now, in the order the list handles it.
     fn hint_bar(&self, store: &Store) -> Vec<Hint> {
         let cancel_key = key_text(store, cmd::SELECT_CANCEL);
-        let cancel = if self.mode == Mode::Preview {
+        let cancel = if matches!(self.mode, Mode::Preview) {
             "close preview"
         } else if !self.marks.is_empty() {
             "clear marks"
@@ -188,7 +188,7 @@ impl SessionLayer {
             hint(key_text(store, cmd::SELECT_CONFIRM), "resume", 0),
             hint(
                 "space",
-                if self.mode == Mode::Preview {
+                if matches!(self.mode, Mode::Preview) {
                     "close preview"
                 } else {
                     "preview"
@@ -402,13 +402,31 @@ impl Component for SessionLayer {
         let total;
         match &self.mode {
             Mode::Preview => {
-                total = 0;
                 if let Some(row) = rows.get(self.selected) {
-                    draw_lines(
-                        areas.body,
-                        &Self::preview_lines(ctx, row, areas.body.width),
-                        buf,
+                    let lines = Self::preview_lines(ctx, row, areas.body.width);
+                    let visible = usize::from(areas.body.height).max(1);
+                    let max_scroll = lines.len().saturating_sub(visible);
+                    let scroll = self.preview_scroll.get().min(max_scroll);
+                    self.preview_scroll.set(scroll);
+                    self.preview_max_scroll.set(max_scroll);
+                    self.preview_page.set(visible);
+                    total = lines.len();
+                    if !lines.is_empty() {
+                        let end = (scroll + visible).min(lines.len()) - 1;
+                        range = Some((scroll, end));
+                    }
+                    view.interact.add(
+                        crate::ui::interact::Region::scrollable(
+                            areas.body,
+                            crate::ui::interact::Target::LayerBody { layer: self.id },
+                        )
+                        .accepts(crate::ui::interact::Accepts::SCROLL),
                     );
+                    draw_lines(areas.body, &lines[scroll..], buf);
+                } else {
+                    total = 0;
+                    self.preview_scroll.set(0);
+                    self.preview_max_scroll.set(0);
                 }
             }
             Mode::Actions(chosen) => {
@@ -445,35 +463,34 @@ impl Component for SessionLayer {
                 let spec = RowsSpec::new(&menu, *chosen, self.id);
                 range = draw_rows(ctx, areas.body, &spec, &self.actions_window, buf, view);
             }
-            Mode::Rename { text, .. } => {
+            Mode::Rename { input, .. } => {
                 total = 0;
-                let typed = field(text);
-                // The end of a long name stays in view, where typing goes.
-                let room = body_width.saturating_sub(3);
-                let shown = if str_width(&typed) > room {
-                    let graphemes: Vec<&str> = typed.graphemes(true).collect();
-                    let mut start = graphemes.len();
-                    let mut used = 0usize;
-                    while start > 0 && used + str_width(graphemes[start - 1]) <= room {
-                        start -= 1;
-                        used += str_width(graphemes[start]);
-                    }
-                    graphemes[start..].concat()
-                } else {
-                    typed
-                };
                 draw_lines(
                     areas.body,
-                    &[
-                        Line::from(Span::styled(" Rename Session", theme.bold(Token::Text))),
-                        Line::default(),
-                        Line::from(vec![
-                            Span::raw(" "),
-                            Span::styled(shown, theme.style(Token::Text)),
-                        ]),
-                    ],
+                    &[Line::from(Span::styled(
+                        " Rename Session",
+                        theme.bold(Token::Text),
+                    ))],
                     buf,
                 );
+                view.cursor = None;
+                if areas.body.height >= 3 && areas.body.width > 1 {
+                    let input_rect = Rect {
+                        x: areas.body.x + 1,
+                        y: areas.body.y + 2,
+                        width: areas.body.width.saturating_sub(1),
+                        height: 1,
+                    };
+                    let hardware =
+                        ctx.focused && ctx.store.session.meta.settings.show_hardware_cursor;
+                    let pos =
+                        input
+                            .borrow_mut()
+                            .render(theme, buf, input_rect, ctx.focused, !hardware);
+                    if ctx.focused {
+                        view.cursor = pos.map(|position| crate::ui::CursorRequest { position });
+                    }
+                }
             }
             Mode::List | Mode::Confirm(_) | Mode::Deleting(_) | Mode::Renaming(_) => {
                 total = rows.len();

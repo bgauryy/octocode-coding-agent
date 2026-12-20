@@ -77,7 +77,15 @@ pub fn menu_items_with_selection(
             ));
             rows
         }
-        Target::Transcript | Target::ToggleCell(_) | Target::ThinkingToggle(..) => vec![
+        Target::CopyCode(code) => vec![item(
+            "Copy code",
+            None,
+            vec![Action::Copy(code.to_string())],
+        )],
+        Target::Transcript
+        | Target::ToggleCell(_)
+        | Target::ThinkingToggle(..)
+        | Target::BatchToggle(_) => vec![
             item(
                 "Search transcript",
                 Some(cmd::SEARCH),
@@ -107,6 +115,8 @@ pub fn menu_items_with_selection(
             Target::Transcript
                 | Target::ToggleCell(_)
                 | Target::ThinkingToggle(..)
+                | Target::BatchToggle(_)
+                | Target::CopyCode(_)
                 | Target::Link { .. }
                 | Target::Path { .. }
         )
@@ -121,4 +131,41 @@ pub fn menu_items_with_selection(
         );
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_menu_handles_batch_toggle_and_copy_code() {
+        let store = Store::default();
+        let batch_items = menu_items_with_selection(
+            &Target::BatchToggle(crate::store::CellId::Tool("b1".into())),
+            &store,
+            Some("selected".into()),
+        );
+        assert!(
+            batch_items.iter().any(|i| i.label == "Copy selection"),
+            "BatchToggle should offer Copy selection"
+        );
+        assert!(
+            batch_items
+                .iter()
+                .any(|i| i.label == "Expand or collapse tools"),
+            "BatchToggle should offer transcript menu items"
+        );
+
+        let copy_items = menu_items_with_selection(
+            &Target::CopyCode(std::sync::Arc::from("fn main() {}")),
+            &store,
+            None,
+        );
+        assert_eq!(copy_items.len(), 1);
+        assert_eq!(copy_items[0].label, "Copy code");
+        assert_eq!(
+            copy_items[0].actions,
+            vec![Action::Copy("fn main() {}".to_string())]
+        );
+    }
 }

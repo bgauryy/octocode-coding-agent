@@ -39,15 +39,36 @@ pub struct ResizeDebounce {
     leading: bool,
     /// The frame this debounce asked for that has not drawn yet.
     pending: Option<Instant>,
+    /// True while a scheduled resize frame is held (e.g. by the output gate) and has not yet drawn.
+    frame_held: bool,
 }
 
 impl ResizeDebounce {
+    /// Marks whether the scheduled resize frame is currently held undrawn by the loop.
+    pub fn set_held(&mut self, held: bool) {
+        self.frame_held = held;
+    }
+
+    /// Records that the debounced resize frame actually drew at `now`, advancing the burst cap window from `now`.
+    pub fn note_drawn(&mut self, now: Instant) {
+        self.pending = None;
+        self.window_start = Some(now);
+        self.leading = false;
+        self.frame_held = false;
+    }
+
+    /// Clears all pending resize timing state (e.g. across `$EDITOR`, foreground commands, suspend, `SIGCONT`).
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
     /// The delay before the frame that shows a resize seen at `now`.
     pub fn delay(&mut self, now: Instant) -> Duration {
-        if let Some(at) = self.pending
+        if !self.frame_held
+            && let Some(at) = self.pending
             && at <= now
         {
-            // That frame has drawn by now: the cap counts from it (`flush`).
+            // Fallback for isolated callers that do not invoke `note_drawn` explicitly.
             self.pending = None;
             self.window_start = Some(at);
             self.leading = false;
@@ -61,15 +82,16 @@ impl ResizeDebounce {
             self.leading = true;
         }
         let start = self.window_start.unwrap_or(now);
-        let deadline = if self.leading {
-            after(start, RESIZE_LONE)
+        let due = if self.leading {
+            let deadline = after(start, RESIZE_LONE).max(now);
+            self.pending
+                .map_or(deadline, |pending| pending.min(deadline))
         } else {
-            after(now, RESIZE_BURST).min(after(start, RESIZE_MAX_WAIT))
-        }
-        .max(now);
-        let due = self
-            .pending
-            .map_or(deadline, |pending| pending.min(deadline));
+            // Postpone trailing burst resizes up to `window_start + RESIZE_MAX_WAIT` (250 ms).
+            after(now, RESIZE_BURST)
+                .min(after(start, RESIZE_MAX_WAIT))
+                .max(now)
+        };
         self.pending = Some(due);
         due.saturating_duration_since(now)
     }
@@ -114,10 +136,10 @@ mod tests {
             let now = t0 + Duration::from_millis(time);
             if let Some(at) = scheduled.filter(|at| *at <= now) {
                 draws.push(ms(at));
-                scheduled = None;
+                debounce.note_drawn(at);
             }
             let at = now + debounce.delay(now);
-            scheduled = Some(scheduled.map_or(at, |current| current.min(at)));
+            scheduled = Some(at);
         }
         draws.extend(scheduled.map(ms));
         draws
@@ -163,5 +185,31 @@ mod tests {
         assert!(!burst.observe(t0 + Duration::from_millis(60)));
         burst.reset();
         assert!(!burst.observe(t0 + Duration::from_millis(61)));
+    }
+
+    #[test]
+    fn v3_burst_resizes_postpone_and_cap_at_250ms() {
+        // 60 SIGWINCH events spaced 16 ms apart (~960 ms continuous drag).
+        let times: Vec<u64> = (0..60).map(|i| i * 16).collect();
+        let draws = resize_draws(&times);
+        assert!(
+            draws.len() <= 14,
+            "continuous 60-event drag must produce <= 14 draws/sec, got {}: {draws:?}",
+            draws.len()
+        );
+        // After the leading 12 ms draw, consecutive draws during the continuous drag are spaced by ~250 ms.
+        for pair in draws.windows(2).skip(1) {
+            let gap = pair[1].saturating_sub(pair[0]);
+            assert!(
+                gap <= 250,
+                "burst draw gap must not exceed RESIZE_MAX_WAIT (250 ms), got {gap} ms in {draws:?}"
+            );
+        }
+        let last_event = *times.last().unwrap();
+        let last_draw = *draws.last().unwrap();
+        assert!(
+            last_draw >= last_event && last_draw <= last_event + 250,
+            "final draw ({last_draw} ms) must settle within 250 ms of last resize ({last_event} ms)"
+        );
     }
 }

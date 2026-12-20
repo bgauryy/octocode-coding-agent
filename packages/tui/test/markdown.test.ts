@@ -5,8 +5,8 @@ import { Chalk } from "chalk";
 import type { MarkdownTheme } from "../src/components/markdown/types.ts";
 import { Markdown } from "../src/components/markdown.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image/capabilities.ts";
-import type { Component, TUI } from "../src/tui.ts";
-import { TuiMainScreen } from "../src/tui-main-screen.ts";
+import type { Component, TUI } from "../src/tui/exports.ts";
+import { createStubTui } from "./stub-tui.ts";
 import { stripRowMarks } from "@octocodeai/octocode-common/terminal-width";
 import { defaultMarkdownTheme } from "./test-themes.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
@@ -529,7 +529,7 @@ describe("Markdown component", () => {
 					setCapabilities({ images: null, trueColor: false, hyperlinks });
 					// Wide enough for the fallback URL beside the plain column: narrower, the table stacks into records.
 					const terminal = new VirtualTerminal(34, 16);
-					const tui: TUI = new TuiMainScreen(terminal);
+					const tui: TUI = createStubTui(terminal);
 					tui.addChild(new Markdown(source, 0, 0, defaultMarkdownTheme));
 					tui.start();
 
@@ -585,7 +585,7 @@ describe("Markdown component", () => {
 
 			setCapabilities({ images: null, trueColor: true, hyperlinks: true });
 			const terminal = new VirtualTerminal(28, 10);
-			const tui: TUI = new TuiMainScreen(terminal);
+			const tui: TUI = createStubTui(terminal);
 			tui.addChild(new Markdown(source, 0, 0, theme));
 			tui.start();
 
@@ -1138,7 +1138,7 @@ Inline \(A_{sf}\)`,
 			});
 
 			const terminal = new VirtualTerminal(80, 6);
-			const tui: TUI = new TuiMainScreen(terminal);
+			const tui: TUI = createStubTui(terminal);
 			const component = new MarkdownWithInput(markdown);
 			tui.addChild(component);
 			tui.start();
@@ -1578,7 +1578,7 @@ bar`,
 		it("should not leak h1 underline into padding when inline code is the last token", async () => {
 			const markdown = new Markdown("# Important distinction from `open()`", 0, 0, defaultMarkdownTheme);
 			const terminal = new VirtualTerminal(80, 4);
-			const tui: TUI = new TuiMainScreen(terminal);
+			const tui: TUI = createStubTui(terminal);
 			tui.addChild(markdown);
 			tui.start();
 			await terminal.waitForRender();

@@ -372,8 +372,7 @@ if (mode === "hang") {
 
     #[test]
     fn lazy_start_draws_first_frame_before_node_and_spawns_node_only_on_service() {
-        let dir =
-            std::env::temp_dir().join(format!("octocode-launch-lazy-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("octocode-launch-lazy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap_or_else(|error| panic!("{error}"));
         let host = dir.join("host.cjs");
@@ -434,9 +433,8 @@ socket.on("data", (chunk) => {{
         // SAFETY: `openpty` returned two newly allocated descriptors owned by this test.
         let (master, slave) =
             unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-        let stdio = |fd: &OwnedFd| {
-            Stdio::from(fd.try_clone().unwrap_or_else(|error| panic!("{error}")))
-        };
+        let stdio =
+            |fd: &OwnedFd| Stdio::from(fd.try_clone().unwrap_or_else(|error| panic!("{error}")));
         let child = Command::new(env!("CARGO_BIN_EXE_octocode-tui"))
             .arg("--trust")
             .env("OCTOCODE_CLI", &host)
@@ -501,8 +499,14 @@ socket.on("data", (chunk) => {{
         let submitted = std::fs::read_to_string(run.dir.join("out")).expect("host received submit");
         assert_eq!(submitted, "hello");
         let frames = run.frames();
-        assert!(frames.starts_with("hello\n"), "hello must arrive first: {frames:?}");
-        assert!(frames.contains("submit\n"), "submit must follow hello: {frames:?}");
+        assert!(
+            frames.starts_with("hello\n"),
+            "hello must arrive first: {frames:?}"
+        );
+        assert!(
+            frames.contains("submit\n"),
+            "submit must follow hello: {frames:?}"
+        );
     }
 
     #[test]

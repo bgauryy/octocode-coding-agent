@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { compositeTuiLine } from "../src/tui.ts";
+import { compositeTuiLine } from "../src/tui/exports.ts";
 import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { extractSegments, sliceByColumn } from "../src/utils/columns.ts";
 

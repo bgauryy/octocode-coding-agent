@@ -89,6 +89,12 @@ pub struct CellLayout {
     /// Rows that are controls, not text (a code fence's header with its `[copy]` button): selection copy and search
     /// skip their text.
     pub opaque_rows: Vec<usize>,
+    /// Number of earlier source lines clipped by the streaming head budget (`clip_markdown_budget`) so scroll
+    /// anchoring can compensate `Anchor.offset` when `coarse_start` advances.
+    pub clipped_head_lines: usize,
+    /// Prefix length `split` in `regions` sorted ascending by `row` (with `regions[split..]` holding any trailing
+    /// `row == 0` header regions registered last for `by_target`), enabling O(log N) slicing in `draw_cell_inner`.
+    pub regions_sorted_len: Option<usize>,
 }
 
 impl CellLayout {
@@ -145,6 +151,9 @@ impl CellLayout {
         }
         self.opaque_rows
             .extend(other.opaque_rows.into_iter().map(|row| row + offset));
+        self.clipped_head_lines = self
+            .clipped_head_lines
+            .saturating_add(other.clipped_head_lines);
         self.lines.extend(other.lines);
         self.blocks
             .extend(other.blocks.into_iter().map(|block| PlacedBlock {
@@ -217,6 +226,17 @@ pub fn transcript_layout(
         && !layout.blocks.iter().any(|block| block.row == 0)
     {
         layout.lines.remove(0);
+        if !layout.breaks.is_empty() {
+            layout.breaks.remove(0);
+        }
+        if !layout.chrome_cols.is_empty() {
+            layout.chrome_cols.remove(0);
+        }
+        layout.opaque_rows = layout
+            .opaque_rows
+            .into_iter()
+            .filter_map(|row| row.checked_sub(1))
+            .collect();
         layout.regions.retain(|region| region.row > 0);
         for block in &mut layout.blocks {
             block.row -= 1;
@@ -230,6 +250,30 @@ pub fn transcript_layout(
             region.row -= 1;
         }
     }
+    if layout.blocks.len() > 1 {
+        layout.blocks.sort_by_key(|block| block.row);
+    }
+    // Preserve trailing `row == 0` header regions (which `tool` and `bash` cards register last so `by_target`
+    // resolves the header row) while stably sorting `row > 0` regions for O(log R) `partition_point` slicing.
+    let sorted_len = if layout.regions.is_sorted_by_key(|region| region.row) {
+        layout.regions.len()
+    } else {
+        let mut tail_zero = Vec::new();
+        let mut body = Vec::with_capacity(layout.regions.len());
+        for region in layout.regions.drain(..) {
+            if region.row == 0 {
+                tail_zero.push(region);
+            } else {
+                body.push(region);
+            }
+        }
+        body.sort_by_key(|region| region.row);
+        let split = body.len();
+        body.extend(tail_zero);
+        layout.regions = body;
+        split
+    };
+    layout.regions_sorted_len = Some(sorted_len);
     layout
 }
 

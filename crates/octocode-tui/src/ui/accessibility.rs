@@ -634,6 +634,7 @@ mod tests {
     fn an_idle_screen_requests_no_frame_under_a_screen_reader() {
         for (width, height) in [(100u16, 32u16), (60, 24), (34, 16), (20, 8), (8, 4)] {
             let mut rig = Rig::new(with_reader(demo_store()), width, height);
+            rig.view.transcript.unlimited_measure_budget();
             let report = rig.draw();
             assert_eq!(report.next_frame_in, None, "{width}x{height}");
             let again = rig.draw_at(

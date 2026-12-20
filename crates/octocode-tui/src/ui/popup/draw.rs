@@ -216,23 +216,34 @@ fn foot_text(
     Some(truncate(&text, width).into_owned())
 }
 
+/// Placement bounds handed to [`Popup::render_in`] by `render_root`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PopupPlacement {
+    /// Reserved space directly below the editor (never overlapping `below_area` or `footer_area`).
+    pub below: Rect,
+    /// Topmost row the popup may reach when placed above the editor.
+    pub above_limit: u16,
+}
+
 /// The popup component (drawn over what is below or above the editor box).
 pub struct Popup;
 
-impl Component for Popup {
-    fn desired_height(&self, _ctx: &Ctx<'_>, _width: u16) -> u16 {
-        0
-    }
-
-    fn render(&self, ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, view: &mut ViewState) {
-        view.popup.sync(ctx.store);
+impl Popup {
+    /// Renders the already-synced popup within `placement`, clipping visible rows when neither side fits full
+    /// `max_visible` so the popup never overwrites `footer_area` or disappears. Returns the drawn bounds.
+    pub fn render_in(
+        ctx: &Ctx<'_>,
+        placement: PopupPlacement,
+        buf: &mut Buffer,
+        view: &mut ViewState,
+    ) -> Option<Rect> {
         let popup = &view.popup;
         if !popup.is_open() {
-            return;
+            return None;
         }
         let editor = view.editor.area;
         if editor.width < 4 || editor.height == 0 {
-            return;
+            return None;
         }
         // The editor's content columns: inside the box (`│ `) and its `editorPaddingX` (`Editor.render`).
         let geometry = crate::ui::editor::geometry(
@@ -248,8 +259,30 @@ impl Component for Popup {
         let width_cells = usize::from(width);
         let theme = ctx.theme;
         let styles = RowStyles::new(theme);
-        let rows = max_visible(ctx.store);
+        let max_vis = max_visible(ctx.store);
         let hint = popup.prefix.starts_with('@').then(file_hint);
+
+        let room_below = placement.below.height;
+        let room_above = editor.y.saturating_sub(placement.above_limit);
+        let full_rows = if popup.items.is_empty() {
+            1usize
+        } else {
+            let shown = popup.items.len().min(max_vis);
+            let has_foot = popup.items.len() > shown || hint.is_some();
+            shown + usize::from(has_foot)
+        };
+        let full_height = u16::try_from(full_rows).unwrap_or(u16::MAX);
+        let (place_below, avail_height) = if room_below >= full_height && room_below > 0 {
+            (true, full_height)
+        } else if room_above >= full_height && room_above > 0 {
+            (false, full_height)
+        } else if room_below >= room_above && room_below > 0 {
+            (true, room_below)
+        } else if room_above > 0 {
+            (false, room_above)
+        } else {
+            return None;
+        };
 
         // The lines: item rows (with their item index), then the foot; or the one placeholder row.
         let mut lines: Vec<(Line<'static>, Option<usize>)> = Vec::new();
@@ -263,7 +296,14 @@ impl Component for Popup {
                 None,
             ));
         } else {
-            let (start, end) = window(popup.selected, popup.items.len(), rows);
+            let avail_usize = usize::from(avail_height);
+            let need_foot = avail_usize >= 2 && (popup.items.len() > avail_usize || hint.is_some());
+            let item_cap = if need_foot {
+                avail_usize.saturating_sub(1).min(max_vis).max(1)
+            } else {
+                avail_usize.min(max_vis).max(1)
+            };
+            let (start, end) = window(popup.selected, popup.items.len(), item_cap);
             let column = label_column(&popup.items[start..end], popup.prefix.starts_with('/'));
             for index in start..end {
                 let item = &popup.items[index];
@@ -278,8 +318,9 @@ impl Component for Popup {
                 };
                 lines.push((Line::from(spans), Some(index)));
             }
-            if let Some(foot) =
-                foot_text(start, end, popup.items.len(), hint.as_deref(), width_cells)
+            if need_foot
+                && let Some(foot) =
+                    foot_text(start, end, popup.items.len(), hint.as_deref(), width_cells)
             {
                 let style = if hint.is_some() {
                     theme.style(Token::Dim)
@@ -290,16 +331,16 @@ impl Component for Popup {
             }
         }
 
-        // Under the box when it fits, else above it.
-        let height = u16::try_from(lines.len()).unwrap_or(u16::MAX);
-        let below_y = editor.y + editor.height;
-        let room_below = buf.area.bottom().saturating_sub(below_y);
-        let y0 = if height <= room_below {
-            below_y
-        } else if editor.y >= area.y + height {
-            editor.y - height
+        let height = u16::try_from(lines.len())
+            .unwrap_or(u16::MAX)
+            .min(avail_height);
+        if height == 0 {
+            return None;
+        }
+        let y0 = if place_below {
+            placement.below.y
         } else {
-            return;
+            editor.y.saturating_sub(height)
         };
         let bounds = Rect {
             x,
@@ -309,7 +350,7 @@ impl Component for Popup {
         }
         .intersection(buf.area);
         if bounds.is_empty() {
-            return;
+            return None;
         }
         Clear.render(bounds, buf);
         view.interact
@@ -334,6 +375,7 @@ impl Component for Popup {
                 );
             }
         }
+        view.overlay_rects.push(bounds);
         // The progress row counts up, and a miss re-ranks when the rebuild lands: a timer, so only while focused
         // (`kind: "info"` ticks through reduced motion). An idle list asks for no frame.
         let waiting = view.popup.indexing
@@ -343,5 +385,33 @@ impl Component for Popup {
         if waiting && ctx.focused {
             view.request_frame_in(INDEXING_TICK);
         }
+        Some(bounds)
+    }
+}
+
+impl Component for Popup {
+    fn desired_height(&self, _ctx: &Ctx<'_>, _width: u16) -> u16 {
+        0
+    }
+
+    fn render(&self, ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, view: &mut ViewState) {
+        view.popup.sync(ctx.store);
+        let editor = view.editor.area;
+        let below_y = editor.y.saturating_add(editor.height);
+        let below = Rect {
+            x: editor.x,
+            y: below_y,
+            width: editor.width.min(buf.area.width),
+            height: buf.area.bottom().saturating_sub(below_y),
+        };
+        let _ = Self::render_in(
+            ctx,
+            PopupPlacement {
+                below,
+                above_limit: area.y,
+            },
+            buf,
+            view,
+        );
     }
 }

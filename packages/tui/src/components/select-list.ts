@@ -1,5 +1,5 @@
 import { GLYPH } from "@octocodeai/octocode-common/terminal-colors";
-import type { Component, TuiMouseEvent, TuiMouseEventResult } from "../tui.ts";
+import type { Component, TuiMouseEvent, TuiMouseEventResult } from "../tui/exports.ts";
 import { stripTerminalSequences } from "../utils/ansi-codes.ts";
 import { stripControlCharacters, visibleWidth, truncateToWidth } from "@octocodeai/octocode-common/terminal-width";
 import { ListView } from "./list-view.ts";

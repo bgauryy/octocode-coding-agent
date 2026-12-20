@@ -1397,11 +1397,14 @@ pub enum CommandBody {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scope: Option<String>,
     },
-    /// `persist`: also save the level as the startup default.
+    /// `persist`: also save the level as the startup default, in `scope` (`global` when absent, `project`, or `model`
+    /// for the current model only).
     SetThinking {
         level: ThinkingLevel,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         persist: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<String>,
     },
 }
 

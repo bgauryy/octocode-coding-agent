@@ -40,9 +40,8 @@ use crate::ui::pointer::PointerEvent;
 
 use super::list_kit::{draw_lines, draw_search, position};
 use super::picker::{
-    FrameSpec, Nav, PickRow, RowsSpec, Window, cap_utf16, draw_rows, empty_line, field, hint,
-    hint_line, is_cancel, key_text, move_hint, nav, one_line, open, paste_into, plain, row_click,
-    type_in, wheel,
+    FrameSpec, Nav, PickRow, RowsSpec, Window, cap_utf16, draw_rows, empty_line, hint, hint_line,
+    is_cancel, key_text, move_hint, nav, open, paste_into, plain, row_click, type_in, wheel,
 };
 
 mod format;
@@ -79,7 +78,7 @@ impl Sort {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 enum Mode {
     List,
     Preview,
@@ -92,12 +91,37 @@ enum Mode {
     /// Typing a new name for the session at `path` (`renamePanel`).
     Rename {
         path: String,
-        text: String,
+        input: Box<std::cell::RefCell<crate::ui::editor::line::LineInput>>,
     },
     /// Waiting for the host's `sessions.rename` answer; holds `sessions_rev` from when it was sent, so a renamed row
     /// landing tells success from a refusal.
     Renaming(u64),
 }
+
+impl PartialEq for Mode {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::List, Self::List) | (Self::Preview, Self::Preview) => true,
+            (Self::Confirm(a), Self::Confirm(b)) => a == b,
+            (Self::Deleting(a), Self::Deleting(b)) => a == b,
+            (Self::Actions(a), Self::Actions(b)) => a == b,
+            (
+                Self::Rename {
+                    path: p1,
+                    input: i1,
+                },
+                Self::Rename {
+                    path: p2,
+                    input: i2,
+                },
+            ) => p1 == p2 && i1.borrow().value() == i2.borrow().value(),
+            (Self::Renaming(a), Self::Renaming(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Mode {}
 
 /// The longest session name the host takes (`sessions.rename`), in UTF-16 code units as its schema counts them.
 const MAX_NAME: usize = 1000;
@@ -214,6 +238,9 @@ pub struct SessionLayer {
     status: Option<Status>,
     window: Window,
     actions_window: Window,
+    preview_scroll: std::cell::Cell<usize>,
+    preview_max_scroll: std::cell::Cell<usize>,
+    preview_page: std::cell::Cell<usize>,
     order_cache: std::cell::RefCell<Option<CachedOrder>>,
 }
 
@@ -258,6 +285,9 @@ impl SessionLayer {
             status: None,
             window: Window::default(),
             actions_window: Window::default(),
+            preview_scroll: std::cell::Cell::new(0),
+            preview_max_scroll: std::cell::Cell::new(0),
+            preview_page: std::cell::Cell::new(1),
             order_cache: std::cell::RefCell::new(None),
         })
     }
@@ -464,12 +494,18 @@ impl Layer for SessionLayer {
     }
 
     fn handle_paste(&mut self, text: &str, store: &Store) -> KeyOutcome {
-        if self.mode == Mode::List {
+        if matches!(self.mode, Mode::List) {
             return self.edit_query(store, |query| paste_into(query, text));
         }
-        if let Mode::Rename { text: name, .. } = &mut self.mode {
-            name.push_str(&one_line(text));
-            *name = cap_utf16(name, MAX_NAME);
+        if let Mode::Rename { input, .. } = &mut self.mode {
+            let mut clean = String::new();
+            paste_into(&mut clean, text);
+            let mut guard = input.borrow_mut();
+            guard.handle_paste(&clean);
+            if guard.value().encode_utf16().count() > MAX_NAME {
+                let capped = cap_utf16(guard.value(), MAX_NAME);
+                guard.set_value(&capped);
+            }
         }
         KeyOutcome::consumed()
     }

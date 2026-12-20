@@ -2,6 +2,7 @@
 source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
 expression: text
 ---
+||
 | Demo transcript|
 ||
 | This is the Rust terminal UI in demo mode:|
@@ -26,7 +27,6 @@ expression: text
 ||
 | + Read(Cargo.toml)|
 |   |  ... +3 lines (ctrl+o or click to expand)|
-||
 |+-- octocode --------------------------------------------------------------------------------------+|
 ||                                                                                                  ||
 |+--------------------------------------------------------------------------------------------------+|

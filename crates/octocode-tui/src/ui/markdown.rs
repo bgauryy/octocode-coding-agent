@@ -49,6 +49,7 @@ pub struct Options {
 /// What the block renderers read.
 pub(crate) struct Cx<'a> {
     pub theme: &'a Theme,
+    pub theme_rev: u64,
     pub cwd: &'a str,
     pub home: Option<&'a str>,
     pub hyperlinks: bool,
@@ -83,6 +84,7 @@ pub(crate) fn context<'a>(ctx: &'a Ctx<'_>, options: &'a Options) -> Cx<'a> {
     let session = &ctx.store.session;
     Cx {
         theme: ctx.theme,
+        theme_rev: ctx.store.app.theme_rev,
         cwd: options.cwd.as_deref().unwrap_or_else(|| session.cwd()),
         home: session.meta.home.as_deref(),
         hyperlinks: session.meta.terminal.hyperlinks,
@@ -107,15 +109,23 @@ pub(crate) fn render_rows(
     if clean.trim().is_empty() {
         return Vec::new();
     }
-    let text = clean.replace('\t', "   ");
+    let text = crate::text::expand_tabs(&clean, crate::text::TAB_STOP);
     let nodes = ast::parse(&text, options.preserve_escapes);
     blocks(cx, &nodes, width, base, true, true)
 }
 
 pub(crate) fn to_layout(rows: Vec<Row>, indent: u16) -> CellLayout {
     let mut layout = CellLayout::default();
+    append_rows(&mut layout, rows, indent);
+    layout
+}
+
+/// Appends `rows` below what `layout` already holds, `indent` cells in, with their links and copy buttons.
+pub(crate) fn append_rows(layout: &mut CellLayout, rows: Vec<Row>, indent: u16) {
     let pad = (indent > 0).then(|| Span::raw(" ".repeat(usize::from(indent))));
+    let first = layout.lines.len();
     for (index, row) in rows.into_iter().enumerate() {
+        let index = first + index;
         for link in &row.links {
             layout.push_region(CellRegion {
                 row: index,
@@ -136,16 +146,17 @@ pub(crate) fn to_layout(rows: Vec<Row>, indent: u16) -> CellLayout {
                 row: index,
                 col: copy.col.saturating_add(indent),
                 width: copy.width,
-                target: Target::CopyCode(copy.code.to_string()),
+                target: Target::CopyCode(std::sync::Arc::clone(&copy.code)),
                 hover: HoverStyle::Underline,
                 tooltip: None,
             });
+            layout.opaque_rows.push(index);
+        } else if row.opaque {
             layout.opaque_rows.push(index);
         }
         layout.lines.push(Line::from(spans));
         layout.breaks.push(row.row_break);
     }
-    layout
 }
 
 fn emits_blank(block: &Block) -> bool {
@@ -214,6 +225,7 @@ fn block(cx: &Cx<'_>, block: &Block, width: u16, base: Style) -> Vec<Row> {
                     links: Vec::new(),
                     row_break,
                     copy: None,
+                    opaque: false,
                 })
                 .collect()
         }
@@ -234,27 +246,124 @@ fn is_mermaid(info: Option<&str>) -> bool {
         .is_some_and(|word| word.eq_ignore_ascii_case("mermaid"))
 }
 
-fn code(cx: &Cx<'_>, info: Option<&str>, text: &str, width: u16) -> Vec<Row> {
-    if cx.diagrams
-        && is_mermaid(info)
-        && let Some(art) = mermaid::render(text)
-        && art.width <= usize::from(width)
-    {
-        if art.warnings.is_empty() {
-            return diagram_rows(cx, &art);
+/// Diagrams kept by `diagram`, most recent last (preserved for B605's art-cache tests).
+#[cfg(test)]
+const DIAGRAM_CACHE: usize = 32;
+
+#[cfg(test)]
+struct Diagram {
+    hash: u64,
+    ascii: bool,
+    source: String,
+    art: Option<std::rc::Rc<mermaid::Art>>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static DIAGRAMS: std::cell::RefCell<std::collections::VecDeque<Diagram>> =
+        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+}
+
+#[cfg(test)]
+fn diagram(source: &str) -> Option<std::rc::Rc<mermaid::Art>> {
+    let hash = mermaid_hash(source);
+    let ascii = glyphs::set().is_ascii();
+    DIAGRAMS.with(|cell| {
+        let mut kept = cell.borrow_mut();
+        let found = kept
+            .iter()
+            .position(|entry| entry.hash == hash && entry.ascii == ascii && entry.source == source);
+        if let Some(at) = found {
+            let entry = kept.remove(at)?;
+            let art = entry.art.clone();
+            kept.push_back(entry);
+            return art;
         }
-        let mut rows = code_fence(cx, info, text, width);
-        let more = art.warnings.len() - 1;
-        let suffix = if more > 0 {
-            format!(" (+{more} more)")
-        } else {
-            String::new()
-        };
-        rows.push(Row::plain(
-            format!("Mermaid diagram not rendered: {}{suffix}", art.warnings[0]),
-            cx.theme.style(Token::Warning),
-        ));
-        return rows;
+        let art = mermaid::render(source).map(std::rc::Rc::new);
+        if kept.len() == DIAGRAM_CACHE {
+            kept.pop_front();
+        }
+        kept.push_back(Diagram {
+            hash,
+            ascii,
+            source: source.to_string(),
+            art: art.clone(),
+        });
+        art
+    })
+}
+
+thread_local! {
+    static MERMAID_CACHE: std::cell::RefCell<crate::ui::rich::BlockCache> =
+        std::cell::RefCell::new(crate::ui::rich::BlockCache::default());
+}
+
+fn mermaid_hash(source: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    source.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn warning_row(cx: &Cx<'_>, warnings: &[String]) -> Row {
+    let more = warnings.len().saturating_sub(1);
+    let suffix = if more > 0 {
+        format!(" (+{more} more)")
+    } else {
+        String::new()
+    };
+    Row::plain(
+        format!("Mermaid diagram not rendered: {}{suffix}", warnings[0]),
+        cx.theme.style(Token::Warning),
+    )
+}
+
+fn code(cx: &Cx<'_>, info: Option<&str>, text: &str, width: u16) -> Vec<Row> {
+    if cx.diagrams && is_mermaid(info) {
+        let key = (
+            mermaid_hash(text),
+            width,
+            cx.theme_rev,
+            glyphs::set().is_ascii(),
+        );
+        if let Some(cached) = MERMAID_CACHE.with(|cell| {
+            cell.borrow_mut()
+                .get_mermaid(key)
+                .map(<[Line<'static>]>::to_vec)
+        }) {
+            return cached
+                .into_iter()
+                .map(|line| Row {
+                    spans: line.spans,
+                    links: Vec::new(),
+                    ..Row::default()
+                })
+                .collect();
+        }
+        if let Some(art) = mermaid::with_max_width(usize::from(width), || mermaid::render(text)) {
+            if art.width <= usize::from(width) && art.warnings.is_empty() {
+                let rows = diagram_rows(cx, &art);
+                let lines: Vec<Line<'static>> =
+                    rows.iter().map(|r| Line::from(r.spans.clone())).collect();
+                MERMAID_CACHE.with(|cell| cell.borrow_mut().insert_mermaid(key, lines));
+                return rows;
+            }
+            let mut rows = Vec::new();
+            if art.width > usize::from(width) {
+                rows.push(Row::plain(
+                    format!(
+                        "(diagram wider than {width} cols {} showing source)",
+                        glyphs::set().em_dash
+                    ),
+                    cx.theme.style(Token::Dim),
+                ));
+            }
+            rows.extend(code_fence(cx, info, text, width));
+            if !art.warnings.is_empty() {
+                rows.push(warning_row(cx, &art.warnings));
+            }
+            return rows;
+        }
     }
     code_fence(cx, info, text, width)
 }
@@ -312,6 +421,7 @@ fn code_fence(cx: &Cx<'_>, info: Option<&str>, text: &str, width: u16) -> Vec<Ro
         rows.push(Row {
             spans,
             copy,
+            opaque: true,
             ..Row::default()
         });
     }
@@ -353,6 +463,7 @@ fn code_fence(cx: &Cx<'_>, info: Option<&str>, text: &str, width: u16) -> Vec<Ro
                 links: Vec::new(),
                 row_break,
                 copy: None,
+                opaque: false,
             });
         }
     }
@@ -397,10 +508,7 @@ fn alert_label(kind: AlertKind) -> String {
         AlertKind::Tip => format!("{} Tip", set.alert_tip),
         AlertKind::Important => format!("{} Important", set.alert_important),
         AlertKind::Warning => format!("{} Warning", set.warning),
-        AlertKind::Caution => format!(
-            "{} Caution",
-            crate::theme::glyphs::set().alert_caution
-        ),
+        AlertKind::Caution => format!("{} Caution", crate::theme::glyphs::set().alert_caution),
     }
 }
 
@@ -531,3 +639,38 @@ fn item_marker(list: &List, item: &Item, index: usize, preserve: bool) -> String
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod v14_mermaid_tests {
+    use super::*;
+    use crate::store::Store;
+    use crate::theme::Theme;
+    use crate::ui::component::Ctx;
+    use std::time::Instant;
+
+    #[test]
+    fn v14_wide_mermaid_allocates_zero_canvas_bytes_and_shows_dim_header() {
+        let mut store = Store::new();
+        store.session.meta.settings.mermaid_rendering = "ascii".into();
+        let theme = Theme::default();
+        let ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
+        // Build a wide horizontal flowchart (> 200 cols).
+        let wide = "```mermaid\ngraph LR\n  A[VeryLongServiceNameOne] --> B[VeryLongServiceNameTwo] --> C[VeryLongServiceNameThree] --> D[VeryLongServiceNameFour] --> E[VeryLongServiceNameFive] --> F[VeryLongServiceNameSix]\n```";
+        let layout = render(wide, &ctx, 80, Style::default(), 0);
+        assert_eq!(
+            mermaid::last_allocated_bytes(),
+            0,
+            "Mermaid diagram wider than max_width must allocate 0 Canvas bytes"
+        );
+        let first_text: String = layout.lines[0]
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert!(
+            first_text.contains("(diagram wider than 80 cols")
+                && first_text.contains("showing source)"),
+            "expected dim fallback header, got: {first_text:?}"
+        );
+    }
+}

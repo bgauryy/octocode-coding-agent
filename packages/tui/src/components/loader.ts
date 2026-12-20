@@ -8,7 +8,7 @@ import {
 } from "@octocodeai/octocode-common/terminal-colors";
 import { isScreenReaderMode } from "../tokens/screen-reader.ts";
 import { trackRenderChanges } from "../tui/render-signal.ts";
-import type { TUI } from "../tui.ts";
+import type { TUI } from "../tui/exports.ts";
 import { Text } from "./text.ts";
 
 export interface LoaderIndicatorOptions {

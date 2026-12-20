@@ -4,4 +4,5 @@
 pub mod bar;
 pub mod guide;
 pub mod scrollbar;
+pub mod status;
 pub mod table;

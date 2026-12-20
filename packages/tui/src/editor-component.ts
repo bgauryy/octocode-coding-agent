@@ -1,5 +1,5 @@
 import type { AutocompleteProvider } from "./autocomplete/types.ts";
-import type { Component } from "./tui.ts";
+import type { Component } from "./tui/exports.ts";
 
 /**
  * Interface for custom editor components.

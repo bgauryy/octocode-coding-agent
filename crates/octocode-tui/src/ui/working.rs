@@ -23,7 +23,6 @@ mod motion;
 mod tests;
 mod tree;
 
-use crate::theme::effects::state_token;
 use crate::keymap::cmd;
 use crate::protocol::{Phase, PhaseScheduled, SessionStatus, UiState};
 use crate::store::status::{CompactionInfo, CompactionReason};
@@ -32,6 +31,7 @@ use crate::text::{
     clip, format_duration, format_tokens, spans_width, str_width, truncate, truncate_line,
 };
 use crate::theme::Token;
+use crate::theme::effects::state_token;
 use crate::theme::glyphs::{self, Family};
 use crate::ui::ViewState;
 use crate::ui::component::{Component, Ctx};
@@ -46,8 +46,6 @@ use motion::{
 
 /// `WORKING_LINE_MAX`: the working line's budget.
 const WORKING_LINE_MAX: usize = 240;
-/// Silence from the host, during a run, that reads as a busy host (its beat is about a second).
-const HOST_QUIET: Duration = Duration::from_secs(2);
 /// `CHARS_PER_TOKEN` of the compaction progress estimate.
 const CHARS_PER_TOKEN: f64 = 2.5;
 /// Which indicator a row is.
@@ -84,6 +82,8 @@ struct Model {
     phase_mark: PhaseMark,
     /// The spinner family of this indicator.
     family: Family,
+    /// The detail is the derived fallback (`Working`, `Thinking`, `Writing`): a live checklist may name the action.
+    generic: bool,
 }
 
 /// Milliseconds as a `Duration`: zero for a negative or non-finite value, the longest one for a value too large.
@@ -147,16 +147,22 @@ fn phase_mark(phase: &Phase) -> PhaseMark {
 fn model(ctx: &Ctx<'_>) -> Option<Model> {
     let mut shown = raw_model(ctx)?;
     shown.detail = plain_row(&shown.detail);
+    if checklist_shows(ctx) && matches!(shown.kind, Kind::Working | Kind::Phase) {
+        // The checklist header spins the brand orbit (`design.rs`, spinner and mark rule).
+        shown.family = Family::Orbit;
+    }
     Some(shown)
+}
+
+/// Whether a live checklist shows: the run's status then leaves the editor border for the checklist header row.
+fn checklist_shows(ctx: &Ctx<'_>) -> bool {
+    !tree::checklist_items(ctx).is_empty()
 }
 
 /// How long the host has been silent, once that is longer than its beat can explain (`host.tick` comes about every
 /// second during a run): the host is busy, the client is not frozen.
 fn host_quiet(ctx: &Ctx<'_>) -> Option<Duration> {
-    let quiet = ctx
-        .now
-        .saturating_duration_since(ctx.store.session.host_heard?);
-    (quiet > HOST_QUIET).then(|| Duration::from_secs(quiet.as_secs()))
+    ctx.store.session.host_quiet(ctx.now)
 }
 
 fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
@@ -172,6 +178,7 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
         cancel_hint: false,
         phase_mark: PhaseMark::Running,
         family: stage_family(store.transcript.stage()),
+        generic: false,
     };
     match &session.status {
         SessionStatus::Compacting => {
@@ -211,15 +218,20 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
                 });
             }
             if kind == "cooldown" {
-                // A rate-limit cool-down replaces the working detail while it lasts.
+                // A rate-limit cool-down is a retry the user may cancel. Its countdown is the only clock: the run's
+                // elapsed time would read as a second one.
                 let counted = if seconds > 0 {
                     format!("{detail} ({seconds}s)")
                 } else {
                     detail
                 };
                 return Some(Model {
+                    kind: Kind::Retry,
+                    family: Family::Pulse,
                     detail: counted,
+                    elapsed: None,
                     until: session.status_until,
+                    cancel_hint: true,
                     ..base
                 });
             }
@@ -248,6 +260,7 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
     }
     if session.streaming {
         let stalled = session.status == SessionStatus::Stalled;
+        let mut generic = false;
         let detail = if stalled {
             session
                 .status_detail
@@ -266,7 +279,11 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
                 .as_ref()
                 .and_then(Phase::words)
                 .map(str::to_string)
-                .unwrap_or_else(|| derive_live_action(store))
+                .unwrap_or_else(|| {
+                    let action = derive_live_action(store);
+                    generic = action.generic;
+                    action.text
+                })
         };
         let detail = match host_quiet(ctx) {
             Some(quiet) => format!(
@@ -279,6 +296,7 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
         return Some(Model {
             detail: clip(&detail, WORKING_LINE_MAX),
             until: if stalled { session.status_until } else { None },
+            generic,
             ..base
         });
     }
@@ -366,21 +384,26 @@ fn mark_span(ctx: &Ctx<'_>, model: &Model) -> Span<'static> {
         Kind::Working => {
             // A feature's frames, drawn as given (on one row); an empty list hides the indicator.
             if let Some(frames) = ctx.store.status.working_frames.as_deref() {
+                let every = glyphs::session_decor_every(
+                    ctx.focused,
+                    ctx.store.session.background_only(),
+                    custom_interval(ctx),
+                );
                 let frame = glyphs::loader_indicator(
                     Some(frames),
                     ctx.wall_ms,
-                    custom_interval(ctx),
+                    every,
                     age(model),
                     glyphs::SPINNER_DELAY,
                     !moving,
                     ctx.screen_reader,
                 );
                 let frame = plain_row(frame);
-                return Span::raw(if frame.is_empty() {
-                    " ".to_string()
+                return if frame.is_empty() {
+                    Span::raw(" ")
                 } else {
-                    frame
-                });
+                    Span::styled(frame, ctx.theme.style(Token::Accent))
+                };
             }
             if working_animated(ctx) && age(model) < glyphs::SPINNER_DELAY {
                 return Span::raw(" ");
@@ -432,14 +455,7 @@ fn hint_spans(ctx: &Ctx<'_>, verb: &str) -> Vec<Span<'static>> {
 /// hint, a muted detail). The clock sits right after the detail, so a narrow status clips the detail, never the time.
 fn compose(ctx: &Ctx<'_>, model: &Model, width: usize) -> Line<'static> {
     let theme = ctx.theme;
-    let prefix: Vec<Span<'static>> = match model.kind {
-        // A screen reader hears words, not a glyph.
-        Kind::Working if ctx.screen_reader => {
-            vec![Span::styled("working: ", theme.style(Token::Muted))]
-        }
-        Kind::Retry | Kind::Offline | Kind::Compaction if ctx.screen_reader => Vec::new(),
-        _ => vec![mark_span(ctx, model), Span::raw(" ")],
-    };
+    let prefix = prefix_spans(ctx, model);
     let prefix_width = spans_width(&prefix);
     match model.kind {
         Kind::Working => {
@@ -485,6 +501,69 @@ fn compose(ctx: &Ctx<'_>, model: &Model, width: usize) -> Line<'static> {
     }
 }
 
+/// The mark and its space that lead a status (words for a screen reader).
+fn prefix_spans(ctx: &Ctx<'_>, model: &Model) -> Vec<Span<'static>> {
+    match model.kind {
+        // A screen reader hears words, not a glyph.
+        Kind::Working if ctx.screen_reader => {
+            vec![Span::styled("working: ", ctx.theme.style(Token::Muted))]
+        }
+        Kind::Retry | Kind::Offline | Kind::Compaction if ctx.screen_reader => Vec::new(),
+        _ => vec![mark_span(ctx, model), Span::raw(" ")],
+    }
+}
+
+/// The one working line while a live checklist shows: `<orbit> 5/6 steps · <action> <clock>`. The checklist
+/// counts fold in front of the run's status, so the action and the clock show once; the clock is never clipped.
+/// A generic action (`Thinking`) gives way to the checklist's current row; with no run status (`model` is `None`,
+/// e.g. a retry holds the border) the row's own action and clock show.
+fn checklist_header(ctx: &Ctx<'_>, model: Option<&Model>, width: usize) -> Line<'static> {
+    let items = tree::checklist_items(ctx);
+    let theme = ctx.theme;
+    let row_action = || tree::checklist_action(items).map(str::to_string);
+    let (action, clock) = match model {
+        // The phase words carry their own clock.
+        Some(model) if model.kind == Kind::Phase => (Some(model.detail.clone()), None),
+        Some(model) => {
+            let action = if model.generic {
+                row_action().or_else(|| Some(model.detail.clone()))
+            } else {
+                Some(model.detail.clone())
+            };
+            (action, model.elapsed)
+        }
+        None => (row_action(), tree::checklist_clock(ctx, items)),
+    };
+    let mut spans = model.map_or_else(Vec::new, |model| prefix_spans(ctx, model));
+    let counts = tree::checklist_counts(items);
+    if let Some(counts) = &counts {
+        spans.push(Span::styled(counts.clone(), theme.style(Token::Muted)));
+    }
+    let clock_spans: Vec<Span<'static>> = clock
+        .map(|clock| {
+            vec![Span::styled(
+                format!(" {}", format_duration(clock)),
+                theme.style(Token::Dim),
+            )]
+        })
+        .unwrap_or_default();
+    if let Some(action) = action.filter(|action| !action.is_empty()) {
+        if counts.is_some() {
+            spans.push(Span::styled(
+                glyphs::set().sep.to_string(),
+                theme.style(Token::Dim),
+            ));
+        }
+        let room = width.saturating_sub(spans_width(&spans) + spans_width(&clock_spans));
+        spans.push(Span::styled(
+            truncate(&action, room).into_owned(),
+            theme.style(Token::Muted),
+        ));
+    }
+    spans.extend(clock_spans);
+    truncate_line(&Line::from(spans), width)
+}
+
 /// The turn summary line the host composed (`turnLineText`, the `octocode-turn` activity's text): dim, or warning while
 /// items stay open.
 pub fn turn_line(ctx: &Ctx<'_>, text: &str, open_items: bool, width: usize) -> Line<'static> {
@@ -505,9 +584,17 @@ fn shown(ctx: &Ctx<'_>) -> Option<Model> {
     model(ctx)
 }
 
-/// The status the editor's top border holds: every indicator but the phase line.
+/// The status the editor's top border holds: every indicator but the phase line, and but the working indicator
+/// while a live checklist shows it on the checklist header row.
 fn border_model(ctx: &Ctx<'_>) -> Option<Model> {
-    shown(ctx).filter(|model| model.kind != Kind::Phase)
+    let checklist = checklist_shows(ctx);
+    shown(ctx)
+        .filter(|model| model.kind != Kind::Phase && !(checklist && model.kind == Kind::Working))
+}
+
+/// The working indicator on the checklist header row.
+fn header_model(ctx: &Ctx<'_>) -> Option<Model> {
+    shown(ctx).filter(|model| model.kind == Kind::Working)
 }
 
 /// The phase line, drawn on its own row above the editor (`phaseLine`, an `aboveEditor` widget).
@@ -607,24 +694,43 @@ pub struct WorkingRow;
 
 impl Component for WorkingRow {
     fn desired_height(&self, ctx: &Ctx<'_>, _width: u16) -> u16 {
-        let phase = if phase_model(ctx).is_some() { 2 } else { 0 };
-        phase + tree::height(ctx)
+        let head = if phase_model(ctx).is_some() {
+            2
+        } else {
+            u16::from(checklist_shows(ctx))
+        };
+        head + tree::height(ctx)
     }
 
-    /// The phase line after a blank row: ` <mark> <words> (<job clock>)`.
+    /// The phase line after a blank row: ` <mark> <words> (<job clock>)`. A live checklist folds its counts into
+    /// that line (or into its own header row carrying the working indicator) and draws its rows below.
     fn render(&self, ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, _view: &mut ViewState) {
         if area.width == 0 {
             return;
         }
+        let checklist = checklist_shows(ctx);
+        let inner = usize::from(area.width) - 1;
         let mut below = area;
         if let Some(model) = phase_model(ctx)
             && area.height >= 2
         {
+            let line = if checklist {
+                checklist_header(ctx, Some(&model), inner)
+            } else {
+                compose(ctx, &model, inner)
+            };
             let mut spans = vec![Span::raw(" ")];
-            spans.extend(compose(ctx, &model, usize::from(area.width) - 1).spans);
+            spans.extend(line.spans);
             buf.set_line(area.x, area.y + 1, &Line::from(spans), area.width);
             below.y += 2;
             below.height -= 2;
+        } else if checklist && area.height >= 1 {
+            let model = header_model(ctx);
+            let mut spans = vec![Span::raw(" ")];
+            spans.extend(checklist_header(ctx, model.as_ref(), inner).spans);
+            buf.set_line(area.x, area.y, &Line::from(spans), area.width);
+            below.y += 1;
+            below.height -= 1;
         }
         tree::render(ctx, below, buf);
     }
@@ -639,7 +745,15 @@ impl Component for WorkingRow {
         let mut want = |delay: Duration| {
             next = Some(next.map_or(delay, |current| current.min(delay)));
         };
-        if let Some(every) = decor_cadence(ctx, &model) {
+        let cadence = decor_cadence(ctx, &model);
+        let snap_clock = |wait: Duration| {
+            if cadence.is_some() {
+                motion::snap_clock_to_motion(ctx.wall_ms, wait, ctx.focused)
+            } else {
+                wait
+            }
+        };
+        if let Some(every) = cadence {
             want(glyphs::next_step(ctx.wall_ms, every));
         }
         if model.kind == Kind::Working
@@ -651,7 +765,7 @@ impl Component for WorkingRow {
             want(left);
         }
         if let Some(elapsed) = model.elapsed {
-            want(rising_wait(elapsed.as_secs_f64() * 1000.0));
+            want(snap_clock(rising_wait(elapsed.as_secs_f64() * 1000.0)));
         }
         if let Some(until) = model.until.filter(|until| *until > ctx.wall_ms) {
             want(falling_wait(until - ctx.wall_ms));
@@ -660,12 +774,12 @@ impl Component for WorkingRow {
             let session = &ctx.store.session;
             if let Some(started) = session.wait_started_at {
                 let elapsed_ms = ctx.now.saturating_duration_since(started).as_secs_f64() * 1000.0;
-                want(rising_wait(elapsed_ms));
+                want(snap_clock(rising_wait(elapsed_ms)));
             } else if let Some(started) = session
                 .job_started_at
                 .filter(|started| *started <= ctx.wall_ms)
             {
-                want(rising_wait(ctx.wall_ms - started));
+                want(snap_clock(rising_wait(ctx.wall_ms - started)));
             }
             if let Some(Phase::Scheduled(scheduled)) = &session.phase
                 && let Some(due) = scheduled.due_at.filter(|due| *due > ctx.wall_ms + 500.0)

@@ -113,17 +113,30 @@ const STREAM_CACHES: usize = 4;
 /// follows the last stable paragraph instead of the whole reply (`markdown::stream::render_cached`). The transcript's
 /// layout cache owns one and passes it down; a layout built without one (the exit transcript) starts empty.
 #[derive(Default)]
-pub struct StreamCaches(VecDeque<(String, StreamCache)>);
+pub struct StreamCaches {
+    entries: VecDeque<(String, StreamCache)>,
+    keep_unfolded: Option<crate::store::CellId>,
+}
 
 impl std::fmt::Debug for StreamCaches {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StreamCaches")
-            .field("blocks", &self.0.len())
+            .field("blocks", &self.entries.len())
             .finish()
     }
 }
 
 impl StreamCaches {
+    /// Marks a cell that a scrolled-up reader was actively reading while it streamed so `MessageCompleted` does not
+    /// suddenly fold it under their eyes.
+    pub fn set_keep_unfolded(&mut self, id: Option<crate::store::CellId>) {
+        self.keep_unfolded = id;
+    }
+
+    pub fn keeps_unfolded(&self, id: &crate::store::CellId) -> bool {
+        self.keep_unfolded.as_ref() == Some(id)
+    }
+
     /// The committed part of a streaming block as Markdown, through the block's stream cache.
     pub(super) fn markdown(
         &mut self,
@@ -139,8 +152,8 @@ impl StreamCaches {
             plain_diagrams: true,
             ..markdown::Options::default()
         };
-        let position = self.0.iter().position(|(id, _)| id == key);
-        let mut entry = match position.and_then(|index| self.0.remove(index)) {
+        let position = self.entries.iter().position(|(id, _)| id == key);
+        let mut entry = match position.and_then(|index| self.entries.remove(index)) {
             Some(entry) => entry,
             None => (key.to_string(), StreamCache::default()),
         };
@@ -153,16 +166,16 @@ impl StreamCaches {
             indent,
             &options,
         );
-        self.0.push_back(entry);
-        while self.0.len() > STREAM_CACHES {
-            self.0.pop_front();
+        self.entries.push_back(entry);
+        while self.entries.len() > STREAM_CACHES {
+            self.entries.pop_front();
         }
         layout
     }
 
     /// Drops the stream cache of a block that stopped streaming.
     fn forget(&mut self, key: &str) {
-        self.0.retain(|(id, _)| id != key);
+        self.entries.retain(|(id, _)| id != key);
     }
 }
 
@@ -269,6 +282,18 @@ fn clip_markdown_budget(text: &str, streaming: bool) -> (&str, Option<(usize, us
     (kept, Some((omitted_lines, omitted_bytes)))
 }
 
+/// Estimates wrapped visual rows occupied by clipped head bytes at `content_cols` display columns.
+fn clipped_visual_rows(skipped: &str, content_cols: u16) -> usize {
+    if skipped.is_empty() {
+        return 0;
+    }
+    let cols = usize::from(content_cols.max(1));
+    let body = skipped.strip_suffix('\n').unwrap_or(skipped);
+    body.split('\n')
+        .map(|line| crate::text::str_width(line).max(1).div_ceil(cols))
+        .sum()
+}
+
 /// Markdown while final; committed lines as Markdown and the partial last line as plain text while streaming.
 /// The text is trimmed as `contentText(..).trim()` is; a streaming text keeps its end, which the commit
 /// boundary reads.
@@ -372,7 +397,9 @@ fn text_layout(
             inner,
             &WrapOptions::indent(spaces(pad)),
         );
+        let content_cols = inner.saturating_sub(pad).max(1);
         let mut out = CellLayout::from_lines(notice_rows);
+        out.clipped_head_lines = clipped_visual_rows(&whole[..omitted_bytes], content_cols);
         out.append(layout);
         layout = out;
     }
@@ -394,8 +421,9 @@ fn dim_rows(text: &str, ctx: &Ctx<'_>, width: u16, pad: u16) -> Vec<Line<'static
 /// A non-text block: an image as a rich block (or its text fallback when images are off), anything else as its
 /// dim description.
 pub fn attachment_layout(block: &ContentBlock, ctx: &Ctx<'_>, width: u16) -> CellLayout {
+    let pad = crate::ui::design::output_pad(ctx, width);
     let ContentBlock::Image(image) = block else {
-        return CellLayout::from_lines(dim_rows(&block.plain_text(), ctx, width, 1));
+        return CellLayout::from_lines(dim_rows(&block.plain_text(), ctx, width, pad));
     };
     if !ctx.store.session.meta.settings.show_images {
         let name = image
@@ -404,7 +432,7 @@ pub fn attachment_layout(block: &ContentBlock, ctx: &Ctx<'_>, width: u16) -> Cel
             .as_deref()
             .unwrap_or(&image.asset.mime_type);
         let text = format!("[Image attachment: {name}, {} bytes]", image.asset.size);
-        return CellLayout::from_lines(dim_rows(&text, ctx, width, 1));
+        return CellLayout::from_lines(dim_rows(&text, ctx, width, pad));
     }
     let mut layout = CellLayout::default();
     let block = RichBlock::Image(ImageBlock {
@@ -486,15 +514,26 @@ pub fn layout(
     let pad = crate::ui::design::output_pad(ctx, width);
     // A reply split around its tool calls draws the blocks before its first call here and the rest in segment cells
     // (`store::segments`): this cell is not the live end, and its end (stop, error) belongs to the last segment.
-    let head = crate::store::segments::head_len(message);
-    let streaming = is_streaming(message) && head.is_none();
-    let open = expanded(cell, ctx);
-    let stop = if head.is_some() {
+    let seg_view = ctx.store.transcript.segment_view(&cell.id);
+    let head = if seg_view.is_some() {
         None
     } else {
-        stop_of(message)
+        crate::store::segments::head_len(message)
     };
-    let mut pieces = pieces(message);
+    let streaming = match seg_view {
+        Some(view) => is_streaming(message) && view.is_last,
+        None => is_streaming(message) && head.is_none(),
+    };
+    let open = expanded(cell, ctx) || streams.keeps_unfolded(&cell.id);
+    let stop = match seg_view {
+        Some(view) if !view.is_last => None,
+        None if head.is_some() => None,
+        _ => stop_of(message),
+    };
+    let mut pieces = match seg_view {
+        Some(view) => view.slice().iter().map(Piece::Block).collect(),
+        None => pieces(message),
+    };
     if let Some(head) = head {
         pieces.truncate(head);
     }
@@ -631,7 +670,7 @@ pub fn layout(
     }
 
     // The row that says the reply is still being written: its own motion, gone when the reply settles.
-    if crate::store::thinking::writing(message) {
+    if cell_is_writing(cell, message, ctx) {
         let row = layout.lines.len();
         layout.lines.push(thinking::writing_row(ctx, width));
         if thinking::shimmer_animation(ctx).is_some() {
@@ -673,7 +712,9 @@ pub fn layout(
             } else {
                 (
                     format!("Error: {detail}"),
-                    theme.style(Token::Error),
+                    theme.style(crate::theme::effects::state_token(
+                        &crate::protocol::UiState::Failed,
+                    )),
                     set.state(&crate::protocol::UiState::Failed),
                 )
             };
@@ -711,9 +752,34 @@ fn fold_text(
     fold(body, &cell.id, ctx, open, RESPONSE_FOLD_ROWS, width)
 }
 
-/// The reply's own motion: the active thinking run's `Thinking…` label shimmers while it streams (the working row
-/// owns the spinner). The run is active when the streaming message ends in thinking blocks with text, as [`layout`]
-/// decides; nothing else in a reply moves.
+fn cell_blocks_and_streaming<'a>(
+    cell: &Cell,
+    message: &'a Message,
+    ctx: &'a Ctx<'_>,
+) -> (bool, Option<&'a [ContentBlock]>) {
+    if let Some(view) = ctx.store.transcript.segment_view(&cell.id) {
+        let streaming = is_streaming(message) && view.is_last;
+        (streaming, view.blocks.get(view.range.clone()))
+    } else {
+        let streaming =
+            is_streaming(message) && crate::store::segments::head_len(message).is_none();
+        (streaming, message.content.as_deref())
+    }
+}
+
+fn cell_active_run(cell: &Cell, message: &Message, ctx: &Ctx<'_>) -> Option<usize> {
+    let (streaming, blocks) = cell_blocks_and_streaming(cell, message, ctx);
+    crate::store::thinking::active_run_in(streaming, blocks?)
+}
+
+fn cell_is_writing(cell: &Cell, message: &Message, ctx: &Ctx<'_>) -> bool {
+    let (streaming, Some(blocks)) = cell_blocks_and_streaming(cell, message, ctx) else {
+        return false;
+    };
+    crate::store::thinking::writing_in(streaming, blocks)
+}
+
+#[cfg(test)]
 pub fn animation(message: &Message, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
     (crate::store::thinking::active_run(message).is_some()
         || crate::store::thinking::writing(message))
@@ -721,7 +787,7 @@ pub fn animation(message: &Message, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
     .flatten()
 }
 
-/// Whether `message` is waiting on an `asset.read` payload for its full body or blocks.
+/// Whether `message` (or its segment slice) is waiting on an `asset.read` payload for its full body or blocks.
 pub fn is_loading_output(message: &Message, ctx: &Ctx<'_>) -> bool {
     if is_streaming(message) {
         return false;
@@ -746,6 +812,29 @@ pub fn is_loading_output(message: &Message, ctx: &Ctx<'_>) -> bool {
         .any(|asset| crate::store::history::is_loading_asset(ctx.store, &asset.id))
 }
 
+fn cell_is_loading_output(cell: &Cell, message: &Message, ctx: &Ctx<'_>) -> bool {
+    if is_loading_output(message, ctx) {
+        return true;
+    }
+    if is_streaming(message) {
+        return false;
+    }
+    let Some(view) = ctx.store.transcript.segment_view(&cell.id) else {
+        return false;
+    };
+    view.blocks
+        .get(view.range.clone())
+        .into_iter()
+        .flatten()
+        .filter_map(|block| match block {
+            ContentBlock::Text(block) => block.full.as_ref(),
+            ContentBlock::Thinking(block) => block.full.as_ref(),
+            ContentBlock::Unsupported(block) => block.full.as_ref(),
+            _ => None,
+        })
+        .any(|asset| crate::store::history::is_loading_asset(ctx.store, &asset.id))
+}
+
 /// Redraws the streaming thinking run's shimmering header in place: the one row `layout` marks `animated`.
 pub fn animated_rows(
     cell: &Cell,
@@ -757,16 +846,20 @@ pub fn animated_rows(
     if old.len() != 1 {
         return None;
     }
-    if crate::store::thinking::writing(message) {
+    if cell_is_writing(cell, message, ctx) {
         return Some(vec![thinking::writing_row(ctx, width)]);
     }
-    let run = crate::store::thinking::active_run(message)?;
+    let run = cell_active_run(cell, message, ctx)?;
     Some(vec![thinking::animated_header(cell, run, ctx, width)?])
 }
 
-pub fn cell_animation(_cell: &Cell, message: &Message, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
-    animation(message, ctx).or_else(|| {
-        is_loading_output(message, ctx)
+pub fn cell_animation(cell: &Cell, message: &Message, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
+    let shimmering = (cell_active_run(cell, message, ctx).is_some()
+        || cell_is_writing(cell, message, ctx))
+    .then(|| thinking::shimmer_animation(ctx))
+    .flatten();
+    shimmering.or_else(|| {
+        cell_is_loading_output(cell, message, ctx)
             .then(|| crate::ui::cells::notice::output_loader_animation(ctx))
             .flatten()
     })

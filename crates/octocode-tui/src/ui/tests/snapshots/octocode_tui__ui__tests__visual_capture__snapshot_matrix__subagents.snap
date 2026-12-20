@@ -14,9 +14,9 @@ expression: text
 | ◐ Agent(audit the footer) · 12s|
 ||
 ||
+||
 | ◐ Running agent: audit the footer                                                              12s|
 |   ◐ Reading src/footer.rs                                                                       3s|
-||
 |╭─── ◐ Reading src/footer.rs · 2 tools (472222h13m) ───────────────────────────────────────────────╮|
 |│                                                                                                  │|
 |╰──────────────────────────────────────────────────────────────────────────────────────────────────╯|

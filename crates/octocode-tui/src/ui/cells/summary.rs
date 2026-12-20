@@ -499,8 +499,11 @@ fn context_row(
         } else {
             CONTEXT_PREVIEW
         };
-        crate::text::truncate(&clip_chars(preview.replace('\t', " ").trim(), limit), limit)
-            .into_owned()
+        crate::text::truncate(
+            &clip_chars(crate::text::expand_tabs(preview, 1).trim(), limit),
+            limit,
+        )
+        .into_owned()
     };
     let rows = wrap_plain(
         &format!("{} {label}: {shown}", glyphs::set().sep.trim()),
@@ -1036,7 +1039,7 @@ mod tests {
     #[test]
     fn a_mail_batch_draws_one_card_per_message_wrapped_to_the_width() {
         let wide = drawn("mail", true, 100);
-        assert!(wide[1].starts_with(" \u{25cf} \u{2709} \u{1f419} ink(implementer) \u{2192} kraken \u{b7} #51 \u{b7} request"), "{wide:?}");
+        assert!(wide[1].starts_with(" \u{25cf} \u{2709} \u{25c8} ink(implementer) \u{2192} kraken \u{b7} #51 \u{b7} request"), "{wide:?}");
         assert!(
             wide.iter()
                 .any(|row| row.starts_with(" \u{25cf} \u{2709} kelp \u{2192} kraken \u{b7} #52"))
@@ -1208,6 +1211,21 @@ mod tests {
         // A cluster that does not fit is dropped whole.
         assert_eq!(clip_chars("👩‍💻👩‍💻", 4), "👩‍💻…");
         assert_eq!(clip_chars("👩‍💻x", 3), "…");
+    }
+
+    #[test]
+    fn wide_previews_clip_by_display_width() {
+        let store = Store::new();
+        let long = "界".repeat(150);
+        let cell = message_cell(json!({
+            "id": "m7", "role": "custom", "customType": "octocode-routing", "label": "routing", "collapse": "context", "complete": true,
+            "text": long
+        }));
+        let rows = rows(&lay(&cell, &store, 60));
+        let joined: String = rows.iter().map(|row| row.trim()).collect();
+        // 100 columns of preview at most: 49 double-width characters and the ellipsis.
+        assert!(joined.matches('界').count() <= 50, "{rows:?}");
+        assert!(joined.ends_with('…'), "{rows:?}");
     }
 
     #[test]

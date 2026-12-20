@@ -8,7 +8,8 @@ pub(super) fn render_transcript(ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, vie
     let store = ctx.store;
     // An `always` scrollbar keeps its column: the cells lay out one column narrower (`ScrollView.getContentWidth`),
     // so it never covers text. `auto` draws over the last column while it shows.
-    let always = store.session.meta.settings.interaction.scrollbar == "always";
+    let always =
+        view.inline.is_none() && store.session.meta.settings.interaction.scrollbar == "always";
     let body = if always && area.width > 1 {
         Rect {
             width: area.width - 1,
@@ -28,9 +29,10 @@ pub(super) fn render_transcript(ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, vie
         epoch: store.transcript.layout_epoch,
         expand_all: store.transcript.expand_all,
         thinking_hidden: store.transcript.thinking_hidden,
-        dragging: view.transcript.selection.dragging,
+        streaming: store.session.streaming,
+        lists_background_work: store.session.lists_background_work(),
     };
-    // A drag freezes the layout cache (its heights are read at any revision): nothing is kept across it.
+    // LayoutCache::begin_frame(dragging) already freezes visible layouts in O(1) without rebuilding Heights.
     let memo = view
         .transcript
         .memo
@@ -120,7 +122,25 @@ pub(super) fn render_transcript(ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, vie
         } else {
             st.selection_layout = None;
         }
+        let old_width = st.viewport.width;
+        if old_width > 0
+            && old_width != width
+            && !st.scroll.follow
+            && let Some(anchor) = &mut st.scroll.anchor
+            && anchor.offset > 0
+        {
+            anchor.offset =
+                ((anchor.offset as f64) * f64::from(old_width) / f64::from(width)).round() as i64;
+        }
         st.viewport = body;
+        if st
+            .last_theme
+            .as_ref()
+            .is_none_or(|(rev, _)| *rev != store.app.theme_rev)
+        {
+            st.last_theme = Some((store.app.theme_rev, ctx.theme.clone()));
+        }
+        st.last_screen_reader = ctx.screen_reader;
         if store.transcript.search_seq != st.search.seen_seq {
             st.search.seen_seq = store.transcript.search_seq;
             st.search.open();
@@ -131,7 +151,8 @@ pub(super) fn render_transcript(ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, vie
         if st.wheel.has_pending() {
             let ms = st.millis(now);
             let (direction, lines) = st.wheel.take_pending(ms);
-            st.scroll.scroll(i64::from(direction) * lines);
+            let actions = st.scroll_request(i64::from(direction) * lines, store);
+            st.pending_actions.extend(actions);
             if st.wheel.has_pending() {
                 wakes.push(scroll::WHEEL_FRAME);
             }
@@ -140,6 +161,54 @@ pub(super) fn render_transcript(ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, vie
             let lines = st.auto_scroll.tick(now);
             st.scroll.scroll(lines);
             wakes.push(scroll::AUTO_SCROLL_INTERVAL);
+        }
+
+        // Keep an anchored streaming cell unfolded across `MessageCompleted`, and compensate `Anchor.offset` when
+        // `clip_markdown_budget` advances `coarse_start` on the anchored cell.
+        if !st.scroll.follow
+            && let Some(anchor) = &mut st.scroll.anchor
+            && let Ok(anchor_idx) = find_cell(cells, &anchor.id, anchor.key)
+        {
+            let cell = cells.at(anchor_idx);
+            let is_streaming_cell = cell.message().is_some_and(|m| {
+                m.role == "assistant"
+                    && cells::assistant::is_streaming(m)
+                    && store.transcript.segment_view(&cell.id).map_or_else(
+                        || crate::store::segments::head_len(m).is_none(),
+                        |v| v.is_last,
+                    )
+            });
+            if is_streaming_cell {
+                st.reading_stream_cell =
+                    Some((cell.id.clone(), cell.toggled, store.transcript.expand_all));
+            } else if let Some((ref kept_id, prev_toggled, prev_expand_all)) =
+                st.reading_stream_cell
+                && (kept_id != &cell.id
+                    || prev_toggled != cell.toggled
+                    || prev_expand_all != store.transcript.expand_all)
+            {
+                st.reading_stream_cell = None;
+            }
+            st.cache
+                .set_keep_unfolded(st.reading_stream_cell.as_ref().map(|(id, _, _)| id.clone()));
+            let layout = st.cache.get(cell, ctx, width);
+            let cur_clipped = layout.clipped_head_lines;
+            if let Some((ref prev_id, prev_clipped)) = st.anchor_clipped_head
+                && prev_id == &anchor.id
+                && cur_clipped > prev_clipped
+            {
+                let delta = if prev_clipped == 0 {
+                    cur_clipped.saturating_sub(1)
+                } else {
+                    cur_clipped - prev_clipped
+                };
+                anchor.offset = (anchor.offset - i64::try_from(delta).unwrap_or(0)).max(0);
+            }
+            st.anchor_clipped_head = Some((anchor.id.clone(), cur_clipped));
+        } else {
+            st.reading_stream_cell = None;
+            st.anchor_clipped_head = None;
+            st.cache.set_keep_unfolded(None);
         }
 
         let mut heights = measurement::for_frame(st, cells, ctx, width, header, memo, content_seq);
@@ -170,6 +239,28 @@ pub(super) fn render_transcript(ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, vie
             fraction_position,
             &mut measure,
         );
+        // If `resolve_scroll` just disengaged `follow` onto a streaming assistant cell on this frame, record it now
+        // so `MessageCompleted` before the next frame still keeps it unfolded.
+        if !st.scroll.follow
+            && st.reading_stream_cell.is_none()
+            && let Some(anchor) = &st.scroll.anchor
+            && let Ok(anchor_idx) = find_cell(cells, &anchor.id, anchor.key)
+        {
+            let cell = cells.at(anchor_idx);
+            let is_streaming_cell = cell.message().is_some_and(|m| {
+                m.role == "assistant"
+                    && cells::assistant::is_streaming(m)
+                    && store.transcript.segment_view(&cell.id).map_or_else(
+                        || crate::store::segments::head_len(m).is_none(),
+                        |v| v.is_last,
+                    )
+            });
+            if is_streaming_cell {
+                st.reading_stream_cell =
+                    Some((cell.id.clone(), cell.toggled, store.transcript.expand_all));
+                st.cache.set_keep_unfolded(Some(cell.id.clone()));
+            }
+        }
         (pos, heights)
     };
     for wake in wakes {
@@ -200,30 +291,7 @@ pub(super) fn render_transcript(ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, vie
             banner_drawn = true;
         }
         if history_row {
-            let key = store.keymap.shortcut_text(cmd::LOAD_EARLIER);
-            let key = if key == "unbound" {
-                String::new()
-            } else {
-                format!(" or {key}")
-            };
-            let set = crate::theme::glyphs::set();
-            let text = truncate(
-                &format!(
-                    " {} Earlier entries not shown{}scroll up{key} to load earlier",
-                    set.arrow_up, set.sep
-                ),
-                usize::from(width),
-            )
-            .into_owned();
-            let row = body_top + (header - 1 - skipped);
-            if row < body_bottom {
-                buf.set_line(
-                    body.x,
-                    u16::try_from(row).unwrap_or(body.y),
-                    &Line::from(Span::styled(text, ctx.theme.style(Token::Dim))),
-                    width,
-                );
-            }
+            draw_history_row(ctx, body, body_top + (header - 1 - skipped), buf);
         }
         screen_y += rows;
     }
@@ -280,6 +348,9 @@ pub(super) fn render_transcript(ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, vie
         .row_of(pos)
         .min(total.saturating_sub(usize::from(body.height)));
     let following = view.transcript.scroll.follow;
+    let tail_rev = count
+        .checked_sub(1)
+        .map(|last| (cells.at(last).id.clone(), cells.at(last).rev));
     // Partial measurements and the unknown-cell index survive the next scroll or streamed update.
     view.transcript.memo = Some(FrameMemo {
         key,
@@ -294,8 +365,11 @@ pub(super) fn render_transcript(ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, vie
         st.max_scroll = total.saturating_sub(usize::from(body.height));
         st.at_top = pos == scroll::top(header);
         st.last_top = (pos.idx, usize::try_from(pos.off.max(0)).unwrap_or(0));
+        let rows_below = total.saturating_sub(top_row + usize::from(body.height));
         st.arrivals
             .track(following, top_row, total, usize::from(body.height), basis);
+        st.arrivals
+            .track_cells(following, count, tail_rev, rows_below, all_known);
         // A drag held past an end that cannot move further stops ticking until the pointer moves again.
         let direction = st.auto_scroll.direction();
         if (direction < 0 && st.at_top) || (direction > 0 && following) {
@@ -322,8 +396,50 @@ pub(super) fn render_transcript(ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, vie
     );
     paint_flashes(ctx, area, buf, view);
     paint_search_box(ctx, area, buf, view);
+    if store.transcript.cells().len() > crate::store::transcript::MAX_LIVE_CELLS
+        && view.transcript.scroll.follow
+        && view.transcript.selection.is_empty()
+        && !view.transcript.search.open
+    {
+        view.transcript
+            .pending_actions
+            .push(Action::Transcript(TranscriptAction::PruneLiveWindow));
+    }
+    trim_caches(ctx, view);
+}
 
-    // Cache bounds: layouts of cells far from the view go first; a selection's cells stay.
+/// The `↑ Earlier entries not shown` row at screen row `row`, when it falls inside `body`.
+fn draw_history_row(ctx: &Ctx<'_>, body: Rect, row: i64, buf: &mut Buffer) {
+    if row >= i64::from(body.bottom()) {
+        return;
+    }
+    let key = ctx.store.keymap.shortcut_text(cmd::LOAD_EARLIER);
+    let key = if key == "unbound" {
+        String::new()
+    } else {
+        format!(" or {key}")
+    };
+    let set = crate::theme::glyphs::set();
+    let text = truncate(
+        &format!(
+            " {} Earlier entries not shown{}scroll up{key} to load earlier",
+            set.arrow_up, set.sep
+        ),
+        usize::from(body.width),
+    )
+    .into_owned();
+    buf.set_line(
+        body.x,
+        u16::try_from(row).unwrap_or(body.y),
+        &Line::from(Span::styled(text, ctx.theme.style(Token::Dim))),
+        body.width,
+    );
+}
+
+/// Cache bounds: layouts of cells far from the view go first; a selection's cells stay.
+fn trim_caches(ctx: &Ctx<'_>, view: &mut ViewState) {
+    let store = ctx.store;
+    let all = store.transcript.cells();
     let range = view
         .transcript
         .selection

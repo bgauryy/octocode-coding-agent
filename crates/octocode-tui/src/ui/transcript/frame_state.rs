@@ -11,7 +11,8 @@ pub(super) struct LayoutKey {
     pub(super) epoch: u64,
     pub(super) expand_all: bool,
     pub(super) thinking_hidden: bool,
-    pub(super) dragging: bool,
+    pub(super) streaming: bool,
+    pub(super) lists_background_work: bool,
 }
 
 /// `LayoutKey` and the rows above the first cell (the banner and the history row).

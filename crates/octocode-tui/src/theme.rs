@@ -104,7 +104,12 @@ pub fn contrast_reference(appearance: Appearance) -> Rgb {
 /// The key semantic tokens take their hand-picked ANSI colour in 16 colours (`ansi16::reduce`).
 fn pin_ansi16(raw: &[ThemeColor], colors: &mut [Color], appearance: Appearance) {
     for &token in Token::ALL {
-        if let ThemeColor::Rgb(rgb) = raw[token.index()]
+        let rgb = match raw[token.index()] {
+            ThemeColor::Rgb(rgb) => Some(rgb),
+            ThemeColor::Indexed(index) if index >= 16 => Some(indexed_to_rgb(index)),
+            _ => None,
+        };
+        if let Some(rgb) = rgb
             && let Some(index) = ansi16::reduce(token, rgb, appearance)
         {
             colors[token.index()] = color_mode::degrade(Color::Indexed(index), ColorMode::Ansi16);
@@ -112,10 +117,34 @@ fn pin_ansi16(raw: &[ThemeColor], colors: &mut [Color], appearance: Appearance) 
     }
 }
 
-/// The colour reduction to 256 colours moves a colour to the nearest cube entry, which can cost it its contrast. A
-/// foreground token whose reduced colour falls under its floor on the terminal background or on a band it is drawn on
-/// takes the nearest palette colour that holds instead.
-fn keep_readable(raw: &[ThemeColor], colors: &mut [Color], terminal_background: Rgb) {
+/// Surface tokens that must stay visually distinct from the terminal background in 256-colour mode.
+const SEPARATED_SURFACES: [Token; 4] = [
+    Token::SelectedBg,
+    Token::UserMessageBg,
+    Token::CustomMessageBg,
+    Token::SearchMatchBg,
+];
+
+/// Ensures painted surface bands in 256-colour mode never collapse onto the terminal background index or within
+/// `SURFACE_MIN_DELTA_L` lightness of it.
+fn separate_surfaces_ansi256(raw: &[ThemeColor], colors: &mut [Color], terminal_background: Rgb) {
+    for token in SEPARATED_SURFACES {
+        if let ThemeColor::Rgb(rgb) = raw[token.index()] {
+            colors[token.index()] =
+                Color::Indexed(oklab::rgb_to_ansi256_surface(rgb, terminal_background));
+        }
+    }
+}
+
+/// Enforces WCAG contrast floors for every foreground token against the terminal background and every band in
+/// `Token::bands()`. In `Ansi256`, picks the OKLab-nearest palette entry (`16..=255`) that holds; in `TrueColor`,
+/// preserves OKLCH hue/chroma while shifting lightness by the minimum amount needed (no-op when contrast already holds).
+fn keep_readable(
+    raw: &[ThemeColor],
+    colors: &mut [Color],
+    mode: ColorMode,
+    terminal_background: Rgb,
+) {
     let band_rgb = |colors: &[Color], band: Token| match raw[band.index()] {
         ThemeColor::Default => None,
         _ => color_mode::color_rgb(colors[band.index()]),
@@ -141,7 +170,14 @@ fn keep_readable(raw: &[ThemeColor], colors: &mut [Color], terminal_background: 
             against.push((terminal_background, floor));
         }
         if !against.is_empty() {
-            colors[token.index()] = Color::Indexed(oklab::rgb_to_ansi256_readable(rgb, &against));
+            colors[token.index()] = match mode {
+                ColorMode::Ansi256 => Color::Indexed(oklab::rgb_to_ansi256_readable(rgb, &against)),
+                ColorMode::TrueColor => {
+                    let adjusted = oklab::rgb_readable(rgb, &against);
+                    Color::Rgb(adjusted.0, adjusted.1, adjusted.2)
+                }
+                ColorMode::Ansi16 | ColorMode::NoColor => colors[token.index()],
+            };
         }
     }
 }
@@ -294,11 +330,14 @@ pub struct Theme {
     selected: Option<Gradient>,
     rule: Option<Gradient>,
     search_match: Option<Gradient>,
-    /// Pre-computed `BrandRamp` styles for 10-frame (`Braille`/`Snake`), 6-frame (`Pulse`) and 4-frame
-    /// (`Sparkle`/`Phase`/ASCII) loader families.
+    /// Pre-computed `BrandRamp` styles for 10-frame (`Braille`/`Snake`), 8-frame (`Orbit`), 6-frame (`Pulse`) and
+    /// 4-frame (`Sparkle`/`Phase`/ASCII) loader families.
     brand_spinner: Vec<Style>,
+    brand_spinner_orbit: Vec<Style>,
     brand_spinner_pulse: Vec<Style>,
     brand_spinner_ascii: Vec<Style>,
+    /// Pre-baked 9-level thinking shimmer LUT (`ThinkingText` -> `Accent`); `None` when colours cannot blend.
+    shimmer_thinking: Option<[Color; 9]>,
 }
 
 impl Default for Theme {
@@ -574,10 +613,20 @@ impl Theme {
             pin_ansi16(&raw, &mut colors, appearance);
         }
         if mode == ColorMode::Ansi256 {
+            separate_surfaces_ansi256(&raw, &mut colors, background);
+        }
+        if mode == ColorMode::Ansi256
+            || (mode == ColorMode::TrueColor
+                && (terminal.background.is_some() || terminal.foreground.is_some()))
+        {
             let reference = terminal
                 .background
                 .unwrap_or_else(|| contrast_reference(appearance));
-            keep_readable(&raw, &mut colors, reference);
+            keep_readable(&raw, &mut colors, mode, reference);
+        }
+        let mut dim = dim;
+        if mode == ColorMode::NoColor || colors[Token::Dim.index()] == Color::Reset {
+            dim[Token::Dim.index()] = true;
         }
         let mut theme = Self {
             name,
@@ -593,8 +642,10 @@ impl Theme {
             rule: None,
             search_match: None,
             brand_spinner: Vec::new(),
+            brand_spinner_orbit: Vec::new(),
             brand_spinner_pulse: Vec::new(),
             brand_spinner_ascii: Vec::new(),
+            shimmer_thinking: None,
         };
         theme.selected = theme.build_selected_gradient();
         theme.rule = theme.build_rule_gradient();
@@ -606,8 +657,10 @@ impl Theme {
                 .collect::<Vec<_>>()
         };
         theme.brand_spinner = styles(glyphs::SPINNER.len());
+        theme.brand_spinner_orbit = styles(glyphs::ORBIT.len());
         theme.brand_spinner_pulse = styles(glyphs::PULSE.len());
         theme.brand_spinner_ascii = styles(glyphs::SPINNER_ASCII.len());
+        theme.shimmer_thinking = theme.build_shimmer_thinking();
         theme
     }
 
@@ -750,12 +803,40 @@ impl Theme {
         self.mode != ColorMode::NoColor && self.raw(token) != ThemeColor::Default
     }
 
-    /// The concrete colour of a token that can blend: not a palette index, which follows the terminal's palette.
-    fn blendable(&self, token: Token) -> Option<Rgb> {
+    /// The concrete colour of a token that can blend: not a palette index (which follows the terminal's palette),
+    /// and only in colour modes that support blending (`TrueColor` and `Ansi256`).
+    pub(crate) fn blendable(&self, token: Token) -> Option<Rgb> {
+        if !self.mode.can_blend() {
+            return None;
+        }
         match self.raw(token) {
             ThemeColor::Indexed(_) => None,
             _ => Some(self.concrete(token)),
         }
+    }
+
+    /// Blends `color` into `base` by `amount` in sRGB and degrades to the active `ColorMode`.
+    pub fn tint_rgb(&self, base: Rgb, color: Rgb, amount: f32) -> Color {
+        self.degrade_rgb(mix_srgb(base, color, amount))
+    }
+
+    /// Prompt editor border token for the active model thinking level: `ThinkingOff..ThinkingMax` when known,
+    /// and `Token::Accent` when unset (Q1 default).
+    pub fn prompt_border_token(thinking_level: Option<&crate::protocol::ThinkingLevel>) -> Token {
+        thinking_level
+            .and_then(Token::for_thinking_level)
+            .unwrap_or(Token::Accent)
+    }
+
+    fn build_shimmer_thinking(&self) -> Option<[Color; 9]> {
+        let base = self.blendable(Token::ThinkingText)?;
+        let peak = self.blendable(Token::Accent)?;
+        Some(effects::build_shimmer_lut(base, peak, self.mode))
+    }
+
+    /// Pre-baked 9-level thinking shimmer colour LUT (`None` when colours cannot blend).
+    pub fn shimmer_colors(&self) -> Option<&[Color; 9]> {
+        self.shimmer_thinking.as_ref()
     }
 
     // -----------------------------------------------------------------------------------------------------------
@@ -800,10 +881,12 @@ impl Theme {
     }
 
     /// The style of frame `index` of a `count`-frame brand spinner (`spinnerFrames`), cached for 10-frame
-    /// (`Braille`/`Snake`), 6-frame (`Pulse`) and 4-frame (`Sparkle`/`Phase`/ASCII) sets.
+    /// (`Braille`/`Snake`), 8-frame (`Orbit`), 6-frame (`Pulse`) and 4-frame (`Sparkle`/`Phase`/ASCII) sets.
     pub fn brand_spinner_style(&self, index: usize, count: usize) -> Style {
         let cached = if count == self.brand_spinner.len() {
             &self.brand_spinner
+        } else if count == self.brand_spinner_orbit.len() {
+            &self.brand_spinner_orbit
         } else if count == self.brand_spinner_pulse.len() {
             &self.brand_spinner_pulse
         } else if count == self.brand_spinner_ascii.len() {
@@ -1580,5 +1663,66 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn orbit_and_shimmer_luts_are_prebaked_and_ansi_emits_no_rgb() {
+        let dark = Theme::octocode_dark(ColorMode::TrueColor);
+        let ramp = BrandRamp::from_theme(&dark);
+        assert!(ramp.blends());
+        assert_eq!(dark.brand_spinner_orbit.len(), glyphs::ORBIT.len());
+        for frame in 0..glyphs::ORBIT.len() {
+            assert_eq!(
+                dark.brand_spinner_style(frame, glyphs::ORBIT.len()),
+                ramp.frame_style(frame, glyphs::ORBIT.len())
+            );
+        }
+        assert!(dark.shimmer_colors().is_some());
+
+        let ansi = Theme::builtin("octocode-ansi", ColorMode::TrueColor).unwrap();
+        assert!(!BrandRamp::from_theme(&ansi).blends());
+        assert!(ansi.shimmer_colors().is_none());
+        for frame in 0..glyphs::ORBIT.len() {
+            let style = ansi.brand_spinner_style(frame, glyphs::ORBIT.len());
+            assert!(
+                !matches!(style.fg, Some(Color::Rgb(..))),
+                "octocode-ansi Orbit frame {frame} emitted Color::Rgb: {:?}",
+                style.fg
+            );
+        }
+    }
+
+    #[test]
+    fn prompt_border_token_reflects_thinking_level() {
+        use crate::protocol::ThinkingLevel;
+        assert_eq!(Theme::prompt_border_token(None), Token::Accent);
+        assert_eq!(
+            Theme::prompt_border_token(Some(&ThinkingLevel::Off)),
+            Token::ThinkingOff
+        );
+        assert_eq!(
+            Theme::prompt_border_token(Some(&ThinkingLevel::Minimal)),
+            Token::ThinkingMinimal
+        );
+        assert_eq!(
+            Theme::prompt_border_token(Some(&ThinkingLevel::Low)),
+            Token::ThinkingLow
+        );
+        assert_eq!(
+            Theme::prompt_border_token(Some(&ThinkingLevel::Medium)),
+            Token::ThinkingMedium
+        );
+        assert_eq!(
+            Theme::prompt_border_token(Some(&ThinkingLevel::High)),
+            Token::ThinkingHigh
+        );
+        assert_eq!(
+            Theme::prompt_border_token(Some(&ThinkingLevel::Xhigh)),
+            Token::ThinkingXhigh
+        );
+        assert_eq!(
+            Theme::prompt_border_token(Some(&ThinkingLevel::Max)),
+            Token::ThinkingMax
+        );
     }
 }

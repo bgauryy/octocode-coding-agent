@@ -127,14 +127,16 @@ impl LazyHostSpec {
     /// Spawns the Node host over a fresh Unix socketpair, returning our end's raw fd for `ipc::connect_fd`.
     pub fn spawn_now(&self) -> Result<i32, String> {
         let (ours, theirs) = socketpair().map_err(|error| error.to_string())?;
-        let (host, started, out, err) = spawn_host_process(&self.node, &self.cli, &self.argv, &ours, theirs)
-            .map_err(|error| {
-                format!(
-                    "octocode: cannot start {}: {}",
-                    self.node.display(),
-                    spawn_hint(&error)
-                )
-            })?;
+        let (host, started, out, err) = spawn_host_process(
+            &self.node, &self.cli, &self.argv, &ours, theirs,
+        )
+        .map_err(|error| {
+            format!(
+                "octocode: cannot start {}: {}",
+                self.node.display(),
+                spawn_hint(&error)
+            )
+        })?;
         let mut slot = self
             .spawned
             .lock()

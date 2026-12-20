@@ -2,15 +2,26 @@
 
 use super::*;
 
+/// The derived action words, and whether they are generic (`Working`, `Thinking`, `Writing`: no running tool names
+/// what happens), so a live checklist row may name the action instead.
+pub(super) struct LiveAction {
+    pub text: String,
+    pub generic: bool,
+}
+
 /// Plain-words fallback when the host has not sent an explicit `working_message` or `phase.words`: inspects the
 /// active turn's cells for running tools, streaming thinking or streaming prose, plus live tool/token count.
-pub(super) fn derive_live_action(store: &crate::store::Store) -> String {
+pub(super) fn derive_live_action(store: &crate::store::Store) -> LiveAction {
+    let generic = |text: &str| LiveAction {
+        text: text.to_string(),
+        generic: true,
+    };
     use crate::protocol::{ContentBlock, ToolStatus};
     use crate::store::transcript::CellBody;
 
     let cells = store.transcript.cells();
     if cells.is_empty() {
-        return "Working".to_string();
+        return generic("Working");
     }
     let turn_start = cells
         .iter()
@@ -18,7 +29,7 @@ pub(super) fn derive_live_action(store: &crate::store::Store) -> String {
         .map_or(0, |idx| idx + 1);
     let turn_cells = cells.get(turn_start..).unwrap_or(&[]);
     if turn_cells.is_empty() {
-        return "Thinking".to_string();
+        return generic("Thinking");
     }
 
     let mut turn_tools = 0u64;
@@ -75,13 +86,17 @@ pub(super) fn derive_live_action(store: &crate::store::Store) -> String {
     };
 
     let sep = glyphs::set().sep;
-    if turn_tools > 0 {
+    let text = if turn_tools > 0 {
         format!("{action}{sep}{}", crate::text::plural(turn_tools, "tool"))
     } else if streamed_chars > 0 {
         let est_tokens = (streamed_chars as u64).div_ceil(4).max(1);
         format!("{action}{sep}~{} tok", format_tokens(est_tokens))
     } else {
         action
+    };
+    LiveAction {
+        text,
+        generic: last_running_tool.is_none(),
     }
 }
 

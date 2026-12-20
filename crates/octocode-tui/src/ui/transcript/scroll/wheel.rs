@@ -79,31 +79,42 @@ impl WheelAccelerator {
     }
 
     /// Lines for a wheel event in `direction` (-1 up, 1 down) at `now` ms: 0 once the frame's cap is reached.
+    #[cfg(test)]
     pub fn next(&mut self, direction: i8, now: f64) -> i64 {
-        if let WheelLines::Fixed(lines) = self.lines {
-            return i64::from(lines.max(1));
-        }
-        let gap = now - self.last_time;
-        let same_read = direction == self.last_direction && gap < SAME_READ_MS;
-        let pace;
-        if same_read {
-            self.read_events += 1;
-            pace = self.read_gap.min(NOTCH_GAP_MS) / f64::from(self.read_events);
-        } else {
-            pace = gap / f64::from(self.read_events.max(1));
-            self.read_gap = gap;
-            self.read_events = 1;
-        }
-        let lines = if self.accelerate {
-            self.notch(direction, now, gap)
-        } else {
-            self.flick(direction, now, gap, pace)
+        self.next_scaled(direction, now, 1)
+    }
+
+    /// Like [`Self::next`], applying `multiplier` (e.g. `ALT_WHEEL_MULTIPLIER`) *before* `limit_frame` capping so
+    /// held-back lines preserve the multiplier and `WheelLines::Fixed` also respects `MAX_FRAME_LINES`.
+    pub fn next_scaled(&mut self, direction: i8, now: f64, multiplier: i64) -> i64 {
+        let scale = multiplier.max(1);
+        let raw_lines = match self.lines {
+            WheelLines::Fixed(lines) => i64::from(lines.max(1)),
+            WheelLines::Auto => {
+                let gap = now - self.last_time;
+                let same_read = direction == self.last_direction && gap < SAME_READ_MS;
+                let pace;
+                if same_read {
+                    self.read_events += 1;
+                    pace = self.read_gap.min(NOTCH_GAP_MS) / f64::from(self.read_events);
+                } else {
+                    pace = gap / f64::from(self.read_events.max(1));
+                    self.read_gap = gap;
+                    self.read_events = 1;
+                }
+                if self.accelerate {
+                    self.notch(direction, now, gap)
+                } else {
+                    self.flick(direction, now, gap, pace)
+                }
+            }
         };
+        let lines = raw_lines.saturating_mul(scale);
         if direction != self.pending_direction {
             self.pending = 0;
         }
         self.pending_direction = direction;
-        self.limit_frame(lines + self.pending, now)
+        self.limit_frame(lines.saturating_add(self.pending), now)
     }
 
     /// Moves the lines the frame cap held back, as far as the frame at `now` allows.

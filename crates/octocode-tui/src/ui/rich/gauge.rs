@@ -51,15 +51,11 @@ pub fn clamp_ratio(ratio: f64) -> f64 {
     }
 }
 
-pub fn tone_token(tone: Option<&Tone>) -> Token {
-    crate::ui::design::tone_token(tone, Token::Accent)
-}
-
 impl GaugeBlock {
     /// The tone: the host's, else the footer thresholds on the ratio.
     fn token(&self, ratio: f64) -> Token {
         match &self.tone {
-            Some(tone) => tone_token(Some(tone)),
+            Some(tone) => crate::ui::design::tone_token(Some(tone), Token::Accent),
             None => {
                 let shown = js_round(ratio * 100.0);
                 if shown > DEFAULT_ALARM_PERCENT {

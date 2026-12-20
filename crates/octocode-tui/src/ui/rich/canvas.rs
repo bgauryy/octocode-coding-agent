@@ -17,7 +17,7 @@ use crate::text::truncate;
 use crate::theme::Token;
 use crate::ui::component::Ctx;
 
-use super::gauge::tone_token;
+use crate::ui::design::tone_token;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "shape", rename_all = "camelCase")]
@@ -103,7 +103,7 @@ impl CanvasBlock {
         let color = |tone: &Option<Tone>| {
             ctx.theme.fg(tone
                 .as_ref()
-                .map_or(Token::Accent, |tone| tone_token(Some(tone))))
+                .map_or(Token::Accent, |tone| tone_token(Some(tone), Token::Accent)))
         };
         let marker = match self.marker.as_deref() {
             Some("dot") => Marker::Dot,
@@ -161,10 +161,9 @@ impl CanvasBlock {
                                 *y,
                                 Span::styled(
                                     label.into_owned(),
-                                    ctx.theme.style(
-                                        tone.as_ref()
-                                            .map_or(Token::Text, |tone| tone_token(Some(tone))),
-                                    ),
+                                    ctx.theme.style(tone.as_ref().map_or(Token::Text, |tone| {
+                                        tone_token(Some(tone), Token::Accent)
+                                    })),
                                 ),
                             );
                         }

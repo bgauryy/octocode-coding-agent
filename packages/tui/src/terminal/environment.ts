@@ -1,6 +1,4 @@
-import * as fs from "node:fs";
-import * as path from "node:path";
-import { PASTE_IDLE_TIMEOUT_MS } from "../stdin-buffer.ts";
+const PASTE_IDLE_TIMEOUT_MS = 500;
 
 const DEFAULT_ESCAPE_TIMEOUT_MS = 10;
 const DEFAULT_SSH_ESCAPE_TIMEOUT_MS = 100;
@@ -52,22 +50,4 @@ export function resolveEscapeTimeoutMs(env: NodeJS.ProcessEnv = process.env): nu
  */
 export function resolvePasteTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
 	return resolveTimeoutMs(env, "OCTOCODE_TUI_PASTE_TIMEOUT", PASTE_IDLE_TIMEOUT_MS, DEFAULT_SSH_PASTE_TIMEOUT_MS);
-}
-
-/**
- * Where `OCTOCODE_TUI_WRITE_LOG` sends a copy of everything written: a timestamped file when it names
- * an existing directory, else the path itself. Empty when the variable is unset.
- */
-export function resolveWriteLogPath(env: string = process.env.OCTOCODE_TUI_WRITE_LOG || ""): string {
-	if (!env) return "";
-	try {
-		if (fs.statSync(env).isDirectory()) {
-			const now = new Date();
-			const ts = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}_${String(now.getHours()).padStart(2, "0")}-${String(now.getMinutes()).padStart(2, "0")}-${String(now.getSeconds()).padStart(2, "0")}`;
-			return path.join(env, `tui-${ts}-${process.pid}.log`);
-		}
-	} catch {
-		// Not an existing directory - use as-is (file path)
-	}
-	return env;
 }

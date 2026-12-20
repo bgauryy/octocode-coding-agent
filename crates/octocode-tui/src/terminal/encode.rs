@@ -35,15 +35,27 @@ pub fn encode_key(key: &KeyEvent) -> Option<String> {
                 '[' => prefix("\x1b".to_string()),
                 '\\' => prefix("\x1c".to_string()),
                 ']' => prefix("\x1d".to_string()),
+                '^' => prefix("\x1e".to_string()),
+                '_' | '/' => prefix("\x1f".to_string()),
                 _ => return None,
             }
         }
         KeyCode::Char(ch) => prefix(ch.to_string()),
+        KeyCode::Enter if shift || ctrl => format!("\x1b[13;{param}u"),
         KeyCode::Enter => prefix("\r".to_string()),
+        KeyCode::BackTab => {
+            if alt || ctrl {
+                let backtab_param = 1 + 1 + 2 * u8::from(alt) + 4 * u8::from(ctrl);
+                format!("\x1b[9;{backtab_param}u")
+            } else {
+                "\x1b[Z".to_string()
+            }
+        }
+        KeyCode::Tab if alt || ctrl => format!("\x1b[9;{param}u"),
         KeyCode::Tab if shift => "\x1b[Z".to_string(),
-        KeyCode::BackTab => "\x1b[Z".to_string(),
-        KeyCode::Tab => prefix("\t".to_string()),
+        KeyCode::Tab => "\t".to_string(),
         KeyCode::Esc => prefix("\x1b".to_string()),
+        KeyCode::Backspace if ctrl || shift => format!("\x1b[127;{param}u"),
         KeyCode::Backspace => prefix("\x7f".to_string()),
         KeyCode::Up => csi('A'),
         KeyCode::Down => csi('B'),
@@ -123,5 +135,49 @@ mod tests {
             Some("\x1b[15~")
         );
         assert_eq!(press(KeyCode::Char('1'), KeyModifiers::CONTROL), None);
+    }
+
+    #[test]
+    fn encodes_modified_enter_backspace_backtab_and_ctrl_punctuation() {
+        assert_eq!(
+            press(KeyCode::Enter, KeyModifiers::SHIFT).as_deref(),
+            Some("\x1b[13;2u")
+        );
+        assert_eq!(
+            press(KeyCode::Enter, KeyModifiers::CONTROL).as_deref(),
+            Some("\x1b[13;5u")
+        );
+        assert_ne!(
+            press(KeyCode::Enter, KeyModifiers::SHIFT),
+            press(KeyCode::Enter, KeyModifiers::NONE)
+        );
+        assert_ne!(
+            press(KeyCode::Enter, KeyModifiers::CONTROL),
+            press(KeyCode::Enter, KeyModifiers::NONE)
+        );
+        assert_eq!(
+            press(KeyCode::Backspace, KeyModifiers::CONTROL).as_deref(),
+            Some("\x1b[127;5u")
+        );
+        assert_eq!(
+            press(KeyCode::BackTab, KeyModifiers::ALT).as_deref(),
+            Some("\x1b[9;4u")
+        );
+        assert_eq!(
+            press(KeyCode::BackTab, KeyModifiers::ALT | KeyModifiers::SHIFT).as_deref(),
+            Some("\x1b[9;4u")
+        );
+        assert_eq!(
+            press(KeyCode::Char('/'), KeyModifiers::CONTROL).as_deref(),
+            Some("\x1f")
+        );
+        assert_eq!(
+            press(KeyCode::Char('_'), KeyModifiers::CONTROL).as_deref(),
+            Some("\x1f")
+        );
+        assert_eq!(
+            press(KeyCode::Char('^'), KeyModifiers::CONTROL).as_deref(),
+            Some("\x1e")
+        );
     }
 }

@@ -259,7 +259,7 @@ fn a_secret_input_draws_stars_and_answers_the_typed_text() {
 }
 
 #[test]
-fn an_input_types_wide_text_and_answers_its_value_without_a_placeholder() {
+fn an_input_types_wide_text_and_answers_its_value_with_a_placeholder() {
     for (width, height) in [(100, 30), (50, 20), (30, 14)] {
         let mut rig = Rig::new(width, height);
         rig.request(json!({ "id": "i1", "method": "input", "title": "Name it", "placeholder": "type here" }));
@@ -267,12 +267,13 @@ fn an_input_types_wide_text_and_answers_its_value_without_a_placeholder() {
         let screen = rig.screen();
         assert!(screen.contains("Name it"), "{screen}");
         assert!(
-            !screen.contains("type here"),
-            "the Node dialog ignores placeholder"
+            screen.contains("type here"),
+            "placeholder should be shown when empty: {screen}"
         );
         rig.type_text("日本語 ok");
         rig.draw();
         assert!(rig.screen().contains("日本語 ok"), "{}", rig.screen());
+        assert!(!rig.screen().contains("type here"), "{}", rig.screen());
         rig.key(KeyCode::Enter);
         assert_eq!(
             rig.responses()[0].answer,

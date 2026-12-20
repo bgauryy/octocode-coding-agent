@@ -112,15 +112,11 @@ impl ThinkingSpans {
     }
 }
 
-/// The index (among runs with text) of the thinking run `message` is still streaming: the message streams and its
-/// last blocks are thinking with text. Runs are consecutive thinking blocks, as the thinking cell counts them.
-pub fn active_run(message: &Message) -> Option<usize> {
-    if !(message.status == Some(MessageStatus::Streaming) || !message.complete)
-        || super::segments::head_len(message).is_some()
-    {
+/// The index (among runs with text) of the thinking run actively streaming inside `content` slices.
+pub fn active_run_in(streaming: bool, content: &[ContentBlock]) -> Option<usize> {
+    if !streaming {
         return None;
     }
-    let content = message.content.as_ref()?;
     // The live end: the last block that is not a tool call (its own row) or blank text. A thinking run is active
     // when nothing but those follows it, however many calls or blank texts came after it.
     let live_end = content.iter().rposition(|block| match block {
@@ -152,25 +148,39 @@ pub fn active_run(message: &Message) -> Option<usize> {
     None
 }
 
-/// Whether `message` is streaming text now: it streams whole (not split around tool calls) and its live end, the last
-/// block that is not a tool call or blank text, is text.
-pub fn writing(message: &Message) -> bool {
-    if !(message.status == Some(MessageStatus::Streaming) || !message.complete)
-        || super::segments::head_len(message).is_some()
-    {
+/// The index (among runs with text) of the thinking run `message` is still streaming: the message streams and its
+/// last blocks are thinking with text. Runs are consecutive thinking blocks, as the thinking cell counts them.
+#[cfg(test)]
+pub fn active_run(message: &Message) -> Option<usize> {
+    let streaming = (message.status == Some(MessageStatus::Streaming) || !message.complete)
+        && super::segments::head_len(message).is_none();
+    let content = message.content.as_deref()?;
+    active_run_in(streaming, content)
+}
+
+/// Whether `content` is actively streaming text now (last non-tool, non-blank block is `Text`).
+pub fn writing_in(streaming: bool, content: &[ContentBlock]) -> bool {
+    if !streaming {
         return false;
     }
-    let live_end = message
-        .content
-        .iter()
-        .flatten()
-        .rev()
-        .find(|block| match block {
-            ContentBlock::ToolCall(_) => false,
-            ContentBlock::Text(text) => !text.text.trim().is_empty(),
-            _ => true,
-        });
+    let live_end = content.iter().rev().find(|block| match block {
+        ContentBlock::ToolCall(_) => false,
+        ContentBlock::Text(text) => !text.text.trim().is_empty(),
+        _ => true,
+    });
     matches!(live_end, Some(ContentBlock::Text(_)))
+}
+
+/// Whether `message` is streaming text now: it streams whole (not split around tool calls) and its live end, the last
+/// block that is not a tool call or blank text, is text.
+#[cfg(test)]
+pub fn writing(message: &Message) -> bool {
+    let streaming = (message.status == Some(MessageStatus::Streaming) || !message.complete)
+        && super::segments::head_len(message).is_none();
+    let Some(content) = message.content.as_deref() else {
+        return false;
+    };
+    writing_in(streaming, content)
 }
 
 /// The span clock: monotonic milliseconds since the first reading.

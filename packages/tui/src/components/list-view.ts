@@ -2,7 +2,7 @@ import { fuzzyFilter } from "../fuzzy.ts";
 import { getKeybindings } from "../keybindings.ts";
 import { matchesKey } from "../keys/match.ts";
 import { GLYPH } from "@octocodeai/octocode-common/terminal-colors";
-import type { Component, Focusable, TuiMouseEvent, TuiMouseEventResult } from "../tui.ts";
+import type { Component, Focusable, TuiMouseEvent, TuiMouseEventResult } from "../tui/exports.ts";
 import { CURSOR_MARKER } from "../tui/cursor.ts";
 import { truncateToWidth, graphemeSegments, visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 

@@ -368,10 +368,11 @@ fn ctrl_r_names_the_highlighted_session_and_the_renamed_row_replaces_it() {
     layer.handle_key(&key(KeyCode::Down), &store);
     assert_eq!(selected_title(&layer, &store), "Named work");
     layer.handle_key(&ctrl('r'), &store);
-    let (rows, _) = draw(&layer, &store, 100, 24);
+    let (rows, view) = draw(&layer, &store, 100, 24);
     let text = screen(&rows);
     assert!(text.contains("Rename Session"), "{text}");
-    assert!(text.contains("Named work▏"), "{text}");
+    assert!(text.contains("Named work"), "{text}");
+    assert!(view.cursor.is_some(), "rename LineInput owns the cursor");
     assert!(text.contains("enter save · esc/ctrl+c cancel"), "{text}");
     for _ in 0.."work".len() {
         layer.handle_key(&key(KeyCode::Backspace), &store);
@@ -415,9 +416,12 @@ fn the_rename_field_shows_a_trailing_space_before_the_caret() {
     let mut layer = layer(&store);
     layer.handle_key(&key(KeyCode::Down), &store);
     layer.handle_key(&ctrl('r'), &store);
+    let (_, view_before) = draw(&layer, &store, 100, 24);
+    let x_before = view_before.cursor.expect("cursor before").position.x;
     typed(&mut layer, &store, " ");
-    let (rows, _) = draw(&layer, &store, 100, 24);
-    assert!(screen(&rows).contains("Named work ▏"), "{}", screen(&rows));
+    let (rows, view_after) = draw(&layer, &store, 100, 24);
+    let x_after = view_after.cursor.expect("cursor after").position.x;
+    assert_eq!(x_after, x_before + 1, "{}", screen(&rows));
 }
 
 #[test]
@@ -743,4 +747,28 @@ fn deep_resume_chains_keep_only_visible_ancestors() {
     assert!(order.nodes.iter().all(|node| node.ancestors.len() <= 3));
     assert_eq!(tree_prefix(order.nodes.last().unwrap()), "…          └─ ");
     assert_eq!(layer.path_at(&store, 4095).as_deref(), Some("4095"));
+}
+
+#[test]
+fn preview_mode_scrolls_long_messages_with_keys_and_wheel() {
+    let mut store = store(&[]);
+    let long = (1..=30)
+        .map(|i| format!("line-{i:02}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    store.overlay.data.sessions = Some(vec![info("/s/long.jsonl", Some("Long"), &long, NOW, None)]);
+    let mut layer = layer(&store);
+    layer.handle_key(&key(KeyCode::Char(' ')), &store);
+    assert_eq!(layer.mode, Mode::Preview);
+    let (top_rows, _) = draw(&layer, &store, 48, 12);
+    let top_screen = screen(&top_rows);
+    assert!(top_screen.contains("First prompt"), "{top_screen}");
+    assert!(top_screen.contains("line-01"), "{top_screen}");
+    assert!(!top_screen.contains("Folder"), "{top_screen}");
+    // Scroll to bottom via End key.
+    layer.handle_key(&key(KeyCode::End), &store);
+    let (bot_rows, _) = draw(&layer, &store, 48, 12);
+    let bot_screen = screen(&bot_rows);
+    assert!(bot_screen.contains("Folder"), "{bot_screen}");
+    assert!(!bot_screen.contains("First prompt"), "{bot_screen}");
 }

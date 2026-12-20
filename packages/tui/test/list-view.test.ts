@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { ListView, type ListViewOptions } from "../src/components/list-view.ts";
-import type { TuiMouseEvent } from "../src/tui.ts";
+import type { TuiMouseEvent } from "../src/tui/exports.ts";
 import { stripTerminalSequences } from "../src/utils.ts";
 import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 

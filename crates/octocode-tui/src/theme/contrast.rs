@@ -137,3 +137,80 @@ fn an_allowed_pair_still_needs_its_allowance() {
         }
     }
 }
+
+#[test]
+fn probed_backgrounds_ansi16_and_no_color_satisfy_v8() {
+    use ratatui::style::{Color, Modifier};
+
+    // octocode-light SelectedBg never collapses to 231 (#FFFFFF) in Ansi256.
+    let light256 = Theme::builtin("octocode-light", ColorMode::Ansi256).unwrap();
+    assert_ne!(light256.bg(Token::SelectedBg), Color::Indexed(231));
+
+    // octocode-ansi in Ansi16, Ansi256, AND TrueColor emits only ANSI 0..15 / Reset (never Color::Rgb or Indexed(16..)).
+    for mode in [ColorMode::Ansi16, ColorMode::Ansi256, ColorMode::TrueColor] {
+        let ansi = Theme::builtin("octocode-ansi", mode).unwrap();
+        for &token in Token::ALL {
+            let color = ansi.color(token);
+            assert!(
+                !matches!(color, Color::Rgb(..) | Color::Indexed(16..)),
+                "octocode-ansi {mode:?} {token:?} emitted {color:?}"
+            );
+        }
+        // State-light settle glow on octocode-ansi must also stay strictly in 0..15 palette indices.
+        for state in [
+            crate::protocol::UiState::Done,
+            crate::protocol::UiState::Failed,
+        ] {
+            let style = super::effects::light_style(
+                &ansi,
+                &state,
+                super::effects::LightOptions {
+                    now_ms: 100.0,
+                    since_ms: Some(0.0),
+                    reduced_motion: false,
+                },
+            );
+            assert!(
+                !matches!(style.fg, Some(Color::Rgb(..)) | Some(Color::Indexed(16..))),
+                "octocode-ansi {mode:?} {state:?} glow emitted {:?}",
+                style.fg
+            );
+        }
+    }
+
+    // Token::Dim carries Modifier::DIM under NoColor across all built-in themes.
+    for name in builtin_theme_names() {
+        let plain = Theme::builtin(name, ColorMode::NoColor).unwrap();
+        assert!(
+            plain.style(Token::Dim).add_modifier.contains(Modifier::DIM),
+            "{name} Token::Dim lost Modifier::DIM under NoColor"
+        );
+    }
+
+    // Probed OSC 11 backgrounds (#2e3440 dark, #fafafa light) enforce WCAG floors in TrueColor & Ansi256.
+    for (name, bg) in [
+        ("octocode-dark", super::Rgb(0x2e, 0x34, 0x40)),
+        ("octocode-light", super::Rgb(0xfa, 0xfa, 0xfa)),
+    ] {
+        for mode in [ColorMode::TrueColor, ColorMode::Ansi256] {
+            let theme = Theme::builtin(name, mode)
+                .unwrap()
+                .with_terminal_colors(None, Some(bg));
+            for &token in Token::ALL {
+                if token.slot() != Slot::Foreground || token.is_lane() || token.is_band_text() {
+                    continue;
+                }
+                if let Some(fg) = color_rgb(theme.color(token)) {
+                    let ratio = wcag_contrast(fg, bg);
+                    let floor = token.contrast_floor();
+                    assert!(
+                        ratio >= floor,
+                        "{name}/{mode:?} probed {}: {} = {ratio:.2} < {floor}",
+                        bg.to_hex(),
+                        token.name()
+                    );
+                }
+            }
+        }
+    }
+}

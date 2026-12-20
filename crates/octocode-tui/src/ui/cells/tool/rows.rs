@@ -28,7 +28,9 @@ pub(super) fn subject_rows(
     let mut rows: Vec<Line<'static>> = subjects[..shown]
         .iter()
         .map(|subject| {
-            let text = sanitize_terminal_text(subject).replace('\t', "   ");
+            let text =
+                crate::text::expand_tabs(&sanitize_terminal_text(subject), crate::text::TAB_STOP)
+                    .into_owned();
             truncate_line(
                 &Line::from(vec![Span::raw("  "), Span::raw(one_line(&text))]),
                 width,
@@ -114,10 +116,12 @@ pub(super) fn reason_list(display: &ToolDisplay) -> Option<&ListBlock> {
     })
 }
 
+const HOST_QUERY_SEP: &str = " \u{b7} ";
+
 /// Whether the item is a numbered query line (`2 · goal`).
 pub(super) fn is_query_item(item: &ListItem) -> bool {
     let digits = item.text.chars().take_while(char::is_ascii_digit).count();
-    digits > 0 && item.text[digits..].starts_with(" \u{b7} ")
+    digits > 0 && item.text[digits..].starts_with(HOST_QUERY_SEP)
 }
 
 /// Query lines shown before the rest fold into `+K more queries` (`MAX_QUERY_LINES`).
@@ -291,6 +295,13 @@ pub(super) fn json_spans(text: &str, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
                 theme.style(Token::SyntaxPunctuation),
             ));
             index += 1;
+        } else if c.is_whitespace() && c != '\n' {
+            let end = chars[index..]
+                .iter()
+                .position(|ch| !ch.is_whitespace() || *ch == '\n')
+                .map_or(chars.len(), |at| index + at);
+            spans.push(Span::raw(chars[index..end].iter().collect::<String>()));
+            index = end;
         } else {
             spans.push(Span::raw(c.to_string()));
             index += 1;
@@ -325,7 +336,7 @@ pub(super) fn args_rows(args: &Value, ctx: &Ctx<'_>, width: usize) -> Vec<Line<'
         let body: Vec<Line<'static>> = match value {
             Value::String(text) => {
                 let cut = clip_text(
-                    &text.replace('\t', "   ").replace('\r', ""),
+                    &crate::text::expand_tabs(text, crate::text::TAB_STOP).replace('\r', ""),
                     EXPANDED_VALUE_CHARS,
                 );
                 sanitize_terminal_text(&cut)
@@ -343,7 +354,7 @@ pub(super) fn args_rows(args: &Value, ctx: &Ctx<'_>, width: usize) -> Vec<Line<'
                     serde_json::to_string_pretty(other).unwrap_or_else(|_| other.to_string());
                 json_spans(
                     &sanitize_terminal_text(&clip_text(
-                        &text.replace('\t', "   "),
+                        &crate::text::expand_tabs(&text, crate::text::TAB_STOP),
                         EXPANDED_VALUE_CHARS,
                     )),
                     ctx,

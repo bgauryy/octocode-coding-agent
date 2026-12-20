@@ -24,18 +24,17 @@ use crate::text::{
     WrapOptions, duration::duration_from_ms, format_duration, format_duration_precise, str_width,
     truncate_line, wrap_line,
 };
-use crate::theme::{Token, glyphs};
+use crate::theme::{ColorMode, Token, glyphs};
 use crate::ui::accessibility;
 use crate::ui::cells::diff::{StyledLine, render_diff};
 use crate::ui::cells::notice::tools_expand;
 use crate::ui::cells::{CellLayout, CellRegion, expanded};
 use crate::ui::component::Ctx;
+use crate::ui::design::space;
 use crate::ui::interact::{HoverStyle, Target};
 
 /// Last lines of a user `!` command shown while collapsed (`PREVIEW_LINES`).
 pub const PREVIEW_LINES: usize = 20;
-/// The columns output hangs under the `⎿` gutter (`HANG`).
-pub const HANG: usize = 5;
 /// Durations above this (about 31 years) are drawn as this: a host value that large is noise, not a time.
 const MAX_DURATION_MS: f64 = 1e12;
 /// Retained lines and bytes of a `!` command's output (`DEFAULT_MAX_LINES`, `DEFAULT_MAX_BYTES`).
@@ -44,10 +43,7 @@ pub const MAX_BYTES: usize = 50 * 1024;
 /// Output above this many lines is painted line by line instead of as a unified diff.
 const MAX_DIFF_LINES: usize = 2000;
 
-/// The `⎿` gutter that leads an outcome row: `  ⎿  ` (ASCII `  |  `), five columns, as wide as `HANG`.
-pub fn gutter() -> String {
-    format!("  {}  ", glyphs::set().gutter)
-}
+pub use crate::ui::design::space::gutter;
 
 /// Skip the padded result gutter when copying, even across styled spans. Only inspect
 /// the prefix so long command output never needs flattening into another string.
@@ -249,61 +245,58 @@ fn next_sgr(text: &str) -> Option<(usize, usize)> {
     None
 }
 
-/// `text` (one line's span) with each tab expanded to the next stop of 4, starting at `column`, which moves on.
-fn expand_tabs_from(text: &str, column: &mut usize) -> String {
-    use unicode_segmentation::UnicodeSegmentation;
-    let mut out = String::with_capacity(text.len());
-    for grapheme in text.graphemes(true) {
-        if grapheme == "\t" {
-            let spaces = 4 - *column % 4;
-            out.extend(std::iter::repeat_n(' ', spaces));
-            *column += spaces;
-        } else {
-            out.push_str(grapheme);
-            *column += crate::text::width::grapheme_width(grapheme);
-        }
+/// Slices the tail of `text` to at most `max_bytes` on a valid UTF-8 character boundary before splitting newlines.
+/// Returns `(tail_slice, dropped_newlines)`.
+fn tail_slice_bytes(text: &str, max_bytes: usize) -> (&str, usize) {
+    if text.len() <= max_bytes {
+        return (text, 0);
     }
-    out
+    let mut cut = text.len() - max_bytes;
+    while cut < text.len() && !text.is_char_boundary(cut) {
+        cut += 1;
+    }
+    let dropped_newlines = text[..cut].bytes().filter(|&b| b == b'\n').count();
+    (&text[cut..], dropped_newlines)
 }
 
-/// Shell output that carries colours: SGR sequences become styles (`ansi-to-tui`), every other control sequence (a
-/// link, a title, a cursor move) is removed. `None` when the text has no SGR sequence; the caller then sanitizes it.
-pub fn sgr_lines(text: &str, base: ratatui::style::Style) -> Option<Vec<Line<'static>>> {
-    use ansi_to_tui::IntoText;
-    next_sgr(text)?;
-    let mut clean = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some((start, end)) = next_sgr(rest) {
-        clean.push_str(&sanitize_terminal_text(&rest[..start]));
-        clean.push_str(&rest[start..end]);
-        rest = &rest[end..];
-    }
-    clean.push_str(&sanitize_terminal_text(rest));
-    let parsed = clean.into_text().ok()?;
-    let mut lines: Vec<Line<'static>> = parsed
-        .lines
+/// Shell output that carries colours: tail-capped to `MAX_BYTES` before splitting, then parsed via
+/// `text::ansi::parse_lines_in` so colours degrade to `mode` (or strip under `NoColor`) and background-styled blank
+/// spans survive. `None` when the retained tail has no SGR sequence; the caller then sanitizes it.
+pub fn sgr_lines_in(
+    text: &str,
+    base: ratatui::style::Style,
+    mode: ColorMode,
+) -> Option<Vec<Line<'static>>> {
+    let (tail, _) = tail_slice_bytes(text, MAX_BYTES);
+    next_sgr(tail)?;
+    let mut lines: Vec<Line<'static>> = crate::text::ansi::parse_lines_in(tail, mode)
         .into_iter()
         .map(|line| {
-            // Tabs stop every 4 columns as in plain output, counted from the line start across colour changes.
-            let mut column = 0;
             Line::from(
                 line.spans
                     .into_iter()
-                    .map(|span| {
-                        let text = expand_tabs_from(&span.content, &mut column);
-                        Span::styled(text, base.patch(span.style))
-                    })
+                    .map(|span| Span::styled(span.content, base.patch(span.style)))
                     .collect::<Vec<_>>(),
             )
         })
         .collect();
-    let blank = |line: &Line<'_>| line.spans.iter().all(|span| span.content.trim().is_empty());
+    let blank = |line: &Line<'_>| {
+        line.spans
+            .iter()
+            .all(|span| span.content.trim().is_empty() && span.style.bg.is_none())
+    };
     while lines.last().is_some_and(blank) {
         lines.pop();
     }
     let leading = lines.iter().take_while(|line| blank(line)).count();
     lines.drain(..leading);
     Some(lines)
+}
+
+/// Shell output that carries colours, keeping full truecolor.
+#[cfg(test)]
+pub fn sgr_lines(text: &str, base: ratatui::style::Style) -> Option<Vec<Line<'static>>> {
+    sgr_lines_in(text, base, ColorMode::TrueColor)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -451,13 +444,12 @@ pub fn overwrite_carriage_returns(output: &str) -> std::borrow::Cow<'_, str> {
     )
 }
 
-/// The retained output rows: a CR redraws the line (only the text after the last one stays), CRLF is one break, each
-/// piece is sanitized, trailing empty rows are dropped, and at most `MAX_LINES` rows / `MAX_BYTES` bytes are kept
-/// (the newest). The second value counts the rows the caps dropped.
-pub fn retained_lines(output: &str) -> (Vec<String>, usize) {
-    let mut rows: Vec<String> = overwrite_carriage_returns(output)
+/// Tail-capped output rows preserving SGR sequences (for `!` card rendering via `text::ansi::parse_lines_in`).
+fn retained_raw_lines(output: &str) -> (Vec<String>, usize) {
+    let (tail, prefix_dropped) = tail_slice_bytes(output, MAX_BYTES);
+    let mut rows: Vec<String> = overwrite_carriage_returns(tail)
         .split('\n')
-        .map(sanitize_terminal_text)
+        .map(str::to_string)
         .collect();
     while rows.last().is_some_and(String::is_empty) {
         rows.pop();
@@ -482,6 +474,22 @@ pub fn retained_lines(output: &str) -> (Vec<String>, usize) {
             cut += 1;
         }
         *first = first[cut..].to_string();
+    }
+    (rows, prefix_dropped + dropped)
+}
+
+/// The retained output rows: tail-sliced to `MAX_BYTES` before splitting, a CR redraws the line (only the text after
+/// the last one stays), CRLF is one break, each piece is sanitized, trailing empty rows are dropped, and at most
+/// `MAX_LINES` rows / `MAX_BYTES` bytes are kept (the newest). The second value counts the rows the caps dropped.
+#[cfg(test)]
+pub fn retained_lines(output: &str) -> (Vec<String>, usize) {
+    let (raw, dropped) = retained_raw_lines(output);
+    let mut rows: Vec<String> = raw
+        .into_iter()
+        .map(|row| sanitize_terminal_text(&row))
+        .collect();
+    while rows.last().is_some_and(String::is_empty) {
+        rows.pop();
     }
     (rows, dropped)
 }
@@ -646,7 +654,7 @@ pub fn message_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16)
     let bash = read(message, ctx);
     let open = expanded(cell, ctx);
     let pad = usize::from(crate::ui::design::output_pad(ctx, width));
-    let (rows, dropped) = retained_lines(&bash.output);
+    let (rows, dropped) = retained_raw_lines(&bash.output);
     let preview_from = rows.len().saturating_sub(PREVIEW_LINES);
     let hidden = dropped + preview_from;
     let expandable = open || hidden > 0;
@@ -707,7 +715,7 @@ pub fn message_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16)
             _ => "done".to_string(),
         });
         let token = match bash.run {
-            Run::Failed => Token::Error,
+            Run::Failed => crate::theme::effects::state_token(&UiState::Failed),
             Run::Stopped => crate::theme::effects::state_token(&UiState::Stopped),
             _ => Token::Muted,
         };
@@ -748,7 +756,7 @@ pub fn message_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16)
         let text = join_hint(&earlier, &tools_expand(ctx, "expand"));
         lines.extend(padded(
             Line::from(Span::styled(text, theme.style(Token::Dim))),
-            pad + HANG,
+            pad + space::gutter_width(),
             width,
         ));
     }
@@ -760,12 +768,36 @@ pub fn message_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16)
         Token::Muted
     };
     if !rows.is_empty() {
-        let hang = pad + HANG;
+        let hang = pad + space::gutter_width();
         let inner = u16::try_from(usize::from(width).saturating_sub(2 * hang)).unwrap_or(0);
         let inner = inner.max(1);
         let indent = Span::raw(" ".repeat(hang));
+        let style_slice = |slice: &[String]| -> Vec<Line<'static>> {
+            if slice.iter().any(|row| next_sgr(row).is_some()) {
+                let base_style = theme.style(base);
+                crate::text::ansi::parse_lines_in(&slice.join("\n"), theme.mode)
+                    .into_iter()
+                    .map(|line| {
+                        Line::from(
+                            line.spans
+                                .into_iter()
+                                .map(|span| {
+                                    Span::styled(span.content, base_style.patch(span.style))
+                                })
+                                .collect::<Vec<_>>(),
+                        )
+                    })
+                    .collect()
+            } else {
+                let plain: Vec<String> = slice
+                    .iter()
+                    .map(|row| sanitize_terminal_text(row))
+                    .collect();
+                style_shell_lines(&plain, base, ctx)
+            }
+        };
         if open {
-            for line in style_shell_lines(&rows, base, ctx) {
+            for line in style_slice(&rows) {
                 lines.extend(
                     wrap_line(&line, inner, &WrapOptions::default())
                         .into_iter()
@@ -773,7 +805,7 @@ pub fn message_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16)
                 );
             }
         } else {
-            let shown = style_shell_lines(&rows[preview_from..], base, ctx);
+            let shown = style_slice(&rows[preview_from..]);
             lines.extend(
                 tail_rows(shown, inner, PREVIEW_LINES)
                     .into_iter()
@@ -819,7 +851,7 @@ pub fn message_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16)
         }
         let first_note = lines.len();
         for note in notes {
-            lines.extend(padded(note, pad + HANG, width));
+            lines.extend(padded(note, pad + space::gutter_width(), width));
         }
         if let Some(path) = saved_note {
             paths.push((first_note..lines.len(), path));
@@ -1126,7 +1158,11 @@ mod tests {
         let rows: Vec<String> = ["@@ -1 +1 @@", "-old", "+new"].map(String::from).to_vec();
         let lines = style_shell_lines(&rows, Token::Muted, &ctx);
         assert_eq!(lines[0].spans[0].style, theme.style(Token::Accent));
-        assert_eq!(lines[1].spans[0].style, theme.style(Token::ToolDiffRemoved));
+        assert!(
+            lines[1].spans.iter().any(
+                |span| span.content == "-" && span.style == theme.style(Token::ToolDiffRemoved)
+            )
+        );
     }
 
     #[test]
@@ -1188,6 +1224,19 @@ mod tests {
             json!({ "details": { "excludeFromContext": true } }),
         ));
         assert_eq!(render(&excluded, 50, 0.0)[0], " ✓ !! cargo test · you");
+    }
+
+    #[test]
+    fn a_stopped_card_wears_the_stopped_colour_not_the_failure_colour() {
+        let store = crate::store::Store::new();
+        let theme = crate::theme::Theme::octocode_dark(crate::theme::ColorMode::TrueColor);
+        let ctx = Ctx::new(&store, &theme, std::time::Instant::now(), 0.0);
+        let style = |run| state_mark(run, &ctx).map(|span| span.style);
+        assert_eq!(
+            style(Run::Stopped),
+            Some(theme.style(crate::theme::effects::state_token(&UiState::Stopped)))
+        );
+        assert_ne!(style(Run::Stopped), style(Run::Failed));
     }
 
     #[test]
@@ -1433,5 +1482,56 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn user_bang_bash_preserves_sgr_in_truecolor_and_strips_in_nocolor() {
+        let cell = cell_of(bash_message(
+            "\x1b[32mok\x1b[0m\n\x1b[41m   \x1b[0m\n",
+            json!({ "details": { "exitCode": 0 } }),
+        ));
+        let CellBody::Message(message) = &cell.body else {
+            panic!("not a message");
+        };
+        let store = Store::default();
+
+        let tc = Theme::octocode_dark(ColorMode::TrueColor);
+        let tc_ctx = Ctx::new(&store, &tc, Instant::now(), 0.0);
+        let tc_layout = message_layout(&cell, message, &tc_ctx, 60);
+        assert!(
+            tc_layout.lines.iter().any(|line| {
+                line.spans
+                    .iter()
+                    .any(|s| s.content == "ok" && s.style.fg == Some(ratatui::style::Color::Green))
+            }),
+            "TrueColor ! bash must preserve green SGR: {:?}",
+            tc_layout.lines
+        );
+
+        let nc = Theme::octocode_dark(ColorMode::NoColor);
+        let nc_ctx = Ctx::new(&store, &nc, Instant::now(), 0.0);
+        let nc_layout = message_layout(&cell, message, &nc_ctx, 60);
+        assert!(
+            nc_layout.lines.iter().any(|line| {
+                line.spans
+                    .iter()
+                    .any(|s| s.content == "ok" && s.style.fg.is_none() && s.style.bg.is_none())
+            }),
+            "NoColor ! bash must strip all SGR colours: {:?}",
+            nc_layout.lines
+        );
+
+        // Background-styled blank span survives in sgr_lines_in.
+        let bg_lines = sgr_lines_in(
+            "\n\x1b[41m   \x1b[0m\n",
+            Style::default(),
+            ColorMode::TrueColor,
+        )
+        .expect("has SGR");
+        assert_eq!(bg_lines.len(), 1);
+        assert_eq!(
+            bg_lines[0].spans[0].style.bg,
+            Some(ratatui::style::Color::Red)
+        );
     }
 }

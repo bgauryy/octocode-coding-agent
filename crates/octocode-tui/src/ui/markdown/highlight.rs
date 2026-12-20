@@ -11,7 +11,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 
@@ -385,13 +384,34 @@ fn continue_from(
 /// per-line allowance, as `HighlightCache` counts it). Each entry keeps the size it was charged, so eviction returns
 /// exactly what insertion took.
 struct Cache {
-    entries: HashMap<String, Entry>,
+    entries: HashMap<Key, Entry>,
     /// Keys by last use, oldest first.
-    order: BTreeMap<u64, String>,
+    order: BTreeMap<u64, Key>,
     clock: u64,
     chars: usize,
     max_entries: usize,
     max_chars: usize,
+}
+
+/// A cached block: a 64-bit hash of its language and code, and the bytes the key stands for (language, separator and
+/// code), so a lookup copies nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Key {
+    hash: u64,
+    charge: usize,
+}
+
+impl Key {
+    fn of(language: &str, code: &str) -> Self {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        language.hash(&mut hasher);
+        code.hash(&mut hasher);
+        Self {
+            hash: hasher.finish(),
+            charge: language.len() + 1 + code.len(),
+        }
+    }
 }
 
 struct Entry {
@@ -417,7 +437,7 @@ impl Cache {
         self.clock
     }
 
-    fn get(&mut self, key: &str) -> Option<Arc<Lines>> {
+    fn get(&mut self, key: &Key) -> Option<Arc<Lines>> {
         let now = self.tick();
         let entry = self.entries.get_mut(key)?;
         let previous = std::mem::replace(&mut entry.used, now);
@@ -428,12 +448,12 @@ impl Cache {
         Some(lines)
     }
 
-    fn insert(&mut self, key: String, lines: Arc<Lines>) {
+    fn insert(&mut self, key: Key, lines: Arc<Lines>) {
         if let Some(previous) = self.entries.remove(&key) {
             self.chars = self.chars.saturating_sub(previous.size);
             self.order.remove(&previous.used);
         }
-        let size = key.len()
+        let size = key.charge
             + lines
                 .iter()
                 .map(|runs| runs.iter().map(|(_, text)| text.len()).sum::<usize>() + 8)
@@ -443,7 +463,7 @@ impl Cache {
         }
         let used = self.tick();
         self.chars += size;
-        self.order.insert(used, key.clone());
+        self.order.insert(used, key);
         self.entries.insert(key, Entry { lines, size, used });
         while self.entries.len() > self.max_entries || self.chars > self.max_chars {
             let Some((_, oldest)) = self.order.pop_first() else {
@@ -462,7 +482,7 @@ fn cache() -> &'static Mutex<Cache> {
 }
 
 fn cached(language: &str, code: &str) -> Option<Arc<Lines>> {
-    let key = format!("{language}\0{code}");
+    let key = Key::of(language, code);
     if let Ok(mut guard) = cache().lock()
         && let Some(hit) = guard.get(&key)
     {
@@ -497,8 +517,7 @@ pub fn highlight_lines(code: &str, language: &str, theme: &Theme) -> Vec<Line<'s
                 Line::from(
                     runs.iter()
                         .map(|(token, text)| {
-                            let style =
-                                token.map_or_else(Style::default, |token| theme.style(token));
+                            let style = token.map_or(plain, |token| theme.style(token));
                             Span::styled(text.clone(), style)
                         })
                         .collect::<Vec<_>>(),
@@ -514,6 +533,40 @@ pub fn highlight_lines(code: &str, language: &str, theme: &Theme) -> Vec<Line<'s
 /// `code` as styled lines in the context's theme.
 pub fn highlight(code: &str, language: &str, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
     highlight_lines(code, language, ctx.theme)
+}
+
+/// Stateful line-by-line highlighter advancing one `ParseState` and `ScopeStack` across context and changed diff lines.
+#[derive(Clone)]
+pub struct LineHighlighter {
+    state: ParseState,
+    stack: ScopeStack,
+}
+
+impl LineHighlighter {
+    pub fn new(language: &str) -> Option<Self> {
+        let resolved = resolve_language(language)?;
+        let syntax = find_syntax(&resolved)?;
+        Some(Self {
+            state: ParseState::new(syntax),
+            stack: ScopeStack::new(),
+        })
+    }
+
+    pub fn highlight_line(&mut self, line: &str, theme: &Theme) -> Option<Vec<Span<'static>>> {
+        if line.len() > MAX_LINE_BYTES {
+            return None;
+        }
+        let runs = tokenize_line(syntaxes(), &mut self.state, &mut self.stack, line)?;
+        let plain = theme.style(Token::MdCodeBlock);
+        Some(
+            runs.into_iter()
+                .map(|(token, text)| {
+                    let style = token.map_or(plain, |token| theme.style(token));
+                    Span::styled(text, style)
+                })
+                .collect(),
+        )
+    }
 }
 
 #[cfg(test)]
@@ -616,32 +669,37 @@ mod tests {
 
     #[test]
     fn the_cache_evicts_the_least_recently_used_and_keeps_an_exact_size() {
+        let key = |code: &str| Key::of("rust", code);
         let mut cache = Cache::new(2, 1_000_000);
-        cache.insert("a".into(), runs("1"));
-        cache.insert("b".into(), runs("2"));
-        assert!(cache.get("a").is_some());
-        cache.insert("c".into(), runs("3"));
-        assert!(cache.get("b").is_none(), "b was the least recently used");
-        assert!(cache.get("a").is_some());
-        assert!(cache.get("c").is_some());
+        cache.insert(key("a"), runs("1"));
+        cache.insert(key("b"), runs("2"));
+        assert!(cache.get(&key("a")).is_some());
+        cache.insert(key("c"), runs("3"));
+        assert!(
+            cache.get(&key("b")).is_none(),
+            "b was the least recently used"
+        );
+        assert!(cache.get(&key("a")).is_some());
+        assert!(cache.get(&key("c")).is_some());
+        assert_ne!(Key::of("rust", "a"), Key::of("python", "a"));
 
         // Thousands of multi-line blocks through a small cache: the charged size always equals the live entries, so
         // the cache never drifts into evicting everything.
         let mut small = Cache::new(8, 400);
         for index in 0..5000 {
-            small.insert(format!("k{index}"), runs(&"line\n".repeat(index % 9)));
+            small.insert(key(&format!("k{index}")), runs(&"line\n".repeat(index % 9)));
             let live: usize = small.entries.values().map(|entry| entry.size).sum();
             assert_eq!(small.chars, live);
             assert!(small.chars <= 400 && small.entries.len() <= 8);
             assert_eq!(small.order.len(), small.entries.len());
         }
         assert!(
-            small.get("k4999").is_some(),
+            small.get(&key("k4999")).is_some(),
             "the newest block is still cached"
         );
         // A block larger than the whole budget is not cached.
-        small.insert("huge".into(), runs(&"x".repeat(500)));
-        assert!(small.get("huge").is_none());
+        small.insert(key("huge"), runs(&"x".repeat(500)));
+        assert!(small.get(&key("huge")).is_none());
     }
 
     #[test]
@@ -727,6 +785,28 @@ mod tests {
         assert_eq!(
             line_texts(&highlight_lines(other, "rust", &theme)),
             vec!["// other", "let c = 3;"]
+        );
+    }
+
+    #[test]
+    fn unmapped_syntax_scopes_use_md_code_block_style() {
+        let theme = theme();
+        let lines = highlight_lines("   plain_ident   ", "rust", &theme);
+        assert_eq!(lines.len(), 1);
+        assert!(
+            lines[0].spans.iter().all(
+                |span| span.style == theme.style(Token::MdCodeBlock) || span.style.fg.is_some()
+            ),
+            "unmapped scopes must inherit Token::MdCodeBlock: {:?}",
+            lines[0].spans
+        );
+        assert!(
+            lines[0]
+                .spans
+                .iter()
+                .any(|span| span.style == theme.style(Token::MdCodeBlock)),
+            "whitespace/unmapped tokens should use Token::MdCodeBlock: {:?}",
+            lines[0].spans
         );
     }
 }

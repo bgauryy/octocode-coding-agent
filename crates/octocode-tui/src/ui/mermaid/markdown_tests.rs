@@ -64,8 +64,19 @@ fn an_info_string_with_extra_words_still_names_mermaid() {
 
 #[test]
 fn a_diagram_wider_than_the_width_draws_the_fence() {
-    // Too narrow for the button: the header keeps its label only.
-    assert_eq!(rows(FLOW, 13), ["  mermaid", "  graph LR", "    A --> B"]);
+    // Too narrow for the button: prepends the dim fallback notice and keeps the fence label only.
+    assert_eq!(
+        rows(FLOW, 13),
+        [
+            format!(
+                "(diagram wider than 13 cols {} showing source)",
+                crate::theme::glyphs::set().em_dash
+            ),
+            "  mermaid".to_string(),
+            "  graph LR".to_string(),
+            "    A --> B".to_string(),
+        ]
+    );
 }
 
 #[test]
@@ -98,4 +109,18 @@ fn plain_diagrams_and_the_off_setting_draw_the_fence() {
     };
     assert_eq!(rows_with(FLOW, 40, &plain, "final"), CODE);
     assert_eq!(rows_with(FLOW, 40, &Options::default(), "off"), CODE);
+}
+
+#[test]
+fn wide_subgraph_falls_back_to_source_instead_of_empty_box() {
+    let wide_sub = "```mermaid\ngraph LR\n  subgraph Group\n    A[AlphaNode] --> B[BetaNode] --> C[GammaNode] --> D[DeltaNode]\n  end\n```";
+    let drawn = rows(wide_sub, 30);
+    assert!(
+        drawn.iter().any(|r| r.contains("showing source")),
+        "wide subgraph must fall back to source with width note, got {drawn:?}"
+    );
+    assert!(
+        drawn.iter().any(|r| r.contains("subgraph Group")),
+        "source lines must render on fallback, got {drawn:?}"
+    );
 }

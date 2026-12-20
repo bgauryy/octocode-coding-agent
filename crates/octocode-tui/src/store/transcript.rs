@@ -100,6 +100,62 @@ pub fn is_read_only(tool: &Tool) -> bool {
         .is_some_and(ToolKind::is_read_only)
 }
 
+/// The asset a content block draws from: a preview's full text, an image or a medium.
+fn content_asset(block: &crate::protocol::ContentBlock) -> Option<&crate::protocol::Asset> {
+    use crate::protocol::ContentBlock as Block;
+    match block {
+        Block::Text(block) => block.full.as_ref(),
+        Block::Thinking(block) => block.full.as_ref(),
+        Block::Image(block) => Some(&block.asset),
+        Block::Media(block) => block.asset.as_ref(),
+        Block::Resource(block) => block.full.as_ref(),
+        Block::Unsupported(block) => block.full.as_ref(),
+        _ => None,
+    }
+}
+
+/// The asset a tool display block draws from.
+fn display_asset(
+    block: &crate::protocol::display::DisplayBlock,
+) -> Option<&crate::protocol::Asset> {
+    use crate::protocol::display::DisplayBlock as Block;
+    match block {
+        Block::Text(block) => block.full.as_ref(),
+        Block::Output(block) => block.full.as_ref(),
+        Block::Markdown(block) => block.full.as_ref(),
+        _ => None,
+    }
+}
+
+/// Whether a cell's layout reads asset `id` from `TranscriptSlice::assets`.
+fn uses_asset(body: &CellBody, id: &str) -> bool {
+    let is = |asset: Option<&crate::protocol::Asset>| asset.is_some_and(|asset| asset.id == id);
+    let in_content = |content: &Option<Vec<crate::protocol::ContentBlock>>| {
+        content
+            .iter()
+            .flatten()
+            .any(|block| is(content_asset(block)))
+    };
+    match body {
+        CellBody::Message(message) => is(message.full.as_ref()) || in_content(&message.content),
+        CellBody::Tool(tool) => {
+            is(tool.data.full.as_ref())
+                || in_content(&tool.data.content)
+                || tool.data.display.as_ref().is_some_and(|display| {
+                    display
+                        .preface
+                        .iter()
+                        .chain(&display.blocks)
+                        .any(|block| is(display_asset(block)))
+                })
+        }
+        CellBody::Activity(activity) => {
+            is(activity.full.as_ref()) || is(activity.full_text.as_ref())
+        }
+        CellBody::Error(_) | CellBody::Notice(_) | CellBody::Report(_) => false,
+    }
+}
+
 /// One transcript item.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cell {
@@ -195,6 +251,9 @@ pub enum TranscriptAction {
     /// counts the message's shown runs (those with text) from 0. Separate from `ToggleCell`, which folds the message's
     /// long text.
     ToggleThinkingRun { id: CellId, run: usize },
+    /// Pages settled head cells past `MAX_LIVE_CELLS` into `HistoryState` (emitted only when following with no active
+    /// selection or open search).
+    PruneLiveWindow,
 }
 
 /// How one thinking run shows.
@@ -262,8 +321,13 @@ pub struct TranscriptSlice {
     /// change of what a cell draws as (shown, notice, repeat or group member) or its expansion. A streamed delta leaves
     /// it alone, so a view's layout memo survives it.
     structural_rev: u64,
-    /// Indices of the cells whose content changed since `structural_rev` last moved, oldest first.
+    /// Indices of the cells whose content changed since `structural_rev` last moved, oldest first. Repeated changes to
+    /// one cell in a row share one entry (a stream hits the same cell delta after delta).
     content_log: Vec<usize>,
+    /// The `content_seq` of each `content_log` entry's latest change, ascending.
+    content_log_seq: Vec<u64>,
+    /// Changes up to this sequence number are no longer in the log (cleared or compacted away).
+    content_floor: u64,
     /// How many content changes were ever logged (the log is cleared by a structural change; this never goes back).
     content_seq: u64,
     next_sub: u64,
@@ -298,6 +362,8 @@ pub struct TranscriptSlice {
     reports: HashMap<String, CellId>,
     /// The segment cell ids of each reply that is split around its tool calls (`segments`), by reply id.
     segment_cells: HashMap<String, Vec<CellId>>,
+    /// Shared `ContentBlock` range views for segment cells (avoids cloning `Message` / settled blocks on deltas).
+    segment_views: HashMap<CellId, super::segments::SegmentView>,
     /// The `before` cursor for the next `history` request.
     pub history_before: Option<String>,
     /// Paging state of the history requests (cursors, in-flight flag, full-text assets asked for).
@@ -327,6 +393,10 @@ pub enum PendingCopy {
 const MAX_CONTENT_LOG: usize = 256;
 /// Bounds in-flight copy feedback items if clipboard completion is stalled or dropped.
 const MAX_PENDING_COPIES: usize = 32;
+/// Maximum live cells kept in memory while following the tail; older settled head cells page into `HistoryState`.
+pub const MAX_LIVE_CELLS: usize = 2_000;
+/// Maximum evicted asset ids retained in `HistoryState.evicted`.
+const MAX_EVICTED_ASSETS: usize = 4_096;
 
 /// What decides a cell's place in the visible list and the gaps around it; content that leaves it alone changes only
 /// the cell's own height.
@@ -589,6 +659,11 @@ impl TranscriptSlice {
         self.index_of(id).and_then(|index| self.cells.get(index))
     }
 
+    /// Shared `ContentBlock` slice view for a split assistant reply segment cell.
+    pub fn segment_view(&self, id: &CellId) -> Option<&super::segments::SegmentView> {
+        self.segment_views.get(id)
+    }
+
     /// Changes whenever a cell is added, changed or removed: the newest revision handed out and the cell count.
     pub fn stamp(&self) -> (u64, usize) {
         (self.next_rev, self.cells.len())
@@ -608,28 +683,42 @@ impl TranscriptSlice {
     /// the cells changed, oldest first. `None` when the log no longer reaches back to `since` (a structural change
     /// cleared it or this view fell behind): the caller rebuilds.
     pub fn content_changes(&self, since: u64) -> Option<(u64, &[usize])> {
-        let missed = usize::try_from(self.content_seq.checked_sub(since)?).ok()?;
-        if missed > MAX_CONTENT_LOG {
+        if since > self.content_seq || since < self.content_floor {
             return None;
         }
-        let from = self.content_log.len().checked_sub(missed)?;
-        Some((self.content_seq, &self.content_log[from..]))
+        let from = self.content_log_seq.partition_point(|&seq| seq <= since);
+        let changed = &self.content_log[from..];
+        if changed.len() > MAX_CONTENT_LOG {
+            return None;
+        }
+        Some((self.content_seq, changed))
     }
 
     /// The shape of the transcript changed: views must rebuild what they derived from the cell list.
     fn restructure(&mut self) {
         self.structural_rev += 1;
         self.content_log.clear();
+        self.content_log_seq.clear();
+        self.content_floor = self.content_seq;
     }
 
     /// Cell `index` changed content only (its height may move, its place and gaps do not).
     fn log_content(&mut self, index: usize) {
+        self.content_seq += 1;
+        if self.content_log.last() == Some(&index)
+            && let Some(last) = self.content_log_seq.last_mut()
+        {
+            *last = self.content_seq;
+            return;
+        }
         // Keep a contiguous sliding window. Compact in batches without invalidating live views.
         if self.content_log.len() == MAX_CONTENT_LOG * 2 {
             self.content_log.drain(..MAX_CONTENT_LOG);
+            let mut dropped = self.content_log_seq.drain(..MAX_CONTENT_LOG);
+            self.content_floor = dropped.next_back().unwrap_or(self.content_floor);
         }
         self.content_log.push(index);
-        self.content_seq += 1;
+        self.content_log_seq.push(self.content_seq);
     }
 
     /// Records that cell `index` changed from `before`: structural when what it draws as moved.
@@ -666,6 +755,10 @@ impl TranscriptSlice {
 
     /// Changes a message in place and bumps the cell's `rev` and times its thinking blocks, only when `change` succeeds
     /// (a failed change leaves the cell and its `rev` alone). `None` when the cell is not a message.
+    ///
+    /// When a split assistant reply's delta only touches blocks after its first tool call, `parent.rev` and
+    /// `content_log` are left untouched so the off-screen parent cell does not rebuild; only the active tail segment
+    /// bumps its `rev` and logs a content change.
     pub fn update_message<E>(
         &mut self,
         id: &CellId,
@@ -678,13 +771,42 @@ impl TranscriptSlice {
         let CellBody::Message(message) = &mut cell.body else {
             return None;
         };
+        let head_before = super::segments::head_len(message);
+        let head_sig_before = head_before.and_then(|head| {
+            let content = message.content.as_ref()?;
+            let slice = content.get(..head)?;
+            let sig: Vec<usize> = slice.iter().map(|b| b.plain_text().len()).collect();
+            Some((message.full.is_some(), sig))
+        });
         if let Err(error) = change(message) {
             return Some(Err(error));
         }
         self.thinking_spans.observe_message(message, now);
-        self.next_rev += 1;
-        cell.rev = self.next_rev;
-        self.settle(index, &before);
+        let head_after = super::segments::head_len(message);
+        let parent_head_unchanged = head_before.is_some()
+            && head_before == head_after
+            && head_sig_before
+                .as_ref()
+                .is_some_and(|(full_before, sig_before)| {
+                    let Some(head) = head_after else {
+                        return false;
+                    };
+                    let Some(slice) = message.content.as_ref().and_then(|c| c.get(..head)) else {
+                        return false;
+                    };
+                    message.full.is_some() == *full_before
+                        && slice.len() == sig_before.len()
+                        && slice
+                            .iter()
+                            .zip(sig_before.iter())
+                            .all(|(b, len)| b.plain_text().len() == *len)
+                })
+            && Shape::of(cell) == before;
+        if !parent_head_unchanged {
+            self.next_rev += 1;
+            cell.rev = self.next_rev;
+            self.settle(index, &before);
+        }
         if let CellId::Message(message_id) = id {
             self.sync_segments(message_id);
         }
@@ -832,40 +954,110 @@ impl TranscriptSlice {
     }
 
     /// Makes the segment cells of reply `message_id` match its blocks, each placed after the row of the call it
-    /// follows (or after the reply while that call has no row yet).
+    /// follows (or after the reply while that call has no row yet). Settled segments keep their shared `Arc` slice
+    /// untouched; only changed segments (normally the active streaming tail) update their `rev` and `content_log`.
     fn sync_segments(&mut self, message_id: &str) {
         let reply = CellId::Message(message_id.to_string());
-        let (base, wanted) = match self.get(&reply) {
+        let (base, plans) = match self.get(&reply) {
             Some(cell) => (
                 cell.key,
                 cell.message()
-                    .map(super::segments::split)
+                    .map(super::segments::plan)
                     .unwrap_or_default(),
             ),
             None => (SortKey::default(), Vec::new()),
         };
-        let mut kept = Vec::with_capacity(wanted.len());
-        for (call, segment) in wanted {
-            let id = CellId::Message(segment.id.clone());
+        let mut kept = Vec::with_capacity(plans.len());
+        let mut shared_all: Option<std::sync::Arc<Vec<crate::protocol::ContentBlock>>> = None;
+        for plan in plans {
+            let id = CellId::Message(plan.segment_id.clone());
             let order = self
-                .get(&CellId::Tool(call))
+                .get(&CellId::Tool(plan.call_id.clone()))
                 .map_or(base.order, |tool| tool.key.order);
             let key = SortKey {
                 order,
                 sub: u64::MAX / 2,
             };
-            let body = CellBody::Message(Box::new(segment));
-            let unchanged = self
-                .get(&id)
-                .is_some_and(|cell| cell.key == key && cell.body == body);
-            if !unchanged {
-                self.upsert_cell(id.clone(), key, body);
+            let unchanged = self.get(&reply).and_then(|parent| {
+                let parent_msg = parent.message()?;
+                let content = parent_msg.content.as_ref()?;
+                let target_blocks = content.get(plan.range.clone())?;
+                let existing = self.get(&id)?;
+                let view = self.segment_views.get(&id)?;
+                if existing.key != key || view.is_last != plan.is_last {
+                    return Some(false);
+                }
+                if view.slice() != target_blocks {
+                    return Some(false);
+                }
+                let existing_msg = existing.message()?;
+                if plan.is_last
+                    && (existing_msg.complete != parent_msg.complete
+                        || existing_msg.status != parent_msg.status
+                        || existing_msg.stop_reason != parent_msg.stop_reason
+                        || existing_msg.error_message != parent_msg.error_message
+                        || existing_msg.error_kind != parent_msg.error_kind)
+                {
+                    return Some(false);
+                }
+                Some(true)
+            });
+            if unchanged != Some(true) {
+                let built = self.get(&reply).and_then(|parent| {
+                    let parent_msg = parent.message()?;
+                    let content = parent_msg.content.as_ref()?;
+                    let slice = content.get(plan.range.clone())?;
+                    let stub = super::segments::segment_stub(parent_msg, &plan, slice);
+                    let view = if plan.is_last {
+                        if let Some(existing_view) = self.segment_views.get(&id)
+                            && std::sync::Arc::strong_count(&existing_view.blocks) == 1
+                        {
+                            None
+                        } else {
+                            Some(super::segments::SegmentView {
+                                blocks: std::sync::Arc::new(slice.to_vec()),
+                                range: 0..slice.len(),
+                                is_last: true,
+                            })
+                        }
+                    } else {
+                        let shared = shared_all
+                            .get_or_insert_with(|| std::sync::Arc::new(content.clone()))
+                            .clone();
+                        Some(super::segments::SegmentView {
+                            blocks: shared,
+                            range: plan.range.clone(),
+                            is_last: false,
+                        })
+                    };
+                    Some((stub, view))
+                });
+                if let Some((stub, maybe_view)) = built {
+                    if let Some(view) = maybe_view {
+                        self.segment_views.insert(id.clone(), view);
+                    } else if let Some(slice) = self
+                        .get(&reply)
+                        .and_then(|p| p.message())
+                        .and_then(|m| m.content.as_ref())
+                        .and_then(|c| c.get(plan.range.clone()))
+                        .map(<[crate::protocol::ContentBlock]>::to_vec)
+                        && let Some(existing_view) = self.segment_views.get_mut(&id)
+                    {
+                        let vec = std::sync::Arc::make_mut(&mut existing_view.blocks);
+                        vec.clear();
+                        vec.extend(slice);
+                        existing_view.range = 0..vec.len();
+                        existing_view.is_last = true;
+                    }
+                    self.upsert_cell(id.clone(), key, CellBody::Message(Box::new(stub)));
+                }
             }
             kept.push(id);
         }
         let stale = self.segment_cells.remove(message_id).unwrap_or_default();
         for id in stale {
             if !kept.contains(&id) {
+                self.segment_views.remove(&id);
                 self.remove(&id);
             }
         }
@@ -874,7 +1066,57 @@ impl TranscriptSlice {
         }
     }
 
+    /// Like `upsert` for tool call `id`: `build` makes the new tool from the kept one, which it may take fields out of. A
+    /// tool that keeps its key is changed in place, so a progress event does not copy the output gathered so far.
+    pub fn upsert_tool_with(
+        &mut self,
+        id: CellId,
+        key: SortKey,
+        build: impl FnOnce(Option<&mut Tool>) -> Tool,
+    ) {
+        let in_place = self.index_of(&id).filter(|&index| {
+            self.cells
+                .get(index)
+                .is_some_and(|cell| cell.key == key && matches!(cell.body, CellBody::Tool(_)))
+        });
+        let Some(index) = in_place else {
+            let mut kept = self.get(&id).and_then(Cell::tool).cloned();
+            let tool = build(kept.as_mut());
+            self.upsert(id, key, CellBody::Tool(Box::new(tool)));
+            return;
+        };
+        let rev = self.bump();
+        let Some(cell) = self.cells.get_mut(index) else {
+            return;
+        };
+        let before = Shape::of(cell);
+        let CellBody::Tool(tool) = &mut cell.body else {
+            return;
+        };
+        let next = build(Some(tool));
+        **tool = next;
+        let reply = tool.data.message_id.clone();
+        cell.rev = rev;
+        self.replaced(index, &before);
+        if let Some(reply) = reply {
+            self.sync_segments(&reply);
+        }
+    }
+
+    /// The cell at `index` took a new body under its key: settle it and the heads of the runs it belongs to.
+    fn replaced(&mut self, index: usize, before: &Shape) {
+        self.settle(index, before);
+        self.touch_run_head(index);
+        self.touch_notice_head(index);
+    }
+
     fn upsert_cell(&mut self, id: CellId, key: SortKey, body: CellBody) {
+        if self.cells.len() >= MAX_LIVE_CELLS
+            && matches!(&body, CellBody::Activity(activity) if !activity.is_terminal_row())
+        {
+            self.remove(&id);
+            return;
+        }
         let rev = self.bump();
         if let Some(index) = self.index_of(&id) {
             let same_key = self.cells.get(index).is_some_and(|cell| cell.key == key);
@@ -885,10 +1127,8 @@ impl TranscriptSlice {
                     cell.rev = rev;
                 }
                 if let Some(before) = before {
-                    self.settle(index, &before);
+                    self.replaced(index, &before);
                 }
-                self.touch_run_head(index);
-                self.touch_notice_head(index);
                 return;
             }
             let toggled = self.cells.get(index).is_some_and(|cell| cell.toggled);
@@ -922,6 +1162,12 @@ impl TranscriptSlice {
     }
 
     fn place_leading(&mut self, id: CellId, key: SortKey, body: CellBody) {
+        if self.cells.len() >= MAX_LIVE_CELLS
+            && matches!(&body, CellBody::Activity(activity) if !activity.is_terminal_row())
+        {
+            self.remove(&id);
+            return;
+        }
         let toggled = self
             .index_of(&id)
             .and_then(|index| self.cells.get(index))
@@ -981,16 +1227,102 @@ impl TranscriptSlice {
         self.index.get_mut().invalidate_from(from);
     }
 
-    /// Removes a cell.
+    /// Removes a cell and prunes its entries from side-maps.
     pub fn remove(&mut self, id: &CellId) -> Option<Cell> {
         let index = self.index_of(id)?;
         self.index.get_mut().map.remove(id);
+        self.segment_views.remove(id);
+        self.born.remove(id);
+        self.thinking_runs.remove(id);
+        self.notice_links.remove(id);
+        self.reports.retain(|_, cid| cid != id);
+        if let CellId::Message(mid) = id {
+            self.retried.remove(mid);
+            self.segment_cells.remove(mid);
+        }
         let cell = self.cells.remove(index);
         self.reindex_from(index);
         if Self::shell_card_time(&cell).is_some() {
             self.rescan_shell_cards();
         }
         Some(cell)
+    }
+
+    /// Pages older settled head cells out of the live window into `HistoryState` (reloadable via `earlier()`)
+    /// when `self.cells.len() > MAX_LIVE_CELLS`. Strictly gated on `can_prune` (`scroll.follow && !selection.is_active()
+    /// && search.is_closed()`) so an actively scrolled/selected/searched transcript never shifts indices.
+    pub fn prune_live_window(&mut self, can_prune: bool) -> usize {
+        if !can_prune || self.cells.len() <= MAX_LIVE_CELLS {
+            return 0;
+        }
+        let mut dropped_total = 0usize;
+        // First drop invisible web-only Activity cells so visible transcript cells are kept as long as possible.
+        if self.cells.len() > MAX_LIVE_CELLS {
+            let before_len = self.cells.len();
+            self.cells.retain(|cell| {
+                !matches!(&cell.body, CellBody::Activity(activity) if !activity.is_terminal_row())
+            });
+            dropped_total += before_len - self.cells.len();
+            if dropped_total > 0 {
+                self.index.get_mut().map.clear();
+                self.reindex_from(0);
+            }
+            if self.cells.len() <= MAX_LIVE_CELLS {
+                return dropped_total;
+            }
+        }
+        let excess = self.cells.len() - MAX_LIVE_CELLS;
+        let mut drop_count = 0usize;
+        for cell in self.cells.iter().take(excess) {
+            let settled = match &cell.body {
+                CellBody::Message(m) => {
+                    m.complete && m.status != Some(crate::protocol::MessageStatus::Streaming)
+                }
+                CellBody::Tool(t) => !matches!(
+                    crate::ui::cells::tool::state(t),
+                    crate::protocol::UiState::Running | crate::protocol::UiState::Waiting
+                ),
+                _ => true,
+            };
+            if !settled {
+                break;
+            }
+            drop_count += 1;
+        }
+        if drop_count == 0 {
+            return 0;
+        }
+        let dropped: Vec<Cell> = self.cells.drain(0..drop_count).collect();
+        for cell in &dropped {
+            self.segment_views.remove(&cell.id);
+            self.born.remove(&cell.id);
+            self.thinking_runs.remove(&cell.id);
+            self.notice_links.remove(&cell.id);
+            self.reports.retain(|_, cid| cid != &cell.id);
+            if let CellId::Message(mid) = &cell.id {
+                self.retried.remove(mid);
+                self.segment_cells.remove(mid);
+            }
+        }
+        self.index.get_mut().map.clear();
+        self.reindex_from(0);
+        self.rescan_shell_cards();
+        // Mark history as having earlier items and move `history_before` to the oldest remaining message id so
+        // `earlier()` transparently reloads paged-out cells.
+        self.has_more_before = true;
+        self.history.more_messages = true;
+        if let Some(oldest_msg_id) = self.cells.iter().find_map(|c| match &c.body {
+            CellBody::Message(m) if super::segments::segment_call(&m.id).is_none() => {
+                Some(m.id.clone())
+            }
+            _ => None,
+        }) {
+            self.history_before = Some(oldest_msg_id);
+        }
+        if self.history.evicted.len() > MAX_EVICTED_ASSETS {
+            self.history.evicted.clear();
+        }
+        dropped_total + drop_count
     }
 
     /// Drops the cells this client added (notices, reports) and the thinking timings: the session they belonged to
@@ -1020,6 +1352,7 @@ impl TranscriptSlice {
         self.history.requested.clear();
         self.history.unavailable.clear();
         self.history.evicted.clear();
+        self.segment_views.clear();
     }
 
     /// Keeps a fetched body. A body evicted to make room is no longer "asked for": it is asked for again when its
@@ -1027,6 +1360,9 @@ impl TranscriptSlice {
     pub fn store_asset(&mut self, id: String, payload: crate::protocol::AssetPayload) {
         for evicted in self.assets.insert(id, payload) {
             self.history.requested.remove(&evicted);
+            if self.history.evicted.len() >= MAX_EVICTED_ASSETS {
+                self.history.evicted.clear();
+            }
             self.history.evicted.insert(evicted);
         }
     }
@@ -1048,11 +1384,13 @@ impl TranscriptSlice {
         self.max_order = None;
         // A notice the host said while it started is in the snapshot as an activity too: the local one stays alone.
         let links = &self.notice_links;
+        let drop_hidden_activities = cells.len() > MAX_LIVE_CELLS;
         let cells: Vec<_> = cells
             .into_iter()
             .filter(|(_, _, body)| match body {
                 CellBody::Activity(activity) => {
-                    !notice_repeated(locals.iter().rev().take(8), links, activity)
+                    (!drop_hidden_activities || activity.is_terminal_row())
+                        && !notice_repeated(locals.iter().rev().take(8), links, activity)
                 }
                 _ => true,
             })
@@ -1076,6 +1414,7 @@ impl TranscriptSlice {
         self.reindex_from(0);
         self.rescan_shell_cards();
         self.segment_cells.clear();
+        self.segment_views.clear();
         let replies: Vec<String> = self
             .cells
             .iter()
@@ -1219,6 +1558,12 @@ impl TranscriptSlice {
     /// has made at the end of the list (a Read & Search group is not split); after the last cell otherwise. A row
     /// already shown is replaced where it is.
     pub fn upsert_above_live(&mut self, id: CellId, body: CellBody, run_active: bool) {
+        if self.cells.len() >= MAX_LIVE_CELLS
+            && matches!(&body, CellBody::Activity(activity) if !activity.is_terminal_row())
+        {
+            self.remove(&id);
+            return;
+        }
         if let Some(cell) = self.get(&id) {
             let key = cell.key;
             self.upsert(id, key, body);
@@ -1391,6 +1736,40 @@ impl TranscriptSlice {
         self.layout_epoch += 1;
     }
 
+    /// Asset `asset_id` arrived: only the cells that draw it (a block's full text, an image, a tool's spilled body) lay
+    /// out again, each as a content change; the rest keep their cached layouts.
+    pub fn invalidate_asset(&mut self, asset_id: &str) {
+        let users: Vec<usize> = self
+            .cells
+            .iter()
+            .enumerate()
+            .filter(|(_, cell)| {
+                uses_asset(&cell.body, asset_id)
+                    || self.segment_views.get(&cell.id).is_some_and(|view| {
+                        view.slice()
+                            .iter()
+                            .filter_map(content_asset)
+                            .any(|asset| asset.id == asset_id)
+                    })
+            })
+            .map(|(index, _)| index)
+            .collect();
+        for index in users {
+            let rev = self.bump();
+            let Some(cell) = self.cells.get_mut(index) else {
+                continue;
+            };
+            let before = Shape::of(cell);
+            cell.rev = rev;
+            self.settle(index, &before);
+        }
+    }
+
+    /// Scoped alias for [`Self::invalidate_asset`].
+    pub fn touch_asset(&mut self, asset_id: &str) {
+        self.invalidate_asset(asset_id);
+    }
+
     /// Whether `activity` repeats a notice already drawn from `ui.request notify` (WIRE.md §ui.request: the reducer
     /// drops the `session.activity` notice with the same text and level that follows): a live `notice` activity whose
     /// text and level match one of the latest local notices.
@@ -1525,6 +1904,9 @@ pub fn reduce(store: &mut Store, action: TranscriptAction) -> Vec<Effect> {
             }
         }
         TranscriptAction::OpenSearch => transcript.search_seq += 1,
+        TranscriptAction::PruneLiveWindow => {
+            transcript.prune_live_window(true);
+        }
     }
     Vec::new()
 }
@@ -1785,33 +2167,110 @@ mod tests {
     fn fresh_views_keep_the_last_full_window_across_log_compaction() {
         let (mut slice, a, b) = two_replies();
         let structure = slice.structure();
-        for _ in 0..2 * MAX_CONTENT_LOG {
+        for _ in 0..MAX_CONTENT_LOG {
             slice.update(&a, |_| ());
+            slice.update(&b, |_| ());
         }
-        slice.update(&b, |_| ());
+        slice.update(&a, |_| ());
         let since = slice.content_seq() - MAX_CONTENT_LOG as u64;
         let (_, changed) = slice.content_changes(since).unwrap();
         assert_eq!(changed.len(), MAX_CONTENT_LOG);
-        assert_eq!(changed.last(), Some(&1));
-        assert!(
-            changed[..MAX_CONTENT_LOG - 1]
-                .iter()
-                .all(|&index| index == 0)
-        );
+        assert_eq!(changed.last(), Some(&0));
+        assert!(changed.windows(2).all(|pair| pair[0] != pair[1]));
         assert!(slice.content_changes(since - 1).is_none());
         assert_eq!(slice.structure(), structure);
     }
 
     #[test]
     fn a_log_that_no_longer_reaches_back_asks_for_a_rebuild() {
-        let (mut slice, _, b) = two_replies();
+        let (mut slice, a, b) = two_replies();
         let seq = slice.content_seq();
-        for _ in 0..=MAX_CONTENT_LOG {
+        for _ in 0..=MAX_CONTENT_LOG / 2 {
+            slice.update(&a, |_| ());
             slice.update(&b, |_| ());
         }
         assert!(
             slice.content_changes(seq).is_none(),
-            "a long run of deltas falls back to one rebuild"
+            "a long run of changes to different cells falls back to one rebuild"
         );
+    }
+
+    #[test]
+    fn an_arrived_asset_relays_out_only_the_cells_that_draw_it() {
+        let (mut slice, a, b) = two_replies();
+        let key = slice.key_for_order(Some(2));
+        let c = CellId::Message("c".into());
+        let body: Message = serde_json::from_value(serde_json::json!({
+            "id": "c", "role": "assistant", "text": "head … tail", "complete": true,
+            "content": [{ "id": "b", "type": "text", "text": "head … tail",
+                "full": { "id": "body-c", "mimeType": "text/plain", "size": 9000 } }] }))
+        .expect("a message");
+        slice.upsert(c.clone(), key, CellBody::Message(Box::new(body)));
+        let (epoch, structure, seq) = (slice.layout_epoch, slice.structure(), slice.content_seq());
+        let revs =
+            |slice: &TranscriptSlice| [&a, &b, &c].map(|id| slice.get(id).expect("a cell").rev);
+        let before = revs(&slice);
+        slice.invalidate_asset("body-c");
+        let after = revs(&slice);
+        assert_eq!(slice.layout_epoch, epoch, "no global relayout");
+        assert_eq!(slice.structure(), structure);
+        assert_eq!(&after[..2], &before[..2], "other cells keep their layouts");
+        assert_ne!(after[2], before[2]);
+        let index = slice.index_of(&c).expect("c");
+        assert_eq!(slice.content_changes(seq).unwrap().1, &[index]);
+        // An asset no cell draws changes nothing.
+        let seq = slice.content_seq();
+        slice.invalidate_asset("unknown");
+        assert_eq!(revs(&slice), after);
+        assert_eq!(slice.content_seq(), seq);
+    }
+
+    #[test]
+    fn a_tool_progress_changes_the_tool_in_place() {
+        let mut slice = TranscriptSlice::default();
+        let id = CellId::Tool("t1".into());
+        let tool = |text: &str| -> Tool {
+            serde_json::from_value(serde_json::json!({
+                "toolCallId": "t1", "toolName": "bash", "text": text, "status": "running",
+                "data": {}
+            }))
+            .expect("a tool")
+        };
+        let key = slice.key_for_order(Some(0));
+        slice.upsert(id.clone(), key, CellBody::Tool(Box::new(tool("one"))));
+        let (structure, seq, rev) = (
+            slice.structure(),
+            slice.content_seq(),
+            slice.get(&id).unwrap().rev,
+        );
+        slice.upsert_tool_with(id.clone(), key, |kept| {
+            let kept = kept.expect("the kept tool");
+            let mut next = tool("");
+            next.text = std::mem::take(&mut kept.text) + " two";
+            next
+        });
+        let cell = slice.get(&id).unwrap();
+        assert_eq!(cell.tool().unwrap().text, "one two");
+        assert!(cell.rev > rev);
+        assert_eq!(slice.structure(), structure, "a progress is not structural");
+        assert_eq!(slice.content_changes(seq).unwrap().1, &[0]);
+    }
+
+    #[test]
+    fn a_run_of_deltas_to_one_cell_takes_one_log_slot() {
+        let (mut slice, _, b) = two_replies();
+        let structure = slice.structure();
+        let seq = slice.content_seq();
+        for _ in 0..4 * MAX_CONTENT_LOG {
+            slice.update(&b, |_| ());
+        }
+        let (now, changed) = slice
+            .content_changes(seq)
+            .expect("a streamed cell never overflows the log");
+        assert_eq!(now, seq + 4 * MAX_CONTENT_LOG as u64);
+        assert_eq!(changed, &[1]);
+        assert_eq!(slice.content_changes(now).unwrap().1, &[] as &[usize]);
+        assert_eq!(slice.content_changes(now - 1).unwrap().1, &[1]);
+        assert_eq!(slice.structure(), structure);
     }
 }

@@ -17,6 +17,11 @@ pub(super) fn paint_scrollbar(
     total: usize,
     top: usize,
 ) -> Option<u16> {
+    if view.inline.is_some() {
+        view.transcript.scrollbar = None;
+        view.transcript.scrollbar_visible = false;
+        return None;
+    }
     let column = body.right().saturating_sub(1);
     let mode = ctx
         .store
@@ -65,7 +70,24 @@ pub(super) fn paint_scrollbar(
     let scrollbar_target = Target::Scrollbar {
         owner: ScrollOwner::Transcript,
     };
+    let pointer_on_col = view.pointer.position.is_some_and(|pos| {
+        if !(pos.x == column && pos.y >= body.y && pos.y < body.bottom()) {
+            return false;
+        }
+        // In `"auto"` mode, hovering an interactive cell button/link at `column` (such as `[copy]`, a link, or a
+        // path) must not summon the scrollbar on top of that control and shadow its click.
+        !matches!(
+            view.interact.find(pos, Accepts::CLICK).map(|r| &r.target),
+            Some(
+                Target::CopyCode(_)
+                    | Target::Link { .. }
+                    | Target::Path { .. }
+                    | Target::BatchToggle(_)
+            )
+        )
+    });
     let active = view.pointer.hovered.as_ref() == Some(&scrollbar_target)
+        || pointer_on_col
         || view.transcript.scrollbar_grab.is_some();
     let st = &mut view.transcript;
     let remaining = st
@@ -79,10 +101,52 @@ pub(super) fn paint_scrollbar(
     {
         view.request_frame_in(left);
     }
-    view.interact.add(
-        Region::new(region_rect, scrollbar_target)
-            .accepts(Accepts::CLICK | Accepts::DRAG | Accepts::HOVER),
-    );
+    if visible || view.transcript.scrollbar_grab.is_some() {
+        if mode == "always" || view.transcript.scrollbar_grab.is_some() {
+            view.interact.add(
+                Region::new(region_rect, scrollbar_target)
+                    .accepts(Accepts::CLICK | Accepts::DRAG | Accepts::HOVER),
+            );
+        } else {
+            // In `"auto"` mode, split the 1-column scrollbar region around interactive cell controls (`CopyCode`,
+            // `Link`, `Path`, `BatchToggle`) that occupy `column` so clicking `[copy]` on the right margin works even
+            // while the transient `"auto"` scrollbar is visible.
+            let mut seg_start = body.y;
+            for y in body.y..body.bottom() {
+                let pos = Position { x: column, y };
+                let blocked = matches!(
+                    view.interact.find(pos, Accepts::CLICK).map(|r| &r.target),
+                    Some(
+                        Target::CopyCode(_)
+                            | Target::Link { .. }
+                            | Target::Path { .. }
+                            | Target::BatchToggle(_)
+                    )
+                );
+                if blocked {
+                    if y > seg_start {
+                        view.interact.add(
+                            Region::new(
+                                Rect::new(column, seg_start, 1, y - seg_start),
+                                scrollbar_target.clone(),
+                            )
+                            .accepts(Accepts::CLICK | Accepts::DRAG | Accepts::HOVER),
+                        );
+                    }
+                    seg_start = y + 1;
+                }
+            }
+            if body.bottom() > seg_start {
+                view.interact.add(
+                    Region::new(
+                        Rect::new(column, seg_start, 1, body.bottom() - seg_start),
+                        scrollbar_target,
+                    )
+                    .accepts(Accepts::CLICK | Accepts::DRAG | Accepts::HOVER),
+                );
+            }
+        }
+    }
     if !visible {
         return None;
     }

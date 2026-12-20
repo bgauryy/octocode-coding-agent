@@ -37,6 +37,14 @@ impl Rgb {
     }
 }
 
+/// OKLab channels in float precision (`[Oklab; 240]` palette lookup table: 2,880 bytes).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Oklab {
+    pub l: f32,
+    pub a: f32,
+    pub b: f32,
+}
+
 /// OKLCH channels: lightness 0-1, chroma >= 0, hue in degrees.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Oklch {
@@ -395,20 +403,24 @@ pub fn rgb_to_oklch(rgb: Rgb) -> Oklch {
     }
 }
 
-/// Mixes `a` toward `b` by `t` (0..=1) the way `mixColors` does by default: in OKLCH along the shortest hue arc. An
-/// achromatic end takes the other end's hue.
-pub fn mix_oklch(a: Rgb, b: Rgb, t: f32) -> Rgb {
+/// Mixes `from` toward `to` by `t` (0..=1) in float OKLCH along the shortest hue arc without premature
+/// 8-bit sRGB rounding or gamut clipping. An achromatic end takes the other end's hue.
+pub fn mix_oklch_lch(from: Oklch, to: Oklch, t: f32) -> Oklch {
     let t = f64::from(t.clamp(0.0, 1.0));
-    let from = rgb_to_oklch(a);
-    let to = rgb_to_oklch(b);
     let first_hue = if from.c < 1e-7 { to.h } else { from.h };
     let second_hue = if to.c < 1e-7 { first_hue } else { to.h };
     let hue_delta = ((second_hue - first_hue + 540.0) % 360.0) - 180.0;
-    oklch_to_rgb(Oklch {
+    Oklch {
         l: from.l + (to.l - from.l) * t,
         c: from.c + (to.c - from.c) * t,
         h: (((first_hue + hue_delta * t) % 360.0) + 360.0) % 360.0,
-    })
+    }
+}
+
+/// Mixes `a` toward `b` by `t` (0..=1) the way `mixColors` does by default: in OKLCH along the shortest hue arc. An
+/// achromatic end takes the other end's hue.
+pub fn mix_oklch(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    oklch_to_rgb(mix_oklch_lch(rgb_to_oklch(a), rgb_to_oklch(b), t))
 }
 
 /// A per-channel mix in sRGB (the surface fills and tool bands use it).
@@ -447,16 +459,6 @@ pub const ANSI16_RGB: [Rgb; 16] = [
 ];
 
 const CUBE_VALUES: [u8; 6] = [0, 95, 135, 175, 215, 255];
-/// The 24 grays of the palette (232-255): 8, 18, ... 238.
-const GRAY_VALUES: [u8; 24] = {
-    let mut values = [0u8; 24];
-    let mut index = 0;
-    while index < 24 {
-        values[index] = 8 + (index as u8) * 10;
-        index += 1;
-    }
-    values
-};
 
 /// The sRGB value of a 256-palette index: the ANSI16 table, the 6x6x6 cube, then 24 grays.
 pub fn indexed_to_rgb(index: u8) -> Rgb {
@@ -476,57 +478,72 @@ pub fn indexed_to_rgb(index: u8) -> Rgb {
     Rgb(gray, gray, gray)
 }
 
-fn find_closest(values: &[u8], target: u8) -> usize {
-    let mut closest = 0;
-    let mut closest_distance = u16::MAX;
-    for (index, value) in values.iter().enumerate() {
-        let distance = u16::from(value.abs_diff(target));
-        if distance < closest_distance {
-            closest = index;
-            closest_distance = distance;
+fn rgb_to_oklab_f32(color: Rgb) -> Oklab {
+    let [l, a, b] = rgb_to_oklab(color);
+    Oklab {
+        l: l as f32,
+        a: a as f32,
+        b: b as f32,
+    }
+}
+
+fn oklab_delta_e_sq(first: Oklab, second: Oklab) -> f32 {
+    let dl = first.l - second.l;
+    let da = first.a - second.a;
+    let db = first.b - second.b;
+    dl * dl + da * da + db * db
+}
+
+/// Precomputed OKLab coordinates for xterm 256-colour palette indices `16..=255` (the 6×6×6 cube and 24-step gray ramp).
+static ANSI256_LAB: std::sync::LazyLock<[Oklab; 240]> = std::sync::LazyLock::new(|| {
+    std::array::from_fn(|offset| rgb_to_oklab_f32(indexed_to_rgb((16 + offset) as u8)))
+});
+
+/// Minimum OKLab lightness separation between a painted surface band and the terminal background in 256-colour mode.
+pub const SURFACE_MIN_DELTA_L: f32 = 0.035;
+
+/// The nearest 256-palette index (`16..=255`) by minimum Euclidean OKLab `ΔE² = ΔL² + Δa² + Δb²` across both the
+/// 6×6×6 cube and the 24-step grayscale ramp.
+pub fn rgb_to_ansi256(color: Rgb) -> u8 {
+    let target = rgb_to_oklab_f32(color);
+    let table = &*ANSI256_LAB;
+    let mut best = 0usize;
+    let mut best_dist = oklab_delta_e_sq(target, table[0]);
+    for (offset, &lab) in table.iter().enumerate().skip(1) {
+        let dist = oklab_delta_e_sq(target, lab);
+        if dist < best_dist {
+            best = offset;
+            best_dist = dist;
         }
     }
-    closest
+    (16 + best) as u8
 }
 
-fn color_distance(first: Rgb, second: Rgb) -> f64 {
-    let dr = f64::from(first.0) - f64::from(second.0);
-    let dg = f64::from(first.1) - f64::from(second.1);
-    let db = f64::from(first.2) - f64::from(second.2);
-    dr * dr * 0.299 + dg * dg * 0.587 + db * db * 0.114
-}
-
-/// The nearest 256-palette index: cube levels per channel, or a gray when the colour is nearly neutral and the gray
-/// is closer than the cube colour.
-pub fn rgb_to_ansi256(color: Rgb) -> u8 {
-    let r_index = find_closest(&CUBE_VALUES, color.0);
-    let g_index = find_closest(&CUBE_VALUES, color.1);
-    let b_index = find_closest(&CUBE_VALUES, color.2);
-    let cube_color = Rgb(
-        CUBE_VALUES[r_index],
-        CUBE_VALUES[g_index],
-        CUBE_VALUES[b_index],
-    );
-    let cube_index = 16 + 36 * r_index + 6 * g_index + b_index;
-
-    let gray =
-        (0.299 * f64::from(color.0) + 0.587 * f64::from(color.1) + 0.114 * f64::from(color.2))
-            .round()
-            .clamp(0.0, 255.0) as u8;
-    let gray_offset = find_closest(&GRAY_VALUES, gray);
-    let gray_value = GRAY_VALUES[gray_offset];
-    let spread = color.0.max(color.1).max(color.2) - color.0.min(color.1).min(color.2);
-    if spread < 10
-        && color_distance(color, Rgb(gray_value, gray_value, gray_value))
-            < color_distance(color, cube_color)
-    {
-        return (232 + gray_offset) as u8;
+/// The nearest 256-palette index (`16..=255`) for a painted surface band that remains visually separated from
+/// `terminal_bg`: distinct palette index from `rgb_to_ansi256(terminal_bg)` and `|ΔL| >= SURFACE_MIN_DELTA_L`.
+pub fn rgb_to_ansi256_surface(color: Rgb, terminal_bg: Rgb) -> u8 {
+    let target = rgb_to_oklab_f32(color);
+    let bg_lab = rgb_to_oklab_f32(terminal_bg);
+    let bg_index = rgb_to_ansi256(terminal_bg);
+    let table = &*ANSI256_LAB;
+    let mut best: Option<usize> = None;
+    let mut best_dist = f32::INFINITY;
+    for (offset, &lab) in table.iter().enumerate() {
+        let index = (16 + offset) as u8;
+        if index == bg_index || (lab.l - bg_lab.l).abs() < SURFACE_MIN_DELTA_L {
+            continue;
+        }
+        let dist = oklab_delta_e_sq(target, lab);
+        if dist < best_dist {
+            best = Some(offset);
+            best_dist = dist;
+        }
     }
-    cube_index as u8
+    best.map_or_else(|| rgb_to_ansi256(color), |offset| (16 + offset) as u8)
 }
 
-/// The 256-palette index nearest `color` whose contrast with every `(background, floor)` pair holds. The plain nearest
-/// colour stays when it already holds, or when nothing in the palette does.
+/// The 256-palette index nearest `color` in OKLab whose contrast with every `(background, floor)` pair holds. The plain
+/// nearest colour stays when it already holds, or when nothing in the palette does.
 pub fn rgb_to_ansi256_readable(color: Rgb, against: &[(Rgb, f64)]) -> u8 {
     let holds = |index: u8| {
         let candidate = indexed_to_rgb(index);
@@ -538,13 +555,85 @@ pub fn rgb_to_ansi256_readable(color: Rgb, against: &[(Rgb, f64)]) -> u8 {
     if holds(nearest) {
         return nearest;
     }
-    (16..=255u8)
-        .filter(|index| holds(*index))
+    let target = rgb_to_oklab_f32(color);
+    let table = &*ANSI256_LAB;
+    (0..240usize)
+        .filter(|offset| holds((16 + *offset) as u8))
         .min_by(|a, b| {
-            color_distance(color, indexed_to_rgb(*a))
-                .total_cmp(&color_distance(color, indexed_to_rgb(*b)))
+            oklab_delta_e_sq(target, table[*a]).total_cmp(&oklab_delta_e_sq(target, table[*b]))
         })
-        .unwrap_or(nearest)
+        .map_or(nearest, |offset| (16 + offset) as u8)
+}
+
+/// Preserves `color`'s OKLCH hue and chroma while adjusting its OKLab lightness by the smallest amount needed to meet
+/// every `(background, floor)` WCAG contrast requirement. Returns `color` unchanged when it already holds.
+pub fn rgb_readable(color: Rgb, against: &[(Rgb, f64)]) -> Rgb {
+    let holds = |candidate: Rgb| {
+        against
+            .iter()
+            .all(|(background, floor)| wcag_contrast(candidate, *background) >= *floor)
+    };
+    if against.is_empty() || holds(color) {
+        return color;
+    }
+    let orig = rgb_to_oklch(color);
+    let search = |target_l: f64| -> Option<(f64, Rgb)> {
+        let end = oklch_to_rgb(Oklch {
+            l: target_l,
+            c: orig.c,
+            h: orig.h,
+        });
+        if !holds(end) {
+            return None;
+        }
+        let mut lo = orig.l;
+        let mut hi = target_l;
+        let mut best_l = target_l;
+        let mut best_rgb = end;
+        for _ in 0..16 {
+            let mid = (lo + hi) * 0.5;
+            let candidate = oklch_to_rgb(Oklch {
+                l: mid,
+                c: orig.c,
+                h: orig.h,
+            });
+            if holds(candidate) {
+                best_l = mid;
+                best_rgb = candidate;
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        Some(((best_l - orig.l).abs(), best_rgb))
+    };
+    match (search(1.0), search(0.0)) {
+        (Some((dl_up, up)), Some((dl_down, down))) => {
+            if dl_up <= dl_down {
+                up
+            } else {
+                down
+            }
+        }
+        (Some((_, up)), None) => up,
+        (None, Some((_, down))) => down,
+        (None, None) => {
+            // Neither extreme satisfies all backgrounds simultaneously; pick the one with higher minimum margin.
+            let margin = |candidate: Rgb| {
+                against
+                    .iter()
+                    .map(|(bg, floor)| wcag_contrast(candidate, *bg) - *floor)
+                    .fold(f64::INFINITY, f64::min)
+            };
+            let white = Rgb(255, 255, 255);
+            let black = Rgb(0, 0, 0);
+            if margin(white) >= margin(black) {
+                white
+            } else {
+                black
+            }
+        }
+    }
 }
 
 const CHROMATIC: [usize; 12] = [1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14];
@@ -867,7 +956,7 @@ mod tests {
     fn degrades_to_the_nearest_palette_colour() {
         let cases = [
             ("#C084FC", 141, 13),
-            ("#161B22", 16, 0),
+            ("#161B22", 234, 0),
             ("#808080", 244, 8),
             ("#ff0000", 196, 9),
             ("#e5e5e7", 254, 7),
@@ -875,10 +964,10 @@ mod tests {
             ("#ffd7af", 223, 9),
             ("#101010", 233, 0),
             ("#fafafa", 231, 15),
-            ("#7aa2f7", 111, 12),
+            ("#7aa2f7", 75, 12),
             ("#00aa00", 34, 2),
             // `foregroundAnsi(parseColor(v), "256color" | "16color")` with node.
-            ("#123456", 23, 4),
+            ("#123456", 236, 4),
             ("#abcdef", 153, 4),
             ("#73daca", 80, 6),
         ];
@@ -921,5 +1010,40 @@ mod tests {
             Rgb(20, 20, 20),
             Some(Rgb(230, 230, 230))
         ));
+    }
+
+    #[test]
+    fn ansi256_surface_stays_distinct_from_terminal_background() {
+        let light_selected = Rgb::from_hex("#EFE9FC").unwrap();
+        let light_idx = rgb_to_ansi256_surface(light_selected, Rgb(255, 255, 255));
+        assert_ne!(
+            light_idx, 231,
+            "octocode-light SelectedBg must not collapse to #FFFFFF"
+        );
+        let dl_light = (rgb_to_oklab(indexed_to_rgb(light_idx))[0]
+            - rgb_to_oklab(Rgb(255, 255, 255))[0])
+            .abs();
+        assert!(dl_light >= f64::from(SURFACE_MIN_DELTA_L) - 1e-6);
+
+        for hex in ["#141923", "#241E38"] {
+            let surface = Rgb::from_hex(hex).unwrap();
+            let idx = rgb_to_ansi256_surface(surface, Rgb(0, 0, 0));
+            assert_ne!(idx, 16, "{hex} must not collapse to #000000");
+            assert_ne!(idx, 17, "{hex} must not collapse to #00005f");
+        }
+    }
+
+    #[test]
+    fn rgb_readable_lifts_or_deepens_lightness_to_meet_wcag() {
+        let dark_bg = Rgb::from_hex("#2e3440").unwrap();
+        let low_fg = Rgb::from_hex("#4c566a").unwrap();
+        assert!(wcag_contrast(low_fg, dark_bg) < 4.5);
+        let fixed = rgb_readable(low_fg, &[(dark_bg, 4.5)]);
+        assert!(wcag_contrast(fixed, dark_bg) >= 4.5);
+
+        let light_bg = Rgb::from_hex("#fafafa").unwrap();
+        let pale_fg = Rgb::from_hex("#c0c0c0").unwrap();
+        let fixed_light = rgb_readable(pale_fg, &[(light_bg, 4.5)]);
+        assert!(wcag_contrast(fixed_light, light_bg) >= 4.5);
     }
 }

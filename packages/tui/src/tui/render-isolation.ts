@@ -1,6 +1,3 @@
-import * as fs from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
 import { stripTerminalSequences } from "../utils/ansi-codes.ts";
 import { stripControlCharacters, truncateToWidth } from "@octocodeai/octocode-common/terminal-width";
 import type { Component } from "./component.ts";
@@ -80,15 +77,4 @@ export function renderIsolatedWith<T>(component: Component, width: number, rende
 /** Whether the last isolated render of `component` failed and painted the fallback row instead. */
 export function renderFailed(component: Component): boolean {
 	return reportedFailures.has(component);
-}
-
-/** Default reporter: append the error to `octocode-tui-render-errors.log` beside the TUI's other debug logs. */
-export function appendRenderErrorLog(logDirectory: string | undefined, error: unknown, component: Component): void {
-	const logPath = path.join(logDirectory ?? os.tmpdir(), "octocode-tui-render-errors.log");
-	const detail = error instanceof Error ? (error.stack ?? errorMessage(error)) : errorMessage(error);
-	fs.mkdirSync(path.dirname(logPath), { recursive: true });
-	fs.appendFileSync(
-		logPath,
-		`[${new Date().toISOString()}] ${componentName(component)} failed to render\n${detail}\n\n`,
-	);
 }

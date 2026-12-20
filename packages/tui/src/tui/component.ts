@@ -13,7 +13,7 @@ import type {
 export type { Component, TuiMouseButton, TuiMouseEvent, TuiMouseEventResult, TuiMouseEventType };
 
 /** Internal target metadata used by containers and alternate-screen dispatch. */
-export interface TuiMouseDispatchTarget {
+interface TuiMouseDispatchTarget {
 	component: Component;
 	originX: number;
 	originY: number;

@@ -9,7 +9,7 @@ import {
 import type { ImageDimensions } from "../terminal-image/types.ts";
 import { getCapabilities, getCellDimensions } from "../terminal-image/capabilities.ts";
 import { allocateImageId, imageFallback, renderImage } from "../terminal-image.ts";
-import type { Component } from "../tui.ts";
+import type { Component } from "../tui/exports.ts";
 import { truncateToWidth } from "@octocodeai/octocode-common/terminal-width";
 
 // The converter for non-PNG images on Kitty-protocol terminals has one owner (`setImageTranscoder` in

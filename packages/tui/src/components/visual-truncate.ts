@@ -3,7 +3,7 @@
  * Used by tool renderers and bash-execution.ts for consistent behavior.
  */
 
-import type { Component } from "../tui.ts";
+import type { Component } from "../tui/exports.ts";
 import { ELLIPSIS } from "@octocodeai/octocode-common/terminal-colors";
 import { renderChanged, trackRenderChanges } from "../tui/render-signal.ts";
 import {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { Editor } from "../src/components/editor.ts";
-import { TuiMainScreen } from "../src/tui-main-screen.ts";
+import { createStubTui } from "./stub-tui.ts";
 import { defaultEditorTheme } from "./test-themes.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
@@ -9,7 +9,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 
 /** An editor whose `/path` tokens complete to one directory and one file. */
 function createEditor() {
-	const editor = new Editor(new TuiMainScreen(new VirtualTerminal(80, 24)), defaultEditorTheme);
+	const editor = new Editor(createStubTui(new VirtualTerminal(80, 24)), defaultEditorTheme);
 	const submitted: string[] = [];
 	editor.onSubmit = (text) => submitted.push(text);
 	editor.setAutocompleteProvider({

@@ -339,6 +339,8 @@ pub struct RowStyle {
     pub plain: bool,
     /// The detail follows the label after two spaces instead of sitting in a column (`numberedRow`).
     pub inline: bool,
+    /// Omit the standalone `  a–b/total` row because the owning modal renders it right-aligned on `hint_line`.
+    pub foot_in_hint: bool,
 }
 
 /// Selection, filter and scroll of a list.
@@ -466,30 +468,7 @@ impl ListState {
             .map_or(ListOutcome::Ignored, |index| ListOutcome::Confirm(*index))
     }
 
-    /// Draws `rows` (the visible subset) into `area`, registering each row for `layer`.
-    pub fn render(
-        &mut self,
-        ctx: &Ctx<'_>,
-        area: Rect,
-        rows: &[ListRow],
-        visible: &[usize],
-        layer: u64,
-        buf: &mut Buffer,
-        view: &mut ViewState,
-    ) {
-        self.render_styled(
-            ctx,
-            area,
-            rows,
-            visible,
-            layer,
-            buf,
-            view,
-            &RowStyle::default(),
-        );
-    }
-
-    /// [`Self::render`] with a row style: numbered rows, a search line, a fixed label column.
+    /// Draws `rows` (the visible subset) into `area` with a row style: numbered rows, a search line, a fixed label column.
     pub fn render_styled(
         &mut self,
         ctx: &Ctx<'_>,
@@ -508,7 +487,8 @@ impl ListState {
         let mut top = area.y;
         let mut room = usize::from(area.height);
         if let Some(placeholder) = &style.search {
-            self.search_line(ctx, area, placeholder, buf, view);
+            let search_area = Rect { height: 1, ..area };
+            draw_search(ctx, search_area, &self.filter, placeholder, buf, view);
             top += 1;
             room -= 1;
         }
@@ -536,9 +516,9 @@ impl ListState {
             }
             return;
         }
-        // A list that does not fit keeps one line for `a–b/total`.
+        // A list that does not fit keeps one line for `a–b/total` unless `foot_in_hint` moves it to `hint_line`.
         let windowed = visible.len() > room;
-        let rows_in_view = if windowed && room >= 2 {
+        let rows_in_view = if windowed && !style.foot_in_hint && room >= 2 {
             room - 1
         } else {
             room
@@ -576,21 +556,27 @@ impl ListState {
             let line = row_line(ctx, row, selected, style, position, row_width, column);
             let mut spans = vec![crate::ui::list_row::cursor(theme, selected && !style.plain)];
             spans.extend(line.spans);
-            buf.set_line(area.x, y, &Line::from(spans), area.width);
+            let row_rect = Rect {
+                x: area.x,
+                y,
+                width: area.width,
+                height: 1,
+            };
+            let mut drawn = Line::from(spans);
+            if selected && !style.plain {
+                crate::ui::list_row::fill_selected(theme, buf, row_rect);
+                drawn = drawn.patch_style(crate::ui::design::selected_row_style(theme));
+            }
+            buf.set_line(area.x, y, &drawn, area.width);
             view.interact.add(crate::ui::list_row::region(
-                Rect {
-                    x: area.x,
-                    y,
-                    width: area.width,
-                    height: 1,
-                },
+                row_rect,
                 Target::ListRow {
                     layer,
                     index: position,
                 },
             ));
         }
-        if windowed && room >= 2 {
+        if windowed && !style.foot_in_hint && room >= 2 {
             let foot = format!(
                 "  {}",
                 position(Some((self.scroll, end - 1)), count).unwrap_or_default()
@@ -605,46 +591,6 @@ impl ListState {
                 area.width,
             );
         }
-    }
-
-    fn search_line(
-        &self,
-        ctx: &Ctx<'_>,
-        area: Rect,
-        placeholder: &str,
-        buf: &mut Buffer,
-        view: &mut ViewState,
-    ) {
-        let theme = ctx.theme;
-        let glyph = format!(" {} ", glyphs::set().search);
-        let glyph = glyph.as_str();
-        let (text, token) = if self.filter.is_empty() {
-            (placeholder, Token::Dim)
-        } else {
-            (self.filter.as_str(), Token::Text)
-        };
-        let line = Line::from(vec![
-            Span::styled(glyph, theme.style(Token::Text)),
-            Span::styled(text.to_string(), theme.style(token)),
-        ]);
-        buf.set_line(
-            area.x,
-            area.y,
-            &truncate_line(&line, usize::from(area.width)),
-            area.width,
-        );
-        let typed = if self.filter.is_empty() {
-            0
-        } else {
-            str_width(&self.filter)
-        };
-        let x = area.x + u16::try_from(str_width(glyph) + typed).unwrap_or(0);
-        view.cursor = Some(CursorRequest {
-            position: Position {
-                x: x.min(area.right().saturating_sub(1)),
-                y: area.y,
-            },
-        });
     }
 
     /// Applies a pointer event on this list (`ListRow.index` is the visible position); a click on the selected row
@@ -780,6 +726,17 @@ pub fn row_line(
     ));
     spans.push(Span::styled(detail, theme.style(Token::Muted)));
     truncate_line(&Line::from(spans), width)
+}
+
+impl ListState {
+    /// 0-based `(first_visible, last_visible)` range when the list scrolls, suitable for `hint_line(..., pos)`.
+    pub fn window_position(&self, count: usize) -> Option<(usize, usize)> {
+        if count == 0 || self.page == 0 || count <= self.page {
+            return None;
+        }
+        let end = (self.scroll + self.page).min(count);
+        end.checked_sub(1).map(|last| (self.scroll, last))
+    }
 }
 
 #[cfg(test)]
@@ -922,7 +879,7 @@ mod tests {
             ..RowStyle::default()
         };
         let (buf, view) = draw(&mut state, &rows, 40, 5, &style);
-        assert_eq!(text(&buf, 0), " ⌕ type");
+        assert_eq!(text(&buf, 0), "⌕ type");
         assert_eq!(text(&buf, 1), "› 1. No");
         assert_eq!(text(&buf, 2), "  2. Yes");
         assert!(

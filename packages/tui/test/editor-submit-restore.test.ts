@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { Editor } from "../src/components/editor.ts";
-import { TuiMainScreen } from "../src/tui-main-screen.ts";
+import { createStubTui } from "./stub-tui.ts";
 import { defaultEditorTheme } from "./test-themes.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
@@ -13,7 +13,7 @@ const UNDO = "\x1f";
 const UP = "\x1b[A";
 
 function createEditor() {
-	const editor = new Editor(new TuiMainScreen(new VirtualTerminal(80, 24)), defaultEditorTheme);
+	const editor = new Editor(createStubTui(new VirtualTerminal(80, 24)), defaultEditorTheme);
 	const submitted: string[] = [];
 	editor.onSubmit = (text) => submitted.push(text);
 	return { editor, submitted };

@@ -146,9 +146,12 @@ impl SessionLayer {
                 && !row.info.path.is_empty()
             {
                 let name = row.info.name.as_deref().map(plain).unwrap_or_default();
+                let capped = cap_utf16(&name, MAX_NAME);
                 self.mode = Mode::Rename {
                     path: row.info.path.clone(),
-                    text: cap_utf16(&name, MAX_NAME),
+                    input: Box::new(std::cell::RefCell::new(
+                        crate::ui::editor::line::LineInput::new("").with_value(&capped),
+                    )),
                 };
             }
             return KeyOutcome::consumed();
@@ -177,6 +180,7 @@ impl SessionLayer {
             && empty_query
         {
             if count > 0 {
+                self.preview_scroll.set(0);
                 self.mode = Mode::Preview;
             }
             return KeyOutcome::consumed();
@@ -259,32 +263,45 @@ impl SessionLayer {
                 }
                 KeyOutcome::consumed()
             }
-            Mode::Rename { path, mut text } => {
-                if cancel {
-                    self.mode = Mode::List;
-                } else if confirm {
-                    // An empty name is not sent; the field stays open (`confirmRename`).
-                    let name = text.trim().to_string();
-                    if !name.is_empty() {
-                        self.mode = Mode::Renaming(store.overlay.data.sessions_rev);
-                        let set = crate::theme::glyphs::set();
-                        self.status = Some(Status::info(format!(
-                            "Renaming session{}{}{} close (continues)",
-                            set.ellipsis,
-                            set.sep,
-                            key_text(store, cmd::SELECT_CANCEL)
-                        )));
-                        return KeyOutcome::action(Action::Send(Outgoing::SessionsRename {
-                            picker: self.request_id.clone(),
-                            path,
-                            name,
-                        }));
+            Mode::Rename { path, input } => {
+                let event = input.borrow_mut().handle_key(key, &store.keymap);
+                match event {
+                    crate::ui::editor::line::LineEvent::Cancel => {
+                        self.mode = Mode::List;
                     }
-                } else if type_in(&mut text, key) {
-                    self.mode = Mode::Rename {
-                        path,
-                        text: cap_utf16(&text, MAX_NAME),
-                    };
+                    crate::ui::editor::line::LineEvent::Submit => {
+                        // An empty name is not sent; the field stays open (`confirmRename`).
+                        let name = input.borrow().value().trim().to_string();
+                        if !name.is_empty() {
+                            self.mode = Mode::Renaming(store.overlay.data.sessions_rev);
+                            let set = crate::theme::glyphs::set();
+                            self.status = Some(Status::info(format!(
+                                "Renaming session{}{}{} close (continues)",
+                                set.ellipsis,
+                                set.sep,
+                                key_text(store, cmd::SELECT_CANCEL)
+                            )));
+                            return KeyOutcome::action(Action::Send(Outgoing::SessionsRename {
+                                picker: self.request_id.clone(),
+                                path,
+                                name,
+                            }));
+                        }
+                        self.mode = Mode::Rename { path, input };
+                    }
+                    crate::ui::editor::line::LineEvent::Changed => {
+                        {
+                            let mut guard = input.borrow_mut();
+                            if guard.value().encode_utf16().count() > MAX_NAME {
+                                let capped = cap_utf16(guard.value(), MAX_NAME);
+                                guard.set_value(&capped);
+                            }
+                        }
+                        self.mode = Mode::Rename { path, input };
+                    }
+                    crate::ui::editor::line::LineEvent::Ignored => {
+                        self.mode = Mode::Rename { path, input };
+                    }
                 }
                 KeyOutcome::consumed()
             }
@@ -293,6 +310,26 @@ impl SessionLayer {
                     self.mode = Mode::List;
                 } else if confirm {
                     return self.resume_selected(store);
+                } else {
+                    let max = self.preview_max_scroll.get();
+                    let page = self.preview_page.get().max(1);
+                    let cur = self.preview_scroll.get();
+                    let next = match store.keymap.command(crate::keymap::KeyContext::List, key) {
+                        Some(cmd::SELECT_UP) => Some(cur.saturating_sub(1)),
+                        Some(cmd::SELECT_DOWN) => Some((cur + 1).min(max)),
+                        Some(cmd::SELECT_PAGE_UP) => Some(cur.saturating_sub(page)),
+                        Some(cmd::SELECT_PAGE_DOWN) => Some((cur + page).min(max)),
+                        Some(cmd::SELECT_HOME) => Some(0),
+                        Some(cmd::SELECT_END) => Some(max),
+                        _ => match key.code {
+                            KeyCode::Char('k') => Some(cur.saturating_sub(1)),
+                            KeyCode::Char('j') => Some((cur + 1).min(max)),
+                            _ => None,
+                        },
+                    };
+                    if let Some(next) = next {
+                        self.preview_scroll.set(next);
+                    }
                 }
                 KeyOutcome::consumed()
             }
@@ -354,7 +391,22 @@ impl SessionLayer {
                 }
                 KeyOutcome::consumed()
             }
-            // The preview and the delete question take no clicks: a click never answers a destructive question.
+            Mode::Preview => {
+                if let PointerEvent::Scroll { dy, .. } = event
+                    && *dy != 0
+                {
+                    let max = self.preview_max_scroll.get();
+                    let cur = self.preview_scroll.get();
+                    let next = if *dy > 0 {
+                        (cur + 1).min(max)
+                    } else {
+                        cur.saturating_sub(1)
+                    };
+                    self.preview_scroll.set(next);
+                }
+                KeyOutcome::consumed()
+            }
+            // The delete question takes no clicks: a click never answers a destructive question.
             _ => KeyOutcome::consumed(),
         }
     }

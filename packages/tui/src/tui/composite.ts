@@ -1,7 +1,6 @@
 import { isImageLine } from "../terminal-image.ts";
 import { extractSegments, sliceByColumn, sliceWithWidth } from "../utils/columns.ts";
 import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
-import { normalizeTerminalOutput } from "../utils.ts";
 
 const SEGMENT_RESET = "\x1b[0m\x1b]8;;\x07";
 
@@ -35,15 +34,4 @@ export function compositeTuiLine(
 		" ".repeat(afterPad);
 
 	return visibleWidth(result) <= totalWidth ? result : sliceByColumn(result, 0, totalWidth, true);
-}
-
-/** Normalize one non-image line and end it with a style and hyperlink reset. */
-export function applyLineReset(line: string): string {
-	return isImageLine(line) ? line : normalizeTerminalOutput(line) + SEGMENT_RESET;
-}
-
-/** Normalize each non-image line and end it with a style and hyperlink reset, in place. */
-export function applyLineResets(lines: string[]): string[] {
-	for (let i = 0; i < lines.length; i++) lines[i] = applyLineReset(lines[i]);
-	return lines;
 }

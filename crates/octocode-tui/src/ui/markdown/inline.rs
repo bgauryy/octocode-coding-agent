@@ -38,6 +38,8 @@ pub struct Row {
     pub row_break: RowBreak,
     /// A code fence's header row: its `[copy]` button. The row is chrome, not text, when copying a selection.
     pub copy: Option<CopySpan>,
+    /// Whether this row is non-content chrome (e.g., a narrow code fence header without `[copy]`) omitted when copying.
+    pub opaque: bool,
 }
 
 impl Row {
@@ -47,6 +49,7 @@ impl Row {
             links: Vec::new(),
             row_break: RowBreak::Hard,
             copy: None,
+            opaque: false,
         }
     }
 

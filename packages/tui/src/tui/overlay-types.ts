@@ -97,32 +97,3 @@ export interface OverlayHandle {
 	/** Get the most recent rendered bounds for a visible overlay. */
 	getBounds(): OverlayBounds | undefined;
 }
-
-export type OverlayStackEntry = {
-	component: Component;
-	options?: OverlayOptions;
-	preFocus: Component | null;
-	hidden: boolean;
-	focusOrder: number;
-	bounds?: OverlayBounds;
-};
-
-export type RenderedOverlayLayout = {
-	entry: OverlayStackEntry;
-	row: number;
-	col: number;
-	width: number;
-	height: number;
-};
-
-type OverlayBlockedFocusResume = { status: "restore-overlay" } | { status: "focus-target"; target: Component | null };
-type EligibleOverlayFocusRestoreState = { status: "eligible"; overlay: OverlayStackEntry };
-export type BlockedOverlayFocusRestoreState = {
-	status: "blocked";
-	overlay: OverlayStackEntry;
-	blockedBy: Component;
-	resume: OverlayBlockedFocusResume;
-};
-type ActiveOverlayFocusRestoreState = EligibleOverlayFocusRestoreState | BlockedOverlayFocusRestoreState;
-export type OverlayFocusRestoreState = { status: "inactive" } | ActiveOverlayFocusRestoreState;
-export type OverlayFocusRestorePolicy = "clear" | "preserve";

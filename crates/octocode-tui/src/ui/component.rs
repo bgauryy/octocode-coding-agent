@@ -122,4 +122,10 @@ pub trait Layer: Component {
     fn tick(&mut self, _now: Instant, _store: &Store) -> Vec<Action> {
         Vec::new()
     }
+
+    /// Functional deadline when `tick` must fire (e.g. a dialog's auto-timeout), independent of terminal focus
+    /// or visual animation cadence. The event loop wakes directly at this instant even while unfocused.
+    fn next_deadline(&self, _store: &Store) -> Option<Instant> {
+        None
+    }
 }

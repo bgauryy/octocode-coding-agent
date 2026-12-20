@@ -102,14 +102,38 @@ fn settled(cell: &Cell) -> bool {
     }
 }
 
+/// Maximum number of scrollback rows emitted during an inline replay (`commit_rows` tail cap).
+pub const MAX_INLINE_REPLAY_ROWS: usize = 5_000;
+
+/// Scrollbar width reserved in inline mode (0 so live cells and scrollback commits both lay out at full `cols`).
+pub const INLINE_SCROLLBAR_COLS: u16 = 0;
+
+/// Effective transcript content width: in inline mode always full `area_width` (`INLINE_SCROLLBAR_COLS == 0`),
+/// otherwise reserves 1 column when `scrollbar_always` and `area_width > 1`.
+pub fn content_width(area_width: u16, scrollbar_always: bool, inline: bool) -> u16 {
+    if inline {
+        area_width.saturating_sub(INLINE_SCROLLBAR_COLS)
+    } else if scrollbar_always && area_width > 1 {
+        area_width - 1
+    } else {
+        area_width
+    }
+}
+
 /// Encodes the cells that are done and not yet committed, in order up to the first that is still changing (every
-/// remaining cell with `all`, at exit), into rows `width` wide for scrollback, and marks them committed. Empty when
-/// there is nothing to commit.
-pub fn take_commits(ctx: &Ctx<'_>, view: &mut ViewState, width: u16, all: bool) -> Vec<String> {
+/// remaining cell with `all`, at exit), into rows `width` wide for scrollback, optionally capped to the tail
+/// `max_rows` (used for inline replays), and marks them committed. Empty when there is nothing to commit.
+pub fn take_commits(
+    ctx: &Ctx<'_>,
+    view: &mut ViewState,
+    width: u16,
+    all: bool,
+    max_rows: Option<usize>,
+) -> Vec<String> {
     let Some(mut inline) = view.inline.take() else {
         return Vec::new();
     };
-    let rows = commit_rows(ctx, view, &mut inline, width.max(1), all);
+    let rows = commit_rows(ctx, view, &mut inline, width.max(1), all, max_rows);
     view.inline = Some(inline);
     rows
 }
@@ -120,6 +144,7 @@ fn commit_rows(
     inline: &mut InlineView,
     width: u16,
     all: bool,
+    max_rows: Option<usize>,
 ) -> Vec<String> {
     inline.sync_live_indices(ctx.store);
     let all_cells = ctx.store.transcript.cells();
@@ -176,23 +201,40 @@ fn commit_rows(
             .iter()
             .map(|(layout, lead)| layout.height() + usize::from(*lead))
             .sum::<usize>();
-    let mut encoded = Vec::with_capacity(total_rows);
+    let mut skip = max_rows.map_or(0, |cap| total_rows.saturating_sub(cap));
+    let mut encoded = Vec::with_capacity(total_rows.saturating_sub(skip));
     let mut scratch = Buffer::empty(Rect::new(0, 0, width, 1));
     // Render banner and each committed cell into a per-item reused buffer so huge replays never allocate one
-    // monolithic multi-MB buffer or truncate past `u16::MAX` rows.
+    // monolithic multi-MB buffer or truncate past `u16::MAX` rows. When `max_rows` caps a replay, skip rows above
+    // the tail window without rendering them.
     if banner_rows > 0 {
-        let area = Rect::new(0, 0, width, banner_rows);
-        scratch.resize(area);
-        scratch.reset();
-        banner::Banner::draw(ctx, area, 0, &mut scratch, view);
-        encoded.extend(encode_rows(&scratch, area));
+        let b_rows = usize::from(banner_rows);
+        if skip >= b_rows {
+            skip -= b_rows;
+        } else {
+            let area = Rect::new(0, 0, width, banner_rows);
+            scratch.resize(area);
+            scratch.reset();
+            banner::Banner::draw(ctx, area, 0, &mut scratch, view);
+            encoded.extend(encode_rows(&scratch, area).into_iter().skip(skip));
+            skip = 0;
+        }
     }
     for (layout, lead) in &layouts {
         if *lead {
-            encoded.push(String::new());
+            if skip > 0 {
+                skip -= 1;
+            } else {
+                encoded.push(String::new());
+            }
         }
         let cell_height = layout.height();
-        let mut offset = 0usize;
+        if skip >= cell_height {
+            skip -= cell_height;
+            continue;
+        }
+        let mut offset = skip;
+        skip = 0;
         while offset < cell_height {
             let chunk = (cell_height - offset).min(usize::from(u16::MAX));
             let area = Rect::new(0, 0, width, u16::try_from(chunk).unwrap_or(u16::MAX));

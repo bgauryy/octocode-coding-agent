@@ -9,9 +9,6 @@ use serde_json::Value;
 use super::application::Asset;
 use crate::text::width::expand_tabs;
 
-/// The tab stop every output row is expanded to (`text::wrap`, the coloured shell path).
-const TAB_WIDTH: usize = 4;
-
 string_enum! {
     /// `UiStateSchema`: a row's lifecycle mark.
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -456,7 +453,7 @@ pub fn body_lines(text: &str) -> Vec<String> {
     let clean = sanitize_terminal_text(text);
     let mut rows: Vec<String> = clean
         .split('\n')
-        .map(|row| expand_tabs(row, TAB_WIDTH).into_owned())
+        .map(|row| expand_tabs(row, crate::text::OUTPUT_TAB_STOP).into_owned())
         .collect();
     while rows.last().is_some_and(|row| row.trim().is_empty()) {
         rows.pop();
@@ -475,43 +472,6 @@ pub fn word_boundary_after(text: &str, at: usize) -> bool {
     let before = text[..at].chars().next_back().is_some_and(is_word_char);
     let after = text[at..].chars().next().is_some_and(is_word_char);
     before != after
-}
-
-/// The `STOPPED` pattern of `octocode/render/tool.ts`: a failure summary that says the call was interrupted rather
-/// than failed (`aborted`, `This operation was aborted`, `interrupted`, `cancelled`, `stopped`, `not run`, with an
-/// optional `error:` and `MCP` prefix).
-pub fn is_stopped_summary(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    let mut rest = lower.as_str();
-    if let Some(after) = rest.strip_prefix("error:") {
-        rest = after.trim_start();
-    }
-    if let Some(after) = rest.strip_prefix("mcp ") {
-        rest = after;
-    }
-    for lead in ["the ", "this ", ""] {
-        let Some(after) = rest.strip_prefix(lead) else {
-            continue;
-        };
-        for noun in ["operation ", "request ", "run "] {
-            if let Some(after) = after.strip_prefix(noun) {
-                let after = after.strip_prefix("was ").unwrap_or(after);
-                if after.starts_with("aborted") {
-                    return true;
-                }
-            }
-        }
-    }
-    if rest.starts_with("aborted")
-        || rest.starts_with("interrupted")
-        || rest.starts_with("cancelled")
-        || rest.starts_with("canceled")
-    {
-        return true;
-    }
-    ["stopped", "not run"]
-        .iter()
-        .any(|word| rest.starts_with(word) && word_boundary_after(rest, word.len()))
 }
 
 /// `isUnifiedDiff` (`utils/code-sniff.ts`): at a line start, a hunk head `@@ -1,2 +1,3 @@`, a `diff --git a b` head, or
@@ -671,25 +631,6 @@ mod tests {
         assert_eq!(clip("a\u{1b}[1mb", 10), "ab");
         assert_eq!(clip_text("日本語です", 3), "日本…");
         assert_eq!(clip_text("abc", 0), "");
-    }
-
-    #[test]
-    fn stopped_summaries_follow_the_node_pattern() {
-        for text in [
-            "aborted",
-            "Error: This operation was aborted",
-            "MCP request aborted",
-            "operation aborted",
-            "Interrupted by user",
-            "Cancelled",
-            "stopped",
-            "Not run",
-        ] {
-            assert!(is_stopped_summary(text), "{text}");
-        }
-        for text in ["stoppedx", "exit 1", "abort", "not running"] {
-            assert!(!is_stopped_summary(text), "{text}");
-        }
     }
 
     #[test]

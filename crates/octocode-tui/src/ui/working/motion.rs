@@ -31,7 +31,12 @@ pub(super) fn stage_family(stage: Stage) -> Family {
 pub(super) fn spinner_span(ctx: &Ctx<'_>, paint: SpinnerPaint, family: Family) -> Span<'static> {
     let frames = family.frames(glyphs::set());
     let count = frames.len().max(1);
-    let step = (ctx.wall_ms / family.interval().as_secs_f64() / 1000.0).floor();
+    let every = glyphs::session_decor_every(
+        ctx.focused,
+        ctx.store.session.background_only(),
+        family.interval(),
+    );
+    let step = (ctx.wall_ms / every.as_secs_f64() / 1000.0).floor();
     let index = if step.is_finite() {
         step.rem_euclid(count as f64) as usize
     } else {
@@ -60,6 +65,16 @@ pub(super) fn rising_wait(ms: f64) -> Duration {
     glyphs::millis((1000.0 - into).max(1.0))
 }
 
+/// Snaps a 1 Hz clock wait to the next active motion grid tick (`120 ms` focused / `500 ms` unfocused) while a
+/// spinner is active so the clock and spinner share wakeups.
+pub(super) fn snap_clock_to_motion(wall_ms: f64, wait: Duration, focused: bool) -> Duration {
+    glyphs::snap_to_grid(
+        wall_ms,
+        wait,
+        glyphs::decor_every(focused, glyphs::MOTION_STEP),
+    )
+}
+
 /// Time until a countdown with `left` ms reaches the next whole second below it (where its `ceil` label turns).
 pub(super) fn falling_wait(left: f64) -> Duration {
     let into = left.rem_euclid(1000.0);
@@ -82,7 +97,9 @@ pub(super) fn decor_cadence(ctx: &Ctx<'_>, model: &Model) -> Option<Duration> {
     } else {
         model.family.interval()
     };
-    moves.then(|| glyphs::decor_every(ctx.focused, every))
+    moves.then(|| {
+        glyphs::session_decor_every(ctx.focused, ctx.store.session.background_only(), every)
+    })
 }
 
 /// The frame interval of a feature's own indicator (`setWorkingIndicator.intervalMs`, the spinner's 200 ms when it

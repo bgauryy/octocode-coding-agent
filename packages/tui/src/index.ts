@@ -157,14 +157,6 @@ export { type RenderLatexOptions, renderLatex } from "./latex.ts";
 // Native platform integration
 export { getNativeClipboard, type NativeClipboard } from "./native-platform.ts";
 export { oklabToOkhslLightness, rgbToOklabLightness } from "@octocodeai/octocode-common/terminal-colors";
-export {
-	isBusyTitle,
-	TITLE_FRAME_MS,
-	type TitleFormat,
-	type TitleSource,
-	type TitleState,
-	TitlePainter,
-} from "./terminal/title-painter.ts";
 // Terminal multiplexer detection and tmux queries
 export {
 	detectMultiplexer,
@@ -184,8 +176,6 @@ export {
 } from "./multiplexer.ts";
 // Program status reporting (OSC 7501)
 export { formatProgramStatus, type ProgramStatus } from "./program-status.ts";
-// Input buffering for batch splitting
-export { StdinBuffer, type StdinBufferEventMap, type StdinBufferOptions } from "./stdin-buffer.ts";
 // Terminal interface and implementations
 export { isAppleTerminalSession } from "./terminal/environment.ts";
 export type { OutputTelemetry, Terminal } from "./terminal/types.ts";
@@ -241,7 +231,6 @@ export {
 	type Focusable,
 	isFocusable,
 	isRenderStable,
-	isViewportTUI,
 	linkRenderChild,
 	recordUntrackedRenders,
 	type OverlayAnchor,
@@ -253,10 +242,7 @@ export {
 	renderChanged,
 	renderFakeCursor,
 	renderSerial,
-	computeRenderDelayMs,
 	type RenderErrorListener,
-	type RenderPacingOptions,
-	type RenderPacingStats,
 	settleRender,
 	type SizeValue,
 	trackRenderChanges,
@@ -269,12 +255,9 @@ export {
 	type TuiMouseEventResult,
 	type TuiMouseEventType,
 	type TuiStopOptions,
-	type ViewportTUI,
 } from "./tui/exports.ts";
 export { mouseCaptureMessage, terminalSelectionHint } from "./mouse-capture.ts";
 export { resolveEscapeTimeoutMs, resolvePasteTimeoutMs } from "./terminal/environment.ts";
-export type { TuiMainScreenRenderState } from "./tui-main-screen/render-diff.ts";
-export { TuiMainScreen } from "./tui-main-screen.ts";
 // Utilities
 export { wrapTextWithAnsi } from "@octocodeai/octocode-common/terminal-width";
 export { markFolded, stripRowMarks } from "@octocodeai/octocode-common/terminal-width";

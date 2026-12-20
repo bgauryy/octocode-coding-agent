@@ -4,7 +4,7 @@ import { ScrollView } from "../src/components/scroll-view.ts";
 import { Text } from "../src/components/text.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { renderLayoutFrame } from "../src/layout.ts";
-import { Container, type Component, type TuiMouseEvent } from "../src/tui.ts";
+import { Container, type Component, type TuiMouseEvent } from "../src/tui/exports.ts";
 import { LayoutRecorder, recordLayout } from "../src/tui/layout-recorder.ts";
 
 /** Returns the same array until its rows change, like a cached component. */

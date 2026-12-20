@@ -508,14 +508,16 @@ pub struct FooterSources {
     pub mcp: u32,
 }
 
-/// Subagents by state (`TerminalFooterState.agents`): `live` now, `done` and `failed` since the session began, and
-/// `merge_ready` isolated results waiting for `/agents merge`.
+/// Subagents by state (`TerminalFooterState.agents`): `live` now, `done`, `failed` and `stopped` since the session
+/// began, and `merge_ready` isolated results waiting for `/agents merge`.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FooterAgents {
     pub live: u32,
     pub done: u32,
     pub failed: u32,
+    #[serde(default)]
+    pub stopped: u32,
     pub merge_ready: u32,
 }
 
@@ -527,6 +529,35 @@ pub struct FooterChanges {
     pub deleted: u32,
     pub plus: u64,
     pub minus: u64,
+}
+
+/// Kind of live task checklist row (`ChecklistItemKindSchema`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChecklistKind {
+    #[default]
+    Step,
+    Subagent,
+    #[serde(other)]
+    Other,
+}
+
+fn default_pending_state() -> super::UiState {
+    super::UiState::Pending
+}
+
+/// One live task checklist row shown under the working line (`ChecklistItemSchema`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChecklistItem {
+    pub id: String,
+    pub label: String,
+    #[serde(default = "default_pending_state")]
+    pub state: super::UiState,
+    #[serde(default)]
+    pub kind: ChecklistKind,
+    pub detail: Option<String>,
+    pub started_at: Option<f64>,
 }
 
 /// `FooterState` (`octocode/ui/footer/state.ts`) serialized: sets become arrays.
@@ -559,6 +590,9 @@ pub struct FooterState {
     pub sources: Option<FooterSources>,
     pub agents: Option<FooterAgents>,
     pub changes: Option<FooterChanges>,
+    /// Live task checklist items (active backlog steps and/or active/recent subagents).
+    #[serde(default)]
+    pub checklist: Vec<ChecklistItem>,
 }
 
 /// `host.footer`: the footer's data, resent on every change.
@@ -1316,6 +1350,74 @@ tagged_union! {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// host.widgets
+// ---------------------------------------------------------------------------------------------------------------
+
+/// One queued delivery message shown above the editor (`octocode-queued`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DeliveryItem {
+    pub label: String,
+    pub preview: String,
+}
+
+/// Structured `octocode-queued` delivery widget payload.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DeliveryWidget {
+    pub items: Vec<DeliveryItem>,
+    pub more: Option<u32>,
+}
+
+/// State of one row in the below-editor `octocode-agents` widget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentRowState {
+    Running,
+    Waiting,
+    #[default]
+    Pending,
+    Done,
+    Failed,
+    Stopped,
+}
+
+/// One row in the structured `octocode-agents` widget.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AgentRow {
+    pub id: String,
+    pub prefix: Option<String>,
+    pub name: String,
+    pub role: Option<String>,
+    pub state: AgentRowState,
+    pub detail: Option<String>,
+    pub sublines: Vec<String>,
+    pub started_at: Option<f64>,
+    pub duration_ms: Option<f64>,
+    pub clickable: Option<bool>,
+    pub line_index: Option<u32>,
+}
+
+/// Structured `octocode-agents` widget payload.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AgentsWidget {
+    pub header: Option<String>,
+    pub rows: Vec<AgentRow>,
+    pub more: Option<u32>,
+    pub footer: Option<String>,
+}
+
+/// `host.widgets`: structured built-in status widgets rendered natively by the client.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HostWidgets {
+    pub agents: Option<AgentsWidget>,
+    pub delivery: Option<DeliveryWidget>,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // The frame union
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -1335,6 +1437,7 @@ tagged_union! {
         "response" => Response(ResponseFrame),
         "host.queue" => HostQueue(HostQueue),
         "host.tick" => HostTick(HostTick),
+        "host.widgets" => HostWidgets(Box<HostWidgets>),
         "notify" => Notify(NotifyFrame),
         "report" => Report(ReportFrame),
     }

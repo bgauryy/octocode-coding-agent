@@ -93,10 +93,6 @@ fn position_label_in(set: &glyphs::GlyphSet, first: usize, last: usize, total: u
     }
 }
 
-fn tone_token(tone: Option<&str>) -> Token {
-    crate::ui::design::tone_str_token(tone, Token::Muted)
-}
-
 /// Page hints as list-kit hints: keys print as key text (`formatKeyText`: lowercase, `esc`, `option` for alt on
 /// macOS) and host text is cleaned. The wire ranks are floats; they become dense `u8` ranks that keep their order and
 /// ties, so a lower rank is still kept longer.
@@ -350,7 +346,10 @@ fn row_lines(
             left,
             vec![Span::styled(
                 badge.clone(),
-                theme.style(tone_token(row.tone.as_deref())),
+                theme.style(crate::ui::design::tone_token(
+                    row.tone.as_deref(),
+                    Token::Muted,
+                )),
             )],
             width,
         ),
@@ -643,11 +642,8 @@ impl Component for PageLayer {
 
         // The list window between `y` and the trailing/tail/hint lines.
         let after = plan.trailing.len() + tail_room + 1;
-        let mut room = usize::from(bottom.saturating_sub(y)).saturating_sub(after);
-        let windowed = total > room && room > 1;
-        if windowed {
-            room -= 1;
-        }
+        let room = usize::from(bottom.saturating_sub(y)).saturating_sub(after);
+        let windowed = total > room && room > 0;
         let (block_start, block_end) = plan
             .anchors
             .get(selected)
@@ -713,12 +709,22 @@ impl Component for PageLayer {
                     let entry = &plan.list[idx];
                     (&entry.line, entry.row)
                 };
-            buf.set_line(inner.x, row_y, line, inner.width);
+            let row_rect = Rect::new(inner.x, row_y, inner.width, 1);
+            let is_selected_row = row_idx == Some(selected);
+            if is_selected_row {
+                crate::ui::list_row::fill_selected(theme, buf, row_rect);
+                let patched = line
+                    .clone()
+                    .patch_style(crate::ui::design::selected_row_style(theme));
+                buf.set_line(inner.x, row_y, &patched, inner.width);
+            } else {
+                buf.set_line(inner.x, row_y, line, inner.width);
+            }
             if let Some(index) = row_idx {
                 first_row.get_or_insert(index);
                 last_row = Some(index);
                 view.interact.add(crate::ui::list_row::region(
-                    Rect::new(inner.x, row_y, inner.width, 1),
+                    row_rect,
                     Target::ListRow {
                         layer: self.id,
                         index,
@@ -731,22 +737,10 @@ impl Component for PageLayer {
             _ => 0,
         });
         y = list_top + u16::try_from(end - start).unwrap_or(0);
-        if windowed && y < bottom {
-            if let (Some(first), Some(last)) = (first_row, last_row) {
-                // `ListView`'s foot: `a–b/total`, two columns in.
-                let text = format!("  {}", position_label(first + 1, last + 1, plan.rows));
-                buf.set_line(
-                    inner.x,
-                    y,
-                    &truncate_line(
-                        &Line::from(Span::styled(text, theme.style(Token::Muted))),
-                        width,
-                    ),
-                    inner.width,
-                );
-            }
-            y += 1;
-        }
+        let pos = (windowed && plan.rows > 0)
+            .then(|| first_row.zip(last_row))
+            .flatten()
+            .map(|(first, last)| position_label(first + 1, last + 1, plan.rows));
         for line in plan.trailing.iter().chain(plan.tail.iter().take(tail_room)) {
             if y >= bottom.saturating_sub(1) {
                 break;
@@ -758,7 +752,7 @@ impl Component for PageLayer {
         buf.set_line(
             inner.x,
             bottom - 1,
-            &hint_line(ctx, &hints, width, None),
+            &hint_line(ctx, &hints, width, pos.as_deref()),
             inner.width,
         );
     }
@@ -1504,7 +1498,7 @@ mod tests {
     }
 
     #[test]
-    fn the_selected_row_has_no_background_fill() {
+    fn the_selected_row_uses_the_selection_background_fill() {
         let theme = Theme::default();
         let fill = theme.bg(Token::SelectedBg);
         assert_ne!(
@@ -1514,11 +1508,16 @@ mod tests {
         );
         let (store, layer) = opened(sample());
         let (buf, _) = draw(&store, &layer, 90, 24);
-        for y in 0..buf.area.height {
-            for x in 0..buf.area.width {
-                assert_ne!(buf[(x, y)].bg, fill, "cell {x},{y}");
-            }
-        }
+        let selected_y = (0..buf.area.height)
+            .find(|&y| {
+                let row: String = (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();
+                row.contains('›')
+            })
+            .expect("selected row");
+        assert!(
+            (0..buf.area.width).any(|x| buf[(x, selected_y)].bg == fill),
+            "selected row should carry SelectedBg fill"
+        );
     }
 
     #[test]

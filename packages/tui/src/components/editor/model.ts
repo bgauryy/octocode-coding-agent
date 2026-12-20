@@ -1,5 +1,5 @@
 import { KillRing } from "../../kill-ring.ts";
-import type { TUI } from "../../tui.ts";
+import type { TUI } from "../../tui/exports.ts";
 import { UndoStack } from "../../undo-stack.ts";
 import { BracketedPasteBuffer } from "../input/paste.ts";
 import { EditorAutocomplete, type EditorAutocompleteHost } from "./autocomplete.ts";

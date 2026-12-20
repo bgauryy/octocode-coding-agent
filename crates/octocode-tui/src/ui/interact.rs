@@ -16,6 +16,7 @@
 
 use crate::ui::design::Stress as _;
 use std::ops::{BitOr, BitOrAssign};
+use std::sync::Arc;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
@@ -38,7 +39,7 @@ pub enum Target {
     /// The "jump to bottom" pill.
     JumpToBottom,
     /// A code fence's `[copy]` button: a click copies the raw code.
-    CopyCode(String),
+    CopyCode(Arc<str>),
     /// The header of a batch of read-only tool calls: a click folds or unfolds the batch.
     BatchToggle(CellId),
     /// A hyperlink (OSC 8 is emitted over its cells; a click asks the host to open it).
@@ -339,7 +340,8 @@ impl InteractionRegistry {
 pub fn apply_hover(buf: &mut Buffer, region: &Region, theme: &Theme) {
     let patch = match region.hover {
         HoverStyle::None => return,
-        HoverStyle::Bg(token) => Style::default().bg(theme.color(token)),
+        HoverStyle::Bg(Token::SelectedBg) => crate::ui::design::selected_row_style(theme),
+        HoverStyle::Bg(token) => theme.style(token),
         HoverStyle::Underline => Style::default().emphasize(crate::ui::design::Emphasis::Underline),
     };
     let area = region.rect.intersection(buf.area);

@@ -325,6 +325,8 @@ pub struct Window {
     pub top: Cell<usize>,
     /// Items fully shown in the last draw (the page size of PageUp/PageDown).
     pub page: Cell<usize>,
+    /// The first line's rectangle of the selected row drawn in the last frame (for inline field editing).
+    pub selected_rect: Cell<Option<Rect>>,
 }
 
 /// What `draw_rows` draws.
@@ -353,7 +355,7 @@ impl<'a> RowsSpec<'a> {
             rows,
             selected,
             layer,
-            fill: false,
+            fill: true,
             bold: false,
             sticky: false,
             build: None,
@@ -386,8 +388,10 @@ pub fn draw_rows(
     let height = usize::from(area.height);
     if height == 0 || rows.is_empty() {
         window.page.set(1);
+        window.selected_rect.set(None);
         return None;
     }
+    window.selected_rect.set(None);
     let selected_row = rows.iter().position(|row| row.item == Some(spec.selected));
     let mut first = window.top.get().min(rows.len() - 1);
     if let Some(selected_row) = selected_row {
@@ -499,6 +503,9 @@ pub fn draw_rows(
             }
             let mut drawn = truncate_line(&Line::from(spans), width);
             let rect = line_rect(y + offset);
+            if is_selected && offset == 0 {
+                window.selected_rect.set(Some(rect));
+            }
             if is_selected && spec.bold {
                 drawn = drawn.patch_style(
                     ratatui::style::Style::default().emphasize(crate::ui::design::Emphasis::Strong),
@@ -672,9 +679,29 @@ pub trait PickSource {
         true
     }
 
-    /// Whether the selected row takes the full-width `selectedBg` fill and bold text (tree rows).
+    /// Whether the selected row takes the full-width `selectedBg` / `REVERSED` fill (`list_row`).
     fn fill_selected(&self) -> bool {
+        true
+    }
+
+    /// Whether the selected row's entire text is drawn bold (tree rows).
+    fn bold_selected(&self) -> bool {
         false
+    }
+
+    /// Called at the start of `PickerLayer::render` with the actual render `area.width`, so sources size against
+    /// `area.width` instead of `store.app.cols`.
+    fn render_width(&self, _area_width: u16) {}
+
+    /// Draws an active inline field editor (`LineInput`) and anchors `view.cursor` when `editing()` is true.
+    fn draw_edit(
+        &self,
+        _ctx: &Ctx<'_>,
+        _selected_row: Option<Rect>,
+        _footer: Rect,
+        _buf: &mut Buffer,
+        _view: &mut ViewState,
+    ) {
     }
 
     /// Whether the rows pan sideways to keep the selected row's text readable (tree rows).
@@ -708,21 +735,6 @@ pub trait PickSource {
     fn paste(&mut self, _text: &str) {}
 }
 
-/// A one-line input as typed, then the caret `▏`: sanitized like `plain`, but its spaces kept, so a space typed last
-/// shows before the caret.
-pub fn field(text: &str) -> String {
-    let mut shown = crate::text::sanitize::sanitize_terminal_text(text).replace(['\n', '\t'], " ");
-    shown.push_str(crate::theme::glyphs::set().caret);
-    shown
-}
-
-/// A paste as one line of input text (`paste_into`): a bracketed paste may carry several lines and controls.
-pub fn one_line(text: &str) -> String {
-    let mut line = String::new();
-    paste_into(&mut line, text);
-    line
-}
-
 /// `text` cut to at most `max` UTF-16 code units, the length the host's schema counts (`maxLength`).
 pub fn cap_utf16(text: &str, max: usize) -> String {
     let mut used = 0usize;
@@ -754,7 +766,7 @@ fn pan_scroll(
     width: usize,
     selected: usize,
 ) -> usize {
-    const GUTTER: usize = 2;
+    const GUTTER: usize = crate::ui::design::space::INDENT;
     const MIN_ANCHOR_CONTENT: usize = 4;
     const MAX_ANCHOR_CONTENT: usize = 20;
     const MIN_CONTEXT: usize = 2;
@@ -1023,9 +1035,11 @@ impl<S: PickSource> Component for PickerLayer<S> {
     }
 
     fn render(&self, ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, view: &mut ViewState) {
+        self.source.render_width(area.width);
         let header = self.source.header(ctx);
         let placeholder = self.source.placeholder();
         let title = self.source.title(ctx.store);
+        let editing = self.source.editing();
         self.with_built(ctx.store, Some(ctx), |entries, rows| {
             let total = entries.map_or(0, <[Entry]>::len);
             let selected = self.selected.min(total.saturating_sub(1));
@@ -1048,7 +1062,15 @@ impl<S: PickSource> Component for PickerLayer<S> {
             draw_lines(areas.header, &header, buf);
             draw_lines(areas.footer, &detail, buf);
             if let Some(placeholder) = placeholder {
-                draw_search(ctx, areas.search, &self.query, placeholder, buf, view);
+                if editing {
+                    draw_lines(
+                        areas.search,
+                        &[super::list_kit::search_line(ctx, &self.query, placeholder)],
+                        buf,
+                    );
+                } else {
+                    draw_search(ctx, areas.search, &self.query, placeholder, buf, view);
+                }
             }
             let mut range = None;
             match entries {
@@ -1076,13 +1098,23 @@ impl<S: PickSource> Component for PickerLayer<S> {
                 Some(_) => {
                     let spec = RowsSpec {
                         fill: self.source.fill_selected(),
-                        bold: self.source.fill_selected(),
+                        bold: self.source.bold_selected(),
                         sticky: self.source.sticky_headings(),
                         pan: self.source.pan_rows(),
                         ..RowsSpec::new(rows, selected, self.id)
                     };
                     range = draw_rows(ctx, areas.body, &spec, &self.window, buf, view);
                 }
+            }
+            if editing {
+                view.cursor = None;
+                self.source.draw_edit(
+                    ctx,
+                    self.window.selected_rect.get(),
+                    areas.footer,
+                    buf,
+                    view,
+                );
             }
             let hints = self.source.hints(ctx.store, total > 0, &self.query);
             draw_lines(
@@ -1453,7 +1485,7 @@ mod tests {
     }
 
     #[test]
-    fn the_selected_label_is_accent_bold_without_a_fill_and_the_empty_line_names_esc() {
+    fn the_selected_label_is_accent_bold_with_selected_bg_fill_and_the_empty_line_names_esc() {
         let store = Store::new();
         let theme = crate::theme::Theme::default();
         let mut layer = words(false);
@@ -1473,7 +1505,7 @@ mod tests {
         let cell = &buf[(x, u16::try_from(at).unwrap_or(0))];
         assert_eq!(cell.fg, theme.style(Token::Accent).fg.unwrap_or_default());
         assert!(cell.modifier.contains(Modifier::BOLD));
-        assert_ne!(
+        assert_eq!(
             cell.bg,
             theme.style(Token::SelectedBg).bg.unwrap_or_default()
         );

@@ -159,16 +159,24 @@ pub fn scroll_border(direction: &str, hidden: usize, width: usize) -> String {
 }
 
 /// A rule `width` columns wide with `label` set into it one rule column in from the left (`labelledRule`): the
-/// rule before, the label, the rule after. A label that does not fit is dropped.
+/// rule before, the label, the rule after. A label that does not fit is truncated with the glyph set's ellipsis,
+/// or dropped when too narrow for even an ellipsis.
 pub fn labelled_rule(width: usize, label: &str) -> (usize, String, usize) {
     let room = width.saturating_sub(2);
-    let label = if str_width(label) + 1 > room {
-        ""
+    let max_label = room.saturating_sub(1);
+    let ellipsis = glyphs::set().ellipsis;
+    let label = if str_width(label) <= max_label {
+        label.to_string()
+    } else if max_label <= str_width(ellipsis) + 2 {
+        String::new()
+    } else if label.ends_with(' ') {
+        let body = crate::text::truncate(label.trim_end(), max_label.saturating_sub(1));
+        format!("{body} ")
     } else {
-        label
+        crate::text::truncate(label, max_label).into_owned()
     };
-    let gap = room.saturating_sub(str_width(label));
-    (1, label.to_string(), gap + 1)
+    let gap = room.saturating_sub(str_width(&label));
+    (1, label, gap + 1)
 }
 
 /// The empty-prompt hint for `width` columns: parts drop from the end until it fits; the first is cut last.
@@ -279,9 +287,16 @@ impl Component for Editor {
         let editor = &ctx.store.editor;
         let geometry = Self::geometry(ctx, area.width);
         let mode = editor.mode();
-        // The box is `accent`; a `!` draft keeps the shell tone (`borderTint`).
+        // The box reflects the active thinking level (`ThinkingMinimal..ThinkingMax`, else `BorderAccent`); a `!`
+        // draft keeps the shell tone (`borderTint`).
+        let thinking = ctx
+            .store
+            .session
+            .model
+            .as_ref()
+            .and_then(|model| model.thinking_level.as_ref());
         let border = if mode == EditorMode::Prompt {
-            Token::Accent
+            crate::theme::Theme::prompt_border_token(thinking)
         } else {
             Token::BashMode
         };
@@ -382,6 +397,10 @@ impl Component for Editor {
 
         // Side bars of the box, text rows.
         let text_style = theme.style(Token::Text);
+        let accent_style = theme.style(Token::Accent);
+        let full_text = editor.buffer.text();
+        let highlight_skills = mode == EditorMode::Prompt && !ctx.store.session.commands.is_empty();
+        let mut cached_line: Option<(usize, usize, Vec<std::ops::Range<usize>>)> = None;
         for index in 0..usize::from(area.height - 2) {
             let y = first_row + u16::try_from(index).unwrap_or(0);
             if geometry.boxed {
@@ -391,14 +410,71 @@ impl Component for Editor {
             let Some(row) = rows.get(scroll + index).filter(|_| index < shown) else {
                 continue;
             };
-            let text = &editor.buffer.text()[row.start..row.end];
-            buf.set_stringn(
-                content_x,
-                y,
-                text,
-                usize::from(geometry.content),
-                text_style,
-            );
+            let text = &full_text[row.start..row.end];
+            if highlight_skills && !text.is_empty() {
+                let needs_scan = cached_line
+                    .as_ref()
+                    .is_none_or(|(start, end, _)| row.start < *start || row.end > *end);
+                if needs_scan {
+                    let line_start = full_text[..row.start].rfind('\n').map_or(0, |at| at + 1);
+                    let line_end = full_text[row.end..]
+                        .find('\n')
+                        .map_or(full_text.len(), |at| row.end + at);
+                    let ranges = skill_words::word_ranges(
+                        &full_text[line_start..line_end],
+                        &ctx.store.session.commands,
+                    )
+                    .into_iter()
+                    .map(|r| (line_start + r.start)..(line_start + r.end))
+                    .collect();
+                    cached_line = Some((line_start, line_end, ranges));
+                }
+                let ranges = cached_line
+                    .as_ref()
+                    .map(|(_, _, ranges)| ranges.as_slice())
+                    .unwrap_or(&[]);
+                let mut spans = Vec::new();
+                let mut pos = row.start;
+                for range in ranges {
+                    if range.end <= row.start {
+                        continue;
+                    }
+                    if range.start >= row.end {
+                        break;
+                    }
+                    let seg_start = range.start.max(row.start);
+                    let seg_end = range.end.min(row.end);
+                    if seg_start > pos {
+                        spans.push(Span::styled(&full_text[pos..seg_start], text_style));
+                    }
+                    if seg_end > seg_start {
+                        spans.push(Span::styled(&full_text[seg_start..seg_end], accent_style));
+                    }
+                    pos = seg_end;
+                }
+                if pos < row.end {
+                    spans.push(Span::styled(&full_text[pos..row.end], text_style));
+                }
+                if spans.is_empty() {
+                    buf.set_stringn(
+                        content_x,
+                        y,
+                        text,
+                        usize::from(geometry.content),
+                        text_style,
+                    );
+                } else {
+                    buf.set_line(content_x, y, &Line::from(spans), geometry.content);
+                }
+            } else {
+                buf.set_stringn(
+                    content_x,
+                    y,
+                    text,
+                    usize::from(geometry.content),
+                    text_style,
+                );
+            }
         }
 
         // The hint, before the conversation starts (boxed only): one column after the cursor cell, in the room left
@@ -456,7 +532,8 @@ impl Component for Editor {
                     cursor_style,
                 );
             }
-            // The suggestion's untyped rest, dimmed after the cursor cell.
+            // The suggestion's untyped rest, dimmed after the cursor cell (or on the next empty row inside the
+            // box when the cursor stands at the right wrap boundary).
             if let Some(rest) = ctx
                 .store
                 .extension
@@ -466,6 +543,18 @@ impl Component for Editor {
                 let room = usize::from(right.saturating_sub(from));
                 if room > 0 {
                     buf.set_stringn(from, cursor_y, rest, room, theme.style(Token::Dim));
+                } else {
+                    let next_y = cursor_y.saturating_add(1);
+                    let box_bottom = area.bottom().saturating_sub(u16::from(geometry.boxed));
+                    if next_y < box_bottom && cursor_row + 1 >= rows.len() && geometry.content > 0 {
+                        buf.set_stringn(
+                            content_x,
+                            next_y,
+                            rest,
+                            usize::from(geometry.content),
+                            theme.style(Token::Dim),
+                        );
+                    }
                 }
             }
             if ctx.focused {

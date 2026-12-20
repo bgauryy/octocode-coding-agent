@@ -417,3 +417,98 @@ fn every_cell_sample_is_ascii_and_fits_at_every_audited_width() {
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
+
+/// Verifies `transcript_layout` keeps `opaque_rows`, `breaks`, and `chrome_cols` aligned when stripping the leading
+/// spacer row: fenced code line 1 is copied & searchable, `[copy]` header is opaque, and user `▎` chrome is stripped.
+#[test]
+fn transcript_layout_aligns_row_metadata_after_spacer_removal() {
+    let store = Store::new();
+    let code_reply = message(json!({
+        "id": "code-1",
+        "role": "assistant",
+        "text": "```rust\nlet line_one = 1;\nlet line_two = 2;\n```",
+        "complete": true,
+        "stopReason": "stop",
+        "content": [{
+            "type": "text",
+            "id": "b1",
+            "text": "```rust\nlet line_one = 1;\nlet line_two = 2;\n```"
+        }]
+    }));
+    let layout = with_ctx(&store, |ctx| {
+        super::transcript_layout(&code_reply, ctx, 80, &mut StreamCaches::default())
+    });
+    let rows = super::text_rows(&layout);
+    let copy_row = layout
+        .lines
+        .iter()
+        .position(|line| line.to_string().contains("[copy]"))
+        .expect("fenced code header with [copy]");
+    let line1_row = rows
+        .text
+        .iter()
+        .position(|r| r.contains("let line_one = 1;"))
+        .expect("fenced code line 1");
+    assert!(
+        rows.opaque.get(copy_row).copied().unwrap_or(false) && rows.text[copy_row].is_empty(),
+        "[copy] header row must be opaque and excluded from text_rows; rows={:?} opaque={:?}",
+        rows.text,
+        rows.opaque
+    );
+    assert!(
+        !rows.opaque.get(line1_row).copied().unwrap_or(true),
+        "fenced code line 1 must not be opaque; rows={:?} opaque={:?}",
+        rows.text,
+        rows.opaque
+    );
+    // Ctrl+F search corpus must match fenced code line 1 and never match the `[copy]` header row.
+    let corpus = crate::ui::transcript::search::build_corpus(&rows);
+    assert!(
+        !crate::ui::transcript::search::find(&corpus, "let line_one = 1;").is_empty(),
+        "Ctrl+F search must match fenced code line 1"
+    );
+    assert!(
+        crate::ui::transcript::search::find(&corpus, "[copy]").is_empty(),
+        "Ctrl+F search must exclude opaque [copy] header"
+    );
+
+    // Non-first user prompt (`first_visible == false` prepends `blank()`, which `transcript_layout` strips) wrapped
+    // over multiple rows: every row must exclude the leading `▎` chrome (`output_pad == 1` renders `"▎alpha..."`).
+    let mut user_store = Store::new();
+    user_store
+        .transcript
+        .push_notice(crate::store::NoticeLevel::Info, "earlier");
+    let long_user = message(json!({
+        "id": "u-wrap",
+        "role": "user",
+        "text": "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi",
+        "complete": true
+    }));
+    let user_layout = with_ctx(&user_store, |ctx| {
+        super::transcript_layout(&long_user, ctx, 30, &mut StreamCaches::default())
+    });
+    let user_rows = super::text_rows(&user_layout);
+    assert!(
+        user_rows.text.len() >= 3,
+        "expected wrapped user prompt, got {:?}",
+        user_rows.text
+    );
+    let mut checked_content_rows = 0usize;
+    for (idx, row) in user_rows.text.iter().enumerate() {
+        let chrome = user_rows.chrome_cols.get(idx).copied().unwrap_or(0);
+        if row.starts_with('▎') || row.starts_with('|') {
+            assert!(
+                chrome >= 1,
+                "row {idx} ({row:?}) must exclude leading bar via chrome_cols >= 1, got {chrome}"
+            );
+            if !row.trim_start_matches(['▎', '|', ' ']).is_empty() {
+                checked_content_rows += 1;
+            }
+        }
+    }
+    assert!(
+        checked_content_rows >= 2,
+        "must verify chrome_cols on wrapped user content rows: {:?}",
+        user_rows.text
+    );
+}

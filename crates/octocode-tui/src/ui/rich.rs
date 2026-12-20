@@ -177,12 +177,22 @@ struct CachedBlock {
     used: u64,
 }
 
+/// Cache key for rendered Mermaid diagram lines: `(source_hash, width, theme_rev, ascii)`.
+pub type MermaidCacheKey = (u64, u16, u64, bool);
+
+struct CachedMermaid {
+    lines: Vec<ratatui::text::Line<'static>>,
+    used: u64,
+}
+
 /// Offscreen renders of non-image blocks, least recently used out (`CACHE_BLOCKS` blocks, `CACHE_CELLS` cells).
 /// Entries are found by the block's address (layouts hold blocks in an `Arc`) and checked against a copy of the
-/// block, so a new block that reuses a freed address never shows an old render.
+/// block, so a new block that reuses a freed address never shows an old render. Also caches rendered Mermaid
+/// `Vec<Line<'static>>` keyed by `(source_hash, width, theme_rev, ascii)`.
 #[derive(Default)]
 pub struct BlockCache {
     entries: HashMap<usize, CachedBlock>,
+    mermaid: HashMap<MermaidCacheKey, CachedMermaid>,
     clock: u64,
     cells: usize,
 }
@@ -253,6 +263,45 @@ impl BlockCache {
                 self.cells -= area_cells(&old.buffer);
             }
         }
+    }
+
+    /// Looks up cached rendered Mermaid lines by `(source_hash, width, theme_rev, ascii)`.
+    pub fn get_mermaid(&mut self, key: MermaidCacheKey) -> Option<&[ratatui::text::Line<'static>]> {
+        self.clock += 1;
+        let clock = self.clock;
+        let entry = self.mermaid.get_mut(&key)?;
+        entry.used = clock;
+        Some(&entry.lines)
+    }
+
+    /// Stores rendered Mermaid lines in the bounded LRU cache (`CACHE_BLOCKS` entries).
+    pub fn insert_mermaid(
+        &mut self,
+        key: MermaidCacheKey,
+        lines: Vec<ratatui::text::Line<'static>>,
+    ) {
+        self.clock += 1;
+        let clock = self.clock;
+        self.mermaid
+            .insert(key, CachedMermaid { lines, used: clock });
+        while self.mermaid.len() > CACHE_BLOCKS {
+            let oldest = self
+                .mermaid
+                .iter()
+                .filter(|(candidate, _)| **candidate != key)
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(candidate, _)| *candidate);
+            let Some(oldest) = oldest else {
+                break;
+            };
+            self.mermaid.remove(&oldest);
+        }
+    }
+
+    /// Number of cached Mermaid entries.
+    #[cfg(test)]
+    pub fn mermaid_len(&self) -> usize {
+        self.mermaid.len()
     }
 }
 
@@ -527,5 +576,19 @@ mod tests {
         }
         let silent = decode(serde_json::json!({ "type": "table", "text": "" }));
         assert_eq!(silent.desired_height(&ctx, 30), 0);
+    }
+
+    #[test]
+    fn v14_block_cache_caches_mermaid_lines_by_source_width_theme_ascii() {
+        use ratatui::text::Line;
+        let mut cache = BlockCache::default();
+        let key = (42u64, 80u16, 1u64, false);
+        assert!(cache.get_mermaid(key).is_none());
+        cache.insert_mermaid(key, vec![Line::from("┌───┐")]);
+        assert_eq!(cache.mermaid_len(), 1);
+        assert_eq!(cache.get_mermaid(key).map(<[Line<'static>]>::len), Some(1));
+        // Different theme_rev or ascii flag misses.
+        assert!(cache.get_mermaid((42, 80, 2, false)).is_none());
+        assert!(cache.get_mermaid((42, 80, 1, true)).is_none());
     }
 }

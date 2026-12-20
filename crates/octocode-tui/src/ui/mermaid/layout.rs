@@ -641,7 +641,8 @@ fn layout_canvas(graph: &Graph, extras: &[NodeExtra]) -> CanvasResult {
         .enumerate()
         .map(|(i, extra)| match extra {
             NodeExtra::Frame(sub) => {
-                (sub.w + 2).max(string_width(&fit_label(&graph.nodes[i].label, WRAP_WIDTH)) + 4)
+                let inner_w = sub.skipped_width.unwrap_or(sub.w);
+                (inner_w + 2).max(string_width(&fit_label(&graph.nodes[i].label, WRAP_WIDTH)) + 4)
             }
             NodeExtra::Compartments(sections) => {
                 let flat: Vec<String> = sections.iter().flatten().cloned().collect();
@@ -949,6 +950,11 @@ impl Scopes<'_> {
                 }
                 ItemKey::Group(i) => {
                     let sub = self.build(Some(i))?;
+                    if let Some(skipped) = sub.skipped_width {
+                        // A subgraph already exceeded the terminal width budget: propagate the skipped width
+                        // immediately without allocating sibling/outer canvases or drawing a 0-width empty frame.
+                        return Some(Canvas::new(skipped + 2, 1));
+                    }
                     nodes.push(Node {
                         label: graph.groups[i].label.clone(),
                         shape: Shape::Rect,

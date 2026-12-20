@@ -206,13 +206,17 @@ impl Component for LinksLayer {
             ..inner
         };
         let links = self.links.borrow();
+        let mut pos = None;
         if links.is_empty() {
             buf.set_line(
                 body.x,
                 body.y,
                 &Line::from(Span::styled(
-                    format!("No links yet{}esc closes", crate::theme::glyphs::set().sep),
-                    ctx.theme.style(Token::Dim),
+                    format!(
+                        "  No links yet{}esc closes",
+                        crate::theme::glyphs::set().sep
+                    ),
+                    ctx.theme.style(Token::Muted),
                 )),
                 body.width,
             );
@@ -223,9 +227,13 @@ impl Component for LinksLayer {
                 .map(|(index, url)| ListRow::new(format!("{}. {}", index + 1, display(url))))
                 .collect();
             let visible: Vec<usize> = (0..rows.len()).collect();
-            self.list
-                .borrow_mut()
-                .render(ctx, body, &rows, &visible, self.id, buf, view);
+            let style = super::list_kit::RowStyle {
+                foot_in_hint: true,
+                ..super::list_kit::RowStyle::default()
+            };
+            let mut list = self.list.borrow_mut();
+            list.render_styled(ctx, body, &rows, &visible, self.id, buf, view, &style);
+            pos = super::list_kit::position(list.window_position(visible.len()), visible.len());
         }
         buf.set_line(
             inner.x,
@@ -234,7 +242,7 @@ impl Component for LinksLayer {
                 ctx,
                 &self.hint_set(ctx.store),
                 usize::from(inner.width),
-                None,
+                pos.as_deref(),
             ),
             inner.width,
         );

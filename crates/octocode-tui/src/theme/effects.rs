@@ -21,7 +21,7 @@ use ratatui::text::Span;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::color_mode::{ColorMode, degrade};
-use super::oklab::{Rgb, mix_oklch};
+use super::oklab::{Oklch, Rgb, mix_oklch, mix_oklch_lch, oklch_to_rgb, rgb_to_oklch};
 use super::{Theme, Token};
 use crate::protocol::UiState;
 use crate::text::grapheme_width;
@@ -49,15 +49,15 @@ fn millis(ms: f64) -> Duration {
 // Gradients
 // ---------------------------------------------------------------------------------------------------------------
 
-/// The colour at `t` (0..=1) along evenly spaced `stops` (`along`: OKLCH mix between neighbouring stops).
-pub fn gradient_at(stops: &[Rgb], t: f32) -> Option<Rgb> {
+/// The colour at `t` (0..=1) along evenly spaced OKLCH `stops`, without premature 8-bit rounding.
+pub fn gradient_at_lch(stops: &[Oklch], t: f32) -> Option<Oklch> {
     match stops {
         [] => None,
         [only] => Some(*only),
         _ => {
             let scaled = t.clamp(0.0, 1.0) * (stops.len() - 1) as f32;
             let index = (scaled.floor() as usize).min(stops.len() - 2);
-            Some(mix_oklch(
+            Some(mix_oklch_lch(
                 stops[index],
                 stops[index + 1],
                 scaled - index as f32,
@@ -187,11 +187,16 @@ impl Gradient {
 
 /// The brand ramp: `brandStart` -> `brandMid` -> `brandEnd` (bold), with an optional glow toward `brandGlow` for the
 /// typing frontier and the shimmer wave (`themeRamp`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BrandRamp {
     pub stops: [Rgb; 3],
     pub glow: Rgb,
     pub mode: ColorMode,
+    stops_lch: [Oklch; 3],
+    glow_lch: Oklch,
+    blends: bool,
+    fallback_stops: [Color; 3],
+    fallback_glow: Color,
 }
 
 /// How much of `brandGlow` a full glow mixes in.
@@ -199,38 +204,88 @@ pub const BRAND_GLOW_FACTOR: f32 = 0.78;
 
 impl BrandRamp {
     /// The theme's ramp (tokens a theme omits already fall back to `accent`, `borderAccent`, `mdLink`).
+    /// Guarded by `Theme::blendable`: palette-indexed themes (`octocode-ansi`), `Ansi16` and `NoColor` use discrete
+    /// theme token colours and emit zero `Color::Rgb` cells.
     pub fn from_theme(theme: &Theme) -> Self {
+        let stops = [
+            theme.concrete(Token::BrandStart),
+            theme.concrete(Token::BrandMid),
+            theme.concrete(Token::BrandEnd),
+        ];
+        let glow = theme.concrete(Token::BrandGlow);
+        let blends = theme.blendable(Token::BrandStart).is_some()
+            && theme.blendable(Token::BrandMid).is_some()
+            && theme.blendable(Token::BrandEnd).is_some()
+            && theme.blendable(Token::BrandGlow).is_some();
         Self {
-            stops: [
-                theme.concrete(Token::BrandStart),
-                theme.concrete(Token::BrandMid),
-                theme.concrete(Token::BrandEnd),
-            ],
-            glow: theme.concrete(Token::BrandGlow),
+            stops,
+            glow,
             mode: theme.mode,
+            stops_lch: stops.map(rgb_to_oklch),
+            glow_lch: rgb_to_oklch(glow),
+            blends,
+            fallback_stops: [
+                theme.color(Token::BrandStart),
+                theme.color(Token::BrandMid),
+                theme.color(Token::BrandEnd),
+            ],
+            fallback_glow: theme.color(Token::BrandGlow),
         }
     }
 
-    /// The ramp colour at `t` (0..1) with `glow` (0..1) toward `brandGlow`.
+    /// Whether this ramp blends in OKLCH (false for `octocode-ansi`, `Ansi16`, and `NoColor`).
+    pub const fn blends(&self) -> bool {
+        self.blends
+    }
+
+    /// The ramp colour at `t` (0..1) with `glow` (0..1) toward `brandGlow`, mixed in float OKLCH and gamut-clipped once.
     pub fn color(&self, t: f32, glow: f32) -> Rgb {
-        let along = gradient_at(&self.stops, t).unwrap_or(self.stops[0]);
-        if glow > 0.0 {
-            mix_oklch(along, self.glow, (glow * BRAND_GLOW_FACTOR).min(1.0))
+        let along = gradient_at_lch(&self.stops_lch, t).unwrap_or(self.stops_lch[0]);
+        let mixed = if glow > 0.0 {
+            mix_oklch_lch(along, self.glow_lch, (glow * BRAND_GLOW_FACTOR).min(1.0))
         } else {
             along
-        }
+        };
+        oklch_to_rgb(mixed)
     }
 
-    /// The bold style of the ramp at `t`.
+    /// The bold glow style (pure `BrandGlow` colour, discrete palette token when `!self.blends`).
+    pub fn glow_style(&self) -> Style {
+        let color = if self.blends {
+            color_of(self.glow, self.mode)
+        } else {
+            self.fallback_glow
+        };
+        let mut style = Style::default().add_modifier(Modifier::BOLD);
+        if color != Color::Reset {
+            style = style.fg(color);
+        }
+        style
+    }
+
+    /// The bold style of the ramp at `t`, emitting discrete palette colours (never `Color::Rgb`) when `!self.blends`.
     pub fn style(&self, t: f32, glow: f32) -> Style {
-        Style::default()
-            .fg(color_of(self.color(t, glow), self.mode))
-            .add_modifier(Modifier::BOLD)
+        let color = if self.blends {
+            color_of(self.color(t, glow), self.mode)
+        } else if glow > 0.5 {
+            self.fallback_glow
+        } else if t < 1.0 / 3.0 {
+            self.fallback_stops[0]
+        } else if t < 2.0 / 3.0 {
+            self.fallback_stops[1]
+        } else {
+            self.fallback_stops[2]
+        };
+        let mut style = Style::default().add_modifier(Modifier::BOLD);
+        if color != Color::Reset {
+            style = style.fg(color);
+        }
+        style
     }
 
     /// The style of frame `index` of a `count`-frame spinner walking the ramp out and back along a smooth cosine
-    /// curve with a soft crest glow toward `brandGlow`, so every family (`Braille`, `Pulse`, `Sparkle`, `Phase`,
-    /// `Snake`) loops with continuous velocity and zero jump.
+    /// curve with a soft crest glow toward `brandGlow`, so every family (`Braille`, `Orbit`, `Pulse`, `Sparkle`,
+    /// `Phase`, `Snake`) loops with continuous velocity and zero jump.
     pub fn frame_style(&self, index: usize, count: usize) -> Style {
         if count <= 1 {
             return self.style(0.0, 0.0);
@@ -288,16 +343,24 @@ pub fn light_ramp(state: &UiState, options: LightOptions) -> f32 {
     })
 }
 
-/// The glyph of a state's light: a running light steps the phase circle `◐◓◑◒` every 110 ms; with reduced motion it
-/// freezes on `◐`. Waiting never animates.
-pub fn light_glyph(state: &UiState, options: LightOptions) -> &'static str {
+/// The glyph of a state's light: a running light steps the phase circle `◐◓◑◒` every `every` (pass
+/// `glyphs::decor_every(focused, glyphs::PHASE_FRAME)` so unfocused 500 ms ticks step `0, 1, 2, 3` sequentially
+/// without `500 / 120` aliasing); with reduced motion it freezes on `◐`. Waiting never animates.
+pub fn light_glyph_at(state: &UiState, options: LightOptions, every: Duration) -> &'static str {
     let set = super::glyphs::set();
     match state {
         UiState::Running if !options.reduced_motion => {
-            super::glyphs::Family::Phase.frame(options.now_ms, false)
+            super::glyphs::Family::Phase.frame_every(options.now_ms, false, every)
         }
         _ => set.light(state),
     }
+}
+
+/// The glyph of a state's light: a running light steps the phase circle `◐◓◑◒` every 120 ms; with reduced motion it
+/// freezes on `◐`. Waiting never animates.
+#[cfg(test)]
+pub fn light_glyph(state: &UiState, options: LightOptions) -> &'static str {
+    light_glyph_at(state, options, super::glyphs::PHASE_FRAME)
 }
 
 /// Whether a light still moves: a running one on the clock, a fresh done or failed one until it has settled.
@@ -315,7 +378,7 @@ pub fn light_moves(state: &UiState, options: LightOptions) -> bool {
 }
 
 /// When a light next changes (for `next_frame_in`): a running light at its next phase step, a settling done or failed
-/// light every 200 ms (`MOTION.glowFrameMs`) and once more when the flash ends; `None` while it is still.
+/// light every 240 ms (`MOTION.glowFrameMs`) and once more when the flash ends; `None` while it is still.
 pub fn light_frame_in(state: &UiState, options: LightOptions) -> Option<Duration> {
     if !light_moves(state, options) {
         return None;
@@ -364,12 +427,15 @@ pub fn bright_green(theme: &Theme) -> Rgb {
     }
 }
 
-/// `token` mixed toward `toward` by `amount`, or the plain token style when nothing is mixed or colour is off.
+/// `token` mixed toward `toward` by `amount`, or the plain token style when nothing is mixed, palette-indexed, or colour is off.
 fn glow(theme: &Theme, token: Token, toward: Rgb, amount: f32) -> Style {
-    if amount <= 0.0 || theme.mode == ColorMode::NoColor {
+    let Some(base) = theme.blendable(token) else {
+        return theme.style(token);
+    };
+    if amount <= 0.0 {
         return theme.style(token);
     }
-    let mixed = mix_oklch(theme.concrete(token), toward, amount.min(1.0));
+    let mixed = mix_oklch(base, toward, amount.min(1.0));
     Style::default().fg(color_of(mixed, theme.mode))
 }
 
@@ -419,29 +485,38 @@ pub const fn shimmer_blends(mode: ColorMode) -> bool {
     matches!(mode, ColorMode::TrueColor | ColorMode::Ansi256)
 }
 
-/// `text` with a soft band of light sweeping left to right across it (`shimmer`, the active-label effect): cells near
-/// the band's centre at `step` are mixed from `base` toward `peak` in OKLCH, the rest keep `style`. Modifiers of `style`
-/// (italic, bold) hold on every cell; the text and its width never change. Spans are grouped by colour.
-pub fn shimmer_spans(
+/// Precomputes the 9 quantized shimmer colours (levels `0..=8`) from `base` toward `peak` in float OKLCH so
+/// steady-state frames perform zero gamut bisections. Index `0` is `Color::Reset` (meaning keep `style` unchanged).
+pub fn build_shimmer_lut(base: Rgb, peak: Rgb, mode: ColorMode) -> [Color; 9] {
+    let from = rgb_to_oklch(base);
+    let to = rgb_to_oklch(peak);
+    std::array::from_fn(|level| {
+        if level == 0 {
+            Color::Reset
+        } else {
+            let amount = (level as f32 / 8.0) * SHIMMER_PEAK;
+            color_of(oklch_to_rgb(mix_oklch_lch(from, to, amount)), mode)
+        }
+    })
+}
+
+/// Renders shimmer spans using a pre-baked 9-entry colour LUT (zero runtime OKLCH / gamut bisections).
+pub fn shimmer_spans_with_lut(
     text: &str,
     style: Style,
-    base: Rgb,
-    peak: Rgb,
-    mode: ColorMode,
+    lut: &[Color; 9],
     step: u64,
 ) -> Vec<Span<'static>> {
-    if !shimmer_blends(mode) {
-        return vec![Span::styled(text.to_string(), style)];
-    }
     let width: usize = text.graphemes(true).map(grapheme_width).sum();
     let lead = SHIMMER_REACH.ceil() as usize;
     let period = (width + 2 * lead + SHIMMER_REST) as u64;
     let centre = (step % period.max(1)) as f32 - lead as f32;
-    let paint = |amount: f32| {
-        if amount <= 0.0 {
+    let paint = |level: u8| {
+        let idx = usize::from(level).min(8);
+        if idx == 0 || lut[idx] == Color::Reset {
             style
         } else {
-            style.fg(color_of(mix_oklch(base, peak, amount * SHIMMER_PEAK), mode))
+            style.fg(lut[idx])
         }
     };
     let mut spans: Vec<Span<'static>> = Vec::new();
@@ -459,10 +534,7 @@ pub fn shimmer_spans(
             if let Some(previous) = run_level
                 && !run.is_empty()
             {
-                spans.push(Span::styled(
-                    std::mem::take(&mut run),
-                    paint(f32::from(previous) / 8.0),
-                ));
+                spans.push(Span::styled(std::mem::take(&mut run), paint(previous)));
             }
             run_level = Some(level);
         }
@@ -471,9 +543,42 @@ pub fn shimmer_spans(
     if let Some(level) = run_level
         && !run.is_empty()
     {
-        spans.push(Span::styled(run, paint(f32::from(level) / 8.0)));
+        spans.push(Span::styled(run, paint(level)));
     }
     spans
+}
+
+/// Shimmer spans backed by `theme`'s pre-baked `[Color; 9]` LUT (zero per-frame OKLCH math; plain `style` on
+/// non-blendable themes such as `octocode-ansi`, `Ansi16`, and `NoColor`).
+pub fn shimmer_spans_for_theme(
+    theme: &Theme,
+    text: &str,
+    style: Style,
+    step: u64,
+) -> Vec<Span<'static>> {
+    match theme.shimmer_colors() {
+        Some(lut) => shimmer_spans_with_lut(text, style, lut, step),
+        None => vec![Span::styled(text.to_string(), style)],
+    }
+}
+
+/// `text` with a soft band of light sweeping left to right across it (`shimmer`, the active-label effect): cells near
+/// the band's centre at `step` are mixed from `base` toward `peak` in OKLCH, the rest keep `style`. Modifiers of `style`
+/// (italic, bold) hold on every cell; the text and its width never change. Spans are grouped by colour.
+#[cfg(test)]
+pub fn shimmer_spans(
+    text: &str,
+    style: Style,
+    base: Rgb,
+    peak: Rgb,
+    mode: ColorMode,
+    step: u64,
+) -> Vec<Span<'static>> {
+    if !shimmer_blends(mode) {
+        return vec![Span::styled(text.to_string(), style)];
+    }
+    let lut = build_shimmer_lut(base, peak, mode);
+    shimmer_spans_with_lut(text, style, &lut, step)
 }
 
 #[cfg(test)]
@@ -520,7 +625,7 @@ mod tests {
         };
         // While it runs the light steps through the phase circle.
         let running: Vec<&str> = (0..4)
-            .map(|step| light_glyph(&UiState::Running, at(step as f64 * 110.0, None)))
+            .map(|step| light_glyph(&UiState::Running, at(step as f64 * 120.0, None)))
             .collect();
         assert_eq!(running, set.phase);
         // The row finishes at t = 1000 ms: the frame is replaced in place by the outcome mark, at every later time.
@@ -548,7 +653,7 @@ mod tests {
         // A fresh failure flares once on the glow cadence; a stop (the user's own choice) never flashes.
         assert_eq!(
             light_frame_in(&UiState::Failed, at(1_000.0, Some(1_000.0))),
-            Some(Duration::from_millis(200))
+            Some(Duration::from_millis(240))
         );
         assert_eq!(
             light_frame_in(&UiState::Stopped, at(1_000.0, Some(1_000.0))),
@@ -746,12 +851,12 @@ mod tests {
             since_ms: None,
             reduced_motion,
         };
-        let frames: Vec<&str> = [0.0, 110.0, 220.0, 330.0, 440.0]
+        let frames: Vec<&str> = [0.0, 120.0, 240.0, 360.0, 480.0]
             .iter()
             .map(|now| light_glyph(&UiState::Running, opts(*now, false)))
             .collect();
         assert_eq!(frames, ["◐", "◓", "◑", "◒", "◐"]);
-        assert_eq!(light_glyph(&UiState::Running, opts(110.0, true)), "◐");
+        assert_eq!(light_glyph(&UiState::Running, opts(120.0, true)), "◐");
         assert!(light_moves(&UiState::Running, opts(0.0, false)));
         assert!(!light_moves(&UiState::Running, opts(0.0, true)));
         // Waiting on the user never animates and never changes colour.
@@ -764,7 +869,7 @@ mod tests {
         );
         assert_eq!(
             light_frame_in(&UiState::Running, opts(50.0, false)),
-            Some(Duration::from_millis(60))
+            Some(Duration::from_millis(70))
         );
     }
 

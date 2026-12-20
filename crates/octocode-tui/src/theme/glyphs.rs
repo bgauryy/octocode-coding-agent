@@ -56,6 +56,8 @@ pub const SPARKLE_FRAME: Duration = MOTION_STEP;
 pub const SNAKE: [&str; 10] = ["⠋", "⠙", "⠚", "⠞", "⠖", "⠦", "⠴", "⠲", "⠳", "⠓"];
 /// Step of the snake.
 pub const SNAKE_FRAME: Duration = MOTION_STEP;
+/// The brand orbit of the working header and running subagent rows: eight-dot braille, 120 ms per frame.
+pub const ORBIT: [&str; 8] = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
 /// `SPINNER.braille` in an ASCII locale.
 pub const SPINNER_ASCII: [&str; 4] = ["|", "/", "-", "\\"];
 
@@ -65,10 +67,13 @@ pub const SPINNER_INTERVAL: Duration = MOTION_STEP;
 pub const SPINNER_DELAY: Duration = Duration::from_millis(200);
 /// `MOTION.flashMs`: how long a just-finished mark glows before it settles.
 pub const FLASH: Duration = Duration::from_millis(450);
-/// `MOTION.glowFrameMs`: frame interval of the done flash.
-pub const GLOW_FRAME: Duration = Duration::from_millis(200);
+/// `MOTION.glowFrameMs`: frame interval of the done flash (`2 * MOTION_STEP`, aligned to the 120 ms grid).
+pub const GLOW_FRAME: Duration = Duration::from_millis(240);
 /// `MOTION.unfocusedDecorMs`: step of decoration while the terminal is unfocused.
 pub const UNFOCUSED_DECOR: Duration = Duration::from_millis(500);
+/// Step of decoration while the session only waits on background work (agents, jobs, a resume) and no reply streams:
+/// about 1.7 frames a second instead of the motion step's 8.3.
+pub const WAITING_STEP: Duration = Duration::from_millis(600);
 /// `MOTION.bannerRevealMs`: total duration of the one-time startup banner reveal.
 pub const BANNER_REVEAL: Duration = Duration::from_millis(600);
 /// `MOTION.bannerFrameMs`: frame cadence of the startup banner reveal.
@@ -81,10 +86,21 @@ pub fn settle(now_ms: f64, since_ms: f64, duration: Duration) -> f32 {
     ((1.0 - t) * (1.0 - t)) as f32
 }
 
-/// Whether the terminal's locale cannot show the design marks. The locale is the first non-empty of `LC_ALL`,
-/// `LC_CTYPE` and `LANG`; it is ASCII-only when it names no UTF-8 charset. With no locale set the glyphs stay: containers
-/// and SSH sessions often set none while their terminal draws UTF-8.
+/// Whether the terminal cannot show the design marks: `OCTOCODE_ASCII` is truthy (`1`/`true`/`yes`), `TERM=dumb`, or
+/// the locale (`LC_ALL`, `LC_CTYPE`, `LANG`) names no UTF-8 charset. With none of those set the glyphs stay: containers
+/// and SSH sessions often set no locale while their terminal draws UTF-8.
 pub fn is_ascii_locale(env: impl Fn(&str) -> Option<String>) -> bool {
+    if env("OCTOCODE_ASCII").is_some_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes"
+        )
+    }) {
+        return true;
+    }
+    if env("TERM").is_some_and(|term| term.trim().eq_ignore_ascii_case("dumb")) {
+        return true;
+    }
     let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
         .iter()
         .find_map(|name| env(name).filter(|value| !value.is_empty()));
@@ -132,6 +148,8 @@ pub struct GlyphSet {
     pub sparkle: &'static [&'static str],
     /// Indexing, LSP and background search: a braille snake.
     pub snake: &'static [&'static str],
+    /// The working header with a live checklist and running subagent rows: the braille orbit (`⣾⣽⣻⢿⡿⣟⣯⣷`).
+    pub orbit: &'static [&'static str],
     /// The search field's mark (`⌕`).
     pub search: &'static str,
     /// The text caret drawn at the end of a typed query (`▏`).
@@ -209,6 +227,8 @@ pub struct GlyphSet {
     pub times: &'static str,
     /// The mark of a session picked for deletion (not a state).
     pub mark_delete: &'static str,
+    /// The mark of the current/selected row in a list (not a state): an alias of `diamond`.
+    pub mark_selected: &'static str,
     /// The Caution alert (not a state).
     pub alert_caution: &'static str,
     /// Folded line-break mark (`⏎` / `\n`).
@@ -242,6 +262,7 @@ impl GlyphSet {
             pulse: &PULSE,
             sparkle: &SPARKLE,
             snake: &SNAKE,
+            orbit: &ORBIT,
             search: "⌕",
             caret: "▏",
             range_dash: "–",
@@ -292,6 +313,7 @@ impl GlyphSet {
             bar_heavy: "┃",
             times: "×",
             mark_delete: "✗",
+            mark_selected: "◆",
             alert_caution: "✗",
             return_mark: "⏎",
             edit: "✎",
@@ -299,6 +321,11 @@ impl GlyphSet {
     }
 
     /// One ASCII stand-in per mark, so every state keeps its own.
+    /// Whether this is the 7-bit ASCII set (`OCTOCODE_ASCII=1`, `TERM=dumb`).
+    pub fn is_ascii(&self) -> bool {
+        *self == Self::ascii()
+    }
+
     pub const fn ascii() -> Self {
         Self {
             message: "=",
@@ -322,6 +349,7 @@ impl GlyphSet {
             pulse: &SPINNER_ASCII,
             sparkle: &SPINNER_ASCII,
             snake: &SPINNER_ASCII,
+            orbit: &SPINNER_ASCII,
             search: "?",
             caret: "|",
             range_dash: "-",
@@ -372,6 +400,7 @@ impl GlyphSet {
             bar_heavy: "|",
             times: "x",
             mark_delete: "x",
+            mark_selected: "*",
             alert_caution: "x",
             return_mark: "\\n",
             edit: "[edit]",
@@ -458,9 +487,16 @@ pub fn set() -> &'static GlyphSet {
 }
 
 /// The mark beside a failed state: `◆` (ASCII `!`), or `🦈` with `emoji` (`host.meta.settings.emojiMarks`, off by
-/// default; emoji width varies by terminal).
+/// default; emoji width varies by terminal). Always `"!"` in ASCII.
 pub fn problem_mark(emoji: bool) -> &'static str {
-    if emoji { "🦈" } else { set().diamond }
+    let glyphs = set();
+    if glyphs.is_ascii() {
+        "!"
+    } else if emoji {
+        "🦈"
+    } else {
+        glyphs.diamond
+    }
 }
 
 /// The cadence of a decoration that steps every `every`: no faster than `UNFOCUSED_DECOR` without terminal focus.
@@ -473,6 +509,17 @@ pub fn decor_every(focused: bool, every: Duration) -> Duration {
     }
 }
 
+/// `decor_every`, slowed further to `WAITING_STEP` while the session only waits on background work
+/// (`SessionSlice::background_only`); a streaming reply or a foreground run keeps the motion step.
+pub fn session_decor_every(focused: bool, background_only: bool, every: Duration) -> Duration {
+    let every = decor_every(focused, every);
+    if background_only {
+        every.max(WAITING_STEP)
+    } else {
+        every
+    }
+}
+
 /// Milliseconds as an exact `Duration`.
 pub fn millis(ms: f64) -> Duration {
     Duration::from_nanos((ms * 1_000_000.0).round() as u64)
@@ -482,6 +529,19 @@ pub fn millis(ms: f64) -> Duration {
 pub fn next_step(wall_ms: f64, every: Duration) -> Duration {
     let every = (every.as_secs_f64() * 1000.0).max(1.0);
     millis((every - wall_ms.rem_euclid(every)).max(1.0))
+}
+
+/// Snaps `delay` (from `wall_ms`) up to the next `grid` tick so 1 Hz clocks share wakeups with active spinners.
+pub fn snap_to_grid(wall_ms: f64, delay: Duration, grid: Duration) -> Duration {
+    let step = (grid.as_secs_f64() * 1000.0).max(1.0);
+    let target = wall_ms + delay.as_secs_f64() * 1000.0;
+    let rem = target.rem_euclid(step);
+    let snapped = if rem <= 1e-6 {
+        target
+    } else {
+        target + (step - rem)
+    };
+    millis((snapped - wall_ms).max(1.0))
 }
 
 /// The frame of a looping animation at `now_ms` on the shared clock (`spinnerFrame`): it steps once per `every`, so
@@ -517,6 +577,7 @@ pub enum Family {
     Pulse,
     Sparkle,
     Snake,
+    Orbit,
 }
 
 impl Family {
@@ -528,6 +589,7 @@ impl Family {
             Self::Pulse => set.pulse,
             Self::Sparkle => set.sparkle,
             Self::Snake => set.snake,
+            Self::Orbit => set.orbit,
         }
     }
 
@@ -539,23 +601,34 @@ impl Family {
             Self::Pulse => PULSE_FRAME,
             Self::Sparkle => SPARKLE_FRAME,
             Self::Snake => SNAKE_FRAME,
+            Self::Orbit => SPINNER_INTERVAL,
         }
     }
 
     /// The frame at `now_ms` on the shared clock; `still` (reduced motion) holds the first frame.
+    #[allow(dead_code)]
     pub fn frame(self, now_ms: f64, still: bool) -> &'static str {
+        self.frame_every(now_ms, still, self.interval())
+    }
+
+    /// The frame at `now_ms` stepping at `every` (pass `decor_every(focused, self.interval())` so unfocused 500 ms
+    /// ticks advance sequentially without `500 / 120` aliasing).
+    pub fn frame_every(self, now_ms: f64, still: bool, every: Duration) -> &'static str {
         let frames = self.frames(set());
         if still {
             return frames.first().copied().unwrap_or("");
         }
-        frame_at(frames, now_ms, self.interval())
-            .copied()
-            .unwrap_or("")
+        frame_at(frames, now_ms, every).copied().unwrap_or("")
     }
 
     /// Time to the next frame, `None` while still.
     pub fn frame_in(self, now_ms: f64, still: bool) -> Option<Duration> {
-        (!still).then(|| next_step(now_ms, self.interval()))
+        Self::frame_in_every(now_ms, still, self.interval())
+    }
+
+    /// Time to the next frame at `every`, `None` while still.
+    pub fn frame_in_every(now_ms: f64, still: bool, every: Duration) -> Option<Duration> {
+        (!still).then(|| next_step(now_ms, every))
     }
 }
 
@@ -627,6 +700,7 @@ mod tests {
             Family::Pulse,
             Family::Sparkle,
             Family::Snake,
+            Family::Orbit,
         ] {
             let step = family.interval();
             assert!(
@@ -718,6 +792,7 @@ mod tests {
             Family::Pulse,
             Family::Sparkle,
             Family::Snake,
+            Family::Orbit,
         ] {
             assert!(family.interval() >= Duration::from_millis(62), "{family:?}");
             for mark in family.frames(&set) {
@@ -730,9 +805,11 @@ mod tests {
         assert_eq!(Family::Pulse.frame(0.0, false), "·");
         assert_eq!(Family::Pulse.frame(420.0, false), "●");
         assert_eq!(Family::Sparkle.frame(160.0, false), "✦");
-        assert_eq!(Family::Snake.frame(160.0, false), "⠚");
+        assert_eq!(Family::Snake.frame(240.0, false), "⠚");
+        assert_eq!(Family::Orbit.frame(0.0, false), "⣾");
+        assert_eq!(Family::Orbit.interval(), MOTION_STEP);
         let ascii = GlyphSet::ascii();
-        for family in [Family::Pulse, Family::Sparkle, Family::Snake] {
+        for family in [Family::Pulse, Family::Sparkle, Family::Snake, Family::Orbit] {
             assert!(family.frames(&ascii).iter().all(|mark| mark.is_ascii()));
         }
     }
@@ -879,6 +956,8 @@ mod tests {
         }
         // The one alias the spec requires: a tool call and a collapsed block share `▸`.
         assert_eq!(g.tool, g.collapsed);
+        // The selected-row mark names the diamond's role.
+        assert_eq!(g.mark_selected, g.diamond);
         // The scrollbar thumb keeps its own field because ASCII needs `#` where the alert bar is `|`.
         assert_eq!(g.scroll_thumb, g.bar_heavy);
         // No mark repeats a state light or outcome.
@@ -1006,6 +1085,7 @@ mod tests {
             Family::Pulse,
             Family::Sparkle,
             Family::Snake,
+            Family::Orbit,
         ] {
             assert_eq!(family.interval().as_millis() % grid, 0, "{family:?}");
         }
@@ -1021,9 +1101,46 @@ mod tests {
                 SPINNER_DELAY.as_millis(),
                 GLOW_FRAME.as_millis()
             ),
-            (120, 200, 200)
+            (120, 200, 240)
         );
         assert_eq!(FLASH.as_millis(), 450);
         assert_eq!(UNFOCUSED_DECOR.as_millis(), 500);
+        assert_eq!(WAITING_STEP.as_millis(), 600);
+    }
+
+    #[test]
+    fn background_only_waiting_steps_at_the_calm_cadence() {
+        assert_eq!(session_decor_every(true, false, MOTION_STEP), MOTION_STEP);
+        assert_eq!(session_decor_every(true, true, MOTION_STEP), WAITING_STEP);
+        assert_eq!(session_decor_every(false, true, MOTION_STEP), WAITING_STEP);
+        assert_eq!(
+            session_decor_every(false, false, MOTION_STEP),
+            UNFOCUSED_DECOR
+        );
+    }
+
+    #[test]
+    fn octocode_ascii_and_term_dumb_force_ascii_and_problem_mark_stays_ascii() {
+        for truthy in ["1", "true", "TRUE", "yes", " Yes "] {
+            assert!(is_ascii_locale(|k| match k {
+                "OCTOCODE_ASCII" => Some(truthy.to_string()),
+                "LANG" => Some("en_US.UTF-8".to_string()),
+                _ => None,
+            }));
+        }
+        assert!(!is_ascii_locale(|k| match k {
+            "OCTOCODE_ASCII" => Some("0".to_string()),
+            "LANG" => Some("en_US.UTF-8".to_string()),
+            _ => None,
+        }));
+        assert!(is_ascii_locale(|k| match k {
+            "TERM" => Some("dumb".to_string()),
+            "LANG" => Some("en_US.UTF-8".to_string()),
+            _ => None,
+        }));
+        with_ascii(|| {
+            assert_eq!(problem_mark(true), "!");
+            assert_eq!(problem_mark(false), "!");
+        });
     }
 }

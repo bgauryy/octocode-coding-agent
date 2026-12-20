@@ -628,17 +628,11 @@ fn row_of(harness: &Harness, needle: &str) -> Option<u16> {
 }
 
 #[test]
-fn the_rows_above_the_editor_lead_with_a_blank_row_even_without_widgets() {
+fn the_rows_above_the_editor_omit_the_blank_row_without_widgets() {
     let store = banner_store(1);
     let theme = Theme::default();
     let above = super::widget_rows(&store, &theme, WidgetPlacement::AboveEditor, 40);
-    assert_eq!(above.len(), 1);
-    assert!(
-        above[0]
-            .spans
-            .iter()
-            .all(|span| span.content.trim().is_empty())
-    );
+    assert!(above.is_empty());
     assert!(super::widget_rows(&store, &theme, WidgetPlacement::BelowEditor, 40).is_empty());
 }
 

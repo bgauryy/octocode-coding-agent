@@ -368,6 +368,15 @@ fn sequence_gaps_resync_but_coalesced_deltas_apply() {
     );
     assert_eq!(resyncs(&reduce(&mut store, coalesced)), 0);
     assert_eq!(message_text(&store, "m"), "abc");
+    // Coalesced tool progress applies the same way.
+    let progress = host(
+        json!({ "type": "event", "protocolVersion": 1, "cursor": cursor(7), "fromSequence": 5, "at": 0,
+        "event": { "type": "tool.progress", "toolCallId": "t", "toolName": "bash", "order": 1,
+            "progress": { "progress": 1, "total": 2 } } }),
+    );
+    assert_eq!(resyncs(&reduce(&mut store, progress)), 0);
+    assert!(store.transcript.get(&CellId::Tool("t".into())).is_some());
+    assert_eq!(store.session.cursor.as_ref().map(|c| c.sequence), Some(7));
     let gap = event(
         9,
         json!({ "type": "queue.changed", "steering": [], "followUp": [] }),

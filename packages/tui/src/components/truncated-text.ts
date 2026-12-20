@@ -1,4 +1,4 @@
-import type { Component } from "../tui.ts";
+import type { Component } from "../tui/exports.ts";
 import { visibleWidth, truncateToWidth } from "@octocodeai/octocode-common/terminal-width";
 
 /**

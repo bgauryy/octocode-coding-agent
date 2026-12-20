@@ -1,4 +1,4 @@
-import type { Component } from "../tui.ts";
+import type { Component } from "../tui/exports.ts";
 import { renderChanged, trackRenderChanges } from "../tui/render-signal.ts";
 import {
 	visibleWidth,

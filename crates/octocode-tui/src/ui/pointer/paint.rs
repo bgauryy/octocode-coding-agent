@@ -77,6 +77,7 @@ pub(super) fn draw_menu(ctx: &Ctx<'_>, menu: &ContextMenu, view: &mut ViewState,
 
     view.interact.set_z(MENU_Z);
     view.interact.blocker(area, MENU_LAYER);
+    view.overlay_rects.push(rect);
     Clear.render(rect, buf);
     crate::ui::design::frame_block(ctx.theme, None, Token::Border).render(rect, buf);
     let text = ctx.theme.style(Token::Text);
@@ -124,7 +125,6 @@ pub(super) fn draw_menu(ctx: &Ctx<'_>, menu: &ContextMenu, view: &mut ViewState,
         buf.set_line(row_rect.x, row_y, &line, row_rect.width);
         view.interact.add(
             Region::new(row_rect, Target::MenuItem(index))
-                .hover(HoverStyle::Bg(Token::SelectedBg))
                 .accepts(Accepts::CLICK | Accepts::DOUBLE | Accepts::HOVER),
         );
     }
@@ -153,7 +153,8 @@ pub fn paint_tooltip(ctx: &Ctx<'_>, view: &mut ViewState, buf: &mut Buffer, now:
     };
     let Some(tooltip) = view
         .interact
-        .by_target(target)
+        .find(position, Accepts::HOVER)
+        .filter(|region| &region.target == target)
         .and_then(|region| region.tooltip.clone())
     else {
         return;
@@ -189,6 +190,7 @@ pub fn paint_tooltip(ctx: &Ctx<'_>, view: &mut ViewState, buf: &mut Buffer, now:
     } else {
         (position.y + 1).min(area.bottom().saturating_sub(height))
     };
+    view.overlay_rects.push(Rect::new(x, y, width, height));
     let style =
         crate::ui::design::selected_row_style(ctx.theme).patch(ctx.theme.style(Token::Text));
     for (row, line) in lines.iter().enumerate() {

@@ -13,6 +13,11 @@ pub fn grapheme_width(grapheme: &str) -> usize {
     grapheme.width()
 }
 
+/// The tab stop of transcript prose (tool rows, notices, diffs, Markdown): every third column.
+pub const TAB_STOP: usize = 3;
+/// The tab stop of raw program output (shell and tool bodies, ANSI text, wrapped rows): every fourth column.
+pub const OUTPUT_TAB_STOP: usize = 4;
+
 /// Width of a string in cells.
 pub fn str_width(text: &str) -> usize {
     if text.is_ascii() {
@@ -129,6 +134,20 @@ mod tests {
         assert_eq!(str_width("e\u{301}"), 1);
         assert_eq!(str_width("🦀"), 2);
         assert_eq!(str_width(""), 0);
+    }
+
+    #[test]
+    fn tabs_expand_to_the_next_stop_per_line() {
+        assert_eq!(expand_tabs("\tx", TAB_STOP), "   x");
+        assert_eq!(expand_tabs("ab\tc", 3), "ab c");
+        assert_eq!(expand_tabs("abc\td", 3), "abc   d");
+        assert_eq!(expand_tabs("界\tx", 3), "界 x");
+        assert_eq!(expand_tabs("a\n\tb", 4), "a\n    b");
+        assert_eq!(expand_tabs("a\t\tb", 1), "a  b");
+        assert!(matches!(
+            expand_tabs("plain", 3),
+            std::borrow::Cow::Borrowed(_)
+        ));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import type { TuiMouseEvent, TuiMouseEventResult } from "../../tui.ts";
+import type { TuiMouseEvent, TuiMouseEventResult } from "../../tui/exports.ts";
 import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { findWordBackward, findWordForward } from "../../word-navigation.ts";
 import { findVisualLineAt } from "./layout.ts";

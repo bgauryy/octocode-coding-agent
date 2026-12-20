@@ -5,8 +5,8 @@ import type { AutocompleteProvider } from "../src/autocomplete/types.ts";
 import { ATTACHMENT_AUTOCOMPLETE_DEBOUNCE_MS } from "../src/components/editor/autocomplete-patterns.ts";
 import { wordWrapLine } from "../src/components/editor/word-wrap.ts";
 import { Editor } from "../src/components/editor.ts";
-import { FAKE_CURSOR_START, renderFakeCursor, type TUI } from "../src/tui.ts";
-import { TuiMainScreen } from "../src/tui-main-screen.ts";
+import { FAKE_CURSOR_START, renderFakeCursor, type TUI } from "../src/tui/exports.ts";
+import { createStubTui } from "./stub-tui.ts";
 import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { stripTerminalSequences } from "../src/utils.ts";
 import { defaultEditorTheme } from "./test-themes.ts";
@@ -17,7 +17,7 @@ const afterAutocompleteDebounce = () =>
 
 /** Create a TUI with a virtual terminal for testing */
 function createTestTUI(cols = 80, rows = 24): TUI {
-	return new TuiMainScreen(new VirtualTerminal(cols, rows));
+	return createStubTui(new VirtualTerminal(cols, rows));
 }
 
 /** Standard applyCompletion that replaces prefix with item.value */

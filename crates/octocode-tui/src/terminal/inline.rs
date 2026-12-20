@@ -27,8 +27,11 @@ const HIDE_CURSOR: &str = "\x1b[?25l";
 const SHOW_CURSOR: &str = "\x1b[?25h";
 const BEGIN_SYNC: &str = "\x1b[?2026h";
 const END_SYNC: &str = "\x1b[?2026l";
-/// Reset the style, then erase to the end of the line in the default colours.
-const END_ROW: &str = "\x1b[0m\x1b[K";
+/// Reset the style, move to column 0, and erase the entire current line in default colours BEFORE writing row glyphs,
+/// so column `cols - 1` is never erased by a trailing `EL 0` while `DECAWM` (`?7l`) is off.
+const START_ROW: &str = "\r\x1b[0m\x1b[2K";
+/// Reset the style after writing a row's glyphs.
+const RESET_STYLE: &str = "\x1b[0m";
 /// Erase everything below the cursor.
 const ERASE_BELOW: &str = "\x1b[J";
 /// Clear the screen, home, then clear the scrollback (the full redraw).
@@ -54,8 +57,12 @@ pub struct Live {
 pub struct InlineScreen {
     /// The live rows on screen now, encoded; the first is the row the output continues on.
     rows: Vec<String>,
+    /// Visible column width of each live row in `rows` (used to compute wrapped visual rows on width shrink).
+    row_widths: Vec<usize>,
     /// The live row the terminal cursor was left on.
     cursor_row: usize,
+    /// Approximate column where the terminal cursor was left on `cursor_row`.
+    cursor_col: usize,
     /// The cursor was shown at the last frame's caret.
     cursor: Option<Position>,
     /// Whether the cursor was left hidden on the last emitted frame.
@@ -128,10 +135,14 @@ impl InlineScreen {
             move_rows(&mut out, self.cursor_row, 0);
             out.push_str(ERASE_BELOW);
             out.push_str(END_SYNC);
+            self.rows.clear();
+            self.row_widths.clear();
             self.cursor_row = 0;
+            self.cursor_col = 0;
             for row in commits {
+                out.push_str(START_ROW);
                 out.push_str(row);
-                out.push_str(END_ROW);
+                out.push_str(RESET_STYLE);
                 out.push_str("\r\n");
             }
             commits = &[];
@@ -145,9 +156,10 @@ impl InlineScreen {
         if !unchanged && spans {
             self.write_spans(&mut out, rows);
         } else if !unchanged {
+            let old_len = self.rows.len();
             // From the row the cursor is on to the first row to write: rows above the old last row exist on screen; a
             // row past it is made by a line feed, which scrolls at the bottom.
-            let target = if first > 0 && first == self.rows.len() {
+            let target = if first > 0 && first == old_len {
                 first - 1
             } else {
                 first
@@ -157,29 +169,47 @@ impl InlineScreen {
                 out.push_str("\r\n");
             }
             for row in commits {
+                out.push_str(START_ROW);
                 out.push_str(row);
-                out.push_str(END_ROW);
+                out.push_str(RESET_STYLE);
                 out.push_str("\r\n");
             }
             for (index, row) in rows.iter().enumerate().skip(first) {
                 if index > first {
                     out.push_str("\r\n");
                 }
+                out.push_str(START_ROW);
                 out.push_str(row);
-                out.push_str(END_ROW);
+                out.push_str(RESET_STYLE);
             }
-            out.push_str(ERASE_BELOW);
-            self.cursor_row = if first < rows.len() {
-                rows.len() - 1
+            if first < rows.len() {
+                // Only erase below `rows.len() - 1` when older rows remain below the new bottom; never emit
+                // `ERASE_BELOW` while sitting at the end of the last live row (under `?7l`, `ED 0` at `cols - 1`
+                // would erase column `cols - 1`).
+                if commits.len() + rows.len() < old_len {
+                    move_rows(&mut out, rows.len() - 1, rows.len());
+                    out.push('\r');
+                    out.push_str(ERASE_BELOW);
+                    move_rows(&mut out, rows.len(), rows.len() - 1);
+                }
+                self.cursor_row = rows.len() - 1;
+                self.cursor_col = row_display_width(&rows[rows.len() - 1]);
             } else if rows.is_empty() {
-                // Only commits, or every live row gone: the cursor is on the row the output continues on.
-                0
+                // Only commits, or every live row gone: cursor is at column 0 on the row output continues on.
+                out.push('\r');
+                out.push_str(ERASE_BELOW);
+                self.cursor_row = 0;
+                self.cursor_col = 0;
             } else {
-                // A shrink to a prefix: the erase ran from the first removed row; step back onto the last kept one.
+                // A shrink to a prefix: erase runs from column 0 of the first removed row; step back onto the last kept one.
+                out.push('\r');
+                out.push_str(ERASE_BELOW);
                 move_rows(&mut out, first, rows.len() - 1);
-                rows.len() - 1
-            };
+                self.cursor_row = rows.len() - 1;
+                self.cursor_col = 0;
+            }
             self.rows = rows.to_vec();
+            self.row_widths = rows.iter().map(|r| row_display_width(r)).collect();
         }
         if let Some(at) = cursor {
             move_rows(&mut out, self.cursor_row, usize::from(at.y));
@@ -188,6 +218,7 @@ impl InlineScreen {
                 let _ = write!(out, "\x1b[{}C", at.x);
             }
             self.cursor_row = usize::from(at.y);
+            self.cursor_col = usize::from(at.x);
             if !hide_cursor {
                 out.push_str(SHOW_CURSOR);
             }
@@ -206,9 +237,9 @@ impl InlineScreen {
         Some(bytes)
     }
 
-    /// Writes only the rows of `rows` that differ from the rows on screen, each where it is (a cursor move, the row,
-    /// an erase to its end); rows past the old last one are made by line feeds, rows removed below are erased. The
-    /// kept rows are updated in place. Both lists are not empty.
+    /// Writes only the rows of `rows` that differ from the rows on screen, each where it is (a cursor move, a pre-row
+    /// clear, the row, a style reset); rows past the old last one are made by line feeds, rows removed below are
+    /// erased. The kept rows are updated in place. Both lists are not empty.
     fn write_spans(&mut self, out: &mut String, rows: &[String]) {
         let shared = self.rows.len().min(rows.len());
         for (index, row) in rows.iter().enumerate().take(shared) {
@@ -216,28 +247,39 @@ impl InlineScreen {
                 continue;
             }
             move_rows(out, self.cursor_row, index);
-            out.push('\r');
+            out.push_str(START_ROW);
             out.push_str(row);
-            out.push_str(END_ROW);
+            out.push_str(RESET_STYLE);
             self.cursor_row = index;
+            self.cursor_col = row_display_width(row);
             self.rows[index].clone_from(row);
+            if index < self.row_widths.len() {
+                self.row_widths[index] = self.cursor_col;
+            } else {
+                self.row_widths.push(self.cursor_col);
+            }
         }
         if rows.len() > self.rows.len() {
             move_rows(out, self.cursor_row, self.rows.len() - 1);
             for row in &rows[self.rows.len()..] {
                 out.push_str("\r\n");
+                out.push_str(START_ROW);
                 out.push_str(row);
-                out.push_str(END_ROW);
+                out.push_str(RESET_STYLE);
+                self.row_widths.push(row_display_width(row));
             }
             self.rows.extend_from_slice(&rows[self.rows.len()..]);
             self.cursor_row = rows.len() - 1;
+            self.cursor_col = self.row_widths.last().copied().unwrap_or(0);
         } else if rows.len() < self.rows.len() {
             move_rows(out, self.cursor_row, rows.len());
             out.push('\r');
             out.push_str(ERASE_BELOW);
             move_rows(out, rows.len(), rows.len() - 1);
             self.rows.truncate(rows.len());
+            self.row_widths.truncate(rows.len());
             self.cursor_row = rows.len() - 1;
+            self.cursor_col = 0;
         }
     }
 
@@ -246,6 +288,30 @@ impl InlineScreen {
     pub fn erase(&mut self) -> Vec<u8> {
         let mut out = String::from("\r");
         move_rows(&mut out, self.cursor_row, 0);
+        out.push_str(ERASE_BELOW);
+        self.forget();
+        out.into_bytes()
+    }
+
+    /// Erases the live rows after a terminal width change (`old_cols -> new_cols`) before any scrollback commit:
+    /// when narrowing (`new_cols < old_cols`), accounts for wrapped visual rows so all reflowed live rows are erased
+    /// without emitting `\x1b[3J`.
+    pub fn erase_after_width_change(&mut self, old_cols: u16, new_cols: u16) -> Vec<u8> {
+        let new_cols = usize::from(new_cols.max(1));
+        let visual_cursor_row = if new_cols < usize::from(old_cols.max(1)) {
+            let above: usize = self
+                .row_widths
+                .iter()
+                .take(self.cursor_row)
+                .map(|&w| w.max(1).div_ceil(new_cols))
+                .sum();
+            let on_row = self.cursor_col.saturating_sub(1) / new_cols;
+            above + on_row
+        } else {
+            self.cursor_row
+        };
+        let mut out = String::from("\r");
+        move_rows(&mut out, visual_cursor_row, 0);
         out.push_str(ERASE_BELOW);
         self.forget();
         out.into_bytes()
@@ -261,10 +327,65 @@ impl InlineScreen {
     /// Nothing is on screen any more: the next frame starts on the cursor's row.
     pub fn forget(&mut self) {
         self.rows.clear();
+        self.row_widths.clear();
         self.cursor_row = 0;
+        self.cursor_col = 0;
         self.cursor = None;
         self.cursor_hidden = false;
     }
+}
+
+/// Computes the display width (in terminal columns) of an ANSI-encoded row by skipping CSI and OSC sequences.
+fn row_display_width(row: &str) -> usize {
+    if !row.contains('\x1b') {
+        return row.width();
+    }
+    let bytes = row.as_bytes();
+    let mut width = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == 0x1b {
+            i += 1;
+            if i >= bytes.len() {
+                break;
+            }
+            match bytes[i] {
+                b'[' => {
+                    i += 1;
+                    while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
+                        i += 1;
+                    }
+                    if i < bytes.len() {
+                        i += 1;
+                    }
+                }
+                b']' => {
+                    i += 1;
+                    while i < bytes.len() {
+                        if bytes[i] == 0x07 {
+                            i += 1;
+                            break;
+                        }
+                        if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
+                            i += 2;
+                            break;
+                        }
+                        i += 1;
+                    }
+                }
+                _ => {
+                    i += 1;
+                }
+            }
+        } else {
+            let start = i;
+            while i < bytes.len() && bytes[i] != 0x1b {
+                i += 1;
+            }
+            width += row[start..i].width();
+        }
+    }
+    width
 }
 
 /// Moves the cursor from live row `from` to live row `to` (both on screen).
@@ -806,5 +927,252 @@ pub mod tests {
             .frame(&[], &live, false, false)
             .expect("show cursor frame");
         assert!(String::from_utf8_lossy(&shown).contains(SHOW_CURSOR));
+    }
+
+    /// Minimal strict ECMA-48 `DECAWM`-aware terminal emulator that implements `?7l` (no autowrap:
+    /// writing column `cols - 1` leaves cursor AT column `cols - 1` so any trailing `EL 0` / `ED 0`
+    /// erases column `cols - 1`).
+    struct DecawmEmulator {
+        cols: usize,
+        rows: usize,
+        grid: Vec<Vec<char>>,
+        cur_row: usize,
+        cur_col: usize,
+        decawm: bool,
+    }
+
+    impl DecawmEmulator {
+        fn new(cols: usize, rows: usize) -> Self {
+            Self {
+                cols,
+                rows,
+                grid: vec![vec![' '; cols]; rows],
+                cur_row: 0,
+                cur_col: 0,
+                decawm: true,
+            }
+        }
+
+        fn process(&mut self, bytes: &[u8]) {
+            let text = std::str::from_utf8(bytes).expect("valid utf-8");
+            let chars: Vec<char> = text.chars().collect();
+            let mut i = 0;
+            while i < chars.len() {
+                match chars[i] {
+                    '\r' => {
+                        self.cur_col = 0;
+                        i += 1;
+                    }
+                    '\n' => {
+                        if self.cur_row + 1 < self.rows {
+                            self.cur_row += 1;
+                        } else {
+                            self.grid.remove(0);
+                            self.grid.push(vec![' '; self.cols]);
+                        }
+                        i += 1;
+                    }
+                    '\x1b' => {
+                        i += 1;
+                        if i < chars.len() && chars[i] == '[' {
+                            i += 1;
+                            let start = i;
+                            while i < chars.len() && !('@'..='~').contains(&chars[i]) {
+                                i += 1;
+                            }
+                            if i < chars.len() {
+                                let params: String = chars[start..i].iter().collect();
+                                let cmd = chars[i];
+                                i += 1;
+                                self.csi(&params, cmd);
+                            }
+                        } else if i < chars.len() && chars[i] == ']' {
+                            i += 1;
+                            while i < chars.len() {
+                                if chars[i] == '\x07' {
+                                    i += 1;
+                                    break;
+                                }
+                                if chars[i] == '\x1b' && i + 1 < chars.len() && chars[i + 1] == '\\'
+                                {
+                                    i += 2;
+                                    break;
+                                }
+                                i += 1;
+                            }
+                        }
+                    }
+                    ch => {
+                        self.grid[self.cur_row][self.cur_col] = ch;
+                        if self.cur_col + 1 < self.cols {
+                            self.cur_col += 1;
+                        } else if self.decawm {
+                            self.cur_col = 0;
+                            if self.cur_row + 1 < self.rows {
+                                self.cur_row += 1;
+                            }
+                        }
+                        // When `!self.decawm` (?7l), cursor stays at `self.cols - 1`!
+                        i += 1;
+                    }
+                }
+            }
+        }
+
+        fn csi(&mut self, params: &str, cmd: char) {
+            match (params, cmd) {
+                ("?7", 'l') => self.decawm = false,
+                ("?7", 'h') => self.decawm = true,
+                (_, 'A') => {
+                    let n: usize = params.parse().unwrap_or(1).max(1);
+                    self.cur_row = self.cur_row.saturating_sub(n);
+                }
+                (_, 'B') => {
+                    let n: usize = params.parse().unwrap_or(1).max(1);
+                    self.cur_row = (self.cur_row + n).min(self.rows - 1);
+                }
+                (_, 'C') => {
+                    let n: usize = params.parse().unwrap_or(1).max(1);
+                    self.cur_col = (self.cur_col + n).min(self.cols - 1);
+                }
+                ("", 'K') | ("0", 'K') => {
+                    // EL 0: erases from cursor (inclusive!) to end of line.
+                    for c in self.cur_col..self.cols {
+                        self.grid[self.cur_row][c] = ' ';
+                    }
+                }
+                ("2", 'K') => {
+                    for c in 0..self.cols {
+                        self.grid[self.cur_row][c] = ' ';
+                    }
+                }
+                ("", 'J') | ("0", 'J') => {
+                    // ED 0: erases from cursor (inclusive!) to end of screen.
+                    for c in self.cur_col..self.cols {
+                        self.grid[self.cur_row][c] = ' ';
+                    }
+                    for r in (self.cur_row + 1)..self.rows {
+                        for c in 0..self.cols {
+                            self.grid[r][c] = ' ';
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn v2_decawm_off_preserves_last_column_box_borders() {
+        use crate::terminal::modes::{EnterOptions, enter_sequence};
+        let cols = 80usize;
+        let mut emu = DecawmEmulator::new(cols, 12);
+        let enter = enter_sequence(&EnterOptions {
+            mouse: false,
+            any_motion: false,
+            keyboard: None,
+            push_title: false,
+            main_screen: true,
+        });
+        emu.process(enter.as_bytes());
+        assert!(!emu.decawm, "enter_sequence must disable DECAWM (?7l)");
+
+        let top = format!("╭{}╮", "─".repeat(cols - 2));
+        let mid = format!("│{}│", " ".repeat(cols - 2));
+        let bot = format!("╰{}╯", "─".repeat(cols - 2));
+        let mut screen = InlineScreen::new(12);
+
+        // Initial draw with full-width 80-col box.
+        let bytes1 = screen
+            .frame(
+                &[],
+                &Live {
+                    rows: vec![top.clone(), mid.clone(), bot.clone()],
+                    cursor: None,
+                },
+                true,
+                true,
+            )
+            .unwrap();
+        emu.process(&bytes1);
+        assert_eq!(
+            emu.grid[0][cols - 1],
+            '╮',
+            "top-right border must survive ?7l"
+        );
+        assert_eq!(
+            emu.grid[1][cols - 1],
+            '│',
+            "mid-right border must survive ?7l"
+        );
+        assert_eq!(
+            emu.grid[2][cols - 1],
+            '╯',
+            "bot-right border must survive ?7l"
+        );
+
+        // Span update on middle row + commit of full-width row.
+        let mid2 = format!("│hello{}│", " ".repeat(cols - 7));
+        let bytes2 = screen
+            .frame(
+                std::slice::from_ref(&top),
+                &Live {
+                    rows: vec![top.clone(), mid2, bot.clone()],
+                    cursor: Some(Position::new(6, 1)),
+                },
+                false,
+                true,
+            )
+            .unwrap();
+        emu.process(&bytes2);
+        assert_eq!(
+            emu.grid[0][cols - 1],
+            '╮',
+            "committed row col 79 must survive ?7l"
+        );
+        assert_eq!(
+            emu.grid[1][cols - 1],
+            '╮',
+            "live row 0 col 79 must survive ?7l"
+        );
+        assert_eq!(
+            emu.grid[2][cols - 1],
+            '│',
+            "live row 1 col 79 must survive ?7l"
+        );
+        assert_eq!(
+            emu.grid[3][cols - 1],
+            '╯',
+            "live row 2 col 79 must survive ?7l"
+        );
+    }
+
+    #[test]
+    fn narrowing_before_first_commit_erases_all_reflowed_live_rows() {
+        let mut screen = InlineScreen::new(12);
+        let wide = "x".repeat(75);
+        let _ = screen
+            .frame(
+                &[],
+                &Live {
+                    rows: vec![wide.clone(), wide.clone(), wide],
+                    cursor: None,
+                },
+                true,
+                false,
+            )
+            .unwrap();
+        // Narrowing 80 -> 60 wraps each 75-col row into 2 visual rows (row 0: 2, row 1: 2, cursor on row 2 col 75 -> +1 = 5).
+        let bytes = screen.erase_after_width_change(80, 60);
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(
+            !text.contains("\x1b[3J"),
+            "must not wipe pre-session scrollback"
+        );
+        assert!(
+            text.contains("\x1b[5A"),
+            "must move up across all reflowed rows: {text:?}"
+        );
+        assert!(text.contains(ERASE_BELOW));
     }
 }

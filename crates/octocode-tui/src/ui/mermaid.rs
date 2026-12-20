@@ -18,7 +18,10 @@ mod sequence;
 mod tests;
 mod width;
 
-pub(crate) use canvas::{Art, Cls};
+#[cfg(test)]
+#[allow(unused_imports)]
+pub(crate) use canvas::last_allocated_bytes;
+pub(crate) use canvas::{Art, Cls, with_max_width};
 
 use self::canvas::Canvas;
 use self::labels::strip_controls;

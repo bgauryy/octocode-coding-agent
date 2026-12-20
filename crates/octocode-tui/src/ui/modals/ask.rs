@@ -667,6 +667,10 @@ pub struct Hit {
 /// A dialog's lines and what is clickable in them.
 #[derive(Debug, Clone, Default)]
 pub struct Content {
+    /// Pinned header lines drawn above the scrollable body (never scrolled away, e.g. `AskLayer` tabs).
+    pub pinned: Vec<Line<'static>>,
+    /// Clickable regions inside `pinned` (line indices relative to `pinned`).
+    pub pinned_hits: Vec<Hit>,
     pub lines: Vec<Line<'static>>,
     pub hits: Vec<Hit>,
     /// The hardware cursor: content line and column.
@@ -695,25 +699,72 @@ pub fn paint_dialog(
     buf: &mut Buffer,
     view: &mut ViewState,
 ) {
-    // Content, a blank line, the hints, and the two borders.
-    let wanted = u16::try_from(content.lines.len())
+    paint_dialog_with_scroll(
+        ctx, area, title, border, layer, content, hints, None, buf, view,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_dialog_with_scroll(
+    ctx: &Ctx<'_>,
+    area: Rect,
+    title: &str,
+    border: Token,
+    layer: u64,
+    content: &Content,
+    hints: Vec<Hint>,
+    scroll: Option<&Cell<usize>>,
+    buf: &mut Buffer,
+    view: &mut ViewState,
+) {
+    // Pinned header, content, a blank line, the hints, and the two borders.
+    let wanted = u16::try_from(content.pinned.len() + content.lines.len())
         .unwrap_or(u16::MAX)
         .saturating_add(4);
     let rect = modal_rect(area, DIALOG_WIDTH, wanted);
     view.interact
         .add(Region::scrollable(rect, Target::LayerBody { layer }).accepts(Accepts::SCROLL));
     let inner = frame(ctx, rect, title, border, buf);
-    let avail = usize::from(inner.height.saturating_sub(2));
+    let inner_body_height = usize::from(inner.height.saturating_sub(2));
+    let pinned_h = content.pinned.len().min(inner_body_height);
+    for (offset, line) in content.pinned.iter().take(pinned_h).enumerate() {
+        let y = inner.y + u16::try_from(offset).unwrap_or(0);
+        buf.set_line(inner.x, y, line, inner.width);
+    }
+    for hit in &content.pinned_hits {
+        let end = hit.line + hit.lines;
+        if end > pinned_h || hit.width == 0 {
+            continue;
+        }
+        let rect = Rect {
+            x: inner.x + hit.col,
+            y: inner.y + u16::try_from(hit.line).unwrap_or(0),
+            width: hit.width.min(inner.width.saturating_sub(hit.col)),
+            height: u16::try_from(hit.lines).unwrap_or(1),
+        };
+        view.interact.add(
+            Region::new(rect, hit.target.clone())
+                .accepts(Accepts::CLICK | Accepts::DOUBLE | Accepts::HOVER)
+                .hover(HoverStyle::Bg(Token::SelectedBg)),
+        );
+    }
+    let body_y = inner.y + u16::try_from(pinned_h).unwrap_or(0);
+    let avail = inner_body_height.saturating_sub(pinned_h);
     let total = content.lines.len();
-    let mut top = 0;
-    if let Some((_, end)) = content.focus
-        && end > avail
-    {
-        top = end - avail;
+    let mut top = scroll.map_or(0, Cell::get);
+    if let Some((start, end)) = content.focus {
+        if start < top {
+            top = start;
+        } else if end > top + avail {
+            top = end.saturating_sub(avail);
+        }
     }
     top = top.min(total.saturating_sub(avail));
+    if let Some(cell) = scroll {
+        cell.set(top);
+    }
     for (offset, line) in content.lines.iter().skip(top).take(avail).enumerate() {
-        let y = inner.y + u16::try_from(offset).unwrap_or(0);
+        let y = body_y + u16::try_from(offset).unwrap_or(0);
         buf.set_line(inner.x, y, line, inner.width);
     }
     for hit in &content.hits {
@@ -723,7 +774,7 @@ pub fn paint_dialog(
         }
         let rect = Rect {
             x: inner.x + hit.col,
-            y: inner.y + u16::try_from(hit.line - top).unwrap_or(0),
+            y: body_y + u16::try_from(hit.line - top).unwrap_or(0),
             width: hit.width.min(inner.width.saturating_sub(hit.col)),
             height: u16::try_from(hit.lines).unwrap_or(1),
         };
@@ -740,7 +791,7 @@ pub fn paint_dialog(
         view.cursor = Some(CursorRequest {
             position: Position {
                 x: (inner.x + col).min(inner.right().saturating_sub(1)),
-                y: inner.y + u16::try_from(line - top).unwrap_or(0),
+                y: body_y + u16::try_from(line - top).unwrap_or(0),
             },
         });
     } else {
@@ -819,6 +870,11 @@ impl Countdown {
     pub fn expired(&self, now: Instant) -> bool {
         now >= self.deadline
     }
+
+    /// The expiry instant of this countdown (independent of visual ticks or focus).
+    pub fn expiry_deadline(&self) -> Instant {
+        self.deadline
+    }
 }
 
 /// The ids of the options a timed-out question takes: a choice its first recommended option, a multi all of them.
@@ -892,6 +948,8 @@ pub struct AskLayer {
     /// A lone confirmation's expiry (`confirmInAsk`): `auto: No in Ns`, which no key stops.
     expiry: Option<Countdown>,
     seen_external: u64,
+    /// Sticky viewport scroll offset for the scrollable options body (below pinned tabs).
+    scroll: Cell<usize>,
     /// Answered or closed: later keys, clicks and deadlines do nothing.
     finished: bool,
 }
@@ -943,6 +1001,7 @@ impl AskLayer {
                 .external
                 .as_ref()
                 .map_or(0, |external| external.seq),
+            scroll: Cell::new(0),
             finished: false,
             questions,
             views,
@@ -1044,6 +1103,7 @@ impl AskLayer {
 
     /// Cursor, editor and warning for the tab just reached.
     fn enter_tab(&mut self) {
+        self.scroll.set(0);
         self.cursor = self.views.get(self.tab).map_or(0, start_row);
         self.warning.clear();
         self.typing = self
@@ -1270,19 +1330,15 @@ impl AskLayer {
             .unwrap_or_default()
     }
 
-    fn tabs_line(&self, ctx: &Ctx<'_>) -> (Line<'static>, Vec<(u16, u16, usize)>) {
+    fn tabs_line(
+        &self,
+        ctx: &Ctx<'_>,
+        max_width: usize,
+    ) -> (Line<'static>, Vec<(u16, u16, usize)>) {
         let theme = ctx.theme;
         let selected_bg = crate::ui::design::selected_row_style(theme);
-        let mut spans: Vec<Span<'static>> = Vec::new();
-        let mut spots = Vec::new();
-        let mut column: u16 = 0;
-        let mut push = |spans: &mut Vec<Span<'static>>, parts: Vec<Span<'static>>, index: usize| {
-            let width: usize = parts.iter().map(|span| str_width(&span.content)).sum();
-            spots.push((column, u16::try_from(width).unwrap_or(0), index));
-            column += u16::try_from(width).unwrap_or(0) + 1;
-            spans.extend(parts);
-            spans.push(Span::raw(" "));
-        };
+        let mut items: Vec<(usize, Vec<Span<'static>>, usize)> =
+            Vec::with_capacity(self.questions.len() + 1);
         for index in 0..self.questions.len() {
             let answered = self.answers.contains_key(&index);
             let mark = if answered {
@@ -1319,15 +1375,13 @@ impl AskLayer {
                     name_style,
                 )
             };
-            push(
-                &mut spans,
-                vec![
-                    lead,
-                    Span::styled(mark, mark_style),
-                    Span::styled(name, name_style),
-                ],
-                index,
-            );
+            let parts = vec![
+                lead,
+                Span::styled(mark, mark_style),
+                Span::styled(name, name_style),
+            ];
+            let width: usize = parts.iter().map(|span| str_width(&span.content)).sum();
+            items.push((index, parts, width));
         }
         let submit = format!(
             " {} Submit ",
@@ -1340,12 +1394,79 @@ impl AskLayer {
         } else {
             theme.style(Token::Dim)
         };
-        push(
-            &mut spans,
-            vec![Span::styled(submit, submit_style)],
-            self.questions.len(),
-        );
-        spans.pop();
+        let submit_parts = vec![Span::styled(submit, submit_style)];
+        let submit_w: usize = submit_parts
+            .iter()
+            .map(|span| str_width(&span.content))
+            .sum();
+        items.push((self.questions.len(), submit_parts, submit_w));
+
+        let total_w: usize =
+            items.iter().map(|(_, _, w)| *w).sum::<usize>() + items.len().saturating_sub(1);
+        let count = items.len();
+        let active = self.tab.min(count.saturating_sub(1));
+        let (first, last) = if total_w <= max_width || count <= 1 {
+            (0, count.saturating_sub(1))
+        } else {
+            let left_mark = format!("{} ", glyphs::set().arrow_left);
+            let right_mark = format!(" {}", glyphs::set().arrow_right);
+            let lw = str_width(&left_mark);
+            let rw = str_width(&right_mark);
+            let fits = |lo: usize, hi: usize| -> bool {
+                let tabs_w: usize = items[lo..=hi].iter().map(|(_, _, w)| *w).sum::<usize>()
+                    + hi.saturating_sub(lo);
+                let extra = usize::from(lo > 0) * lw + usize::from(hi + 1 < count) * rw;
+                tabs_w + extra <= max_width
+            };
+            let mut lo = active;
+            let mut hi = active;
+            loop {
+                let mut grew = false;
+                if hi + 1 < count && fits(lo, hi + 1) {
+                    hi += 1;
+                    grew = true;
+                }
+                if lo > 0 && fits(lo - 1, hi) {
+                    lo -= 1;
+                    grew = true;
+                }
+                if !grew {
+                    break;
+                }
+            }
+            (lo, hi)
+        };
+
+        let mut spans: Vec<Span<'static>> = Vec::new();
+        let mut spots = Vec::new();
+        let mut column: u16 = 0;
+        if first > 0 {
+            let left_mark = format!("{} ", glyphs::set().arrow_left);
+            column += u16::try_from(str_width(&left_mark)).unwrap_or(0);
+            spans.push(Span::styled(left_mark, theme.style(Token::Muted)));
+        }
+        for (pos, (index, parts, width)) in items[first..=last].iter().enumerate() {
+            if pos > 0 {
+                spans.push(Span::raw(" "));
+                column += 1;
+            }
+            let room = max_width.saturating_sub(usize::from(column));
+            if *width <= room {
+                spots.push((column, u16::try_from(*width).unwrap_or(0), *index));
+                column += u16::try_from(*width).unwrap_or(0);
+                spans.extend(parts.iter().cloned());
+            } else if room > 0 {
+                let cut = truncate_line(&Line::from(parts.clone()), room);
+                let cut_w: usize = cut.spans.iter().map(|s| str_width(&s.content)).sum();
+                spots.push((column, u16::try_from(cut_w).unwrap_or(0), *index));
+                column += u16::try_from(cut_w).unwrap_or(0);
+                spans.extend(cut.spans);
+            }
+        }
+        if last + 1 < count {
+            let right_mark = format!(" {}", glyphs::set().arrow_right);
+            spans.push(Span::styled(right_mark, theme.style(Token::Muted)));
+        }
         (Line::from(spans), spots)
     }
 
@@ -1354,10 +1475,10 @@ impl AskLayer {
         let mut content = Content::default();
         let w = usize::from(width);
         if self.multi() {
-            let (line, spots) = self.tabs_line(ctx);
+            let (line, spots) = self.tabs_line(ctx, w.saturating_sub(1).max(1));
             for (col, tab_width, index) in spots {
-                content.hits.push(Hit {
-                    line: content.lines.len(),
+                content.pinned_hits.push(Hit {
+                    line: content.pinned.len(),
                     lines: 1,
                     col: col + 1,
                     width: tab_width,
@@ -1369,8 +1490,8 @@ impl AskLayer {
             }
             let mut row = vec![Span::raw(" ")];
             row.extend(line.spans);
-            content.lines.push(Line::from(row));
-            content.lines.push(Line::default());
+            content.pinned.push(Line::from(row));
+            content.pinned.push(Line::default());
         }
         if self.on_submit_tab() {
             for index in 0..self.questions.len() {
@@ -1536,7 +1657,8 @@ impl AskLayer {
 
 impl Component for AskLayer {
     fn desired_height(&self, ctx: &Ctx<'_>, width: u16) -> u16 {
-        u16::try_from(self.content(ctx, width.saturating_sub(4)).lines.len())
+        let content = self.content(ctx, width.saturating_sub(4));
+        u16::try_from(content.pinned.len() + content.lines.len())
             .unwrap_or(u16::MAX)
             .saturating_add(4)
     }
@@ -1551,7 +1673,7 @@ impl Component for AskLayer {
             },
             self.approval,
         );
-        paint_dialog(
+        paint_dialog_with_scroll(
             ctx,
             area,
             &title,
@@ -1559,6 +1681,7 @@ impl Component for AskLayer {
             self.id,
             &content,
             self.hints(ctx.store),
+            Some(&self.scroll),
             buf,
             view,
         );
@@ -1680,6 +1803,12 @@ impl Layer for AskLayer {
             }
             _ => Vec::new(),
         }
+    }
+
+    fn next_deadline(&self, _store: &Store) -> Option<Instant> {
+        (!self.finished)
+            .then(|| self.expiry.as_ref().map(Countdown::expiry_deadline))
+            .flatten()
     }
 
     fn handle_paste(&mut self, text: &str, store: &Store) -> KeyOutcome {

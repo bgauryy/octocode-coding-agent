@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { AutocompleteSuggestions } from "../src/autocomplete/types.ts";
 import { Editor } from "../src/components/editor.ts";
-import { TuiMainScreen } from "../src/tui-main-screen.ts";
+import { createStubTui } from "./stub-tui.ts";
 import { defaultEditorTheme } from "./test-themes.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
@@ -13,7 +13,7 @@ async function settle(): Promise<void> {
 describe("autocomplete cancellation", () => {
 	for (const lateFailure of [false, true]) {
 		it(`serves a replacement request before an aborted provider ${lateFailure ? "rejects" : "resolves"}`, async () => {
-			const tui = new TuiMainScreen(new VirtualTerminal(80, 24));
+			const tui = createStubTui(new VirtualTerminal(80, 24));
 			const editor = new Editor(tui, defaultEditorTheme);
 			let finish!: (value: AutocompleteSuggestions | null) => void;
 			let fail!: (error: Error) => void;

@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use ratatui::text::Line;
 
 use crate::protocol::UiState;
 use crate::theme::glyphs;
@@ -28,10 +29,36 @@ pub struct FooterView {
     pub done_since_ms: Option<f64>,
     /// Previous activity light state for edge detection.
     pub last_light_state: Option<UiState>,
+    /// The lines `Footer::prepare` built for this frame and the width they fit; `render` takes them.
+    prepared: Option<(u16, Vec<Line<'static>>)>,
 }
 
 /// The footer component.
 pub struct Footer;
+
+impl Footer {
+    /// Builds this frame's lines once (noting the light's edge into `done`) and keeps them for `render`: the rows they
+    /// take.
+    pub fn prepare(ctx: &Ctx<'_>, width: u16, view: &mut FooterView) -> u16 {
+        let light = ctx.store.session.light();
+        if light.state == UiState::Done {
+            if view
+                .last_light_state
+                .as_ref()
+                .is_some_and(|last| *last != UiState::Done)
+            {
+                view.done_since_ms = Some(ctx.wall_ms);
+            }
+        } else {
+            view.done_since_ms = None;
+        }
+        view.last_light_state = Some(light.state.clone());
+        let lines = rows::footer_lines_with_light(ctx, width, light, view.done_since_ms);
+        let height = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+        view.prepared = Some((width, lines));
+        height
+    }
+}
 
 impl Component for Footer {
     fn desired_height(&self, ctx: &Ctx<'_>, width: u16) -> u16 {
@@ -39,21 +66,17 @@ impl Component for Footer {
     }
 
     fn render(&self, ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, view: &mut ViewState) {
-        let light_state = ctx.store.session.light().state;
-        if light_state == UiState::Done {
-            if view
-                .footer
-                .last_light_state
-                .as_ref()
-                .is_some_and(|last| *last != UiState::Done)
-            {
-                view.footer.done_since_ms = Some(ctx.wall_ms);
+        let lines = match view.footer.prepared.take() {
+            Some((width, lines)) if width == area.width => lines,
+            _ => {
+                Self::prepare(ctx, area.width, &mut view.footer);
+                view.footer
+                    .prepared
+                    .take()
+                    .map(|(_, lines)| lines)
+                    .unwrap_or_default()
             }
-        } else {
-            view.footer.done_since_ms = None;
-        }
-        view.footer.last_light_state = Some(light_state);
-        let lines = rows::footer_lines_with_done(ctx, area.width, view.footer.done_since_ms);
+        };
         view.footer.rows = u16::try_from(lines.len()).unwrap_or(0);
         for (index, line) in lines.iter().enumerate().take(usize::from(area.height)) {
             let y = area.y + u16::try_from(index).unwrap_or(0);
@@ -61,20 +84,24 @@ impl Component for Footer {
         }
     }
 
-    /// The running light steps up its ramp every 200 ms (every 500 ms without focus, never with reduced
-    /// motion or screen reader), and a freshly done light settles for 450 ms; nothing else in the footer moves by
-    /// itself, so an idle footer asks for no frame.
+    /// The running light steps up its ramp every 120 ms (every 500 ms without focus, every 600 ms while the session only
+    /// waits on background work, never with reduced motion or screen reader), and a freshly done light settles for
+    /// 450 ms; nothing else in the footer moves by itself, so an idle footer asks for no frame.
     fn next_frame_in(&self, ctx: &Ctx<'_>, view: &ViewState) -> Option<Duration> {
         if ctx.reduced_motion || ctx.screen_reader {
             return None;
         }
-        let state = ctx.store.session.light().state;
+        let state = view
+            .footer
+            .last_light_state
+            .clone()
+            .unwrap_or_else(|| ctx.store.session.light().state);
         if state == UiState::Running {
-            let step = if ctx.focused {
-                glyphs::SPINNER_INTERVAL
-            } else {
-                glyphs::SPINNER_INTERVAL.max(glyphs::UNFOCUSED_DECOR)
-            };
+            let step = glyphs::session_decor_every(
+                ctx.focused,
+                ctx.store.session.background_only(),
+                glyphs::SPINNER_INTERVAL,
+            );
             let step = step.as_secs_f64() * 1000.0;
             let into = ctx.wall_ms.rem_euclid(step);
             return Some(Duration::from_secs_f64((step - into).max(1.0) / 1000.0));
@@ -157,6 +184,56 @@ mod tests {
     }
 
     #[test]
+    fn a_light_waiting_only_on_background_work_steps_every_600ms() {
+        let theme = Theme::octocode_dark(ColorMode::TrueColor);
+        let mut store = Store::new();
+        store.session.phase = Some(crate::protocol::Phase::Waiting(
+            crate::protocol::PhaseWaiting {
+                agents: 1,
+                bash: 0,
+                external: 0,
+                queued: 0,
+                names: None,
+                words: None,
+            },
+        ));
+        let view = ViewState::new();
+        let ctx = Ctx::new(&store, &theme, Instant::now(), 150.0);
+        assert!(store.session.background_only());
+        assert_eq!(
+            Footer.next_frame_in(&ctx, &view),
+            Some(Duration::from_millis(450))
+        );
+        // A reply streaming in the foreground keeps the crisp motion step.
+        store.session.streaming = true;
+        let ctx = Ctx::new(&store, &theme, Instant::now(), 150.0);
+        assert!(!store.session.background_only());
+        assert_eq!(
+            Footer.next_frame_in(&ctx, &view),
+            Some(Duration::from_millis(90))
+        );
+    }
+
+    #[test]
+    fn prepared_lines_are_drawn_once_and_match_the_height() {
+        let theme = Theme::octocode_dark(ColorMode::TrueColor);
+        let store = Store::new();
+        let ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
+        let mut view = ViewState::new();
+        let height = Footer::prepare(&ctx, 40, &mut view.footer);
+        assert_eq!(height, Footer.desired_height(&ctx, 40));
+        let area = Rect::new(0, 0, 40, height);
+        let mut buf = Buffer::empty(area);
+        Footer.render(&ctx, area, &mut buf, &mut view);
+        assert_eq!(view.footer.rows, height);
+        assert!(
+            view.footer.prepared.is_none(),
+            "render takes the prepared lines"
+        );
+        assert!(row(&buf, 1).contains("no model"));
+    }
+
+    #[test]
     fn the_running_light_steps_and_holds_with_reduced_motion() {
         let theme = Theme::octocode_dark(ColorMode::TrueColor);
         let mut store = Store::new();
@@ -172,9 +249,39 @@ mod tests {
             (symbol, buf[(0, 1)].fg)
         };
         // The phase circle steps (unfocused too) in one colour; reduced motion freezes on `◐`.
-        assert_ne!(style_at(0.0, true, false).0, style_at(110.0, true, false).0);
-        assert_eq!(style_at(0.0, true, false).1, style_at(110.0, true, false).1);
-        assert_eq!(style_at(0.0, true, true), style_at(110.0, true, true));
-        assert_eq!(style_at(110.0, true, true).0, "◐");
+        assert_ne!(style_at(0.0, true, false).0, style_at(120.0, true, false).0);
+        assert_eq!(style_at(0.0, true, false).1, style_at(120.0, true, false).1);
+        assert_eq!(style_at(0.0, true, true), style_at(120.0, true, true));
+        assert_eq!(style_at(120.0, true, true).0, "◐");
+    }
+
+    /// Driven from the session's own facts: a run that ends flashes the green `●` once and then holds it.
+    #[test]
+    fn a_run_that_finishes_settles_a_done_light() {
+        use crate::protocol::{NoFields, Phase};
+        let theme = Theme::octocode_dark(ColorMode::TrueColor);
+        let mut store = Store::new();
+        store.session.streaming = true;
+        let mut view = ViewState::new();
+        let draw = |store: &Store, view: &mut ViewState, wall: f64| {
+            let ctx = Ctx::new(store, &theme, Instant::now(), wall);
+            let area = Rect::new(0, 0, 80, Footer.desired_height(&ctx, 80));
+            let mut buf = Buffer::empty(area);
+            Footer.render(&ctx, area, &mut buf, view);
+            (
+                buf[(0, 1)].symbol().to_string(),
+                Footer.next_frame_in(&ctx, view),
+            )
+        };
+        draw(&store, &mut view, 1000.0);
+        store.session.streaming = false;
+        store.session.phase = Some(Phase::Done(NoFields {}));
+        let (symbol, next) = draw(&store, &mut view, 2000.0);
+        assert_eq!(symbol, "●");
+        assert_eq!(view.footer.done_since_ms, Some(2000.0));
+        assert!(next.is_some(), "the settle asks for frames");
+        let (symbol, next) = draw(&store, &mut view, 3000.0);
+        assert_eq!(symbol, "●");
+        assert_eq!(next, None, "after the settle the footer is still");
     }
 }

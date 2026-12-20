@@ -43,6 +43,7 @@ use crate::theme::{ColorMode, Theme};
 use crate::ui::{self, DrawReport, ViewState};
 
 use effects::EffectRunner;
+#[cfg(test)]
 use frame::FrameRequester;
 use input::{Redraw, coalesce, handle_event};
 

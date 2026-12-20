@@ -14,7 +14,11 @@
 //! warnings need rows the catalog does not carry). A structured (`json`) row shows its JSON text read-only and names
 //! `/settings set <key> <json>` (with `--local` for this folder's file) under its description.
 
+use std::cell::{Cell, RefCell};
+
+use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use serde_json::Value;
 
@@ -24,10 +28,10 @@ use crate::store::{Action, Outgoing, OverlayAction, OverlayKind, Store};
 use crate::text::{WrapOptions, fuzzy, str_width, truncate, wrap_plain};
 use crate::theme::Token;
 use crate::ui::component::{Ctx, Hint};
+use crate::ui::editor::line::{LineEvent, LineInput};
+use crate::ui::{CursorRequest, ViewState};
 
-use super::picker::{
-    Entry, PickSource, field, hint, inner_width, key_text, move_hint, one_line, plain,
-};
+use super::picker::{Entry, PickSource, hint, inner_width, key_text, move_hint, plain};
 
 /// The value as a row prints it.
 pub fn value_text(value: &Value) -> String {
@@ -132,7 +136,7 @@ pub fn next_value(item: &SettingItem) -> Option<Value> {
 /// The row whose value is being typed.
 struct Editing {
     id: usize,
-    text: String,
+    input: RefCell<LineInput>,
     error: Option<String>,
 }
 
@@ -141,6 +145,8 @@ pub struct SettingsSource {
     editing: Option<Editing>,
     /// Where changes go; Tab switches it and lists the rows as that file holds them.
     scope: Scope,
+    area_width: Cell<u16>,
+    label_col: Cell<usize>,
 }
 
 fn items(store: &Store) -> Option<&[SettingItem]> {
@@ -156,6 +162,8 @@ impl SettingsSource {
             } else {
                 Scope::Global
             },
+            area_width: Cell::new(0),
+            label_col: Cell::new(8),
         }
     }
 
@@ -182,6 +190,10 @@ impl SettingsSource {
 }
 
 impl PickSource for SettingsSource {
+    fn render_width(&self, area_width: u16) {
+        self.area_width.set(area_width);
+    }
+
     fn title(&self, _store: &Store) -> String {
         "Settings".to_string()
     }
@@ -205,7 +217,7 @@ impl PickSource for SettingsSource {
         self.scope.as_str().hash(&mut hasher);
         self.editing
             .as_ref()
-            .map(|edit| (edit.id, edit.text.as_str()))
+            .map(|edit| (edit.id, edit.input.borrow().value().to_string()))
             .hash(&mut hasher);
         let settings = items(store);
         settings.is_some().hash(&mut hasher);
@@ -234,6 +246,7 @@ impl PickSource for SettingsSource {
             .max()
             .unwrap_or(0)
             .clamp(8, 36);
+        self.label_col.set(column);
         // Rows of one section stay together, sections in order of their first row, rows without one first.
         let mut sections: Vec<Option<&str>> = Vec::new();
         for index in &order {
@@ -261,7 +274,7 @@ impl PickSource for SettingsSource {
                     let head = truncate(&labels[index], column).into_owned();
                     let pad = column.saturating_sub(str_width(&head));
                     let value = match self.editing.as_ref().filter(|edit| edit.id == index) {
-                        Some(edit) => field(&edit.text),
+                        Some(edit) => edit.input.borrow().value().to_string(),
                         None => plain(&display_value(&item.value)),
                     };
                     let mut entry = Entry::new(
@@ -321,7 +334,11 @@ impl PickSource for SettingsSource {
             return Vec::new();
         }
         // A blank line, then the description wrapped at the width less four, two columns in (`SettingsListView`).
-        let width = inner_width(ctx.store.app.cols).saturating_sub(4).max(1);
+        let cols = match self.area_width.get() {
+            0 => ctx.store.app.cols,
+            w => w,
+        };
+        let width = inner_width(cols).saturating_sub(4).max(1);
         let wrap = |text: &str| {
             wrap_plain(
                 text,
@@ -368,7 +385,7 @@ impl PickSource for SettingsSource {
         if is_input_row(item) {
             self.editing = Some(Editing {
                 id,
-                text: value_text(&item.value),
+                input: RefCell::new(LineInput::new("").with_value(&value_text(&item.value))),
                 error: None,
             });
             return Vec::new();
@@ -390,27 +407,16 @@ impl PickSource for SettingsSource {
             if key.kind == KeyEventKind::Release {
                 return Some(Vec::new());
             }
-            if store.keymap.is(cmd::SELECT_CANCEL, key) {
-                self.editing = None;
-                return Some(Vec::new());
-            }
-            match key.code {
-                KeyCode::Backspace => {
-                    edit.text.pop();
-                    edit.error = None;
+            let event = edit.input.borrow_mut().handle_key(key, &store.keymap);
+            match event {
+                LineEvent::Cancel => {
+                    self.editing = None;
                 }
-                KeyCode::Char(ch)
-                    if !key
-                        .modifiers
-                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-                        && !ch.is_control() =>
-                {
-                    edit.text.push(ch);
-                    edit.error = None;
-                }
-                KeyCode::Enter => {
-                    let item = items(store).and_then(|settings| settings.get(edit.id));
-                    let parsed = item.map(|item| (item, parse_input(item, &edit.text)));
+                LineEvent::Submit => {
+                    let edit_id = edit.id;
+                    let text = edit.input.borrow().value().to_string();
+                    let item = items(store).and_then(|settings| settings.get(edit_id));
+                    let parsed = item.map(|item| (item, parse_input(item, &text)));
                     match parsed {
                         Some((item, Ok(value))) => {
                             let key = item.key.clone();
@@ -421,7 +427,10 @@ impl PickSource for SettingsSource {
                         None => self.editing = None,
                     }
                 }
-                _ => {}
+                LineEvent::Changed => {
+                    edit.error = None;
+                }
+                LineEvent::Ignored => {}
             }
             return Some(Vec::new());
         }
@@ -464,9 +473,46 @@ impl PickSource for SettingsSource {
         self.editing.is_some()
     }
 
+    fn draw_edit(
+        &self,
+        ctx: &Ctx<'_>,
+        selected_row: Option<Rect>,
+        _footer: Rect,
+        buf: &mut Buffer,
+        view: &mut ViewState,
+    ) {
+        let (Some(edit), Some(row_rect)) = (self.editing.as_ref(), selected_row) else {
+            return;
+        };
+        let offset = u16::try_from(2 + self.label_col.get() + 2).unwrap_or(0);
+        if row_rect.width <= offset {
+            return;
+        }
+        let value_rect = Rect {
+            x: row_rect.x + offset,
+            y: row_rect.y,
+            width: row_rect.width - offset,
+            height: 1,
+        };
+        for x in value_rect.x..value_rect.right() {
+            buf[(x, value_rect.y)].set_symbol(" ");
+        }
+        crate::ui::list_row::fill_selected(ctx.theme, buf, value_rect);
+        let hardware = ctx.focused && ctx.store.session.meta.settings.show_hardware_cursor;
+        let pos =
+            edit.input
+                .borrow_mut()
+                .render(ctx.theme, buf, value_rect, ctx.focused, !hardware);
+        if ctx.focused {
+            view.cursor = pos.map(|position| CursorRequest { position });
+        }
+    }
+
     fn paste(&mut self, text: &str) {
         if let Some(edit) = self.editing.as_mut() {
-            edit.text.push_str(&one_line(text));
+            let mut clean = String::new();
+            super::picker::paste_into(&mut clean, text);
+            edit.input.borrow_mut().handle_paste(&clean);
             edit.error = None;
         }
     }
@@ -668,12 +714,13 @@ mod tests {
         let mut layer = layer(&store);
         layer.handle_key(&key(KeyCode::End), &store);
         assert!(actions(layer.handle_key(&key(KeyCode::Enter), &store)).is_empty());
-        let (rows, _) = draw(&layer, &store, 80, 16);
+        let (rows, view) = draw(&layer, &store, 80, 16);
         assert!(
-            screen(&rows).contains("Editor padding  1▏"),
+            screen(&rows).contains("Editor padding  1"),
             "{}",
             screen(&rows)
         );
+        assert!(view.cursor.is_some(), "inline edit owns the cursor");
         assert!(
             screen(&rows).contains("enter save · esc/ctrl+c cancel"),
             "{}",
@@ -814,13 +861,14 @@ mod tests {
         layer.handle_key(&key(KeyCode::Enter), &store);
         layer.handle_paste("4\n2", &store);
         assert_eq!(layer.query, "padding", "the paste is not search text");
-        let (rows, _) = draw(&layer, &store, 80, 16);
-        assert!(screen(&rows).contains("14 2▏"), "{}", screen(&rows));
+        let (rows, view) = draw(&layer, &store, 80, 16);
+        assert!(screen(&rows).contains("14 2"), "{}", screen(&rows));
+        assert!(view.cursor.is_some());
         // Esc closes the input; the search stays until the next Esc.
         layer.handle_key(&key(KeyCode::Esc), &store);
         assert_eq!(layer.query, "padding");
         let (rows, _) = draw(&layer, &store, 80, 16);
-        assert!(!screen(&rows).contains('▏'), "{}", screen(&rows));
+        assert!(!screen(&rows).contains("enter save"), "{}", screen(&rows));
     }
 
     #[test]
@@ -971,5 +1019,48 @@ mod tests {
         let store = store();
         let (rows, _) = draw(&layer(&store), &store, 24, 14);
         assert!(rows.iter().all(|row| str_width(row) <= 24));
+    }
+
+    #[test]
+    fn inline_edit_owns_single_cursor_and_deletes_zwj_emoji_as_one_grapheme() {
+        let mut store = store();
+        store.overlay.data.settings.as_mut().unwrap().push(item(
+            "prompt",
+            "Prompt label",
+            "string",
+            json!("old"),
+            Vec::new(),
+        ));
+        let mut layer = layer(&store);
+        typed(&mut layer, &store, "Prompt");
+        let (rows_before, view_before) = draw(&layer, &store, 80, 16);
+        let search_y = view_before.cursor.expect("search cursor").position.y;
+        assert!(rows_before[usize::from(search_y)].contains("⌕ Prompt"));
+
+        // Enter inline edit mode on the string setting row.
+        layer.handle_key(&key(KeyCode::Enter), &store);
+        layer.handle_key(
+            &KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+            &store,
+        );
+        layer.handle_paste("a👨‍👩‍👧‍👦", &store);
+        let (rows_edit, view_edit) = draw(&layer, &store, 80, 16);
+        let edit_cursor = view_edit.cursor.expect("inline edit cursor");
+        assert!(
+            edit_cursor.position.y > search_y,
+            "view.cursor must move from search row ({search_y}) to edited field ({}); screen:\n{}",
+            edit_cursor.position.y,
+            screen(&rows_edit)
+        );
+        // One Backspace deletes the entire ZWJ family emoji grapheme, leaving only "a".
+        layer.handle_key(&key(KeyCode::Backspace), &store);
+        let sent = actions(layer.handle_key(&key(KeyCode::Enter), &store));
+        assert_eq!(
+            sent[0],
+            Action::Send(Outgoing::SettingsSet {
+                key: "prompt".into(),
+                value: json!("a"),
+            })
+        );
     }
 }

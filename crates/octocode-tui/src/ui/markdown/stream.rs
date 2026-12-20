@@ -2,10 +2,12 @@
 //! tail, and show the partial last line as plain text. `StreamCache` keeps the rows of the stable prefix (everything up
 //! to the last blank line that ends a plain paragraph, heading or closed fence) so a delta renders only what follows it.
 
+use std::sync::Arc;
+
 use ratatui::style::Style;
 
 use super::inline::Row;
-use super::{Options, context, render_rows, to_layout};
+use super::{Options, append_rows, context, render_rows};
 use crate::ui::cells::CellLayout;
 use crate::ui::component::Ctx;
 
@@ -192,55 +194,158 @@ fn may_define_reference(line: &str) -> bool {
 /// The byte offset just past the last blank line that ends a stable block (a plain paragraph, heading or closed
 /// fence), or 0. A source that may define a link reference has no stable prefix (a definition resolves links before
 /// it), and nothing after a line that may open an HTML block is stable (a comment or `<pre>` spans blank lines).
+#[cfg(test)]
 pub fn stable_boundary(source: &str) -> usize {
-    if source.lines().any(may_define_reference) {
-        return 0;
+    let mut scan = Scan::default();
+    scan.advance(source);
+    scan.boundary(source)
+}
+
+/// The `stable_boundary` scan of a source's complete lines, resumed where it stopped as the source grows.
+#[derive(Debug, Clone)]
+struct Scan {
+    /// Bytes of complete lines scanned.
+    scanned: usize,
+    /// The fence a scanned line opened and none closed yet.
+    fence: Option<(char, usize)>,
+    boundary: usize,
+    /// The block being scanned holds only simple lines.
+    simple: bool,
+    /// The block being scanned has a non-blank line.
+    content: bool,
+    /// A line that may open an HTML block was seen: nothing after it is stable.
+    stopped: bool,
+    /// A scanned line may define a link reference.
+    references: bool,
+}
+
+impl Default for Scan {
+    fn default() -> Self {
+        Self {
+            scanned: 0,
+            fence: None,
+            boundary: 0,
+            simple: true,
+            content: false,
+            stopped: false,
+            references: false,
+        }
     }
-    let mut fence: Option<(char, usize)> = None;
-    let mut boundary = 0usize;
-    let mut simple = true;
-    let mut content = false;
-    let mut offset = 0usize;
-    for line in source.split_inclusive('\n') {
-        if !line.ends_with('\n') {
-            break;
-        }
-        offset += line.len();
-        let body = line.trim_end_matches('\n');
-        if let Some(open) = fence {
-            if closes_fence(body, open) {
-                fence = None;
+}
+
+/// Whether a line starting with `<` is self-contained on one line (`<tag>...</tag>`, `<tag/>`, or `<!-- ... -->`),
+/// so it cannot open a multi-line HTML block spanning blank lines.
+fn is_single_line_closed_html(body: &str) -> bool {
+    let trimmed = body.trim();
+    if trimmed.starts_with("<!--") {
+        return trimmed.len() >= 7 && trimmed.ends_with("-->");
+    }
+    let Some(rest) = trimmed.strip_prefix('<') else {
+        return false;
+    };
+    let tag_len = rest
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-')
+        .count();
+    if tag_len == 0 || !rest.as_bytes()[0].is_ascii_alphabetic() {
+        return false;
+    }
+    let tag = &rest[..tag_len];
+    let after_tag = &rest[tag_len..];
+    if !matches!(
+        after_tag.as_bytes().first(),
+        Some(b'>' | b'/' | b' ' | b'\t')
+    ) {
+        return false;
+    }
+    if trimmed.ends_with("/>") {
+        return true;
+    }
+    let Some(open_end) = after_tag.find('>') else {
+        return false;
+    };
+    let after_open = &after_tag[open_end + 1..];
+    let Some(close_rest) = after_open.strip_suffix('>') else {
+        return false;
+    };
+    let Some(close_start) = close_rest.rfind("</") else {
+        return false;
+    };
+    close_rest[close_start + 2..].eq_ignore_ascii_case(tag)
+}
+
+impl Scan {
+    /// Scans the complete lines of `source` after the ones already scanned (`source` extends what was scanned).
+    fn advance(&mut self, source: &str) {
+        let Some(rest) = source.get(self.scanned..) else {
+            return;
+        };
+        for line in rest.split_inclusive('\n') {
+            if !line.ends_with('\n') {
+                break;
             }
-            continue;
-        }
-        if let Some(opener) = fence_marker(body) {
-            if !body.starts_with(opener.0) {
-                simple = false;
+            self.scanned += line.len();
+            let body = line.trim_end_matches('\n');
+            if let Some(open) = self.fence {
+                if closes_fence(body, open) {
+                    self.fence = None;
+                }
+                continue;
             }
-            fence = Some(opener);
-            content = true;
-            continue;
+            if let Some(opener) = fence_marker(body) {
+                if !self.stopped {
+                    if !body.starts_with(opener.0) {
+                        self.simple = false;
+                    }
+                    self.content = true;
+                }
+                self.fence = Some(opener);
+                continue;
+            }
+            self.references |= may_define_reference(body);
+            if !self.stopped {
+                self.line(body);
+            }
         }
+    }
+
+    fn line(&mut self, body: &str) {
         if body.trim_start().starts_with('<') {
-            break;
+            if is_single_line_closed_html(body) {
+                self.content = true;
+                return;
+            }
+            self.stopped = true;
+            return;
         }
         if body.trim().is_empty() {
-            if content && simple {
-                boundary = offset;
+            if self.content && self.simple {
+                self.boundary = self.scanned;
             }
-            content = false;
-            simple = true;
+            self.content = false;
+            self.simple = true;
         } else {
-            content = true;
-            simple &= simple_line(body);
+            self.content = true;
+            self.simple &= simple_line(body);
         }
     }
-    boundary
+
+    /// The stable boundary of `source`, scanned up to its partial last line: 0 when any line outside a code fence
+    /// may define a reference.
+    fn boundary(&self, source: &str) -> usize {
+        let partial = source.get(self.scanned..).unwrap_or_default();
+        if self.references || (self.fence.is_none() && may_define_reference(partial)) {
+            0
+        } else {
+            self.boundary
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 struct Key {
     width: u16,
+    indent: u16,
     base: Style,
     options: Options,
     cwd: String,
@@ -250,19 +355,55 @@ struct Key {
     colors_rev: u64,
 }
 
-/// Rows of the stable prefix of a streaming source, kept across deltas.
-#[derive(Default)]
+/// The stable prefix of a streaming source laid out, kept across deltas with the boundary scan that found it.
 pub struct StreamCache {
     key: Option<Key>,
-    prefix: String,
-    rows: Vec<Row>,
+    /// The complete lines scanned so far: a later source must extend them for the cache to hold.
+    scanned: String,
+    scan: Scan,
+    /// Bytes of the source the prefix layout covers.
+    prefix_len: usize,
+    /// Cached prefix rows shared via `Arc<[Row]>`.
+    prefix_rows: Arc<[Row]>,
+    /// The stable prefix's rows, laid out.
+    prefix: CellLayout,
+}
+
+impl Default for StreamCache {
+    fn default() -> Self {
+        Self {
+            key: None,
+            scanned: String::new(),
+            scan: Scan::default(),
+            prefix_len: 0,
+            prefix_rows: Arc::from([]),
+            prefix: CellLayout::default(),
+        }
+    }
 }
 
 impl StreamCache {
     pub fn clear(&mut self) {
         self.key = None;
-        self.prefix.clear();
-        self.rows.clear();
+        self.forget_source();
+    }
+
+    fn forget_source(&mut self) {
+        self.scanned.clear();
+        self.scan = Scan::default();
+        self.prefix_len = 0;
+        self.prefix_rows = Arc::from([]);
+        self.prefix = CellLayout::default();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn prefix_len(&self) -> usize {
+        self.prefix_len
+    }
+
+    #[cfg(test)]
+    pub(crate) fn prefix_rows(&self) -> &Arc<[Row]> {
+        &self.prefix_rows
     }
 }
 
@@ -281,6 +422,7 @@ pub fn render_cached(
     let content = width.saturating_sub(indent).max(1);
     let key = Key {
         width: content,
+        indent,
         base,
         options: options.clone(),
         cwd: cx.cwd.to_string(),
@@ -293,27 +435,33 @@ pub fn render_cached(
         cache.clear();
         cache.key = Some(key);
     }
-    let boundary = stable_boundary(source);
-    if boundary < cache.prefix.len() || !source.starts_with(&cache.prefix) {
-        cache.prefix.clear();
-        cache.rows.clear();
+    if !source.starts_with(cache.scanned.as_str()) {
+        cache.forget_source();
     }
-    if boundary > cache.prefix.len() {
-        let segment = &source[cache.prefix.len()..boundary];
-        cache
-            .rows
-            .extend(render_rows(&cx, segment, content, base, options));
-        cache.prefix.push_str(segment);
+    cache.scan.advance(source);
+    cache
+        .scanned
+        .push_str(&source[cache.scanned.len()..cache.scan.scanned]);
+    let boundary = cache.scan.boundary(source);
+    if boundary < cache.prefix_len {
+        cache.prefix_len = 0;
+        cache.prefix_rows = Arc::from([]);
+        cache.prefix = CellLayout::default();
     }
-    let mut rows = cache.rows.clone();
-    rows.extend(render_rows(
-        &cx,
-        &source[cache.prefix.len()..],
-        content,
-        base,
-        options,
-    ));
-    to_layout(rows, indent)
+    if boundary > cache.prefix_len {
+        let segment = &source[cache.prefix_len..boundary];
+        let rows = render_rows(&cx, segment, content, base, options);
+        let mut combined = Vec::with_capacity(cache.prefix_rows.len() + rows.len());
+        combined.extend(cache.prefix_rows.iter().cloned());
+        combined.extend(rows.iter().cloned());
+        cache.prefix_rows = Arc::from(combined);
+        append_rows(&mut cache.prefix, rows, indent);
+        cache.prefix_len = boundary;
+    }
+    let mut layout = cache.prefix.clone();
+    let tail = render_rows(&cx, &source[cache.prefix_len..], content, base, options);
+    append_rows(&mut layout, tail, indent);
+    layout
 }
 
 #[cfg(test)]
@@ -400,5 +548,56 @@ mod tests {
         assert_eq!(stable_boundary("> q\n\ntext\n\n"), "> q\n\ntext\n\n".len());
         assert_eq!(stable_boundary("| a |\n|---|\n| 1 |\n\n"), 0);
         assert_eq!(stable_boundary("1. a\n\n   b\n\n"), 0);
+    }
+
+    #[test]
+    fn a_resumed_scan_finds_the_boundary_a_fresh_one_does() {
+        let full = "intro para\n\n```\ncode\n\nmore\n```\n\n# head\n\n<div>\n\nafter\n\nsee [x]\n\n[x]: https://x.dev\nend";
+        let mut scan = Scan::default();
+        for end in (0..=full.len()).filter(|&end| full.is_char_boundary(end)) {
+            let source = &full[..end];
+            scan.advance(source);
+            assert_eq!(scan.boundary(source), stable_boundary(source), "at {end}");
+        }
+    }
+
+    #[test]
+    fn fence_reference_like_lines_do_not_defeat_stream_cache_and_single_line_html_advances() {
+        let source = "intro para\n\n```rust\nlet x = arr[0]: val;\n[0]: val\n```\n\n<span>closed</span>\n\ntail";
+        assert_eq!(
+            stable_boundary(source),
+            "intro para\n\n```rust\nlet x = arr[0]: val;\n[0]: val\n```\n\n<span>closed</span>\n\n"
+                .len()
+        );
+        // Partial `[0]: val` inside an open fence does not reset boundary to 0.
+        let streaming = "intro para\n\n```rust\n[0]: val";
+        assert_eq!(stable_boundary(streaming), "intro para\n\n".len());
+        // Verify StreamCache hits on the prefix and stores Arc<[Row]>.
+        let store = crate::store::Store::default();
+        let theme = crate::theme::Theme::octocode_dark(crate::theme::ColorMode::TrueColor);
+        let ctx = Ctx::new(&store, &theme, std::time::Instant::now(), 0.0);
+        let mut cache = StreamCache::default();
+        let _ = render_cached(
+            &mut cache,
+            streaming,
+            &ctx,
+            80,
+            Style::default(),
+            0,
+            &Options::default(),
+        );
+        assert_eq!(cache.prefix_len(), "intro para\n\n".len());
+        let rows_before = Arc::clone(cache.prefix_rows());
+        assert!(!rows_before.is_empty());
+        let _ = render_cached(
+            &mut cache,
+            "intro para\n\n```rust\n[0]: val\nmore code",
+            &ctx,
+            80,
+            Style::default(),
+            0,
+            &Options::default(),
+        );
+        assert!(Arc::ptr_eq(&rows_before, cache.prefix_rows()));
     }
 }

@@ -31,9 +31,9 @@ use crate::theme::{Theme, Token};
 
 use super::ViewState;
 use super::component::Ctx;
-use super::interact::{
-    Accepts, HoverPolicy, HoverStyle, InteractionRegistry, Region, Target, apply_hover,
-};
+#[cfg(test)]
+use super::interact::HoverStyle;
+use super::interact::{Accepts, HoverPolicy, InteractionRegistry, Region, Target, apply_hover};
 use crate::keymap::{KeyContext, cmd};
 
 mod menu;
@@ -360,6 +360,7 @@ impl PointerState {
         registry: &InteractionRegistry,
         now: Instant,
     ) -> PointerUpdate {
+        let prev_pos = self.position;
         let pos = Position {
             x: event.column,
             y: event.row,
@@ -372,7 +373,17 @@ impl PointerState {
                 // Motion with no button held: the release of an earlier press never arrived, so its gesture is over.
                 self.end_stranded_press(pos, &mut update);
                 update.events.extend(self.hover_at(pos, registry, now));
-                update.redraw = !update.events.is_empty() || update.stranded;
+                let edge_crossed = registry
+                    .by_target(&Target::Transcript)
+                    .map(|r| r.rect)
+                    .is_some_and(|rect| {
+                        let col = rect.right().saturating_sub(1);
+                        let was_on = prev_pos
+                            .is_some_and(|p| p.x == col && p.y >= rect.y && p.y < rect.bottom());
+                        let now_on = pos.x == col && pos.y >= rect.y && pos.y < rect.bottom();
+                        was_on != now_on
+                    });
+                update.redraw = !update.events.is_empty() || update.stranded || edge_crossed;
             }
             MouseEventKind::Down(MouseButton::Left) => {
                 self.end_stranded_press(pos, &mut update);

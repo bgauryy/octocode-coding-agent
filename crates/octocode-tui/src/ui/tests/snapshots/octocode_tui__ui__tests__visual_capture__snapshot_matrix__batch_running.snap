@@ -9,7 +9,7 @@ expression: text
 | ↑ Earlier entries not shown · scroll up or alt+pageup to load earlier|
 | ◐ Read & Search (1/2 calls)…|
 | ├─ ● Read(src/main.rs) · 42 lines|
-| └─ ◐ Search(ToolBatchGroup) · 0ms|
+| └─ ◐ Search(ToolBatchGroup) · 0s|
 ||
 ||
 ||

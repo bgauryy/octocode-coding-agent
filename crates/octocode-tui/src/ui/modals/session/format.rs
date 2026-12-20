@@ -144,14 +144,27 @@ pub(super) fn session_time(info: &SessionInfo, modified: f64, now_ms: f64) -> St
 
 /// `(glyph, word, token)` of a live session's activity (`activityBadge`: the light's glyph and tone). The glyph is the
 /// active mark set's state light, so an ASCII locale gets its ASCII marks.
+/// The activity word is a light tone (`working`, `waiting`, `error`, `idle`) or a state word (`done`, `stopped`); both
+/// go through the protocol's own parsers, never a private word table.
 pub(super) fn activity_badge(activity: &str) -> (&'static str, String, Token) {
-    let (state, word) = match activity {
-        "working" => (UiState::Running, "working"),
-        "waiting" => (UiState::Waiting, "needs you"),
-        "error" => (UiState::Failed, "failed"),
-        "done" => (UiState::Done, "done"),
-        "stopped" => (UiState::Stopped, "stopped"),
-        _ => (UiState::Pending, "idle"),
+    use crate::protocol::LightTone;
+    let state = match LightTone::parse(activity) {
+        LightTone::Working => UiState::Running,
+        LightTone::Waiting => UiState::Waiting,
+        LightTone::Error => UiState::Failed,
+        LightTone::Idle | LightTone::Other(_) => UiState::parse(activity),
+    };
+    let word = match state {
+        UiState::Running => "working",
+        UiState::Waiting => "needs you",
+        UiState::Failed => "failed",
+        UiState::Done => "done",
+        UiState::Stopped => "stopped",
+        UiState::Pending | UiState::Other(_) => "idle",
+    };
+    let state = match state {
+        UiState::Other(_) => UiState::Pending,
+        state => state,
     };
     let glyph = glyphs::light(&state);
     let token = crate::ui::design::state_token(&state);

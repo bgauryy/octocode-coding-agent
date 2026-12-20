@@ -39,7 +39,8 @@ use ratatui::crossterm::cursor;
 use ratatui::crossterm::event::{Event, KeyboardEnhancementFlags, MouseEventKind};
 use ratatui::crossterm::queue;
 use ratatui::crossterm::terminal::{
-    BeginSynchronizedUpdate, EndSynchronizedUpdate, disable_raw_mode, enable_raw_mode,
+    BeginSynchronizedUpdate, Clear, ClearType, EndSynchronizedUpdate, disable_raw_mode,
+    enable_raw_mode,
 };
 use ratatui::layout::{Rect, Size};
 use ratatui::{Terminal, TerminalOptions, Viewport};
@@ -135,6 +136,38 @@ pub struct TerminalGuard {
     pub pasting: bool,
     /// Regular mode: frames go through `inline::InlineScreen`, never through `terminal`.
     inline: bool,
+    /// A previous frame was dropped or a full repaint was requested: the next accepted frame clears and repaints the
+    /// entire virtual buffer inside CSI 2026 without flashing unsynchronized `\x1b[2J`.
+    desynced: bool,
+    /// The last small frame written and the count of other writes then (`IdleFrames`).
+    idle: IdleFrames,
+}
+
+/// Frames no larger than this may be an unchanged screen: an empty cell diff plus the cursor and style resets.
+const IDLE_FRAME_MAX: usize = 256;
+
+/// Drops a frame that would write exactly what the last one wrote with nothing written in between: its cell diff is
+/// empty and its cursor did not move, change visibility or shape, so the terminal already shows it. Two frames with a
+/// non-empty diff cannot match, since a diff only holds cells that differ from the frame before.
+#[derive(Debug, Default)]
+struct IdleFrames {
+    last: Option<(Vec<u8>, usize)>,
+}
+
+impl IdleFrames {
+    /// Whether `bytes` repeat the last frame with no other bytes written since (`essential_writes`).
+    fn repeats(&self, bytes: &[u8], essential_writes: usize) -> bool {
+        self.last
+            .as_ref()
+            .is_some_and(|(last, writes)| last == bytes && *writes == essential_writes)
+    }
+
+    /// Notes the frame just queued: a small one that reached the queue may repeat.
+    fn wrote(&mut self, bytes: Option<Vec<u8>>, written: bool, essential_writes: usize) {
+        self.last = bytes
+            .filter(|_| written)
+            .map(|bytes| (bytes, essential_writes));
+    }
 }
 
 /// The size to use (`columns`/`rows`): each measured dimension when positive, else `COLUMNS` or `LINES` when a
@@ -467,6 +500,8 @@ impl TerminalGuard {
             released: false,
             pasting: false,
             inline,
+            desynced: false,
+            idle: IdleFrames::default(),
         };
         guard.size = guard.frame_size();
         Ok((guard, startup))
@@ -512,12 +547,28 @@ impl TerminalGuard {
         self.frame_size()
     }
 
-    /// Draws at `cols` x `rows` from the next frame on (the resize debounce settled); the whole screen repaints.
+    /// Draws at `cols` x `rows` from the next frame on (the resize debounce settled); the whole screen repaints
+    /// inside CSI 2026 on the next draw without flashing an unsynchronized `\x1b[2J`.
     pub fn resize(&mut self, cols: u16, rows: u16) -> Result<()> {
         if Size::new(cols, rows) != self.frame_size() {
-            self.terminal.resize(Rect::new(0, 0, cols, rows))?;
+            self.terminal.backend_mut().writer_mut().frame = true;
+            let result = self.terminal.resize(Rect::new(0, 0, cols, rows));
+            let _ = self.terminal.backend_mut().writer_mut().take_frame();
+            result?;
+            self.desynced = true;
         }
         Ok(())
+    }
+
+    /// Marks the screen as needing a full synchronized clear + repaint on the next accepted frame.
+    pub fn mark_desynced(&mut self) {
+        self.desynced = true;
+    }
+
+    /// Whether the next accepted frame will clear and repaint the full buffer inside CSI 2026.
+    #[cfg(test)]
+    pub fn is_desynced(&self) -> bool {
+        self.desynced
     }
 
     /// Turns mouse capture on or off (off gives the terminal's native selection back and the wheel to alternate
@@ -623,21 +674,53 @@ impl TerminalGuard {
             return Ok(());
         }
         let (cols, rows) = measure();
-        self.terminal.resize(Rect::new(0, 0, cols, rows))?;
-        self.terminal.clear()?;
+        self.terminal.backend_mut().writer_mut().frame = true;
+        let result = self.terminal.resize(Rect::new(0, 0, cols, rows));
+        let _ = self.terminal.backend_mut().writer_mut().take_frame();
+        result?;
+        self.desynced = true;
         self.size = self.frame_size();
         Ok(())
     }
 
     /// Draws a frame (`frame_bytes`) and queues it as one write. The returned flag is false when the queue dropped the
-    /// frame at its cap.
+    /// frame at its cap (which marks `desynced = true` so the next accepted frame clears and repaints inside `?2026`).
     pub fn draw_synced<F, R>(&mut self, hide_cursor: bool, render: F) -> Result<(R, bool)>
     where
         F: FnOnce(&mut ratatui::Frame<'_>) -> R,
     {
-        let (output, bytes) =
-            frame_bytes(&mut self.terminal, self.synchronized, hide_cursor, render)?;
-        let written = output::write_frame(bytes);
+        self.draw_synced_with(hide_cursor, render, output::write_frame)
+    }
+
+    fn draw_synced_with<F, W, R>(
+        &mut self,
+        hide_cursor: bool,
+        render: F,
+        write: W,
+    ) -> Result<(R, bool)>
+    where
+        F: FnOnce(&mut ratatui::Frame<'_>) -> R,
+        W: FnOnce(Vec<u8>) -> bool,
+    {
+        let resync = self.desynced;
+        let (output, bytes) = frame_bytes(
+            &mut self.terminal,
+            self.synchronized,
+            self.caps.tmux,
+            resync,
+            hide_cursor,
+            render,
+        )?;
+        let written = if !resync && self.idle.repeats(&bytes, output::essential_writes()) {
+            self.terminal.backend_mut().writer_mut().recycle(bytes);
+            true
+        } else {
+            let small = (bytes.len() <= IDLE_FRAME_MAX).then(|| bytes.clone());
+            let written = write(bytes);
+            self.idle.wrote(small, written, output::essential_writes());
+            written
+        };
+        self.desynced = !written;
         // A resize may follow a terminal reset: write the modes again.
         let size = self.frame_size();
         if size != self.size {
@@ -648,11 +731,105 @@ impl TerminalGuard {
     }
 }
 
-/// Draws one frame and returns its bytes: inside CSI 2026 synchronized-update markers when `synchronized`, and with
-/// `hide_cursor` the terminal cursor left at the frame's cursor position (where an IME composes) but hidden.
+/// Byte interval between `\x1b[?2026h` renewals inside a single synchronized frame on `tmux`.
+const TMUX_SYNC_RENEW_BYTES: usize = 16 * 1024;
+const BEGIN_SYNC_BYTES: &[u8] = b"\x1b[?2026h";
+const END_SYNC_BYTES: &[u8] = b"\x1b[?2026l";
+
+/// Inserts `\x1b[?2026h` renewals every `TMUX_SYNC_RENEW_BYTES` at safe ANSI/UTF-8 boundaries inside a
+/// synchronized frame so `tmux` does not expire synchronized update mode mid-frame.
+fn renew_tmux_sync(bytes: Vec<u8>) -> Vec<u8> {
+    if bytes.len() <= TMUX_SYNC_RENEW_BYTES + BEGIN_SYNC_BYTES.len() + END_SYNC_BYTES.len()
+        || !bytes.starts_with(BEGIN_SYNC_BYTES)
+        || !bytes.ends_with(END_SYNC_BYTES)
+    {
+        return bytes;
+    }
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum State {
+        Normal,
+        Esc,
+        Csi,
+        Osc,
+        OscEsc,
+        Str,
+        StrEsc,
+    }
+    let body = &bytes[BEGIN_SYNC_BYTES.len()..bytes.len() - END_SYNC_BYTES.len()];
+    let extra = (body.len() / TMUX_SYNC_RENEW_BYTES) * BEGIN_SYNC_BYTES.len();
+    let mut out = Vec::with_capacity(bytes.len() + extra);
+    out.extend_from_slice(BEGIN_SYNC_BYTES);
+    let mut state = State::Normal;
+    let mut since_renew = 0usize;
+    for &b in body {
+        if state == State::Normal && (b & 0xC0) != 0x80 && since_renew >= TMUX_SYNC_RENEW_BYTES {
+            out.extend_from_slice(BEGIN_SYNC_BYTES);
+            since_renew = 0;
+        }
+        out.push(b);
+        since_renew += 1;
+        state = match state {
+            State::Normal => {
+                if b == 0x1b {
+                    State::Esc
+                } else {
+                    State::Normal
+                }
+            }
+            State::Esc => match b {
+                b'[' => State::Csi,
+                b']' => State::Osc,
+                b'P' | b'_' | b'^' | b'X' => State::Str,
+                0x20..=0x2f => State::Esc,
+                _ => State::Normal,
+            },
+            State::Csi => {
+                if (0x40..=0x7e).contains(&b) {
+                    State::Normal
+                } else {
+                    State::Csi
+                }
+            }
+            State::Osc => match b {
+                0x07 => State::Normal,
+                0x1b => State::OscEsc,
+                _ => State::Osc,
+            },
+            State::OscEsc => {
+                if b == b'\\' {
+                    State::Normal
+                } else {
+                    State::Osc
+                }
+            }
+            State::Str => {
+                if b == 0x1b {
+                    State::StrEsc
+                } else {
+                    State::Str
+                }
+            }
+            State::StrEsc => {
+                if b == b'\\' {
+                    State::Normal
+                } else {
+                    State::Str
+                }
+            }
+        };
+    }
+    out.extend_from_slice(END_SYNC_BYTES);
+    out
+}
+
+/// Draws one frame and returns its bytes: inside CSI 2026 synchronized-update markers when `synchronized`, with
+/// optional `\x1b[2J` + full `previous_buffer` reset when `resync`, and with `hide_cursor` the terminal cursor left
+/// at the frame's cursor position (where an IME composes) but hidden.
 fn frame_bytes<F, R>(
     terminal: &mut TuiTerminal,
     synchronized: bool,
+    tmux: bool,
+    resync: bool,
     hide_cursor: bool,
     render: F,
 ) -> Result<(R, Vec<u8>)>
@@ -662,6 +839,16 @@ where
     terminal.backend_mut().writer_mut().frame = true;
     if synchronized {
         queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
+    }
+    if resync {
+        // Queue `\x1b[2J` + home directly into the in-memory frame buffer (inside `?2026h..l`) and swap
+        // `previous_buffer` to empty without calling `CrosstermBackend::clear()` (which queries real TTY size via ioctl).
+        queue!(
+            terminal.backend_mut(),
+            Clear(ClearType::All),
+            cursor::MoveTo(0, 0)
+        )?;
+        terminal.swap_buffers();
     }
     let mut output = None;
     let result = terminal
@@ -675,6 +862,11 @@ where
     }
     let bytes = terminal.backend_mut().writer_mut().take_frame();
     result?;
+    let bytes = if synchronized && tmux {
+        renew_tmux_sync(bytes)
+    } else {
+        bytes
+    };
     output
         .map(|output| (output, bytes))
         .ok_or_else(|| anyhow::anyhow!("draw produced no frame"))
@@ -768,6 +960,26 @@ mod tests {
         assert_eq!(outer, Ok(true));
         // Once out, a panic is no longer contained: the flag is back off.
         assert!(!CONTAINING.with(std::cell::Cell::get));
+    }
+
+    #[test]
+    fn a_frame_repeating_the_last_with_nothing_written_between_is_idle() {
+        let mut idle = IdleFrames::default();
+        let frame = b"\x1b[?2026h\x1b[0m\x1b[?25l\x1b[?2026l".to_vec();
+        assert!(!idle.repeats(&frame, 3), "nothing written yet");
+        idle.wrote(Some(frame.clone()), true, 3);
+        assert!(idle.repeats(&frame, 3));
+        assert!(
+            !idle.repeats(&frame, 4),
+            "bytes written in between may have moved the cursor"
+        );
+        assert!(!idle.repeats(b"\x1b[?2026h\x1b[?25h\x1b[?2026l", 3));
+        // A frame the queue dropped never reached the terminal: the next one is written.
+        idle.wrote(Some(frame.clone()), false, 3);
+        assert!(!idle.repeats(&frame, 3));
+        // A large frame is not kept.
+        idle.wrote(None, true, 3);
+        assert!(!idle.repeats(&frame, 3));
     }
 
     const PANIC_CHILD: &str = "OCTOCODE_TUI_TEST_PANIC_CHILD";
@@ -885,7 +1097,7 @@ mod tests {
     fn without_the_hardware_cursor_the_cursor_sits_at_the_caret_hidden() {
         let mut terminal = new_terminal((20, 5)).unwrap_or_else(|error| panic!("{error}"));
         let caret = |frame: &mut ratatui::Frame<'_>| frame.set_cursor_position(Position::new(7, 3));
-        let (_, hidden) = frame_bytes(&mut terminal, false, true, caret)
+        let (_, hidden) = frame_bytes(&mut terminal, false, false, false, true, caret)
             .unwrap_or_else(|error| panic!("{error}"));
         let screen = parse(&hidden);
         assert!(screen.screen().hide_cursor(), "hidden");
@@ -894,7 +1106,7 @@ mod tests {
             (3, 7),
             "but placed for an IME"
         );
-        let (_, shown) = frame_bytes(&mut terminal, false, false, caret)
+        let (_, shown) = frame_bytes(&mut terminal, false, false, false, false, caret)
             .unwrap_or_else(|error| panic!("{error}"));
         let screen = parse(&shown);
         assert!(!screen.screen().hide_cursor());
@@ -904,10 +1116,10 @@ mod tests {
     #[test]
     fn synchronized_update_markers_only_where_the_terminal_knows_them() {
         let mut terminal = new_terminal((20, 5)).unwrap_or_else(|error| panic!("{error}"));
-        let (_, plain) = frame_bytes(&mut terminal, false, true, |_| {})
+        let (_, plain) = frame_bytes(&mut terminal, false, false, false, true, |_| {})
             .unwrap_or_else(|error| panic!("{error}"));
         assert!(!String::from_utf8_lossy(&plain).contains("2026"));
-        let (_, synced) = frame_bytes(&mut terminal, true, true, |_| {})
+        let (_, synced) = frame_bytes(&mut terminal, true, false, false, true, |_| {})
             .unwrap_or_else(|error| panic!("{error}"));
         let synced = String::from_utf8_lossy(&synced);
         assert!(synced.starts_with("\x1b[?2026h") && synced.ends_with("\x1b[?2026l"));
@@ -917,7 +1129,7 @@ mod tests {
     fn the_drawn_size_holds_until_a_resize_settles() {
         let mut terminal = new_terminal((30, 6)).unwrap_or_else(|error| panic!("{error}"));
         let area = |terminal: &mut TuiTerminal| {
-            let (area, _) = frame_bytes(terminal, false, true, |frame| frame.area())
+            let (area, _) = frame_bytes(terminal, false, false, false, true, |frame| frame.area())
                 .unwrap_or_else(|error| panic!("{error}"));
             area
         };
@@ -956,5 +1168,209 @@ mod tests {
             ..Caps::default()
         };
         assert_eq!(negotiated(&off, &answers), Keyboard::ModifyOtherKeys);
+    }
+
+    fn test_guard(size: (u16, u16), synchronized: bool, tmux: bool) -> TerminalGuard {
+        let terminal = new_terminal(size).unwrap();
+        let caps = Caps {
+            tmux,
+            ..Caps::default()
+        };
+        TerminalGuard {
+            terminal,
+            caps,
+            modes: MouseModes::new(false),
+            keyboard: Keyboard::Legacy,
+            synchronized,
+            size: Size::new(size.0, size.1),
+            released: true,
+            pasting: false,
+            inline: false,
+            desynced: false,
+            idle: IdleFrames::default(),
+        }
+    }
+
+    #[test]
+    fn v1_dropped_frame_resyncs_inside_csi_2026_while_pending_nonzero() {
+        use ratatui::widgets::Paragraph;
+        use std::sync::{Arc, Mutex};
+
+        let mut guard = test_guard((20, 5), true, false);
+        let mut vt = vt100::Parser::new(
+            std::num::NonZeroU16::new(5).unwrap(),
+            std::num::NonZeroU16::new(20).unwrap(),
+            0,
+        );
+
+        // Frame 1: accepted and parsed into vt100.
+        let mut sent = Vec::new();
+        let (_, written) = guard
+            .draw_synced_with(
+                true,
+                |frame| {
+                    frame.render_widget(
+                        Paragraph::new("row0-aaa\nrow1-bbb\nrow2-ccc"),
+                        frame.area(),
+                    );
+                },
+                |bytes| {
+                    sent.extend_from_slice(&bytes);
+                    true
+                },
+            )
+            .unwrap();
+        assert!(written);
+        assert!(!guard.is_desynced());
+        vt.process(&sent);
+
+        // Simulate Output holding 200 KiB pending with cap = 262_144: Frame 2 (dropped) sets desynced = true.
+        let (recover_tx, _recover_rx) = tokio::sync::mpsc::channel(1);
+        #[derive(Clone, Default)]
+        struct Stalled(Arc<Mutex<(bool, Vec<u8>)>>);
+        impl io::Write for Stalled {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                while !self.0.lock().unwrap().0 {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                self.0.lock().unwrap().1.extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let sink = Stalled::default();
+        let out = output::Output::start(sink.clone(), recover_tx).unwrap();
+        out.set_cap(Some(262_144));
+        // 200 KiB pending while stalled.
+        assert!(out.write(vec![b' '; 200 * 1024], output::Kind::Frame));
+        let (_, written2) = guard
+            .draw_synced_with(
+                true,
+                |frame| {
+                    frame.render_widget(
+                        Paragraph::new("DROPPED-FRAME-LINE-0\nDROPPED-LINE-1"),
+                        frame.area(),
+                    );
+                },
+                |bytes| {
+                    // Simulate a 120 KiB frame exceeding the 262_144 cap with 200 KiB pending.
+                    let mut padded = bytes;
+                    padded.resize(120 * 1024, b' ');
+                    out.write(padded, output::Kind::Frame)
+                },
+            )
+            .unwrap();
+        assert!(!written2, "frame past cap must be dropped");
+        assert!(
+            guard.is_desynced(),
+            "dropped frame must set desynced = true"
+        );
+
+        // Now simulate pending draining only to 80 KiB (!= 0) on a fresh Output with cap = 262_144.
+        let (recover_tx2, _recover_rx2) = tokio::sync::mpsc::channel(1);
+        let sink2 = Stalled::default();
+        let out2 = output::Output::start(sink2.clone(), recover_tx2).unwrap();
+        out2.set_cap(Some(262_144));
+        assert!(out2.write(vec![b' '; 80 * 1024], output::Kind::Frame));
+        assert_eq!(out2.pending(), 80 * 1024);
+
+        let mut resync_bytes = Vec::new();
+        let (_, written3) = guard
+            .draw_synced_with(
+                true,
+                |frame| {
+                    // Tiny delta relative to dropped frame 2, but vastly different from frame 1 on terminal.
+                    frame.render_widget(
+                        Paragraph::new("DROPPED-FRAME-LINE-0\nDELTA-LINE-1"),
+                        frame.area(),
+                    );
+                },
+                |bytes| {
+                    resync_bytes = bytes.clone();
+                    out2.write(bytes, output::Kind::Frame)
+                },
+            )
+            .unwrap();
+        assert!(
+            written3,
+            "resync frame fits under cap while pending = 80 KiB != 0"
+        );
+        assert!(!guard.is_desynced());
+
+        let text = String::from_utf8_lossy(&resync_bytes);
+        assert!(text.starts_with("\x1b[?2026h"), "must open CSI 2026");
+        assert!(text.ends_with("\x1b[?2026l"), "must close CSI 2026");
+        let clear_pos = text.find("\x1b[2J").expect("resync must emit \\x1b[2J");
+        let sync_open = text.find("\x1b[?2026h").unwrap();
+        let sync_close = text.rfind("\x1b[?2026l").unwrap();
+        assert!(
+            clear_pos > sync_open && clear_pos < sync_close,
+            "\\x1b[2J must be strictly inside CSI 2026"
+        );
+
+        vt.process(&resync_bytes);
+        let screen = vt.screen().contents();
+        assert!(screen.contains("DROPPED-FRAME-LINE-0"), "{screen:?}");
+        assert!(screen.contains("DELTA-LINE-1"), "{screen:?}");
+        assert!(
+            !screen.contains("row0-aaa"),
+            "stale frame 1 cells must be cleared: {screen:?}"
+        );
+
+        sink.0.lock().unwrap().0 = true;
+        sink2.0.lock().unwrap().0 = true;
+        assert!(out.drain(Duration::from_secs(5)));
+        assert!(out2.drain(Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn tmux_sync_renews_2026h_every_16kib_without_splitting_escapes() {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(BEGIN_SYNC_BYTES);
+        for _ in 0..400 {
+            // Mix ANSI SGR + multi-byte UTF-8 box drawing characters (~100 bytes per iteration = ~40 KiB).
+            raw.extend_from_slice(
+                "\x1b[38;5;141m╭──────────────╮\x1b[0m│hello world│╰──────────────╯".as_bytes(),
+            );
+        }
+        raw.extend_from_slice(END_SYNC_BYTES);
+        let renewed = renew_tmux_sync(raw);
+        let text = std::str::from_utf8(&renewed).expect("renewed bytes must remain valid UTF-8");
+        assert!(text.starts_with("\x1b[?2026h"));
+        assert!(text.ends_with("\x1b[?2026l"));
+        let opens = text.matches("\x1b[?2026h").count();
+        assert!(
+            opens >= 3,
+            "expected >= 3 ?2026h markers across ~40 KiB, got {opens}"
+        );
+        assert_eq!(text.matches("\x1b[?2026l").count(), 1);
+    }
+
+    #[test]
+    fn resize_never_flashes_unsynchronized_clear() {
+        let mut guard = test_guard((20, 5), true, false);
+        guard.resize(30, 8).unwrap();
+        assert!(
+            guard.is_desynced(),
+            "resize should defer clear to synchronized frame"
+        );
+        let mut captured = Vec::new();
+        let (_, written) = guard
+            .draw_synced_with(
+                true,
+                |_| {},
+                |bytes| {
+                    captured = bytes;
+                    true
+                },
+            )
+            .unwrap();
+        assert!(written);
+        assert!(!guard.is_desynced());
+        let text = String::from_utf8_lossy(&captured);
+        assert!(text.starts_with("\x1b[?2026h") && text.ends_with("\x1b[?2026l"));
+        assert!(text.contains("\x1b[2J"));
     }
 }

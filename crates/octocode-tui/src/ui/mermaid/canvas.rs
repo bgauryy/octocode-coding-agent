@@ -1,7 +1,57 @@
 //! A grid of cells. Edges accumulate as direction bits rather than glyphs so crossings and junctions resolve whatever
 //! order they are drawn in; `finalize_mask` turns the bits into characters at the end.
 
+use std::cell::Cell;
+
 use super::width::measured;
+use crate::theme::glyphs::{self, GlyphSet};
+
+thread_local! {
+    /// Maximum canvas width permitted for the current Mermaid render; wider layouts skip `Canvas` allocation.
+    static MAX_CANVAS_WIDTH: Cell<Option<usize>> = const { Cell::new(None) };
+    /// Bytes allocated by the most recent `Canvas::new` call on this thread (for zero-allocation verification).
+    static LAST_ALLOCATED_BYTES: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Runs `f` with a pre-allocation width cap for `Canvas::new`; any layout wider than `max_width` allocates `0`
+/// canvas bytes and reports its computed width via `Art::width`.
+pub(crate) fn with_max_width<R>(max_width: usize, f: impl FnOnce() -> R) -> R {
+    struct Guard(Option<usize>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            MAX_CANVAS_WIDTH.with(|cell| cell.set(self.0));
+        }
+    }
+    LAST_ALLOCATED_BYTES.with(|cell| cell.set(0));
+    let prev = MAX_CANVAS_WIDTH.with(|cell| cell.replace(Some(max_width)));
+    let _guard = Guard(prev);
+    f()
+}
+
+/// Bytes allocated by `Canvas::new` during the last `with_max_width` call on this thread.
+#[cfg(test)]
+pub(crate) fn last_allocated_bytes() -> usize {
+    LAST_ALLOCATED_BYTES.with(Cell::get)
+}
+
+/// The ASCII form of a drawn line, corner or arrowhead cell, read from the glyph set: horizontal strokes become
+/// `rule`, vertical ones `border_v`, every corner, tee and crossing `grid_mm`, arrowheads the arrows, crosses `times`
+/// and diamonds `diamond`. `None` for a cell that is not geometry (text keeps its own characters).
+pub(super) fn ascii_cell(c: &str, set: &GlyphSet) -> Option<&'static str> {
+    Some(match c {
+        "─" | "━" | "╌" => set.rule,
+        "│" | "┃" | "╎" => set.border_v,
+        "┌" | "┐" | "└" | "┘" | "├" | "┤" | "┬" | "┴" | "┼" | "┏" | "┓" | "┗" | "┛" | "┣" | "┫"
+        | "┳" | "┻" | "╋" | "╭" | "╮" | "╰" | "╯" => set.grid_mm,
+        "▲" | "△" => set.arrow_up,
+        "▼" | "▽" => set.arrow_down,
+        "◄" | "◁" => set.arrow_left,
+        "▶" | "▷" => set.arrow_right,
+        "×" => set.times,
+        "◆" | "◇" => set.diamond,
+        _ => return None,
+    })
+}
 
 /// Style class of a cell or span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +93,8 @@ pub(super) const STY_SOLID: u8 = 4;
 pub(super) struct Canvas {
     pub w: usize,
     pub h: usize,
+    /// When `w` exceeded `MAX_CANVAS_WIDTH`, holds the unallocated layout width while `w == 0, h == 0`.
+    pub(super) skipped_width: Option<usize>,
     pub ch: Vec<String>,
     pub cls: Vec<Cls>,
     pub mask: Vec<u8>,
@@ -53,10 +105,32 @@ pub(super) struct Canvas {
 
 impl Canvas {
     pub fn new(w: usize, h: usize) -> Self {
+        let too_wide = MAX_CANVAS_WIDTH.with(|cell| cell.get().is_some_and(|max| w > max));
+        if too_wide {
+            return Self {
+                w: 0,
+                h: 0,
+                skipped_width: Some(w),
+                ch: Vec::new(),
+                cls: Vec::new(),
+                mask: Vec::new(),
+                style: Vec::new(),
+                occupied: Vec::new(),
+                cur_style: STY_SOLID,
+            };
+        }
         let n = w * h;
+        let bytes = n
+            * (std::mem::size_of::<String>()
+                + 1
+                + std::mem::size_of::<Cls>()
+                + std::mem::size_of::<u8>() * 2
+                + std::mem::size_of::<bool>());
+        LAST_ALLOCATED_BYTES.with(|cell| cell.set(cell.get().saturating_add(bytes)));
         Self {
             w,
             h,
+            skipped_width: None,
             ch: vec![" ".to_string(); n],
             cls: vec![Cls::None; n],
             mask: vec![0; n],
@@ -219,7 +293,17 @@ impl Canvas {
     }
 
     /// Groups each row into runs of one class, dropping wide-glyph continuations.
+    /// The drawn rows; in an ASCII locale borders and edges fall back to the glyph set's ASCII marks.
     pub fn to_lines(&self) -> Art {
+        if let Some(width) = self.skipped_width {
+            return Art {
+                styled: Vec::new(),
+                width,
+                warnings: Vec::new(),
+            };
+        }
+        let set = glyphs::set();
+        let ascii = set.is_ascii();
         let mut plain: Vec<String> = Vec::new();
         let mut styled = Vec::new();
         let mut width = 0;
@@ -243,6 +327,10 @@ impl Canvas {
                     continue;
                 }
                 let cls = self.cls[i];
+                let c = match cls {
+                    Cls::Border | Cls::Edge if ascii => ascii_cell(c, set).unwrap_or(c),
+                    _ => c.as_str(),
+                };
                 plain_row.push_str(c);
                 if cls != run_cls && !run.is_empty() {
                     spans.push(Span {
@@ -409,4 +497,36 @@ pub(super) fn flip_glyph_h(c: &str) -> Option<char> {
         '◁' => '▷',
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    /// An ASCII locale draws diagrams in 7-bit ASCII: borders, edges and heads all fall back; labels stay.
+    #[test]
+    fn an_ascii_locale_draws_diagrams_in_ascii() {
+        let src =
+            "graph TD\n A[Start] --> B{Ok?}\n B -->|yes| C(Done)\n B -.->|no| D[Retry]\n D ==> A";
+        let unicode = super::super::render(src).expect("renders");
+        let ascii =
+            crate::theme::glyphs::with_ascii(|| super::super::render(src)).expect("renders");
+        let text = |art: &super::Art| {
+            art.styled
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|span| span.text.as_str())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let drawn = text(&ascii);
+        assert!(drawn.is_ascii(), "{drawn}");
+        assert!(
+            drawn.contains("Start") && drawn.contains("Retry"),
+            "{drawn}"
+        );
+        assert!(!text(&unicode).is_ascii());
+        assert_eq!(ascii.width, unicode.width);
+    }
 }

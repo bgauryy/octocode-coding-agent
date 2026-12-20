@@ -4,11 +4,14 @@
 //! The vocabulary is closed: each part of a skill's name and its declared triggers (the `triggers`
 //! of a skill row in `host.commands`); descriptions are never read.
 
+use std::ops::Range;
+
 use crate::protocol::{CommandEntry, CommandSource};
 
 /// Name parts too generic to steer a skill: they would colour ordinary prose.
-const GENERIC: [&str; 10] = [
-    "skill", "skills", "code", "local", "agentic", "clean", "test", "plan", "doc", "docs",
+const GENERIC: [&str; 11] = [
+    "octocode", "skill", "skills", "code", "local", "agentic", "clean", "test", "plan", "doc",
+    "docs",
 ];
 
 /// The shared root of a word's inflections.
@@ -115,6 +118,71 @@ fn explicit(core: &str) -> Option<&str> {
     valid.then_some(name)
 }
 
+fn word_skills(word: &str, commands: &[CommandEntry]) -> Vec<String> {
+    if let Some(name) = explicit(word) {
+        if skills(commands).any(|command| skill_name(command) == name) {
+            vec![name.to_string()]
+        } else {
+            Vec::new()
+        }
+    } else if plain_word(word) {
+        skills_for(word, commands)
+    } else {
+        Vec::new()
+    }
+}
+
+/// Byte ranges in `line` of every skill word (for inline `Token::Accent` highlighting).
+/// Words inside backtick code spans, paths, URLs, file names and identifiers are skipped.
+pub fn word_ranges(line: &str, commands: &[CommandEntry]) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    if !line.chars().any(|ch| ch.is_alphanumeric() || ch == '_')
+        || skills(commands).next().is_none()
+    {
+        return out;
+    }
+    let chars: Vec<(usize, char)> = line.char_indices().collect();
+    let mut in_code = false;
+    let mut at = 0;
+    while at < chars.len() {
+        if chars[at].1.is_whitespace() {
+            at += 1;
+            continue;
+        }
+        let begin = at;
+        while at < chars.len() && !chars[at].1.is_whitespace() {
+            at += 1;
+        }
+        let raw = &chars[begin..at];
+        let ticks = raw.iter().filter(|(_, ch)| *ch == '`').count();
+        let was_in_code = in_code;
+        if ticks % 2 == 1 {
+            in_code = !in_code;
+        }
+        if was_in_code || ticks > 0 {
+            continue;
+        }
+        let lead = raw.iter().take_while(|(_, ch)| opens(*ch)).count();
+        let trail = raw[lead..]
+            .iter()
+            .rev()
+            .take_while(|(_, ch)| closes(*ch))
+            .count();
+        let core = &raw[lead..raw.len() - trail];
+        if core.is_empty() {
+            continue;
+        }
+        let start = core[0].0;
+        let last = core[core.len() - 1];
+        let end = last.0 + last.1.len_utf8();
+        let word = &line[start..end];
+        if !word_skills(word, commands).is_empty() {
+            out.push(start..end);
+        }
+    }
+    out
+}
+
 /// `word → skill, skill` while `column` (a character index into `line`) is on or right after a skill word of `line`.
 /// Words in backticks, paths, URLs, file names and identifiers (anything joined to other characters) are skipped.
 /// Words are whitespace-separated, so at most one covers `column`: only that one is looked up (the editor asks on
@@ -165,17 +233,15 @@ pub fn hint_at(line: &str, column: usize, commands: &[CommandEntry]) -> Option<S
             continue;
         }
         let word: String = core.iter().collect();
-        let skills_found = if let Some(name) = explicit(&word) {
-            if !skills(commands).any(|command| skill_name(command) == name) {
-                return None;
-            }
-            vec![name.to_string()]
-        } else if plain_word(&word) {
-            skills_for(&word, commands)
-        } else {
+        let skills_found = word_skills(&word, commands);
+        if skills_found.is_empty() {
             return None;
-        };
-        return (!skills_found.is_empty()).then(|| format!("{word} → {}", skills_found.join(", ")));
+        }
+        return Some(format!(
+            "{word} {} {}",
+            crate::theme::glyphs::set().arrow_right,
+            skills_found.join(", ")
+        ));
     }
     None
 }
@@ -227,10 +293,24 @@ mod tests {
             hint_at("a crash", 4, &commands).as_deref(),
             Some("crash → octocode-debugging")
         );
+        assert_eq!(hint_at("octocode", 2, &commands), None);
+        let shared = vec![
+            skill("alpha-triage", &["crash"]),
+            skill("beta-triage", &["crash"]),
+        ];
         assert_eq!(
-            hint_at("octocode", 2, &commands).as_deref(),
-            Some("octocode → octocode-debugging, octocode-research")
+            hint_at("triage", 2, &shared).as_deref(),
+            Some("triage → alpha-triage, beta-triage")
         );
+    }
+
+    #[test]
+    fn word_ranges_locates_inline_skill_words_and_skips_code_and_generic_words() {
+        let commands = catalog();
+        let line = "octocode debug `debug` ($octocode-research)";
+        let ranges = word_ranges(line, &commands);
+        let words: Vec<&str> = ranges.into_iter().map(|r| &line[r]).collect();
+        assert_eq!(words, vec!["debug", "$octocode-research"]);
     }
 
     #[test]

@@ -1494,11 +1494,16 @@ fn the_scrollbar_shows_after_a_scroll_hides_after_a_second_and_drags() {
     let buf = rig.draw_at(40, 10, now + Duration::from_millis(1_500));
     assert_ne!(buf[(39, 9)].symbol(), "┃", "hidden after a second");
     assert!(
-        rig.view.interact.by_target(&target).is_some(),
-        "hover can reveal it"
+        rig.view.interact.by_target(&target).is_none(),
+        "hidden auto scrollbar must not shadow rightmost column clicks"
     );
+    rig.view.pointer.position = Some(Position { x: 39, y: 9 });
     rig.view.pointer.hovered = Some(target.clone());
     let buf = rig.draw_at(40, 10, now + Duration::from_millis(1_550));
+    assert!(
+        rig.view.interact.by_target(&target).is_some(),
+        "hovering col width-1 reveals and registers the scrollbar"
+    );
     assert_eq!(
         buf[(39, 9)].symbol(),
         "█",
@@ -1542,7 +1547,11 @@ fn clicking_the_track_pages_toward_the_click() {
     });
     rig.rows(40, 10);
     assert!(rig.view.transcript.top_row < before);
-    assert!(before - rig.view.transcript.top_row >= 9, "a page up");
+    assert_eq!(
+        before - rig.view.transcript.top_row,
+        10 - usize::try_from(scroll::PAGE_OVERLAP).unwrap_or(0),
+        "a page up minus PAGE_OVERLAP"
+    );
 }
 
 fn mouse(rig: &mut Rig, kind: MouseEventKind, x: u16, y: u16, now: Instant) -> Vec<Action> {
@@ -2030,4 +2039,364 @@ fn background_measurement_preserves_nearest_first_order_including_ties() {
             assert_eq!(visited, expected);
         }
     }
+}
+
+#[test]
+fn v5_selection_text_cached_and_uncached_parity_copies_code_line_one() {
+    let mut rig = Rig::new(0);
+    let msg: crate::protocol::Message = serde_json::from_value(serde_json::json!({
+        "id": "m-code",
+        "role": "assistant",
+        "text": "```rust\nlet first_line = 42;\nlet second_line = 99;\n```",
+        "complete": true,
+        "stopReason": "stop",
+        "content": [{
+            "type": "text",
+            "id": "b1",
+            "text": "```rust\nlet first_line = 42;\nlet second_line = 99;\n```"
+        }]
+    }))
+    .unwrap();
+    rig.store.transcript.upsert(
+        CellId::Message("m-code".into()),
+        crate::store::transcript::SortKey { order: 1, sub: 0 },
+        crate::store::CellBody::Message(Box::new(msg)),
+    );
+    rig.draw(80, 20);
+    let cell_id = CellId::Message("m-code".into());
+    rig.view.transcript.selection.start(selection::Point {
+        cell: cell_id.clone(),
+        row: 0,
+        col: 0,
+    });
+    rig.view.transcript.selection.extend(selection::Point {
+        cell: cell_id,
+        row: 10,
+        col: 79,
+    });
+    let cached = rig
+        .view
+        .transcript
+        .selection_text(&rig.store)
+        .expect("cached selection");
+    assert!(cached.contains("let first_line = 42;"), "got {cached:?}");
+    assert!(!cached.contains("[copy]"), "got {cached:?}");
+    // Evict layout cache and verify uncached fallback matches 100%.
+    rig.view.transcript.cache = cache::LayoutCache::default();
+    let uncached = rig
+        .view
+        .transcript
+        .selection_text(&rig.store)
+        .expect("uncached selection");
+    assert_eq!(cached, uncached);
+}
+
+#[test]
+fn v6_post_tool_streaming_preserves_parent_and_settled_segments() {
+    let mut store = Store::new();
+    let now = store.now;
+    let msg: crate::protocol::Message = serde_json::from_value(serde_json::json!({
+        "id": "m1",
+        "role": "assistant",
+        "text": "intro",
+        "complete": false,
+        "status": "streaming",
+        "order": 1,
+        "content": [
+            { "type": "text", "id": "b0", "text": "intro" },
+            { "type": "toolCall", "id": "tc1", "toolCallId": "c1", "name": "read", "arguments": {} },
+            { "type": "text", "id": "b1", "text": "mid1" },
+            { "type": "toolCall", "id": "tc2", "toolCallId": "c2", "name": "read", "arguments": {} },
+            { "type": "text", "id": "b2", "text": "mid2" },
+            { "type": "toolCall", "id": "tc3", "toolCallId": "c3", "name": "read", "arguments": {} },
+            { "type": "text", "id": "b3", "text": "tail" }
+        ]
+    }))
+    .unwrap();
+    store.transcript.upsert(
+        CellId::Message("m1".into()),
+        crate::store::transcript::SortKey { order: 1, sub: 0 },
+        crate::store::CellBody::Message(Box::new(msg)),
+    );
+    let parent_id = CellId::Message("m1".into());
+    let seg1_id = CellId::Message(crate::store::segments::segment_id("m1", "c1"));
+    let seg2_id = CellId::Message(crate::store::segments::segment_id("m1", "c2"));
+    let seg3_id = CellId::Message(crate::store::segments::segment_id("m1", "c3"));
+    let parent_rev_before = store.transcript.get(&parent_id).unwrap().rev;
+    let seg1_rev_before = store.transcript.get(&seg1_id).unwrap().rev;
+    let seg2_rev_before = store.transcript.get(&seg2_id).unwrap().rev;
+    let seg3_rev_before = store.transcript.get(&seg3_id).unwrap().rev;
+
+    for i in 0..100 {
+        store
+            .transcript
+            .update_message(&parent_id, now, |m| -> Result<(), ()> {
+                if let Some(crate::protocol::ContentBlock::Text(t)) =
+                    m.content.as_mut().and_then(|c| c.last_mut())
+                {
+                    t.text.push_str(&format!(" d{i}"));
+                }
+                Ok(())
+            })
+            .unwrap()
+            .unwrap();
+    }
+    assert_eq!(
+        store.transcript.get(&parent_id).unwrap().rev,
+        parent_rev_before,
+        "parent.rev must not bump on post-tool tail deltas"
+    );
+    assert_eq!(
+        store.transcript.get(&seg1_id).unwrap().rev,
+        seg1_rev_before,
+        "settled segment 1 must not bump"
+    );
+    assert_eq!(
+        store.transcript.get(&seg2_id).unwrap().rev,
+        seg2_rev_before,
+        "settled segment 2 must not bump"
+    );
+    assert!(
+        store.transcript.get(&seg3_id).unwrap().rev > seg3_rev_before,
+        "active tail segment must bump"
+    );
+}
+
+#[test]
+fn v7_shrink_above_bottom_keeps_unfollowed_and_wheel_caps_fixed_and_alt() {
+    // WheelLines::Fixed and ALT_WHEEL_MULTIPLIER are both capped by MAX_FRAME_LINES (24) before pending overflow.
+    let mut wheel = scroll::WheelAccelerator::new(scroll::WheelLines::Fixed(20), false);
+    let first = wheel.next_scaled(-1, 0.0, scroll::ALT_WHEEL_MULTIPLIER);
+    assert_eq!(
+        first, 24,
+        "first frame lines must be capped at MAX_FRAME_LINES (24)"
+    );
+    assert!(wheel.has_pending());
+
+    // Arrivals::track_cells accumulates while !heights.complete() (`exact == false`).
+    let mut arrivals = scroll::Arrivals::default();
+    arrivals.track_cells(false, 10, Some((CellId::Local(10), 1)), 50, false);
+    arrivals.track_cells(false, 13, Some((CellId::Local(13), 1)), 50, false);
+    assert_eq!(arrivals.arrived, 3);
+
+    // Content shrinking above bottom while scrolled up does NOT snap `scroll.follow = true`.
+    let mut rig = Rig::new(40);
+    rig.draw(60, 10);
+    rig.view.transcript.scroll.scroll(-15);
+    rig.draw(60, 10);
+    assert!(!rig.view.transcript.scroll.follow);
+    for i in 15..40 {
+        rig.store.transcript.remove(&CellId::Local(i));
+    }
+    rig.draw(60, 10);
+    assert!(
+        !rig.view.transcript.scroll.follow,
+        "content shrink must not involuntarily snap scroll.follow = true"
+    );
+}
+
+#[test]
+fn v16_memory_bounds_search_live_window_and_requests() {
+    // SearchState caps matches at MAX_SEARCH_MATCHES and displays "50,000+ matches".
+    let mut search = search::SearchState::default();
+    search.open();
+    search.query = "a".to_string();
+    let big_line = "a".repeat(2_000);
+    let row = Arc::new(cells::RowText {
+        text: vec![big_line],
+        breaks: vec![crate::text::wrap::RowBreak::Hard],
+        chrome_cols: vec![0],
+        opaque: vec![false],
+    });
+    let ids: Vec<CellId> = (0..30).map(CellId::Local).collect();
+    for id in &ids {
+        search.process_with(id, (1, 80, 0, false, false), "a", || Arc::clone(&row));
+    }
+    search.finalize_from(0, ids.iter());
+    assert!(search.matches.len() <= search::MAX_SEARCH_MATCHES);
+    assert!(search.matches_capped);
+    assert!(
+        search.result_text(80).contains("50,000+ matches"),
+        "got {:?}",
+        search.result_text(80)
+    );
+
+    // TranscriptSlice::prune_live_window is gated on `can_prune` and bounds to MAX_LIVE_CELLS.
+    let mut store = Store::new();
+    for i in 0..(crate::store::transcript::MAX_LIVE_CELLS + 150) {
+        let msg: crate::protocol::Message = serde_json::from_value(serde_json::json!({
+            "id": format!("m{i}"),
+            "role": "user",
+            "text": format!("msg {i}"),
+            "complete": true,
+            "order": i as u64 + 1
+        }))
+        .unwrap();
+        store.transcript.upsert(
+            CellId::Message(format!("m{i}")),
+            crate::store::transcript::SortKey {
+                order: i as u64 + 1,
+                sub: 0,
+            },
+            crate::store::CellBody::Message(Box::new(msg)),
+        );
+    }
+    assert_eq!(store.transcript.prune_live_window(false), 0);
+    assert_eq!(
+        store.transcript.len(),
+        crate::store::transcript::MAX_LIVE_CELLS + 150
+    );
+    let pruned = store.transcript.prune_live_window(true);
+    assert_eq!(pruned, 150);
+    assert_eq!(
+        store.transcript.len(),
+        crate::store::transcript::MAX_LIVE_CELLS
+    );
+    assert!(store.transcript.has_more_before);
+    assert_eq!(store.transcript.history_before.as_deref(), Some("m150"));
+
+    // Requests::issue bounds pending map.
+    let mut reqs = crate::store::Requests::default();
+    for _ in 0..700 {
+        reqs.issue(crate::store::Purpose::SessionsList);
+    }
+    assert!(reqs.pending() <= 512);
+}
+
+#[test]
+fn post_tool_segment_animates_writing_row_and_auto_scrollbar_passes_copy_click() {
+    use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+
+    let mut store = Store::new();
+    store.session.streaming = true;
+    store.session.meta.settings.interaction.scrollbar = "auto".into();
+    store.session.meta.settings.output_pad = 0;
+    let long_intro = (0..30)
+        .map(|i| format!("before tool {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let msg: crate::protocol::Message = serde_json::from_value(serde_json::json!({
+        "id": "m-seg",
+        "role": "assistant",
+        "text": "",
+        "complete": false,
+        "status": "streaming",
+        "order": 1,
+        "content": [
+            { "type": "text", "id": "t0", "text": long_intro },
+            { "type": "toolCall", "id": "call-1", "toolCallId": "call-1", "name": "read", "arguments": {} },
+            { "type": "text", "id": "t1", "text": "```rust\nfn copy_me() {}\n```\nstreaming tail" }
+        ]
+    }))
+    .unwrap();
+    let tool: crate::protocol::Tool = serde_json::from_value(serde_json::json!({
+        "toolCallId": "call-1",
+        "toolName": "read",
+        "status": "completed",
+        "order": 1,
+        "text": "ok"
+    }))
+    .unwrap();
+    store.transcript.upsert(
+        CellId::Message("m-seg".into()),
+        crate::store::transcript::SortKey { order: 1, sub: 0 },
+        CellBody::Message(Box::new(msg)),
+    );
+    store.transcript.upsert(
+        CellId::Tool("call-1".into()),
+        crate::store::transcript::SortKey { order: 1, sub: 1 },
+        CellBody::Tool(Box::new(tool)),
+    );
+
+    let tail_id = CellId::Message("m-seg#after:call-1".into());
+    let tail_cell = store
+        .transcript
+        .cells()
+        .iter()
+        .find(|c| c.id == tail_id)
+        .expect("post-tool tail segment");
+    let theme = Theme::default();
+    let ctx = Ctx::new(&store, &theme, Instant::now(), 240.0);
+    assert!(
+        crate::ui::cells::animation(tail_cell, &ctx).is_some(),
+        "post-tool streaming tail segment must animate Writing/Thinking shimmer"
+    );
+
+    // Follow the bottom where `m-seg#after:call-1` renders its fenced code block with `output_pad = 0`, placing
+    // `[copy]` right on column `area.width - 1` while total transcript height > viewport so `"auto"` scrollbar exists.
+    let mut view = ViewState::new();
+    view.transcript.unlimited_measure_budget();
+    let area = Rect::new(0, 0, 40, 16);
+    let mut buf = Buffer::empty(area);
+    crate::ui::render_root(
+        &store,
+        &theme,
+        &mut view,
+        area,
+        &mut buf,
+        Instant::now(),
+        240.0,
+    );
+    let copy_reg = view
+        .interact
+        .regions()
+        .iter()
+        .find(|r| matches!(r.target, Target::CopyCode(_)))
+        .expect("CopyCode region")
+        .rect;
+    assert_eq!(
+        copy_reg.right(),
+        area.right(),
+        "CopyCode touches last column"
+    );
+    let col = area.right() - 1;
+    let row = copy_reg.y;
+    let now = Instant::now();
+    let mut timing = crate::app::timing::InputTiming::default();
+    crate::app::input::handle_event(
+        ratatui::crossterm::event::Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }),
+        &mut view,
+        &mut timing,
+        &store,
+        now,
+    );
+    crate::ui::render_root(&store, &theme, &mut view, area, &mut buf, now, 240.0);
+    let _ = crate::app::input::handle_event(
+        ratatui::crossterm::event::Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }),
+        &mut view,
+        &mut timing,
+        &store,
+        now,
+    );
+    let up = crate::app::input::handle_event(
+        ratatui::crossterm::event::Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }),
+        &mut view,
+        &mut timing,
+        &store,
+        now,
+    );
+    assert!(
+        up.actions.iter().any(|a| matches!(
+            a,
+            Action::Transcript(crate::store::TranscriptAction::CopySelection(code))
+                if code.contains("fn copy_me()")
+        )),
+        "clicking [copy] on rightmost column in auto-scrollbar mode must copy code, got {:?}",
+        up.actions
+    );
 }

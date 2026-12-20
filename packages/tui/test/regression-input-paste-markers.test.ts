@@ -2,8 +2,8 @@ import assert from "node:assert";
 import { describe, it } from "node:test";
 import { Editor } from "../src/components/editor.ts";
 import { Input } from "../src/components/input.ts";
-import type { TuiMouseEvent } from "../src/tui.ts";
-import { TuiMainScreen } from "../src/tui-main-screen.ts";
+import type { TuiMouseEvent } from "../src/tui/exports.ts";
+import { createStubTui } from "./stub-tui.ts";
 import { defaultEditorTheme } from "./test-themes.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
@@ -43,7 +43,7 @@ describe("Input click with a custom prompt", () => {
 
 describe("Editor backspace over a paste marker", () => {
 	it("keeps the text after the marker when an earlier marker loses a digit", () => {
-		const editor = new Editor(new TuiMainScreen(new VirtualTerminal(200, 24)), defaultEditorTheme);
+		const editor = new Editor(createStubTui(new VirtualTerminal(200, 24)), defaultEditorTheme);
 		for (let i = 1; i <= 9; i++) {
 			editor.handleInput(bigPaste(`p${i}-`));
 			if (i === 3) editor.handleInput("Z");

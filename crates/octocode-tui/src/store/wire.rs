@@ -38,6 +38,23 @@ pub(super) use response::restore_withdrawn;
 use response::*;
 use snapshot::*;
 use ui_request::*;
+/// Whether applying `frame` would change nothing drawn: a beat while no `host busy` label shows, or a footer equal to
+/// the one held. A frame that would clear a decode fault changes what is drawn.
+pub fn changes_nothing_shown(store: &Store, frame: &HostFrame) -> bool {
+    let session = &store.session;
+    if !session.decode_faults.is_empty()
+        || (session.streaming && session.host_quiet(store.now).is_some())
+    {
+        return false;
+    }
+    match frame {
+        HostFrame::HostTick(_) => true,
+        HostFrame::HostFooter(footer) => **footer == session.footer,
+        HostFrame::HostWidgets(widgets) => store.status.structured_widgets_unchanged(widgets),
+        _ => false,
+    }
+}
+
 /// Applies one host frame.
 pub fn apply(store: &mut Store, frame: HostFrame) -> Vec<Effect> {
     store.session.host_heard = Some(store.now);
@@ -82,6 +99,10 @@ pub fn apply(store: &mut Store, frame: HostFrame) -> Vec<Effect> {
         }
         // A beat only: `apply` stamped the time it arrived.
         HostFrame::HostTick(_) => Vec::new(),
+        HostFrame::HostWidgets(widgets) => {
+            store.status.apply_structured_widgets(*widgets);
+            Vec::new()
+        }
         // WIRE.md 4.8: written unchanged between frames, when it is a notification escape and nothing else.
         HostFrame::Notify(frame) => {
             if crate::text::escape::is_notification(&frame.sequence) {
@@ -206,6 +227,9 @@ fn clear_decode_fault(store: &mut Store, frame: &HostFrame) {
         HostFrame::HostTick(_) => {
             faults.remove("host.tick");
         }
+        HostFrame::HostWidgets(_) => {
+            faults.remove("host.widgets");
+        }
         HostFrame::Notify(_) => {
             faults.remove("notify");
         }
@@ -272,8 +296,9 @@ fn apply_meta(store: &mut Store, meta: HostMeta) -> Vec<Effect> {
     effects
 }
 
-/// The host's settings are about to become `next`: every cell lays out again when they differ, and a new
-/// `hideThinkingBlock` is the default from now on, so the Ctrl+T flip that asked for it (or that it overrides) is spent.
+/// The host's settings are about to become `next`: every cell lays out again when a setting the layout reads differs,
+/// and a new `hideThinkingBlock` is the default from now on, so the Ctrl+T flip that asked for it (or that it
+/// overrides) is spent.
 fn settings_change(store: &mut Store, next: &crate::protocol::HostSettings) {
     let current = &store.session.meta.settings;
     if next == current {
@@ -282,7 +307,34 @@ fn settings_change(store: &mut Store, next: &crate::protocol::HostSettings) {
     if next.hide_thinking_block != current.hide_thinking_block {
         store.transcript.thinking_hidden = false;
     }
-    store.transcript.invalidate_layout();
+    if layout_settings_differ(current, next) {
+        store.transcript.invalidate_layout();
+    }
+}
+
+/// Whether `a` and `b` differ in a setting a cell's layout may read. Only settings known to steer input, the terminal or
+/// the editor are ignored, so a setting added later relays out by default.
+fn layout_settings_differ(
+    a: &crate::protocol::HostSettings,
+    b: &crate::protocol::HostSettings,
+) -> bool {
+    let mut b = b.clone();
+    b.show_terminal_progress = a.show_terminal_progress;
+    b.double_escape_action.clone_from(&a.double_escape_action);
+    b.tree_filter_mode.clone_from(&a.tree_filter_mode);
+    b.wheel_scroll_lines.clone_from(&a.wheel_scroll_lines);
+    b.copy_on_select = a.copy_on_select;
+    b.show_hardware_cursor = a.show_hardware_cursor;
+    b.external_editor.clone_from(&a.external_editor);
+    b.fullscreen_exit_output
+        .clone_from(&a.fullscreen_exit_output);
+    b.frame_queue_limit_bytes = a.frame_queue_limit_bytes;
+    b.autocomplete_max_visible = a.autocomplete_max_visible;
+    b.editor_padding_x = a.editor_padding_x;
+    let scrollbar = std::mem::take(&mut b.interaction.scrollbar);
+    b.interaction.clone_from(&a.interaction);
+    b.interaction.scrollbar = scrollbar;
+    *a != b
 }
 
 #[cfg(test)]
@@ -616,3 +668,72 @@ mod debug_log_tests {
 #[cfg(test)]
 #[path = "wire_append_tests.rs"]
 mod append_tests;
+
+#[cfg(test)]
+mod redraw_tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::protocol::{HostSettings, HostTick};
+
+    #[test]
+    fn only_settings_the_layout_reads_relay_out_the_transcript() {
+        let mut store = Store::new();
+        let epoch = store.transcript.layout_epoch;
+        let mut next = store.session.meta.settings.clone();
+        next.copy_on_select = !next.copy_on_select;
+        next.double_escape_action = "tree".to_string();
+        next.interaction.esc_timeout_ms += 10;
+        settings_change(&mut store, &next);
+        assert_eq!(store.transcript.layout_epoch, epoch, "input settings only");
+        let mut next = HostSettings {
+            show_images: !store.session.meta.settings.show_images,
+            ..store.session.meta.settings.clone()
+        };
+        settings_change(&mut store, &next);
+        assert_eq!(store.transcript.layout_epoch, epoch + 1);
+        next.show_images = store.session.meta.settings.show_images;
+        next.interaction.scrollbar = "always".to_string();
+        settings_change(&mut store, &next);
+        assert_eq!(
+            store.transcript.layout_epoch,
+            epoch + 2,
+            "the scrollbar takes a column"
+        );
+    }
+
+    #[test]
+    fn a_beat_and_an_unchanged_footer_change_nothing_shown() {
+        let mut store = Store::new();
+        store.now = std::time::Instant::now();
+        store.session.host_heard = Some(store.now);
+        let tick = HostFrame::HostTick(HostTick {});
+        let same = HostFrame::HostFooter(Box::new(store.session.footer.clone()));
+        assert!(changes_nothing_shown(&store, &tick));
+        assert!(changes_nothing_shown(&store, &same));
+        let mut moved = store.session.footer.clone();
+        moved.state.checklist.push(crate::protocol::ChecklistItem {
+            id: "x".to_string(),
+            label: "x".to_string(),
+            state: crate::protocol::UiState::Running,
+            kind: crate::protocol::ChecklistKind::Subagent,
+            detail: None,
+            started_at: None,
+        });
+        assert!(!changes_nothing_shown(
+            &store,
+            &HostFrame::HostFooter(Box::new(moved))
+        ));
+        // While a run shows `host busy`, the beat clears it.
+        store.session.streaming = true;
+        store.session.host_heard = Some(store.now - Duration::from_secs(5));
+        assert!(!changes_nothing_shown(&store, &tick));
+        // A frame that would clear a decode fault changes what is drawn.
+        store.session.streaming = false;
+        store
+            .session
+            .decode_faults
+            .insert("host.tick".to_string(), true);
+        assert!(!changes_nothing_shown(&store, &tick));
+    }
+}

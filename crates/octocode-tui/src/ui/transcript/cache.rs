@@ -28,6 +28,9 @@ pub struct LayoutKey {
     pub expand_all: bool,
     pub thinking_hidden: bool,
     pub streaming: bool,
+    pub lists_background_work: bool,
+    pub batch_state: u64,
+    pub keep_unfolded: bool,
 }
 
 #[derive(Debug)]
@@ -72,7 +75,22 @@ fn estimate_bytes(layout: &CellLayout) -> usize {
                 .sum::<usize>()
         })
         .sum();
-    lines + layout.blocks.len() * 256 + layout.regions.len() * 96
+    let regions: usize = layout
+        .regions
+        .iter()
+        .map(|region| {
+            let target_bytes = match &region.target {
+                crate::ui::interact::Target::CopyCode(code) => code.len() + 16,
+                crate::ui::interact::Target::Link { url } => url.capacity(),
+                crate::ui::interact::Target::Path { path, .. } => path.capacity(),
+                crate::ui::interact::Target::WidgetLine { key, .. } => key.capacity(),
+                _ => 0,
+            };
+            let tooltip_bytes = region.tooltip.as_ref().map_or(0, String::capacity);
+            96 + target_bytes + tooltip_bytes
+        })
+        .sum();
+    lines + layout.blocks.len() * 256 + regions
 }
 
 impl LayoutCache {
@@ -100,16 +118,53 @@ impl LayoutCache {
         self.frozen = frozen;
     }
 
-    fn key_for(cell: &Cell, ctx: &Ctx<'_>, width: u16) -> LayoutKey {
+    /// Keeps `id` unfolded across `MessageCompleted` while the scrolled-up user is still reading it.
+    pub fn set_keep_unfolded(&mut self, id: Option<CellId>) {
+        self.streams.set_keep_unfolded(id);
+    }
+
+    fn key_for(&self, cell: &Cell, ctx: &Ctx<'_>, width: u16) -> LayoutKey {
         let transcript = &ctx.store.transcript;
-        let streaming = match &cell.body {
+        let (streaming, lists_background_work, batch_state) = match &cell.body {
             crate::store::CellBody::Tool(tool) => {
-                matches!(
-                    crate::ui::cells::tool::state(tool),
-                    crate::protocol::UiState::Running | crate::protocol::UiState::Waiting
-                ) && ctx.store.session.streaming
+                let members = transcript.tool_batch(&cell.id);
+                let any_active = if members.is_empty() {
+                    matches!(
+                        crate::ui::cells::tool::state(tool),
+                        crate::protocol::UiState::Running | crate::protocol::UiState::Waiting
+                    )
+                } else {
+                    members.iter().any(|member| {
+                        member.tool().is_some_and(|t| {
+                            matches!(
+                                crate::ui::cells::tool::state(t),
+                                crate::protocol::UiState::Running
+                                    | crate::protocol::UiState::Waiting
+                            )
+                        })
+                    })
+                };
+                let batch_state = if members.is_empty() {
+                    0
+                } else {
+                    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+                    for member in &members {
+                        for byte in member.rev.to_le_bytes() {
+                            h ^= u64::from(byte);
+                            h = h.wrapping_mul(0x0100_0000_01b3);
+                        }
+                        h ^= u64::from(member.toggled);
+                        h = h.wrapping_mul(0x0100_0000_01b3);
+                    }
+                    h
+                };
+                (
+                    any_active && ctx.store.session.streaming,
+                    any_active && ctx.store.session.lists_background_work(),
+                    batch_state,
+                )
             }
-            _ => false,
+            _ => (false, false, 0),
         };
         LayoutKey {
             rev: cell.rev,
@@ -118,13 +173,16 @@ impl LayoutCache {
             expand_all: transcript.expand_all,
             thinking_hidden: transcript.thinking_hidden,
             streaming,
+            lists_background_work,
+            batch_state,
+            keep_unfolded: self.streams.keeps_unfolded(&cell.id),
         }
     }
 
     /// The height of `cell` at `width` when it is known and current (or frozen), without building anything.
     pub fn cached_height(&self, cell: &Cell, ctx: &Ctx<'_>, width: u16) -> Option<usize> {
         let entry = self.entries.get(&cell.id)?;
-        let wanted = Self::key_for(cell, ctx, width);
+        let wanted = self.key_for(cell, ctx, width);
         if entry.key == wanted || (self.frozen && entry.key.width == width) {
             Some(entry.height)
         } else {
@@ -156,7 +214,7 @@ impl LayoutCache {
     /// The layout of `cell` at `width`, built when its key changed (or its layout was evicted).
     pub fn get(&mut self, cell: &Cell, ctx: &Ctx<'_>, width: u16) -> Arc<CellLayout> {
         let tick = cells::animation(cell, ctx).map_or(0, |(tick, _)| tick);
-        let key = Self::key_for(cell, ctx, width);
+        let key = self.key_for(cell, ctx, width);
         if let Some(entry) = self.entries.get_mut(&cell.id) {
             let current = entry.key == key || (self.frozen && entry.key.width == width);
             if current && let Some(layout) = entry.layout.as_mut() {

@@ -7,12 +7,14 @@
 //! it first), a query ending in `provider/` keeps that provider, results regrouped by provider; `←`/`→` step the
 //! provider filter (`Provider: all  ←/→ switch`). `open{view: "model", query}` seeds the search
 //! (`overlay.data.model_query`). Enter sends `app setModel` (WIRE.md §5: the only model frame; RPC `set_model` is
-//! refused); Esc cancels.
+//! refused); `ctrl+s` also saves the highlighted model as the global startup default and `alt+s` as this project's;
+//! Esc cancels.
 //!
-//! Not drawn: the scope line (`scoped` shortcuts) and `ctrl+s` save, and the model
-//! details.
+//! Not drawn: the scope line (`scoped` shortcuts) and the model details.
 
-use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use std::cell::Cell;
+
 use ratatui::text::{Line, Span};
 
 use crate::keymap::cmd;
@@ -31,6 +33,7 @@ pub struct ModelSource {
     /// The provider shown, switched with `←`/`→`; `None` shows every provider.
     provider: Option<String>,
     reset: bool,
+    area_width: Cell<u16>,
 }
 
 fn is_current(store: &Store, model: &ModelOption) -> bool {
@@ -199,6 +202,10 @@ impl ModelSource {
 }
 
 impl PickSource for ModelSource {
+    fn render_width(&self, area_width: u16) {
+        self.area_width.set(area_width);
+    }
+
     fn title(&self, _store: &Store) -> String {
         "Choose a model for this chat".to_string()
     }
@@ -276,7 +283,11 @@ impl PickSource for ModelSource {
             };
         }
         // The badges keep their room; the id is cut first (`modelRow`: the cursor and the mark take four columns).
-        let width = inner_width(store.app.cols);
+        let cols = match self.area_width.get() {
+            0 => store.app.cols,
+            w => w,
+        };
+        let width = inner_width(cols);
         let mut last: Option<&str> = None;
         let mut entries = Vec::with_capacity(indices.len());
         for index in indices {
@@ -359,7 +370,11 @@ impl PickSource for ModelSource {
                 model.badges.contains(&ModelBadge::Deprecated),
             )
         }));
-        Some(stamp_of([models, badges, u64::from(store.app.cols)]))
+        let cols = match self.area_width.get() {
+            0 => store.app.cols,
+            w => w,
+        };
+        Some(stamp_of([models, badges, u64::from(cols)]))
     }
 
     fn empty(&self, store: &Store, query: &str) -> (String, Option<String>) {
@@ -395,18 +410,19 @@ impl PickSource for ModelSource {
         current: Option<usize>,
         _query: &str,
     ) -> Option<Vec<Action>> {
-        if store.keymap.is(cmd::MODELS_SAVE, key) {
+        let project = key.code == KeyCode::Char('s') && key.modifiers == KeyModifiers::ALT;
+        if project || store.keymap.is(cmd::MODELS_SAVE, key) {
             if key.kind == KeyEventKind::Release {
                 return Some(Vec::new());
             }
             let model = store.session.models.get(current?)?;
-            // Switches to the model and saves it as the startup default.
+            // Switches to the model and saves it as the startup default: this project's with `alt+s`.
             return Some(vec![
                 Action::Send(Outgoing::App(CommandBody::SetModel {
                     provider: model.provider.clone(),
                     model_id: model.id.clone(),
                     persist: true,
-                    scope: None,
+                    scope: project.then(|| "project".to_string()),
                 })),
                 Action::Overlay(OverlayAction::CloseTop),
             ]);
@@ -462,11 +478,12 @@ impl PickSource for ModelSource {
         if !has_rows {
             return vec![cancel];
         }
-        // `pickerHints` without the save and details keys (not offered here).
+        // `pickerHints` without the details key (not offered here).
         vec![
             move_hint(store, 1),
             hint(key_text(store, cmd::SELECT_CONFIRM), "switch", 1),
             hint(key_text(store, cmd::MODELS_SAVE), "set default", 2),
+            hint("alt+s", "project default", 3),
             cancel,
         ]
     }
@@ -568,6 +585,30 @@ mod tests {
         );
         let (rows, _) = draw(&layer, &store, 90, 18);
         assert!(screen(&rows).contains("set default"));
+    }
+
+    #[test]
+    fn alt_s_saves_the_highlighted_model_as_the_project_default() {
+        let store = store();
+        let mut layer = layer(&store);
+        let save = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::ALT);
+        let KeyOutcome::Consumed(actions) = layer.handle_key(&save, &store) else {
+            panic!("not consumed");
+        };
+        assert_eq!(
+            actions,
+            vec![
+                Action::Send(Outgoing::App(CommandBody::SetModel {
+                    provider: "anthropic".into(),
+                    model_id: "claude-opus".into(),
+                    persist: true,
+                    scope: Some("project".into()),
+                })),
+                Action::Overlay(OverlayAction::CloseTop),
+            ]
+        );
+        let (rows, _) = draw(&layer, &store, 120, 18);
+        assert!(screen(&rows).contains("project default"));
     }
 
     #[test]

@@ -18,9 +18,20 @@
 //! - **Diff & Tools**: `ToolTitle`, `ToolOutput`, `ToolReason`, `ToolDiffAdded`, `ToolDiffRemoved`, `ToolDiffContext`
 //!   ([`DiffRole`]); 24-bit/256-colour line & word tints fall back to foreground + bold words in 16-colour/`NO_COLOR`.
 //!
+//! ## Spinners & State Marks
+//! - **Motion**: every spinner steps on the 120 ms motion grid (`glyphs::MOTION_STEP`). The working header with a
+//!   live checklist and a running subagent row spin the brand orbit (`Family::Orbit`, `⣾⣽⣻⢿⡿⣟⣯⣷`, painted
+//!   with the brand ramp); reduced motion holds the still running light `◐`, ASCII uses `| / - \`.
+//! - **Marks** come from the state table (`theme/state.rs`), never literals, and take [`state_token`]:
+//!   `✓` Done in `Success` (label `Dim`), `◐` Running in `Accent` (label `Text`; `●` is Done's light, not
+//!   Running's), `◇` Waiting in `Warning`, `✗` Failed in `Error`, `⊘` Stopped in `Muted` (label `Muted`), `○`
+//!   Pending in `Dim`. Rows and footers draw the *light*; finished results and checklist rows the *outcome* mark.
+//! - A checklist folds its counts into the one working line (`N/M steps · A/B agents · <action> <clock>`); its
+//!   rows hang under it with `└`, steps and subagents counted apart, stopped rows in neither count.
+//!
 //! ## Spacing, Borders & Glyph Fallbacks
 //! - **Spacing** ([`space`]): `GAP` (2 cells between columns/zones), `PAD` (1 cell frame inset), `INDENT` (2 cells
-//!   nested continuation), `TOOL_HANG` (5-column result gutter hang). `output_pad` shrinks symmetrically on narrow
+//!   nested continuation); `gutter`/`gutter_width`/`hang` derive the result gutter (`  ⎿  `) from the glyph width. `output_pad` shrinks symmetrically on narrow
 //!   terminals before the last printable column disappears.
 //! - **Borders**: [`border_symbols`] gives the rounded frame set for overlays and the editor; Markdown tables draw
 //!   their own square grid from the glyph set. Both degrade to `+-|` in ASCII mode.
@@ -73,6 +84,8 @@ pub fn checkbox(checked: bool) -> &'static str {
 
 /// Reserve room for editing and recent output before placing optional panels.
 /// Additional status and completion rows can use the remaining space.
+/// Rows available for above/below editor widgets after reserving editor, popup, working, queue, and 1 transcript row.
+#[allow(dead_code)]
 pub fn panel_budget(available: u16, editor: u16, popup: u16, working: u16, queue: u16) -> u16 {
     let reserved = editor
         .saturating_add(popup)
@@ -97,9 +110,25 @@ pub fn state_token(state: &UiState) -> Token {
 
 /// The state light span (`○ ◐ ◇ ● ✗ ⊘` in Unicode, `o * ? + x #` in ASCII); a running light steps the phase circle,
 /// a fresh done light settles (`effects::light_style`). The one light of footer, tool, agent, work and page rows.
+#[cfg(test)]
 pub fn state_light(theme: &Theme, state: &UiState, options: LightOptions) -> Span<'static> {
     Span::styled(
         effects::light_glyph(state, options),
+        effects::light_style(theme, state, options),
+    )
+}
+
+/// Like [`state_light`], indexing a running phase light by `glyphs::decor_every(focused, glyphs::PHASE_FRAME)` so
+/// unfocused 500 ms ticks advance sequentially without `500 / 120` aliasing.
+pub fn state_light_for(
+    theme: &Theme,
+    state: &UiState,
+    options: LightOptions,
+    focused: bool,
+) -> Span<'static> {
+    let every = glyphs::decor_every(focused, glyphs::PHASE_FRAME);
+    Span::styled(
+        effects::light_glyph_at(state, options, every),
         effects::light_style(theme, state, options),
     )
 }
@@ -114,41 +143,100 @@ pub fn state_light_frame_in(state: &UiState, options: LightOptions) -> Option<Du
     effects::light_frame_in(state, options)
 }
 
-/// Maps a protocol `Tone` to its semantic `Token`, using `fallback` for `Normal`, `None` or unknown tones.
-pub fn tone_token(tone: Option<&Tone>, fallback: Token) -> Token {
-    match tone {
-        Some(Tone::Muted) => Token::Muted,
-        Some(Tone::Success) => Token::Success,
-        Some(Tone::Warning) => Token::Warning,
-        Some(Tone::Error) => Token::Error,
-        Some(Tone::Normal | Tone::Other(_)) | None => fallback,
+/// The one semantic tone a host value names, whatever field carried it (a display `Tone`, a footer `StatusTone`, a
+/// chip or `Σ` run's tone string). [`tone_token`] is the one place a tone picks its colour token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToneKey {
+    Accent,
+    Muted,
+    Dim,
+    Text,
+    Success,
+    Warning,
+    Error,
+}
+
+impl ToneKey {
+    /// The tone a wire word names (`"accent"`, `"muted"`, `"dim"`, `"text"`, `"success"`, `"warning"`, `"error"`).
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "accent" => Self::Accent,
+            "muted" => Self::Muted,
+            "dim" => Self::Dim,
+            "text" => Self::Text,
+            "success" => Self::Success,
+            "warning" => Self::Warning,
+            "error" => Self::Error,
+            _ => return None,
+        })
+    }
+
+    pub const fn token(self) -> Token {
+        match self {
+            Self::Accent => Token::Accent,
+            Self::Muted => Token::Muted,
+            Self::Dim => Token::Dim,
+            Self::Text => Token::Text,
+            Self::Success => Token::Success,
+            Self::Warning => Token::Warning,
+            Self::Error => Token::Error,
+        }
     }
 }
 
-/// Maps a footer `StatusTone` to its semantic `Token`.
-pub fn status_tone_token(tone: Option<&StatusTone>) -> Option<Token> {
-    tone.map(|tone| match tone {
-        StatusTone::Accent => Token::Accent,
-        StatusTone::Muted => Token::Muted,
-        StatusTone::Dim => Token::Dim,
-        StatusTone::Success => Token::Success,
-        StatusTone::Warning => Token::Warning,
-        StatusTone::Error => Token::Error,
-        StatusTone::Other(_) => Token::Muted,
-    })
+/// A host value that names a tone.
+pub trait ToneSource {
+    /// The tone it names; `None` leaves the surface's own fallback.
+    fn tone_key(&self) -> Option<ToneKey>;
 }
 
-/// Maps a string tone (`"success"`, `"warning"`, `"error"`, `"accent"`, `"muted"`, `"dim"`) to a `Token`.
-pub fn tone_str_token(tone: Option<&str>, fallback: Token) -> Token {
-    match tone {
-        Some("success") => Token::Success,
-        Some("warning") => Token::Warning,
-        Some("error") => Token::Error,
-        Some("accent") => Token::Accent,
-        Some("muted") => Token::Muted,
-        Some("dim") => Token::Dim,
-        _ => fallback,
+impl ToneSource for str {
+    fn tone_key(&self) -> Option<ToneKey> {
+        ToneKey::parse(self)
     }
+}
+
+impl ToneSource for String {
+    fn tone_key(&self) -> Option<ToneKey> {
+        ToneKey::parse(self)
+    }
+}
+
+impl ToneSource for Tone {
+    /// `Normal` and unknown tones keep the fallback.
+    fn tone_key(&self) -> Option<ToneKey> {
+        match self {
+            Self::Muted => Some(ToneKey::Muted),
+            Self::Success => Some(ToneKey::Success),
+            Self::Warning => Some(ToneKey::Warning),
+            Self::Error => Some(ToneKey::Error),
+            Self::Normal | Self::Other(_) => None,
+        }
+    }
+}
+
+impl ToneSource for StatusTone {
+    /// An unknown status tone reads muted.
+    fn tone_key(&self) -> Option<ToneKey> {
+        Some(match self {
+            Self::Accent => ToneKey::Accent,
+            Self::Muted | Self::Other(_) => ToneKey::Muted,
+            Self::Dim => ToneKey::Dim,
+            Self::Success => ToneKey::Success,
+            Self::Warning => ToneKey::Warning,
+            Self::Error => ToneKey::Error,
+        })
+    }
+}
+
+/// The colour token of a host tone, `fallback` when there is none or it names no tone.
+pub fn tone_token<T: ToneSource + ?Sized>(tone: Option<&T>, fallback: Token) -> Token {
+    tone_key_token(tone).unwrap_or(fallback)
+}
+
+/// The colour token of a host tone, `None` when there is none or it names no tone (the surface keeps its style).
+pub fn tone_key_token<T: ToneSource + ?Sized>(tone: Option<&T>) -> Option<Token> {
+    tone.and_then(ToneSource::tone_key).map(ToneKey::token)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -164,8 +252,23 @@ pub mod space {
     pub const PAD: usize = 1;
     /// Continuation and nested content.
     pub const INDENT: usize = 2;
-    /// Five-column hang under a tool result gutter (`  ⎿  `).
-    pub const TOOL_HANG: &str = "     ";
+
+    /// The `⎿` gutter that leads an outcome row: `INDENT` spaces, the glyph set's gutter mark, `INDENT` spaces
+    /// (`  ⎿  `, ASCII `  |  `).
+    pub fn gutter() -> String {
+        let pad = " ".repeat(INDENT);
+        format!("{pad}{}{pad}", crate::theme::glyphs::set().gutter)
+    }
+
+    /// Display columns of [`gutter`], measured from the glyph, never its byte length.
+    pub fn gutter_width() -> usize {
+        2 * INDENT + crate::text::str_width(crate::theme::glyphs::set().gutter)
+    }
+
+    /// Blank lead as wide as [`gutter`]: output and continuation rows hang under the outcome row.
+    pub fn hang() -> String {
+        " ".repeat(gutter_width())
+    }
 }
 
 /// What a diff line is, independent of colour: the one place a diff role picks its token.
@@ -329,7 +432,7 @@ pub fn brand_loader_span(
     if frames.is_empty() {
         return None;
     }
-    let every = family.interval().as_secs_f64() * 1000.0;
+    let every = glyphs::decor_every(ctx.focused, family.interval()).as_secs_f64() * 1000.0;
     let index = (ctx.wall_ms.max(0.0) / every) as usize % frames.len();
     Some(Span::styled(
         format!("{} ", frames[index]),
@@ -382,6 +485,29 @@ mod tests {
         assert_eq!(state_token(&UiState::Done), Token::Success);
         assert_eq!(state_token(&UiState::Failed), Token::Error);
         assert_eq!(state_token(&UiState::Stopped), Token::Muted);
+    }
+
+    #[test]
+    fn every_tone_source_resolves_through_one_table() {
+        assert_eq!(tone_token(Some("error"), Token::Muted), Token::Error);
+        assert_eq!(tone_token(Some("success"), Token::Muted), Token::Success);
+        assert_eq!(tone_token(Some("text"), Token::Muted), Token::Text);
+        assert_eq!(tone_token(Some("bogus"), Token::Muted), Token::Muted);
+        assert_eq!(tone_token(None::<&str>, Token::Accent), Token::Accent);
+        assert_eq!(tone_token(Some(&Tone::Error), Token::Accent), Token::Error);
+        assert_eq!(
+            tone_token(Some(&Tone::Normal), Token::Accent),
+            Token::Accent
+        );
+        assert_eq!(
+            tone_key_token(Some(&StatusTone::Other("x".into()))),
+            Some(Token::Muted)
+        );
+        assert_eq!(tone_key_token(None::<&StatusTone>), None);
+        assert_eq!(
+            tone_key_token(Some(&StatusTone::Accent)),
+            Some(Token::Accent)
+        );
     }
 
     #[test]

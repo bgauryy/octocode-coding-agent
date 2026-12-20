@@ -38,8 +38,9 @@ fn header_row(
             since_ms: None,
             reduced_motion,
         };
+        let every = glyphs::decor_every(ctx.focused, glyphs::PHASE_FRAME);
         (
-            effects::light_glyph(&UiState::Running, opts),
+            effects::light_glyph_at(&UiState::Running, opts, every),
             theme.style(Token::Accent),
             running_tail(tools, done, total, ctx.wall_ms),
             effects::light_moves(&UiState::Running, opts),
@@ -198,6 +199,19 @@ pub fn layout(cell: &Cell, ctx: &Ctx<'_>, width: u16) -> Option<CellLayout> {
                 region.col = region.col.saturating_add(shift);
             }
         }
+        for block in &mut child.blocks {
+            block.col = block.col.saturating_add(shift);
+        }
+        let rows = child.lines.len();
+        if rows > 0 {
+            if child.chrome_cols.len() < rows {
+                child.chrome_cols.resize(rows, 0);
+            }
+            for slot in &mut child.chrome_cols[..rows] {
+                *slot = u16::try_from(usize::from(*slot).saturating_sub(stripped) + pad + lead)
+                    .unwrap_or(u16::MAX);
+            }
+        }
         layout.append(child);
     }
     layout.animated = if all_repaintable {
@@ -334,9 +348,9 @@ fn strip_child_pad(lines: &mut [Line<'static>], child_pad: usize) -> usize {
     }
     let expected = " ".repeat(child_pad);
     if !lines.iter().all(|line| {
-        line.spans
-            .first()
-            .is_some_and(|s| s.style == ratatui::style::Style::default() && s.content.as_ref() == expected)
+        line.spans.first().is_some_and(|s| {
+            s.style == ratatui::style::Style::default() && s.content.as_ref() == expected
+        })
     }) {
         return 0;
     }
@@ -575,7 +589,9 @@ mod tests {
             "running member header should advance on spinner tick"
         );
         assert!(
-            running_after.trim_start().starts_with(glyphs::set().tree_elbow),
+            running_after
+                .trim_start()
+                .starts_with(glyphs::set().tree_elbow),
             "branch guide must be preserved: {running_after:?}"
         );
         assert_ne!(
@@ -593,5 +609,61 @@ mod tests {
         );
         assert_eq!(layout.lines[0], rebuilt.lines[0]);
         assert_eq!(layout.lines[anim_row], rebuilt.lines[anim_row]);
+    }
+
+    #[test]
+    fn expanded_batch_offsets_chrome_cols_and_rich_blocks() {
+        let mut store = Store::new();
+        store.session.meta.settings.show_images = true;
+        store.session.meta.terminal.images = true;
+        let first_body = CellBody::Tool(Box::new(
+            serde_json::from_value(json!({
+                "toolCallId": "b1",
+                "toolName": "read",
+                "status": "done",
+                "text": "",
+                "content": [{
+                    "type": "image",
+                    "id": "c1",
+                    "asset": { "id": "img-b1", "mimeType": "image/png", "size": 64 }
+                }],
+                "display": { "title": "Read", "summary": "a.png", "kind": "read", "outcome": { "text": "1 line" }, "blocks": [] }
+            }))
+            .unwrap_or_else(|e| panic!("{e}")),
+        ));
+        let k1 = store.transcript.key_after_last();
+        store
+            .transcript
+            .upsert(CellId::Tool("b1".into()), k1, first_body);
+        crate::store::reduce(
+            &mut store,
+            crate::store::Action::Transcript(crate::store::TranscriptAction::ToggleCell(
+                CellId::Tool("b1".into()),
+            )),
+        );
+        let (id2, body2) = read("b2", "done", "read");
+        let k2 = store.transcript.key_after_last();
+        store.transcript.upsert(id2, k2, body2);
+
+        let cell = store.transcript.get(&CellId::Tool("b1".into())).unwrap();
+        let theme = Theme::octocode_dark(ColorMode::TrueColor);
+        let ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
+        let layout = layout(cell, &ctx, 60).expect("batch layout");
+        let text_rows = crate::ui::cells::text_rows(&layout);
+        for (row, &chrome) in text_rows.text[1..].iter().zip(&text_rows.chrome_cols[1..]) {
+            if text_rows.opaque.iter().any(|&o| o) && chrome == 0 {
+                continue;
+            }
+            let copied: String = row.chars().skip(usize::from(chrome)).collect();
+            assert!(
+                !copied.contains('│') && !copied.contains('├') && !copied.contains('└'),
+                "expanded batch copy past chrome_cols={chrome} must exclude tree chrome: {copied:?}"
+            );
+        }
+        assert!(
+            !layout.blocks.is_empty() && layout.blocks.iter().all(|b| b.col > 0),
+            "rich blocks inside batch must be shifted by lead: {:?}",
+            layout.blocks
+        );
     }
 }

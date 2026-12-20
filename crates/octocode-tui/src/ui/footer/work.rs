@@ -3,8 +3,8 @@
 //! the forms, marks and the order parts leave in are decided here.
 
 use crate::protocol::{FooterState, UiState};
-use crate::theme::effects::state_token;
 use crate::theme::Token;
+use crate::theme::effects::state_token;
 use crate::theme::glyphs::{self, GlyphSet};
 
 use super::fit::{Part, Spans};
@@ -49,7 +49,7 @@ pub fn changes_part(paint: &Paint<'_>, state: &FooterState) -> Part {
     .collect::<Vec<_>>()
     .join(" ");
     let lines = format!("+{} {minus}{}", changes.plus, changes.minus);
-    let head = paint.span(Token::Success, mark(set));
+    let head = paint.span(state_token(&UiState::Done), mark(set));
     let files = format!(" {total} file{}", if total == 1 { "" } else { "s" });
     let line = |spans: Vec<(Token, String)>| -> Spans {
         std::iter::once(head.clone())
@@ -85,7 +85,7 @@ pub fn outputs_part(paint: &Paint<'_>, state: &FooterState) -> Part {
         return Part::empty(priority::OUTPUTS);
     };
     let set = glyphs::set();
-    let head = paint.span(Token::Success, mark(set));
+    let head = paint.span(state_token(&UiState::Done), mark(set));
     let saved = vec![
         head.clone(),
         paint.span(Token::Muted, format!(" {} saved", outputs.count)),
@@ -140,18 +140,19 @@ pub fn sources_part(paint: &Paint<'_>, state: &FooterState) -> Part {
     .details()
 }
 
-/// `✓ 3 done ✗ 1 failed`, then `✓3 ✗1` (ASCII `ok3 x1`): the children that ended. A failure keeps its place. The live
+/// `✓ 3 done ⊘ 1 stopped ✗ 1 failed`, then `✓3 ⊘1 ✗1`: the children that ended. A failure keeps its place. The live
 /// count stays with the running status, which also counts jobs and queued work.
 pub fn agents_part(paint: &Paint<'_>, state: &FooterState) -> Part {
     let Some(agents) = state.agents.as_ref() else {
         return Part::empty(priority::AGENTS);
     };
-    if agents.done + agents.failed == 0 {
+    if agents.done + agents.stopped + agents.failed == 0 {
         return Part::empty(priority::AGENTS);
     }
     let set = glyphs::set();
-    let (done, failed) = (
+    let (done, stopped, failed) = (
         set.state(&UiState::Done),
+        set.state(&UiState::Stopped),
         set.state(&UiState::Failed),
     );
     let bucket = |n: u32, glyph: &str, token: Token, word: Option<&str>| -> Spans {
@@ -164,7 +165,7 @@ pub fn agents_part(paint: &Paint<'_>, state: &FooterState) -> Part {
         };
         vec![paint.span(token, text)]
     };
-    let join = |buckets: [Spans; 2]| -> Spans {
+    let join = |buckets: [Spans; 3]| -> Spans {
         let mut out = Spans::new();
         for bucket in buckets.into_iter().filter(|bucket| !bucket.is_empty()) {
             if !out.is_empty() {
@@ -176,10 +177,27 @@ pub fn agents_part(paint: &Paint<'_>, state: &FooterState) -> Part {
     };
     let wide = join([
         bucket(agents.done, done, state_token(&UiState::Done), Some("done")),
-        bucket(agents.failed, failed, state_token(&UiState::Failed), Some("failed")),
+        bucket(
+            agents.stopped,
+            stopped,
+            state_token(&UiState::Stopped),
+            Some("stopped"),
+        ),
+        bucket(
+            agents.failed,
+            failed,
+            state_token(&UiState::Failed),
+            Some("failed"),
+        ),
     ]);
     let short = join([
         bucket(agents.done, done, state_token(&UiState::Done), None),
+        bucket(
+            agents.stopped,
+            stopped,
+            state_token(&UiState::Stopped),
+            None,
+        ),
         bucket(agents.failed, failed, state_token(&UiState::Failed), None),
     ]);
     let part = Part::new(
@@ -253,6 +271,7 @@ mod tests {
                     live: 1,
                     done: 3,
                     failed: 1,
+                    stopped: 0,
                     merge_ready: 1,
                 }),
                 ..FooterState::default()
@@ -275,6 +294,7 @@ mod tests {
             theme: &theme,
             screen_reader: false,
             animate: false,
+            focused: true,
             wall_ms: 1_000.0,
             done_since_ms: None,
         };
@@ -343,6 +363,20 @@ mod tests {
     }
 
     #[test]
+    fn stopped_agents_appear_with_stopped_glyph_and_token() {
+        let mut view = view();
+        view.state.agents = Some(FooterAgents {
+            live: 0,
+            done: 2,
+            stopped: 1,
+            failed: 0,
+            merge_ready: 0,
+        });
+        let wide = row_one(&view, 160);
+        assert!(wide.contains("✓ 2 done ⊘ 1 stopped"), "{wide:?}");
+    }
+
+    #[test]
     fn the_ascii_set_keeps_every_state_distinct() {
         let view = view();
         let row = glyphs::with_ascii(|| row_one(&view, 160));
@@ -367,6 +401,7 @@ mod tests {
             theme: &theme,
             screen_reader: false,
             animate: false,
+            focused: true,
             wall_ms: 1_000.0,
             done_since_ms: None,
         };

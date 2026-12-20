@@ -77,9 +77,10 @@ pub(in crate::ui::transcript) fn paint_search_matches(
     if !st.search.open || !st.search.is_searching() {
         return;
     }
-    let matched = Style::default()
-        .fg(ctx.theme.fg(Token::SearchMatchText))
-        .bg(ctx.theme.bg(Token::SearchMatchBg))
+    let matched = ctx
+        .theme
+        .style(Token::SearchMatchText)
+        .patch(ctx.theme.style(Token::SearchMatchBg))
         .emphasize(crate::ui::design::Emphasis::Underline);
     let current_style = crate::ui::design::Emphasis::Strong.modifier()
         | crate::ui::design::Emphasis::Reverse.modifier();

@@ -26,16 +26,19 @@ pub(super) fn apply_event_frame(store: &mut Store, frame: EventFrame) -> Vec<Eff
         return Vec::new();
     }
     if frame.cursor.sequence != cursor.sequence + 1 {
-        let coalesced = match &frame.event {
-            ApplicationEvent::MessageDelta(delta) => {
-                (delta.text.is_some() || delta.block.is_some())
-                    && frame.from_sequence == Some(cursor.sequence + 1)
-                    && frame
-                        .from_sequence
-                        .is_some_and(|from| from < frame.cursor.sequence)
-            }
-            _ => false,
-        };
+        // The host folds a run of deltas or tool progress into one frame that names the first sequence it covers.
+        let continues = frame.from_sequence == Some(cursor.sequence + 1)
+            && frame
+                .from_sequence
+                .is_some_and(|from| from < frame.cursor.sequence);
+        let coalesced = continues
+            && match &frame.event {
+                ApplicationEvent::MessageDelta(delta) => {
+                    delta.text.is_some() || delta.block.is_some()
+                }
+                ApplicationEvent::ToolProgress(_) => true,
+                _ => false,
+            };
         if !coalesced {
             return request_resync(store, "sequence gap");
         }
@@ -461,54 +464,51 @@ fn merge_data(kept: ToolData, incoming: ToolData) -> ToolData {
 
 fn upsert_tool(store: &mut Store, event: ToolEvent, phase: ToolPhase) -> CellId {
     let id = CellId::Tool(event.tool_call_id.clone());
-    let previous = store
-        .transcript
-        .get(&id)
-        .and_then(|cell| cell.tool())
-        .cloned();
     let order = event
         .order
         .or_else(|| store.transcript.get(&id).map(|cell| cell.key.order))
         .unwrap_or_else(|| store.transcript.next_order());
     // A start or progress that comes after the result (a host re-emit) must not bring the spinner back.
-    if phase == ToolPhase::Running
-        && previous
-            .as_ref()
-            .is_some_and(|tool| matches!(tool.status, ToolStatus::Completed | ToolStatus::Failed))
-    {
+    let settled = store
+        .transcript
+        .get(&id)
+        .and_then(|cell| cell.tool())
+        .is_some_and(|tool| matches!(tool.status, ToolStatus::Completed | ToolStatus::Failed));
+    if phase == ToolPhase::Running && settled {
         return id;
     }
-    let kept = previous
-        .as_ref()
-        .map(|tool| tool.data.clone())
-        .unwrap_or_default();
-    let kept = if event.data.content.is_some() {
-        without_result(kept)
-    } else {
-        kept
-    };
     let status = match (phase, event.failed) {
         (ToolPhase::Completed, Some(true)) => ToolStatus::Failed,
         (ToolPhase::Completed, _) => ToolStatus::Completed,
         (ToolPhase::Running, _) => ToolStatus::Running,
     };
-    let tool = Tool {
-        tool_call_id: event.tool_call_id,
-        order: Some(order),
-        tool_name: event.tool_name,
-        hint: event
-            .hint
-            .or_else(|| previous.as_ref().and_then(|tool| tool.hint.clone())),
-        text: event
-            .text
-            .or_else(|| previous.as_ref().map(|tool| tool.text.clone()))
-            .unwrap_or_default(),
-        status,
-        data: merge_data(kept, event.data),
-    };
     let key = store.transcript.wire_key(&id, order);
+    // The kept tool's fields are moved, not copied: a progress event does not clone the output gathered so far.
     store
         .transcript
-        .upsert(id.clone(), key, CellBody::Tool(Box::new(tool)));
+        .upsert_tool_with(id.clone(), key, |previous| {
+            let (kept, hint, text) = match previous {
+                Some(tool) => (
+                    std::mem::take(&mut tool.data),
+                    tool.hint.take(),
+                    std::mem::take(&mut tool.text),
+                ),
+                None => Default::default(),
+            };
+            let kept = if event.data.content.is_some() {
+                without_result(kept)
+            } else {
+                kept
+            };
+            Tool {
+                tool_call_id: event.tool_call_id,
+                order: Some(order),
+                tool_name: event.tool_name,
+                hint: event.hint.or(hint),
+                text: event.text.unwrap_or(text),
+                status,
+                data: merge_data(kept, event.data),
+            }
+        });
     id
 }

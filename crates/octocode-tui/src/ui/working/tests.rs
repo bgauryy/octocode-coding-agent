@@ -106,13 +106,13 @@ fn reduced_motion_shows_the_still_mark_and_no_focus_slows_the_spinner() {
     let mut ctx = Ctx::new(&store, &theme, now, 280.0);
     ctx.focused = false;
     let view = ViewState::new();
-    // Unfocused, decoration steps on the 500 ms grid (next at 500), the clock still ticks.
+    // Unfocused, decoration steps on the 500 ms grid (next at 500) and indexes by 500 ms (step 0 = `·`).
     assert_eq!(
         WorkingRow.next_frame_in(&ctx, &view),
         Some(Duration::from_millis(220))
     );
     assert!(
-        status_text(&ctx, 60).starts_with("• "),
+        status_text(&ctx, 60).starts_with("· "),
         "{:?}",
         status_text(&ctx, 60)
     );
@@ -395,7 +395,7 @@ fn offline_retry_is_a_static_failed_row() {
 }
 
 #[test]
-fn rate_limit_cooldown_replaces_the_working_detail() {
+fn rate_limit_cooldown_is_a_cancellable_retry_with_one_clock() {
     let (mut store, now) = working_store(5);
     store.session.status = SessionStatus::Retrying;
     store.session.status_detail = Some("Waiting out openai rate limit".to_string());
@@ -407,7 +407,12 @@ fn rate_limit_cooldown_replaces_the_working_detail() {
     });
     store.session.status_until = Some(30_000.0);
     let (rows, _) = draw(&store, now, 100, 0.0, true);
-    assert_eq!(rows[1], "◐ Waiting out openai rate limit (30s) (5s)");
+    assert_eq!(
+        rows[1],
+        "◐ Waiting out openai rate limit (30s) · esc cancel"
+    );
+    let (rows, _) = draw(&store, now, 100, 29_500.0, true);
+    assert_eq!(rows[1], "◐ Waiting out openai rate limit (1s) · esc cancel");
 }
 
 #[test]
@@ -660,4 +665,67 @@ fn live_wait_started_at_overrides_stale_job_started_at_for_phase_clock() {
         true,
     );
     assert_eq!(rows_5[1], "◐ Waiting on 1 agent (5s)");
+}
+
+fn checklist_step(id: &str, label: &str, state: UiState) -> crate::protocol::ChecklistItem {
+    crate::protocol::ChecklistItem {
+        id: id.to_string(),
+        label: label.to_string(),
+        state,
+        kind: crate::protocol::ChecklistKind::Step,
+        detail: None,
+        started_at: None,
+    }
+}
+
+/// C2: with a live checklist, the run's status is one header line, `<mark> N/M steps · <action> <clock>`, with
+/// the checklist rows under it; the editor border no longer repeats the action or the clock.
+#[test]
+fn a_live_checklist_folds_its_counts_into_one_working_line() {
+    let (mut store, now) = working_store(7);
+    store.session.footer.state.checklist = vec![
+        checklist_step("T1", "Inspect modules", UiState::Done),
+        checklist_step("T2", "Run release gates", UiState::Running),
+        checklist_step("T3", "Dropped idea", UiState::Stopped),
+    ];
+    let theme = theme();
+    let mut ctx = Ctx::new(&store, &theme, now, 0.0);
+    ctx.reduced_motion = true;
+    let width = 60;
+    let height = WorkingRow.desired_height(&ctx, width);
+    assert_eq!(height, 4, "one header row and three item rows");
+    let area = Rect::new(0, 0, width, height);
+    let mut buf = Buffer::empty(area);
+    WorkingRow.render(&ctx, area, &mut buf, &mut ViewState::new());
+    let rows: Vec<String> = (0..height)
+        .map(|y| {
+            (0..width)
+                .map(|x| buf[(x, y)].symbol().to_string())
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        })
+        .collect();
+    // The generic `Working` gives way to the running step's label; the stopped row counts in no denominator.
+    assert_eq!(rows[0], " ◐ 1/2 steps · Run release gates 7s");
+    assert_eq!(rows[1], "   └ ✓ Inspect modules");
+    assert_eq!(rows[2], "     ◐ Run release gates");
+    let all = rows.join("\n");
+    assert_eq!(all.matches("7s").count(), 1, "{all}");
+    assert_eq!(all.matches("steps").count(), 1, "{all}");
+    // The border holds no second copy of the status.
+    assert!(!is_active(&ctx));
+    assert!(border(&ctx, 60, 0).is_none());
+
+    // A named action (a running tool) stays; the counts still lead it.
+    store.status.working_message = Some("Running command".to_string());
+    let mut ctx = Ctx::new(&store, &theme, now, 0.0);
+    ctx.reduced_motion = true;
+    let line = checklist_header(&ctx, header_model(&ctx).as_ref(), 59);
+    let text: String = line
+        .spans
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect();
+    assert_eq!(text, "◐ 1/2 steps · Running command 7s");
 }

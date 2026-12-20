@@ -31,6 +31,10 @@ pub const BYTES_PER_FRAME: usize = 192 * 1024;
 /// once per keystroke.
 const MAX_CORPORA: usize = 16_384;
 const MAX_CORPUS_BYTES: usize = 32 * 1024 * 1024;
+/// Maximum matches collected across the transcript for one search query.
+pub const MAX_SEARCH_MATCHES: usize = 50_000;
+/// Maximum estimated heap bytes held in `SearchState.results`.
+pub const MAX_RESULT_BYTES: usize = 16 * 1024 * 1024;
 /// The box's title when it is wide enough.
 const SCOPE: &str = " Loaded transcript ";
 /// The empty-result text when collapsed blocks exist.
@@ -268,6 +272,17 @@ struct CellResult {
     generation: u64,
     matches: Vec<CellMatch>,
     folded: bool,
+    capped: bool,
+}
+
+fn cell_result_bytes(result: &CellResult) -> usize {
+    size_of::<CellResult>()
+        + result.matches.capacity() * size_of::<CellMatch>()
+        + result
+            .matches
+            .iter()
+            .map(|m| m.segs.capacity() * size_of::<Seg>())
+            .sum::<usize>()
 }
 
 /// Where the buttons of the box are, in columns of the box.
@@ -288,8 +303,11 @@ pub struct SearchState {
     corpora: HashMap<CellId, (Fingerprint, Arc<Corpus>)>,
     corpus_bytes: usize,
     results: HashMap<CellId, CellResult>,
+    result_bytes: usize,
     /// Every match of the loaded transcript, in order (valid when `progress` is `Done`).
     pub matches: Vec<MatchRef>,
+    /// True when `matches` hit `MAX_SEARCH_MATCHES` or `results` hit `MAX_RESULT_BYTES`.
+    pub matches_capped: bool,
     pub selected: Option<usize>,
     selected_key: Option<(CellId, usize, u16)>,
     pub mode: Option<Select>,
@@ -352,6 +370,8 @@ impl SearchState {
         if empty {
             self.matches = Vec::new();
             self.results = HashMap::new();
+            self.result_bytes = 0;
+            self.matches_capped = false;
             self.selected = None;
             self.selected_key = None;
         }
@@ -535,6 +555,7 @@ impl SearchState {
             return;
         }
         self.results.retain(|id, _| alive(id));
+        self.result_bytes = self.results.values().map(cell_result_bytes).sum();
         self.corpora.retain(|id, _| alive(id));
         self.corpus_bytes = self.corpora.values().map(|(_, c)| c.retained_bytes()).sum();
     }
@@ -566,16 +587,47 @@ impl SearchState {
                 corpus
             }
         };
-        let matches = find(&corpus, query);
-        self.results.insert(
-            id.clone(),
-            CellResult {
-                fingerprint,
-                generation: self.generation,
-                matches,
-                folded: corpus.folded,
-            },
-        );
+        if let Some(old) = self.results.remove(id) {
+            self.result_bytes = self.result_bytes.saturating_sub(cell_result_bytes(&old));
+        }
+        let mut matches = find(&corpus, query);
+        let budget = MAX_RESULT_BYTES.saturating_sub(self.result_bytes);
+        let base_overhead = size_of::<CellResult>();
+        let mut capped = false;
+        if budget <= base_overhead {
+            if !matches.is_empty() {
+                matches.clear();
+                matches.shrink_to_fit();
+                capped = true;
+                self.matches_capped = true;
+            }
+        } else {
+            let mut kept = 0usize;
+            let mut used = base_overhead;
+            for m in &matches {
+                let cost = size_of::<CellMatch>() + m.segs.capacity() * size_of::<Seg>();
+                if used + cost > budget {
+                    capped = true;
+                    self.matches_capped = true;
+                    break;
+                }
+                used += cost;
+                kept += 1;
+            }
+            if kept < matches.len() {
+                matches.truncate(kept);
+                matches.shrink_to_fit();
+            }
+        }
+        let entry = CellResult {
+            fingerprint,
+            generation: self.generation,
+            matches,
+            folded: corpus.folded,
+            capped,
+        };
+        self.result_bytes += cell_result_bytes(&entry);
+        self.results.insert(id.clone(), entry);
         self.dirty = true;
         corpus.text_len()
     }
@@ -598,6 +650,9 @@ impl SearchState {
         let previous = self.selected_key.clone();
         self.matches
             .truncate(self.matches.partition_point(|found| found.cell_idx < start));
+        if start == 0 {
+            self.matches_capped = self.result_bytes >= MAX_RESULT_BYTES;
+        }
         self.first_folded = self.first_folded.filter(|&idx| idx < start);
         for (offset, id) in ids.enumerate() {
             if let Some(result) = self.results.get(id) {
@@ -605,7 +660,14 @@ impl SearchState {
                 if result.folded {
                     self.first_folded.get_or_insert(cell_idx);
                 }
+                if result.capped {
+                    self.matches_capped = true;
+                }
                 for inner in 0..result.matches.len() {
+                    if self.matches.len() >= MAX_SEARCH_MATCHES {
+                        self.matches_capped = true;
+                        break;
+                    }
                     self.matches.push(MatchRef {
                         cell_idx,
                         id: id.clone(),
@@ -721,6 +783,19 @@ impl SearchState {
                         folded
                     } else {
                         "No matches".to_string()
+                    }
+                } else if self.matches_capped {
+                    if self.matches.len() >= MAX_SEARCH_MATCHES {
+                        format!(
+                            "{}/50,000+ matches",
+                            self.selected.map_or(0, |index| index + 1)
+                        )
+                    } else {
+                        format!(
+                            "{}/{}+ matches",
+                            self.selected.map_or(0, |index| index + 1),
+                            self.matches.len()
+                        )
                     }
                 } else {
                     format!(

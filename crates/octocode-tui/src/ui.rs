@@ -83,15 +83,30 @@ pub struct ViewState {
     pub ctrl_c_cleared: bool,
     /// Regular mode: what is in the terminal's scrollback; `None` in fullscreen.
     pub inline: Option<inline::InlineView>,
+    /// Active overlay rects drawn on the current frame (modals, popup, search box, context menu, tooltip), used to
+    /// suppress occluded Sixel/iTerm2 rasters without pixel bleed.
+    pub overlay_rects: Vec<Rect>,
     /// Cached SGR-parsed & wrapped widget rows, invalidated only when widgets, width, or muted theme style change.
     widget_cache: WidgetRowsCache,
     next_frame: Option<Duration>,
 }
 
+type WidgetCacheKey = (
+    u64,
+    u64,
+    u64,
+    u64,
+    u64,
+    u16,
+    crate::theme::ColorMode,
+    bool,
+    bool,
+);
+
 /// Cached wrapped widget rows for `AboveEditor` and `BelowEditor`.
 #[derive(Default)]
 struct WidgetRowsCache {
-    key: Option<(u64, u16, Style)>,
+    key: Option<WidgetCacheKey>,
     above: Arc<Vec<OwnedRow>>,
     below: Arc<Vec<OwnedRow>>,
     has_roster: bool,
@@ -103,20 +118,33 @@ impl WidgetRowsCache {
         store: &Store,
         theme: &Theme,
         width: u16,
+        wall_ms: f64,
     ) -> (Arc<Vec<OwnedRow>>, Arc<Vec<OwnedRow>>) {
-        let key = (store.status.widgets.rev(), width, theme.style(Token::Muted));
+        let key = (
+            store.status.widgets.rev(),
+            store.status.structured_widgets_rev,
+            widgets::status::tick_key(store, wall_ms),
+            store.app.theme_rev,
+            store.app.colors_rev,
+            width,
+            theme.mode,
+            crate::theme::glyphs::set().is_ascii(),
+            store.session.meta.settings.reduced_motion,
+        );
         if self.key != Some(key) {
             self.above = Arc::new(widget_rows_owned(
                 store,
                 theme,
                 WidgetPlacement::AboveEditor,
                 width,
+                wall_ms,
             ));
             self.below = Arc::new(widget_rows_owned(
                 store,
                 theme,
                 WidgetPlacement::BelowEditor,
                 width,
+                wall_ms,
             ));
             self.has_roster = self.below.iter().any(is_roster_row);
             self.key = Some(key);
@@ -154,12 +182,18 @@ const AGENTS_PANEL: &str = "octocode-agents";
 /// One widget line as Node's `Text(line, 1, 0)` draws it: its SGR colours kept and every other control sequence
 /// removed, tabs as three spaces, wrapped with one column of padding on each side (`fitHorizontalPadding`). A blank
 /// line takes no row.
-fn widget_text_rows(text: &str, base: Style, width: u16, compact: bool) -> Vec<Line<'static>> {
+fn widget_text_rows(
+    text: &str,
+    base: Style,
+    mode: crate::theme::ColorMode,
+    width: u16,
+    compact: bool,
+) -> Vec<Line<'static>> {
     let text = text.replace('\t', "   ");
     if text.trim().is_empty() {
         return Vec::new();
     }
-    let lines = cells::bash::sgr_lines(&text, base)
+    let lines = cells::bash::sgr_lines_in(&text, base, mode)
         .map(|lines| {
             if lines.is_empty() {
                 vec![Line::default()]
@@ -201,7 +235,7 @@ fn widget_rows(
     placement: WidgetPlacement,
     width: u16,
 ) -> Vec<Line<'static>> {
-    widget_rows_owned(store, theme, placement, width)
+    widget_rows_owned(store, theme, placement, width, 0.0)
         .into_iter()
         .map(|(line, _)| line)
         .collect()
@@ -215,11 +249,9 @@ fn widget_rows_owned(
     theme: &Theme,
     placement: WidgetPlacement,
     width: u16,
+    wall_ms: f64,
 ) -> Vec<OwnedRow> {
     let mut rows: Vec<OwnedRow> = Vec::new();
-    if placement == WidgetPlacement::AboveEditor {
-        rows.push((Line::default(), None));
-    }
     for (key, widget) in store.status.widgets.iter_keyed() {
         if widget.placement != placement {
             continue;
@@ -227,9 +259,15 @@ fn widget_rows_owned(
         for (index, line) in widget.lines.iter().take(MAX_WIDGET_LINES).enumerate() {
             let owner = Some((key.to_string(), index));
             rows.extend(
-                widget_text_rows(line, Style::default(), width, key == AGENTS_PANEL)
-                    .into_iter()
-                    .map(|row| (row, owner.clone())),
+                widget_text_rows(
+                    line,
+                    Style::default(),
+                    theme.mode,
+                    width,
+                    key == AGENTS_PANEL,
+                )
+                .into_iter()
+                .map(|row| (row, owner.clone())),
             );
         }
         if widget.lines.len() > MAX_WIDGET_LINES {
@@ -241,6 +279,7 @@ fn widget_rows_owned(
                         "... (widget truncated)"
                     },
                     theme.style(Token::Muted),
+                    theme.mode,
                     width,
                     key == AGENTS_PANEL,
                 )
@@ -248,6 +287,10 @@ fn widget_rows_owned(
                 .map(|row| (row, None)),
             );
         }
+    }
+    widgets::status::append_rows(store, theme, placement, width, wall_ms, &mut rows);
+    if placement == WidgetPlacement::AboveEditor && !rows.is_empty() {
+        rows.insert(0, (Line::default(), None));
     }
     rows
 }
@@ -307,9 +350,9 @@ fn render_widget_rows(
     }
 }
 
-/// Splits `area` into `(transcript, rest)` stacks, bottom-up.
-fn take_bottom(area: &mut Rect, height: u16) -> Rect {
-    let height = height.min(area.height.saturating_sub(1));
+/// Takes up to `height` rows from the bottom of `area`, keeping at least `keep` rows at the top.
+fn take_bottom_keeping(area: &mut Rect, height: u16, keep: u16) -> Rect {
+    let height = height.min(area.height.saturating_sub(keep));
     let rect = Rect {
         x: area.x,
         y: area.y + area.height - height,
@@ -320,6 +363,67 @@ fn take_bottom(area: &mut Rect, height: u16) -> Rect {
     rect
 }
 
+/// Computes the bounding rect of cells modified in `buf` compared to `before` (falling back to `fallback` when
+/// `modal` is true and no cell differed).
+fn changed_bounds(before: &Buffer, after: &Buffer, modal: bool, fallback: Rect) -> Option<Rect> {
+    let area = after.area;
+    let mut min_x = u16::MAX;
+    let mut min_y = u16::MAX;
+    let mut max_x = 0u16;
+    let mut max_y = 0u16;
+    let mut found = false;
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            if before.cell((x, y)) != after.cell((x, y)) {
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+                found = true;
+            }
+        }
+    }
+    if found {
+        Some(Rect {
+            x: min_x,
+            y: min_y,
+            width: max_x - min_x + 1,
+            height: max_y - min_y + 1,
+        })
+    } else if modal {
+        Some(fallback)
+    } else {
+        None
+    }
+}
+
+/// Shared tail of `render_root` and `render_pre_session`: paints the context menu, re-hovers under the pointer
+/// (syncing `menu.selected` when hover lands on a `MenuItem`), applies hover highlights, and paints tooltips.
+fn finish_pointer_passes(
+    ctx: &Ctx<'_>,
+    view: &mut ViewState,
+    buf: &mut Buffer,
+    theme: &Theme,
+    now: Instant,
+) -> bool {
+    pointer::paint_menu(ctx, view, buf);
+    let prev_scrollbar = matches!(view.pointer.hovered, Some(Target::Scrollbar { .. }));
+    let rehovered_any = view.pointer.rehover(&view.interact, now);
+    let next_scrollbar = matches!(view.pointer.hovered, Some(Target::Scrollbar { .. }));
+    if rehovered_any
+        && let Some(Target::MenuItem(index)) = view.pointer.hovered
+        && let Some(menu) = view.pointer.menu.as_mut()
+        && index < menu.items.len()
+        && menu.selected != index
+    {
+        menu.selected = index;
+        pointer::paint_menu(ctx, view, buf);
+    }
+    apply_hover_pass(view, buf, theme);
+    tooltip_pass(ctx, view, buf, now);
+    rehovered_any && (prev_scrollbar || next_scrollbar)
+}
+
 /// Draws the whole UI into `buf` (the testable core of `draw`).
 /// Before a session exists: nothing but the host's dialogs, over a blank screen (`--pre-session`).
 fn render_pre_session(
@@ -328,6 +432,7 @@ fn render_pre_session(
     area: Rect,
     buf: &mut Buffer,
 ) -> DrawReport {
+    view.overlay_rects.clear();
     let layers = std::mem::take(&mut view.layers);
     for (index, (id, layer)) in layers.iter().enumerate() {
         let z = u16::try_from(index + 1)
@@ -336,16 +441,22 @@ fn render_pre_session(
         view.interact.set_z(z);
         if layer.modal() {
             view.interact.blocker(area, id);
+            view.cursor = None;
         }
+        let before = buf.clone();
         layer.render(ctx, area, buf, view);
+        if let Some(rect) = changed_bounds(&before, buf, layer.modal(), area) {
+            view.overlay_rects.push(rect);
+        }
         if let Some(delay) = layer.next_frame_in(ctx, view) {
             view.request_frame_in(delay);
         }
     }
     view.layers = layers;
+    let rehovered = finish_pointer_passes(ctx, view, buf, ctx.theme, ctx.now);
     DrawReport {
         next_frame_in: view.next_frame.take(),
-        rehovered: false,
+        rehovered,
         top: area.y,
     }
 }
@@ -370,57 +481,65 @@ pub fn render_root(
         return render_pre_session(&ctx, view, area, buf);
     }
 
+    view.overlay_rects.clear();
+    view.images.begin_frame();
     let width = area.width;
     let footer = footer::Footer;
     let editor = editor::Editor;
     let working = working::WorkingRow;
     let queue = queue::QueueArea;
 
-    let (above_owned, below_owned) = view.widget_cache.rows(store, theme, width);
+    let (above_owned, below_owned) = view.widget_cache.rows(store, theme, width, wall_ms);
     let (above_len, below_len) = (above_owned.len(), below_owned.len());
 
     let mut rest = area;
-    let editor_rows = editor.desired_height(&ctx, width);
-    let popup_rows = view.popup.height(store);
-    let working_rows = working.desired_height(&ctx, width);
-    let queue_rows = queue.desired_height(&ctx, width);
-    // Keep the input reachable on short terminals even with a full roster and completion list.
-    let footer_rows = footer
+    // Short-terminal priority order:
+    // 1) Reserve 1 top row for `main_area` when `area.height >= 4`.
+    // 2) Guarantee `editor_rows >= 3` whenever `area.height >= 3`.
+    // 3) Allocate `footer_rows`, `working_rows`, `queue_rows`, `popup_rows`, and widget panels from remaining budget.
+    let min_main = u16::from(area.height >= 4);
+    let editor_rows = editor
         .desired_height(&ctx, width)
-        .min(rest.height.saturating_sub(editor_rows.min(3)));
-    let footer_area = take_bottom(&mut rest, footer_rows);
-    let budget = design::panel_budget(
-        rest.height,
-        editor_rows,
-        popup_rows,
-        working_rows,
-        queue_rows,
-    );
+        .min(area.height.saturating_sub(min_main))
+        .max(area.height.min(3));
+    let mut avail = area
+        .height
+        .saturating_sub(min_main)
+        .saturating_sub(editor_rows);
+    let footer_rows = footer::Footer::prepare(&ctx, width, &mut view.footer).min(avail);
+    avail = avail.saturating_sub(footer_rows);
+    let working_rows = working.desired_height(&ctx, width).min(avail);
+    avail = avail.saturating_sub(working_rows);
+    let queue_rows = queue.desired_height(&ctx, width).min(avail);
+    avail = avail.saturating_sub(queue_rows);
+    let popup_rows = view.popup.height(store).min(avail);
+    avail = avail.saturating_sub(popup_rows);
     let below_limit = if view.widget_cache.has_roster {
-        budget.min(area.height / 3)
+        avail.min(area.height / 3)
     } else {
-        budget
+        avail
     };
     let below_rows = u16::try_from(below_len)
         .unwrap_or(u16::MAX)
         .min(below_limit);
     let above_rows = u16::try_from(above_len)
         .unwrap_or(u16::MAX)
-        .min(budget - below_rows);
-    let below_area = take_bottom(&mut rest, below_rows);
-    let popup_room = rest.height.saturating_sub(editor_rows);
-    take_bottom(&mut rest, popup_rows.min(popup_room));
-    let editor_area = take_bottom(&mut rest, editor_rows);
-    let above_area = take_bottom(&mut rest, above_rows);
-    let working_area = take_bottom(&mut rest, working_rows);
-    let queue_area = take_bottom(&mut rest, queue_rows);
+        .min(avail.saturating_sub(below_rows));
+
+    let footer_area = take_bottom_keeping(&mut rest, footer_rows, min_main);
+    let below_area = take_bottom_keeping(&mut rest, below_rows, min_main);
+    let popup_area = take_bottom_keeping(&mut rest, popup_rows, min_main);
+    let editor_area = take_bottom_keeping(&mut rest, editor_rows, min_main);
+    let above_area = take_bottom_keeping(&mut rest, above_rows, min_main);
+    let working_area = take_bottom_keeping(&mut rest, working_rows, min_main);
+    let queue_area = take_bottom_keeping(&mut rest, queue_rows, min_main);
     // Regular mode: the live transcript takes only its own rows, right above the chrome.
     let main_area = if view.inline.is_some() {
-        let body = if store.session.meta.settings.interaction.scrollbar == "always" && width > 1 {
-            width - 1
-        } else {
-            width
-        };
+        let body = inline::content_width(
+            width,
+            store.session.meta.settings.interaction.scrollbar == "always",
+            true,
+        );
         let rows = inline::live_rows(&ctx, view, body).min(rest.height);
         Rect {
             y: rest.bottom() - rows,
@@ -432,15 +551,50 @@ pub fn render_root(
     };
 
     transcript::Transcript.render(&ctx, main_area, buf, view);
+    if view.transcript.search.open
+        && let Some(region) = view.interact.regions().iter().rev().find(|r| {
+            matches!(
+                r.target,
+                Target::Custom {
+                    owner: "transcript",
+                    id: 2,
+                }
+            )
+        })
+    {
+        view.overlay_rects.push(region.rect);
+    }
     render_widget_rows(&above_owned, above_area, buf, view, theme);
-    queue.render(&ctx, queue_area, buf, view);
+    if queue_area.height == 1 {
+        let total = store.status.queue_view.total();
+        if total > 0 && !store.overlay.is_open(&crate::store::OverlayKind::QueueList) {
+            let label = format!(" {total} queued messages (alt+q)");
+            buf.set_stringn(
+                queue_area.x,
+                queue_area.y,
+                &label,
+                usize::from(queue_area.width),
+                theme.style(Token::Muted),
+            );
+        }
+    } else {
+        queue.render(&ctx, queue_area, buf, view);
+    }
     working.render(&ctx, working_area, buf, view);
     editor.render(&ctx, editor_area, buf, view);
     render_widget_rows(&below_owned, below_area, buf, view, theme);
     footer.render(&ctx, footer_area, buf, view);
 
     view.interact.set_z(10);
-    popup::Popup.render(&ctx, main_area, buf, view);
+    let popup_bounds = popup::Popup::render_in(
+        &ctx,
+        popup::PopupPlacement {
+            below: popup_area,
+            above_limit: area.y,
+        },
+        buf,
+        view,
+    );
 
     let layers = std::mem::take(&mut view.layers);
     for (index, (id, layer)) in layers.iter().enumerate() {
@@ -453,7 +607,11 @@ pub fn render_root(
             // A modal owns the cursor; the editor's is dropped unless the layer sets its own.
             view.cursor = None;
         }
+        let before = buf.clone();
         layer.render(&ctx, area, buf, view);
+        if let Some(rect) = changed_bounds(&before, buf, layer.modal(), area) {
+            view.overlay_rects.push(rect);
+        }
         if let Some(delay) = layer.next_frame_in(&ctx, view) {
             view.request_frame_in(delay);
         }
@@ -466,6 +624,7 @@ pub fn render_root(
         transcript::Transcript.next_frame_in(&ctx, view),
         working.next_frame_in(&ctx, view),
         footer.next_frame_in(&ctx, view),
+        widgets::status::next_frame_in(&ctx),
     ]
     .into_iter()
     .flatten()
@@ -473,22 +632,22 @@ pub fn render_root(
         view.request_frame_in(delay);
     }
 
-    pointer::paint_menu(&ctx, view, buf);
-    let prev_scrollbar = matches!(view.pointer.hovered, Some(Target::Scrollbar { .. }));
-    let rehovered_any = view.pointer.rehover(&view.interact, now);
-    let next_scrollbar = matches!(view.pointer.hovered, Some(Target::Scrollbar { .. }));
-    apply_hover_pass(view, buf, theme);
-    tooltip_pass(&ctx, view, buf, now);
-    // `apply_hover_pass` and `tooltip_pass` already painted the new hover state for this frame;
-    // only the scrollbar paints its hover highlight earlier during `Transcript::render`.
-    let rehovered = rehovered_any && (prev_scrollbar || next_scrollbar);
+    let rehovered = finish_pointer_passes(&ctx, view, buf, theme, now);
+    // Flush deferred Sixel/iTerm2 rasters now that all overlays (modals, popup, search, menu, tooltip) have
+    // recorded their rects in `view.overlay_rects`.
+    view.images.flush_deferred(&view.overlay_rects, buf);
 
     // A dialog draws over the whole area, so all of it is in use.
-    let top = if view.inline.is_some() && view.layers.iter().next().is_none() {
+    let mut top = if view.inline.is_some() && view.layers.iter().next().is_none() {
         main_area.y
     } else {
         area.y
     };
+    if view.inline.is_some()
+        && let Some(bounds) = popup_bounds
+    {
+        top = top.min(bounds.y);
+    }
     DrawReport {
         next_frame_in: view.next_frame.take(),
         rehovered,
@@ -525,3 +684,161 @@ pub fn draw(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod v4_t4_tests {
+    use super::*;
+    use crate::protocol::{CommandEntry, CommandSource};
+    use crate::store::{Action, EditorAction, Store, reduce};
+    use crate::theme::Theme;
+    use crate::ui::pointer::{ContextMenu, MenuItem};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::layout::Position;
+
+    fn store_with_commands(count: usize, max_visible: u16) -> Store {
+        let mut store = Store::new();
+        store.session.meta.settings.autocomplete_max_visible = max_visible;
+        store.session.commands = (0..count)
+            .map(|i| CommandEntry {
+                name: format!("cmd{i:02}"),
+                description: format!("Command number {i}"),
+                source: CommandSource::Builtin,
+                aliases: Vec::new(),
+                argument_kind: None,
+                argument_values: Vec::new(),
+                argument_hint: None,
+                source_tag: None,
+                triggers: Vec::new(),
+            })
+            .collect();
+        store
+    }
+
+    #[test]
+    fn v4_short_terminal_sweep_preserves_editor_and_never_overlaps_footer() {
+        let theme = Theme::default();
+        let now = Instant::now();
+        for max_visible in [5u16, 10, 20] {
+            for height in 4u16..=26 {
+                let mut store = store_with_commands(25, max_visible);
+                let mut view = ViewState::new();
+                let key = KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE);
+                let _ = popup::handle_key(&mut view, &key, &store);
+                let _ = reduce(&mut store, Action::Editor(EditorAction::Insert('/')));
+                let area = Rect::new(0, 0, 80, height);
+                let mut buf = Buffer::empty(area);
+                let _ = render_root(&store, &theme, &mut view, area, &mut buf, now, 0.0);
+                assert!(
+                    view.editor.area.height >= 3,
+                    "editor dropped below 3 rows at height={height}, max_visible={max_visible}: {:?}",
+                    view.editor.area
+                );
+                let footer_y = area.bottom().saturating_sub(view.footer.rows);
+                let footer_rect = Rect::new(area.x, footer_y, area.width, view.footer.rows);
+                if let Some(popup_region) = view.interact.by_target(&Target::Popup) {
+                    assert!(
+                        !popup_region.rect.intersects(footer_rect),
+                        "popup {:?} intersected footer {:?} at height={height}, max_visible={max_visible}",
+                        popup_region.rect,
+                        footer_rect
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn v4_empty_above_editor_widget_uses_zero_rows() {
+        let store = Store::new();
+        let theme = Theme::default();
+        let rows = widget_rows_owned(&store, &theme, WidgetPlacement::AboveEditor, 80, 0.0);
+        assert!(rows.is_empty(), "empty AboveEditor must allocate 0 rows");
+    }
+
+    #[test]
+    fn v4_context_menu_highlights_at_most_one_row_under_hover_plus_keyboard() {
+        let store = Store::new();
+        let theme = Theme::default();
+        let now = Instant::now();
+        let mut view = ViewState::new();
+        let area = Rect::new(0, 0, 60, 20);
+        view.pointer.menu = Some(ContextMenu {
+            anchor: Position::new(5, 5),
+            items: vec![
+                MenuItem {
+                    label: "Copy".into(),
+                    command: None,
+                    actions: Vec::new(),
+                },
+                MenuItem {
+                    label: "Expand".into(),
+                    command: None,
+                    actions: Vec::new(),
+                },
+            ],
+            selected: 1,
+        });
+        // Hover is parked on item 0 while keyboard selection is on item 1.
+        view.pointer.position = Some(Position::new(7, 6));
+        view.pointer.hovered = Some(Target::MenuItem(0));
+        let mut buf = Buffer::empty(area);
+        let _ = render_root(&store, &theme, &mut view, area, &mut buf, now, 0.0);
+        let selected_bg = design::selected_row_style(&theme)
+            .bg
+            .expect("selected_row_style has bg");
+        let row0_bg = buf[(7, 6)].bg;
+        let row1_bg = buf[(7, 7)].bg;
+        let highlighted = usize::from(row0_bg == selected_bg) + usize::from(row1_bg == selected_bg);
+        assert_eq!(
+            highlighted, 1,
+            "ContextMenu must highlight exactly 1 row (row0={row0_bg:?}, row1={row1_bg:?}, sel={selected_bg:?})"
+        );
+        assert_eq!(row1_bg, selected_bg);
+    }
+
+    #[test]
+    fn v4_tooltip_uses_topmost_hovered_region_at_position() {
+        let mut store = Store::new();
+        store.session.meta.settings.extras = true;
+        let theme = Theme::default();
+        let now = Instant::now();
+        let mut view = ViewState::new();
+        let area = Rect::new(0, 0, 60, 10);
+        let mut buf = Buffer::empty(area);
+        let target = Target::Custom {
+            owner: "test",
+            id: 77,
+        };
+        // First region (lower z) with same target has a different tooltip.
+        view.interact.set_z(1);
+        view.interact.add(
+            crate::ui::interact::Region::new(Rect::new(0, 2, 20, 1), target.clone())
+                .tooltip("wrong lower tooltip")
+                .accepts(crate::ui::interact::Accepts::HOVER),
+        );
+        // Topmost region at position (5, 2) has the expected tooltip.
+        view.interact.set_z(10);
+        view.interact.add(
+            crate::ui::interact::Region::new(Rect::new(0, 2, 20, 1), target.clone())
+                .tooltip("topmost tip")
+                .accepts(crate::ui::interact::Accepts::HOVER),
+        );
+        view.pointer.options.hover = crate::ui::interact::HoverPolicy::All;
+        view.pointer.position = Some(Position::new(5, 2));
+        view.pointer.hovered = Some(target);
+        view.pointer.hover_since = Some(now - Duration::from_secs(2));
+        let ctx = Ctx::new(&store, &theme, now, 0.0);
+        pointer::paint_tooltip(&ctx, &mut view, &mut buf, now);
+        let text: String = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("topmost tip"), "got:\n{text}");
+        assert!(!text.contains("wrong lower tooltip"), "got:\n{text}");
+        assert!(!view.overlay_rects.is_empty());
+    }
+}

@@ -110,11 +110,15 @@ fn submit_label(text: &str) -> String {
     }
 }
 
+/// Maximum in-flight requests retained before evicting oldest unanswered entries.
+const MAX_PENDING_REQUESTS: usize = 512;
+
 /// Requests waiting for a `response`.
 #[derive(Debug, Clone, Default)]
 pub struct Requests {
     next: u64,
     pending: HashMap<String, Purpose>,
+    order: std::collections::VecDeque<String>,
 }
 
 impl Requests {
@@ -123,6 +127,17 @@ impl Requests {
         self.next += 1;
         let id = format!("tui-{}", self.next);
         self.pending.insert(id.clone(), purpose);
+        self.order.push_back(id.clone());
+        while self.pending.len() > MAX_PENDING_REQUESTS {
+            if let Some(oldest) = self.order.pop_front() {
+                self.pending.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        if self.order.len() > MAX_PENDING_REQUESTS * 2 {
+            self.order.retain(|k| self.pending.contains_key(k));
+        }
         id
     }
 
@@ -139,11 +154,13 @@ impl Requests {
     /// Forgets every request: the host is gone, no answer will come.
     pub fn clear(&mut self) {
         self.pending.clear();
+        self.order.clear();
     }
 
     /// Forgets the requests `stale` picks: their answers, if any still come, are ignored.
     pub fn forget(&mut self, stale: impl Fn(&Purpose) -> bool) {
         self.pending.retain(|_, purpose| !stale(purpose));
+        self.order.retain(|k| self.pending.contains_key(k));
     }
 
     /// Whether a request with `purpose` still waits for its response (a failed `sessions.list` or
@@ -169,6 +186,8 @@ pub struct AppFlags {
     pub owns_host: bool,
     /// Terminal focus (FocusGained / FocusLost); animations pause without it.
     pub focused: bool,
+    /// Regular mode (`--inline`): main screen + native scrollback instead of alternate screen.
+    pub inline: bool,
     pub mouse_capture: bool,
     pub cols: u16,
     pub rows: u16,
@@ -208,6 +227,7 @@ impl Default for AppFlags {
             exit_when_closed: false,
             owns_host: false,
             focused: true,
+            inline: false,
             mouse_capture: true,
             cols: 80,
             rows: 24,
@@ -242,6 +262,9 @@ pub struct Store {
     pub keymap: Arc<Keymap>,
     /// Where drops are recorded when the host asked for a debug log; records nothing otherwise.
     pub debug: crate::debug_log::DebugLog,
+    /// Monotonic revision bumped only when visual state changes; non-visual actions (`HostTick`, `SetTitle`,
+    /// `KeypressActivity`, closed-popup `RefreshFiles`/`FilesProgress`) leave it unchanged.
+    pub visual_rev: u64,
 }
 
 impl Default for Store {
@@ -264,7 +287,13 @@ impl Store {
             app: AppFlags::default(),
             keymap: Arc::new(Keymap::defaults()),
             debug: crate::debug_log::DebugLog::default(),
+            visual_rev: 0,
         }
+    }
+
+    /// Marks that visual store state changed and needs a frame.
+    pub fn bump_visual(&mut self) {
+        self.visual_rev = self.visual_rev.wrapping_add(1);
     }
 
     /// The session id commands are addressed to.
@@ -282,6 +311,7 @@ impl Store {
     /// A local notice.
     pub fn notice(&mut self, level: NoticeLevel, text: impl Into<String>) {
         self.transcript.push_notice(level, text);
+        self.bump_visual();
     }
 
     /// Builds the frame for `outgoing`, registering its id; `None` (with a notice) when it cannot be sent.
@@ -451,9 +481,25 @@ pub fn reduce(store: &mut Store, action: Action) -> Vec<Effect> {
 
 fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
     match action {
-        Action::Host(frame) => wire::apply(store, frame),
-        Action::DecodeFailed(error) => wire::decode_failed(store, &error),
+        Action::Host(frame) => {
+            let non_visual = wire::changes_nothing_shown(store, &frame)
+                || (matches!(
+                    &frame,
+                    crate::protocol::HostFrame::UiRequest(req)
+                        if matches!(req.request, crate::protocol::UiRequest::SetTitle(_))
+                ) && store.session.decode_faults.is_empty());
+            let effects = wire::apply(store, frame);
+            if !non_visual {
+                store.bump_visual();
+            }
+            effects
+        }
+        Action::DecodeFailed(error) => {
+            store.bump_visual();
+            wire::decode_failed(store, &error)
+        }
         Action::Connected => {
+            store.bump_visual();
             store.session.link = if store.app.demo {
                 Link::Demo
             } else {
@@ -512,14 +558,30 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
                 Vec::new()
             }
         }
-        Action::Editor(action) => editor::reduce(store, action),
-        Action::Submit(kind) => submit(store, kind),
+        Action::Editor(action) => {
+            store.bump_visual();
+            editor::reduce(store, action)
+        }
+        Action::Submit(kind) => {
+            store.bump_visual();
+            submit(store, kind)
+        }
         Action::Interrupt => interrupt(store),
         Action::Send(outgoing) => store.send(outgoing).into_iter().collect(),
-        Action::Overlay(action) => overlay::reduce(store, action),
-        Action::Extension(action) => extension::reduce(store, action),
-        Action::Queue(action) => status::reduce(store, action),
+        Action::Overlay(action) => {
+            store.bump_visual();
+            overlay::reduce(store, action)
+        }
+        Action::Extension(action) => {
+            store.bump_visual();
+            extension::reduce(store, action)
+        }
+        Action::Queue(action) => {
+            store.bump_visual();
+            status::reduce(store, action)
+        }
         Action::Transcript(action) => {
+            store.bump_visual();
             let expands = matches!(
                 action,
                 transcript::TranscriptAction::ToggleExpandAll
@@ -572,6 +634,7 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
         }
         Action::PasteClipboard(context) => vec![Effect::PasteClipboard(context)],
         Action::Copied(result) => {
+            store.bump_visual();
             let hint = store
                 .app
                 .mouse_capture
@@ -593,14 +656,29 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::ExternalEditorDone(result) => {
+            store.bump_visual();
             // A dialog that asked for `$EDITOR` (ctrl+g in the editor dialog) takes the result.
             if overlay::take_external(store, &result) {
                 return Vec::new();
             }
             match result {
-                Ok(text) => store
-                    .editor
-                    .set_text(text.strip_suffix('\n').unwrap_or(&text)),
+                Ok(text) => {
+                    let body = text.strip_suffix('\n').unwrap_or(&text);
+                    let cleaned = editor::paste::clean_paste(body);
+                    if editor::paste::large_marker(1, &cleaned).is_some() {
+                        if store.editor.is_empty() {
+                            editor::reduce(store, EditorAction::Paste(body.to_string()));
+                        } else {
+                            store.editor.set_text("");
+                            if let Some(marker) = store.editor.pastes.register(&cleaned) {
+                                store.editor.buffer.set(marker);
+                                store.editor.buffer.set_markers(store.editor.pastes.ids());
+                            }
+                        }
+                    } else {
+                        store.editor.set_text(body);
+                    }
+                }
                 Err(error) => store.notice(
                     NoticeLevel::Error,
                     format!("External editor failed: {error}"),
@@ -614,6 +692,9 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
         }],
         Action::Suspend => vec![Effect::Suspend],
         Action::Focus(focused) => {
+            if store.app.focused != focused {
+                store.bump_visual();
+            }
             store.app.focused = focused;
             if store.session.link == Link::Connected {
                 vec![Effect::Send(ClientFrame::FocusChanged { focused })]
@@ -627,6 +708,7 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
             if moved {
                 store.app.colors_rev += 1;
                 store.transcript.invalidate_layout();
+                store.bump_visual();
             }
             let next = colors.detected();
             let Some(known) = store.app.appearance else {
@@ -681,6 +763,9 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
             let changed = (store.app.cols, store.app.rows) != (cols, rows);
             store.app.cols = cols;
             store.app.rows = rows;
+            if changed {
+                store.bump_visual();
+            }
             match terminal_size(store) {
                 Some(size) if changed && store.session.link == Link::Connected => {
                     vec![Effect::Send(size)]
@@ -689,6 +774,15 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
             }
         }
         Action::SetMouseCapture(on) => {
+            store.bump_visual();
+            if on && store.app.inline {
+                store.app.mouse_capture = false;
+                store.transcript.push_notice(
+                    NoticeLevel::Info,
+                    "Mouse capture requires fullscreen mode".to_string(),
+                );
+                return Vec::new();
+            }
             store.app.mouse_capture = on;
             let message = mouse_notice(
                 store,

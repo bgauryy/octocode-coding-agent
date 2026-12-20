@@ -36,7 +36,9 @@ use std::time::{Duration, Instant};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Rect, Size};
 use ratatui::widgets::Widget;
-use ratatui_image::picker::{Picker, ProtocolType};
+use ratatui_image::picker::{Capability, Picker, ProtocolType};
+use ratatui_image::protocol::Protocol;
+use ratatui_image::protocol::kitty::Kitty;
 use ratatui_image::sliced::{SlicedImage, SlicedProtocol};
 use ratatui_image::{FilterType, FontSize, Resize};
 use serde::Deserialize;
@@ -64,11 +66,55 @@ const BUILD_POLL: Duration = Duration::from_millis(50);
 const BUILD_TIMEOUT: Duration = Duration::from_secs(10);
 /// Bound concurrent payload copies and image decodes, including old sessions and timed-out builds.
 const MAX_WORKERS: usize = 2;
+/// Cap for per-session image tracking side-maps (`first_wanted`, `failed`, `requested`).
+const MAX_TRACKED_IMAGES: usize = 512;
 /// Encoded bytes read for the header probe (PNG, GIF and WebP headers are far smaller; JPEG may need the rest).
 const HEADER_PREFIX: usize = 64 * 1024;
 
 static PROBED: AtomicU8 = AtomicU8::new(0);
 static FONT: AtomicU32 = AtomicU32::new((10 << 16) | 20);
+static NEXT_KITTY_ID: AtomicU32 = AtomicU32::new(1);
+
+fn next_kitty_id() -> u32 {
+    loop {
+        let id = NEXT_KITTY_ID.fetch_add(1, Ordering::Relaxed);
+        if id != 0 {
+            return id;
+        }
+    }
+}
+
+fn kitty_delete_id(id: u32, multiplexer: bool) -> String {
+    let raw = format!("\x1b_Ga=d,d=I,i={id}\x1b\\");
+    if multiplexer {
+        osc::tmux_wrap(&raw)
+    } else {
+        raw
+    }
+}
+
+/// Draws a bordered dim `[image hidden behind dialog]` placeholder when a Sixel or iTerm2 image is occluded by an
+/// overlay rect.
+fn draw_occluded_placeholder(ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let dim = ctx.theme.style(Token::Dim);
+    let label = "[image hidden behind dialog]";
+    if area.width >= 4 && area.height >= 3 {
+        let block = crate::ui::design::frame_block(ctx.theme, None, Token::Dim);
+        let inner = block.inner(area);
+        block.render(area, buf);
+        if inner.width > 0 && inner.height > 0 {
+            let y = inner.y + inner.height / 2;
+            let text = crate::text::truncate(label, usize::from(inner.width));
+            buf.set_stringn(inner.x, y, text.as_ref(), usize::from(inner.width), dim);
+        }
+    } else {
+        let text = crate::text::truncate(label, usize::from(area.width));
+        buf.set_stringn(area.x, area.y, text.as_ref(), usize::from(area.width), dim);
+    }
+}
 
 fn protocol_code(protocol: ProtocolType) -> u8 {
     match protocol {
@@ -221,9 +267,16 @@ impl ImageBlock {
             self.draw_fallback(ctx, area, first_row, buf);
             return;
         };
-        let overlay = !view.layers.is_empty();
+        let is_raster_overlay_sensitive =
+            matches!(protocol, ProtocolType::Iterm2 | ProtocolType::Sixel);
+        let defer = is_raster_overlay_sensitive && view.images.defer_overlays;
+        let occluded_now = is_raster_overlay_sensitive
+            && (view.overlay_rects.iter().any(|rect| rect.intersects(area))
+                || !view.layers.is_empty());
+        if !defer {
+            view.images.observe_overlay(occluded_now, protocol);
+        }
         let images = &mut view.images;
-        images.observe_overlay(overlay, protocol);
         let Some(payload) = ctx.store.transcript.assets.get(&self.asset.id) else {
             let evicted = ctx
                 .store
@@ -247,10 +300,24 @@ impl ImageBlock {
         };
         images.poll();
         if let Some(thumb) = images.get(&key) {
-            let offset = i16::try_from(first_row).unwrap_or(i16::MAX);
-            SlicedImage::new(&thumb, (0, -offset).into()).render(area, buf);
-            if protocol == ProtocolType::Kitty {
-                images.drew_kitty = true;
+            if defer {
+                // Draw the placeholder first so overlays rendered later sit cleanly on top; `flush_deferred`
+                // overwrites `area` with `SlicedImage` only when no overlay rect intersects `area`.
+                draw_occluded_placeholder(ctx, area, buf);
+                images.deferred.push(DeferredRaster {
+                    area,
+                    first_row,
+                    thumb,
+                    protocol,
+                });
+            } else if occluded_now {
+                draw_occluded_placeholder(ctx, area, buf);
+            } else {
+                let offset = i16::try_from(first_row).unwrap_or(i16::MAX);
+                SlicedImage::new(&thumb, (0, -offset).into()).render(area, buf);
+                if protocol == ProtocolType::Kitty {
+                    images.drew_kitty = true;
+                }
             }
             return;
         }
@@ -416,24 +483,65 @@ pub fn decode_limited(bytes: &[u8], max_alloc: u64) -> Result<image::DynamicImag
 struct Built {
     protocol: SlicedProtocol,
     bytes: usize,
+    kitty_id: Option<u32>,
+}
+
+fn encoded_bytes(protocol: &SlicedProtocol, fallback: usize) -> usize {
+    match protocol {
+        SlicedProtocol::Sliced(rows) => rows
+            .iter()
+            .map(|row| match row {
+                Protocol::ITerm2(it) => it.data.len(),
+                Protocol::Sixel(s) => s.data.len(),
+                Protocol::Halfblocks(_) => fallback / rows.len().max(1),
+                Protocol::Kitty(_) => fallback / rows.len().max(1),
+            })
+            .sum::<usize>()
+            .max(1),
+        SlicedProtocol::Halfblocks(_) | SlicedProtocol::Kitty(_) | SlicedProtocol::Sixel(_) => {
+            fallback.max(1)
+        }
+    }
 }
 
 fn build(data: &str, picker: &Picker, size: Size) -> Result<Built, String> {
     let bytes = base64_decode(data).ok_or_else(|| "invalid base64".to_string())?;
     let decoded = decode_limited(&bytes, DECODE_MAX_BYTES)?;
     let font = picker.font_size();
+    // Scale (up as well as down, as the TS image does) with a smooth filter: the default nearest filter aliases
+    // screenshots badly.
+    let resize = Resize::Scale(Some(FilterType::Triangle));
+    if picker.protocol_type() == ProtocolType::Kitty {
+        let actual_size = resize.size_for(&decoded, font, size);
+        let resized = resize.resize(&decoded, font, actual_size, None);
+        let raw_rgba = usize::try_from(resized.width())
+            .unwrap_or(1)
+            .saturating_mul(usize::try_from(resized.height()).unwrap_or(1))
+            .saturating_mul(4);
+        let b64_bytes = raw_rgba.div_ceil(3).saturating_mul(4);
+        let kitty_id = next_kitty_id();
+        let compress = picker
+            .capabilities()
+            .contains(&Capability::KittyCompression);
+        let kitty = Kitty::new(resized, actual_size, kitty_id, false, compress)
+            .map_err(|error| error.to_string())?;
+        return Ok(Built {
+            protocol: SlicedProtocol::Kitty(kitty),
+            bytes: b64_bytes.max(1),
+            kitty_id: Some(kitty_id),
+        });
+    }
     let pixels = usize::from(size.width)
         * usize::from(font.width)
         * usize::from(size.height)
         * usize::from(font.height);
-    // Scale (up as well as down, as the TS image does) with a smooth filter: the default nearest filter aliases
-    // screenshots badly.
-    let resize = Resize::Scale(Some(FilterType::Triangle));
     let protocol = SlicedProtocol::new_with_resize(picker, decoded, size, resize)
         .map_err(|error| error.to_string())?;
+    let measured = encoded_bytes(&protocol, pixels * 4);
     Ok(Built {
         protocol,
-        bytes: pixels * 4,
+        bytes: measured,
+        kitty_id: None,
     })
 }
 
@@ -460,6 +568,14 @@ struct Entry {
     protocol: Arc<SlicedProtocol>,
     bytes: usize,
     used: u64,
+    kitty_id: Option<u32>,
+}
+
+struct DeferredRaster {
+    area: Rect,
+    first_row: u16,
+    thumb: Arc<SlicedProtocol>,
+    protocol: ProtocolType,
 }
 
 type Finished = Vec<(ImageKey, Result<Built, String>)>;
@@ -484,6 +600,9 @@ pub struct ImageState {
     overlay_seen: bool,
     repaint: bool,
     drew_kitty: bool,
+    pending_deletes: Vec<u32>,
+    defer_overlays: bool,
+    deferred: Vec<DeferredRaster>,
 }
 
 impl ImageState {
@@ -500,6 +619,9 @@ impl ImageState {
     /// Notes that an image block is visible and its bytes are not in the store; each asset is asked for once, and
     /// once more each time the store `evicted` its bytes (the store forgets that when the request goes out).
     pub fn want(&mut self, asset_id: &str, evicted: bool) {
+        if self.requested.len() >= MAX_TRACKED_IMAGES && !self.requested.contains(asset_id) {
+            self.requested.clear();
+        }
         let first = self.requested.insert(asset_id.to_string());
         let again = evicted && !self.wanted.iter().any(|wanted| wanted == asset_id);
         if first || again {
@@ -512,10 +634,56 @@ impl ImageState {
         std::mem::take(&mut self.wanted)
     }
 
-    /// Whether the terminal needs one full repaint (an overlay that covered a sixel or iTerm2 image closed); the
-    /// event loop clears the terminal when this is true.
+    /// Whether the terminal needs one full repaint (an overlay covering a sixel or iTerm2 image opened or closed);
+    /// the event loop clears the terminal when this is true.
     pub fn take_repaint(&mut self) -> bool {
         std::mem::take(&mut self.repaint)
+    }
+
+    /// Kitty delete sequences (`\x1b_Ga=d,d=I,i=<id>\x1b\\`) queued by LRU eviction since the last draw.
+    pub fn take_deletes(&mut self, multiplexer: bool) -> Vec<String> {
+        std::mem::take(&mut self.pending_deletes)
+            .into_iter()
+            .map(|id| kitty_delete_id(id, multiplexer))
+            .collect()
+    }
+
+    /// Starts a root frame: Sixel and iTerm2 rasters are deferred until all overlays have registered their rects.
+    pub fn begin_frame(&mut self) {
+        self.defer_overlays = true;
+        self.deferred.clear();
+    }
+
+    /// Emits deferred non-occluded Sixel/iTerm2 rasters and triggers a synchronized clear+repaint only on boolean
+    /// occlusion transitions (`false -> true` or `true -> false`).
+    pub fn flush_deferred(&mut self, overlay_rects: &[Rect], buf: &mut Buffer) {
+        self.defer_overlays = false;
+        let deferred = std::mem::take(&mut self.deferred);
+        if deferred.is_empty() {
+            if self.overlay_seen && overlay_rects.is_empty() {
+                self.overlay_seen = false;
+                self.repaint = true;
+            }
+            return;
+        }
+        let mut any_occluded = false;
+        let mut raster_proto = None;
+        for item in &deferred {
+            raster_proto = Some(item.protocol);
+            if overlay_rects.iter().any(|rect| rect.intersects(item.area)) {
+                any_occluded = true;
+            }
+        }
+        if let Some(proto) = raster_proto {
+            self.observe_overlay(any_occluded, proto);
+        }
+        for item in deferred {
+            if overlay_rects.iter().any(|rect| rect.intersects(item.area)) {
+                continue;
+            }
+            let offset = i16::try_from(item.first_row).unwrap_or(i16::MAX);
+            SlicedImage::new(&item.thumb, (0, -offset).into()).render(item.area, buf);
+        }
     }
 
     /// The kitty delete-all sequence to write on exit and session switch (wrapped for tmux).
@@ -541,17 +709,17 @@ impl ImageState {
         // A previous worker may finish after a new session has reused the same key.
         self.finished = Arc::default();
         self.drew_kitty = false;
+        self.pending_deletes.clear();
+        self.deferred.clear();
         sequence
     }
 
-    fn observe_overlay(&mut self, overlay: bool, protocol: ProtocolType) {
+    fn observe_overlay(&mut self, occluded: bool, protocol: ProtocolType) {
         if !matches!(protocol, ProtocolType::Iterm2 | ProtocolType::Sixel) {
             return;
         }
-        if overlay {
-            self.overlay_seen = true;
-        } else if self.overlay_seen {
-            self.overlay_seen = false;
+        if occluded != self.overlay_seen {
+            self.overlay_seen = occluded;
             self.repaint = true;
         }
     }
@@ -574,9 +742,13 @@ impl ImageState {
                         protocol: Arc::new(built.protocol),
                         bytes: built.bytes,
                         used: 0,
+                        kitty_id: built.kitty_id,
                     },
                 ),
                 Err(_) => {
+                    if self.failed.len() >= MAX_TRACKED_IMAGES {
+                        self.failed.clear();
+                    }
                     self.failed.insert(key);
                 }
             }
@@ -601,7 +773,13 @@ impl ImageState {
                 .map(|(candidate, _)| candidate.clone());
             match oldest {
                 Some(oldest) => {
-                    self.cache.remove(&oldest);
+                    if let Some(evicted) = self.cache.remove(&oldest)
+                        && let Some(id) = evicted.kitty_id
+                    {
+                        self.pending_deletes.push(id);
+                    }
+                    self.first_wanted.remove(&oldest);
+                    self.failed.remove(&oldest);
                 }
                 None => break,
             }
@@ -636,6 +814,13 @@ impl ImageState {
             self.building.remove(key);
             self.failed.insert(key.clone());
             return false;
+        }
+        if self.first_wanted.len() >= MAX_TRACKED_IMAGES && !self.first_wanted.contains_key(key) {
+            self.first_wanted
+                .retain(|_, started| now.saturating_duration_since(*started) < BUILD_TIMEOUT);
+            if self.first_wanted.len() >= MAX_TRACKED_IMAGES {
+                self.first_wanted.clear();
+            }
         }
         let since = *self.first_wanted.entry(key.clone()).or_insert(now);
         if now.saturating_duration_since(since) < REBUILD_DEBOUNCE && self.has_other_width(key) {
@@ -1218,6 +1403,7 @@ mod tests {
                     protocol: Arc::new(protocol),
                     bytes: 1024,
                     used: 0,
+                    kitty_id: None,
                 },
             );
             // Keep the first entry hot.
@@ -1249,6 +1435,7 @@ mod tests {
                     protocol: Arc::new(protocol),
                     bytes: CACHE_BYTES / 2 + 1,
                     used: 0,
+                    kitty_id: None,
                 },
             );
         }
@@ -1258,10 +1445,15 @@ mod tests {
     #[test]
     fn closing_an_overlay_over_a_sixel_or_iterm_image_asks_for_one_repaint() {
         let mut state = ImageState::default();
+        // Edge false -> true asks for one repaint; steady true asks for none.
+        state.observe_overlay(true, ProtocolType::Iterm2);
+        assert!(state.take_repaint());
         state.observe_overlay(true, ProtocolType::Iterm2);
         assert!(!state.take_repaint());
+        // Edge true -> false asks for one repaint; steady false asks for none.
         state.observe_overlay(false, ProtocolType::Iterm2);
         assert!(state.take_repaint());
+        state.observe_overlay(false, ProtocolType::Iterm2);
         assert!(!state.take_repaint());
         // Kitty placeholders are ordinary cells: no repaint.
         state.observe_overlay(true, ProtocolType::Kitty);
@@ -1293,5 +1485,98 @@ mod tests {
         state.want("x", true);
         state.want("x", true);
         assert_eq!(state.take_wanted(), ["x"]);
+    }
+
+    #[test]
+    fn v14_kitty_lru_eviction_emits_four_a_d_deletes_when_20_images_cycle() {
+        let picker = Picker::halfblocks();
+        let mut state = ImageState::default();
+        for index in 1u32..=20 {
+            let Ok(protocol) =
+                SlicedProtocol::new(&picker, image::DynamicImage::new_rgba8(8, 8), None)
+            else {
+                panic!("protocol build");
+            };
+            state.insert(
+                ImageKey {
+                    asset_id: format!("k{index}"),
+                    revision: None,
+                    cols: 4,
+                    protocol: protocol_code(ProtocolType::Kitty),
+                },
+                Entry {
+                    protocol: Arc::new(protocol),
+                    bytes: 1024,
+                    used: 0,
+                    kitty_id: Some(index),
+                },
+            );
+        }
+        assert_eq!(state.cache.len(), CACHE_ENTRIES);
+        let deletes = state.take_deletes(false);
+        assert_eq!(deletes.len(), 4, "20 - 16 = 4 evicted Kitty entries");
+        for (i, seq) in deletes.iter().enumerate() {
+            let expected = format!("\x1b_Ga=d,d=I,i={}\x1b\\", i + 1);
+            assert_eq!(seq, &expected);
+        }
+        assert!(state.take_deletes(false).is_empty());
+    }
+
+    #[test]
+    fn v14_sixel_iterm_deferred_occlusion_suppresses_raster_and_repaints_on_edges_only() {
+        let mut picker = Picker::halfblocks();
+        picker.set_protocol_type(ProtocolType::Iterm2);
+        let Ok(protocol) = SlicedProtocol::new(&picker, image::DynamicImage::new_rgba8(8, 8), None)
+        else {
+            panic!("iterm2 build");
+        };
+        let thumb = Arc::new(protocol);
+        let img_rect = Rect::new(0, 2, 10, 4);
+        let overlay = Rect::new(4, 3, 20, 6);
+        let mut state = ImageState::default();
+
+        // Frame 1: occluded by overlay -> 0 raster escapes written, repaint edge false -> true fires.
+        let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
+        state.begin_frame();
+        state.deferred.push(DeferredRaster {
+            area: img_rect,
+            first_row: 0,
+            thumb: thumb.clone(),
+            protocol: ProtocolType::Iterm2,
+        });
+        state.flush_deferred(&[overlay], &mut buf);
+        assert!(
+            !buf[(0, 2)].symbol().contains('\x1b'),
+            "occluded iTerm2 raster must not emit escape bytes"
+        );
+        assert!(
+            state.take_repaint(),
+            "edge false -> true must request repaint"
+        );
+
+        // Frame 2: still occluded -> steady true requests 0 repaints.
+        state.begin_frame();
+        state.deferred.push(DeferredRaster {
+            area: img_rect,
+            first_row: 0,
+            thumb: thumb.clone(),
+            protocol: ProtocolType::Iterm2,
+        });
+        state.flush_deferred(&[overlay], &mut buf);
+        assert!(!state.take_repaint(), "steady true must not repaint");
+
+        // Frame 3: overlay closed -> raster emits and edge true -> false requests repaint.
+        state.begin_frame();
+        state.deferred.push(DeferredRaster {
+            area: img_rect,
+            first_row: 0,
+            thumb,
+            protocol: ProtocolType::Iterm2,
+        });
+        state.flush_deferred(&[], &mut buf);
+        assert!(
+            state.take_repaint(),
+            "edge true -> false must request repaint"
+        );
     }
 }

@@ -150,6 +150,7 @@ fn every_host_fixture_line_decodes_to_a_known_frame() {
             "host.meta",
             "host.queue",
             "host.tick",
+            "host.widgets",
             "editor.completions",
             "editor.suggestion",
             "editor.watch",
@@ -419,9 +420,10 @@ fn the_contract_slice_fields_decode() {
 
     assert!(decoded.iter().any(|frame| matches!(frame,
         HostFrame::HostFooter(footer) if footer.state.quota.is_some() && footer.state.chip.is_some())));
-    // The session's work crosses the wire as counts (`TerminalFooterState` `outputs`, `sources`, `agents`, `changes`).
+    // The session's work crosses the wire as counts (`TerminalFooterState` `outputs`, `sources`, `agents`, `changes`, `checklist`).
     assert!(decoded.iter().any(|frame| matches!(frame,
-        HostFrame::HostFooter(footer) if footer.state.agents == Some(FooterAgents { live: 1, done: 3, failed: 1, merge_ready: 1 })
+        HostFrame::HostFooter(footer) if footer.state.agents == Some(FooterAgents { live: 1, done: 3, failed: 1, stopped: 1, merge_ready: 1 })
+            && footer.state.checklist.len() == 5
             && footer.state.changes.as_ref().is_some_and(|changes| changes.plus == 88 && changes.modified == 2)
             && footer.state.outputs.as_ref().and_then(|outputs| outputs.last.as_deref()) == Some("report.md")
             && footer.state.sources == Some(FooterSources { web: 12, files: 31, mcp: 4 }))));
@@ -668,6 +670,7 @@ fn rust_client_frames() -> Vec<ClientFrame> {
             CommandBody::SetThinking {
                 level: ThinkingLevel::parse("high"),
                 persist: false,
+                scope: None,
             },
         ),
     ] {

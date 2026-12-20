@@ -30,18 +30,19 @@ use serde_json::Value;
 
 use crate::protocol::display::{
     DiffBlock, DisplayBlock, ListBlock, ListItem, Outcome, Tone, ToolDisplay, ToolKind, UiState,
-    body_lines, clip, clip_text, is_stopped_summary, output_language, sanitize_terminal_text,
+    body_lines, clip, clip_text, output_language, sanitize_terminal_text,
 };
 use crate::protocol::{ContentBlock, Tool, ToolStatus};
 use crate::store::Cell;
 use crate::text::{
-    WrapOptions, format_duration_precise, line_width, plural, spans_width, str_width, truncate,
-    truncate_line, wrap_line,
+    WrapOptions, format_duration, format_duration_precise, line_width, plural, spans_width,
+    str_width, truncate, truncate_line, wrap_line, wrap_plain,
 };
 use crate::theme::effects::LightOptions;
 use crate::theme::{ColorMode, Token, ToolBand, glyphs};
 use crate::ui::cells::bash::{
-    gutter, join_hint, mark_gutters, ms_duration, overwrite_carriage_returns, sgr_lines, shell_body,
+    gutter, join_hint, mark_gutters, ms_duration, overwrite_carriage_returns, sgr_lines_in,
+    shell_body,
 };
 use crate::ui::cells::diff::{self, LinkSpan, StyledLine};
 use crate::ui::cells::notice::tools_expand;
@@ -84,8 +85,6 @@ const WAIT_SHOW_MS: f64 = 250.0;
 const RESULT_SUMMARY_CHARS: usize = 400;
 /// Characters of one generic argument shown expanded.
 const EXPANDED_VALUE_CHARS: usize = 4096;
-/// The width `hasHiddenContent` draws the reason row at to tell whether expanding shows more of it.
-const REASON_PROBE_WIDTH: usize = 80;
 /// The plain text of a reason list leads with this (`reasonListBlock`).
 const HOST_REASON_LIST_MARK: &str = "\u{21b3} ";
 
@@ -150,14 +149,9 @@ pub fn state(tool: &Tool) -> UiState {
     if outcome.is_some_and(Outcome::is_stopped) {
         return UiState::Stopped;
     }
-    // With an outcome, only one toned as an error is a failure (`error: outcome.tone === "error"`).
-    let failed = outcome.is_none_or(|outcome| outcome.tone == Some(Tone::Error));
-    let summary = clip(outcome_text(tool).unwrap_or(""), RESULT_SUMMARY_CHARS);
-    if failed && is_stopped_summary(&summary) {
-        UiState::Stopped
-    } else {
-        UiState::Failed
-    }
+    // With an outcome, only one toned as an error is a failure (`error: outcome.tone === "error"`); an interruption
+    // is the host's `outcome.stopped` or `notRun`, never read from the words.
+    UiState::Failed
 }
 
 /// Whether a session the client knows has no run (a store before its first snapshot has no session to judge).
@@ -210,7 +204,12 @@ fn light_options(tool: &Tool, state: &UiState, ctx: &Ctx<'_>) -> LightOptions {
 /// `success`. A call that just finished settles from bright back to it. The glyph follows the active mark set (ASCII in
 /// an ASCII locale).
 fn light_span(tool: &Tool, state: &UiState, ctx: &Ctx<'_>) -> Span<'static> {
-    design::state_light(ctx.theme, state, light_options(tool, state, ctx))
+    design::state_light_for(
+        ctx.theme,
+        state,
+        light_options(tool, state, ctx),
+        ctx.focused,
+    )
 }
 
 fn finished(tool: &Tool) -> bool {
@@ -259,7 +258,15 @@ fn time_parts(tool: &Tool, ctx: &Ctx<'_>) -> Vec<String> {
         if let Some(ms) = duration
             && (!finished(tool) || ms >= SHOW_DURATION_MS)
         {
-            parts.push(format_duration_precise(ms_duration(ms)));
+            let coarse_live = !finished(tool)
+                && !(ctx.focused
+                    && crate::ui::accessibility::motion_allowed(ctx)
+                    && ctx.theme.mode != ColorMode::NoColor);
+            parts.push(if coarse_live {
+                format_duration(ms_duration(ms))
+            } else {
+                format_duration_precise(ms_duration(ms))
+            });
         }
     }
     if finished(tool) {
@@ -327,7 +334,7 @@ impl Row {
         if rows.is_empty() {
             Self::gutter(ctx)
         } else {
-            Span::raw(crate::ui::design::space::TOOL_HANG)
+            Span::raw(design::space::hang())
         }
     }
 }
@@ -501,62 +508,111 @@ fn folds_into_header(tool: &Tool, spec: &ResultSpec<'_>) -> bool {
         && matches!(spec.body, Body::None)
 }
 
-fn result_rows(spec: ResultSpec<'_>, ctx: &Ctx<'_>) -> Vec<Row> {
-    let theme = ctx.theme;
-    let summary = spec.summary;
-    let stopped = spec
-        .stopped
-        .unwrap_or(spec.failed && is_stopped_summary(&summary));
-    let error = spec.failed && !stopped;
-    let color = if stopped || error {
-        Token::Error
-    } else {
-        Token::ToolOutput
-    };
-    let summary_color = if stopped || error {
-        color
-    } else {
-        spec.summary_token.unwrap_or(color)
-    };
-    let mut rows: Vec<Row> = Vec::new();
-    if !summary.is_empty() {
-        let wrap = error || stopped;
-        let text = if error && !has_failure_word(&summary) {
-            format!("Error: {summary}")
-        } else if stopped {
-            strip_error_prefix(&summary).to_string()
+/// The colours of a result: its body's, and its summary's. A failed call paints both in the failed state colour, a
+/// stopped one in the stopped state colour (muted, never the error red).
+struct ResultTone {
+    error: bool,
+    stopped: bool,
+    body: Token,
+    summary: Token,
+}
+
+impl ResultTone {
+    fn of(spec: &ResultSpec<'_>) -> Self {
+        let stopped = spec.stopped.unwrap_or(false);
+        let error = spec.failed && !stopped;
+        let body = if stopped {
+            design::state_token(&UiState::Stopped)
+        } else if error {
+            design::state_token(&UiState::Failed)
         } else {
-            summary.clone()
+            Token::ToolOutput
         };
-        let line = match spec.styled_summary {
-            Some(spans) if !error && !stopped => Line::from(spans),
-            _ => Line::from(Span::styled(text, theme.style(summary_color))),
+        let summary = if stopped || error {
+            body
+        } else {
+            spec.summary_token.unwrap_or(body)
         };
-        rows.push(Row {
-            lead: Some(Row::gutter(ctx)),
-            line,
-            wrap,
-            link: None,
-        });
+        Self {
+            error,
+            stopped,
+            body,
+            summary,
+        }
     }
 
-    // The body as styled rows, coloured only where shown by the caller's use.
+    /// Neither failed nor stopped: the body may keep its own highlighting and styled summary.
+    const fn plain(&self) -> bool {
+        !self.error && !self.stopped
+    }
+}
+
+/// The `⎿` summary row: a failure reads `Error: …`, a stopped call drops that prefix; both wrap.
+fn summary_row(
+    summary: &str,
+    styled: Option<Vec<Span<'static>>>,
+    tone: &ResultTone,
+    ctx: &Ctx<'_>,
+) -> Option<Row> {
+    if summary.is_empty() {
+        return None;
+    }
+    let text = if tone.error && !has_failure_word(summary) {
+        format!("Error: {summary}")
+    } else if tone.stopped {
+        strip_error_prefix(summary).to_string()
+    } else {
+        summary.to_string()
+    };
+    let line = match styled {
+        Some(spans) if tone.plain() => Line::from(spans),
+        _ => Line::from(Span::styled(text, ctx.theme.style(tone.summary))),
+    };
+    Some(Row {
+        lead: Some(Row::gutter(ctx)),
+        line,
+        wrap: !tone.plain(),
+        link: None,
+    })
+}
+
+/// A result body as styled lines, with what the budget left out.
+struct ResultBody {
+    lines: Vec<StyledLine>,
+    /// Lines the host counted but did not send (`Body::Count`).
+    counted: usize,
+    /// The body exists but stays folded (`Body::Hidden`).
+    hidden: bool,
+    /// Lines and bytes cut by the open-body budget.
+    omitted: Option<(usize, usize)>,
+}
+
+/// The body as styled rows, coloured only where shown by the caller's use.
+fn result_body(
+    body: Body<'_>,
+    open: bool,
+    preview: Preview,
+    tone: &ResultTone,
+    ctx: &Ctx<'_>,
+) -> ResultBody {
+    let theme = ctx.theme;
+    let color = tone.body;
     let mut counted = 0usize;
-    let hidden_body = matches!(spec.body, Body::Hidden);
+    let hidden = matches!(body, Body::Hidden);
     let mut budget_omitted: Option<(usize, usize)> = None;
-    let body: Vec<StyledLine> = match spec.body {
+    let lines: Vec<StyledLine> = match body {
         Body::None | Body::Hidden => Vec::new(),
         Body::Count(lines) => {
             counted = lines;
             Vec::new()
         }
         Body::Lines(mut lines) => {
-            if spec.open && lines.len() > MAX_BODY_LINES {
+            if open && lines.len() > MAX_BODY_LINES {
                 let omitted_lines = lines.len() - MAX_BODY_LINES;
                 let line_bytes = |l: &StyledLine| {
                     l.line.spans.iter().map(|s| s.content.len()).sum::<usize>() + 1
                 };
-                let omitted_bytes: usize = match spec.preview {
+                let omitted_bytes: usize = match preview {
                     Preview::Tail => {
                         let bytes = lines[..omitted_lines].iter().map(line_bytes).sum();
                         lines.drain(..omitted_lines);
@@ -577,20 +633,21 @@ fn result_rows(spec: ResultSpec<'_>, ctx: &Ctx<'_>) -> Vec<Row> {
             shell,
             language,
         } => {
-            let (clipped, omitted) = clip_body_text(text, spec.preview);
+            let (clipped, omitted) = clip_body_text(text, preview);
             budget_omitted = omitted;
             let shown = if shell {
                 overwrite_carriage_returns(clipped)
             } else {
                 std::borrow::Cow::Borrowed(clipped)
             };
-            if shell && let Some(lines) = sgr_lines(&shown, theme.style(color)) {
+            if shell && let Some(lines) = sgr_lines_in(&shown, theme.style(color), theme.mode) {
                 lines.into_iter().map(StyledLine::plain).collect()
             } else if shell {
                 shell_body(&body_lines(&shown), color, ctx)
             } else {
                 let raw = body_lines(clipped);
-                let painted = (!error && !stopped)
+                let painted = tone
+                    .plain()
                     .then_some(language)
                     .flatten()
                     .map(|language| highlight(&raw.join("\n"), language, ctx))
@@ -607,70 +664,122 @@ fn result_rows(spec: ResultSpec<'_>, ctx: &Ctx<'_>) -> Vec<Row> {
             }
         }
     };
+    ResultBody {
+        lines,
+        counted,
+        hidden,
+        omitted: budget_omitted,
+    }
+}
 
+fn result_rows(spec: ResultSpec<'_>, ctx: &Ctx<'_>) -> Vec<Row> {
+    let tone = ResultTone::of(&spec);
+    let summary_empty = spec.summary.is_empty();
+    let mut rows: Vec<Row> = summary_row(&spec.summary, spec.styled_summary, &tone, ctx)
+        .into_iter()
+        .collect();
+    let body = result_body(spec.body, spec.open, spec.preview, &tone, ctx);
     if spec.open {
-        let notice = budget_omitted.map(|(omitted_lines, omitted_bytes)| {
-            budget_notice_text(omitted_lines, omitted_bytes, spec.preview)
-        });
-        if spec.preview == Preview::Tail
-            && let Some(text) = notice.as_ref()
-        {
-            let lead = Row::lead(&rows, ctx);
-            rows.push(Row {
-                lead: Some(lead),
-                line: Line::from(Span::styled(text.clone(), theme.style(Token::Dim))),
-                wrap: false,
-                link: None,
-            });
-        }
-        for line in body {
-            let lead = Row::lead(&rows, ctx);
-            rows.push(Row {
-                lead: Some(lead),
-                line: line.line,
-                wrap: true,
-                link: line.link,
-            });
-        }
-        if spec.preview == Preview::Head
-            && let Some(text) = notice
-        {
-            let lead = Row::lead(&rows, ctx);
-            rows.push(Row {
-                lead: Some(lead),
-                line: Line::from(Span::styled(text, theme.style(Token::Dim))),
-                wrap: false,
-                link: None,
-            });
-        }
-        if let Some((label, path)) = spec.spill {
-            let meta = &ctx.store.session.meta;
-            let label = sanitize_terminal_text(&label).replace(['\n', '\t'], " ");
-            let shown = clip(&short_path(&path, &meta.cwd, meta.home.as_deref()), 300);
-            rows.push(Row {
-                lead: Some(Span::raw(crate::ui::design::space::TOOL_HANG)),
-                line: Line::from(Span::styled(
-                    format!("{label}: {shown}"),
-                    theme.style(Token::Dim),
-                )),
-                wrap: true,
-                link: Some(LinkSpan {
-                    copy: false,
-                    path,
-                    col: u16::try_from(str_width(&label) + 2).unwrap_or(0),
-                    width: u16::try_from(str_width(&shown)).unwrap_or(0),
-                }),
-            });
-        }
+        open_rows(&mut rows, body, spec.preview, spec.spill, ctx);
         return rows;
     }
+    let folded = CollapsedSpec {
+        summary_empty,
+        total_lines: spec.total_lines,
+        failed: spec.failed,
+        max: spec.max,
+        preview: spec.preview,
+        spills: spec.spill.is_some(),
+    };
+    collapsed_rows(&mut rows, body, &folded, ctx);
+    rows
+}
 
-    // Collapsed: blank lines waste preview rows; they still count as hidden and show when expanded.
-    let omitted_collapsed = budget_omitted.map_or(0, |(lines, _)| lines);
-    let drawn = body.len() + omitted_collapsed;
-    let total = drawn.max(counted).max(spec.total_lines.unwrap_or(0));
-    let filled: Vec<StyledLine> = body.into_iter().filter(|line| !is_blank(line)).collect();
-    let closed = usize::from(summary.is_empty() && filled.len() <= 1);
+/// An expanded result: the budget notice (above a tail, below a head), every body line, then the spill path.
+fn open_rows(
+    rows: &mut Vec<Row>,
+    body: ResultBody,
+    preview: Preview,
+    spill: Option<(String, String)>,
+    ctx: &Ctx<'_>,
+) {
+    let theme = ctx.theme;
+    let notice = body.omitted.map(|(omitted_lines, omitted_bytes)| {
+        budget_notice_text(omitted_lines, omitted_bytes, preview)
+    });
+    let notice_row = |rows: &[Row], text: String| Row {
+        lead: Some(Row::lead(rows, ctx)),
+        line: Line::from(Span::styled(text, theme.style(Token::Dim))),
+        wrap: false,
+        link: None,
+    };
+    if preview == Preview::Tail
+        && let Some(text) = notice.clone()
+    {
+        let row = notice_row(rows, text);
+        rows.push(row);
+    }
+    for line in body.lines {
+        let lead = Row::lead(rows, ctx);
+        rows.push(Row {
+            lead: Some(lead),
+            line: line.line,
+            wrap: true,
+            link: line.link,
+        });
+    }
+    if preview == Preview::Head
+        && let Some(text) = notice
+    {
+        let row = notice_row(rows, text);
+        rows.push(row);
+    }
+    if let Some((label, path)) = spill {
+        let meta = &ctx.store.session.meta;
+        let label = sanitize_terminal_text(&label).replace(['\n', '\t'], " ");
+        let shown = clip(&short_path(&path, &meta.cwd, meta.home.as_deref()), 300);
+        rows.push(Row {
+            lead: Some(Span::raw(design::space::hang())),
+            line: Line::from(Span::styled(
+                format!("{label}: {shown}"),
+                theme.style(Token::Dim),
+            )),
+            wrap: true,
+            link: Some(LinkSpan {
+                copy: false,
+                path,
+                line: None,
+                col: u16::try_from(str_width(&label) + 2).unwrap_or(0),
+                width: u16::try_from(str_width(&shown)).unwrap_or(0),
+            }),
+        });
+    }
+}
+
+/// What a collapsed result needs of its spec once the summary and body are taken.
+struct CollapsedSpec {
+    summary_empty: bool,
+    total_lines: Option<usize>,
+    failed: bool,
+    max: Option<usize>,
+    preview: Preview,
+    spills: bool,
+}
+
+/// A collapsed result: a few non-blank preview lines and the `… +N lines` expand hint (blank lines waste preview
+/// rows; they still count as hidden and show when expanded).
+fn collapsed_rows(rows: &mut Vec<Row>, body: ResultBody, spec: &CollapsedSpec, ctx: &Ctx<'_>) {
+    let theme = ctx.theme;
+    let hidden_body = body.hidden;
+    let omitted_collapsed = body.omitted.map_or(0, |(lines, _)| lines);
+    let drawn = body.lines.len() + omitted_collapsed;
+    let total = drawn.max(body.counted).max(spec.total_lines.unwrap_or(0));
+    let filled: Vec<StyledLine> = body
+        .lines
+        .into_iter()
+        .filter(|line| !is_blank(line))
+        .collect();
+    let closed = usize::from(spec.summary_empty && filled.len() <= 1);
     let max = spec.max.unwrap_or(if spec.failed {
         TOOL_PREVIEW_LINES
     } else {
@@ -693,11 +802,11 @@ fn result_rows(spec: ResultSpec<'_>, ctx: &Ctx<'_>) -> Vec<Row> {
     let folded = hidden_body || hidden > 0;
     let hint = tools_expand(ctx, "expand");
     let appends_hint = if max == 0 {
-        folded || spec.spill.is_some()
+        folded || spec.spills
     } else {
-        !folded && spec.spill.is_some()
+        !folded && spec.spills
     };
-    if !summary.is_empty()
+    if !spec.summary_empty
         && appends_hint
         && !hint.is_empty()
         && let Some(first) = rows.first_mut()
@@ -707,8 +816,8 @@ fn result_rows(spec: ResultSpec<'_>, ctx: &Ctx<'_>) -> Vec<Row> {
             .spans
             .push(Span::styled(format!(" {hint}"), theme.style(Token::Dim)));
     }
-    if max == 0 && !summary.is_empty() {
-        return rows;
+    if max == 0 && !spec.summary_empty {
+        return;
     }
     let hidden_text = match spec.preview {
         Preview::Tail => format!(
@@ -727,11 +836,11 @@ fn result_rows(spec: ResultSpec<'_>, ctx: &Ctx<'_>) -> Vec<Row> {
         link: None,
     };
     if folded && spec.preview == Preview::Tail {
-        let row = hint_row(&rows);
+        let row = hint_row(rows);
         rows.push(row);
     }
     for line in shown {
-        let lead = Row::lead(&rows, ctx);
+        let lead = Row::lead(rows, ctx);
         rows.push(Row {
             lead: Some(lead),
             line: line.line,
@@ -740,10 +849,9 @@ fn result_rows(spec: ResultSpec<'_>, ctx: &Ctx<'_>) -> Vec<Row> {
         });
     }
     if folded && spec.preview == Preview::Head {
-        let row = hint_row(&rows);
+        let row = hint_row(rows);
         rows.push(row);
     }
-    rows
 }
 
 /// Draws rows at `width`: a row that does not wrap is cut with `…`; a wrapping row hangs under its lead. Returns the
@@ -760,9 +868,9 @@ fn draw_rows(rows: Vec<Row>, width: usize) -> (Vec<Line<'static>>, Vec<(usize, L
                 vec![
                     row.lead
                         .clone()
-                        .unwrap_or_else(|| Span::raw(crate::ui::design::space::TOOL_HANG)),
+                        .unwrap_or_else(|| Span::raw(design::space::hang())),
                 ],
-                vec![Span::raw(crate::ui::design::space::TOOL_HANG)],
+                vec![Span::raw(design::space::hang())],
             );
             let wrapped_rows = wrap_line(&row.line, width_u16, &options);
             let mut row_metas = Vec::new();
@@ -779,7 +887,7 @@ fn draw_rows(rows: Vec<Row>, width: usize) -> (Vec<Line<'static>>, Vec<(usize, L
                     let row_lead = if idx == 0 {
                         lead_width
                     } else {
-                        crate::ui::design::space::TOOL_HANG.len()
+                        design::space::gutter_width()
                     };
                     let total = if measured > width {
                         line_width(&fitted)
@@ -791,31 +899,38 @@ fn draw_rows(rows: Vec<Row>, width: usize) -> (Vec<Line<'static>>, Vec<(usize, L
                 lines.push(fitted);
             }
             if let Some(link) = row.link {
-                let mut rem_start = usize::from(link.col);
-                let mut rem_len = usize::from(link.width);
-                for (r_idx, row_lead, content_w) in row_metas {
-                    if rem_len == 0 {
-                        break;
+                if link.copy && link.width == 0 {
+                    for (r_idx, row_lead, _) in row_metas {
+                        links.push((r_idx, link.clone(), u16::try_from(row_lead).unwrap_or(0)));
                     }
-                    if rem_start >= content_w {
-                        rem_start -= content_w;
-                        continue;
+                } else {
+                    let mut rem_start = usize::from(link.col);
+                    let mut rem_len = usize::from(link.width);
+                    for (r_idx, row_lead, content_w) in row_metas {
+                        if rem_len == 0 {
+                            break;
+                        }
+                        if rem_start >= content_w {
+                            rem_start -= content_w;
+                            continue;
+                        }
+                        let take = rem_len.min(content_w - rem_start);
+                        if take > 0 {
+                            links.push((
+                                r_idx,
+                                LinkSpan {
+                                    copy: link.copy,
+                                    path: link.path.clone(),
+                                    line: link.line,
+                                    col: u16::try_from(rem_start).unwrap_or(u16::MAX),
+                                    width: u16::try_from(take).unwrap_or(u16::MAX),
+                                },
+                                u16::try_from(row_lead).unwrap_or(0),
+                            ));
+                        }
+                        rem_len -= take;
+                        rem_start = 0;
                     }
-                    let take = rem_len.min(content_w - rem_start);
-                    if take > 0 {
-                        links.push((
-                            r_idx,
-                            LinkSpan {
-                                copy: link.copy,
-                                path: link.path.clone(),
-                                col: u16::try_from(rem_start).unwrap_or(u16::MAX),
-                                width: u16::try_from(take).unwrap_or(u16::MAX),
-                            },
-                            u16::try_from(row_lead).unwrap_or(0),
-                        ));
-                    }
-                    rem_len -= take;
-                    rem_start = 0;
                 }
             }
         } else {
@@ -833,10 +948,6 @@ fn draw_rows(rows: Vec<Row>, width: usize) -> (Vec<Line<'static>>, Vec<(usize, L
 // ---------------------------------------------------------------------------------------------------------------
 // Blocks of a ToolDisplay
 // ---------------------------------------------------------------------------------------------------------------
-
-fn tone_token(tone: Option<&Tone>) -> Token {
-    crate::ui::design::tone_token(tone, Token::ToolOutput)
-}
 
 fn resolved_text<'a>(
     text: &'a str,
@@ -877,7 +988,7 @@ fn plain_lines(text: &str, token: Token, ctx: &Ctx<'_>) -> Vec<StyledLine> {
         .split('\n')
         .map(|line| {
             StyledLine::plain(Line::from(Span::styled(
-                line.replace('\t', "   "),
+                crate::text::expand_tabs(line, crate::text::TAB_STOP).into_owned(),
                 ctx.theme.style(token),
             )))
         })
@@ -899,7 +1010,7 @@ fn list_item_lines(item: &ListItem, ctx: &Ctx<'_>) -> Vec<StyledLine> {
     }
     spans.push(Span::styled(
         clip(&item.text, 300),
-        theme.style(tone_token(item.tone.as_ref())),
+        theme.style(design::tone_token(item.tone.as_ref(), Token::ToolOutput)),
     ));
     let mut lines = vec![StyledLine::plain(Line::from(spans))];
     if let Some(detail) = &item.detail {
@@ -968,7 +1079,7 @@ fn block_body(block: &DisplayBlock, ctx: &Ctx<'_>, markdown_width: u16) -> Vec<S
         }
         DisplayBlock::Text(text) => plain_lines(
             resolved_text(&text.text, text.full.as_ref(), ctx),
-            tone_token(text.tone.as_ref()),
+            design::tone_token(text.tone.as_ref(), Token::ToolOutput),
             ctx,
         ),
         DisplayBlock::Markdown(block) => {
@@ -984,16 +1095,31 @@ fn block_body(block: &DisplayBlock, ctx: &Ctx<'_>, markdown_width: u16) -> Vec<S
             );
             let mut lines: Vec<StyledLine> =
                 rendered.lines.into_iter().map(StyledLine::plain).collect();
-            // A code fence's `[copy]` button stays a click target; its header row is no text to copy.
+            // A code fence's `[copy]` button stays a click target; its header row is no text to copy (including on
+            // narrow widths where `[copy]` does not fit and only `rendered.opaque_rows` marks the fence header).
             for region in rendered.regions {
                 if let (Target::CopyCode(code), Some(line)) =
                     (region.target, lines.get_mut(region.row))
                 {
                     line.link = Some(LinkSpan {
                         copy: true,
-                        path: code,
+                        path: code.to_string(),
+                        line: None,
                         col: region.col,
                         width: region.width,
+                    });
+                }
+            }
+            for row in rendered.opaque_rows {
+                if let Some(line) = lines.get_mut(row)
+                    && line.link.is_none()
+                {
+                    line.link = Some(LinkSpan {
+                        copy: true,
+                        path: String::new(),
+                        line: None,
+                        col: 0,
+                        width: 0,
                     });
                 }
             }
@@ -1143,7 +1269,7 @@ fn display_spec<'a>(tool: &Tool, display: &ToolDisplay, open: bool) -> ResultSpe
     let tone_of_outcome = outcome.and_then(|outcome| outcome.tone.as_ref());
     let summary_token = tone_of_outcome
         .filter(|tone| **tone != Tone::Error)
-        .map(|tone| tone_token(Some(tone)));
+        .map(|tone| design::tone_token(Some(tone), Token::ToolOutput));
     // With an outcome the row failed only when it is toned as an error (`error: outcome.tone === "error"`).
     let failed = outcome.map_or(tool.status == ToolStatus::Failed, |outcome| {
         outcome.tone == Some(Tone::Error)
@@ -1242,7 +1368,7 @@ fn display_result<'a>(
         return spec;
     }
     let markdown_width =
-        u16::try_from(inner.saturating_sub(crate::ui::design::space::TOOL_HANG.len())).unwrap_or(1);
+        u16::try_from(inner.saturating_sub(design::space::gutter_width())).unwrap_or(1);
     let lines: Vec<StyledLine> = shown
         .iter()
         .flat_map(|block| block_body(block, ctx, markdown_width))
@@ -1357,7 +1483,7 @@ fn note_rows(notes: &[String], ctx: &Ctx<'_>, width: usize) -> Vec<Line<'static>
         .flat_map(|note| {
             sanitize_terminal_text(note)
                 .split('\n')
-                .map(|line| line.replace('\t', "   "))
+                .map(|line| crate::text::expand_tabs(line, crate::text::TAB_STOP).into_owned())
                 .collect::<Vec<_>>()
         })
         .flat_map(|line| {
@@ -1372,8 +1498,8 @@ fn note_rows(notes: &[String], ctx: &Ctx<'_>, width: usize) -> Vec<Line<'static>
 }
 
 /// Whether expanding the card shows more (`hasHiddenContent`): any result, a call's own arguments, a reason row the
-/// one-line view cuts (Node draws it at 80 columns to tell), or sub-lines folded behind their count.
-pub fn has_hidden_content(tool: &Tool) -> bool {
+/// one-line view cuts at the actual render `width`, or sub-lines folded behind their count.
+pub fn has_hidden_content(tool: &Tool, width: usize) -> bool {
     if has_result(tool) || has_args(tool) {
         return true;
     }
@@ -1387,13 +1513,13 @@ pub fn has_hidden_content(tool: &Tool) -> bool {
                         let (lead, detail) = reason_item_parts(item);
                         item.tone == Some(Tone::Muted)
                             || str_width(&lead) + detail.as_deref().map_or(0, str_width)
-                                > REASON_PROBE_WIDTH.saturating_sub(2)
+                                > width.saturating_sub(2)
                     })
             }
             None => display
                 .reason
                 .as_deref()
-                .is_some_and(|reason| reason_is_cut(reason, REASON_PROBE_WIDTH)),
+                .is_some_and(|reason| reason_is_cut(reason, width)),
         };
         display.subjects.len() > COLLAPSED_SUB_LINES + 1 || reasons_cut
     })
@@ -1612,7 +1738,7 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
             let lead = if result_lines.is_empty() {
                 Span::styled(gutter(), ctx.theme.style(Token::Dim))
             } else {
-                Span::raw(crate::ui::design::space::TOOL_HANG)
+                Span::raw(design::space::hang())
             };
             let (loader_lines, _) = draw_rows(
                 vec![Row {
@@ -1672,9 +1798,8 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
     }) = deferred_rich
     {
         let markdown_width =
-            u16::try_from(inner.saturating_sub(crate::ui::design::space::TOOL_HANG.len()))
-                .unwrap_or(1);
-        let rich_col = u16::try_from(pad + crate::ui::design::space::TOOL_HANG.len()).unwrap_or(0);
+            u16::try_from(inner.saturating_sub(design::space::gutter_width())).unwrap_or(1);
+        let rich_col = u16::try_from(pad + design::space::gutter_width()).unwrap_or(0);
         let rich_width = width
             .saturating_sub(rich_col.saturating_add(u16::try_from(pad).unwrap_or(0)))
             .max(1);
@@ -1701,7 +1826,7 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
                         emitted_result = true;
                         Span::styled(gutter(), ctx.theme.style(Token::Dim))
                     } else {
-                        Span::raw(crate::ui::design::space::TOOL_HANG)
+                        Span::raw(design::space::hang())
                     };
                     rows.push(Row {
                         lead: Some(lead),
@@ -1729,7 +1854,7 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
             let label = sanitize_terminal_text(&label).replace(['\n', '\t'], " ");
             let shown_path = clip(&short_path(&path, &meta.cwd, meta.home.as_deref()), 300);
             let spill_row = Row {
-                lead: Some(Span::raw(crate::ui::design::space::TOOL_HANG)),
+                lead: Some(Span::raw(design::space::hang())),
                 line: Line::from(Span::styled(
                     format!("{label}: {shown_path}"),
                     ctx.theme.style(Token::Dim),
@@ -1738,6 +1863,7 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
                 link: Some(LinkSpan {
                     copy: false,
                     path,
+                    line: None,
                     col: u16::try_from(str_width(&label) + 2).unwrap_or(0),
                     width: u16::try_from(str_width(&shown_path)).unwrap_or(0),
                 }),
@@ -1774,25 +1900,54 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
         None
     };
 
-    // Images of the result: a spacer row, then one block per image, when the terminal shows them.
+    push_images(&mut layout, tool, ctx, width);
+    let toggles = progress_folds || has_hidden_content(tool, inner);
+    push_regions(&mut layout, cell, pad, toggles, links, header_path);
+    layout
+}
+
+/// Images of the result: a spacer row, then one block per image when the terminal shows them, or a dim
+/// `[Image attachment: <mime>]` fallback when images are disabled or unsupported.
+fn push_images(layout: &mut CellLayout, tool: &Tool, ctx: &Ctx<'_>, width: u16) {
     let settings = &ctx.store.session.meta.settings;
-    if settings.show_images && ctx.store.session.meta.terminal.images {
-        for block in tool.data.content.iter().flatten() {
-            if let ContentBlock::Image(image) = block {
-                let rich = RichBlock::Image(ImageBlock {
-                    text: block.plain_text(),
-                    asset: image.asset.clone(),
-                    pixel_width: None,
-                    pixel_height: None,
-                });
-                let height = crate::ui::accessibility::rich_height(ctx, &rich, width);
-                layout.lines.push(Line::default());
-                layout.push_block(rich, height);
+    let can_show = settings.show_images && ctx.store.session.meta.terminal.images;
+    let pad = design::output_pad(ctx, width);
+    for block in tool.data.content.iter().flatten() {
+        if let ContentBlock::Image(image) = block {
+            if !can_show {
+                let text = format!("[Image attachment: {}]", image.asset.mime_type);
+                let lines = wrap_plain(
+                    &sanitize_terminal_text(&text),
+                    ctx.theme.style(Token::Dim),
+                    width.saturating_sub(pad).max(1),
+                    &WrapOptions::indent(Span::raw(" ".repeat(usize::from(pad)))),
+                );
+                layout.lines.extend(lines);
+                continue;
             }
+            let rich = RichBlock::Image(ImageBlock {
+                text: block.plain_text(),
+                asset: image.asset.clone(),
+                pixel_width: None,
+                pixel_height: None,
+            });
+            let height = crate::ui::accessibility::rich_height(ctx, &rich, width);
+            layout.lines.push(Line::default());
+            layout.push_block(rich, height);
         }
     }
+}
 
-    let toggles = progress_folds || has_hidden_content(tool);
+/// The click regions of a tool cell: the fold toggle on every row (the header's on top, with a hover band), each
+/// path or copy link, and the summary's path over the header toggle.
+fn push_regions(
+    layout: &mut CellLayout,
+    cell: &Cell,
+    pad: usize,
+    toggles: bool,
+    links: Vec<(usize, LinkSpan, u16)>,
+    header_path: Option<LinkSpan>,
+) {
     if toggles {
         let rows = layout.lines.len();
         for row in 1..rows {
@@ -1801,12 +1956,17 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
     }
     for (row, link, lead) in links {
         let target = if link.copy {
-            layout.opaque_rows.push(row);
-            Target::CopyCode(link.path)
+            if !layout.opaque_rows.contains(&row) {
+                layout.opaque_rows.push(row);
+            }
+            if link.width == 0 {
+                continue;
+            }
+            Target::CopyCode(std::sync::Arc::from(link.path))
         } else {
             Target::Path {
                 path: link.path,
-                line: None,
+                line: link.line,
             }
         };
         layout.push_region(CellRegion {
@@ -1835,13 +1995,12 @@ pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout
             width: link.width,
             target: Target::Path {
                 path: link.path,
-                line: None,
+                line: link.line,
             },
             hover: HoverStyle::Underline,
             tooltip: None,
         });
     }
-    layout
 }
 
 /// The header row as [`layout`] draws it for this frame: what the layout cache swaps in on an animation tick
@@ -1865,7 +2024,7 @@ pub fn animated_rows(
         let lead = if uses_gutter {
             Span::styled(gutter(), ctx.theme.style(Token::Dim))
         } else {
-            Span::raw(crate::ui::design::space::TOOL_HANG)
+            Span::raw(design::space::hang())
         };
         let (mut loader_lines, _) = draw_rows(
             vec![Row {
@@ -1920,7 +2079,7 @@ pub fn animation(tool: &Tool, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
     if tool.status == ToolStatus::Running && run_is_over(ctx) {
         return None;
     }
-    let interval = glyphs::SPINNER_INTERVAL.as_millis() as f64;
+    let interval = glyphs::decor_every(ctx.focused, glyphs::SPINNER_INTERVAL).as_millis() as f64;
     let slowed = |next: Duration| {
         if ctx.focused {
             next

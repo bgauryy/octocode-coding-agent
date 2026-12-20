@@ -3,7 +3,7 @@ import { afterEach, describe, it } from "node:test";
 import { Editor } from "../src/components/editor.ts";
 import { KeybindingsManager, setKeybindings, TUI_KEYBINDINGS } from "../src/keybindings.ts";
 import { setKittyProtocolActive } from "../src/keys/state.ts";
-import { TuiMainScreen } from "../src/tui-main-screen.ts";
+import { createStubTui } from "./stub-tui.ts";
 import { defaultEditorTheme } from "./test-themes.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
@@ -14,7 +14,7 @@ afterEach(() => {
 
 function run(sequence: string, kitty: boolean): { text: string; submitted: string[] } {
 	setKittyProtocolActive(kitty);
-	const editor = new Editor(new TuiMainScreen(new VirtualTerminal()), defaultEditorTheme);
+	const editor = new Editor(createStubTui(new VirtualTerminal()), defaultEditorTheme);
 	const submitted: string[] = [];
 	editor.onSubmit = (text) => submitted.push(text);
 	editor.handleInput("a");

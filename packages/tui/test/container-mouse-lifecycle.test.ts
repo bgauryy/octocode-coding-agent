@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { Container, type Component, type TuiMouseEvent } from "../src/tui.ts";
+import { Container, type Component, type TuiMouseEvent } from "../src/tui/exports.ts";
 
 const click: TuiMouseEvent = {
 	type: "click",

@@ -6,9 +6,11 @@
 //! `holdQueuedInput` / `releaseQueuedInput`, remove and move use `remove_queued` and `move_queued`. The editor binds Up
 //! on an empty editor to `open_list` and Alt+Up to `restore_last`; both return an `Action` for its key outcome.
 
+use std::cell::Cell;
+
 use crate::ui::design::Stress as _;
 use ratatui::buffer::Buffer;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Widget};
@@ -274,6 +276,8 @@ pub struct QueueListLayer {
     /// A hold was requested for this message and its answer is awaited.
     pending_edit: Option<(String, usize)>,
     editing: Option<Editing>,
+    /// Last rendered inner edit width (from `area.width`), avoiding `store.app.cols`.
+    edit_width: Cell<usize>,
 }
 
 impl QueueListLayer {
@@ -286,6 +290,7 @@ impl QueueListLayer {
             placed: false,
             pending_edit: None,
             editing: None,
+            edit_width: Cell::new(0),
         }
     }
 
@@ -332,47 +337,82 @@ impl QueueListLayer {
         }))
     }
 
-    fn handle_edit_key(&mut self, key: &KeyEvent, width: usize) -> KeyOutcome {
+    fn handle_edit_key(&mut self, key: &KeyEvent, store: &Store, width: usize) -> KeyOutcome {
+        if key.kind == KeyEventKind::Release {
+            return KeyOutcome::consumed();
+        }
         let Some(editing) = self.editing.as_mut() else {
             return KeyOutcome::consumed();
         };
+        let keymap = &store.keymap;
+        if keymap.command(KeyContext::List, key) == Some(cmd::SELECT_CANCEL)
+            || key.code == KeyCode::Esc
+        {
+            return self.finish_edit(None);
+        }
         let shifted = key
             .modifiers
             .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT);
+        let ctrl_j = key.code == KeyCode::Char('j') && key.modifiers == KeyModifiers::CONTROL;
+        if ctrl_j || (key.code == KeyCode::Enter && shifted) {
+            editing.edit.insert_char('\n');
+            return KeyOutcome::consumed();
+        }
+        if let Some(command) = keymap.command(KeyContext::Editor, key) {
+            match command {
+                cmd::SUBMIT => {
+                    let text = editing.edit.take();
+                    return self.finish_edit(Some(text));
+                }
+                cmd::NEW_LINE => editing.edit.insert_char('\n'),
+                cmd::CURSOR_LEFT => editing.edit.move_left(),
+                cmd::CURSOR_RIGHT => editing.edit.move_right(),
+                cmd::WORD_LEFT => editing.edit.move_word_left(),
+                cmd::WORD_RIGHT => editing.edit.move_word_right(),
+                cmd::LINE_START => editing.edit.move_home(),
+                cmd::LINE_END => editing.edit.move_end(),
+                cmd::CURSOR_UP => {
+                    if !editing.edit.move_vertical(-1, width) {
+                        editing.edit.move_home();
+                    }
+                }
+                cmd::CURSOR_DOWN => {
+                    if !editing.edit.move_vertical(1, width) {
+                        editing.edit.move_end();
+                    }
+                }
+                cmd::DELETE_BACK => {
+                    editing.edit.backspace();
+                }
+                cmd::DELETE_FORWARD => {
+                    editing.edit.delete();
+                }
+                cmd::DELETE_WORD_BACK => {
+                    editing.edit.kill_word_back();
+                }
+                cmd::DELETE_WORD_FORWARD => {
+                    editing.edit.kill_word_forward();
+                }
+                cmd::DELETE_TO_LINE_START => {
+                    editing.edit.kill_to_line_start();
+                }
+                cmd::DELETE_TO_LINE_END => {
+                    editing.edit.kill_to_line_end();
+                }
+                _ => {}
+            }
+            return KeyOutcome::consumed();
+        }
         match key.code {
-            KeyCode::Esc => return self.finish_edit(None),
-            KeyCode::Enter if shifted => editing.edit.insert_char('\n'),
             KeyCode::Enter => {
                 let text = editing.edit.take();
                 return self.finish_edit(Some(text));
             }
-            KeyCode::Backspace => {
-                editing.edit.backspace();
-            }
-            KeyCode::Delete => {
-                editing.edit.delete();
-            }
-            KeyCode::Left => editing.edit.move_left(),
-            KeyCode::Right => editing.edit.move_right(),
-            KeyCode::Home => editing.edit.move_home(),
-            KeyCode::End => editing.edit.move_end(),
-            KeyCode::Up => {
-                if !editing.edit.move_vertical(-1, width) {
-                    editing.edit.move_home();
-                }
-            }
-            KeyCode::Down => {
-                if !editing.edit.move_vertical(1, width) {
-                    editing.edit.move_end();
-                }
-            }
-            KeyCode::Char('j') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                editing.edit.insert_char('\n');
-            }
             KeyCode::Char(ch)
                 if !key
                     .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                    && !ch.is_control() =>
             {
                 editing.edit.insert_char(ch);
             }
@@ -397,7 +437,8 @@ impl QueueListLayer {
         let wrapped = edit.visual_lines(inner);
         let cursor_row = locate(&wrapped, edit.cursor());
         let cursor_col = wrapped.get(cursor_row).map_or(0, |row| {
-            str_width(&edit.text()[row.start..edit.cursor().clamp(row.start, row.end)])
+            let before = &edit.text()[row.start..edit.cursor().clamp(row.start, row.end)];
+            str_width(&plain_row(&before.replace('\t', " ")))
         });
         let (visible, spare) = body_rows(usize::from(rect.height), EDIT_ROWS, 5);
         let (hints_row, title_row, note_row, bottom_rule, top_rule) =
@@ -455,10 +496,20 @@ impl QueueListLayer {
                 let x = rect
                     .x
                     .saturating_add(1)
-                    .saturating_add(u16::try_from(cursor_col).unwrap_or(u16::MAX));
-                view.cursor = Some(CursorRequest {
-                    position: Position::new(x.min(rect.right().saturating_sub(1)), y),
-                });
+                    .saturating_add(u16::try_from(cursor_col).unwrap_or(u16::MAX))
+                    .min(rect.right().saturating_sub(1));
+                let hardware = ctx.focused && ctx.store.session.meta.settings.show_hardware_cursor;
+                if !hardware && buf.area.contains(Position::new(x, y)) {
+                    let style = buf[(x, y)]
+                        .style()
+                        .emphasize(crate::ui::design::Emphasis::Reverse);
+                    buf[(x, y)].set_style(style);
+                }
+                if ctx.focused {
+                    view.cursor = Some(CursorRequest {
+                        position: Position::new(x, y),
+                    });
+                }
             }
         }
         if hints_row {
@@ -524,6 +575,7 @@ impl Component for QueueListLayer {
         Clear.render(rect, buf);
         let width = usize::from(rect.width);
         if let Some(editing) = &self.editing {
+            self.edit_width.set(width.saturating_sub(2).max(1));
             Self::render_edit(ctx, editing, rect, buf, view);
             return;
         }
@@ -698,7 +750,11 @@ impl Component for QueueListLayer {
 impl Layer for QueueListLayer {
     fn handle_key(&mut self, key: &KeyEvent, store: &Store) -> KeyOutcome {
         if self.editing.is_some() {
-            return self.handle_edit_key(key, usize::from(store.app.cols.saturating_sub(2)).max(1));
+            let width = match self.edit_width.get() {
+                0 => usize::from(store.app.cols.saturating_sub(2)).max(1),
+                w => w,
+            };
+            return self.handle_edit_key(key, store, width);
         }
         let id = self.id;
         let close = move || KeyOutcome::action(Action::Overlay(OverlayAction::Close(id)));

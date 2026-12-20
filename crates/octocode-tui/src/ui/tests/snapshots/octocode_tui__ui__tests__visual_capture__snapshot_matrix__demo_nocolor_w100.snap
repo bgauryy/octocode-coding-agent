@@ -2,6 +2,7 @@
 source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
 expression: text
 ---
+|v1.3.0 beta · demo-model · report issues: github.com/bgauryy/octocodecode/issues|
 |▎|
 |▎Show me a tool card, a diff and some Markdown.|
 |▎|
@@ -32,7 +33,6 @@ expression: text
 ||
 | ● Read(Cargo.toml)|
 |   ⎿  … +3 lines (ctrl+o or click to expand)|
-||
 |╭── octocode ──────────────────────────────────────────────────────────────────────────────────────╮|
 |│                                                                                                  │|
 |╰──────────────────────────────────────────────────────────────────────────────────────────────────╯|

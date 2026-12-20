@@ -13,9 +13,12 @@
 //! The output gate (`Gate`): while more than `HIGH_WATER` bytes are queued for the terminal, frames wait (retrying every
 //! `RETRY`) until the queue falls under `LOW_WATER`; pointer frames wait the same way.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+#[cfg(test)]
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
 #[cfg(test)]
@@ -27,6 +30,8 @@ pub const MAX_FPS: u32 = 120;
 pub const POINTER_FPS: u32 = 60;
 /// The least time between streamed frames, from the end of the last frame's write (`MIN_RENDER_INTERVAL_MS`).
 pub const STREAM_INTERVAL: Duration = Duration::from_millis(25);
+/// The least time between streamed frames while the terminal is unfocused.
+pub const UNFOCUSED_STREAM_INTERVAL: Duration = Duration::from_millis(250);
 /// Queued output that holds frames back (`highWaterBytes`).
 pub const HIGH_WATER: usize = 256 * 1024;
 /// Queued output under which held frames go again (`lowWaterBytes`).
@@ -45,18 +50,27 @@ enum Request {
     At(Instant),
 }
 
+/// Scheduling interface shared by `InlineFrameDriver` (production single-thread loop) and `FrameRequester` (tests).
+pub trait FrameSchedule {
+    fn schedule_frame(&mut self);
+    fn schedule_frame_in(&mut self, delay: Duration);
+    fn schedule_resize_in(&mut self, delay: Duration) {
+        self.schedule_frame_in(delay);
+    }
+}
+
+#[cfg(test)]
 #[derive(Debug, Default)]
 struct Pending {
     now: Option<Instant>,
     pointer: Option<Instant>,
     stream: Option<Instant>,
     at: Option<Instant>,
-    /// Tracks whether the latest `Now` vs `Pointer` request sets `pointer` to `false` or `true`.
-    pointer_override: Option<bool>,
     drawn: Option<Instant>,
     closed: bool,
 }
 
+#[cfg(test)]
 impl Pending {
     fn has_work(&self) -> bool {
         self.now.is_some()
@@ -67,12 +81,14 @@ impl Pending {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug)]
 struct Shared {
     pending: Mutex<Pending>,
     notify: Notify,
 }
 
+#[cfg(test)]
 impl Shared {
     fn new() -> Self {
         Self {
@@ -86,11 +102,13 @@ impl Shared {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug)]
 struct RequesterInner {
     shared: Arc<Shared>,
 }
 
+#[cfg(test)]
 impl Drop for RequesterInner {
     fn drop(&mut self) {
         self.shared.lock().closed = true;
@@ -99,39 +117,18 @@ impl Drop for RequesterInner {
 }
 
 /// Schedules draws in O(1) memory regardless of request burst rate.
+#[cfg(test)]
 #[derive(Debug, Clone)]
 pub struct FrameRequester {
     inner: Arc<RequesterInner>,
 }
 
+#[cfg(test)]
 impl FrameRequester {
     /// A requester without an output gate, and the bounded receiver that gets one `()` per due frame.
     #[cfg(test)]
     pub fn start() -> (Self, mpsc::Receiver<()>) {
         Self::start_gated(Arc::new(|| (0, None)))
-    }
-
-    /// An inline requester driven directly by the event loop's `select!` (no extra Tokio task or mpsc ping-pong).
-    pub fn start_inline(gate: Gate) -> (Self, InlineFrameDriver) {
-        let shared = Arc::new(Shared::new());
-        let driver = InlineFrameDriver {
-            scheduler: FrameScheduler {
-                shared: Arc::clone(&shared),
-                draw_tx: None,
-                gate,
-                deadline: None,
-                pointer: false,
-                last_start: None,
-                last_end: None,
-                held: false,
-            },
-        };
-        (
-            Self {
-                inner: Arc::new(RequesterInner { shared }),
-            },
-            driver,
-        )
     }
 
     /// A requester whose frames wait at the output gate `gate`.
@@ -145,7 +142,6 @@ impl FrameRequester {
                 draw_tx: Some(draw_tx),
                 gate,
                 deadline: None,
-                pointer: false,
                 last_start: None,
                 last_end: None,
                 held: false,
@@ -160,6 +156,7 @@ impl FrameRequester {
         )
     }
 
+    #[cfg(test)]
     fn send(&self, request: Request) {
         let now = Instant::now();
         {
@@ -167,11 +164,9 @@ impl FrameRequester {
             match request {
                 Request::Now => {
                     pending.now = Some(pending.now.map_or(now, |prev| prev.min(now)));
-                    pending.pointer_override = Some(false);
                 }
                 Request::Pointer => {
                     pending.pointer = Some(pending.pointer.map_or(now, |prev| prev.min(now)));
-                    pending.pointer_override = Some(true);
                 }
                 Request::Stream => {
                     pending.stream = Some(pending.stream.map_or(now, |prev| prev.min(now)));
@@ -185,73 +180,219 @@ impl FrameRequester {
     }
 
     /// Draw as soon as the rate cap allows (keys, focus, a paste).
+    #[cfg(test)]
     pub fn schedule_frame(&self) {
         self.send(Request::Now);
     }
 
     /// Draw for pointer input, at most `POINTER_FPS` times a second.
+    #[cfg(test)]
     pub fn schedule_pointer(&self) {
         self.send(Request::Pointer);
     }
 
     /// Draw for streamed content, no sooner than `STREAM_INTERVAL` after the last frame.
+    #[cfg(test)]
     pub fn schedule_stream(&self) {
         self.send(Request::Stream);
     }
 
     /// Draw `delay` from now (an earlier pending request wins).
+    #[cfg(test)]
     pub fn schedule_frame_in(&self, delay: Duration) {
         self.send(Request::At(Instant::now() + delay));
     }
 
     /// The frame asked for was drawn and its bytes queued: the streaming interval counts from now.
+    #[cfg(test)]
     pub fn drawn(&self) {
         self.inner.shared.lock().drawn = Some(Instant::now());
         self.inner.shared.notify.notify_one();
     }
 }
 
-/// Drives frame pacing inline inside the event loop's own `select!` without spawning a second Tokio task.
+#[cfg(test)]
+impl FrameSchedule for &FrameRequester {
+    fn schedule_frame(&mut self) {
+        FrameRequester::schedule_frame(self);
+    }
+
+    fn schedule_frame_in(&mut self, delay: Duration) {
+        FrameRequester::schedule_frame_in(self, delay);
+    }
+}
+
+/// Drives frame pacing inline inside the single-threaded event loop's `select!` using plain struct fields
+/// (no `Mutex` or `Notify` on the hot loop), parameterized by terminal focus (`25 ms` focused / `250 ms` unfocused).
 pub struct InlineFrameDriver {
-    scheduler: FrameScheduler,
+    gate: Gate,
+    deadline: Option<Instant>,
+    /// Separate resize deadline so trailing burst resizes can postpone up to `RESIZE_MAX_WAIT` without firing
+    /// stale intermediate wakeups.
+    resize_deadline: Option<Instant>,
+    last_start: Option<Instant>,
+    last_end: Option<Instant>,
+    /// The output gate is closed until the queue falls under `LOW_WATER`.
+    held: bool,
+    /// Whether the terminal is focused (`STREAM_INTERVAL` when true, `UNFOCUSED_STREAM_INTERVAL` when false).
+    focused: bool,
 }
 
 impl InlineFrameDriver {
-    /// Absorbs pending requests and returns the next draw deadline, if any.
-    pub fn next_deadline(&mut self) -> Option<std::time::Instant> {
-        self.scheduler.drain_pending();
-        self.scheduler.deadline.map(Instant::into_std)
+    pub fn new(gate: Gate) -> Self {
+        Self {
+            gate,
+            deadline: None,
+            resize_deadline: None,
+            last_start: None,
+            last_end: None,
+            held: false,
+            focused: true,
+        }
     }
 
-    /// Absorbs pending requests and returns `true` when a frame is due at `now` and the output gate is open.
-    pub fn take_due(&mut self, now: std::time::Instant) -> bool {
-        self.scheduler.drain_pending();
-        let now = Instant::from_std(now);
-        let Some(deadline) = self.scheduler.deadline else {
-            return false;
+    /// Updates terminal focus state, switching streamed frame cadence between `25 ms` (focused) and `250 ms` (unfocused).
+    pub fn set_focused(&mut self, focused: bool) {
+        self.focused = focused;
+    }
+
+    fn due(&self, request: Request, now: Instant) -> Instant {
+        let after =
+            |last: Option<Instant>, gap: Duration| last.map_or(now, |last| (last + gap).max(now));
+        let capped = after(self.last_start, period(MAX_FPS));
+        let last_frame = self.last_end.max(self.last_start);
+        match request {
+            Request::Now => capped,
+            Request::Pointer => after(self.last_start, period(POINTER_FPS)),
+            Request::Stream => {
+                let interval = if self.focused {
+                    STREAM_INTERVAL
+                } else {
+                    UNFOCUSED_STREAM_INTERVAL
+                };
+                after(last_frame, interval).max(capped)
+            }
+            Request::At(at) => at.max(capped),
+        }
+    }
+
+    fn schedule(&mut self, request: Request, now: Instant) {
+        // A held frame already covers the batch. Earlier requests must not pull
+        // the output retry forward on every incoming delta or pointer event.
+        if self.held && self.deadline.is_some() {
+            return;
+        }
+        let due = self.due(request, now);
+        self.deadline = Some(self.deadline.map_or(due, |current| current.min(due)));
+    }
+
+    /// Draw as soon as the rate cap allows (keys, focus, a paste).
+    pub fn schedule_frame(&mut self) {
+        self.schedule(Request::Now, Instant::now());
+    }
+
+    /// Draw for pointer input, at most `POINTER_FPS` times a second.
+    pub fn schedule_pointer(&mut self) {
+        self.schedule(Request::Pointer, Instant::now());
+    }
+
+    /// Draw for streamed content, paced by `STREAM_INTERVAL` (focused) or `UNFOCUSED_STREAM_INTERVAL` (unfocused).
+    pub fn schedule_stream(&mut self) {
+        self.schedule(Request::Stream, Instant::now());
+    }
+
+    /// Draw `delay` from now (an earlier pending request wins).
+    pub fn schedule_frame_in(&mut self, delay: Duration) {
+        let now = Instant::now();
+        self.schedule(Request::At(now + delay), now);
+    }
+
+    /// Schedules (or postpones) the resize deadline to `delay` from now.
+    pub fn schedule_resize_in(&mut self, delay: Duration) {
+        let now = Instant::now();
+        let due = self.due(Request::At(now + delay), now);
+        self.resize_deadline = Some(due);
+    }
+
+    /// Clears any pending resize wakeup (e.g. across `$EDITOR`, foreground commands, suspend, `SIGCONT`).
+    pub fn clear_resize(&mut self) {
+        self.resize_deadline = None;
+    }
+
+    /// The frame asked for was drawn and its bytes queued: the streaming interval counts from now.
+    pub fn drawn(&mut self) {
+        self.last_end = Some(Instant::now());
+    }
+
+    /// Returns the next draw deadline, if any.
+    pub fn next_deadline(&self) -> Option<std::time::Instant> {
+        [self.deadline, self.resize_deadline]
+            .into_iter()
+            .flatten()
+            .min()
+            .map(Instant::into_std)
+    }
+
+    fn gated(&mut self) -> bool {
+        let (pending, cap) = (self.gate)();
+        let high = cap.map_or(HIGH_WATER, |n| HIGH_WATER.min(n.saturating_sub(1)));
+        let low = LOW_WATER.min(high / 2);
+        self.held = if self.held {
+            pending > low
+        } else {
+            pending > high
         };
-        if now < deadline {
+        self.held
+    }
+
+    /// Returns `true` when a frame is due at `now` and the output gate is open.
+    pub fn take_due(&mut self, now: std::time::Instant) -> bool {
+        let now = Instant::from_std(now);
+        let due_main = self.deadline.is_some_and(|at| now >= at);
+        let due_resize = self.resize_deadline.is_some_and(|at| now >= at);
+        if !due_main && !due_resize {
             return false;
         }
-        if self.scheduler.gated() {
-            self.scheduler.deadline = Some(now + RETRY);
+        if self.gated() {
+            if due_main {
+                self.deadline = Some(now + RETRY);
+            }
+            if due_resize {
+                self.resize_deadline = Some(now + RETRY);
+            }
             return false;
         }
-        self.scheduler.deadline = None;
-        self.scheduler.pointer = false;
-        self.scheduler.last_start = Some(now);
+        if due_main {
+            self.deadline = None;
+        }
+        if due_resize {
+            self.resize_deadline = None;
+        }
+        self.last_start = Some(now);
         true
     }
 }
 
+impl FrameSchedule for &mut InlineFrameDriver {
+    fn schedule_frame(&mut self) {
+        InlineFrameDriver::schedule_frame(self);
+    }
+
+    fn schedule_frame_in(&mut self, delay: Duration) {
+        InlineFrameDriver::schedule_frame_in(self, delay);
+    }
+
+    fn schedule_resize_in(&mut self, delay: Duration) {
+        InlineFrameDriver::schedule_resize_in(self, delay);
+    }
+}
+
+#[cfg(test)]
 struct FrameScheduler {
     shared: Arc<Shared>,
-    #[cfg_attr(not(test), allow(dead_code))]
     draw_tx: Option<mpsc::Sender<()>>,
     gate: Gate,
     deadline: Option<Instant>,
-    /// The pending frame follows the pointer: it waits only at the frame cap.
-    pointer: bool,
     last_start: Option<Instant>,
     last_end: Option<Instant>,
     /// The output gate is closed until the queue falls under `LOW_WATER`.
@@ -262,6 +403,7 @@ fn period(fps: u32) -> Duration {
     Duration::from_secs(1) / fps
 }
 
+#[cfg(test)]
 impl FrameScheduler {
     /// When a request made at `now` may draw.
     fn due(&self, request: Request, now: Instant) -> Instant {
@@ -310,9 +452,6 @@ impl FrameScheduler {
             let due = self.due(request, now);
             self.deadline = Some(self.deadline.map_or(due, |current| current.min(due)));
         }
-        if let Some(pointer) = batch.pointer_override {
-            self.pointer = pointer;
-        }
         !batch.closed || self.deadline.is_some()
     }
 
@@ -332,7 +471,6 @@ impl FrameScheduler {
         self.held
     }
 
-    #[cfg(test)]
     async fn run(mut self) {
         let shared = Arc::clone(&self.shared);
         loop {
@@ -354,7 +492,6 @@ impl FrameScheduler {
                         continue;
                     }
                     self.deadline = None;
-                    self.pointer = false;
                     self.last_start = Some(now);
                     if let Some(draw_tx) = &self.draw_tx {
                         match draw_tx.try_send(()) {
@@ -534,16 +671,16 @@ mod tests {
     fn a_flood_does_not_poll_the_output_gate_between_retries() {
         let checks = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&checks);
-        let (frames, mut driver) = FrameRequester::start_inline(Arc::new(move || {
+        let mut driver = InlineFrameDriver::new(Arc::new(move || {
             let first = counter.fetch_add(1, Ordering::Relaxed) == 0;
             (if first { HIGH_WATER + 1 } else { 0 }, None)
         }));
-        frames.schedule_frame();
+        driver.schedule_frame();
         let now = std::time::Instant::now() + Duration::from_secs(1);
         assert!(!driver.take_due(now));
         for _ in 0..10_000 {
-            frames.schedule_stream();
-            frames.schedule_pointer();
+            driver.schedule_stream();
+            driver.schedule_pointer();
             assert!(!driver.take_due(now + RETRY / 2));
         }
         assert_eq!(driver.next_deadline(), Some(now + RETRY));
@@ -556,14 +693,38 @@ mod tests {
     fn a_small_output_cap_holds_new_draws_until_there_is_room() {
         let pending = Arc::new(AtomicUsize::new(32));
         let queued = pending.clone();
-        let (frames, mut driver) = FrameRequester::start_inline(Arc::new(move || {
-            (queued.load(Ordering::Relaxed), Some(32))
-        }));
-        frames.schedule_frame();
+        let mut driver =
+            InlineFrameDriver::new(Arc::new(move || (queued.load(Ordering::Relaxed), Some(32))));
+        driver.schedule_frame();
         let now = std::time::Instant::now();
         assert!(!driver.take_due(now));
         pending.store(0, Ordering::Relaxed);
         assert!(driver.take_due(now + RETRY));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn v3_inline_frame_driver_uses_25ms_focused_and_250ms_unfocused() {
+        let mut driver = InlineFrameDriver::new(Arc::new(|| (0, None)));
+        driver.schedule_frame();
+        assert!(driver.take_due(Instant::now().into_std()));
+        driver.drawn();
+
+        // Focused: stream frame waits 25ms.
+        driver.set_focused(true);
+        driver.schedule_stream();
+        advance(Duration::from_millis(20)).await;
+        assert!(!driver.take_due(Instant::now().into_std()));
+        advance(Duration::from_millis(6)).await;
+        assert!(driver.take_due(Instant::now().into_std()));
+        driver.drawn();
+
+        // Unfocused: stream frame waits 250ms.
+        driver.set_focused(false);
+        driver.schedule_stream();
+        advance(Duration::from_millis(200)).await;
+        assert!(!driver.take_due(Instant::now().into_std()));
+        advance(Duration::from_millis(55)).await;
+        assert!(driver.take_due(Instant::now().into_std()));
     }
 
     #[tokio::test(start_paused = true)]

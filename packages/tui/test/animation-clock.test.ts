@@ -260,10 +260,10 @@ describe("animationClock", () => {
 });
 
 describe("design tokens", () => {
-	it("gives each state one distinct mark, the running one a full dot apart from the spinner", () => {
+	it("gives each state one distinct mark, the running one a phase half-circle apart from the braille spinner", () => {
 		const states = [GLYPH.pending, GLYPH.running, GLYPH.waiting, GLYPH.done, GLYPH.failed, GLYPH.stopped];
 		assert.strictEqual(new Set(states).size, states.length);
-		assert.strictEqual(GLYPH.running, "⏺");
+		assert.strictEqual(GLYPH.running, "◐");
 		assert.ok(!(SPINNER.braille as readonly string[]).includes(GLYPH.running));
 		assert.ok(!states.includes(GLYPH.live));
 	});
@@ -305,7 +305,7 @@ describe("design tokens", () => {
 		try {
 			const spinner = new Loader(ui, plain, plain, "Working");
 			const custom = new Loader(ui, plain, plain, "Working", { frames: ["a", "b"] });
-			assert.match(line(spinner), /⏺ Working/);
+			assert.match(line(spinner), /◐ Working/);
 			assert.match(line(custom), /a Working/);
 			spinner.stop();
 			custom.stop();

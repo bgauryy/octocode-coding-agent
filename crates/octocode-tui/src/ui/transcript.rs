@@ -146,6 +146,17 @@ pub struct TranscriptState {
     selection_layout: Option<(u16, u64, bool, bool)>,
     /// How many times the per-cell height vectors were rebuilt over every cell (a still frame rebuilds none).
     pub rebuilds: u64,
+    /// Last active theme and its revision, used on `selection_text` cache misses.
+    last_theme: Option<(u64, crate::theme::Theme)>,
+    /// Last active screen-reader flag, used on `selection_text` cache misses.
+    last_screen_reader: bool,
+    /// Streaming cell the scrolled-up reader is anchored on, kept unfolded across `MessageCompleted` until they scroll
+    /// past it or toggle the cell / `Ctrl+O` (`(id, cell.toggled, expand_all)`).
+    reading_stream_cell: Option<(CellId, bool, bool)>,
+    /// Last `clipped_head_lines` seen on the anchored cell, to compensate `Anchor.offset` when `coarse_start` advances.
+    anchor_clipped_head: Option<(CellId, usize)>,
+    /// Actions queued during render (e.g. `earlier(store)` history paging triggered by held-back wheel overflow).
+    pub pending_actions: Vec<Action>,
 }
 
 impl Default for TranscriptState {
@@ -179,6 +190,11 @@ impl Default for TranscriptState {
             memo: None,
             selection_layout: None,
             rebuilds: 0,
+            last_theme: None,
+            last_screen_reader: false,
+            reading_stream_cell: None,
+            anchor_clipped_head: None,
+            pending_actions: Vec::new(),
         }
     }
 }
@@ -208,7 +224,13 @@ impl TranscriptState {
         self.scrollbar_poke = true;
     }
 
+    /// Drains actions queued during render (such as `earlier()` history requests from held-back wheel overflow).
+    pub fn take_pending_actions(&mut self) -> Vec<Action> {
+        std::mem::take(&mut self.pending_actions)
+    }
+
     /// Scrolls by `rows` (negative = up).
+    #[cfg(test)]
     pub fn scroll_lines(&mut self, rows: i32, _store: &Store) {
         self.scroll.scroll(i64::from(rows));
         self.scrollbar_poke = true;
@@ -319,15 +341,27 @@ impl TranscriptState {
         let transcript = &store.transcript;
         let range = self.selection.range(|id| transcript.index_of(id))?;
         let width = self.viewport.width.max(1);
-        let fallback_theme = crate::theme::Theme::default();
+        let default_theme;
+        let active_theme = match &self.last_theme {
+            Some((rev, theme)) if *rev == store.app.theme_rev => theme,
+            _ => {
+                default_theme = crate::theme::Theme::default();
+                &default_theme
+            }
+        };
+        let screen_reader = if self.last_theme.is_some() {
+            self.last_screen_reader
+        } else {
+            store.session.meta.settings.screen_reader
+        };
         let fallback_ctx = Ctx {
             store,
-            theme: &fallback_theme,
+            theme: active_theme,
             now: store.now,
             wall_ms: 0.0,
             focused: true,
             reduced_motion: true,
-            screen_reader: false,
+            screen_reader,
         };
         let mut streams = cells::assistant::StreamCaches::default();
         let mut rows: Vec<(usize, Arc<RowText>)> = Vec::new();
@@ -341,7 +375,7 @@ impl TranscriptState {
             let plain = match self.cache.peek_layout(&cell.id) {
                 Some(layout) => cells::text_rows(&layout),
                 None if self.viewport.width > 0 => {
-                    let layout = cells::layout(cell, &fallback_ctx, width, &mut streams);
+                    let layout = cells::transcript_layout(cell, &fallback_ctx, width, &mut streams);
                     cells::text_rows(&layout)
                 }
                 None => fallback_rows(cell),

@@ -102,14 +102,21 @@ pub fn shimmers(ctx: &Ctx<'_>) -> bool {
 }
 
 /// The shimmer's `(tick, next change)` while an active run shows: it steps every `SHIMMER_FRAME` on the shared clock,
-/// slowed to `UNFOCUSED_DECOR` without focus. The tick joins the layout cache key.
+fn shimmer_step_for(ctx: &Ctx<'_>) -> (u64, Duration) {
+    let every = glyphs::decor_every(ctx.focused, effects::SHIMMER_FRAME);
+    let step = if ctx.focused {
+        effects::shimmer_step(ctx.wall_ms)
+    } else {
+        (ctx.wall_ms.max(0.0) / every.as_millis().max(1) as f64).floor() as u64
+    };
+    (step, glyphs::next_step(ctx.wall_ms, every))
+}
+
+/// The live shimmer/spinner animation tick and next-frame delay for a thinking cell, slowed to `UNFOCUSED_DECOR`
+/// without focus. The tick joins the layout cache key.
 pub fn shimmer_animation(ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
     if shimmers(ctx) {
-        let every = glyphs::decor_every(ctx.focused, effects::SHIMMER_FRAME);
-        return Some((
-            effects::shimmer_step(ctx.wall_ms),
-            glyphs::next_step(ctx.wall_ms, every),
-        ));
+        return Some(shimmer_step_for(ctx));
     }
     spins(ctx).then(|| {
         let every = glyphs::decor_every(ctx.focused, glyphs::SPINNER_INTERVAL);
@@ -130,15 +137,8 @@ fn label_spans(label: String, active: bool, style: Style, ctx: &Ctx<'_>) -> Vec<
     if !active || !shimmers(ctx) {
         return vec![Span::styled(label, style)];
     }
-    let theme = ctx.theme;
-    effects::shimmer_spans(
-        &label,
-        style,
-        theme.concrete(Token::ThinkingText),
-        theme.concrete(Token::Accent),
-        theme.mode,
-        effects::shimmer_step(ctx.wall_ms),
-    )
+    let (step, _) = shimmer_step_for(ctx);
+    effects::shimmer_spans_for_theme(ctx.theme, &label, style, step)
 }
 
 /// The rows of one run: header, body when shown, a trailing blank row when more content follows.
@@ -152,13 +152,14 @@ pub fn layout(cell: &Cell, run: &Run<'_>, ctx: &Ctx<'_>, width: u16) -> CellLayo
 pub fn writing_row(ctx: &Ctx<'_>, width: u16) -> Line<'static> {
     let pad = crate::ui::design::output_pad(ctx, width);
     let style = ctx.theme.style(Token::ThinkingText);
+    let set = glyphs::set();
     let mark = if spins(ctx) {
         let every = glyphs::decor_every(ctx.focused, glyphs::SPINNER_INTERVAL);
-        glyphs::frame_at(glyphs::set().spinner, ctx.wall_ms, every)
+        glyphs::frame_at(set.spinner, ctx.wall_ms, every)
             .copied()
-            .unwrap_or(glyphs::TURN)
+            .unwrap_or(set.turn)
     } else {
-        glyphs::TURN
+        set.turn
     };
     let mut spans = vec![spaces(pad), Span::styled(format!("{mark} "), style)];
     spans.extend(label_spans(

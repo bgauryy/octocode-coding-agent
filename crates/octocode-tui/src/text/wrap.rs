@@ -214,7 +214,12 @@ pub fn wrap_line_with_breaks(
         expanded = line
             .spans
             .iter()
-            .map(|span| Span::styled(expand_tabs_from(&span.content, 4, &mut tab_col), span.style))
+            .map(|span| {
+                Span::styled(
+                    expand_tabs_from(&span.content, super::width::OUTPUT_TAB_STOP, &mut tab_col),
+                    span.style,
+                )
+            })
             .collect::<Vec<_>>();
         items_of(&expanded, &mut items);
     } else {

@@ -4,7 +4,7 @@
  * keeps no state-management dependency.
  */
 
-import type { Component } from "./tui.ts";
+import type { Component } from "./tui/exports.ts";
 
 /** A readable state holder that notifies after each change. */
 export interface StateSource<S> {

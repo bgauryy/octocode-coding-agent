@@ -10,14 +10,11 @@ import { Markdown } from "../src/components/markdown.ts";
 import { MouseRegion } from "../src/components/mouse-region.ts";
 import { Spacer } from "../src/components/spacer.ts";
 import { Text } from "../src/components/text.ts";
-import type { Terminal } from "../src/terminal/types.ts";
-import { Container, type Component } from "../src/tui.ts";
+import { Container, type Component } from "../src/tui/exports.ts";
 import { LayoutRecorder, recordLayout } from "../src/tui/layout-recorder.ts";
 import { CURSOR_MARKER, renderFakeCursor } from "../src/tui/cursor.ts";
-import type { OverlayHandle } from "../src/tui/overlay-types.ts";
 import { withRenderIsolation } from "../src/tui/render-isolation.ts";
 import { renderChanged, trackRenderChanges } from "../src/tui/render-signal.ts";
-import { TuiMainScreen } from "../src/tui-main-screen.ts";
 import { defaultMarkdownTheme } from "./test-themes.ts";
 
 /** Tracked leaf: signals every change. */
@@ -479,71 +476,6 @@ describe("render change signals", () => {
 			owner.addChild(a);
 			owner.addChild(b);
 			assert.deepEqual(rows(root), ["alpha 4", "beta 3"]);
-		}
-	});
-
-	it("a main-screen TUI writes the same bytes with and without skipping", () => {
-		class Recording implements Terminal {
-			readonly chunks: string[] = [];
-			columns = 50;
-			rows = 12;
-			start(): void {}
-			stop(): void {}
-			async drainInput(): Promise<void> {}
-			write(data: string): void {
-				this.chunks.push(data);
-			}
-			get kittyProtocolActive(): boolean {
-				return false;
-			}
-			moveBy(): void {}
-			hideCursor(): void {}
-			showCursor(): void {}
-			clearLine(): void {}
-			clearFromCursor(): void {}
-			clearScreen(): void {}
-			setTitle(): void {}
-			setProgress(): void {}
-			setProgramStatus(): void {}
-		}
-		for (const seed of [11, 12, 13]) {
-			const world = new World(seed);
-			const terminals = [new Recording(), new Recording()];
-			const tuis = terminals.map((terminal) => new TuiMainScreen(terminal));
-			tuis[0].addChild(world.root.a);
-			tuis[1].addChild(world.root.b);
-			// The reference renders its root into a plain array: no row frames and no shared-row hints downstream.
-			const reference = tuis[1];
-			reference.render = (width: number) => Container.prototype.render.call(reference, width);
-			for (const tui of tuis) tui.start();
-			let overlays: OverlayHandle[] | undefined;
-			for (let step = 0; step < 300; step++) {
-				world.step();
-				// Overlays and the hardware cursor setting switch how rows are finished.
-				const roll = world.next();
-				if (roll < 0.05 && !overlays) {
-					const text = `overlay ${step}`;
-					overlays = tuis.map((tui) => tui.showOverlay(new Text(text, 1, 0), { anchor: "center", width: 20 }));
-				} else if (roll < 0.1 && overlays) {
-					for (const handle of overlays) handle.hide();
-					overlays = undefined;
-				} else if (roll < 0.12) {
-					const show = world.next() < 0.5;
-					for (const tui of tuis) tui.setShowHardwareCursor(show);
-				}
-				if (world.next() < 0.04) {
-					const columns = world.pick([40, 50, 63]);
-					for (const terminal of terminals) terminal.columns = columns;
-				}
-				for (const tui of tuis) tui.renderNow();
-				assert.deepEqual(terminals[0].chunks, terminals[1].chunks, `seed ${seed} step ${step}`);
-				assert.deepEqual(
-					world.all.map((pair) => tuis[0].isAboveViewport(pair.a)),
-					world.all.map((pair) => tuis[1].isAboveViewport(pair.b)),
-					`seed ${seed} step ${step}: rows above the viewport`,
-				);
-			}
-			for (const tui of tuis) tui.stop();
 		}
 	});
 });

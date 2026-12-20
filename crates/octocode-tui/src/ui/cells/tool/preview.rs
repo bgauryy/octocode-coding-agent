@@ -15,11 +15,8 @@ pub(super) fn progress(
     let mut rows = Vec::new();
     let mut folded = omitted.is_some();
     let mut truncated = omitted.is_some();
-    let hang = crate::ui::design::space::TOOL_HANG;
-    let indent = hang
-        .get(..hang.len().min(width.saturating_sub(1)))
-        .unwrap_or("");
-    let options = WrapOptions::indent(Span::raw(indent));
+    let indent = " ".repeat(crate::ui::design::space::gutter_width().min(width.saturating_sub(1)));
+    let options = WrapOptions::indent(Span::raw(indent.clone()));
     let max = if open {
         MAX_BODY_LINES
     } else {
@@ -35,7 +32,7 @@ pub(super) fn progress(
         } else {
             Token::Dim
         };
-        let part = part.replace('\t', "   ");
+        let part = crate::text::expand_tabs(part, crate::text::TAB_STOP).into_owned();
         let wide = indent.len() + str_width(&part) > width;
         folded |= wide;
         if open && wide {
@@ -155,7 +152,7 @@ fn running_subagent_tree(
         };
         let mut spans = vec![
             Span::styled(branch, ctx.theme.style(Token::Dim)),
-            design::state_light(ctx.theme, state, opts),
+            design::state_light_for(ctx.theme, state, opts, ctx.focused),
             Span::raw(" "),
             Span::styled(
                 clip(&item.text, RESULT_SUMMARY_CHARS),
@@ -240,7 +237,7 @@ fn checklist(list: &ListBlock, ctx: &Ctx<'_>, spec: &mut ResultSpec<'_>) -> bool
     }
     spans.push(Span::styled(
         clip(&item.text, 300),
-        theme.style(tone_token(item.tone.as_ref())),
+        theme.style(design::tone_token(item.tone.as_ref(), Token::ToolOutput)),
     ));
     spec.max = Some(1);
     spec.total_lines = Some(total);

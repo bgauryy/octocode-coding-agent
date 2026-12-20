@@ -749,9 +749,14 @@ fn the_list_sits_above_the_box_when_nothing_fits_below() {
         "{lines:?}"
     );
     assert!(lines[5].is_empty(), "{lines:?}");
-    // Neither below nor above fits: nothing is drawn and nothing is clickable.
+    // Neither below nor above fits the full list, but 1 row above clips cleanly instead of disappearing.
     rig.view.interact = crate::ui::InteractionRegistry::default();
     let lines = draw(&mut rig, 50, 4, Rect::new(0, 1, 50, 3));
+    assert!(lines[0].starts_with("  › a.rs"), "{lines:?}");
+    assert!(rig.view.interact.by_target(&Target::PopupItem(0)).is_some());
+    // With 0 rows both above and below, nothing is drawn and nothing is clickable.
+    rig.view.interact = crate::ui::InteractionRegistry::default();
+    let lines = draw(&mut rig, 50, 3, Rect::new(0, 0, 50, 3));
     assert!(lines.iter().all(String::is_empty), "{lines:?}");
     assert!(rig.view.interact.by_target(&Target::PopupItem(0)).is_none());
 }

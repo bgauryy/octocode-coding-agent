@@ -56,14 +56,6 @@ function copyRows(source: RowSource, from: number, into: string[], at: number): 
 	return next;
 }
 
-/** The rows of `source` from row `from` on, as a new array. */
-export function rowsFrom(source: RowSource, from: number): string[] {
-	// Written in order from index 0, so the array grows as a plain list.
-	const rows: string[] = [];
-	copyRows(source, from, rows, 0);
-	return rows;
-}
-
 /** The frame's rows as one array, made once: rows shared with the frame it replaced come from that frame's array. */
 export function frameLines(frame: RowFrame): string[] {
 	if (frame.lines) return frame.lines;

@@ -1,8 +1,10 @@
 import type { Terminal } from "../terminal/types.ts";
 import type { TerminalColorScheme, TerminalColors } from "../terminal-colors.ts";
 import type { Component } from "./component.ts";
-import type { TuiInputListener } from "./input-listeners.ts";
 import type { OverlayHandle, OverlayOptions } from "./overlay-types.ts";
+
+export type TuiInputListenerResult = { consume?: boolean; data?: string } | undefined;
+export type TuiInputListener = (data: string) => TuiInputListenerResult;
 
 export type TuiMode = "regular" | "fullscreen";
 
@@ -58,17 +60,4 @@ export interface TUI extends Component {
 		timeoutMs: number;
 		onLateReply?: (colors: TerminalColors) => void;
 	}): Promise<TerminalColors>;
-}
-
-const VIEWPORT_TUI = Symbol.for("@octocodeai/octocode-tui/viewport");
-
-export interface ViewportTUI extends TUI {
-	readonly [VIEWPORT_TUI]: true;
-	setLayoutRoot(component: Component | undefined): void;
-	/** Open transcript search (the `/find` command); a search already open takes focus. */
-	openSearch(): void;
-}
-
-export function isViewportTUI(tui: TUI): tui is ViewportTUI {
-	return (tui as Partial<ViewportTUI>)[VIEWPORT_TUI] === true;
 }

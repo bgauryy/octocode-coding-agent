@@ -5,17 +5,45 @@
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
-/// One row of SGR text as a styled line.
+use crate::theme::ColorMode;
+use crate::theme::color_mode::degrade;
+
+use super::width::OUTPUT_TAB_STOP as TAB_STOP;
+
+/// One row of SGR text as a styled line, keeping full truecolor.
+#[cfg(test)]
 pub fn parse_line(text: &str) -> Line<'static> {
-    let mut spans: Vec<Span<'static>> = Vec::new();
+    parse_line_in(text, ColorMode::TrueColor)
+}
+
+/// One row of SGR text as a styled line, degrading SGR colours to `mode` (and dropping colour under `NoColor`)
+/// while expanding tabs to the next 4-column tab stop.
+pub fn parse_line_in(text: &str, mode: ColorMode) -> Line<'static> {
     let mut style = Style::default();
+    parse_line_with_style(text, &mut style, mode)
+}
+
+/// Multi-line SGR text parsed line by line, carrying active SGR style across newlines and degrading colours to `mode`.
+pub fn parse_lines_in(text: &str, mode: ColorMode) -> Vec<Line<'static>> {
+    let mut style = Style::default();
+    text.split('\n')
+        .map(|line| parse_line_with_style(line, &mut style, mode))
+        .collect()
+}
+
+fn parse_line_with_style(text: &str, style: &mut Style, mode: ColorMode) -> Line<'static> {
+    let mut spans: Vec<Span<'static>> = Vec::new();
     let mut run = String::new();
+    let mut col: usize = 0;
     let mut chars = text.chars().peekable();
-    let flush = |run: &mut String, style: Style, spans: &mut Vec<Span<'static>>| {
-        if !run.is_empty() {
-            spans.push(Span::styled(std::mem::take(run), style));
-        }
-    };
+    let flush =
+        |run: &mut String, style: Style, spans: &mut Vec<Span<'static>>, col: &mut usize| {
+            if !run.is_empty() {
+                let expanded = super::expand_tabs_from(run, TAB_STOP, col).into_owned();
+                run.clear();
+                spans.push(Span::styled(expanded, style));
+            }
+        };
     while let Some(ch) = chars.next() {
         match ch {
             '\x1b' => match chars.peek().copied() {
@@ -31,8 +59,8 @@ pub fn parse_line(text: &str) -> Line<'static> {
                         params.push(next);
                     }
                     if last == Some('m') {
-                        flush(&mut run, style, &mut spans);
-                        style = apply_sgr(style, &params);
+                        flush(&mut run, *style, &mut spans, &mut col);
+                        *style = apply_sgr(*style, &params, mode);
                     }
                 }
                 Some(']') => {
@@ -53,16 +81,57 @@ pub fn parse_line(text: &str) -> Line<'static> {
                 }
                 None => {}
             },
-            '\t' => run.push_str("    "),
+            '\t' => {
+                run.push('\t');
+            }
             ch if ch.is_control() => {}
-            ch => run.push(ch),
+            ch => {
+                run.push(ch);
+            }
         }
     }
-    flush(&mut run, style, &mut spans);
+    flush(&mut run, *style, &mut spans, &mut col);
     Line::from(spans)
 }
 
-fn apply_sgr(mut style: Style, params: &str) -> Style {
+fn set_fg(style: Style, color: Color, mode: ColorMode) -> Style {
+    if mode == ColorMode::NoColor {
+        style
+    } else {
+        style.fg(degrade(color, mode))
+    }
+}
+
+fn set_bg(style: Style, color: Color, mode: ColorMode) -> Style {
+    if mode == ColorMode::NoColor {
+        style
+    } else {
+        style.bg(degrade(color, mode))
+    }
+}
+
+fn ansi16_color(index: u16) -> Color {
+    match index {
+        0 => Color::Black,
+        1 => Color::Red,
+        2 => Color::Green,
+        3 => Color::Yellow,
+        4 => Color::Blue,
+        5 => Color::Magenta,
+        6 => Color::Cyan,
+        7 => Color::Gray,
+        8 => Color::DarkGray,
+        9 => Color::LightRed,
+        10 => Color::LightGreen,
+        11 => Color::LightYellow,
+        12 => Color::LightBlue,
+        13 => Color::LightMagenta,
+        14 => Color::LightCyan,
+        _ => Color::White,
+    }
+}
+
+fn apply_sgr(mut style: Style, params: &str, mode: ColorMode) -> Style {
     let codes: Vec<u16> = if params.is_empty() {
         vec![0]
     } else {
@@ -88,11 +157,17 @@ fn apply_sgr(mut style: Style, params: &str) -> Style {
             24 => style = style.remove_modifier(Modifier::UNDERLINED),
             27 => style = style.remove_modifier(Modifier::REVERSED),
             29 => style = style.remove_modifier(Modifier::CROSSED_OUT),
-            30..=37 => style = style.fg(Color::Indexed(u8::try_from(code - 30).unwrap_or(0))),
-            90..=97 => style = style.fg(Color::Indexed(u8::try_from(code - 90 + 8).unwrap_or(0))),
-            40..=47 => style = style.bg(Color::Indexed(u8::try_from(code - 40).unwrap_or(0))),
+            30..=37 => {
+                style = set_fg(style, ansi16_color(code - 30), mode);
+            }
+            90..=97 => {
+                style = set_fg(style, ansi16_color(code - 90 + 8), mode);
+            }
+            40..=47 => {
+                style = set_bg(style, ansi16_color(code - 40), mode);
+            }
             100..=107 => {
-                style = style.bg(Color::Indexed(u8::try_from(code - 100 + 8).unwrap_or(0)));
+                style = set_bg(style, ansi16_color(code - 100 + 8), mode);
             }
             39 => style.fg = None,
             49 => style.bg = None,
@@ -101,9 +176,9 @@ fn apply_sgr(mut style: Style, params: &str) -> Style {
                 at += used;
                 if let Some(color) = color {
                     style = if code == 38 {
-                        style.fg(color)
+                        set_fg(style, color, mode)
                     } else {
-                        style.bg(color)
+                        set_bg(style, color, mode)
                     };
                 }
             }
@@ -139,7 +214,7 @@ mod tests {
     fn keeps_styles_and_drops_other_escapes() {
         let line = parse_line("\x1b[1;31mred\x1b[0m ok\x1b[2J\x1b]0;title\x07 \x07end");
         assert_eq!(plain(&line), "red ok end");
-        assert_eq!(line.spans[0].style.fg, Some(Color::Indexed(1)));
+        assert_eq!(line.spans[0].style.fg, Some(Color::Red));
         assert!(line.spans[0].style.add_modifier.contains(Modifier::BOLD));
         assert_eq!(line.spans[1].style, Style::default());
     }
@@ -157,5 +232,23 @@ mod tests {
         let line = parse_line("\x1b[2mdim\x1b[22mnorm");
         assert!(line.spans[0].style.add_modifier.contains(Modifier::DIM));
         assert!(!line.spans[1].style.add_modifier.contains(Modifier::DIM));
+    }
+
+    #[test]
+    fn degrades_sgr_colours_and_expands_tabs_to_next_stop() {
+        let no_color = parse_line_in("\x1b[1;38;2;255;0;0mhi\x1b[0m", ColorMode::NoColor);
+        assert_eq!(no_color.spans[0].style.fg, None);
+        assert!(
+            no_color.spans[0]
+                .style
+                .add_modifier
+                .contains(Modifier::BOLD)
+        );
+
+        let ansi256 = parse_line_in("\x1b[38;2;255;0;0mhi", ColorMode::Ansi256);
+        assert!(matches!(ansi256.spans[0].style.fg, Some(Color::Indexed(_))));
+
+        let tabbed = parse_line("a\tb\tcd\te");
+        assert_eq!(plain(&tabbed), "a   b   cd  e");
     }
 }

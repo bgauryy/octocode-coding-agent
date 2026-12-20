@@ -176,11 +176,33 @@ fn without_a_summary_one_output_line_shows_and_many_fold() {
 fn stopped_calls_use_the_stopped_light_and_drop_the_error_prefix() {
     let tool = json!({
         "toolCallId": "t4", "toolName": "bash", "status": "failed", "text": "",
-        "display": { "title": "Bash", "summary": "sleep 99", "outcome": { "text": "Error: aborted", "tone": "error" }, "blocks": [] }
+        "display": { "title": "Bash", "summary": "sleep 99", "outcome": { "text": "Error: aborted", "tone": "error", "stopped": true }, "blocks": [] }
     });
     let rows = render(&cell_of(tool), 60).rows;
     assert_eq!(rows[0], " ⊘ Bash(sleep 99)");
     assert_eq!(rows[1], "   ⎿  aborted");
+}
+
+/// A stopped call's summary is painted in the stopped state colour (muted), never the failure red.
+#[test]
+fn a_stopped_summary_uses_the_stopped_colour_not_the_error_colour() {
+    let tool = json!({
+        "toolCallId": "t4", "toolName": "bash", "status": "failed", "text": "",
+        "display": { "title": "Bash", "summary": "sleep 99", "outcome": { "text": "Error: aborted", "tone": "error", "stopped": true }, "blocks": [] }
+    });
+    let theme = Theme::octocode_dark(ColorMode::TrueColor);
+    let line = &render(&cell_of(tool), 60).layout.lines[1];
+    let summary = line
+        .spans
+        .iter()
+        .find(|span| span.content.contains("aborted"))
+        .unwrap_or_else(|| panic!("no summary span: {line:?}"));
+    assert_eq!(
+        summary.style.fg,
+        theme.style(design::state_token(&UiState::Stopped)).fg
+    );
+    assert_eq!(design::state_token(&UiState::Stopped), Token::Muted);
+    assert_ne!(summary.style.fg, theme.style(Token::Error).fg);
 }
 
 #[test]
@@ -190,7 +212,7 @@ fn running_light_clock_and_waiting() {
         "display": { "title": "Bash", "summary": "npm test", "blocks": [] }
     });
     let rows = render_with(&cell_of(running.clone()), 60, 4300.0, |_| {}).rows;
-    // 4300 ms is phase step 39 of the 110 ms circle: the fourth frame.
+    // 4300 ms is phase step 39 of the 120 ms circle: the fourth frame.
     assert_eq!(rows[0], " ◒ Bash(npm test) · 3.3s");
     assert_eq!(rows.len(), 1);
     let waiting = json!({
@@ -284,8 +306,8 @@ fn diff_blocks_show_heads_and_toggle_to_the_patch() {
     let expanded = render(&open(cell_of(tool)), 70);
     assert_eq!(expanded.rows[2], "      modify src/a.rs +1 -1");
     assert_eq!(expanded.rows[3], "      @@ -1 +1 @@");
-    assert_eq!(expanded.rows[4], "      -old");
-    assert_eq!(expanded.rows[5], "      +new");
+    assert_eq!(expanded.rows[4], "      1   -old");
+    assert_eq!(expanded.rows[5], "        1 +new");
     let path = expanded
         .layout
         .regions
@@ -293,6 +315,13 @@ fn diff_blocks_show_heads_and_toggle_to_the_patch() {
         .find(|region| matches!(region.target, Target::Path { .. }))
         .unwrap_or_else(|| panic!("a path region"));
     assert_eq!((path.row, path.col, path.width), (2, 6 + 7, 8));
+    assert_eq!(
+        path.target,
+        Target::Path {
+            path: "src/a.rs".into(),
+            line: Some(1),
+        }
+    );
 }
 
 #[test]
@@ -467,7 +496,7 @@ fn animation_ticks_the_light_or_the_clock() {
     let theme = Theme::octocode_dark(ColorMode::TrueColor);
     let ctx = Ctx::new(&store, &theme, Instant::now(), 1450.0);
     let (tick, next) = animation(tool, &ctx).unwrap_or_else(|| panic!("animates"));
-    assert_eq!((tick, next), (13, Duration::from_millis(90)));
+    assert_eq!((tick, next), (12, Duration::from_millis(110)));
     let mut reduced = ctx;
     reduced.reduced_motion = true;
     let (tick, next) = animation(tool, &reduced).unwrap_or_else(|| panic!("clock"));
@@ -758,7 +787,7 @@ fn the_running_light_ramps_and_other_lights_tick_only_the_clock() {
     );
     assert_eq!(light(0.0).content, "◐");
     assert_ne!(
-        light(110.0).content,
+        light(120.0).content,
         light(0.0).content,
         "the phase circle steps"
     );
@@ -787,11 +816,15 @@ fn a_cut_reason_or_folded_sub_lines_make_a_running_card_toggle() {
         "toolCallId": "h1", "toolName": "bash", "status": "running", "text": "", "startedAt": 1.0,
         "display": { "title": "Bash", "reason": long, "blocks": [] }
     }));
-    let regions = render(&reasoned, 100).layout.regions;
+    let regions = render(&reasoned, 80).layout.regions;
     assert!(
         regions
             .iter()
             .any(|region| region.row == 0 && matches!(region.target, Target::ToggleCell(_)))
+    );
+    assert!(
+        render(&reasoned, 120).layout.regions.is_empty(),
+        "fits at wide render width"
     );
     let folded = cell_of(json!({
         "toolCallId": "h2", "toolName": "search", "status": "running", "text": "", "startedAt": 1.0,
@@ -1815,10 +1848,191 @@ fn a_code_fence_in_a_tool_markdown_block_keeps_its_copy_button_and_is_not_copyab
         })
         .collect();
     assert_eq!(copies.len(), 1, "{:?}", rendered.rows);
-    assert_eq!(copies[0].1, "fn main() {}");
+    assert_eq!(copies[0].1.as_ref(), "fn main() {}");
     let row = copies[0].0;
     assert!(rendered.rows[row].contains("rust") && rendered.rows[row].ends_with("[copy]"));
     assert!(rendered.layout.opaque_rows.contains(&row));
     let text = crate::ui::cells::text_rows(&rendered.layout);
     assert!(text.opaque[row] && text.text[row].is_empty());
+}
+
+fn background_cell() -> Cell {
+    cell_of(json!({
+        "toolCallId":"bg","toolName":"agent","status":"running","startedAt":1.0,"text":"",
+        "display":{"kind":"agent","title":"Agent","blocks":[]}
+    }))
+}
+
+#[test]
+fn a_tool_the_session_lists_as_background_work_keeps_running() {
+    use crate::protocol::{Phase, PhaseWaiting};
+    let cell = background_cell();
+    let mut store = Store::new();
+    store.session.session_id = "s".into();
+    store.session.streaming = false;
+    let theme = Theme::octocode_dark(ColorMode::TrueColor);
+    let ctx = Ctx::new(&store, &theme, Instant::now(), 500.0);
+    // No run and no background work: a lost call shows stopped.
+    assert_eq!(shown_state(tool_of(&cell), &ctx), UiState::Stopped);
+    store.session.phase = Some(Phase::Waiting(PhaseWaiting {
+        agents: 1,
+        ..PhaseWaiting::default()
+    }));
+    let ctx = Ctx::new(&store, &theme, Instant::now(), 500.0);
+    assert_eq!(shown_state(tool_of(&cell), &ctx), UiState::Running);
+    assert!(animation(tool_of(&cell), &ctx).is_some());
+}
+
+#[test]
+fn narrow_50_col_60_char_reason_toggles_and_header_location_preserves_line() {
+    let reason = "x".repeat(60);
+    let cell = cell_of(json!({
+        "toolCallId": "narrow-1",
+        "toolName": "read",
+        "status": "running",
+        "startedAt": 1.0,
+        "text": "",
+        "display": {
+            "title": "Read",
+            "summary": "src/main.rs",
+            "reason": reason,
+            "locations": [{ "path": "src/main.rs", "line": 42 }],
+            "blocks": []
+        }
+    }));
+    let narrow = render(&cell, 50);
+    assert!(
+        narrow
+            .layout
+            .regions
+            .iter()
+            .any(|r| r.row == 0 && matches!(r.target, Target::ToggleCell(_))),
+        "60-char reason at 50 cols must expose ToggleCell"
+    );
+    assert!(
+        narrow.layout.regions.iter().any(|r| matches!(
+            &r.target,
+            Target::Path { path, line: Some(42) } if path == "src/main.rs"
+        )),
+        "header Target::Path must preserve Location.line == Some(42): {:?}",
+        narrow.layout.regions
+    );
+    let wide = render(&cell, 100);
+    assert!(
+        !wide
+            .layout
+            .regions
+            .iter()
+            .any(|r| matches!(r.target, Target::ToggleCell(_))),
+        "60-char reason fits at 100 cols"
+    );
+}
+
+#[test]
+fn disabled_tool_images_render_fallback_text() {
+    let cell = cell_of(json!({
+        "toolCallId": "img-1",
+        "toolName": "read",
+        "status": "done",
+        "text": "",
+        "content": [{
+            "type": "image",
+            "id": "c1",
+            "asset": { "id": "a1", "mimeType": "image/png", "size": 128 }
+        }],
+        "display": { "title": "Read", "summary": "pic.png", "blocks": [] }
+    }));
+    let mut store = Store::new();
+    store.session.meta.settings.show_images = false;
+    store.session.meta.terminal.images = true;
+    let theme = Theme::octocode_dark(ColorMode::TrueColor);
+    let ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
+    let layout = layout(&cell, tool_of(&cell), &ctx, 60);
+    let rows: Vec<String> = layout
+        .lines
+        .iter()
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("[Image attachment: image/png]")),
+        "expected image fallback text, got {rows:?}"
+    );
+}
+
+#[test]
+fn running_tool_duration_cadence_and_json_spans_whitespace_batching() {
+    let cell = cell_of(json!({
+        "toolCallId": "run-cadence",
+        "toolName": "bash",
+        "status": "running",
+        "startedAt": 1000.0,
+        "text": "",
+        "display": { "title": "Bash", "blocks": [] }
+    }));
+    let store = Store::new();
+    let dark = Theme::octocode_dark(ColorMode::TrueColor);
+    let mut focused_ctx = Ctx::new(&store, &dark, Instant::now(), 2340.0);
+    focused_ctx.focused = true;
+    assert_eq!(time_parts(tool_of(&cell), &focused_ctx), vec!["1.3s"]);
+
+    let mut unfocused_ctx = Ctx::new(&store, &dark, Instant::now(), 2340.0);
+    unfocused_ctx.focused = false;
+    assert_eq!(time_parts(tool_of(&cell), &unfocused_ctx), vec!["1s"]);
+
+    let mut reduced_ctx = Ctx::new(&store, &dark, Instant::now(), 2340.0);
+    reduced_ctx.reduced_motion = true;
+    assert_eq!(time_parts(tool_of(&cell), &reduced_ctx), vec!["1s"]);
+
+    let nocolor = Theme::octocode_dark(ColorMode::NoColor);
+    let nocolor_ctx = Ctx::new(&store, &nocolor, Instant::now(), 2340.0);
+    assert_eq!(time_parts(tool_of(&cell), &nocolor_ctx), vec!["1s"]);
+
+    let lines = rows::json_spans("{\n    \"k\":   1\n}", &focused_ctx);
+    assert!(
+        lines[1].spans.iter().any(|s| s.content == "    "),
+        "4-space indent should be batched into one span: {:?}",
+        lines[1].spans
+    );
+    assert!(
+        lines[1].spans.iter().any(|s| s.content == "   "),
+        "3-space run should be batched into one span: {:?}",
+        lines[1].spans
+    );
+}
+
+#[test]
+fn narrow_tool_markdown_fence_header_remains_opaque_when_copy_button_is_hidden() {
+    let cell = cell_of(json!({
+        "toolCallId": "md-narrow",
+        "toolName": "render",
+        "status": "completed",
+        "text": "",
+        "display": {
+            "title": "Render",
+            "blocks": [{
+                "type": "markdown",
+                "text": "```typescript\nconst x = 1;\n```"
+            }]
+        }
+    }));
+    // At width 18 (minus gutter/pad -> <17 inner cols), `"typescript"` + `"[copy]"` cannot fit `[copy]`,
+    // yet the `"typescript"` fence header row must still be marked in `opaque_rows`.
+    let rendered = render(&cell, 18);
+    let header_row = rendered
+        .rows
+        .iter()
+        .position(|r| r.contains("typescript"))
+        .expect("narrow fence language header row");
+    assert!(
+        !rendered.rows[header_row].contains("[copy]"),
+        "expected [copy] hidden at narrow width: {:?}",
+        rendered.rows
+    );
+    assert!(
+        rendered.layout.opaque_rows.contains(&header_row),
+        "narrow fence header must remain in opaque_rows: opaque={:?} rows={:?}",
+        rendered.layout.opaque_rows,
+        rendered.rows
+    );
 }

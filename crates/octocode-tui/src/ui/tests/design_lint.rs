@@ -12,7 +12,8 @@ const GLYPH_OWNERS: &[&str] = &[
     "rich/gauge.rs",
     "rich/canvas.rs",
     "rich/image.rs",
-    "editor/skill_words.rs",
+    "accessibility.rs",
+    "markdown/ast.rs",
 ];
 const COLOR_OWNERS: &[&str] = &[];
 /// Test-only submodules mounted via `#[cfg(test)] mod …;` from a parent file.
@@ -56,9 +57,154 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The production text of a file: `#[cfg(test)]` items and comments removed.
+/// Strips `//` line comments and nested `/* ... */` block comments while preserving string literals, raw strings
+/// (`r#*"..."#*`), and char literals verbatim. Newlines inside block comments are preserved so line numbers match.
+fn strip_comments(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    let mut block_depth = 0usize;
+    while i < bytes.len() {
+        if block_depth > 0 {
+            if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                block_depth += 1;
+                i += 2;
+            } else if i + 1 < bytes.len() && bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                block_depth -= 1;
+                i += 2;
+            } else {
+                if bytes[i] == b'\n' {
+                    out.push('\n');
+                }
+                i += 1;
+            }
+            continue;
+        }
+        // Line comment `// ... \n`
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        // Block comment `/* ... */`
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            block_depth = 1;
+            i += 2;
+            continue;
+        }
+        // Raw string literal `r#*"..."#*` or `br#*"..."#*`
+        if bytes[i] == b'r'
+            && (i == 0
+                || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_')
+                || (bytes[i - 1] == b'b'
+                    && (i == 1 || !(bytes[i - 2].is_ascii_alphanumeric() || bytes[i - 2] == b'_'))))
+        {
+            let mut j = i + 1;
+            let mut hashes = 0usize;
+            while j < bytes.len() && bytes[j] == b'#' {
+                hashes += 1;
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'"' {
+                out.push_str(&text[i..=j]);
+                i = j + 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'"'
+                        && i + 1 + hashes <= bytes.len()
+                        && bytes[i + 1..i + 1 + hashes].iter().all(|&b| b == b'#')
+                    {
+                        out.push_str(&text[i..i + 1 + hashes]);
+                        i += 1 + hashes;
+                        break;
+                    }
+                    let ch = text[i..].chars().next().unwrap();
+                    out.push(ch);
+                    i += ch.len_utf8();
+                }
+                continue;
+            }
+        }
+        // Normal string literal `"..."`
+        if bytes[i] == b'"' {
+            out.push('"');
+            i += 1;
+            while i < bytes.len() {
+                let ch = text[i..].chars().next().unwrap();
+                out.push(ch);
+                i += ch.len_utf8();
+                if ch == '\\' && i < bytes.len() {
+                    let esc = text[i..].chars().next().unwrap();
+                    out.push(esc);
+                    i += esc.len_utf8();
+                } else if ch == '"' {
+                    break;
+                }
+            }
+            continue;
+        }
+        // Char literal `'...'` (skip lifetimes like `'a` or `'static`)
+        if bytes[i] == b'\'' {
+            let rest = &text[i..];
+            if let Some(len) = char_literal_byte_len(rest) {
+                out.push_str(&rest[..len]);
+                i += len;
+                continue;
+            }
+        }
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Byte length of a Rust char literal starting at `s` (`'x'`, `'\n'`, `'\x7f'`, `'\u{21b3}'`), or `None` for a lifetime.
+fn char_literal_byte_len(s: &str) -> Option<usize> {
+    let mut chars = s.char_indices();
+    let (_, first) = chars.next()?;
+    if first != '\'' {
+        return None;
+    }
+    let (_, next) = chars.next()?;
+    if next == '\\' {
+        let (_, esc) = chars.next()?;
+        if esc == 'u' {
+            let (_, open) = chars.next()?;
+            if open != '{' {
+                return None;
+            }
+            for (_, ch) in chars.by_ref() {
+                if ch == '}' {
+                    let (end_idx, close) = chars.next()?;
+                    return (close == '\'').then_some(end_idx + 1);
+                }
+                if !ch.is_ascii_hexdigit() && ch != '_' {
+                    return None;
+                }
+            }
+            None
+        } else if esc == 'x' {
+            let _ = chars.next()?;
+            let _ = chars.next()?;
+            let (end_idx, close) = chars.next()?;
+            (close == '\'').then_some(end_idx + 1)
+        } else {
+            let (end_idx, close) = chars.next()?;
+            (close == '\'').then_some(end_idx + 1)
+        }
+    } else if next != '\'' && next != '\n' && next != '\r' {
+        let (end_idx, close) = chars.next()?;
+        (close == '\'').then_some(end_idx + 1)
+    } else {
+        None
+    }
+}
+
+/// The production text of a file: `#[cfg(test)]` items and `//` / `/* */` comments removed.
 fn production(text: &str) -> String {
-    let mut out = String::new();
+    let mut without_tests = String::new();
     let mut lines = text.lines().peekable();
     while let Some(line) = lines.next() {
         let trimmed = line.trim_start();
@@ -82,54 +228,126 @@ fn production(text: &str) -> String {
             }
             continue;
         }
-        if trimmed.starts_with("//") {
-            continue;
-        }
-        out.push_str(line.split(" // ").next().unwrap_or(line));
-        out.push('\n');
+        without_tests.push_str(line);
+        without_tests.push('\n');
     }
-    out
+    strip_comments(&without_tests)
 }
 
-/// Count of string or char literals holding a non-ASCII character.
-fn non_ascii_literals(text: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    let chars: Vec<char> = text.chars().collect();
-    let mut i = 0;
+/// Non-rendering Unicode format/separator/variation-selector code points stripped during sanitization, never drawn.
+fn is_invisible_format_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{2028}' | '\u{2029}' | '\u{fe0e}' | '\u{fe0f}' | '\u{feff}'
+    )
+}
+
+/// Whether the interior of a non-raw Rust string or char literal contains any drawn non-ASCII character, either
+/// literally or via a `\u{...}` Unicode escape.
+fn literal_has_non_ascii(inner: &str, unescape: bool) -> bool {
+    let chars: Vec<char> = inner.chars().collect();
+    let mut i = 0usize;
     while i < chars.len() {
-        match chars[i] {
-            '"' => {
-                let start = i;
-                i += 1;
-                while i < chars.len() && chars[i] != '"' {
-                    if chars[i] == '\\' {
-                        i += 1;
+        let ch = chars[i];
+        if !ch.is_ascii() && !is_invisible_format_char(ch) {
+            return true;
+        }
+        if unescape && ch == '\\' && i + 1 < chars.len() {
+            if chars[i + 1] == 'u' && chars.get(i + 2) == Some(&'{') {
+                let mut j = i + 3;
+                let mut hex = String::new();
+                while j < chars.len() && chars[j] != '}' {
+                    if chars[j] != '_' {
+                        hex.push(chars[j]);
                     }
-                    i += 1;
+                    j += 1;
                 }
-                let literal: String = chars[start..(i + 1).min(chars.len())].iter().collect();
-                if !literal.is_ascii() {
-                    found.push(literal);
+                if j < chars.len()
+                    && chars[j] == '}'
+                    && let Ok(code) = u32::from_str_radix(&hex, 16)
+                    && let Some(decoded) = char::from_u32(code)
+                {
+                    if !decoded.is_ascii() && !is_invisible_format_char(decoded) {
+                        return true;
+                    }
+                    i = j + 1;
+                    continue;
                 }
             }
-            '\'' => {
-                // A char literal, not a lifetime: `'x'` or `'\n'`.
-                let close = if chars.get(i + 1) == Some(&'\\') {
-                    i + 3
-                } else {
-                    i + 2
-                };
-                if chars.get(close) == Some(&'\'') {
-                    let literal: String = chars[i..=close].iter().collect();
-                    if !literal.is_ascii() {
-                        found.push(literal);
-                    }
-                    i = close;
-                }
-            }
-            _ => {}
+            i += 2;
+            continue;
         }
         i += 1;
+    }
+    false
+}
+
+/// Count of string or char literals holding a drawn non-ASCII character (literal or `\u{...}` escape).
+fn non_ascii_literals(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        // Raw string literal `r#*"..."#*`
+        if bytes[i] == b'r'
+            && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'))
+        {
+            let mut j = i + 1;
+            let mut hashes = 0usize;
+            while j < bytes.len() && bytes[j] == b'#' {
+                hashes += 1;
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'"' {
+                let content_start = j + 1;
+                let mut k = content_start;
+                while k < bytes.len() {
+                    if bytes[k] == b'"'
+                        && k + 1 + hashes <= bytes.len()
+                        && bytes[k + 1..k + 1 + hashes].iter().all(|&b| b == b'#')
+                    {
+                        let inner = &text[content_start..k];
+                        if literal_has_non_ascii(inner, false) {
+                            found.push(text[i..k + 1 + hashes].to_string());
+                        }
+                        i = k + 1 + hashes;
+                        break;
+                    }
+                    k += text[k..].chars().next().unwrap().len_utf8();
+                }
+                continue;
+            }
+        }
+        if bytes[i] == b'"' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'"' {
+                let ch = text[i..].chars().next().unwrap();
+                i += ch.len_utf8();
+                if ch == '\\' && i < bytes.len() {
+                    i += text[i..].chars().next().unwrap().len_utf8();
+                }
+            }
+            let end = (i + 1).min(bytes.len());
+            let inner = &text[start + 1..i.min(bytes.len())];
+            if literal_has_non_ascii(inner, true) {
+                found.push(text[start..end].to_string());
+            }
+            i = end;
+            continue;
+        }
+        if bytes[i] == b'\''
+            && let Some(len) = char_literal_byte_len(&text[i..])
+        {
+            let literal = &text[i..i + len];
+            let inner = &literal[1..literal.len() - 1];
+            if literal_has_non_ascii(inner, true) {
+                found.push(literal.to_string());
+            }
+            i += len;
+            continue;
+        }
+        i += text[i..].chars().next().unwrap().len_utf8();
     }
     found
 }
@@ -144,6 +362,7 @@ struct Tally {
     glyphs: Vec<(String, String)>,
     colors: Vec<String>,
     rgb_outside_theme: Vec<String>,
+    color_math_outside_theme: Vec<String>,
     modifiers: Vec<String>,
     spacing: Vec<String>,
 }
@@ -156,6 +375,7 @@ fn tally() -> Tally {
         glyphs: vec![],
         colors: vec![],
         rgb_outside_theme: vec![],
+        color_math_outside_theme: vec![],
         modifiers: vec![],
         spacing: vec![],
     };
@@ -212,6 +432,15 @@ fn tally() -> Tally {
             .to_string_lossy()
             .replace('\\', "/");
         let prod = production(&fs::read_to_string(&path).unwrap());
+        if !owned(&rel, &["theme"]) {
+            for (n, line) in prod.lines().enumerate() {
+                if line.contains("mix_srgb") || line.contains("mix_oklch") {
+                    tally
+                        .color_math_outside_theme
+                        .push(format!("{rel}:{}", n + 1));
+                }
+            }
+        }
         if !owned(&rel, &["theme", "text/ansi.rs"]) {
             for (n, line) in prod.lines().enumerate() {
                 if line.contains("Color::Rgb") {
@@ -257,11 +486,13 @@ fn literal_counts_only_go_down() {
     );
     assert!(
         t.glyphs.len() == MAX_GLYPH_LITERALS,
-        "non-ASCII literals grew: route them through GlyphSet"
+        "non-ASCII literals grew: route them through GlyphSet: {:?}",
+        t.glyphs
     );
     assert!(
         t.colors.len() == MAX_COLOR_LITERALS,
-        "Color:: literals grew: use a Token"
+        "Color:: literals grew: use a Token: {:?}",
+        t.colors
     );
     assert!(
         t.rgb_outside_theme.is_empty(),
@@ -269,11 +500,37 @@ fn literal_counts_only_go_down() {
         t.rgb_outside_theme
     );
     assert!(
+        t.color_math_outside_theme.is_empty(),
+        "mix_srgb/mix_oklch outside theme/: {:?}",
+        t.color_math_outside_theme
+    );
+    assert!(
         t.modifiers.len() == MAX_MODIFIER_USES,
-        "Modifier:: uses grew: use design Emphasis"
+        "Modifier:: uses grew: use design Emphasis: {:?}",
+        t.modifiers
     );
     assert!(
         t.spacing.len() == MAX_PRIVATE_SPACING,
-        "private spacing constants grew: use design::space"
+        "private spacing constants grew: use design::space: {:?}",
+        t.spacing
     );
+}
+
+#[test]
+fn unescapes_unicode_escapes_and_strips_block_comments() {
+    assert_eq!(
+        non_ascii_literals(r#"let s = "\u{21b3}"; let c = '\u{21b3}';"#),
+        vec![r#""\u{21b3}""#, r#"'\u{21b3}'"#]
+    );
+    assert!(non_ascii_literals(r#"let ok = "\u{1b}[31m"; let sep = '\u{fe0f}';"#).is_empty());
+    let cleaned = production(
+        r#"
+        let url = "https://example.com"; // comment with "→"
+        /* outer /* nested "→" */ block "→" */
+        let after = "ok";//no-space comment "→"
+        "#,
+    );
+    assert!(cleaned.contains("\"https://example.com\""));
+    assert!(cleaned.contains("\"ok\""));
+    assert!(non_ascii_literals(&cleaned).is_empty());
 }

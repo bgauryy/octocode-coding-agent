@@ -20,6 +20,7 @@ pub use number::{format_cost, format_tokens, is_numeric_cell, js_round, plural, 
 pub use sanitize::sanitize_terminal_text;
 pub use truncate::{clip, truncate, truncate_line};
 pub use width::{
-    grapheme_width, line_width, pad_end, pad_start, slice_columns, spans_width, str_width,
+    OUTPUT_TAB_STOP, TAB_STOP, expand_tabs, expand_tabs_from, grapheme_width, line_width, pad_end,
+    pad_start, slice_columns, spans_width, str_width,
 };
 pub use wrap::{RowBreak, WrapOptions, wrap_line, wrap_plain};

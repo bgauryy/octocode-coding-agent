@@ -1,5 +1,5 @@
 import type { ScrollView } from "../components/scroll-view.ts";
-import type { Component } from "../tui.ts";
+import type { Component } from "../tui/exports.ts";
 
 export interface LayoutRect {
 	x: number;

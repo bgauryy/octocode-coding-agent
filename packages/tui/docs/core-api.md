@@ -81,7 +81,7 @@ const text = styleText("Ready", { fg: mixColors(accent, bg, 0.2), bg, bold: true
 
 ## Alternate-screen layouts
 
-`VStack`, `HStack` and `ScrollView` only apply under `TuiAltScreen`; check with `isViewportTUI(tui)` and call `setLayoutRoot()`. Without a layout root the renderer scrolls one document.
+`VStack`, `HStack` and `ScrollView` lay out stacked and scrollable component trees within a viewport container.
 
 ```typescript
 tui.setLayoutRoot(

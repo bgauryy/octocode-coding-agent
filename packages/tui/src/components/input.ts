@@ -1,7 +1,7 @@
 import { getKeybindings } from "../keybindings.ts";
 import { decodeKittyPrintable } from "../keys/parse.ts";
 import { KillRing } from "../kill-ring.ts";
-import type { Component, Focusable, TuiMouseEvent, TuiMouseEventResult } from "../tui.ts";
+import type { Component, Focusable, TuiMouseEvent, TuiMouseEventResult } from "../tui/exports.ts";
 import { UndoStack } from "../undo-stack.ts";
 import {
 	hasControlCharacter,

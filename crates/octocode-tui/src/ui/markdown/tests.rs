@@ -1457,7 +1457,7 @@ fn draws_into_a_buffer_without_clipping_at_every_width() {
         // Every link region points at its link text in the buffer; the fence's button sits on `[copy]`.
         for region in &layout.regions {
             if let Target::CopyCode(code) = &region.target {
-                assert_eq!(code, "let s = \"日本\";");
+                assert_eq!(code.as_ref(), "let s = \"日本\";");
                 let row = u16::try_from(region.row).unwrap_or(0);
                 assert_eq!(buf[(region.col, row)].symbol(), "[", "at {width}");
                 continue;
@@ -1729,7 +1729,9 @@ fn a_fence_header_has_a_copy_button_that_copies_the_raw_code() {
         .regions
         .iter()
         .filter_map(|region| match &region.target {
-            Target::CopyCode(code) => Some((region.row, region.col, region.width, code.clone())),
+            Target::CopyCode(code) => {
+                Some((region.row, region.col, region.width, code.to_string()))
+            }
             _ => None,
         })
         .collect();
@@ -1746,4 +1748,23 @@ fn a_fence_header_has_a_copy_button_that_copies_the_raw_code() {
             .iter()
             .any(|region| matches!(region.target, Target::CopyCode(_)))
     );
+}
+
+#[test]
+fn a_diagram_is_drawn_once_and_reused() {
+    let source = "graph TD\n  cached_a --> cached_b\n";
+    let first = super::diagram(source).expect("art");
+    let again = super::diagram(source).expect("art");
+    assert!(
+        std::rc::Rc::ptr_eq(&first, &again),
+        "the second call reuses the art"
+    );
+    let other = super::diagram("graph TD\n  cached_a --> cached_c\n").expect("art");
+    assert!(!std::rc::Rc::ptr_eq(&first, &other));
+    // The cache is bounded: old diagrams fall out.
+    for index in 0..super::DIAGRAM_CACHE {
+        super::diagram(&format!("graph TD\n  n{index} --> m{index}\n"));
+    }
+    let redrawn = super::diagram(source).expect("art");
+    assert!(!std::rc::Rc::ptr_eq(&first, &redrawn));
 }

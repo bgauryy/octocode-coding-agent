@@ -701,7 +701,35 @@ impl ChoiceLayer {
         )]
     }
 
-    fn card_state(&self, ctx: &Ctx<'_>) -> CardState {
+    fn scrolled_write_in(title: &str, text: &str, width: u16) -> (String, String) {
+        use unicode_segmentation::UnicodeSegmentation as _;
+        let prefix = format!("{}: ", clean_line(title));
+        let clean = clean_line(text);
+        // Leave 1 leading margin column and 1 trailing cursor column inside `width`.
+        let budget = usize::from(width).saturating_sub(str_width(&prefix) + 2);
+        if budget == 0 || str_width(&clean) <= budget {
+            return (prefix, clean);
+        }
+        let ell = crate::theme::glyphs::set().ellipsis;
+        let ell_w = str_width(ell);
+        if budget <= ell_w {
+            return (prefix, ell.to_string());
+        }
+        let mut tail: Vec<&str> = Vec::new();
+        let mut used = 0usize;
+        for g in clean.graphemes(true).rev() {
+            let gw = crate::text::grapheme_width(g);
+            if used + gw > budget - ell_w {
+                break;
+            }
+            tail.push(g);
+            used += gw;
+        }
+        tail.reverse();
+        (prefix, format!("{ell}{}", tail.concat()))
+    }
+
+    fn card_state(&self, ctx: &Ctx<'_>, width: u16) -> CardState {
         let now = ctx.now;
         let countdown = self
             .countdown
@@ -715,12 +743,10 @@ impl ChoiceLayer {
                 .as_ref()
                 .and_then(|card| card.write_in.as_ref())
                 .map_or("Write", |write_in| write_in.title.as_str());
+            let (prefix, shown) = Self::scrolled_write_in(title, text, width);
             vec![Line::from(vec![
-                Span::styled(
-                    format!("{}: ", clean_line(title)),
-                    ctx.theme.style(Token::Dim),
-                ),
-                Span::styled(clean_line(text), ctx.theme.style(Token::Text)),
+                Span::styled(prefix, ctx.theme.style(Token::Dim)),
+                Span::styled(shown, ctx.theme.style(Token::Text)),
             ])]
         });
         CardState {
@@ -733,7 +759,7 @@ impl ChoiceLayer {
     }
 
     fn card_content(&self, ctx: &Ctx<'_>, card_view: &CardView, width: u16) -> Content {
-        let state = self.card_state(ctx);
+        let state = self.card_state(ctx, width);
         let card: Card = render_card(ctx, card_view, &state, width);
         let mut lines = self.lead_lines(ctx, width);
         let base = lines.len();
@@ -757,8 +783,8 @@ impl ChoiceLayer {
                 .write_in
                 .as_ref()
                 .map_or("Write", |write_in| write_in.title.as_str());
-            let col =
-                str_width(&format!("{}: ", clean_line(title))) + str_width(&clean_line(text)) + 1;
+            let (prefix, shown) = Self::scrolled_write_in(title, text, width);
+            let col = str_width(&prefix) + str_width(&shown) + 1;
             content.cursor = Some((
                 content.lines.len().saturating_sub(1),
                 u16::try_from(col).unwrap_or(u16::MAX),
@@ -842,10 +868,8 @@ impl ChoiceLayer {
         let head = heading.len();
         let budget = list_rows(area.height, u16::try_from(head).unwrap_or(0) + 6, 12, 3);
         let shown = self.options.len().min(budget).max(1);
-        let foot = usize::from(self.options.len() > shown);
         let message_rows = if self.message_mode { 2 } else { 0 };
-        let height =
-            u16::try_from(head + 1 + shown + foot + message_rows + 1 + 1 + 2).unwrap_or(u16::MAX);
+        let height = u16::try_from(head + 1 + shown + message_rows + 1 + 1 + 2).unwrap_or(u16::MAX);
         let rect = modal_rect(area, DIALOG_WIDTH, height);
         view.interact.add(
             Region::scrollable(rect, Target::LayerBody { layer: self.id }).accepts(Accepts::SCROLL),
@@ -870,7 +894,7 @@ impl ChoiceLayer {
             x: inner.x,
             y: list_top,
             width: inner.width,
-            height: u16::try_from(shown + foot)
+            height: u16::try_from(shown)
                 .unwrap_or(1)
                 .min(body_bottom.saturating_sub(list_top)),
         };
@@ -884,11 +908,13 @@ impl ChoiceLayer {
         let style = RowStyle {
             numbered: true,
             empty: Some("No answers".to_string()),
+            foot_in_hint: true,
             ..RowStyle::default()
         };
         list.render_styled(ctx, list_area, &rows, &visible, self.id, buf, view, &style);
         self.scroll.set(list.scroll);
         self.page.set(list.page);
+        let pos = super::list_kit::position(list.window_position(visible.len()), visible.len());
         view.cursor = None;
         if self.message_mode
             && let Some(y) = list_area
@@ -912,7 +938,7 @@ impl ChoiceLayer {
         buf.set_line(
             inner.x,
             inner.bottom().saturating_sub(1),
-            &hint_line(ctx, &hints, usize::from(inner.width), None),
+            &hint_line(ctx, &hints, usize::from(inner.width), pos.as_deref()),
             inner.width,
         );
     }
@@ -1028,6 +1054,12 @@ impl Layer for ChoiceLayer {
             _ => Vec::new(),
         }
     }
+
+    fn next_deadline(&self, _store: &Store) -> Option<Instant> {
+        (!self.answered)
+            .then(|| self.countdown.as_ref().map(Countdown::expiry_deadline))
+            .flatten()
+    }
 }
 
 fn is_answer(action: &Action) -> bool {
@@ -1059,8 +1091,11 @@ impl InputLayer {
             id,
             request_id: request_id.to_string(),
             title: input.title.clone(),
-            // The Node dialog ignores `placeholder`.
-            input: RefCell::new(LineInput::new("> ").secret(input.secret)),
+            input: RefCell::new(
+                LineInput::new("> ")
+                    .secret(input.secret)
+                    .placeholder(input.placeholder.as_deref().unwrap_or_default()),
+            ),
             countdown: input
                 .timeout
                 .filter(|ms| *ms > 0)
@@ -1192,6 +1227,12 @@ impl Layer for InputLayer {
             }
             _ => Vec::new(),
         }
+    }
+
+    fn next_deadline(&self, _store: &Store) -> Option<Instant> {
+        (!self.answered)
+            .then(|| self.countdown.as_ref().map(Countdown::expiry_deadline))
+            .flatten()
     }
 }
 
@@ -1574,3 +1615,61 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod v10_deadline_tests {
+    use super::*;
+    use crate::protocol::{ConfirmRequest, HostFrame, UiRequest, UiRequestFrame};
+    use crate::store::{Action, OverlayAction, Store, reduce};
+    use crate::theme::Theme;
+    use crate::ui::ViewState;
+    use crate::ui::component::Ctx;
+
+    #[test]
+    fn v10_unfocused_choice_layer_exposes_next_deadline_and_expires_without_intermediate_frames() {
+        let t0 = Instant::now();
+        let mut store = Store::new();
+        store.app.focused = false;
+        store.now = t0;
+        let _ = reduce(
+            &mut store,
+            Action::Host(HostFrame::UiRequest(Box::new(UiRequestFrame {
+                request: UiRequest::Confirm(ConfirmRequest {
+                    id: "req-v10".into(),
+                    title: "Proceed?".into(),
+                    message: "Confirm action".into(),
+                    timeout: Some(3_000),
+                }),
+            }))),
+        );
+        let mut view = ViewState::new();
+        view.layers.sync(&store);
+        let theme = Theme::default();
+        let ctx = Ctx::new(&store, &theme, t0, 0.0);
+
+        // Unfocused: visual next_frame_in is None (zero unnecessary intermediate redraws).
+        for (_, layer) in view.layers.iter() {
+            assert_eq!(layer.next_frame_in(&ctx, &view), None);
+        }
+        // Functional deadline is exposed directly to the event loop wake timer.
+        let due = view
+            .layers
+            .next_deadline(&store)
+            .expect("ChoiceLayer with timeout must expose next_deadline");
+        assert_eq!(due, t0 + Duration::from_millis(3_000));
+
+        // Before deadline: tick emits nothing.
+        assert!(
+            view.layers
+                .tick(t0 + Duration::from_millis(2_999), &store)
+                .is_empty()
+        );
+        // At deadline: tick emits the timeout UiResponse immediately.
+        let actions = view.layers.tick(t0 + Duration::from_millis(3_000), &store);
+        assert_eq!(actions.len(), 1);
+        assert!(matches!(
+            &actions[0],
+            Action::Overlay(OverlayAction::AnswerUi { request_id, .. }) if request_id == "req-v10"
+        ));
+    }
+}

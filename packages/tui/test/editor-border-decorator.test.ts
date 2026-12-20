@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { Editor } from "../src/components/editor.ts";
-import { TuiMainScreen } from "../src/tui-main-screen.ts";
+import { createStubTui } from "./stub-tui.ts";
 import { defaultEditorTheme } from "./test-themes.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
@@ -14,7 +14,7 @@ class LabelledEditor extends Editor {
 
 describe("Editor border decorator", () => {
 	it("draws both border rows through the decorator, which can fall back to the editor's own", () => {
-		const editor = new LabelledEditor(new TuiMainScreen(new VirtualTerminal()), defaultEditorTheme);
+		const editor = new LabelledEditor(createStubTui(new VirtualTerminal()), defaultEditorTheme);
 		editor.setText("one\ntwo");
 		const calls: string[] = [];
 		editor.borderDecorator = (edge, width, hidden, standard) => {

@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { Editor } from "../src/components/editor.ts";
-import { TuiMainScreen } from "../src/tui-main-screen.ts";
+import { createStubTui } from "./stub-tui.ts";
 import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { defaultEditorTheme } from "./test-themes.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
@@ -11,7 +11,7 @@ const END = "\x1b[F";
 const ALT_RIGHT = "\x1bf";
 
 function editorWith(text: string, suggestion: string): Editor {
-	const editor = new Editor(new TuiMainScreen(new VirtualTerminal()), {
+	const editor = new Editor(createStubTui(new VirtualTerminal()), {
 		...defaultEditorTheme,
 		ghostText: (s) => `<${s}>`,
 	});
@@ -64,7 +64,7 @@ describe("Editor inline suggestion", () => {
 	});
 
 	it("clips the ghost to the row", () => {
-		const editor = new Editor(new TuiMainScreen(new VirtualTerminal()), defaultEditorTheme);
+		const editor = new Editor(createStubTui(new VirtualTerminal()), defaultEditorTheme);
 		for (const ch of "!a") editor.handleInput(ch);
 		editor.setInlineSuggestion(`!a${"b".repeat(200)}`);
 		for (const row of editor.render(20)) assert.ok(visibleWidth(row) <= 20, row);

@@ -1,5 +1,5 @@
+import type { OutputStallReport } from "@octocodeai/octocode-common/terminal-types";
 import type { ProgramStatus } from "../program-status.ts";
-import type { OutputStallReport } from "./stall-watch.ts";
 
 /**
  * Minimal terminal interface for TUI
@@ -79,7 +79,7 @@ export interface Terminal {
 }
 
 /** What a write holds: a replaceable frame, or bytes that must reach the terminal. */
-export type OutputKind = "frame" | "essential";
+type OutputKind = "frame" | "essential";
 
 export interface OutputTelemetry {
 	writtenBytes: number;

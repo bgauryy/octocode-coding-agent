@@ -7,9 +7,7 @@ use std::time::Duration;
 use ratatui::text::{Line, Span};
 use serde_json::Value;
 
-use crate::text::{
-    format_cost, format_duration, format_tokens, plural, str_width, truncate_line,
-};
+use crate::text::{format_cost, format_duration, format_tokens, plural, str_width, truncate_line};
 use crate::theme::{Token, glyphs};
 use crate::ui::component::Ctx;
 
@@ -64,8 +62,9 @@ fn count(data: &Value, key: &str) -> u64 {
         .map_or(0, |value| value as u64)
 }
 
-/// `3 files +1 ~2 −1 (+88 −12)`, and its short form `3 files`; none without a changed file.
-fn files(data: &Value) -> Option<(String, String)> {
+/// `3 files +1 ~2 −1 (+88 −12)`, optional intermediate basename form `file.rs (+12 −3)` for a single nested path,
+/// and its short form `3 files`; none without a changed file.
+fn files(data: &Value) -> Option<(String, Option<String>, String)> {
     let files = data.get("files")?;
     let (added, modified, deleted) = (
         count(files, "added"),
@@ -96,17 +95,22 @@ fn files(data: &Value) -> Option<(String, String)> {
             (0, 0) => String::new(),
             (plus, less) => format!(" (+{plus} {minus}{less})"),
         };
-        return Some((format!("{path}{detail}"), plural(total, "file")));
+        let basename = path.rsplit(['/', '\\']).next().unwrap_or(path);
+        let middle =
+            (basename != path && !basename.is_empty()).then(|| format!("{basename}{detail}"));
+        return Some((format!("{path}{detail}"), middle, plural(total, "file")));
     }
     let short = plural(total, "file");
-    Some((format!("{short} {buckets}{lines}"), short))
+    Some((format!("{short} {buckets}{lines}"), None, short))
 }
 
-/// One optional part of the line: its full text, a shorter text when it has one, and the step it leaves at.
+/// One optional part of the line: its full text, an optional intermediate form (e.g. basename), a shorter text when
+/// it has one, and the step it leaves at.
 struct Segment {
     full: String,
+    middle: Option<String>,
     short: Option<String>,
-    shortened: bool,
+    form: u8,
     dropped: bool,
 }
 
@@ -114,8 +118,19 @@ impl Segment {
     fn new(full: String, short: Option<String>) -> Self {
         Self {
             full,
+            middle: None,
             short,
-            shortened: false,
+            form: 0,
+            dropped: false,
+        }
+    }
+
+    fn with_middle(full: String, middle: Option<String>, short: Option<String>) -> Self {
+        Self {
+            full,
+            middle,
+            short,
+            form: 0,
             dropped: false,
         }
     }
@@ -123,8 +138,10 @@ impl Segment {
     fn text(&self) -> Option<&str> {
         if self.dropped {
             None
-        } else if self.shortened {
+        } else if self.form >= 2 {
             self.short.as_deref()
+        } else if self.form == 1 {
+            self.middle.as_deref().or(Some(self.full.as_str()))
         } else {
             Some(&self.full)
         }
@@ -132,11 +149,12 @@ impl Segment {
 }
 
 /// The order parts give way when the row is too narrow: the least telling first.
-const DROP_ORDER: [&str; 10] = [
+const DROP_ORDER: [&str; 11] = [
     "rewind",
     "cache",
     "waited",
     "dropped",
+    "files-basename",
     "files-detail",
     "agents",
     "tokens",
@@ -167,8 +185,11 @@ pub fn line(ctx: &Ctx<'_>, data: &Value, width: usize) -> Option<Line<'static>> 
     }
     let changed_files = files(data);
     let has_changed_files = changed_files.is_some();
-    if let Some((full, short)) = changed_files {
-        parts.push(("files-detail", Segment::new(full, Some(short))));
+    if let Some((full, middle, short)) = changed_files {
+        parts.push((
+            "files-detail",
+            Segment::with_middle(full, middle, Some(short)),
+        ));
     }
     let agents = count(data, "agents");
     if agents > 0 {
@@ -224,8 +245,9 @@ pub fn line(ctx: &Ctx<'_>, data: &Value, width: usize) -> Option<Line<'static>> 
     let warn = glyphs::set().warning;
     let theme = ctx.theme;
     let warned = open > 0 && end == End::Done;
+    // Open items swap the state light for the (non-state) warning mark in its own role.
     let (mark, mark_token) = if warned {
-        (warn, Token::Warning)
+        (glyphs::set().warning, Token::Warning)
     } else {
         (end.mark(), end.token())
     };
@@ -250,15 +272,18 @@ pub fn line(ctx: &Ctx<'_>, data: &Value, width: usize) -> Option<Line<'static>> 
         if current_width(&parts) <= width {
             break;
         }
-        // `files-detail` first shortens to the count; `files` later drops that count.
-        let name = if step == "files" {
+        // `files-basename` first shortens a nested single path to its basename; `files-detail` shortens to the count;
+        // `files` later drops that count.
+        let name = if step == "files" || step == "files-basename" {
             "files-detail"
         } else {
             step
         };
         if let Some((_, segment)) = parts.iter_mut().find(|(part, _)| *part == name) {
-            if step == "files-detail" {
-                segment.shortened = true;
+            if step == "files-basename" {
+                segment.form = segment.form.max(1);
+            } else if step == "files-detail" {
+                segment.form = segment.form.max(2);
             } else {
                 segment.dropped = true;
             }
@@ -425,5 +450,31 @@ mod tests {
         let theme = Theme::octocode_dark(ColorMode::TrueColor);
         let ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
         assert!(line(&ctx, &json!({"ms": 4031, "tools": 1}), 80).is_none());
+    }
+
+    #[test]
+    fn nested_single_file_steps_through_basename_before_count() {
+        let mut d = entry();
+        d["files"] = json!({
+            "added": 0,
+            "modified": 1,
+            "deleted": 0,
+            "only": {
+                "path": "packages/coding-agent/src/modes/rust-tui/theme.ts",
+                "plus": 12,
+                "minus": 3
+            }
+        });
+        let wide = row(&d, 160);
+        assert!(
+            wide.contains("packages/coding-agent/src/modes/rust-tui/theme.ts (+12"),
+            "{wide:?}"
+        );
+        // At medium width, drops directory prefix to basename + diff counts before falling back to "1 file".
+        let medium = row(&d, 68);
+        assert!(medium.contains("theme.ts (+12"), "{medium:?}");
+        assert!(!medium.contains("packages/coding-agent"), "{medium:?}");
+        let narrow = row(&d, 44);
+        assert!(narrow.contains("1 file"), "{narrow:?}");
     }
 }

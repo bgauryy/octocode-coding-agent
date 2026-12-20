@@ -2,9 +2,10 @@
 //! else `rpc get_available_thinking_levels`), the current one marked with `✓`, the saved default marked with
 //! `· default`, the level name in a 10-column label with its muted description (the level is not tinted; the
 //! selected one is accent and bold), no search line. Enter sends `app setThinking` (`rpc set_thinking_level`,
-//! on the RPC allowlist, when the host lacks the capability); `ctrl+s` saves the highlighted level as default.
+//! on the RPC allowlist, when the host lacks the capability) for this chat; `ctrl+s` also saves the highlighted level
+//! as the global default, `p` as this project's default and `m` as the default of the current model.
 
-use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use ratatui::text::{Line, Span};
 
 use crate::keymap::cmd;
@@ -156,6 +157,7 @@ impl PickSource for ThinkingSource {
             Outgoing::App(CommandBody::SetThinking {
                 level,
                 persist: false,
+                scope: None,
             })
         } else {
             Outgoing::Rpc(RpcCommand::SetThinkingLevel { level })
@@ -170,19 +172,20 @@ impl PickSource for ThinkingSource {
         current: Option<usize>,
         _query: &str,
     ) -> Option<Vec<Action>> {
-        if !store.keymap.is(cmd::THINKING_SAVE, key) || !store.session.can(&Capability::SetThinking)
-        {
+        if !store.session.can(&Capability::SetThinking) {
             return None;
         }
+        let save = Save::of(store, key)?;
         if key.kind == KeyEventKind::Release {
             return Some(Vec::new());
         }
         let level = levels(store)?.get(current?)?.clone();
-        // Switches to the level and saves it as the startup default.
+        // Switches to the level and saves it as the startup default in `scope`.
         Some(vec![
             Action::Send(Outgoing::App(CommandBody::SetThinking {
                 level,
                 persist: true,
+                scope: save.scope(),
             })),
             Action::Overlay(OverlayAction::CloseTop),
         ])
@@ -214,12 +217,53 @@ impl PickSource for ThinkingSource {
             cancel,
         ];
         if store.session.can(&Capability::SetThinking) {
-            hints.insert(
-                2,
-                hint(key_text(store, cmd::THINKING_SAVE), "set default", 2),
+            hints.splice(
+                2..2,
+                [
+                    hint(key_text(store, cmd::THINKING_SAVE), "set default", 2),
+                    hint("p", "project default", 3),
+                    hint("m", "model default", 3),
+                ],
             );
         }
         hints
+    }
+}
+
+/// The default a save key stores the level in.
+#[derive(Debug, Clone, Copy)]
+enum Save {
+    /// The `app.thinking.save` key (`ctrl+s`).
+    Global,
+    /// `p`.
+    Project,
+    /// `m`: the current model's.
+    Model,
+}
+
+impl Save {
+    /// The save `key` asks for, `None` for any other key.
+    fn of(store: &Store, key: &KeyEvent) -> Option<Self> {
+        if store.keymap.is(cmd::THINKING_SAVE, key) {
+            return Some(Self::Global);
+        }
+        if !key.modifiers.is_empty() {
+            return None;
+        }
+        match key.code {
+            KeyCode::Char('p') => Some(Self::Project),
+            KeyCode::Char('m') => Some(Self::Model),
+            _ => None,
+        }
+    }
+
+    /// The command's `scope`: absent for the global default.
+    fn scope(self) -> Option<String> {
+        match self {
+            Self::Global => None,
+            Self::Project => Some("project".to_string()),
+            Self::Model => Some("model".to_string()),
+        }
     }
 }
 
@@ -324,7 +368,8 @@ mod tests {
             vec![
                 Action::Send(Outgoing::App(CommandBody::SetThinking {
                     level: ThinkingLevel::High,
-                    persist: true
+                    persist: true,
+                    scope: None,
                 })),
                 Action::Overlay(OverlayAction::CloseTop),
             ]
@@ -332,6 +377,48 @@ mod tests {
         let (rows, _) = draw(&layer, &store, 90, 14);
         let text = screen(&rows);
         assert!(text.contains("set default"), "{text}");
+    }
+
+    #[test]
+    fn p_and_m_save_the_level_as_the_project_or_model_default() {
+        let mut store = store_with(vec![ThinkingLevel::Off, ThinkingLevel::High]);
+        store.session.capabilities = vec![Capability::SetThinking];
+        for (letter, scope) in [('p', "project"), ('m', "model")] {
+            let mut layer = layer(&store);
+            layer.handle_key(&key(KeyCode::Char('j')), &store);
+            let crate::ui::component::KeyOutcome::Consumed(actions) =
+                layer.handle_key(&key(KeyCode::Char(letter)), &store)
+            else {
+                panic!("{letter} was not consumed");
+            };
+            assert_eq!(
+                actions,
+                vec![
+                    Action::Send(Outgoing::App(CommandBody::SetThinking {
+                        level: ThinkingLevel::High,
+                        persist: true,
+                        scope: Some(scope.to_string()),
+                    })),
+                    Action::Overlay(OverlayAction::CloseTop),
+                ]
+            );
+        }
+        let (rows, _) = draw(&layer(&store), &store, 120, 14);
+        let text = screen(&rows);
+        assert!(
+            text.contains("project default") && text.contains("model default"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn scope_letters_do_nothing_without_the_capability() {
+        let store = store_with(vec![ThinkingLevel::Off, ThinkingLevel::High]);
+        let mut layer = layer(&store);
+        let outcome = layer.handle_key(&key(KeyCode::Char('p')), &store);
+        assert!(
+            !matches!(outcome, crate::ui::component::KeyOutcome::Consumed(ref a) if !a.is_empty())
+        );
     }
 
     #[test]

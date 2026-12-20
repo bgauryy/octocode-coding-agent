@@ -475,6 +475,7 @@ fn encodes_client_frames_in_the_contract_shapes() {
         serde_json::to_value(CommandBody::SetThinking {
             level: ThinkingLevel::High,
             persist: false,
+            scope: None,
         })
         .unwrap(),
         json!({ "action": "setThinking", "level": "high" })
@@ -493,9 +494,19 @@ fn encodes_client_frames_in_the_contract_shapes() {
         serde_json::to_value(CommandBody::SetThinking {
             level: ThinkingLevel::High,
             persist: true,
+            scope: None,
         })
         .unwrap(),
         json!({ "action": "setThinking", "level": "high", "persist": true })
+    );
+    assert_eq!(
+        serde_json::to_value(CommandBody::SetThinking {
+            level: ThinkingLevel::High,
+            persist: true,
+            scope: Some("model".to_string()),
+        })
+        .unwrap(),
+        json!({ "action": "setThinking", "level": "high", "persist": true, "scope": "model" })
     );
 
     let rpc = ClientFrame::Rpc {
@@ -675,4 +686,46 @@ fn a_widget_click_serializes_as_the_widget_key_and_line() {
         serde_json::json!({"type": "widget.click", "key": "octocode-agents", "line": 2})
     );
     assert_eq!(frame.request_id(), None);
+}
+
+#[test]
+fn decodes_host_widgets_with_defaults_and_full_payload() {
+    let empty: HostFrame = serde_json::from_value(json!({ "type": "host.widgets" })).unwrap();
+    assert_eq!(empty, HostFrame::HostWidgets(Box::default()));
+
+    let full: HostFrame = serde_json::from_value(json!({
+        "type": "host.widgets",
+        "agents": {
+            "header": "coordinator · 1 agent",
+            "rows": [{
+                "id": "wily-hare",
+                "prefix": "└─ ",
+                "name": "wily-hare",
+                "role": "implementer",
+                "state": "running",
+                "detail": "editing decor.rs",
+                "sublines": ["cargo test"],
+                "startedAt": 1_700_000_000_000.0,
+                "clickable": true,
+                "lineIndex": 1
+            }],
+            "more": 2,
+            "footer": "1 peer"
+        },
+        "delivery": {
+            "items": [{ "label": "report", "preview": "done" }],
+            "more": 1
+        }
+    }))
+    .unwrap();
+    let HostFrame::HostWidgets(widgets) = full else {
+        panic!("expected HostWidgets");
+    };
+    let agents = widgets.agents.expect("agents");
+    assert_eq!(agents.rows.len(), 1);
+    assert_eq!(agents.rows[0].state, AgentRowState::Running);
+    assert_eq!(agents.rows[0].started_at, Some(1_700_000_000_000.0));
+    let delivery = widgets.delivery.expect("delivery");
+    assert_eq!(delivery.items.len(), 1);
+    assert_eq!(delivery.items[0].label, "report");
 }

@@ -11,8 +11,10 @@ use crate::protocol::{
 };
 use crate::text::truncate;
 use crate::text::wrap::wrap_text;
+use crate::theme::effects::state_token;
 use crate::theme::{Token, glyphs};
 use crate::ui::component::Ctx;
+use crate::ui::design::tone_key_token;
 
 use super::fit::{Part, Spans, fit_line_two, fit_zones, plain, truncate_spans};
 use super::parts::{self, Paint, plain_row, priority};
@@ -65,10 +67,6 @@ fn is_alert(entry: Option<&StatusEntry>) -> bool {
     entry.is_some_and(|entry| matches!(entry.tone, Some(StatusTone::Error | StatusTone::Warning)))
 }
 
-fn tone_token(tone: Option<&StatusTone>) -> Option<Token> {
-    crate::ui::design::status_tone_token(tone)
-}
-
 /// The statuses of a frame by key.
 struct Statuses<'a> {
     paint: &'a Paint<'a>,
@@ -95,7 +93,7 @@ impl Statuses<'_> {
             return Vec::new();
         }
         let style = entry
-            .and_then(|entry| tone_token(entry.tone.as_ref()))
+            .and_then(|entry| tone_key_token(entry.tone.as_ref()))
             .map_or_else(Style::default, |token| self.paint.style(token));
         vec![Span::styled(text, style)]
     }
@@ -129,6 +127,108 @@ impl std::ops::DerefMut for FooterView {
 
 fn flag(part: Part, keep: bool) -> Part {
     if keep { part.keep() } else { part }
+}
+
+/// Line 2's left zone: the identity light and model, the agent kind, the session name and the compaction count.
+fn identity_parts(paint: &Paint<'_>, state: &FooterView, width: u16) -> Vec<Part> {
+    vec![
+        parts::identity_part(paint, state, &state.light, width),
+        Part::new(
+            state
+                .kind
+                .as_deref()
+                .filter(|kind| !kind.is_empty())
+                .map(|kind| vec![paint.span(Token::Muted, kind.to_string())])
+                .unwrap_or_default(),
+            5,
+        ),
+        Part::new(
+            state
+                .session_name
+                .as_deref()
+                .map(plain_row)
+                .filter(|name| !name.is_empty())
+                .map(|name| vec![paint.span(Token::Muted, name)])
+                .unwrap_or_default(),
+            50,
+        ),
+        Part::new(
+            if state.compactions > 0 {
+                vec![paint.span(
+                    Token::Muted,
+                    format!(
+                        "{} compaction{}",
+                        state.compactions,
+                        if state.compactions == 1 { "" } else { "s" }
+                    ),
+                )]
+            } else {
+                Vec::new()
+            },
+            75,
+        ),
+    ]
+}
+
+/// Line 2's right zone: steps, backlog, GitHub, speed, timers, every status the footer does not own, then hints.
+fn detail_parts(paint: &Paint<'_>, state: &FooterView, statuses: &Statuses<'_>) -> Vec<Part> {
+    let steps = statuses.text(keys::STEPS);
+    let steps_count = steps
+        .split(HOST_STEP_SEPARATOR)
+        .next()
+        .unwrap_or("")
+        .to_string();
+    let mut steps_part = Part::new(statuses.spans(keys::STEPS, None), 76)
+        .keep()
+        .details();
+    if steps_count != steps {
+        steps_part = steps_part.short(statuses.spans(keys::STEPS, Some(steps_count)));
+    }
+    let github = github_part(paint, state.github_token, glyphs::set());
+    let speed = statuses.text(keys::SPEED);
+    let mut others: Vec<&StatusEntry> = statuses
+        .entries
+        .iter()
+        .filter(|entry| !own(&entry.key))
+        .collect();
+    others.sort_by(|a, b| a.key.cmp(&b.key));
+    let mut details: Vec<Part> = vec![
+        steps_part,
+        Part::new(statuses.spans(keys::BACKLOG, None), 20)
+            .keep()
+            .short(vec![paint.span(Token::Dim, "/web")]),
+        github,
+        // The speed of the last run: hidden while the next one works.
+        Part::new(
+            if speed.is_empty() || state.busy {
+                Vec::new()
+            } else {
+                vec![paint.span(Token::Dim, speed)]
+            },
+            10,
+        ),
+        Part::new(statuses.spans(keys::TIMERS, None), 35).details(),
+    ];
+    for entry in others {
+        let alert = is_alert(Some(entry));
+        let priority = match entry.tone {
+            Some(StatusTone::Error) => 110,
+            Some(StatusTone::Warning) => 105,
+            _ => 20,
+        };
+        details.push(flag(
+            Part::new(statuses.spans(&entry.key, None), priority)
+                // An alert that does not fit whole gets the alert rows below instead of cutting the model.
+                .spills(alert)
+                .details(),
+            alert,
+        ));
+    }
+    details.push(Part::new(
+        vec![paint.span(Token::Dim, format!("/model{}/resume", glyphs::set().sep))],
+        HINTS_PRIORITY,
+    ));
+    details
 }
 
 /// The footer's lines at `width`, pure in the state.
@@ -233,100 +333,8 @@ pub fn build(
     );
 
     // Line 2: identity (left), details (right).
-    let identity = vec![
-        parts::identity_part(paint, state, &state.light, width),
-        Part::new(
-            state
-                .kind
-                .as_deref()
-                .filter(|kind| !kind.is_empty())
-                .map(|kind| vec![paint.span(Token::Muted, kind.to_string())])
-                .unwrap_or_default(),
-            5,
-        ),
-        Part::new(
-            state
-                .session_name
-                .as_deref()
-                .map(plain_row)
-                .filter(|name| !name.is_empty())
-                .map(|name| vec![paint.span(Token::Muted, name)])
-                .unwrap_or_default(),
-            50,
-        ),
-        Part::new(
-            if state.compactions > 0 {
-                vec![paint.span(
-                    Token::Muted,
-                    format!(
-                        "{} compaction{}",
-                        state.compactions,
-                        if state.compactions == 1 { "" } else { "s" }
-                    ),
-                )]
-            } else {
-                Vec::new()
-            },
-            75,
-        ),
-    ];
-
-    let steps = statuses.text(keys::STEPS);
-    let steps_count = steps
-        .split(HOST_STEP_SEPARATOR)
-        .next()
-        .unwrap_or("")
-        .to_string();
-    let mut steps_part = Part::new(statuses.spans(keys::STEPS, None), 76)
-        .keep()
-        .details();
-    if steps_count != steps {
-        steps_part = steps_part.short(statuses.spans(keys::STEPS, Some(steps_count)));
-    }
-    let github = github_part(paint, state.github_token, glyphs::set());
-    let speed = statuses.text(keys::SPEED);
-    let mut others: Vec<&StatusEntry> = statuses
-        .entries
-        .iter()
-        .filter(|entry| !own(&entry.key))
-        .collect();
-    others.sort_by(|a, b| a.key.cmp(&b.key));
-    let mut details: Vec<Part> = vec![
-        steps_part,
-        Part::new(statuses.spans(keys::BACKLOG, None), 20)
-            .keep()
-            .short(vec![paint.span(Token::Dim, "/web")]),
-        github,
-        // The speed of the last run: hidden while the next one works.
-        Part::new(
-            if speed.is_empty() || state.busy {
-                Vec::new()
-            } else {
-                vec![paint.span(Token::Dim, speed)]
-            },
-            10,
-        ),
-        Part::new(statuses.spans(keys::TIMERS, None), 35).details(),
-    ];
-    for entry in others {
-        let alert = is_alert(Some(entry));
-        let priority = match entry.tone {
-            Some(StatusTone::Error) => 110,
-            Some(StatusTone::Warning) => 105,
-            _ => 20,
-        };
-        details.push(flag(
-            Part::new(statuses.spans(&entry.key, None), priority)
-                // An alert that does not fit whole gets the alert rows below instead of cutting the model.
-                .spills(alert)
-                .details(),
-            alert,
-        ));
-    }
-    details.push(Part::new(
-        vec![paint.span(Token::Dim, format!("/model{}/resume", glyphs::set().sep))],
-        HINTS_PRIORITY,
-    ));
+    let identity = identity_parts(paint, state, width);
+    let details = detail_parts(paint, state, &statuses);
 
     // A detail line 1 dropped whole moves to line 2 into room only the hints held.
     let moved: Vec<Part> = top
@@ -389,7 +397,7 @@ pub fn build(
             let alert = format!("{tone}: {}", plain_row(&entry.text));
             let clipped = truncate(&alert, usize::from(width) * remaining).into_owned();
             let wrapped = wrap_text(&clipped, usize::from(width));
-            let style = tone_token(entry.tone.as_ref())
+            let style = tone_key_token(entry.tone.as_ref())
                 .map_or_else(Style::default, |token| paint.style(token));
             let rows: Vec<&String> = wrapped.iter().take(remaining).collect();
             for row in &rows {
@@ -424,7 +432,15 @@ pub fn build(
 }
 
 /// The footer's facts: the host's state with the snapshot's filling what `host.footer` has not sent (yet).
+#[cfg(test)]
 pub fn effective_state(ctx: &Ctx<'_>) -> FooterView {
+    effective_state_with_light(ctx, ctx.store.session.light())
+}
+
+pub fn effective_state_with_light(
+    ctx: &Ctx<'_>,
+    light: crate::protocol::ActivityLight,
+) -> FooterView {
     let session = &ctx.store.session;
     let from_host = session.footer != HostFooter::default();
     let mut state = session.footer.state.clone();
@@ -460,7 +476,7 @@ pub fn effective_state(ctx: &Ctx<'_>) -> FooterView {
     }
     FooterView {
         state,
-        light: session.light(),
+        light,
         busy: session.is_busy(),
         cwd: session.meta.cwd.clone(),
         home: session.meta.home.clone(),
@@ -482,6 +498,7 @@ pub fn paint_of_with_done<'a>(ctx: &'a Ctx<'a>, done_since_ms: Option<f64>) -> P
         theme: ctx.theme,
         screen_reader: ctx.screen_reader,
         animate: !ctx.reduced_motion,
+        focused: ctx.focused,
         wall_ms: ctx.wall_ms,
         done_since_ms,
     }
@@ -498,8 +515,19 @@ pub fn footer_lines_with_done(
     width: u16,
     done_since_ms: Option<f64>,
 ) -> Vec<Line<'static>> {
+    let light = ctx.store.session.light();
+    footer_lines_with_light(ctx, width, light, done_since_ms)
+}
+
+/// The footer's lines at `width` using a precomputed activity `light` (avoids recomputing `session.light()` per frame).
+pub fn footer_lines_with_light(
+    ctx: &Ctx<'_>,
+    width: u16,
+    light: crate::protocol::ActivityLight,
+    done_since_ms: Option<f64>,
+) -> Vec<Line<'static>> {
     let paint = paint_of_with_done(ctx, done_since_ms);
-    let state = effective_state(ctx);
+    let state = effective_state_with_light(ctx, light);
     let statuses = footer_statuses(ctx);
     build(&paint, &state, ctx.store.session.branch(), &statuses, width)
 }
@@ -510,14 +538,14 @@ fn github_part(paint: &Paint<'_>, token: Option<bool>, set: &glyphs::GlyphSet) -
         None => Part::empty(0),
         Some(true) => Part::new(
             vec![paint.span(
-                Token::Success,
+                state_token(&crate::protocol::UiState::Done),
                 format!("{} GitHub", set.state(&crate::protocol::UiState::Done)),
             )],
             30,
         ),
         Some(false) => Part::new(
             vec![paint.span(
-                Token::Error,
+                state_token(&crate::protocol::UiState::Failed),
                 format!(
                     "{} GitHub token",
                     set.state(&crate::protocol::UiState::Failed)
@@ -526,7 +554,7 @@ fn github_part(paint: &Paint<'_>, token: Option<bool>, set: &glyphs::GlyphSet) -
             60,
         )
         .short(vec![paint.span(
-            Token::Error,
+            state_token(&crate::protocol::UiState::Failed),
             format!("{} GitHub", set.state(&crate::protocol::UiState::Failed)),
         )]),
     }
@@ -544,6 +572,7 @@ mod tests {
             theme,
             screen_reader: false,
             animate: false,
+            focused: true,
             wall_ms: 1_000.0,
             done_since_ms: None,
         }

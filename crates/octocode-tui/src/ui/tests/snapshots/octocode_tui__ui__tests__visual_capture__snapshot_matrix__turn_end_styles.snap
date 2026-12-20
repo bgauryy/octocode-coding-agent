@@ -56,11 +56,13 @@ expression: style_runs(&harness)
  4   1..2   fg=#f2c14e bg=- NONE
  4   2..106 fg=#8b949e bg=- NONE
  4 106..117 fg=#f2c14e bg=- NONE
-15   0..120 fg=#c084fc bg=- NONE
-16   0..1   fg=#c084fc bg=- NONE
+15   0..3   fg=#a5b4fc bg=- NONE
+15   3..13  fg=#c084fc bg=- NONE
+15  13..120 fg=#a5b4fc bg=- NONE
+16   0..1   fg=#a5b4fc bg=- NONE
 16   2..3   fg=- bg=- REVERSED
-16 119..120 fg=#c084fc bg=- NONE
-17   0..120 fg=#c084fc bg=- NONE
+16 119..120 fg=#a5b4fc bg=- NONE
+17   0..120 fg=#a5b4fc bg=- NONE
 18  24..30  fg=#a7b0bc bg=- NONE
 18  30..33  fg=#8b949e bg=- NONE
 18  33..42  fg=#a7b0bc bg=- NONE

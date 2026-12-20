@@ -115,12 +115,22 @@ mod pty {
 
     fn wait_for_output(read: &AtomicUsize) {
         let deadline = Instant::now() + Duration::from_secs(20);
-        while read.load(Ordering::Relaxed) < 200 {
+        // Mode entry + OSC colour queries write ~224 bytes before the probe times out and the first demo frame (~2.7 KB)
+        // draws; wait for the rendered frame and a quiet settle window before sampling idle bytes.
+        while read.load(Ordering::Relaxed) < 1_000 {
             assert!(Instant::now() < deadline, "the client drew nothing");
             std::thread::sleep(Duration::from_millis(20));
         }
-        // Let it settle into its idle wait.
-        std::thread::sleep(Duration::from_millis(300));
+        let mut last = read.load(Ordering::Relaxed);
+        loop {
+            std::thread::sleep(Duration::from_millis(150));
+            let now = read.load(Ordering::Relaxed);
+            if now == last {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the client did not settle");
+            last = now;
+        }
     }
 
     #[test]

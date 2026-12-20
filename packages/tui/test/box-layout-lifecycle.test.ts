@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { Box } from "../src/components/box.ts";
 import { Markdown } from "../src/components/markdown.ts";
 import { Text } from "../src/components/text.ts";
-import type { Component, TuiMouseEvent } from "../src/tui.ts";
+import type { Component, TuiMouseEvent } from "../src/tui/exports.ts";
 import { stripTerminalSequences } from "../src/utils.ts";
 import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { defaultMarkdownTheme } from "./test-themes.ts";

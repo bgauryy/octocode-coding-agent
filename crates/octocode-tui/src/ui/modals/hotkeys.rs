@@ -277,6 +277,10 @@ impl PickSource for HotkeysSource {
         Vec::new()
     }
 
+    fn closes_on_confirm(&self) -> bool {
+        false
+    }
+
     fn sticky_headings(&self) -> bool {
         true
     }

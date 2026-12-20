@@ -11,9 +11,12 @@
 //! `invoke setEntryLabel [entryId, label | null]`, then fetches the tree again; the rows pan sideways together when the
 //! selected entry's text would otherwise start too far right to read (`renderHorizontalViewport`).
 
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::buffer::Buffer;
+use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
+use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use serde_json::Value;
 
@@ -23,10 +26,11 @@ use crate::store::{Action, Outgoing, Store};
 use crate::text::{civil_local, parse_iso_ms};
 use crate::theme::{Token, glyphs};
 use crate::ui::component::{Ctx, Hint};
+use crate::ui::editor::line::{LineEvent, LineInput};
+use crate::ui::{CursorRequest, ViewState};
 
 use super::picker::{
-    Entry, PickSource, Select, cap_utf16, field, hint, inner_width, key_text, move_hint, one_line,
-    plain,
+    Entry, PickSource, Select, cap_utf16, hint, inner_width, key_text, move_hint, plain,
 };
 
 /// The longest label the host takes (`setEntryLabel`), in UTF-16 code units as its schema counts them.
@@ -463,7 +467,8 @@ pub struct TreeSource {
     label_times: bool,
     select: Option<Select>,
     /// The label being typed, for the entry at this node index.
-    labeling: Option<(usize, String)>,
+    labeling: Option<(usize, RefCell<LineInput>)>,
+    area_width: Cell<u16>,
 }
 
 impl TreeSource {
@@ -714,6 +719,10 @@ fn wrap_reference(parts: &[String], width: usize) -> Vec<String> {
 }
 
 impl PickSource for TreeSource {
+    fn render_width(&self, area_width: u16) {
+        self.area_width.set(area_width);
+    }
+
     fn title(&self, _store: &Store) -> String {
         format!(
             "Session Tree{}{}",
@@ -769,7 +778,11 @@ impl PickSource for TreeSource {
                 }
             })
             .collect();
-        wrap_reference(&parts, inner_width(store.app.cols))
+        let cols = match self.area_width.get() {
+            0 => store.app.cols,
+            w => w,
+        };
+        wrap_reference(&parts, inner_width(cols))
             .into_iter()
             .map(|line| Line::from(Span::styled(line, ctx.theme.style(Token::Muted))))
             .collect()
@@ -895,6 +908,10 @@ impl PickSource for TreeSource {
         true
     }
 
+    fn bold_selected(&self) -> bool {
+        true
+    }
+
     fn query_changed(&mut self) -> bool {
         // A new query drops the folds and keeps the entry that was selected (`setSearchQuery`).
         self.folded.clear();
@@ -938,41 +955,44 @@ impl PickSource for TreeSource {
         query: &str,
     ) -> Option<Vec<Action>> {
         let keys = &store.keymap;
-        if let Some((node, text)) = self.labeling.as_mut() {
+        if let Some((node, input)) = self.labeling.as_mut() {
             if key.kind == KeyEventKind::Release {
                 return Some(Vec::new());
             }
-            if keys.is(cmd::SELECT_CANCEL, key) {
-                self.labeling = None;
-            } else if keys.is(cmd::SELECT_CONFIRM, key) {
-                let node = *node;
-                let label = cap_utf16(text.trim(), MAX_LABEL);
-                self.labeling = None;
-                let tree = store.overlay.data.tree.as_ref()?;
-                let id = tree.nodes.get(node)?.entry.id.clone();
-                let label = if label.is_empty() {
-                    Value::Null
-                } else {
-                    Value::String(label)
-                };
-                return Some(vec![
-                    Action::Send(Outgoing::Invoke {
-                        op: InvokeOp::SetEntryLabel,
-                        args: vec![Value::String(id), label],
-                    }),
-                    // The host owns the tree: the row shows the label once it is fetched again.
-                    Action::Send(Outgoing::Rpc(RpcCommand::GetTree)),
-                ]);
-            } else if key.code == KeyCode::Backspace {
-                text.pop();
-            } else if let KeyCode::Char(ch) = key.code
-                && !ch.is_control()
-                && !key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-            {
-                text.push(ch);
-                *text = cap_utf16(text, MAX_LABEL);
+            let event = input.borrow_mut().handle_key(key, keys);
+            match event {
+                LineEvent::Cancel => {
+                    self.labeling = None;
+                }
+                LineEvent::Submit => {
+                    let node = *node;
+                    let raw = input.borrow().value().to_string();
+                    let label = cap_utf16(raw.trim(), MAX_LABEL);
+                    self.labeling = None;
+                    let tree = store.overlay.data.tree.as_ref()?;
+                    let id = tree.nodes.get(node)?.entry.id.clone();
+                    let label = if label.is_empty() {
+                        Value::Null
+                    } else {
+                        Value::String(label)
+                    };
+                    return Some(vec![
+                        Action::Send(Outgoing::Invoke {
+                            op: InvokeOp::SetEntryLabel,
+                            args: vec![Value::String(id), label],
+                        }),
+                        // The host owns the tree: the row shows the label once it is fetched again.
+                        Action::Send(Outgoing::Rpc(RpcCommand::GetTree)),
+                    ]);
+                }
+                LineEvent::Changed => {
+                    let mut guard = input.borrow_mut();
+                    if guard.value().encode_utf16().count() > MAX_LABEL {
+                        let capped = cap_utf16(guard.value(), MAX_LABEL);
+                        guard.set_value(&capped);
+                    }
+                }
+                LineEvent::Ignored => {}
             }
             return Some(Vec::new());
         }
@@ -986,7 +1006,7 @@ impl PickSource for TreeSource {
                 .as_deref()
                 .map(|label| cap_utf16(&plain(label), MAX_LABEL))
                 .unwrap_or_default();
-            self.labeling = Some((node, label));
+            self.labeling = Some((node, RefCell::new(LineInput::new("").with_value(&label))));
             return Some(Vec::new());
         }
         let filter_keys = [
@@ -1089,7 +1109,7 @@ impl PickSource for TreeSource {
     }
 
     fn detail(&self, ctx: &Ctx<'_>, _id: Option<usize>) -> Vec<Line<'static>> {
-        let Some((_, text)) = self.labeling.as_ref() else {
+        let Some((_, input)) = self.labeling.as_ref() else {
             return Vec::new();
         };
         vec![
@@ -1100,7 +1120,10 @@ impl PickSource for TreeSource {
             )),
             Line::from(vec![
                 Span::raw("  "),
-                Span::styled(field(text), ctx.theme.style(Token::Text)),
+                Span::styled(
+                    input.borrow().value().to_string(),
+                    ctx.theme.style(Token::Text),
+                ),
             ]),
         ]
     }
@@ -1113,10 +1136,48 @@ impl PickSource for TreeSource {
         self.labeling.is_some()
     }
 
+    fn draw_edit(
+        &self,
+        ctx: &Ctx<'_>,
+        _selected_row: Option<Rect>,
+        footer: Rect,
+        buf: &mut Buffer,
+        view: &mut ViewState,
+    ) {
+        let Some((_, input)) = self.labeling.as_ref() else {
+            return;
+        };
+        if footer.height < 3 || footer.width <= 2 {
+            return;
+        }
+        let input_rect = Rect {
+            x: footer.x + 2,
+            y: footer.y + 2,
+            width: footer.width.saturating_sub(2),
+            height: 1,
+        };
+        for x in input_rect.x..input_rect.right() {
+            buf[(x, input_rect.y)].set_symbol(" ");
+        }
+        let hardware = ctx.focused && ctx.store.session.meta.settings.show_hardware_cursor;
+        let pos = input
+            .borrow_mut()
+            .render(ctx.theme, buf, input_rect, ctx.focused, !hardware);
+        if ctx.focused {
+            view.cursor = pos.map(|position| CursorRequest { position });
+        }
+    }
+
     fn paste(&mut self, pasted: &str) {
-        if let Some((_, text)) = self.labeling.as_mut() {
-            text.push_str(&one_line(pasted));
-            *text = cap_utf16(text, MAX_LABEL);
+        if let Some((_, input)) = self.labeling.as_mut() {
+            let mut clean = String::new();
+            super::picker::paste_into(&mut clean, pasted);
+            let mut guard = input.borrow_mut();
+            guard.handle_paste(&clean);
+            if guard.value().encode_utf16().count() > MAX_LABEL {
+                let capped = cap_utf16(guard.value(), MAX_LABEL);
+                guard.set_value(&capped);
+            }
         }
     }
 
@@ -1197,10 +1258,11 @@ mod tests {
         let mut layer = layer(&store);
         assert!(actions(layer.handle_key(&shift_l(), &store)).is_empty());
         typed(&mut layer, &store, "keep");
-        let (rows, _) = draw(&layer, &store, 100, 24);
+        let (rows, view) = draw(&layer, &store, 100, 24);
         let text = screen(&rows);
         assert!(text.contains("Label (empty to remove):"), "{text}");
-        assert!(text.contains("keep▏"), "{text}");
+        assert!(text.contains("keep"), "{text}");
+        assert!(view.cursor.is_some(), "label input owns the cursor");
         assert!(text.contains("enter save · esc/ctrl+c cancel"), "{text}");
         let sent = actions(layer.handle_key(&key(KeyCode::Enter), &store));
         assert_eq!(
@@ -1231,8 +1293,9 @@ mod tests {
         );
         let mut layer = layer(&store);
         layer.handle_key(&shift_l(), &store);
-        let (rows, _) = draw(&layer, &store, 100, 24);
-        assert!(screen(&rows).contains("old▏"), "{}", screen(&rows));
+        let (rows, view) = draw(&layer, &store, 100, 24);
+        assert!(screen(&rows).contains("old"), "{}", screen(&rows));
+        assert!(view.cursor.is_some());
         for _ in 0..3 {
             layer.handle_key(&key(KeyCode::Backspace), &store);
         }
@@ -1260,12 +1323,13 @@ mod tests {
         layer.handle_key(&shift_l(), &store);
         // A paste goes into the label, on one line.
         layer.handle_paste("line one\nline two", &store);
-        let (rows, _) = draw(&layer, &store, 100, 24);
+        let (rows, view) = draw(&layer, &store, 100, 24);
         assert!(
-            screen(&rows).contains("line one line two▏"),
+            screen(&rows).contains("line one line two"),
             "{}",
             screen(&rows)
         );
+        assert!(view.cursor.is_some());
         // A click on the highlighted row would navigate: the open input ignores it.
         let click = crate::ui::pointer::PointerEvent::Click {
             target: crate::ui::interact::Target::ListRow {
@@ -1675,5 +1739,36 @@ mod tests {
         let store = store();
         let (rows, _) = draw(&layer(&store), &store, 26, 18);
         assert!(rows.iter().all(|row| crate::text::str_width(row) <= 26));
+    }
+
+    #[test]
+    fn label_edit_owns_single_cursor_and_deletes_zwj_emoji_as_one_grapheme() {
+        let store = store();
+        let mut layer = layer(&store);
+        typed(&mut layer, &store, "answer");
+        let (rows_before, view_before) = draw(&layer, &store, 100, 24);
+        let search_y = view_before.cursor.expect("search cursor").position.y;
+        assert!(rows_before[usize::from(search_y)].contains("⌕ answer"));
+
+        layer.handle_key(&shift_l(), &store);
+        layer.handle_paste("ok👨‍👩‍👧‍👦", &store);
+        let (rows_edit, view_edit) = draw(&layer, &store, 100, 24);
+        let edit_cursor = view_edit.cursor.expect("label cursor");
+        assert!(
+            edit_cursor.position.y > search_y,
+            "view.cursor must move from search row ({search_y}) to label input ({}); screen:\n{}",
+            edit_cursor.position.y,
+            screen(&rows_edit)
+        );
+        // One Backspace removes the entire ZWJ emoji grapheme, leaving "ok".
+        layer.handle_key(&key(KeyCode::Backspace), &store);
+        let sent = actions(layer.handle_key(&key(KeyCode::Enter), &store));
+        assert_eq!(
+            sent[0],
+            Action::Send(Outgoing::Invoke {
+                op: InvokeOp::SetEntryLabel,
+                args: vec![json!("a3"), json!("ok")],
+            })
+        );
     }
 }

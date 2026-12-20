@@ -55,6 +55,14 @@ impl LayerStack {
             .collect()
     }
 
+    /// Earliest functional deadline across open layers (e.g. a dialog's auto-timeout), independent of focus.
+    pub fn next_deadline(&self, store: &Store) -> Option<Instant> {
+        self.entries
+            .iter()
+            .filter_map(|(_, layer)| layer.next_deadline(store))
+            .min()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -264,7 +272,7 @@ pub fn route_pointer(view: &mut ViewState, event: &PointerEvent, store: &Store) 
             }
             // The fence's raw code goes to the clipboard; the reducer flashes the confirmation.
             Target::CopyCode(code) => vec![Action::Transcript(TranscriptAction::CopySelection(
-                code.clone(),
+                code.to_string(),
             ))],
             Target::BatchToggle(id) => {
                 vec![Action::Transcript(TranscriptAction::ToggleCell(id.clone()))]
@@ -287,18 +295,12 @@ pub fn route_pointer(view: &mut ViewState, event: &PointerEvent, store: &Store) 
             _ => Vec::new(),
         },
         PointerEvent::Scroll {
-            target: Some(target),
+            target: Some(Target::Popup | Target::PopupItem(_)),
             dy,
             ..
         } => {
-            match target {
-                Target::Transcript => view
-                    .transcript
-                    .scroll_lines(i32::from(*dy) * wheel_lines(store), store),
-                // Node's list wheel moves one row and stops at the ends; only keys wrap.
-                Target::Popup | Target::PopupItem(_) => view.popup.scroll(i32::from(*dy)),
-                _ => {}
-            }
+            // Node's list wheel moves one row and stops at the ends; only keys wrap.
+            view.popup.scroll(i32::from(*dy));
             Vec::new()
         }
         PointerEvent::DragStart {
@@ -315,18 +317,6 @@ pub fn route_pointer(view: &mut ViewState, event: &PointerEvent, store: &Store) 
         } => super::transcript::handle_drag(view, event, store),
         _ => Vec::new(),
     }
-}
-
-/// Lines per wheel notch (`fullscreenWheelScrollLines`, `auto` = 3).
-fn wheel_lines(store: &Store) -> i32 {
-    store
-        .session
-        .meta
-        .settings
-        .wheel_scroll_lines
-        .as_u64()
-        .and_then(|lines| i32::try_from(lines).ok())
-        .unwrap_or(3)
 }
 
 /// Routes a bracketed paste: the top layer, else (when nothing modal is open) the editor.

@@ -15,6 +15,7 @@ use crate::protocol::{Activity, ApplicationError, Message, NoticeLevelWire};
 use crate::store::transcript::{Notice, NoticeLevel};
 use crate::store::{Cell, CellId};
 use crate::text::{WrapOptions, line_width, str_width, wrap_line, wrap_plain};
+use crate::theme::effects::state_token;
 use crate::theme::{Theme, Token, glyphs};
 use crate::ui::cells::columns::{ColumnsOptions, column_rows};
 use crate::ui::cells::roles::{gap_row, style_notice};
@@ -295,6 +296,8 @@ pub fn fold(
         breaks,
         chrome_cols,
         opaque_rows: Vec::new(),
+        clipped_head_lines: 0,
+        regions_sorted_len: None,
     }
 }
 
@@ -306,12 +309,12 @@ fn mark(level: NoticeLevel, theme: &Theme) -> (String, Style) {
         NoticeLevel::Info => (set.bullet.to_string(), theme.style(Token::Accent)),
         NoticeLevel::Success => (
             set.state(&crate::protocol::UiState::Done).to_string(),
-            theme.style(Token::Success),
+            theme.style(state_token(&crate::protocol::UiState::Done)),
         ),
         NoticeLevel::Warning => (set.warning.to_string(), theme.style(Token::Warning)),
         NoticeLevel::Error => (
             set.state(&crate::protocol::UiState::Failed).to_string(),
-            theme.style(Token::Error),
+            theme.style(state_token(&crate::protocol::UiState::Failed)),
         ),
     }
 }
@@ -340,7 +343,7 @@ pub fn notice_rows(
     };
     let inner = width.saturating_sub(pad.saturating_mul(2)).max(1);
     let status = level == NoticeLevel::Info;
-    let text = sanitize(text).replace('\t', "   ");
+    let text = crate::text::expand_tabs(&sanitize(text), crate::text::TAB_STOP).into_owned();
     // A warning, success or error text may bring its own mark (including variation selectors or ASCII `! `); the
     // label is the one mark.
     let text = if status {

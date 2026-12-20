@@ -1,6 +1,6 @@
 import type { Token } from "marked";
 import { isImageLine } from "../terminal-image.ts";
-import type { Component } from "../tui.ts";
+import type { Component } from "../tui/exports.ts";
 import { renderChanged, trackRenderChanges } from "../tui/render-signal.ts";
 import { wrapTextWithAnsi } from "@octocodeai/octocode-common/terminal-width";
 import { fitHorizontalPadding, frameBlankRow, frameContentRows } from "../utils.ts";

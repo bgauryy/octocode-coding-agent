@@ -3,6 +3,9 @@
 //! call's row: the reply cell draws the blocks before its first call, and one segment cell per later run of blocks
 //! draws the rest. A segment is a copy of the reply named `<reply id>#after:<tool call id>`.
 
+use std::ops::Range;
+use std::sync::Arc;
+
 use crate::protocol::{ContentBlock, Message, MessageStatus};
 
 const MARK: &str = "#after:";
@@ -51,51 +54,127 @@ pub fn head_len(message: &Message) -> Option<usize> {
     None
 }
 
-/// The segments of an assistant `message`, in order: the blocks after each run of tool calls, with the id of that
-/// run's last call. Only the last segment keeps the reply's streaming state and how it ended.
-pub fn split(message: &Message) -> Vec<(String, Message)> {
+/// One segment's slice of a split assistant reply's `ContentBlock`s.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SegmentPlan {
+    pub call_id: String,
+    pub segment_id: String,
+    pub range: Range<usize>,
+    pub is_last: bool,
+}
+
+/// Shared `ContentBlock` view owned by a segment cell so `MessageDelta` after tool calls performs zero full
+/// `Message` clones and leaves earlier settled segments untouched.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SegmentView {
+    pub blocks: Arc<Vec<ContentBlock>>,
+    pub range: Range<usize>,
+    pub is_last: bool,
+}
+
+impl SegmentView {
+    pub fn slice(&self) -> &[ContentBlock] {
+        self.blocks.get(self.range.clone()).unwrap_or(&[])
+    }
+}
+
+/// Plans the segments of an assistant `message` without cloning `Message` or `ContentBlock`s: each range covers
+/// the blocks after a run of tool calls that contain at least one drawing block.
+pub fn plan(message: &Message) -> Vec<SegmentPlan> {
     if message.role != "assistant" || head_len(message).is_none() {
         return Vec::new();
     }
-    let mut runs: Vec<(String, Vec<ContentBlock>)> = Vec::new();
+    let Some(content) = message.content.as_ref() else {
+        return Vec::new();
+    };
+    let mut runs: Vec<(String, Range<usize>)> = Vec::new();
     let mut call: Option<String> = None;
-    for block in message.content.iter().flatten() {
+    for (idx, block) in content.iter().enumerate() {
         match block {
             ContentBlock::ToolCall(tool) => {
                 call = Some(tool.tool_call_id.clone());
-                if runs.last().is_some_and(|(_, blocks)| blocks.is_empty()) {
+                if runs
+                    .last()
+                    .is_some_and(|(_, range)| range.start == range.end)
+                {
                     runs.pop();
                 }
-                runs.push((tool.tool_call_id.clone(), Vec::new()));
+                runs.push((tool.tool_call_id.clone(), idx + 1..idx + 1));
             }
-            other => {
-                if let (Some(_), Some((_, blocks))) = (&call, runs.last_mut()) {
-                    blocks.push(other.clone());
+            _ => {
+                if let (Some(_), Some((_, range))) = (&call, runs.last_mut()) {
+                    if range.start == range.end {
+                        *range = idx..idx + 1;
+                    } else {
+                        range.end = idx + 1;
+                    }
                 }
             }
         }
     }
-    runs.retain(|(_, blocks)| blocks.iter().any(draws));
+    runs.retain(|(_, range)| content[range.clone()].iter().any(draws));
     let last = runs.len().saturating_sub(1);
     runs.into_iter()
         .enumerate()
-        .map(|(index, (call, blocks))| {
-            let mut segment = message.clone();
-            segment.id = segment_id(&message.id, &call);
-            segment.text = blocks
-                .iter()
-                .map(ContentBlock::plain_text)
-                .collect::<Vec<_>>()
-                .join("\n");
-            segment.content = Some(blocks);
-            if index != last {
-                segment.complete = true;
-                segment.status = Some(MessageStatus::Completed);
-                segment.stop_reason = None;
-                segment.error_message = None;
-                segment.error_kind = None;
-            }
-            (call, segment)
+        .map(|(index, (call_id, range))| SegmentPlan {
+            segment_id: segment_id(&message.id, &call_id),
+            call_id,
+            range,
+            is_last: index == last,
         })
         .collect()
+}
+
+/// Builds a lightweight `Message` metadata stub for a segment cell without cloning the parent's `content` or `text`.
+pub fn segment_stub(message: &Message, plan: &SegmentPlan, blocks: &[ContentBlock]) -> Message {
+    let text = blocks
+        .iter()
+        .map(ContentBlock::plain_text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    Message {
+        id: plan.segment_id.clone(),
+        role: message.role.clone(),
+        text,
+        complete: if plan.is_last { message.complete } else { true },
+        order: message.order,
+        content: None,
+        full: None,
+        status: if plan.is_last {
+            message.status.clone()
+        } else {
+            Some(MessageStatus::Completed)
+        },
+        timestamp: message.timestamp,
+        duration_ms: None,
+        provider: None,
+        model: None,
+        response_id: None,
+        stop_reason: if plan.is_last {
+            message.stop_reason.clone()
+        } else {
+            None
+        },
+        error_message: if plan.is_last {
+            message.error_message.clone()
+        } else {
+            None
+        },
+        error_kind: if plan.is_last {
+            message.error_kind.clone()
+        } else {
+            None
+        },
+        retried: message.retried,
+        usage: None,
+        tool_call_id: None,
+        custom_type: None,
+        display: message.display,
+        details: None,
+        origin: None,
+        label: None,
+        collapse: None,
+        tone: None,
+        cards: None,
+    }
 }

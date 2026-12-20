@@ -87,7 +87,6 @@ impl LineInput {
     }
 
     /// The dim text shown while the value is empty.
-    #[cfg(test)]
     pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.placeholder = placeholder.into();
         self
@@ -98,7 +97,6 @@ impl LineInput {
     }
 
     /// Sets the value (a stored label or name); like typed text it keeps no control character.
-    #[cfg(test)]
     pub fn set_value(&mut self, value: &str) {
         let clean: String = value
             .replace("\r\n", " ")
@@ -109,6 +107,13 @@ impl LineInput {
             .collect();
         let cursor = self.buffer.cursor().min(clean.len());
         self.buffer.restore(clean, cursor);
+    }
+
+    /// Seeds the initial value with the cursor at the end (inline modal fields).
+    pub fn with_value(mut self, value: &str) -> Self {
+        self.set_value(value);
+        self.buffer.move_end();
+        self
     }
 
     #[cfg(test)]

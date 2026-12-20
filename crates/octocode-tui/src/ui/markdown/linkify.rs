@@ -330,87 +330,80 @@ fn is_domain_label(byte: u8) -> bool {
 }
 
 /// The end of an email domain starting at `from` (just past the `@`):
-/// `[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])`, longest match.
+/// `[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])`, longest match in O(L).
 fn email_domain_end(bytes: &[u8], from: usize) -> Option<usize> {
-    let mut run = from;
-    while bytes
-        .get(run)
-        .is_some_and(|byte| is_domain_label(*byte) || *byte == b'.')
-    {
-        run += 1;
+    let mut pos = from;
+    while bytes.get(pos).is_some_and(|&byte| is_domain_label(byte)) {
+        pos += 1;
     }
-    (from + 1..=run).rev().find(|end| {
-        let end = *end;
-        let next_ok = end == run || bytes[end] == b'.';
-        let candidate = &bytes[from..end];
-        let mut labels = candidate.split(|byte| *byte == b'.');
-        let first_ok = labels.next().is_some_and(|label| !label.is_empty());
-        let mut dots = 0usize;
-        let rest_ok = labels.all(|label| {
-            dots += 1;
-            label.last().is_some_and(u8::is_ascii_alphanumeric)
-        });
-        next_ok && first_ok && dots > 0 && rest_ok
-    })
-}
-
-/// One application of `marked`'s `_backpedal` rule: the URL without trailing punctuation, an unbalanced `(`, or an
-/// entity that ends it.
-fn backpedal_once(url: &str) -> &str {
-    let bytes = url.as_bytes();
-    let normal = |byte: u8| !b"?!.,:;*_'\"~()&".contains(&byte);
-    let punct = |byte: u8| b"?!.,:;*_'\"~)".contains(&byte);
-    let mut at = 0usize;
-    while at < bytes.len() {
-        let byte = bytes[at];
-        if normal(byte) {
-            while at < bytes.len() && normal(bytes[at]) {
-                at += 1;
-            }
-        } else if byte == b'(' {
-            match bytes[at + 1..].iter().position(|next| *next == b')') {
-                Some(close) => at += close + 2,
-                None => break,
-            }
-        } else if byte == b'&' {
-            let rest = &bytes[at + 1..];
-            let name = rest
-                .iter()
-                .take_while(|next| next.is_ascii_alphanumeric())
-                .count();
-            if name > 0 && rest.len() == name + 1 && rest[name] == b';' {
-                break;
-            }
-            at += 1;
-        } else if punct(byte) {
-            let mut end = at;
-            while end < bytes.len() && punct(bytes[end]) {
-                end += 1;
-            }
-            // A punctuation run may not end the URL: at the end it gives back its last character.
-            if end == bytes.len() {
-                end -= 1;
-                if end == at {
-                    break;
-                }
-            }
-            at = end;
-        } else {
+    if pos == from {
+        return None;
+    }
+    let mut last_valid = None;
+    while bytes.get(pos) == Some(&b'.') {
+        pos += 1;
+        let label_start = pos;
+        while bytes.get(pos).is_some_and(|&byte| is_domain_label(byte)) {
+            pos += 1;
+        }
+        if pos == label_start || !bytes[pos - 1].is_ascii_alphanumeric() {
             break;
         }
+        last_valid = Some(pos);
     }
-    &url[..at]
+    last_valid
 }
 
+/// `marked`'s `_backpedal` rule in O(L): trims trailing punctuation, unbalanced `)` / `(`, and trailing HTML
+/// entities (`&name;`) using a single pre-count of parentheses.
 fn backpedal(url: &str) -> &str {
-    let mut current = url;
-    loop {
-        let next = backpedal_once(current);
-        if next.len() == current.len() {
-            return current;
+    let bytes = url.as_bytes();
+    let mut opens = 0usize;
+    let mut closes = 0usize;
+    for &byte in bytes {
+        if byte == b'(' {
+            opens += 1;
+        } else if byte == b')' {
+            closes += 1;
         }
-        current = next;
     }
+    let mut end = bytes.len();
+    while end > 0 {
+        let last = bytes[end - 1];
+        if b"?!.,:*_'\"~".contains(&last) {
+            end -= 1;
+            continue;
+        }
+        if last == b')' {
+            if closes > opens {
+                closes -= 1;
+                end -= 1;
+                continue;
+            }
+            break;
+        }
+        if last == b'(' {
+            if opens > closes {
+                opens -= 1;
+                end -= 1;
+                continue;
+            }
+            break;
+        }
+        if last == b';' {
+            let mut pos = end - 1;
+            while pos > 0 && bytes[pos - 1].is_ascii_alphanumeric() {
+                pos -= 1;
+            }
+            if pos < end - 1 && pos > 0 && bytes[pos - 1] == b'&' {
+                end = pos - 1;
+                continue;
+            }
+            break;
+        }
+        break;
+    }
+    &url[..end]
 }
 
 /// The length of a `http://`, `https://` or `ftp://` prefix (any case) at the start of `rest`.
@@ -755,5 +748,33 @@ mod tests {
             Some("https://x.dev/")
         );
         assert_eq!(code_span_url("let x = 1", "/w", None), None);
+    }
+
+    #[test]
+    fn pathological_50kb_email_and_paren_url_finish_under_50ms() {
+        let mut at_input = String::with_capacity(50_010);
+        at_input.push_str("u@a");
+        at_input.extend(std::iter::repeat_n('-', 50_000));
+        let start = std::time::Instant::now();
+        assert!(find_autolinks(&at_input).is_empty());
+        assert!(
+            start.elapsed() < std::time::Duration::from_millis(50),
+            "50KB @ input took {:?}",
+            start.elapsed()
+        );
+
+        let mut paren_input = String::with_capacity(50_030);
+        paren_input.extend(std::iter::repeat_n('(', 25_000));
+        paren_input.push_str("http://example.com/");
+        paren_input.extend(std::iter::repeat_n('(', 25_000));
+        let start = std::time::Instant::now();
+        let found = find_autolinks(&paren_input);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].href, "http://example.com/");
+        assert!(
+            start.elapsed() < std::time::Duration::from_millis(50),
+            "50KB ( input took {:?}",
+            start.elapsed()
+        );
     }
 }

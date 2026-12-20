@@ -610,22 +610,34 @@ impl TextBuffer {
     }
 
     fn col_in(&self, row: &VisualLine, offset: usize) -> usize {
-        self.text[row.start..offset.clamp(row.start, row.end)]
-            .chars()
-            .count()
+        str_width(&self.text[row.start..offset.clamp(row.start, row.end)])
     }
 
     fn len_of(&self, row: &VisualLine) -> usize {
-        self.text[row.start..row.end].chars().count()
+        str_width(&self.text[row.start..row.end])
+    }
+
+    fn max_col_of(&self, row: &VisualLine) -> usize {
+        if row.last {
+            self.len_of(row)
+        } else {
+            let slice = &self.text[row.start..row.end];
+            let last_width = slice.graphemes(true).next_back().map_or(0, grapheme_width);
+            self.len_of(row).saturating_sub(last_width.max(1))
+        }
     }
 
     fn offset_at(&self, row: &VisualLine, col: usize) -> usize {
         let slice = &self.text[row.start..row.end];
-        row.start
-            + slice
-                .char_indices()
-                .nth(col)
-                .map_or(slice.len(), |(at, _)| at)
+        let mut width = 0usize;
+        for (at, grapheme) in slice.grapheme_indices(true) {
+            let gw = grapheme_width(grapheme);
+            if width + gw > col {
+                return row.start + at;
+            }
+            width += gw;
+        }
+        row.end
     }
 
     /// Moves `delta` visual rows (`-1` up, `1` down) with the sticky column. Returns false when there is no such row.
@@ -666,16 +678,8 @@ impl TextBuffer {
             }
             None => self.col_in(&from, self.cursor),
         };
-        let source_max = if from.last {
-            self.len_of(&from)
-        } else {
-            self.len_of(&from).saturating_sub(1)
-        };
-        let target_max = if to.last {
-            self.len_of(&to)
-        } else {
-            self.len_of(&to).saturating_sub(1)
-        };
+        let source_max = self.max_col_of(&from);
+        let target_max = self.max_col_of(&to);
         let column = self.vertical_column(current_col, source_max, target_max);
         let offset = self.offset_at(&to, column);
         self.cursor = offset;
@@ -1150,5 +1154,27 @@ mod tests {
         assert_eq!(buffer.cursor_cell(20), (0, 4));
         let wrapped = buffer_at("abcdefgh", 6);
         assert_eq!(wrapped.cursor_cell(4), (1, 2));
+    }
+
+    #[test]
+    fn vertical_moves_preserve_display_column_across_cjk_and_emoji_rows() {
+        let text = "你好世界\nabcdefghijkl";
+        // End of "你好世界" is byte 12, display column 8.
+        let mut buffer = buffer_at(text, "你好世界".len());
+        assert_eq!(buffer.cursor_cell(40), (0, 8));
+        assert!(buffer.move_vertical(1, 40));
+        assert_eq!(buffer.cursor_cell(40), (1, 8));
+        assert_eq!(buffer.char_after(), Some('i'));
+        // Moving back up returns to display column 8 (end of "你好世界").
+        assert!(buffer.move_vertical(-1, 40));
+        assert_eq!(buffer.cursor_cell(40), (0, 8));
+
+        // Emoji row (4 wide emojis = 8 display columns) -> ASCII row lands on col 8 ('i').
+        let emoji_text = "😀😁😂😃\nabcdefghijkl";
+        let mut emoji_buf = buffer_at(emoji_text, "😀😁😂😃".len());
+        assert_eq!(emoji_buf.cursor_cell(40), (0, 8));
+        assert!(emoji_buf.move_vertical(1, 40));
+        assert_eq!(emoji_buf.cursor_cell(40), (1, 8));
+        assert_eq!(emoji_buf.char_after(), Some('i'));
     }
 }

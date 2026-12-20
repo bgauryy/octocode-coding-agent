@@ -1,4 +1,4 @@
-import type { Component } from "../tui.ts";
+import type { Component } from "../tui/exports.ts";
 
 /** One row of a settings list: a value that cycles through `values` or opens a `submenu`. */
 export interface SettingItem {

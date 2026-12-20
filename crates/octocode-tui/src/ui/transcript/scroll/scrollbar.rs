@@ -95,9 +95,11 @@ pub fn pill_label(
 pub type ArrivalBasis = Option<(u16, u64, bool, bool)>;
 
 /// Counts the rows that arrived below a reader who stayed put (the "New output" part of the label).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Arrivals {
     last: Option<(usize, usize, ArrivalBasis)>,
+    last_cells: Option<usize>,
+    last_tail: Option<(crate::store::CellId, u64)>,
     pub arrived: usize,
 }
 
@@ -127,6 +129,38 @@ impl Arrivals {
         let below = total.saturating_sub(top + viewport);
         self.arrived = self.arrived.min(below);
         self.last = Some((top, total, basis));
+    }
+
+    /// Accumulates arrivals by cell-count and tail-revision delta even while `!heights.complete()` (`basis.is_none()`),
+    /// so long sessions with unmeasured off-screen cells still show "New output" while scrolled up.
+    pub fn track_cells(
+        &mut self,
+        following: bool,
+        cell_count: usize,
+        tail_rev: Option<(crate::store::CellId, u64)>,
+        rows_below: usize,
+        exact: bool,
+    ) {
+        if following {
+            self.last_cells = None;
+            self.last_tail = None;
+            return;
+        }
+        if !exact {
+            if let Some(prev_count) = self.last_cells
+                && cell_count > prev_count
+            {
+                self.arrived = self.arrived.saturating_add(cell_count - prev_count);
+            } else if let (Some(prev_tail), Some(cur_tail)) = (&self.last_tail, &tail_rev)
+                && prev_tail.0 == cur_tail.0
+                && cur_tail.1 > prev_tail.1
+            {
+                self.arrived = self.arrived.max(1);
+            }
+            self.arrived = self.arrived.min(rows_below);
+        }
+        self.last_cells = Some(cell_count);
+        self.last_tail = tail_rev;
     }
 }
 

@@ -866,7 +866,6 @@ fn cell_needs(store: &mut Store, id: &CellId, wanted: &mut Vec<String>, again: b
                     store
                         .transcript
                         .update(id, |cell| cell.body = CellBody::Tool(next));
-                    store.transcript.invalidate_layout();
                 }
             }
         }
@@ -894,7 +893,6 @@ fn cell_needs(store: &mut Store, id: &CellId, wanted: &mut Vec<String>, again: b
                 store
                     .transcript
                     .update(id, |cell| cell.body = CellBody::Message(next));
-                store.transcript.invalidate_layout();
             }
         }
     }

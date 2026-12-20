@@ -59,6 +59,8 @@ pub struct Paint<'a> {
     pub screen_reader: bool,
     /// Whether decoration animates (not reduced motion; without focus it steps slower but still moves).
     pub animate: bool,
+    /// Whether the terminal currently holds focus (`500 ms` unfocused step vs `120 ms` focused step).
+    pub focused: bool,
     /// The wall clock (ms since the epoch): the decoration clock and the quota's `now`.
     pub wall_ms: f64,
     /// Wall clock (ms) when a `done` activity light settled in (drives `flashMs` dimming).
@@ -184,22 +186,13 @@ pub fn where_part(
     part
 }
 
-/// The theme token of a chip's host-sent tone.
-fn chip_tone(tone: &str) -> Token {
-    match tone {
-        "accent" => Token::Accent,
-        "warning" => Token::Warning,
-        _ => Token::Muted,
-    }
-}
-
 /// The mode in its tone with its shortcut dim beside it; then the short label; then without the shortcut. The
 /// counters (`12 actions · 2 ⚠`) go to the totals zone.
 pub fn chip_part(paint: &Paint<'_>, chip: Option<&PermissionChip>) -> Part {
     let Some(chip) = chip else {
         return Part::empty(priority::CHIP_WORD);
     };
-    let tone = chip_tone(&chip.tone);
+    let tone = crate::ui::design::tone_token(Some(chip.tone.as_str()), Token::Muted);
     let key = paint.span(
         Token::Dim,
         if chip.key.is_empty() {
@@ -487,12 +480,7 @@ pub fn sigma_spans(paint: &Paint<'_>, state: &FooterState) -> Option<Spans> {
                 .sigma
                 .iter()
                 .map(|run| {
-                    let token = match run.tone.as_str() {
-                        "warning" => Token::Warning,
-                        "muted" => Token::Muted,
-                        "dim" => Token::Dim,
-                        _ => Token::Text,
-                    };
+                    let token = crate::ui::design::tone_token(Some(run.tone.as_str()), Token::Text);
                     paint.span(token, run.text.clone())
                 })
                 .collect(),
@@ -524,7 +512,7 @@ pub fn light_span(paint: &Paint<'_>, state: &UiState) -> Span<'static> {
         },
         reduced_motion: !paint.animate,
     };
-    crate::ui::design::state_light(paint.theme, state, options)
+    crate::ui::design::state_light_for(paint.theme, state, options, paint.focused)
 }
 
 /// The word of an activity light: loud only when it asks for the user or reports a failure.
@@ -597,6 +585,7 @@ mod tests {
             theme,
             screen_reader: false,
             animate: false,
+            focused: true,
             wall_ms: 1_000.0,
             done_since_ms: None,
         }

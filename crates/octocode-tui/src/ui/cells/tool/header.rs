@@ -347,6 +347,10 @@ pub(super) fn header_link(
         (start + span <= width).then(|| LinkSpan {
             copy: false,
             path: location.path.clone(),
+            line: location
+                .line
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|&n| n > 0),
             col: u16::try_from(start).unwrap_or(u16::MAX),
             width: u16::try_from(span).unwrap_or(u16::MAX),
         })

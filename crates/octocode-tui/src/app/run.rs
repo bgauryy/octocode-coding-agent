@@ -1,5 +1,7 @@
 //! The loop: terminal, reader, frame scheduler and effect runner around a `Client`.
 
+use std::collections::VecDeque;
+
 use super::*;
 
 /// Bounded capacity for incoming host/effect actions; applies OS-socket backpressure to a runaway host.
@@ -7,10 +9,81 @@ pub const ACTION_CAPACITY: usize = 4096;
 /// Bounded capacity for terminal input chunks; applies PTY backpressure without OOM.
 pub const INPUT_CAPACITY: usize = 1024;
 
-/// Queues `action` on `tx` without ever blocking the UI loop thread; if `tx` is full, applies it directly.
-fn enqueue_or_apply(tx: &mpsc::Sender<Action>, client: &mut Client, action: Action) {
-    if let Err(mpsc::error::TrySendError::Full(action)) = tx.try_send(action) {
-        client.apply(vec![action]);
+/// Local FIFO overflow queue paired with `action_tx`/`action_rx` so loop-generated actions (e.g. post-`$EDITOR`
+/// `Resize` + `ExternalEditorDone`) never block the UI thread and never jump ahead of queued `action_rx` items.
+#[derive(Default)]
+struct ActionQueue {
+    overflow: VecDeque<Action>,
+}
+
+impl ActionQueue {
+    fn is_empty(&self) -> bool {
+        self.overflow.is_empty()
+    }
+
+    /// Enqueues `action` in strict FIFO order without blocking: tries `tx` only while `overflow` is empty,
+    /// otherwise appends to `overflow` so it drains strictly after all earlier `action_rx` and `overflow` items.
+    fn push(&mut self, tx: &mpsc::Sender<Action>, action: Action) {
+        if self.overflow.is_empty() {
+            if let Err(mpsc::error::TrySendError::Full(action)) = tx.try_send(action) {
+                self.overflow.push_back(action);
+            }
+        } else {
+            self.overflow.push_back(action);
+        }
+    }
+
+    /// Drains up to `max_batch` actions into `out` in strict FIFO order: `self.overflow` holds older items
+    /// drained before a full-channel or foreground handoff, so `overflow` always drains first (moving any newly
+    /// arrived `rx` items behind `overflow`).
+    fn drain_fifo(
+        &mut self,
+        rx: &mut mpsc::Receiver<Action>,
+        out: &mut Vec<Action>,
+        max_batch: usize,
+    ) {
+        if !self.overflow.is_empty() {
+            while let Ok(action) = rx.try_recv() {
+                self.overflow.push_back(action);
+            }
+            while out.len() < max_batch {
+                let Some(action) = self.overflow.pop_front() else {
+                    break;
+                };
+                out.push(action);
+            }
+            return;
+        }
+        while out.len() < max_batch {
+            match rx.try_recv() {
+                Ok(action) => out.push(action),
+                Err(_) => break,
+            }
+        }
+    }
+
+    /// Drains every currently queued action from `rx` into `self.overflow` (in FIFO order) before appending
+    /// `trailing` actions (e.g. post-`$EDITOR` `Resize` + `ExternalEditorDone`) so nothing jumps ahead.
+    fn drain_rx_then_push(
+        &mut self,
+        rx: &mut mpsc::Receiver<Action>,
+        tx: &mpsc::Sender<Action>,
+        trailing: impl IntoIterator<Item = Action>,
+    ) {
+        let mut drained = Vec::new();
+        while let Ok(action) = rx.try_recv() {
+            drained.push(action);
+        }
+        if !drained.is_empty() {
+            // Preserve existing FIFO order: earlier `rx` items came before any existing `overflow` items.
+            let mut next = VecDeque::with_capacity(drained.len() + self.overflow.len());
+            next.extend(drained);
+            next.append(&mut self.overflow);
+            self.overflow = next;
+        }
+        for action in trailing {
+            self.push(tx, action);
+        }
     }
 }
 
@@ -26,6 +99,7 @@ pub async fn run(args: Args) -> Result<i32> {
     };
     let mut store = Store::new();
     store.app.demo = args.demo;
+    store.app.inline = args.inline;
     store.app.pre_session = args.pre_session;
     store.app.exit_when_closed = args.open_settings;
     store.app.owns_host = args.owns_host;
@@ -44,10 +118,9 @@ pub async fn run(args: Args) -> Result<i32> {
                 .map_or((String::new(), model_hint.to_string()), |(p, m)| {
                     (p.to_string(), m.to_string())
                 });
-            let thinking_level = args
-                .initial_thinking
-                .as_deref()
-                .and_then(|level| serde_json::from_value(serde_json::Value::String(level.to_string())).ok());
+            let thinking_level = args.initial_thinking.as_deref().and_then(|level| {
+                serde_json::from_value(serde_json::Value::String(level.to_string())).ok()
+            });
             store.session.model = Some(crate::protocol::Model {
                 provider,
                 name: id.clone(),
@@ -104,13 +177,16 @@ pub async fn run(args: Args) -> Result<i32> {
     let (mut guard, startup) = TerminalGuard::enter(caps, mouse, args.inline)?;
     let mut client = Client::new(store, color_mode, read_theme_file(&args));
     if args.initial_theme_name.is_some() {
-        client.initial_theme_name.clone_from(&args.initial_theme_name);
+        client
+            .initial_theme_name
+            .clone_from(&args.initial_theme_name);
         client.rebuild_theme(false);
     }
     if !args.demo {
         client.crash_log = crate::crash_log::default_path();
     }
     let mut inline = args.inline.then(|| {
+        client.store.app.mouse_capture = false;
         client.view.inline = Some(ui::inline::InlineView::default());
         let size = guard.drawn_size();
         inline::Inline::new(size.width, size.height)
@@ -137,8 +213,9 @@ pub async fn run(args: Args) -> Result<i32> {
     decoder.set_timing(timing(&client.store));
     decoder.set_mode(key_mode(guard.keyboard()));
     let gate_output = output.clone();
-    let (frames, mut frame_driver) =
-        FrameRequester::start_inline(Arc::new(move || (gate_output.pending(), gate_output.cap())));
+    let mut frame_driver =
+        frame::InlineFrameDriver::new(Arc::new(move || (gate_output.pending(), gate_output.cap())));
+    let mut action_queue = ActionQueue::default();
 
     let size = guard.drawn_size();
     client.store.now = Instant::now();
@@ -160,7 +237,7 @@ pub async fn run(args: Args) -> Result<i32> {
         )));
     }
     client.apply(startup_actions);
-    frames.schedule_frame();
+    frame_driver.schedule_frame();
     // Keys typed while the startup queries were read.
     let mut typed = startup.typed;
 
@@ -247,7 +324,7 @@ pub async fn run(args: Args) -> Result<i32> {
                     let terminal = &client.store.session.meta.terminal;
                     let route = crate::clipboard::route(terminal.multiplexer_facts.as_ref());
                     if let Err(error) = copier.copy(text, route) {
-                        enqueue_or_apply(&action_tx, &mut client, Action::Copied(Err(error)));
+                        action_queue.push(&action_tx, Action::Copied(Err(error)));
                     }
                 }
                 Effect::SetTitle(title) => client.decor.set_title(&title),
@@ -255,7 +332,9 @@ pub async fn run(args: Args) -> Result<i32> {
                     let _ = crate::terminal::write_raw(&sequence);
                 }
                 Effect::SetMouseCapture(on) => {
-                    let _ = guard.set_mouse_capture(on);
+                    if !(on && inline.is_some()) {
+                        let _ = guard.set_mouse_capture(on);
+                    }
                 }
                 Effect::TerminalDiagnostics { id } => {
                     let lines = diagnostics::collect(&client);
@@ -275,6 +354,8 @@ pub async fn run(args: Args) -> Result<i32> {
                     // Another program owns the terminal: the reader stops reading until it is back.
                     reader.pause();
                     decoder.clear();
+                    client.clear_pending_resize();
+                    frame_driver.clear_resize();
                     erase_inline(inline.as_mut());
                     guard.release();
                     let result = crate::terminal::external_editor::edit(&text, &command);
@@ -283,15 +364,23 @@ pub async fn run(args: Args) -> Result<i32> {
                     if let Some(inline) = inline.as_mut() {
                         inline.set_size(cols, rows);
                     }
-                    enqueue_or_apply(&action_tx, &mut client, Action::Resize { cols, rows });
                     reader.resume();
                     client.decor.invalidate();
-                    enqueue_or_apply(&action_tx, &mut client, Action::ExternalEditorDone(result));
-                    frames.schedule_frame();
+                    action_queue.drain_rx_then_push(
+                        &mut action_rx,
+                        &action_tx,
+                        [
+                            Action::Resize { cols, rows },
+                            Action::ExternalEditorDone(result),
+                        ],
+                    );
+                    frame_driver.schedule_frame();
                 }
                 Effect::RunForeground { command, args } => {
                     reader.pause();
                     decoder.clear();
+                    client.clear_pending_resize();
+                    frame_driver.clear_resize();
                     erase_inline(inline.as_mut());
                     guard.release();
                     let result = crate::terminal::external_editor::run_foreground(&command, &args);
@@ -300,24 +389,23 @@ pub async fn run(args: Args) -> Result<i32> {
                     if let Some(inline) = inline.as_mut() {
                         inline.set_size(cols, rows);
                     }
-                    enqueue_or_apply(&action_tx, &mut client, Action::Resize { cols, rows });
                     reader.resume();
                     client.decor.invalidate();
+                    let mut trailing = vec![Action::Resize { cols, rows }];
                     if let Err(error) = result {
-                        enqueue_or_apply(
-                            &action_tx,
-                            &mut client,
-                            Action::Notice {
-                                level: NoticeLevel::Error,
-                                text: format!("Could not open: {error}"),
-                            },
-                        );
+                        trailing.push(Action::Notice {
+                            level: NoticeLevel::Error,
+                            text: format!("Could not open: {error}"),
+                        });
                     }
-                    frames.schedule_frame();
+                    action_queue.drain_rx_then_push(&mut action_rx, &action_tx, trailing);
+                    frame_driver.schedule_frame();
                 }
                 Effect::Suspend => {
                     reader.pause();
                     decoder.clear();
+                    client.clear_pending_resize();
+                    frame_driver.clear_resize();
                     erase_inline(inline.as_mut());
                     guard.release();
                     let _ = crate::terminal::suspend::stop_self();
@@ -326,11 +414,15 @@ pub async fn run(args: Args) -> Result<i32> {
                     if let Some(inline) = inline.as_mut() {
                         inline.set_size(cols, rows);
                     }
-                    enqueue_or_apply(&action_tx, &mut client, Action::Resize { cols, rows });
                     resumed_from_suspend = true;
                     reader.resume();
                     client.decor.invalidate();
-                    frames.schedule_frame();
+                    action_queue.drain_rx_then_push(
+                        &mut action_rx,
+                        &action_tx,
+                        [Action::Resize { cols, rows }],
+                    );
+                    frame_driver.schedule_frame();
                 }
                 Effect::Send(_) => {
                     client.apply(vec![Action::Disconnected {
@@ -349,10 +441,7 @@ pub async fn run(args: Args) -> Result<i32> {
         // Tab title and OSC 9;4 progress: written only when they change; a progress keepalive asks for its own
         // wake-up, and an idle screen asks for none.
         let now = Instant::now();
-        if let Some(bytes) = client
-            .decor
-            .update(client.store.session.terminal_progress(), now)
-        {
+        if let Some(bytes) = client.decor.update_for_store(&client.store, now) {
             let _ = crate::terminal::write_status(&bytes);
         }
         crate::terminal::note_progress(client.decor.progress_shown());
@@ -373,17 +462,82 @@ pub async fn run(args: Args) -> Result<i32> {
         // The decoder's next timeout (a lone ESC, a cut sequence, a stalled paste), colour query, OSC 9;4
         // progress keepalive, and next paced frame deadline all share one timer in `select!`.
         let frame_due = frame_driver.next_deadline();
+        let layer_due = client.view.layers.next_deadline(&client.store);
+        let overflow_wake = (!action_queue.is_empty()).then_some(now);
         let wake = [
             decoder.deadline(),
             answers.colors_until,
             decor_wake,
             frame_due,
+            layer_due,
+            overflow_wake,
         ]
         .into_iter()
         .flatten()
         .min()
         .map(tokio::time::Instant::from_std);
         tokio::select! {
+            biased;
+            signal = async {
+                #[cfg(unix)]
+                {
+                    tokio::select! {
+                        _ = sigterm.recv() => 143,
+                        _ = sighup.recv() => 129,
+                        _ = sigint.recv() => 130,
+                    }
+                }
+                #[cfg(not(unix))]
+                std::future::pending::<i32>().await
+            } => {
+                client.apply(vec![Action::Signal(signal)]);
+            }
+            _ = async {
+                #[cfg(unix)]
+                sigcont.recv().await;
+                #[cfg(not(unix))
+                ]
+                std::future::pending::<()>().await;
+            } => {
+                if !std::mem::take(&mut resumed_from_suspend) {
+                    // Leave and re-enter as Ctrl+Z does: every mode once more, and a full repaint.
+                    reader.pause();
+                    decoder.clear();
+                    client.clear_pending_resize();
+                    frame_driver.clear_resize();
+                    erase_inline(inline.as_mut());
+                    guard.release();
+                    guard.resume()?;
+                    let (cols, rows) = crate::terminal::measure();
+                    if let Some(inline) = inline.as_mut() {
+                        inline.set_size(cols, rows);
+                    }
+                    reader.resume();
+                    client.decor.invalidate();
+                    action_queue.drain_rx_then_push(
+                        &mut action_rx,
+                        &action_tx,
+                        [Action::Resize { cols, rows }],
+                    );
+                    frame_driver.schedule_frame();
+                }
+            }
+            _ = async {
+                #[cfg(unix)]
+                sigwinch.recv().await;
+                #[cfg(not(unix))]
+                std::future::pending::<()>().await;
+            } => {
+                let (cols, rows) = crate::terminal::measure();
+                inputs.push(Input::Event(Event::Resize(cols, rows)));
+            }
+            Some(()) = recover_rx.recv() => {
+                // Frames were dropped while the terminal did not read: resync inside CSI 2026 on the next frame.
+                if inline.is_none() {
+                    guard.mark_desynced();
+                }
+                frame_driver.schedule_frame();
+            }
             input = input_rx.recv() => match input {
                 Some(ReaderEvent::Bytes(bytes)) => inputs.extend(decoder.feed(&bytes, Instant::now())),
                 // The terminal is gone: never read it again; restore what can be restored and quit.
@@ -400,68 +554,11 @@ pub async fn run(args: Args) -> Result<i32> {
                     actions.push(Action::Disconnected { reason: reason.into() });
                 }
             }
-            Some(action) = action_rx.recv() => actions.push(action),
-            Some(()) = recover_rx.recv() => {
-                // Frames were dropped while the terminal did not read: repaint cleanly once the pipe clears.
-                if inline.is_none() {
-                    let _ = guard.terminal.clear();
-                }
-                frames.schedule_frame();
-            }
-            _ = async {
-                #[cfg(unix)]
-                sigwinch.recv().await;
-                #[cfg(not(unix))]
-                std::future::pending::<()>().await;
-            } => {
-                let (cols, rows) = crate::terminal::measure();
-                inputs.push(Input::Event(Event::Resize(cols, rows)));
-            }
-            _ = async {
-                #[cfg(unix)]
-                sigcont.recv().await;
-                #[cfg(not(unix))]
-                std::future::pending::<()>().await;
-            } => {
-                if !std::mem::take(&mut resumed_from_suspend) {
-                    // Leave and re-enter as Ctrl+Z does: every mode once more, and a full repaint.
-                    reader.pause();
-                    decoder.clear();
-                    erase_inline(inline.as_mut());
-                    guard.release();
-                    guard.resume()?;
-                    let (cols, rows) = crate::terminal::measure();
-                    if let Some(inline) = inline.as_mut() {
-                        inline.set_size(cols, rows);
-                    }
-                    enqueue_or_apply(&action_tx, &mut client, Action::Resize { cols, rows });
-                    reader.resume();
-                    client.decor.invalidate();
-                    frames.schedule_frame();
-                }
-            }
-            signal = async {
-                #[cfg(unix)]
-                {
-                    tokio::select! {
-                        _ = sigterm.recv() => 143,
-                        _ = sighup.recv() => 129,
-                        _ = sigint.recv() => 130,
-                    }
-                }
-                #[cfg(not(unix))]
-                std::future::pending::<i32>().await
-            } => {
-                client.apply(vec![Action::Signal(signal)]);
-            }
+            Some(action) = action_rx.recv(), if action_queue.is_empty() => actions.push(action),
         }
-        // Drain queued actions up to a per-tick cap so host event bursts cannot starve keystrokes or frame draws.
+        // Drain queued actions up to a per-tick cap in strict FIFO order (`action_rx` before `overflow`).
         const MAX_ACTION_BATCH: usize = 128;
-        while actions.len() < MAX_ACTION_BATCH
-            && let Ok(action) = action_rx.try_recv()
-        {
-            actions.push(action);
-        }
+        action_queue.drain_fifo(&mut action_rx, &mut actions, MAX_ACTION_BATCH);
         // A producer can keep refilling the channel. Yield to frames, host events and
         // signals after a bounded number of chunks, even during continuous input.
         for _ in 0..32 {
@@ -502,6 +599,7 @@ pub async fn run(args: Args) -> Result<i32> {
         let _ = guard.note_events(&terminal_events);
         guard.pasting = decoder.pasting();
         let batch = client.batch(actions, terminal_events, now);
+        frame_driver.set_focused(client.store.app.focused);
         if batch.focus_gained {
             let _ = guard.reassert_modes();
             // The terminal may have switched light and dark while away: ask its colours again; the answer comes
@@ -510,17 +608,17 @@ pub async fn run(args: Args) -> Result<i32> {
             let _ = crate::terminal::write_raw(&query);
         }
         if batch.stream {
-            frames.schedule_stream();
+            frame_driver.schedule_stream();
         }
         if batch.pointer {
-            frames.schedule_pointer();
+            frame_driver.schedule_pointer();
         }
         if let Some(delay) = batch.resize {
-            frames.schedule_frame_in(delay);
+            frame_driver.schedule_resize_in(delay);
         }
         match batch.redraw {
-            Redraw::Now => frames.schedule_frame(),
-            Redraw::In(delay) => frames.schedule_frame_in(delay),
+            Redraw::Now => frame_driver.schedule_frame(),
+            Redraw::In(delay) => frame_driver.schedule_frame_in(delay),
             Redraw::None => {}
         }
 
@@ -531,45 +629,69 @@ pub async fn run(args: Args) -> Result<i32> {
             });
             client.store.debug.flush();
         }
+        if !client.store.app.quit
+            && client
+                .view
+                .layers
+                .next_deadline(&client.store)
+                .is_some_and(|due| due <= now)
+            && client.tick_layers(now)
+        {
+            frame_driver.schedule_frame();
+        }
         if !client.store.app.quit && frame_driver.take_due(Instant::now()) {
             let now = Instant::now();
-            let wall = wall_ms();
-            // With `showHardwareCursor` off the terminal cursor stays at the editor's caret (for an IME) but hidden.
-            let hide_cursor = !client.store.session.meta.settings.show_hardware_cursor;
             // A resize whose debounce ran out draws at its size from this frame; earlier frames keep the old one.
             let resized = client.due_resize(now);
-            let drawn = if let Some(inline) = inline.as_mut() {
-                if resized.is_some() {
-                    let _ = guard.reassert_modes();
+            let drawn_cols = inline
+                .as_ref()
+                .map_or_else(|| guard.drawn_size().width, inline::Inline::cols);
+            // Suppress stale wide-on-narrow PTY writes while a narrowing resize debounce is still pending.
+            if resized.is_none() && client.is_narrowing_pending(drawn_cols) {
+                if let Some(delay) = client.resize_in(now) {
+                    frame_driver.schedule_resize_in(delay.max(Duration::from_millis(1)));
                 }
-                let synchronized = guard.synchronized();
-                let (bytes, drawn) =
-                    inline.draw(&mut client, resized, hide_cursor, synchronized, now, wall);
-                output.write_inline(bytes);
-                drawn
             } else {
-                if let Some((cols, rows)) = resized {
-                    guard.resize(cols, rows)?;
+                let wall = wall_ms();
+                // With `showHardwareCursor` off the terminal cursor stays at the editor's caret (for an IME) but hidden.
+                let hide_cursor = !client.store.session.meta.settings.show_hardware_cursor;
+                let drawn = if let Some(inline) = inline.as_mut() {
+                    if resized.is_some() {
+                        let _ = guard.reassert_modes();
+                    }
+                    let synchronized = guard.synchronized();
+                    let (bytes, drawn) =
+                        inline.draw(&mut client, resized, hide_cursor, synchronized, now, wall);
+                    output.write_inline(bytes);
+                    drawn
+                } else {
+                    if let Some((cols, rows)) = resized {
+                        guard.resize(cols, rows)?;
+                    }
+                    let (drawn, written) =
+                        guard.draw_synced(hide_cursor, |frame| client.render(frame, now, wall))?;
+                    if !written {
+                        // Frame was dropped at cap: `guard.desynced` is now true; retry once the output gate clears.
+                        frame_driver.schedule_frame_in(frame::RETRY);
+                    }
+                    drawn
+                };
+                if !first_frame_logged {
+                    first_frame_logged = true;
+                    client.store.debug.record("startup.firstFrame", || {
+                        vec![("ms", crate::debug_log::since_start_ms().to_string())]
+                    });
+                    client.store.debug.flush();
                 }
-                guard
-                    .draw_synced(hide_cursor, |frame| client.render(frame, now, wall))?
-                    .0
-            };
-            if !first_frame_logged {
-                first_frame_logged = true;
-                client.store.debug.record("startup.firstFrame", || {
-                    vec![("ms", crate::debug_log::since_start_ms().to_string())]
-                });
-                client.store.debug.flush();
-            }
-            frames.drawn();
-            client.request_after_draw(&frames, &drawn, now);
-            if client.view.images.uses_kitty() {
-                crate::terminal::note_kitty_images();
-            }
-            if drawn.repaint && inline.is_none() {
-                let _ = guard.terminal.clear();
-                frames.schedule_frame();
+                frame_driver.drawn();
+                client.request_after_draw(&mut frame_driver, &drawn, now);
+                if client.view.images.uses_kitty() {
+                    crate::terminal::note_kitty_images();
+                }
+                if drawn.repaint && inline.is_none() {
+                    guard.mark_desynced();
+                    frame_driver.schedule_frame();
+                }
             }
         }
         // Bare pointer motion (?1003) only while something reacts to hover.
@@ -607,4 +729,71 @@ pub async fn run(args: Args) -> Result<i32> {
         let _ = stdout.flush();
     }
     Ok(exit_code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn v3_action_queue_preserves_strict_fifo_under_full_channel_load() {
+        let (tx, mut rx) = mpsc::channel::<Action>(4);
+        let mut queue = ActionQueue::default();
+        // Fill channel to capacity with 4 ordered notices.
+        for i in 0..4 {
+            queue.push(
+                &tx,
+                Action::Notice {
+                    level: NoticeLevel::Info,
+                    text: format!("host-{i}"),
+                },
+            );
+        }
+        assert!(queue.is_empty(), "first 4 fit in bounded channel");
+        // Channel is now full: simulate post-$EDITOR handoff with Resize + ExternalEditorDone.
+        queue.drain_rx_then_push(
+            &mut rx,
+            &tx,
+            [
+                Action::Resize {
+                    cols: 100,
+                    rows: 40,
+                },
+                Action::ExternalEditorDone(Ok("edited text".into())),
+            ],
+        );
+        // Simulate a newly arriving host frame after the handoff while >1 batch sits in `overflow`.
+        let _ = tx.try_send(Action::Notice {
+            level: NoticeLevel::Info,
+            text: "host-4".into(),
+        });
+        // Drain in small batches and assert strict FIFO order (`host-4` must never jump ahead of `host-0..editor`).
+        let mut drained = Vec::new();
+        while drained.len() < 7 {
+            let before = drained.len();
+            queue.drain_fifo(&mut rx, &mut drained, before + 2);
+            assert!(drained.len() > before, "must make progress");
+        }
+        let labels: Vec<String> = drained
+            .into_iter()
+            .map(|a| match a {
+                Action::Notice { text, .. } => text,
+                Action::Resize { cols, rows } => format!("resize:{cols}x{rows}"),
+                Action::ExternalEditorDone(Ok(s)) => format!("editor:{s}"),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                "host-0",
+                "host-1",
+                "host-2",
+                "host-3",
+                "resize:100x40",
+                "editor:edited text",
+                "host-4",
+            ]
+        );
+    }
 }
