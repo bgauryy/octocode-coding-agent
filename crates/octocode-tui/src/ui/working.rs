@@ -7,8 +7,11 @@
 //! retry countdown, the offline retry row, the compaction line and the phase line while the
 //! session waits on agents, bash, a wake or a timer with no run of its own. The working spinner walks the brand ramp
 //! (`Theme::brand_spinner_style`); a feature's frames (`setWorkingIndicator`) replace it. Decoration (the spinner)
-//! freezes with reduced motion (the still `◐`) and steps every 500 ms without focus; the second counters tick either
-//! way. An idle screen requests no frame.
+//! freezes to the still `◐` with reduced motion or without focus; the second counters tick either way (a clock under
+//! one second is not shown). An idle screen requests no frame.
+//!
+//! While the live tree or the agents widget already lists each running tool and subagent, the border holds a short
+//! summary (`Working · 2 agents · 3 tools`, or `Thinking` / `Answering`) instead of repeating a row's words.
 
 use std::time::Duration;
 
@@ -40,8 +43,8 @@ use crate::ui::modals::list_kit::key_text;
 
 use live_action::{derive_live_action, plain_tool_words};
 use motion::{
-    SpinnerPaint, custom_interval, decor_cadence, decor_moves, falling_wait, rising_wait,
-    spinner_span, stage_family, still_mark,
+    SpinnerPaint, custom_interval, decor_cadence, decor_moves, falling_wait, model_spinner,
+    rising_wait, spinner_span, stage_family, still_mark,
 };
 
 /// `WORKING_LINE_MAX`: the working line's budget.
@@ -84,6 +87,8 @@ struct Model {
     family: Family,
     /// The detail is the derived fallback (`Working`, `Thinking`, `Writing`): a live checklist may name the action.
     generic: bool,
+    /// The run only waits (on subagents or background work): the spinner steps at the calm cadence.
+    calm: bool,
 }
 
 /// Milliseconds as a `Duration`: zero for a negative or non-finite value, the longest one for a value too large.
@@ -135,6 +140,96 @@ fn compaction_message(info: Option<&CompactionInfo>) -> String {
     )
 }
 
+/// The run clock as shown: nothing under one second.
+fn shown_clock(elapsed: Option<Duration>) -> Option<Duration> {
+    elapsed.filter(|elapsed| *elapsed >= Duration::from_secs(1))
+}
+
+/// The border's words while other rows already list the live work: the live tree draws (no checklist) or the agents
+/// widget has a running or waiting row. `Working · 2 agents · 3 tools` while tools run, else the stage's word.
+fn live_summary(ctx: &Ctx<'_>) -> Option<String> {
+    let store = ctx.store;
+    let widget_live = widget_live(ctx);
+    if checklist_shows(ctx) || (tree::height(ctx) == 0 && widget_live == 0) {
+        return None;
+    }
+    let (agents, tools) = running_calls(ctx);
+    let agents = agents.max(widget_live);
+    if agents == 0 && tools == 0 {
+        return Some(
+            match store.transcript.stage() {
+                Stage::FirstToken => "Thinking",
+                Stage::Streaming => "Answering",
+                Stage::Tools => "Working",
+            }
+            .to_string(),
+        );
+    }
+    let mut parts = vec!["Working".to_string()];
+    if agents > 0 {
+        parts.push(crate::text::plural(agents as u64, "agent"));
+    }
+    if tools > 0 {
+        parts.push(crate::text::plural(tools as u64, "tool"));
+    }
+    Some(parts.join(glyphs::set().sep))
+}
+
+/// The agents widget's live rows: running or waiting subagents.
+fn widget_live(ctx: &Ctx<'_>) -> usize {
+    use crate::protocol::AgentRowState;
+    ctx.store.status.agents_widget.as_ref().map_or(0, |widget| {
+        widget
+            .rows
+            .iter()
+            .filter(|row| matches!(row.state, AgentRowState::Running | AgentRowState::Waiting))
+            .count()
+    })
+}
+
+/// The running calls in the transcript: `agent` calls and every other tool, counted apart.
+fn running_calls(ctx: &Ctx<'_>) -> (usize, usize) {
+    use crate::protocol::ToolStatus;
+    use crate::store::transcript::CellBody;
+    let (mut agents, mut tools) = (0usize, 0usize);
+    for cell in ctx.store.transcript.cells() {
+        if let CellBody::Tool(tool) = &cell.body
+            && tool.status == ToolStatus::Running
+        {
+            if tool.tool_name == "agent" {
+                agents += 1;
+            } else {
+                tools += 1;
+            }
+        }
+    }
+    (agents, tools)
+}
+
+/// The host's words while a run waits on its model (`activity-model.ts`): generic enough to give way to the agents
+/// the run waits on.
+const MODEL_WAIT: &str = "Waiting for model";
+
+/// `Waiting on N agents` while the agents widget lists live subagents and the main run only waits: no reply text
+/// streams, no other tool runs, nobody is asked, and the host's words are none or its generic model wait.
+fn agents_wait(ctx: &Ctx<'_>) -> Option<String> {
+    let store = ctx.store;
+    if !tree::agents_widget_shows(ctx)
+        || store.session.awaiting.is_some()
+        || matches!(store.transcript.stage(), Stage::Streaming)
+        || store
+            .status
+            .working_message
+            .as_deref()
+            .is_some_and(|message| message != MODEL_WAIT)
+    {
+        return None;
+    }
+    let live = widget_live(ctx);
+    (live > 0 && running_calls(ctx).1 == 0)
+        .then(|| format!("Waiting on {}", crate::text::plural(live as u64, "agent")))
+}
+
 /// The mark of a pending phase: a timer waits (amber), work and a resume run.
 fn phase_mark(phase: &Phase) -> PhaseMark {
     match phase {
@@ -179,6 +274,7 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
         phase_mark: PhaseMark::Running,
         family: stage_family(store.transcript.stage()),
         generic: false,
+        calm: false,
     };
     match &session.status {
         SessionStatus::Compacting => {
@@ -261,11 +357,15 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
     if session.streaming {
         let stalled = session.status == SessionStatus::Stalled;
         let mut generic = false;
+        let mut calm = false;
         let detail = if stalled {
             session
                 .status_detail
                 .clone()
                 .unwrap_or_else(|| "Model not answering".to_string())
+        } else if let Some(waiting) = agents_wait(ctx) {
+            calm = true;
+            waiting
         } else if let Some(message) = &store.status.working_message {
             message.clone()
         } else if let Some(awaiting) = &session.awaiting {
@@ -280,6 +380,9 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
                 .and_then(Phase::words)
                 .map(str::to_string)
                 .unwrap_or_else(|| {
+                    if let Some(summary) = live_summary(ctx) {
+                        return summary;
+                    }
                     let action = derive_live_action(store);
                     generic = action.generic;
                     action.text
@@ -297,6 +400,8 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
             detail: clip(&detail, WORKING_LINE_MAX),
             until: if stalled { session.status_until } else { None },
             generic,
+            family: if calm { Family::Orbit } else { base.family },
+            calm,
             ..base
         });
     }
@@ -328,10 +433,11 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
     };
     Some(Model {
         kind: Kind::Phase,
-        family: Family::Snake,
+        family: Family::Orbit,
         detail: format!("{words}{left}{clock}"),
         elapsed: None,
         phase_mark: mark,
+        calm: true,
         ..base
     })
 }
@@ -375,7 +481,7 @@ fn mark_span(ctx: &Ctx<'_>, model: &Model) -> Span<'static> {
                 set.light(&UiState::Waiting).to_string(),
                 ctx.theme.style(state_token(&UiState::Waiting)),
             ),
-            PhaseMark::Running if moving => spinner_span(ctx, SpinnerPaint::Brand, model.family),
+            PhaseMark::Running if moving => model_spinner(ctx, SpinnerPaint::Brand, model),
             PhaseMark::Running => Span::styled(
                 set.light(&UiState::Running).to_string(),
                 ctx.theme.style(state_token(&UiState::Running)),
@@ -409,21 +515,21 @@ fn mark_span(ctx: &Ctx<'_>, model: &Model) -> Span<'static> {
                 return Span::raw(" ");
             }
             if moving {
-                spinner_span(ctx, SpinnerPaint::Brand, model.family)
+                model_spinner(ctx, SpinnerPaint::Brand, model)
             } else {
                 still_mark(ctx, Token::Accent)
             }
         }
         Kind::Compaction => {
             if moving {
-                spinner_span(ctx, SpinnerPaint::Tone(Token::Accent), model.family)
+                model_spinner(ctx, SpinnerPaint::Tone(Token::Accent), model)
             } else {
                 still_mark(ctx, Token::Accent)
             }
         }
         Kind::Retry => {
             if moving {
-                spinner_span(ctx, SpinnerPaint::Tone(Token::Muted), model.family)
+                model_spinner(ctx, SpinnerPaint::Tone(Token::Muted), model)
             } else {
                 still_mark(ctx, Token::Muted)
             }
@@ -459,8 +565,7 @@ fn compose(ctx: &Ctx<'_>, model: &Model, width: usize) -> Line<'static> {
     let prefix_width = spans_width(&prefix);
     match model.kind {
         Kind::Working => {
-            let suffix_spans = model
-                .elapsed
+            let suffix_spans = shown_clock(model.elapsed)
                 .map(|elapsed| {
                     vec![Span::styled(
                         format!(" ({})", format_duration(elapsed)),
@@ -519,6 +624,7 @@ fn prefix_spans(ctx: &Ctx<'_>, model: &Model) -> Vec<Span<'static>> {
 /// e.g. a retry holds the border) the row's own action and clock show.
 fn checklist_header(ctx: &Ctx<'_>, model: Option<&Model>, width: usize) -> Line<'static> {
     let items = tree::checklist_items(ctx);
+    let items = &*items;
     let theme = ctx.theme;
     let row_action = || tree::checklist_action(items).map(str::to_string);
     let (action, clock) = match model {
@@ -530,7 +636,7 @@ fn checklist_header(ctx: &Ctx<'_>, model: Option<&Model>, width: usize) -> Line<
             } else {
                 Some(model.detail.clone())
             };
-            (action, model.elapsed)
+            (action, shown_clock(model.elapsed))
         }
         None => (row_action(), tree::checklist_clock(ctx, items)),
     };
@@ -735,8 +841,8 @@ impl Component for WorkingRow {
         tree::render(ctx, below, buf);
     }
 
-    /// Decoration steps on its cadence (every 500 ms without focus, never with reduced motion); the run clock, the
-    /// countdowns and the phase line's clock tick each second whether or not the terminal has focus.
+    /// Decoration steps on its cadence (never without focus or with reduced motion); the run clock, the countdowns and
+    /// the phase line's clock tick each second whether or not the terminal has focus.
     fn next_frame_in(&self, ctx: &Ctx<'_>, _view: &ViewState) -> Option<Duration> {
         let mut next: Option<Duration> = tree::next_frame_in(ctx);
         let Some(model) = shown(ctx) else {
@@ -765,7 +871,11 @@ impl Component for WorkingRow {
             want(left);
         }
         if let Some(elapsed) = model.elapsed {
-            want(snap_clock(rising_wait(elapsed.as_secs_f64() * 1000.0)));
+            // A clock under a second is hidden: it first shows at one second.
+            want(match Duration::from_secs(1).checked_sub(elapsed) {
+                Some(left) if !left.is_zero() => left,
+                _ => snap_clock(rising_wait(elapsed.as_secs_f64() * 1000.0)),
+            });
         }
         if let Some(until) = model.until.filter(|until| *until > ctx.wall_ms) {
             want(falling_wait(until - ctx.wall_ms));

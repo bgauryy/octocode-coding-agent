@@ -1146,7 +1146,7 @@ mod tests {
     #[test]
     fn a_long_error_folds_below_its_spacer() {
         let store = Store::new();
-        let detail = (0..40)
+        let detail = (0..90)
             .map(|i| format!("cause {i}"))
             .collect::<Vec<_>>()
             .join("\n");
@@ -1159,7 +1159,7 @@ mod tests {
         assert_eq!(rows[0], "");
         assert_eq!(rows[1], " ✗ Error: cause 0");
         assert_eq!(rows[12], "   cause 11");
-        assert!(rows[13].contains("… 22 lines hidden"), "{rows:?}");
+        assert!(rows[13].contains("… 72 lines hidden"), "{rows:?}");
         assert_eq!(rows.len(), 1 + RESPONSE_HEAD_ROWS + 1 + 6);
     }
 
@@ -1306,7 +1306,7 @@ mod tests {
                     name: None,
                 },
                 encoding: "utf8".to_string(),
-                data: "the whole text".to_string(),
+                data: "the whole text".into(),
             },
         );
         let rows = rows(&lay(&cell, &store, 40));

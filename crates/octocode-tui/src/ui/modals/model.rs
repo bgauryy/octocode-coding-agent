@@ -18,7 +18,7 @@ use std::cell::Cell;
 use ratatui::text::{Line, Span};
 
 use crate::keymap::cmd;
-use crate::protocol::{CommandBody, ModelBadge, ModelOption};
+use crate::protocol::{Billing, CommandBody, ModelBadge, ModelOption};
 use crate::store::{Action, Outgoing, OverlayAction, Store};
 use crate::text::{str_width, truncate};
 use crate::theme::{Token, glyphs};
@@ -68,6 +68,72 @@ fn ordered(store: &Store) -> Vec<usize> {
             .then_with(|| a.provider.to_lowercase().cmp(&b.provider.to_lowercase()))
     });
     grouped(models, order)
+}
+
+/// Compact context window label (`1M`, `200k`, `128k`).
+fn format_context_window(tokens: u64) -> String {
+    if tokens >= 1_000_000 {
+        let millions = format!("{:.1}", tokens as f64 / 1_000_000.0);
+        format!("{}M", millions.strip_suffix(".0").unwrap_or(&millions))
+    } else if tokens >= 10_000 {
+        format!("{}k", tokens / 1_000)
+    } else if tokens >= 1_000 {
+        let thousands = format!("{:.1}", tokens as f64 / 1_000.0);
+        format!("{}k", thousands.strip_suffix(".0").unwrap_or(&thousands))
+    } else {
+        tokens.to_string()
+    }
+}
+
+/// Compact list price in US dollars per million tokens (`$3`, `$0.25`, `$1.5`).
+fn format_price(dollars: f64) -> String {
+    if (dollars - dollars.round()).abs() < 0.005 {
+        format!("${:.0}", dollars.round())
+    } else if ((dollars * 10.0) - (dollars * 10.0).round()).abs() < 0.05 {
+        format!("${dollars:.1}")
+    } else {
+        format!("${dollars:.2}")
+    }
+}
+
+/// Compact researcher metadata shown right-aligned when the modal has room: context window, pricing or `plan`,
+/// and `∴` for reasoning-capable models.
+fn meta_spans(ctx: &Ctx<'_>, model: &ModelOption) -> Vec<Span<'static>> {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(window) = model.context_window.filter(|&w| w > 0) {
+        parts.push(format_context_window(window));
+    }
+    let has_wire_meta = model.context_window.is_some()
+        || model.cost.is_some()
+        || model.reasoning.is_some()
+        || model.kind.is_some();
+    if model.billing == Billing::Plan && has_wire_meta {
+        parts.push("plan".to_string());
+    } else if let Some(cost) = model.cost.as_ref() {
+        if cost.input > 0.0 || cost.output > 0.0 {
+            parts.push(format!(
+                "{}/{}",
+                format_price(cost.input),
+                format_price(cost.output)
+            ));
+        } else if model.billing == Billing::Metered {
+            parts.push("free".to_string());
+        }
+    }
+    if model.reasoning == Some(true) {
+        parts.push(glyphs::set().thinking.to_string());
+    }
+    if parts.is_empty() {
+        return Vec::new();
+    }
+    let mut spans = Vec::with_capacity(parts.len() * 2 - 1);
+    for (i, part) in parts.into_iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled(glyphs::set().sep, ctx.theme.style(Token::Dim)));
+        }
+        spans.push(Span::styled(part, ctx.theme.style(Token::Muted)));
+    }
+    spans
 }
 
 /// The badges after a model's id (`modelRow`): ` · default` (accent), ` · new` (success), ` · deprecated` (muted).
@@ -134,7 +200,7 @@ fn score_field(token: &str, field: &str) -> Option<f64> {
     }
     // Punctuation-insensitive substring match (`gpt5` matches `gpt-5`, `v4flash` matches `v4-flash`).
     let norm_token: String = token.chars().filter(|ch| ch.is_alphanumeric()).collect();
-    if norm_token.len() >= 2 {
+    if norm_token.chars().count() >= 2 {
         let norm_field: String = field.chars().filter(|ch| ch.is_alphanumeric()).collect();
         if let Some(pos) = norm_field.find(&norm_token) {
             return Some(-60.0 + pos as f64 * 0.1 + norm_field.len() as f64 * 0.01);
@@ -236,6 +302,12 @@ impl PickSource for ModelSource {
     fn entries(&self, ctx: &Ctx<'_>, query: &str) -> Option<Vec<Entry>> {
         let store = ctx.store;
         let models = &store.session.models;
+        if models.is_empty()
+            && store.session.cursor.is_none()
+            && (store.app.owns_host || matches!(store.session.link, crate::store::Link::Connected))
+        {
+            return None;
+        }
         let names = providers(store);
         let filter = self.filter(&names);
         let mut indices: Vec<usize> = ordered(store)
@@ -246,7 +318,7 @@ impl PickSource for ModelSource {
             // `provider/` keeps that provider; every token must match a model field.
             let mut candidates = indices.clone();
             if let Some(provider) = query.strip_suffix('/') {
-                candidates.retain(|index| models[*index].provider == provider);
+                candidates.retain(|index| models[*index].provider.eq_ignore_ascii_case(provider));
             }
             let tokens: Vec<String> = query
                 .split(|ch: char| ch.is_whitespace() || ch == '/')
@@ -307,26 +379,36 @@ impl PickSource for ModelSource {
                 "  ".to_string()
             };
             let badges = badge_spans(ctx, model);
-            let room = width.saturating_sub(
-                4 + badges
-                    .iter()
-                    .map(|span| str_width(&span.content))
-                    .sum::<usize>(),
-            );
+            let badges_w: usize = badges.iter().map(|span| str_width(&span.content)).sum();
+            let meta = meta_spans(ctx, model);
+            let meta_w: usize = meta.iter().map(|span| str_width(&span.content)).sum();
+            let id_plain = plain(&model.id);
+            let id_w = str_width(&id_plain);
+            let room_without_meta = width.saturating_sub(4 + badges_w);
+            let show_meta = meta_w > 0 && room_without_meta >= id_w.min(20) + 2 + meta_w;
+            let room = if show_meta {
+                room_without_meta - 2 - meta_w
+            } else {
+                room_without_meta
+            };
             // A state never rests on colour alone: a deprecated id is dimmed and its badge says so.
             let id_token = if model.badges.contains(&ModelBadge::Deprecated) {
                 Token::Dim
             } else {
                 Token::Text
             };
+            let shown_id = truncate(&id_plain, room).into_owned();
+            let shown_id_w = str_width(&shown_id);
             let mut line = vec![
                 Span::styled(mark, ctx.theme.style(Token::Accent)),
-                Span::styled(
-                    truncate(&plain(&model.id), room).into_owned(),
-                    ctx.theme.style(id_token),
-                ),
+                Span::styled(shown_id, ctx.theme.style(id_token)),
             ];
             line.extend(badges);
+            if show_meta {
+                let gap = room_without_meta.saturating_sub(shown_id_w + meta_w).max(2);
+                line.push(Span::raw(" ".repeat(gap)));
+                line.extend(meta);
+            }
             entries.push(Entry {
                 heading,
                 id: index,
@@ -339,11 +421,26 @@ impl PickSource for ModelSource {
     }
 
     fn stamp(&self, store: &Store) -> Option<u64> {
+        let loading = store.session.models.is_empty()
+            && store.session.cursor.is_none()
+            && (store.app.owns_host || matches!(store.session.link, crate::store::Link::Connected));
+        if loading {
+            // While waiting on the host snapshot, return `None` so `PickerLayer` re-evaluates
+            // `entries()` each frame and animates `loading_line` smoothly (`INFO_STEP`).
+            return None;
+        }
         let current = store
             .session
             .model
             .as_ref()
             .map(|model| (model.provider.as_str(), model.id.as_str()));
+        let startup = store.session.startup_model.as_ref().map(|startup| {
+            (
+                startup.source.as_str(),
+                startup.provider.as_deref(),
+                startup.id.as_deref(),
+            )
+        });
         let models = stamp_of(
             store
                 .session
@@ -362,19 +459,32 @@ impl PickSource for ModelSource {
                 })
                 .chain(current.map(|(provider, id)| (provider, id, "", None))),
         );
-        // The badges, and the width the ids are cut to.
+        // The badges, metadata, and the width the ids are cut to.
         let badges = stamp_of(store.session.models.iter().map(|model| {
             (
                 is_default(model),
                 model.badges.contains(&ModelBadge::New),
                 model.badges.contains(&ModelBadge::Deprecated),
+                model.context_window,
+                model.reasoning,
+                model.billing.as_str(),
+                model
+                    .cost
+                    .as_ref()
+                    .map(|cost| (cost.input.to_bits(), cost.output.to_bits())),
             )
         }));
         let cols = match self.area_width.get() {
             0 => store.app.cols,
             w => w,
         };
-        Some(stamp_of([models, badges, u64::from(cols)]))
+        Some(stamp_of([
+            models,
+            badges,
+            stamp_of([startup]),
+            u64::from(loading),
+            u64::from(cols),
+        ]))
     }
 
     fn empty(&self, store: &Store, query: &str) -> (String, Option<String>) {
@@ -410,7 +520,10 @@ impl PickSource for ModelSource {
         current: Option<usize>,
         _query: &str,
     ) -> Option<Vec<Action>> {
-        let project = key.code == KeyCode::Char('s') && key.modifiers == KeyModifiers::ALT;
+        let macos_opt_s = matches!(key.code, KeyCode::Char(ch) if ch as u32 == 0x00DF)
+            && (key.modifiers.is_empty() || key.modifiers == KeyModifiers::ALT);
+        let project =
+            (key.code == KeyCode::Char('s') && key.modifiers == KeyModifiers::ALT) || macos_opt_s;
         if project || store.keymap.is(cmd::MODELS_SAVE, key) {
             if key.kind == KeyEventKind::Release {
                 return Some(Vec::new());
@@ -473,17 +586,67 @@ impl PickSource for ModelSource {
         true
     }
 
+    fn detail(&self, ctx: &Ctx<'_>, id: Option<usize>) -> Vec<Line<'static>> {
+        let Some(model) = id.and_then(|id| ctx.store.session.models.get(id)) else {
+            return Vec::new();
+        };
+        let sep = glyphs::set().sep;
+        let mut parts: Vec<String> = Vec::new();
+        let name = plain(&model.name);
+        let id_clean = plain(&model.id);
+        let full_id = format!("{}/{id_clean}", plain(&model.provider));
+        if !name.is_empty()
+            && !name.eq_ignore_ascii_case(&id_clean)
+            && !name.eq_ignore_ascii_case(&full_id)
+        {
+            parts.push(name);
+        }
+        parts.push(plain(&model.provider));
+        if let Some(window) = model.context_window.filter(|&w| w > 0) {
+            parts.push(format!("{} ctx", format_context_window(window)));
+        }
+        if model.billing == Billing::Plan {
+            parts.push("plan".to_string());
+        } else if let Some(cost) = model.cost.as_ref()
+            && (cost.input > 0.0 || cost.output > 0.0)
+        {
+            parts.push(format!(
+                "{}/{} /M",
+                format_price(cost.input),
+                format_price(cost.output)
+            ));
+        }
+        if model.reasoning == Some(true) {
+            parts.push("reasoning".to_string());
+        }
+        if is_current(ctx.store, model) {
+            parts.push("active".to_string());
+        }
+        if is_default(model) {
+            parts.push("startup default".to_string());
+        }
+        vec![Line::from(Span::styled(
+            parts.join(sep),
+            ctx.theme.style(Token::Muted),
+        ))]
+    }
+
     fn hints(&self, store: &Store, has_rows: bool, _query: &str) -> Vec<Hint> {
         let cancel = hint(key_text(store, cmd::SELECT_CANCEL), "cancel", 0);
         if !has_rows {
             return vec![cancel];
         }
+        let project_key = if cfg!(target_os = "macos") {
+            "opt+s"
+        } else {
+            "alt+s"
+        };
         // `pickerHints` without the details key (not offered here).
         vec![
             move_hint(store, 1),
             hint(key_text(store, cmd::SELECT_CONFIRM), "switch", 1),
             hint(key_text(store, cmd::MODELS_SAVE), "set default", 2),
-            hint("alt+s", "project default", 3),
+            hint(project_key, "project default", 3),
             cancel,
         ]
     }
@@ -921,5 +1084,110 @@ mod tests {
             .filter(|region| matches!(region.target, crate::ui::interact::Target::ListRow { .. }))
             .count();
         assert_eq!(clickable, 3);
+    }
+
+    #[test]
+    fn renders_researcher_metadata_when_wide_and_omits_it_when_narrow() {
+        let mut store = Store::new();
+        store.session.models = vec![
+            ModelOption {
+                provider: "anthropic".into(),
+                id: "claude-sonnet-4-5".into(),
+                name: "Claude Sonnet".into(),
+                billing: Billing::Metered,
+                cost: Some(crate::protocol::ModelCost {
+                    input: 3.0,
+                    output: 15.0,
+                }),
+                reasoning: Some(true),
+                context_window: Some(1_000_000),
+                ..ModelOption::default()
+            },
+            ModelOption {
+                provider: "anthropic".into(),
+                id: "claude-haiku".into(),
+                name: "Claude Haiku".into(),
+                billing: Billing::Plan,
+                context_window: Some(200_000),
+                ..ModelOption::default()
+            },
+        ];
+        let (wide_rows, _) = draw(&layer(&store), &store, 90, 16);
+        let wide = screen(&wide_rows);
+        assert!(wide.contains("1M"), "{wide}");
+        assert!(wide.contains("$3/$15"), "{wide}");
+        assert!(wide.contains("∴"), "{wide}");
+        assert!(wide.contains("200k"), "{wide}");
+        assert!(wide.contains("plan"), "{wide}");
+        // Narrow modal drops metadata rather than crushing the model id.
+        let (narrow_rows, _) = draw(&layer(&store), &store, 34, 16);
+        let narrow = screen(&narrow_rows);
+        assert!(narrow.contains("claude-sonnet-4-5"), "{narrow}");
+        assert!(!narrow.contains("$3/$15"), "{narrow}");
+    }
+
+    #[test]
+    fn lazy_or_connecting_session_shows_loading_and_requests_resync_until_snapshot_lands() {
+        let mut store = Store::new();
+        store.app.owns_host = true;
+        let effects = crate::store::overlay::reduce(
+            &mut store,
+            OverlayAction::Open(crate::store::OverlayKind::ModelPicker),
+        );
+        assert_eq!(
+            effects,
+            vec![crate::store::Effect::Send(
+                crate::protocol::ClientFrame::Resync {
+                    reason: "model_picker".into(),
+                }
+            )]
+        );
+        let (rows, _) = draw(&PickerLayer::new(1, ModelSource::default()), &store, 90, 14);
+        let text = screen(&rows);
+        assert!(text.contains("Loading"), "{text}");
+        assert!(!text.contains("No models: open /providers"), "{text}");
+    }
+
+    #[test]
+    fn macos_option_s_unicode_char_saves_project_default() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let store = store();
+        let mut layer = layer(&store);
+        let save = KeyEvent::new(
+            KeyCode::Char(char::from_u32(0x00DF).expect("latin small sharp s")),
+            KeyModifiers::NONE,
+        );
+        let KeyOutcome::Consumed(actions) = layer.handle_key(&save, &store) else {
+            panic!("not consumed");
+        };
+        assert_eq!(
+            actions,
+            vec![
+                Action::Send(Outgoing::App(CommandBody::SetModel {
+                    provider: "anthropic".into(),
+                    model_id: "claude-opus".into(),
+                    persist: true,
+                    scope: Some("project".into()),
+                })),
+                Action::Overlay(OverlayAction::CloseTop),
+            ]
+        );
+    }
+
+    #[test]
+    fn provider_slash_filter_is_case_insensitive_and_context_windows_stay_compact() {
+        assert_eq!(format_context_window(1_048_576), "1M");
+        assert_eq!(format_context_window(4_096), "4.1k");
+        assert_eq!(format_context_window(128_000), "128k");
+        let store = store();
+        let theme = crate::theme::Theme::octocode_dark(crate::theme::ColorMode::TrueColor);
+        let ctx = Ctx::new(&store, &theme, std::time::Instant::now(), 0.0);
+        let entries = ModelSource::default()
+            .entries(&ctx, "Anthropic/")
+            .expect("entries");
+        assert!(!entries.is_empty());
+        assert!(entries
+            .iter()
+            .all(|entry| store.session.models[entry.id].provider == "anthropic"));
     }
 }

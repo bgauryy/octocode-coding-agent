@@ -10,11 +10,11 @@ use ratatui::text::{Line, Span};
 
 use crate::keymap::cmd;
 use crate::store::{Action, Store};
-use crate::text::str_width;
+use crate::text::{str_width, truncate};
 use crate::theme::Token;
 use crate::ui::component::{Ctx, Hint};
 
-use super::picker::{Entry, PickSource, hint, key_text, move_key};
+use super::picker::{Entry, PickSource, hint, inner_width, key_text, move_key};
 
 /// One row of the table: the actions whose keys share it, or a literal key text (`/`, `!`), and what they do.
 enum Keys {
@@ -145,10 +145,7 @@ fn sections(platform: Option<&str>) -> Vec<(&'static str, Vec<Row>)> {
                     Actions(&[cmd::INTERRUPT]),
                     "Cancel autocomplete / interrupt the run",
                 ),
-                (
-                    Actions(&[cmd::CLEAR]),
-                    "Interrupt the run, else clear the editor (first) / exit (second)",
-                ),
+                (Actions(&[cmd::CLEAR]), "Clear draft, else interrupt"),
                 (Actions(&[cmd::EXIT]), "Exit (when editor is empty)"),
                 (Actions(&[cmd::SUSPEND]), "Suspend to background"),
                 (
@@ -228,7 +225,7 @@ impl PickSource for HotkeysSource {
     }
 
     fn placeholder(&self) -> Option<&'static str> {
-        None
+        Some("filter shortcuts")
     }
 
     fn stamp(&self, store: &Store) -> Option<u64> {
@@ -236,29 +233,49 @@ impl PickSource for HotkeysSource {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         store.session.meta.platform.hash(&mut hasher);
         (std::sync::Arc::as_ptr(&store.keymap) as usize).hash(&mut hasher);
+        store.app.cols.hash(&mut hasher);
         Some(hasher.finish())
     }
 
-    fn entries(&self, ctx: &Ctx<'_>, _query: &str) -> Option<Vec<Entry>> {
-        let rows = table(ctx.store);
+    fn entries(&self, ctx: &Ctx<'_>, query: &str) -> Option<Vec<Entry>> {
+        let tokens: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        let rows: Vec<_> = table(ctx.store)
+            .into_iter()
+            .filter(|(section, keys, action)| {
+                tokens.is_empty() || {
+                    let section = section.to_lowercase();
+                    let keys = keys.to_lowercase();
+                    let action = action.to_lowercase();
+                    tokens.iter().all(|token| {
+                        keys.contains(token) || action.contains(token) || section.contains(token)
+                    })
+                }
+            })
+            .collect();
+        let max_col = if ctx.store.app.cols > 0 {
+            (inner_width(ctx.store.app.cols) / 3).clamp(14, 28)
+        } else {
+            28
+        };
         let column = rows
             .iter()
             .map(|(_, keys, _)| str_width(keys))
             .max()
             .unwrap_or(0)
-            .clamp(6, 30);
+            .clamp(6, max_col);
         let mut last: Option<&str> = None;
         let mut entries = Vec::with_capacity(rows.len());
         for (index, (section, keys, action)) in rows.iter().enumerate() {
             let heading = (last != Some(*section))
                 .then(|| Line::from(Span::styled(*section, ctx.theme.bold(Token::Accent))));
             last = Some(*section);
-            let pad = column.saturating_sub(str_width(keys));
+            let shown_keys = truncate(keys, column).into_owned();
+            let pad = column.saturating_sub(str_width(&shown_keys));
             entries.push(Entry {
                 heading,
                 id: index,
                 lines: vec![Line::from(vec![
-                    Span::styled(keys.clone(), ctx.theme.style(Token::Accent)),
+                    Span::styled(shown_keys, ctx.theme.style(Token::Accent)),
                     Span::raw(" ".repeat(pad + 2)),
                     Span::styled((*action).to_string(), ctx.theme.style(Token::Text)),
                 ])],
@@ -269,7 +286,10 @@ impl PickSource for HotkeysSource {
         Some(entries)
     }
 
-    fn empty(&self, _store: &Store, _query: &str) -> (String, Option<String>) {
+    fn empty(&self, _store: &Store, query: &str) -> (String, Option<String>) {
+        if !query.trim().is_empty() {
+            return (format!("No shortcuts match \"{}\"", query.trim()), None);
+        }
         ("No shortcuts are bound".to_string(), None)
     }
 
@@ -278,7 +298,7 @@ impl PickSource for HotkeysSource {
     }
 
     fn closes_on_confirm(&self) -> bool {
-        false
+        true
     }
 
     fn sticky_headings(&self) -> bool {
@@ -288,7 +308,15 @@ impl PickSource for HotkeysSource {
     fn hints(&self, store: &Store, _has_rows: bool, _query: &str) -> Vec<Hint> {
         vec![
             hint(move_key(store), "scroll", 1),
-            hint(key_text(store, cmd::SELECT_CANCEL), "close", 0),
+            hint(
+                format!(
+                    "{}/{}",
+                    key_text(store, cmd::SELECT_CONFIRM),
+                    key_text(store, cmd::SELECT_CANCEL)
+                ),
+                "close",
+                0,
+            ),
         ]
     }
 }
@@ -364,5 +392,43 @@ mod tests {
             let (rows, _) = draw(&layer, &store, width, 20);
             assert!(rows.iter().all(|row| str_width(row) <= usize::from(width)));
         }
+    }
+
+    #[test]
+    fn ctrl_c_copy_enter_closes_type_to_filter_and_responsive_column() {
+        use super::super::picker::testing::typed;
+        use crate::store::OverlayAction;
+        use crate::ui::component::KeyOutcome;
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut store = Store::new();
+        store.app.cols = 60;
+        let rows = table(&store);
+        assert!(
+            rows.iter()
+                .any(|(_, keys, action)| keys == "ctrl+c"
+                    && *action == "Clear draft, else interrupt"),
+            "{rows:?}"
+        );
+
+        let mut layer = layer(&store);
+        // Type-to-filter narrows rows; Esc clears query first, then second Esc closes.
+        typed(&mut layer, &store, "undo");
+        let (drawn, _) = draw(&layer, &store, 60, 20);
+        let text = screen(&drawn);
+        assert!(text.contains("Undo"), "{text}");
+        assert!(!text.contains("Send message"), "{text}");
+
+        let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(layer.handle_key(&esc, &store), KeyOutcome::consumed());
+        let (after_clear, _) = draw(&layer, &store, 60, 20);
+        assert!(screen(&after_clear).contains("Send message"));
+
+        // Enter closes the modal.
+        let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(
+            layer.handle_key(&enter, &store),
+            KeyOutcome::Consumed(vec![Action::Overlay(OverlayAction::Close(4))])
+        );
     }
 }

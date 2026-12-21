@@ -194,11 +194,18 @@ pub fn shell_parse(kind: &str, input_json: &str) -> Result<String, String> {
     let command = input.command.as_str();
     let answer = match kind {
         "syntax" => syntax_json(&parse_syntax(command)),
-        "commands" => serde_json::to_value(parsed_shell(command)).map_err(|e| e.to_string())?,
+        "commands" => serde_json::to_value(in_environment(&input, || parsed_shell(command)))
+            .map_err(|e| e.to_string())?,
         "mutation" => mutation_json(&in_environment(&input, || shell_mutation(command, 0))),
         "reservationTargets" => json!(reservation_targets(command)),
-        "readOnly" => json!(read_only_command(command, input.powershell)),
-        "clearable" => json!(clearable_bash(command, input.powershell)),
+        "readOnly" => json!(in_environment(&input, || read_only_command(
+            command,
+            input.powershell
+        ))),
+        "clearable" => json!(in_environment(&input, || clearable_bash(
+            command,
+            input.powershell
+        ))),
         "plainReader" => json!(plain_reader(command)),
         "withoutHeredocBodies" => json!(without_heredoc_bodies(command)),
         "gitLandings" => serde_json::to_value(in_environment(&input, || git_landings(command)))

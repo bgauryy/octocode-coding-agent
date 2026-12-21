@@ -876,7 +876,13 @@ fn submit_outcomes_open_views_report_copy_and_refuse() {
         json!([]),
     )]);
 
+    // Bare `/model` opens locally in 0 ms; `/model sonnet` submits to the host and supports `SubmitOutcome::Open`.
     typed(&mut store, "/model");
+    assert!(submitted(&reduce(&mut store, Action::Submit(SubmitKind::Default))).is_none());
+    assert!(store.overlay.is_open(&OverlayKind::ModelPicker));
+    reduce(&mut store, Action::Overlay(OverlayAction::CloseTop));
+
+    typed(&mut store, "/model sonnet");
     let (id, _, _) = submitted(&reduce(&mut store, Action::Submit(SubmitKind::Default))).unwrap();
     respond(&mut store, &id, json!({ "kind": "open", "view": "model" }));
     assert!(store.overlay.is_open(&OverlayKind::ModelPicker));

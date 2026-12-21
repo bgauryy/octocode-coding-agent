@@ -273,12 +273,21 @@ export function terminalEntries(events: readonly FeedEvent[]): TerminalEntry[] {
  * A tool event's lines with colour codes removed: the tool name first, then its output. The workspace path appends
  * " failed" to the name of a failed call; the outcome already says so.
  */
+function collapseCr(text: string): string {
+	if (!text.includes("\r")) return text;
+	return text
+		.replace(/\r\n/g, "\n")
+		.split("\n")
+		.map((line) => (line.includes("\r") ? (line.split("\r").at(-1) ?? "") : line))
+		.join("\n");
+}
+
 const headlines = new WeakMap<WorkspaceEvent, string[]>();
 function toolHeadline(event: WorkspaceEvent): string[] {
 	const cached = headlines.get(event);
 	if (cached) return cached;
 	// Output usually ends with a newline; trailing whitespace would render as blank lines.
-	const [name = "", ...lines] = stripAnsi(event.text).trimEnd().split("\n");
+	const [name = "", ...lines] = collapseCr(stripAnsi(event.text)).trimEnd().split("\n");
 	const headline = [displayToolName(event.outcome === "failed" ? name.replace(/ failed$/, "") : name), ...lines];
 	headlines.set(event, headline);
 	return headline;
@@ -293,7 +302,7 @@ function displayToolName(name: string): string {
 /** The host's argument label: on the event itself, or in a workspace-path start's details. */
 function hintOf(event: FeedEvent): string {
 	const hint = event.hint ?? asRecord(event.details).hint;
-	return typeof hint === "string" ? hint : "";
+	return typeof hint === "string" ? stripAnsi(hint).replace(/\s*\r?\n\s*/g, " ") : "";
 }
 
 const fromWorkspacePath = (event: WorkspaceEvent) => !("toolCallId" in asRecord(event.details));

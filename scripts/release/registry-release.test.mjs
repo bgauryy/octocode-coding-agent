@@ -38,6 +38,21 @@ test("stages only explicitly mapped sibling links without changing the source ma
 	assert.equal(createInstallerManifest(staged).dependencies[source.name], source.version);
 });
 
+test("overrides semver registry dependencies when mapped (publish --dry-run --use pkg@ver)", () => {
+	const semverSource = {
+		...source,
+		dependencies: {
+			"@octocodeai/octocode-native": "20.1.0",
+			"@octocodeai/octocode-mcp": "20.3.0",
+			"@huggingface/transformers": "4.3.2",
+		},
+	};
+	const staged = stageRegistryManifest(semverSource, releaseMap);
+	assert.equal(staged.dependencies["@octocodeai/octocode-native"], "20.2.0");
+	assert.equal(staged.dependencies["@octocodeai/octocode-mcp"], "20.3.2");
+	assert.equal(staged.dependencies["@huggingface/transformers"], "4.3.2");
+});
+
 test("rejects a reviewed sibling mapping that shadows a staged workspace package", () => {
 	assert.throws(
 		() =>

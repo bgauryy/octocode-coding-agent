@@ -25,7 +25,7 @@ const PREWARM_OUTCOMES = {
 export type PrewarmOutcome = keyof typeof PREWARM_OUTCOMES;
 
 /** Outcomes only the ledger records: the user can do nothing about them, so the transcript stays quiet. */
-const LEDGER_ONLY: ReadonlySet<PrewarmOutcome> = new Set(["no prewarm"]);
+const LEDGER_ONLY: ReadonlySet<PrewarmOutcome> = new Set(["no prewarm", "discarded"]);
 
 /** Where the user sees the alert once; a closed UI is not told. */
 type Notify = (text: string) => void;

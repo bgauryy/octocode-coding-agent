@@ -43,10 +43,11 @@ fn real_events_pass_the_filter_and_arrive_settled() {
 
 #[test]
 fn a_stuck_registration_bounds_the_whole_refresh_and_rejects_late_success() {
-    let (commands, inbox) = mpsc::channel();
+    let (commands, inbox) = mpsc::sync_channel(super::COMMAND_QUEUE_CAPACITY);
     let watcher = DirWatcher {
         commands,
         registering: Default::default(),
+        stopped: Default::default(),
         thread: Default::default(),
     };
     assert!(

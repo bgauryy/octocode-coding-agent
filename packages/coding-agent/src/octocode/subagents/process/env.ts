@@ -1,4 +1,5 @@
 import type { McpServerConfig } from "@octocodeai/octocode-contracts/mcp-server";
+import { resolveRustCoreAddonPath, RUST_CORE_ADDON_ENV } from "../../../core/rust-core/napi-bridge.ts";
 import type { SkillResourceSnapshot } from "../../../core/skill-resource-snapshot.ts";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -206,8 +207,10 @@ export function subagentProcessEnv(
 	// A child without a role takes the general defaults; a role's own fields replace them, absent ones included.
 	const mcpDefer = childMcpDefer(profile);
 	const catalog = childCatalog(profile);
+	const rustCoreAddon = inherited[RUST_CORE_ADDON_ENV]?.trim() || resolveRustCoreAddonPath();
 	return {
 		...inherited,
+		...(rustCoreAddon ? { [RUST_CORE_ADDON_ENV]: rustCoreAddon } : {}),
 		...(identity?.promptCacheKey ? { [PROMPT_CACHE_KEY_ENV]: identity.promptCacheKey } : {}),
 		...(identity?.cachePreferences?.cacheRetention
 			? { [CACHE_RETENTION_ENV]: identity.cachePreferences.cacheRetention }

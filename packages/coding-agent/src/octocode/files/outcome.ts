@@ -58,6 +58,101 @@ function tailCut(text: string, keep: number, structured = false): number {
 	return 0;
 }
 
+const VITEST_FILES = /^Test Files\s+(\d+)\s+passed\b(.*)$/;
+const VITEST_TESTS = /^Tests\s+(\d+)\s+passed\b(.*)$/;
+const CARGO_TEST = /^test result:\s+(ok|FAILED)\.\s+(\d+)\s+passed;\s+(\d+)\s+failed;\s+(\d+)\s+ignored\b/;
+const OXLINT_RESULT = /^Found (\d+) warnings? and (\d+) errors?\.$/;
+const OX_FINISHED = /^Finished in ([^\s]+) on (\d+) files?\b/;
+const JEST_SUITES = /^Test Suites:\s+(\d+)\s+passed,\s+(\d+)\s+total$/;
+const JEST_TESTS = /^Tests:\s+(\d+)\s+passed,\s+(\d+)\s+total$/;
+const PYTEST_OK = /^=*\s*(\d+)\s+passed(?:,\s*(\d+)\s+skipped)?\s+in\s+([\d.]+s)\s*=*$/;
+const HAS_FAILURE = /\b(?:failed|errors?)\b/i;
+
+/**
+ * Extract a crisp 1-line passing summary badge from a successful (`exit 0`) test or check runner's output lines.
+ * Returns undefined when no passing runner summary is recognized or any failure/error count is present.
+ */
+export function passingCheckSummary(lines: readonly string[]): string | undefined {
+	let vitestFiles: number | undefined;
+	let vitestTests: number | undefined;
+	let cargoCount = 0;
+	let cargoPassed = 0;
+	let cargoIgnored = 0;
+	let cargoFailed = false;
+	let oxlintClean = false;
+	let oxlintFailed = false;
+	let oxFinished: { duration: string; files: number } | undefined;
+	let jestSuites: number | undefined;
+	let jestTests: number | undefined;
+	let pytest: { passed: number; duration: string } | undefined;
+
+	for (const raw of lines) {
+		const line = raw.trim();
+		if (!line) continue;
+
+		const vf = VITEST_FILES.exec(line);
+		if (vf && !HAS_FAILURE.test(vf[2])) vitestFiles = Number(vf[1]);
+
+		const vt = VITEST_TESTS.exec(line);
+		if (vt && !HAS_FAILURE.test(vt[2])) vitestTests = Number(vt[1]);
+
+		const cargo = CARGO_TEST.exec(line);
+		if (cargo) {
+			if (cargo[1] !== "ok" || Number(cargo[3]) > 0) {
+				cargoFailed = true;
+			} else {
+				cargoCount++;
+				cargoPassed += Number(cargo[2]);
+				cargoIgnored += Number(cargo[4]);
+			}
+		}
+
+		const oxlint = OXLINT_RESULT.exec(line);
+		if (oxlint) {
+			if (Number(oxlint[1]) === 0 && Number(oxlint[2]) === 0) oxlintClean = true;
+			else oxlintFailed = true;
+		}
+
+		const ox = OX_FINISHED.exec(line);
+		if (ox) oxFinished = { duration: ox[1], files: Number(ox[2]) };
+
+		const js = JEST_SUITES.exec(line);
+		if (js && js[1] === js[2]) jestSuites = Number(js[1]);
+
+		const jt = JEST_TESTS.exec(line);
+		if (jt && jt[1] === jt[2]) jestTests = Number(jt[1]);
+
+		const py = PYTEST_OK.exec(line);
+		if (py) pytest = { passed: Number(py[1]), duration: py[3] };
+	}
+
+	if (vitestFiles !== undefined && vitestTests !== undefined) {
+		return `✓ ${plural(vitestFiles, "test file")}, ${plural(vitestTests, "test")} passed`;
+	}
+	if (vitestTests !== undefined) return `✓ ${plural(vitestTests, "test")} passed`;
+	if (vitestFiles !== undefined) return `✓ ${plural(vitestFiles, "test file")} passed`;
+
+	if (cargoCount > 0 && !cargoFailed) {
+		return cargoIgnored > 0 ? `✓ ${cargoPassed} passed (${cargoIgnored} ignored)` : `✓ ${cargoPassed} passed`;
+	}
+
+	if (oxlintClean && !oxlintFailed) {
+		return oxFinished
+			? `✓ 0 errors, 0 warnings (${plural(oxFinished.files, "file")}, ${oxFinished.duration})`
+			: "✓ 0 errors, 0 warnings";
+	}
+	if (oxFinished && !oxlintFailed) {
+		return `✓ ${plural(oxFinished.files, "file")} (${oxFinished.duration})`;
+	}
+
+	if (jestSuites !== undefined && jestTests !== undefined) {
+		return `✓ ${plural(jestSuites, "suite")}, ${plural(jestTests, "test")} passed`;
+	}
+	if (pytest) return `✓ ${pytest.passed} passed (${pytest.duration})`;
+
+	return undefined;
+}
+
 /**
  * The `⎿` summary and body of a bash result: `exit 0 · 12 lines`, `exit 1 · 3 lines` (drawn as an error),
  * `timed out after 2m`. Octocode's status and truncation notices move into the summary; the body is the command output.
@@ -135,8 +230,16 @@ export function bashOutcome(
 	const lines = headLines + body.length;
 	const count = total ?? lines;
 	const size = count === 0 ? "no output" : plural(count, "line");
+	const passSummary =
+		!isError && !running && (!status || status === "exit 0") && (facts?.exitCode === undefined || facts.exitCode === 0)
+			? passingCheckSummary(body)
+			: undefined;
 	return {
-		summary: running ? `running · ${size}` : `${status ?? "exit 0"} · ${size}`,
+		summary: running
+			? `running · ${size}`
+			: passSummary
+				? `${status ?? "exit 0"} · ${passSummary} · ${size}`
+				: `${status ?? "exit 0"} · ${size}`,
 		body: body.join("\n"),
 		...(cut > 0 ? { lines } : {}),
 		...(spill ? { spill } : {}),

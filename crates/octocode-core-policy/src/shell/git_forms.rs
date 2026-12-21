@@ -5,23 +5,24 @@
 use super::forms::{Word, git_options_end};
 use super::readers::computed_option;
 use super::tables::TABLES;
+use crate::static_regex;
 use regex::Regex;
 use std::sync::LazyLock;
 
-static PRINT_SETTING: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"(?i)^(?:core\.quotepath|color\.[A-Za-z0-9_.-]+)=").ok());
-static CONFIG_READS: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"^(?:--get|--get-all|--get-regexp|--get-urlmatch|--list|-l)$").ok()
+static PRINT_SETTING: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"(?i)^(?:core\.quotepath|color\.[A-Za-z0-9_.-]+)="));
+static CONFIG_READS: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r"^(?:--get|--get-all|--get-regexp|--get-urlmatch|--list|-l)$")
 });
-static CONFIG_WRITES: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"^(?:--add|--replace-all|--unset|--unset-all|--rename-section|--remove-section|--edit|-e)$").ok()
+static CONFIG_WRITES: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r"^(?:--add|--replace-all|--unset|--unset-all|--rename-section|--remove-section|--edit|-e)$")
 });
-static BRANCH_SHORT: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^-[arvl]+$").ok());
-static TAG_SHORT: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^-(?:[il]+|n[0-9]*)$").ok());
+static BRANCH_SHORT: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^-[arvl]+$"));
+static TAG_SHORT: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^-(?:[il]+|n[0-9]*)$"));
 
-fn is(re: &LazyLock<Option<Regex>>, text: &str) -> bool {
-    re.as_ref().is_some_and(|re| re.is_match(text))
+fn is(re: &LazyLock<Regex>, text: &str) -> bool {
+    re.is_match(text)
 }
 
 /// The first global option of `rest` (git's words) a read-only role may not use, as written.
@@ -67,7 +68,7 @@ fn listing(name: &str) -> Option<(bool, bool)> {
 }
 
 /// Whether `git branch` or `git tag` with `words` only lists.
-fn only_lists(words: &[Word], short: &LazyLock<Option<Regex>>) -> bool {
+fn only_lists(words: &[Word], short: &LazyLock<Regex>) -> bool {
     let mut patterns = false;
     let mut at = 0;
     while at < words.len() {
@@ -165,19 +166,36 @@ pub(crate) fn git_unread(
     }
 }
 
-static MOVES_BRANCH: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"^(?:-[a-zA-Z]*[dDmMcCf]|--delete|--move|--copy|--force)(?:=|$)").ok()
+static MOVES_BRANCH: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r"^(?:-[a-zA-Z]*[dDmMcCf]|--delete|--move|--copy|--force)(?:=|$)")
 });
-static MOVES_TAG: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^(?:-[a-zA-Z]*[df]|--delete|--force)(?:=|$)").ok());
-static MOVES_CHECKOUT: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^(?:-B|-C|--force-create)(?:=|$)").ok());
-static DELETES_SYMBOLIC: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^(?:-d|--delete)$").ok());
-static WRITES_LOCAL_REF: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^\+?[^:]*:.+$").ok());
-static LOCAL_PUSH_TARGET: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^(?:\.{1,2}|/.*|\.{1,2}/.*|~.*)$").ok());
+static MOVES_TAG: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^(?:-[a-zA-Z]*[df]|--delete|--force)(?:=|$)"));
+static MOVES_CHECKOUT: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^(?:-B|-C|--force-create)(?:=|$)"));
+static DELETES_SYMBOLIC: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^(?:-d|--delete)$"));
+static WRITES_LOCAL_REF: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^\+?[^:]*:.+$"));
+static LOCAL_PUSH_TARGET: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^(?:\.{1,2}|/.*|\.{1,2}/.*|~.*)$"));
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = (
+        &*PRINT_SETTING,
+        &*CONFIG_READS,
+        &*CONFIG_WRITES,
+        &*BRANCH_SHORT,
+        &*TAG_SHORT,
+        &*MOVES_BRANCH,
+        &*MOVES_TAG,
+        &*MOVES_CHECKOUT,
+        &*DELETES_SYMBOLIC,
+        &*WRITES_LOCAL_REF,
+        &*LOCAL_PUSH_TARGET,
+    );
+}
 
 /// The ref-moving command this git call is, for an isolated child, whose worktree shares every branch, tag and stash
 /// with the main checkout: changing one there changes it for the parent as well, with no file to name. Creating a new

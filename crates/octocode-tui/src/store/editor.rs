@@ -128,7 +128,15 @@ pub struct RowsMemo {
 
 impl Clone for RowsMemo {
     fn clone(&self) -> Self {
-        Self::default()
+        let cached = self
+            .rows
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        Self {
+            rows: Mutex::new(cached),
+            builds: AtomicU64::new(self.builds.load(Ordering::Relaxed)),
+        }
     }
 }
 
@@ -156,8 +164,9 @@ pub fn page_rows(terminal_rows: u16) -> usize {
 }
 
 impl EditorSlice {
-    /// The draft wrapped to `width` columns, wrapped again only when the width or the draft changed.
+    /// The draft wrapped to `width` columns, wrapped again only when the width or the draft text/markers changed.
     pub fn visual_rows(&self, width: usize) -> Arc<Vec<VisualLine>> {
+        let text_rev = self.buffer.text_rev();
         let mut memo = self
             .rows
             .rows
@@ -165,13 +174,13 @@ impl EditorSlice {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((known, rev, rows)) = memo.as_ref()
             && *known == width
-            && *rev == self.rev
+            && *rev == text_rev
         {
             return rows.clone();
         }
         self.rows.builds.fetch_add(1, Ordering::Relaxed);
-        let rows = Arc::new(self.buffer.visual_lines(width));
-        *memo = Some((width, self.rev, rows.clone()));
+        let rows = self.buffer.visual_lines_arc(width);
+        *memo = Some((width, text_rev, rows.clone()));
         rows
     }
 
@@ -242,6 +251,29 @@ impl EditorSlice {
         self.pastes.clear();
         self.buffer.set(normalized);
         self.changed();
+    }
+
+    /// Restores a persisted draft on fresh startup when the editor is still empty.
+    pub fn restore_draft(&mut self, text: &str) -> bool {
+        if !self.is_empty() {
+            return false;
+        }
+        let normalized = buffer::normalize(text);
+        if normalized.trim().is_empty() {
+            return false;
+        }
+        self.submitted = None;
+        self.last_action = LastAction::None;
+        self.history.exit();
+        self.pastes.clear();
+        self.buffer.set(normalized);
+        self.changed();
+        true
+    }
+
+    /// Current draft text with paste markers expanded, suitable for crash-proof persistence.
+    pub fn draft_text(&self) -> String {
+        self.expanded_text()
     }
 
     /// Empties the draft (Ctrl+C) and records it in history, so Up restores it with its paste markers. A recalled

@@ -33,6 +33,7 @@ const proceed = (title: string, body?: string): Question => ({ ...confirm(PROCEE
  */
 export function questionsOf(params: RenderParams): Question[] {
 	if (params.type === "confirm") return [proceed(params.title, params.body)];
+	if (params.type === "table" && (!params.rows || params.rows.length === 0)) throw new Error("table needs rows.");
 	const accept = params.permission ? [proceed(`Proceed: ${params.title}?`, params.body)] : [];
 	if (params.type !== "form") return accept;
 	if (params.fields === undefined || params.fields.length === 0) throw new Error("form needs fields.");

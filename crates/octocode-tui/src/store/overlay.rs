@@ -239,8 +239,61 @@ impl OverlaySlice {
     }
 }
 
-/// The host requests a picker needs when it opens.
-fn open_effects(store: &mut Store, kind: &OverlayKind) -> Vec<Effect> {
+/// Pure client-side slash commands (`slash-table.ts` `open(...)` entries without side effects):
+/// open their local TUI overlay in 0 ms on frame 0 without waiting for a host round-trip or
+/// Node cold-start. When the host already published `session.commands` and omitted a command
+/// (restricted mode), defer to `submit` so host policy wins.
+pub fn local_slash_overlay(store: &mut Store, text: &str) -> Option<OverlayKind> {
+    let trimmed = text.trim();
+    let (cmd, kind) = match trimmed {
+        "/model" => {
+            store.overlay.data.model_query = None;
+            ("model", OverlayKind::ModelPicker)
+        }
+        "/effort" => ("effort", OverlayKind::ThinkingPicker),
+        "/settings" => ("settings", OverlayKind::SettingsPicker),
+        "/hotkeys" => ("hotkeys", OverlayKind::Hotkeys),
+        "/tree" => ("tree", OverlayKind::TreePicker),
+        "/fork" => ("fork", OverlayKind::ForkPicker),
+        "/links" => ("links", OverlayKind::Links),
+        "/commands" => (
+            "commands",
+            OverlayKind::Commands {
+                query: None,
+            },
+        ),
+        _ => return None,
+    };
+    if !store.session.commands.is_empty()
+        && !store.session.commands.iter().any(|entry| {
+            entry.name == cmd || entry.aliases.iter().any(|alias| alias == cmd)
+        })
+    {
+        return None;
+    }
+    Some(kind)
+}
+
+/// The host requests a picker needs when it opens (or `request_resync` to wake a lazy host
+/// when no session snapshot has arrived yet).
+pub fn open_effects(store: &mut Store, kind: &OverlayKind) -> Vec<Effect> {
+    if matches!(kind, OverlayKind::ModelPicker)
+        && store.session.models.is_empty()
+        && store.session.cursor.is_none()
+    {
+        return crate::store::wire::request_resync(store, "model_picker");
+    }
+    let needs_session_rpc = matches!(
+        kind,
+        OverlayKind::ThinkingPicker
+            | OverlayKind::TreePicker
+            | OverlayKind::ForkPicker
+            | OverlayKind::SettingsPicker
+            | OverlayKind::ThemePicker
+    );
+    if needs_session_rpc && store.session_id().is_none() && store.session.cursor.is_none() {
+        return crate::store::wire::request_resync(store, "overlay_open");
+    }
     let outgoing = match kind {
         OverlayKind::TreePicker => {
             store.overlay.data.tree = None;
@@ -267,6 +320,34 @@ fn open_effects(store: &mut Store, kind: &OverlayKind) -> Vec<Effect> {
         .into_iter()
         .filter_map(|outgoing| store.send(outgoing))
         .collect()
+}
+
+/// Issues any pending data requests for overlays that were opened while the lazy host was still booting.
+pub fn refresh_open_overlays(store: &mut Store) -> Vec<Effect> {
+    let kinds: Vec<OverlayKind> = store
+        .overlay
+        .stack
+        .iter()
+        .map(|entry| entry.kind.clone())
+        .collect();
+    let mut effects = Vec::new();
+    for kind in &kinds {
+        match kind {
+            OverlayKind::ThinkingPicker
+            | OverlayKind::TreePicker
+            | OverlayKind::ForkPicker => {
+                effects.extend(open_effects(store, kind));
+            }
+            OverlayKind::SettingsPicker if store.overlay.data.settings.is_none() => {
+                effects.extend(open_effects(store, kind));
+            }
+            OverlayKind::ThemePicker if store.overlay.data.themes.is_none() => {
+                effects.extend(open_effects(store, kind));
+            }
+            _ => {}
+        }
+    }
+    effects
 }
 
 /// Applies an `OverlayAction`.
@@ -541,5 +622,75 @@ mod tests {
         assert!(store.status.held.is_none());
         // The release is a request to the host (or nothing without a session); the hold is gone either way.
         let _ = effects;
+    }
+
+    #[test]
+    fn bare_slash_model_and_client_pickers_open_locally_at_once_and_wake_lazy_host() {
+        let mut store = Store::new();
+        store.app.owns_host = true;
+        store.editor.set_text("/model");
+        let effects = reduce(&mut store, Action::Submit(crate::store::action::SubmitKind::Default));
+        assert_eq!(
+            store.overlay.stack().last().map(|entry| &entry.kind),
+            Some(&OverlayKind::ModelPicker)
+        );
+        assert!(
+            matches!(
+                effects.as_slice(),
+                [Effect::Send(ClientFrame::Resync { reason, .. })] if reason == "model_picker"
+            ),
+            "expected immediate resync wake on lazy startup, got {effects:?}"
+        );
+    }
+
+    #[test]
+    fn lazy_startup_effort_picker_wakes_host_and_fetches_levels_when_snapshot_lands() {
+        let mut store = Store::new();
+        store.app.owns_host = true;
+        store.editor.set_text("/effort");
+        let effects = reduce(&mut store, Action::Submit(crate::store::action::SubmitKind::Default));
+        assert_eq!(
+            store.overlay.stack().last().map(|entry| &entry.kind),
+            Some(&OverlayKind::ThinkingPicker)
+        );
+        assert!(
+            matches!(
+                effects.as_slice(),
+                [Effect::Send(ClientFrame::Resync { reason, .. })] if reason == "overlay_open"
+            ),
+            "expected resync wake instead of 'Not connected' warning, got {effects:?}"
+        );
+        let snap = json!({
+            "type": "snapshot",
+            "protocolVersion": 1,
+            "cursor": { "sessionId": "s1", "epoch": "e1", "sequence": 0 },
+            "at": 0,
+            "snapshot": {
+                "sessionId": "s1",
+                "streaming": false,
+                "steering": [],
+                "followUp": [],
+                "receipts": [],
+                "capabilities": [],
+                "messages": [],
+                "tools": [],
+                "activities": []
+            }
+        })
+        .to_string();
+        let refresh = reduce(
+            &mut store,
+            Action::Host(decode_host_line(&snap).expect("snapshot decodes")),
+        );
+        assert!(
+            refresh.iter().any(|effect| matches!(
+                effect,
+                Effect::Send(ClientFrame::Rpc {
+                    command: RpcCommand::GetAvailableThinkingLevels,
+                    ..
+                })
+            )),
+            "snapshot arrival should fetch thinking levels for already-open ThinkingPicker: {refresh:?}"
+        );
     }
 }

@@ -80,7 +80,7 @@ describe("saved ref merge and comparison", () => {
 		expect(uncaught).toEqual([]);
 	});
 
-	it("mergeAgent keeps a ref that moved after the merge read it and says so", async () => {
+	it("mergeAgent returns ok with a warning when git merge succeeded but a moved ref could not be deleted", async () => {
 		const dir = repo();
 		const ref = saveRef(dir, "moved-1", "m.txt");
 		const later = saveRef(dir, "later-1", "l.txt");
@@ -88,11 +88,15 @@ describe("saved ref merge and comparison", () => {
 		hooks.beforeDelete = () => git(dir, "update-ref", ref, newer);
 		try {
 			const result = await mergeAgent(dir, "moved-1");
-			expect(result.ok).toBe(false);
+			expect(result.ok).toBe(true);
+			expect(result.ref).toBe(ref);
+			expect(result.into).toBe("main");
 			expect(result.text).toContain(ref);
+			expect(result.text).toContain("warning");
 		} finally {
 			hooks.beforeDelete = undefined;
 		}
+		expect(fs.existsSync(path.join(dir, "m.txt"))).toBe(true);
 		expect(git(dir, "rev-parse", ref)).toBe(newer);
 	});
 

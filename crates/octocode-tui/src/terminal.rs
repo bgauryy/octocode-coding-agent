@@ -290,14 +290,21 @@ pub fn write_raw(bytes: &str) -> Result<()> {
 pub fn write_status(bytes: &str) -> Result<()> {
     let mut rest = bytes;
     while !rest.is_empty() {
-        let end = rest.find('\x07').map_or(rest.len(), |at| at + 1).max(1);
-        let (sequence, tail) = rest.split_at(end);
-        let decor = if sequence.starts_with("\x1b]9;4;") {
-            output::Decor::Progress
-        } else if sequence.starts_with("\x1b]0;") {
-            output::Decor::Title
+        let (sequence, tail, decor) = if rest.starts_with("\x1bPtmux;\x1b\x1b]9;4;") {
+            let end = rest.find("\x07\x1b\\").map_or(rest.len(), |at| at + 3);
+            let (sequence, tail) = rest.split_at(end);
+            (sequence, tail, output::Decor::Progress)
         } else {
-            return write_raw(rest);
+            let end = rest.find('\x07').map_or(rest.len(), |at| at + 1).max(1);
+            let (sequence, tail) = rest.split_at(end);
+            let decor = if sequence.starts_with("\x1b]9;4;") {
+                output::Decor::Progress
+            } else if sequence.starts_with("\x1b]0;") {
+                output::Decor::Title
+            } else {
+                return write_raw(rest);
+            };
+            (sequence, tail, decor)
         };
         output::write_decoration(decor, sequence.as_bytes())?;
         rest = tail;
@@ -487,7 +494,7 @@ impl TerminalGuard {
         if !mouse {
             modes.set_capture(false);
         }
-        TMUX_PASSTHROUGH.store(caps.tmux, Ordering::Relaxed);
+        TMUX_PASSTHROUGH.store(false, Ordering::Relaxed);
         enter_modes(&modes, keyboard)?;
         let terminal = new_terminal(measure())?;
         let mut guard = Self {

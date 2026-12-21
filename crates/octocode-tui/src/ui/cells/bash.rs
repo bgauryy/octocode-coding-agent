@@ -354,7 +354,7 @@ fn read(message: &Message, ctx: &Ctx<'_>) -> UserBash {
             .as_ref()
             .and_then(|asset| ctx.store.transcript.assets.get(&asset.id))
             .filter(|payload| payload.encoding == "utf8")
-            .map_or_else(|| block.text.clone(), |payload| payload.data.clone()),
+            .map_or_else(|| block.text.clone(), |payload| payload.data.to_string()),
         None if message.content.is_none() => message
             .text
             .split_once('\n')

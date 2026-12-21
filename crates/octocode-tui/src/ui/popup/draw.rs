@@ -358,6 +358,15 @@ impl Popup {
         let row_width = usize::from(bounds.width);
         for (offset, (line, item)) in lines.iter().enumerate().take(usize::from(bounds.height)) {
             let y = bounds.y + u16::try_from(offset).unwrap_or(0);
+            if *item == Some(popup.selected) {
+                let row_rect = Rect {
+                    x: bounds.x,
+                    y,
+                    width: bounds.width,
+                    height: 1,
+                };
+                buf.set_style(row_rect, crate::ui::design::selected_row_style(theme));
+            }
             let clipped = crate::text::truncate_line(line, row_width);
             buf.set_line(bounds.x, y, &clipped, bounds.width);
             if let Some(index) = item {

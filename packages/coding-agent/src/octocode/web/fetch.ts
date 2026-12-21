@@ -323,8 +323,9 @@ async function fetchResourceWithin(
 	const json = type.includes("json");
 	const raw = json ? " and is shown raw, not pretty-printed" : "";
 	// First, so the note survives the web tool's character cap. Cut JSON does not parse, so it is shown raw.
+	const cap = mediaType(type) === "image/svg+xml" ? "256 KB" : `${MAX_BODY_MB} MB`;
 	const note = truncated
-		? `[Truncated: the response is over ${MAX_BODY_MB} MB; only the first ${MAX_BODY_MB} MB was read${raw}. Download it with bash (curl -o) for the whole body.]\n\n`
+		? `[Truncated: the response is over ${cap}; only the first ${cap} was read${raw}. Download it with bash (curl -o) for the whole body.]\n\n`
 		: cut
 			? `${CUT_NOTE}${raw}. Fetch it again, or download it with bash (curl -o), for the whole body.]\n\n`
 			: "";
@@ -353,20 +354,22 @@ export function isBinaryType(contentType: string): boolean {
 	);
 }
 
-/**
- * The body decoded (see `decodeBody`), at most MAX_BODY_BYTES (5 MiB) of it; `truncated` when there was more, `cut`
- * when a compressed body ended early (the text is the part that arrived).
- */
+const MAX_SVG_BYTES = 256 * 1024;
+
 export async function readCapped(
 	response: Response,
 	contentType: string,
 ): Promise<{ text: string; truncated: boolean; cut: boolean }> {
-	const { bytes, truncated, cut } = await readBytesCapped(response);
+	const limit = mediaType(contentType) === "image/svg+xml" ? MAX_SVG_BYTES : MAX_BODY_BYTES;
+	const { bytes, truncated, cut } = await readBytesCapped(response, limit);
 	return { text: decodeBody(bytes, contentType, truncated || cut), truncated, cut };
 }
 
-/** The body's bytes, at most MAX_BODY_BYTES (5 MiB) of them; `truncated` when there was more, `cut` as in `readCapped`. */
-async function readBytesCapped(response: Response): Promise<{ bytes: Buffer; truncated: boolean; cut: boolean }> {
+/** The body's bytes, at most `maxBytes` of them; `truncated` when there was more, `cut` as in `readCapped`. */
+async function readBytesCapped(
+	response: Response,
+	maxBytes = MAX_BODY_BYTES,
+): Promise<{ bytes: Buffer; truncated: boolean; cut: boolean }> {
 	const reader = response.body?.getReader();
 	if (!reader) return { bytes: Buffer.alloc(0), truncated: false, cut: false };
 	const chunks: Uint8Array[] = [];
@@ -383,11 +386,11 @@ async function readBytesCapped(response: Response): Promise<{ bytes: Buffer; tru
 		const { value } = next;
 		chunks.push(value);
 		size += value.byteLength;
-		if (size > MAX_BODY_BYTES) {
+		if (size > maxBytes) {
 			truncated = true;
 			break;
 		}
 	}
 	await reader.cancel().catch(() => undefined);
-	return { bytes: Buffer.concat(chunks).subarray(0, MAX_BODY_BYTES), truncated, cut };
+	return { bytes: Buffer.concat(chunks).subarray(0, maxBytes), truncated, cut };
 }

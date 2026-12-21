@@ -77,11 +77,8 @@ export function tallyCounts(tally: AgentTally): {
  * stopped child's ref is kept for inspection, so the line says that instead.
  */
 export function mergeReadyNotice(id: string, result: AgentResult | undefined): string {
-	if (result === "failed") {
-		return `${GLYPH.failed} ${id} failed${SEPARATOR}ref kept (/agents merge ${id} or /agents discard ${id})`;
+	if (result === "failed" || result === "stopped") {
+		return `${GLYPH.warning} ${id} ${result}${SEPARATOR}partial commits saved (/agents discard ${id}${SEPARATOR}/agents merge ${id})`;
 	}
-	if (result === "stopped") {
-		return `${GLYPH.stopped} ${id} stopped${SEPARATOR}ref kept (/agents merge ${id} or /agents discard ${id})`;
-	}
-	return `${entityMark("subagent")} ${id} finished${SEPARATOR}ready to merge (/agents merge ${id})`;
+	return `${entityMark("subagent")} ${id} finished${SEPARATOR}unmerged branch (/agents merge ${id}${SEPARATOR}/agents discard ${id})`;
 }

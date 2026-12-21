@@ -14,6 +14,36 @@ import { bashOutcome, querySize, type BashDetails, type QueryOutcome } from "./o
 
 type BashArgs = { command?: string; timeout?: number; background?: boolean; type?: string };
 
+const SHELL_PREAMBLE = /^set(?:\s+(?:[+-][efhkmnptuvxBCEHP]+|[+-][efhkmnptuvxBCEHP]*o\s+\w+))+$/;
+
+/**
+ * Single-line header summary for a shell script: skips comments and a leading `set -eu…` preamble when other commands
+ * follow, joins line continuations with spaces and separate statements with `; `, and stops at a heredoc opener so the
+ * heredoc body stays out of the header.
+ */
+export function commandSummary(command: string): string {
+	const rawLines = command.split(/\r?\n/);
+	const statements: string[] = [];
+	let current = "";
+	for (const raw of rawLines) {
+		const trimmed = raw.trim();
+		if (!trimmed || (!current && trimmed.startsWith("#"))) continue;
+		if (trimmed.endsWith("\\") && !trimmed.endsWith("\\\\")) {
+			current = `${current}${current ? " " : ""}${trimmed.slice(0, -1).trimEnd()}`;
+			continue;
+		}
+		const full = `${current}${current ? " " : ""}${trimmed}`;
+		current = "";
+		statements.push(full);
+		if (/(?:^|[^<])<<(?!<)/.test(full)) break;
+	}
+	if (current) statements.push(current);
+	while (statements.length > 1 && SHELL_PREAMBLE.test(statements[0])) {
+		statements.shift();
+	}
+	return statements.length > 0 ? statements.join("; ") : command;
+}
+
 /** `Bash(npm test) · background` / `⎿ exit 1 · 12 lines`, the command output, notices and the saved output path. */
 export function bashDisplay({
 	args,
@@ -25,9 +55,10 @@ export function bashDisplay({
 		Boolean,
 	);
 	const command = typeof args.command === "string" ? args.command : "";
+	const summary = command ? commandSummary(command) : "";
 	const head: ToolDisplay = {
 		title: args.type === "powershell" ? "PowerShell" : "Bash",
-		...(command ? { summary: command } : {}),
+		...(summary ? { summary } : {}),
 		...(meta.length ? { meta } : {}),
 		kind: "execute",
 		blocks: [],
@@ -93,7 +124,7 @@ export function jobMessageDisplay(text: string, details?: unknown): ToolDisplay 
 	const body = parsed.rest.join("\n").trim();
 	return {
 		title: "Bash",
-		summary: id && command !== undefined ? `${id}: ${command}` : parsed.head,
+		summary: id && command !== undefined ? `${id}: ${commandSummary(command)}` : parsed.head,
 		meta: ["background"],
 		kind: "execute",
 		...(isInformativeReason(end?.why) ? { reason: clip(end?.why ?? "", 200) } : {}),
@@ -181,10 +212,15 @@ export function fileDisplay({
 		blocks.push({
 			type: "list",
 			text: failures.map((outcome) => `${outcome.type} ${outcome.path}: ${outcome.message}`).join("\n"),
-			items: failures.map((outcome) => ({
-				text: `${outcome.type} ${outcome.path}: ${outcome.message}`,
-				state: "failed" as const,
-			})),
+			items: failures.map((outcome) => {
+				const [first = "", ...rest] = outcome.message.split("\n");
+				const detail = rest.join("\n").trim();
+				return {
+					text: `${outcome.type} ${outcome.path}: ${first}`,
+					...(detail ? { detail } : {}),
+					state: "failed" as const,
+				};
+			}),
 		});
 	return {
 		...head,
@@ -198,7 +234,14 @@ export function fileDisplay({
 						...(applied < outcomes.length ? { tone: "warning" as const } : {}),
 					},
 				}
-			: {}),
+			: outcomes[0] && !outcomes[0].ok
+				? {
+						outcome: {
+							text: outcomes[0].message.split("\n")[0] || `${outcomes[0].type} ${outcomes[0].path} failed`,
+							tone: "error" as const,
+						},
+					}
+				: {}),
 		blocks,
 	};
 }

@@ -3,6 +3,7 @@
 //! the line visibly gives it a number or arithmetic. Ports `shell/arithmetic.ts`.
 
 use super::ast::Ast;
+use crate::static_regex;
 use regex::Regex;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
@@ -12,39 +13,47 @@ const SHELL_INTEGERS: [&str; 9] = [
     "RANDOM", "SRANDOM", "LINENO", "SECONDS", "BASHPID", "PPID", "UID", "EUID", "OPTIND",
 ];
 
-static SETS_FROM_INPUT: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"(?:^|[\s;&|(])(?:read|getopts|mapfile|readarray|printf\s+-v|source|\.)\s").ok()
+static SETS_FROM_INPUT: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r"(?:^|[\s;&|(])(?:read|getopts|mapfile|readarray|printf\s+-v|source|\.)\s")
 });
-static SUBSTITUTIONS: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"\$\([^()]*\)|`[^`]*`").ok());
-static NUMBERS: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"(?-u)\b[0-9]+#[A-Za-z0-9_@]+|\b[0-9][A-Za-z0-9_]*").ok());
-static NUMERIC_COMMAND: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(
-        r#"^(?:date(?:\s+-u)?\s+(?:\+(?:%s|%N|%[0-9]N)+|'\+(?:%s|%N|%[0-9]N)+'|"\+(?:%s|%N|%[0-9]N)+")|nproc|id\s+-[ug]|wc\s+-[lcmw]+(?:\s+[A-Za-z0-9_./-]+)?)$"#,
+static SUBSTITUTIONS: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"\$\([^()]*\)|`[^`]*`"));
+static NUMBERS: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"(?-u)\b[0-9]+#[A-Za-z0-9_@]+|\b[0-9][A-Za-z0-9_]*"));
+static NUMERIC_COMMAND: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(
+        r#"^(?:date(?:\s+-u)?\s+(?:\+(?:%s|%N|%[0-9]N)+|'\+(?:%s|%N|%[0-9]N)+'|"\+(?:%s|%N|%[0-9]N)+")|nproc|id\s+-[ug]|wc\s+-[lcmw]+(?:\s+[A-Za-z0-9_./-]+|\s*<\s*(?:[A-Za-z0-9_./-]+|'[A-Za-z0-9_./-]+'|"(?:[A-Za-z0-9_./-]+|\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\}))"|\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})))?)$"#,
     )
-    .ok()
 });
-static ECHO_DIGITS: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^echo [0-9]+$").ok());
-static ASSIGNED: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:\+\+|--|[-+*/%]?=)").ok());
-static PLAIN_VARIABLE: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[(?:[0-9]+|[@*])\])?$").ok());
-static DECLARE_INT: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^(?:declare|typeset|local)\s+-[a-zA-Z]*i").ok());
+static ECHO_DIGITS: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^echo [0-9]+$"));
+static ASSIGNED: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:\+\+|--|[-+*/%]?=)"));
+static PLAIN_VARIABLE: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[(?:[0-9]+|[@*])\])?$"));
+static DECLARE_INT: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^(?:declare|typeset|local)\s+-[a-zA-Z]*i"));
 
-fn is(re: &LazyLock<Option<Regex>>, text: &str) -> bool {
-    re.as_ref().is_some_and(|re| re.is_match(text))
+fn is(re: &LazyLock<Regex>, text: &str) -> bool {
+    re.is_match(text)
+}
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = (
+        &*SETS_FROM_INPUT,
+        &*SUBSTITUTIONS,
+        &*NUMBERS,
+        &*NUMERIC_COMMAND,
+        &*ECHO_DIGITS,
+        &*ASSIGNED,
+        &*PLAIN_VARIABLE,
+        &*DECLARE_INT,
+    );
 }
 
 fn without_substitutions(text: &str) -> String {
-    let first = SUBSTITUTIONS.as_ref().map_or_else(
-        || text.to_owned(),
-        |re| re.replace_all(text, " ").into_owned(),
-    );
-    NUMBERS
-        .as_ref()
-        .map_or(first.clone(), |re| re.replace_all(&first, " ").into_owned())
+    let first = SUBSTITUTIONS.replace_all(text, " ");
+    NUMBERS.replace_all(&first, " ").into_owned()
 }
 
 fn contexts(ast: Ast<'_>, root: Node<'_>) -> Vec<String> {
@@ -214,17 +223,15 @@ fn numeric_names(ast: Ast<'_>, root: Node<'_>) -> BTreeSet<String> {
     }
     for text in contexts(ast, root) {
         let cleaned = without_substitutions(&text);
-        if let Some(re) = ASSIGNED.as_ref() {
-            for caps in re.captures_iter(&cleaned) {
-                if let Some(name) = caps.get(1) {
-                    // `[-+*/%]?=(?!=)`: an `==` comparison is not an assignment.
-                    let end = caps.get(0).map_or(0, |m| m.end());
-                    let whole = caps.get(0).map_or("", |m| m.as_str());
-                    if whole.ends_with('=') && cleaned[end..].starts_with('=') {
-                        continue;
-                    }
-                    numeric.insert(name.as_str().to_owned());
+        for caps in ASSIGNED.captures_iter(&cleaned) {
+            if let Some(name) = caps.get(1) {
+                // `[-+*/%]?=(?!=)`: an `==` comparison is not an assignment.
+                let end = caps.get(0).map_or(0, |m| m.end());
+                let whole = caps.get(0).map_or("", |m| m.as_str());
+                if whole.ends_with('=') && cleaned[end..].starts_with('=') {
+                    continue;
                 }
+                numeric.insert(name.as_str().to_owned());
             }
         }
     }

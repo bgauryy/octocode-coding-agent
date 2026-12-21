@@ -28,6 +28,16 @@ pub fn set_host(pid: i32, extra: Duration) {
     );
 }
 
+/// Forgets `pid` before the child is reaped so `force_exit` cannot signal a recycled PID.
+pub fn clear_host(pid: i32) {
+    if HOST_PID
+        .compare_exchange(pid, 0, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+    {
+        HOST_EXTRA_MS.store(0, Ordering::Release);
+    }
+}
+
 /// Listens for SIGTERM, SIGHUP and SIGINT on a thread of its own: each starts the grace period.
 #[cfg(unix)]
 pub fn install() -> std::io::Result<()> {

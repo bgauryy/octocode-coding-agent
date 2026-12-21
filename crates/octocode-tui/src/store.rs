@@ -11,6 +11,7 @@
 pub mod action;
 pub mod assets;
 pub mod copy_text;
+pub mod draft_persist;
 pub mod editor;
 pub mod effect;
 pub mod extension;
@@ -322,6 +323,10 @@ impl Store {
                     self.notice(NoticeLevel::Warning, "Not connected to a session yet");
                     return None;
                 };
+                self.status.note_outgoing(&Outgoing::App(body.clone()));
+                if self.status.optimistic_status.is_some() {
+                    self.bump_visual();
+                }
                 let id = self.requests.issue(Purpose::App(command_name(&body)));
                 ClientFrame::App {
                     id: id.clone(),
@@ -333,6 +338,10 @@ impl Store {
                 }
             }
             Outgoing::Rpc(command) => {
+                self.status.note_outgoing(&Outgoing::Rpc(command.clone()));
+                if self.status.optimistic_status.is_some() {
+                    self.bump_visual();
+                }
                 let id = self.requests.issue(Purpose::Rpc(command.type_name()));
                 ClientFrame::Rpc { id, command }
             }
@@ -860,6 +869,9 @@ fn submit(store: &mut Store, kind: SubmitKind) -> Vec<Effect> {
         }
         return Vec::new();
     };
+    if let Some(overlay_kind) = overlay::local_slash_overlay(store, &text) {
+        return overlay::reduce(store, OverlayAction::Open(overlay_kind));
+    }
     let draft = Draft { text: text.clone() };
     send_submit(store, text, kind, Some(draft))
 }
@@ -924,7 +936,9 @@ pub fn copy_last_reply(store: &mut Store, confirm: CopyConfirm) -> Vec<Effect> {
         if let crate::protocol::ContentBlock::Text(text) = block {
             match &text.full {
                 Some(asset) => match store.transcript.assets.get(&asset.id) {
-                    Some(payload) if payload.encoding == "utf8" => parts.push(payload.data.clone()),
+                    Some(payload) if payload.encoding == "utf8" => {
+                        parts.push(payload.data.to_string());
+                    }
                     _ if store.transcript.history.unavailable.contains(&asset.id) => {
                         parts.push(text.text.clone());
                     }

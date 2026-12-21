@@ -2,6 +2,7 @@
 //! `cd` can be followed. Ports `bash-cwd.ts`.
 
 use super::ast::Ast;
+use crate::static_regex;
 use regex::Regex;
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -26,31 +27,32 @@ pub(crate) fn followable_cd_target(operand: &str) -> bool {
         && !operand.split('/').any(|part| part == "..")
 }
 
-static BARE_CD: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"(^|&&|;|\n|\()(\s*)cd\s+([A-Za-z0-9_])").ok());
+static BARE_CD: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"(^|&&|;|\n|\()(\s*)cd\s+([A-Za-z0-9_])"));
 
 /// The command with each plain `cd name` spelled `cd ./name`.
 pub(crate) fn following_bare_cd(command: &str) -> String {
     if super::environment::cd_path_set() || command.contains("CDPATH") {
         return command.to_owned();
     }
-    match BARE_CD.as_ref() {
-        Some(re) => re.replace_all(command, "${1}${2}cd ./${3}").into_owned(),
-        None => command.to_owned(),
-    }
+    BARE_CD
+        .replace_all(command, "${1}${2}cd ./${3}")
+        .into_owned()
 }
 
-static UNJOINED_CD: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r#"(^|&&|;|\n|\()(\s*cd\s+[^\s;&|()<>$`'"\\]+)[ \t]*(?:;|\n)[ \t]*"#).ok()
+static UNJOINED_CD: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r#"(^|&&|;|\n|\()(\s*cd\s+[^\s;&|()<>$`'"\\]+)[ \t]*(?:;|\n)[ \t]*"#)
 });
 
 /// The command with each `cd <plain word>` that ends in `;` or a newline joined to what follows by `&&` instead, so a
 /// failed `cd` stops the command (`joiningCd`). The rewrite is a suggestion for a refusal: the caller checks it.
 pub(crate) fn joining_cd(command: &str) -> String {
-    match UNJOINED_CD.as_ref() {
-        Some(re) => re.replace_all(command, "${1}${2} && ").into_owned(),
-        None => command.to_owned(),
-    }
+    UNJOINED_CD.replace_all(command, "${1}${2} && ").into_owned()
+}
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = (&*BARE_CD, &*UNJOINED_CD);
 }
 
 /// `file` as seen from a prefix: absolute paths and `~` forms keep their spelling.

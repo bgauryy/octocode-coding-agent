@@ -104,6 +104,17 @@ describe("a prewarm plan that was dropped", () => {
 		expect(events[0].signal.aborted).toBe(true);
 		expect(prewarm.due(nearThreshold, model, settings)).toBe(true);
 	});
+
+	it("drops a stale plan whose tail outgrew the prewarm bound so the next approach can replan", () => {
+		const { manager, prewarm, events } = planned();
+		// Grow the tail past settings.keepRecentTokens + 3 * prewarmLeadTokens(100_000) (= 30_500 tokens).
+		const huge = "x".repeat(Math.round(35_000 * CHARS_PER_TOKEN));
+		manager.appendMessage({ role: "user", content: [{ type: "text", text: huge }], timestamp: 0 });
+		prewarm.dropIfStale(model, settings, undefined, manager);
+		expect(events[0].signal.aborted).toBe(true);
+		expect(events[0].signal.reason).toBe("the context grew past the prewarm plan's tail bound");
+		expect(prewarm.due(nearThreshold, model, settings)).toBe(true);
+	});
 });
 
 /** About `tokens` of context, at the estimator's characters per token. */

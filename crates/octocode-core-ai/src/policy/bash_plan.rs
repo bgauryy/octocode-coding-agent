@@ -4,7 +4,7 @@
 //! process environment. Command matching reads the command text only, where a command starts: the line, or after `;`,
 //! `&`, `|`, `(` and any `VAR=value` words.
 
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 use fancy_regex::Regex;
 use serde::Deserialize;
@@ -83,15 +83,19 @@ fn compile(source: &str) -> Option<Regex> {
     Regex::new(source).ok()
 }
 
-fn fixed(
-    cell: &'static OnceLock<Option<Regex>>,
-    source: impl FnOnce() -> String,
-) -> Option<&'static Regex> {
-    cell.get_or_init(|| compile(&source())).as_ref()
+fn static_regex(pattern: &str) -> Regex {
+    match Regex::new(pattern) {
+        Ok(re) => re,
+        Err(_) => unreachable!("invalid static policy regex"),
+    }
+}
+
+fn is_match(regex: &Regex, text: &str) -> bool {
+    regex.is_match(text).unwrap_or(false)
 }
 
 fn matches(regex: Option<&Regex>, text: &str) -> bool {
-    regex.is_some_and(|r| r.is_match(text).unwrap_or(false))
+    regex.is_some_and(|r| is_match(r, text))
 }
 
 fn long_commands() -> Vec<String> {
@@ -113,21 +117,33 @@ fn anchored(patterns: &[String]) -> String {
     format!("{START}(?:{}){END}", patterns.join("|"))
 }
 
+static NEVER_EXITS: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(&anchored(&[
+        format!(r"tail\s+{ARGS}(?:-[A-Za-z0-9+]*[fF][A-Za-z0-9]*|--follow\S*)"),
+        format!(r"journalctl\s+{ARGS}(?:-[A-Za-z]*f[A-Za-z]*|--follow)"),
+        format!(r"(?:kubectl|docker|podman)\s+{ARGS}logs\s+{ARGS}(?:-f|--follow)"),
+        "watch".to_owned(),
+    ]))
+});
+
+static KNOWN_LONG: LazyLock<Regex> = LazyLock::new(|| static_regex(&anchored(&long_commands())));
+
+static LEADING_SLEEP: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^\s*sleep(?:\s|$)"));
+
+static POLL_SLEEP: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r"(?:^|[;&|(\n]\s*)(?:while|until|for)\b[\s\S]*\bsleep\s+[0-9]")
+});
+
+static SLEEP_AMOUNT: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(&format!(
+        r"(?:^|[;&|(\n]\s*)sleep\s+([0-9]+(?:\.[0-9]+)?)([smhd]?){END}"
+    ))
+});
+
 /// Commands that follow a stream and never exit by themselves: `tail -f`/`-F`/`--follow`, `journalctl -f`,
 /// `kubectl|docker|podman logs -f`, `watch`. A pipe after one does not end it either.
 fn never_exits(command: &str) -> bool {
-    static CELL: OnceLock<Option<Regex>> = OnceLock::new();
-    matches(
-        fixed(&CELL, || {
-            anchored(&[
-                format!(r"tail\s+{ARGS}(?:-[A-Za-z0-9+]*[fF][A-Za-z0-9]*|--follow\S*)"),
-                format!(r"journalctl\s+{ARGS}(?:-[A-Za-z]*f[A-Za-z]*|--follow)"),
-                format!(r"(?:kubectl|docker|podman)\s+{ARGS}logs\s+{ARGS}(?:-f|--follow)"),
-                "watch".to_owned(),
-            ])
-        }),
-        command,
-    )
+    is_match(&NEVER_EXITS, command)
 }
 
 /// User patterns that are regular expressions, matched where a command starts; the others are dropped.
@@ -141,10 +157,7 @@ fn custom_matches(command: &str, patterns: &[String]) -> bool {
 }
 
 fn known_long(command: &str, patterns: &[String]) -> bool {
-    static CELL: OnceLock<Option<Regex>> = OnceLock::new();
-    matches(fixed(&CELL, || anchored(&long_commands())), command)
-        || never_exits(command)
-        || custom_matches(command, patterns)
+    is_match(&KNOWN_LONG, command) || never_exits(command) || custom_matches(command, patterns)
 }
 
 fn finite_positive(value: Option<&Value>) -> Option<f64> {
@@ -195,9 +208,8 @@ fn run(facts: &BashPlanFacts) -> Option<Value> {
     else {
         return None;
     };
-    static SLEEP: OnceLock<Option<Regex>> = OnceLock::new();
     let (seconds, clamped) = timeout(requested.as_ref());
-    let movable = !matches(fixed(&SLEEP, || r"^\s*sleep(?:\s|$)".to_owned()), command);
+    let movable = !is_match(&LEADING_SLEEP, command);
     let base = background_after(*after_setting, after_env.as_deref(), *default_after_seconds);
     let after = if base > 0.0 && known_long(command, patterns) {
         base.min(*long_after_seconds)
@@ -229,19 +241,9 @@ fn run(facts: &BashPlanFacts) -> Option<Value> {
 }
 
 fn sleep_hint(command: &str, notify: bool) -> Option<String> {
-    static POLL: OnceLock<Option<Regex>> = OnceLock::new();
-    static SLEEP: OnceLock<Option<Regex>> = OnceLock::new();
-    let poll = matches(
-        fixed(&POLL, || {
-            r"(?:^|[;&|(\n]\s*)(?:while|until|for)\b[\s\S]*\bsleep\s+[0-9]".to_owned()
-        }),
-        command,
-    );
+    let poll = is_match(&POLL_SLEEP, command);
     let long = || {
-        let regex = fixed(&SLEEP, || {
-            format!(r"(?:^|[;&|(\n]\s*)sleep\s+([0-9]+(?:\.[0-9]+)?)([smhd]?){END}")
-        })?;
-        Some(regex.captures_iter(command).flatten().any(|caps| {
+        SLEEP_AMOUNT.captures_iter(command).flatten().any(|caps| {
             let unit = match caps.get(2).map_or("", |m| m.as_str()) {
                 "m" => 60.0,
                 "h" => 3600.0,
@@ -253,9 +255,9 @@ fn sleep_hint(command: &str, notify: bool) -> Option<String> {
                 .and_then(|m| m.as_str().parse().ok())
                 .unwrap_or(0.0);
             amount * unit >= LONG_SLEEP_SECONDS
-        }))
+        })
     };
-    (poll || long().unwrap_or(false)).then(|| {
+    (poll || long()).then(|| {
         let timer = if notify {
             ", or set a `notify` request to be told when outside state holds,"
         } else {
@@ -320,4 +322,22 @@ pub fn plan_bash(facts: &BashPlanFacts) -> Result<Value, String> {
             *default_lines,
         ),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        KNOWN_LONG, LEADING_SLEEP, NEVER_EXITS, POLL_SLEEP, SLEEP_AMOUNT, is_match, sleep_hint,
+    };
+
+    #[test]
+    fn all_static_bash_plan_regexes_initialize_and_match() {
+        assert!(is_match(&NEVER_EXITS, "tail -f app.log"));
+        assert!(is_match(&KNOWN_LONG, "cargo test"));
+        assert!(is_match(&LEADING_SLEEP, "  sleep 5"));
+        assert!(is_match(&POLL_SLEEP, "while true; do sleep 1; done"));
+        assert!(is_match(&SLEEP_AMOUNT, "sleep 30"));
+        assert!(sleep_hint("sleep 30", true).is_some());
+        assert!(sleep_hint("sleep 1", true).is_none());
+    }
 }

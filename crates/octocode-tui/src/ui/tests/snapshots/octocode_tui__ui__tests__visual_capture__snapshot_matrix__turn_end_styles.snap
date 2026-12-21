@@ -55,7 +55,7 @@ expression: style_runs(&harness)
  3  42..80  fg=#a5b4fc bg=- NONE
  4   1..2   fg=#f2c14e bg=- NONE
  4   2..106 fg=#8b949e bg=- NONE
- 4 106..117 fg=#f2c14e bg=- NONE
+ 4 106..115 fg=#f2c14e bg=- NONE
 15   0..3   fg=#a5b4fc bg=- NONE
 15   3..13  fg=#c084fc bg=- NONE
 15  13..120 fg=#a5b4fc bg=- NONE
@@ -63,10 +63,10 @@ expression: style_runs(&harness)
 16   2..3   fg=- bg=- REVERSED
 16 119..120 fg=#a5b4fc bg=- NONE
 17   0..120 fg=#a5b4fc bg=- NONE
-18  24..30  fg=#a7b0bc bg=- NONE
-18  30..33  fg=#8b949e bg=- NONE
-18  33..42  fg=#a7b0bc bg=- NONE
-18  42..54  fg=#8b949e bg=- NONE
+18  25..31  fg=#a7b0bc bg=- NONE
+18  31..34  fg=#8b949e bg=- NONE
+18  34..43  fg=#a7b0bc bg=- NONE
+18  43..55  fg=#8b949e bg=- NONE
 18  59..62  fg=#a7b0bc bg=- NONE
 18  63..71  fg=#56d364 bg=- NONE
 18  72..75  fg=#56d364 bg=- NONE
@@ -74,10 +74,10 @@ expression: style_runs(&harness)
 18  86..94  fg=#a7b0bc bg=- NONE
 18  94..97  fg=#8b949e bg=- NONE
 18  97..107 fg=#a7b0bc bg=- NONE
-18 112..120 fg=#a7b0bc bg=- NONE
-19   0..1   fg=#8b949e bg=- NONE
-19   2..19  fg=#c084fc bg=- NONE
-19  19..22  fg=#8b949e bg=- NONE
-19  22..26  fg=#a7b0bc bg=- NONE
-19  80..89  fg=#c084fc bg=- NONE
-19  89..120 fg=#8b949e bg=- NONE
+18 111..119 fg=#a7b0bc bg=- NONE
+19   1..2   fg=#8b949e bg=- NONE
+19   3..20  fg=#c084fc bg=- NONE
+19  20..23  fg=#8b949e bg=- NONE
+19  23..27  fg=#a7b0bc bg=- NONE
+19  79..88  fg=#c084fc bg=- NONE
+19  88..119 fg=#8b949e bg=- NONE

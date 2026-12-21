@@ -251,12 +251,24 @@ pub fn line(ctx: &Ctx<'_>, data: &Value, width: usize) -> Option<Line<'static>> 
     } else {
         (end.mark(), end.token())
     };
-    let header_text = format!(
-        " {} {}",
-        end.word(),
-        format_duration(Duration::from_millis(ms as u64))
-    );
-    let open_text = (open > 0).then(|| format!("{sep}{warn} {open} open"));
+    // A job under a second shows no time: `0s` says nothing.
+    let header_text = if ms < 1_000.0 {
+        format!(" {}", end.word())
+    } else {
+        format!(
+            " {} {}",
+            end.word(),
+            format_duration(Duration::from_millis(ms as u64))
+        )
+    };
+    // A warned row already leads with the warning mark: the count does not repeat it.
+    let open_text = (open > 0).then(|| {
+        if warned {
+            format!("{sep}{open} open")
+        } else {
+            format!("{sep}{warn} {open} open")
+        }
+    });
     let sep_width = str_width(sep);
     let base_width =
         1 + str_width(mark) + str_width(&header_text) + open_text.as_deref().map_or(0, str_width);
@@ -422,7 +434,19 @@ mod tests {
             println!("{width}:{shown}");
             assert!(shown.starts_with(" ▲ Done"), "{width}: {shown:?}");
             assert!(shown.ends_with("2 open"), "{width}: {shown:?}");
+            assert_eq!(shown.matches('▲').count(), 1, "{width}: {shown:?}");
         }
+        // A failed job keeps the warning mark on its open count: its lead mark is the failure.
+        data["state"] = json!("failed");
+        assert!(row(&data, 100).ends_with("▲ 2 open"));
+    }
+
+    #[test]
+    fn a_job_under_a_second_shows_no_time() {
+        let mut data = entry();
+        data["ms"] = json!(400);
+        let shown = row(&data, 100);
+        assert!(shown.contains(" Done · waited"), "{shown:?}");
     }
 
     #[test]

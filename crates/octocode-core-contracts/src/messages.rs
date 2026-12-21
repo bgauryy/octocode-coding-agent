@@ -181,21 +181,38 @@ impl ContentBlock {
         value
     }
 
-    fn parse(value: Value) -> Self {
-        let kind = value.get("type").and_then(Value::as_str).map(str::to_owned);
-        let mut body = value.clone();
-        if let Some(object) = body.as_object_mut() {
-            object.remove("type");
+    fn parse(mut value: Value) -> Self {
+        let valid = match value.get("type").and_then(Value::as_str) {
+            Some("text") => value.get("text").is_some_and(Value::is_string),
+            Some("thinking") => value.get("thinking").is_some_and(Value::is_string),
+            Some("toolCall") => {
+                value.get("id").is_some_and(Value::is_string)
+                    && value.get("name").is_some_and(Value::is_string)
+                    && value.get("arguments").is_some()
+            }
+            _ => false,
+        };
+        if !valid {
+            return Self::Other(value);
         }
-        match kind.as_deref() {
-            Some("text") => serde_json::from_value(body).map_or(Self::Other(value), Self::Text),
-            Some("thinking") => {
-                serde_json::from_value(body).map_or(Self::Other(value), Self::Thinking)
+        let kind = value
+            .as_object_mut()
+            .and_then(|obj| obj.remove("type"))
+            .unwrap_or(Value::Null);
+        let restore = |mut body: Value, kind_val: Value| {
+            if let Some(obj) = body.as_object_mut() {
+                obj.insert("type".to_owned(), kind_val);
             }
-            Some("toolCall") if value.get("arguments").is_some() => {
-                serde_json::from_value(body).map_or(Self::Other(value), Self::ToolCall)
-            }
-            _ => Self::Other(value),
+            Self::Other(body)
+        };
+        match kind.as_str() {
+            Some("text") => serde_json::from_value::<TextBlock>(value)
+                .map_or_else(|_| Self::Other(Value::Null), Self::Text),
+            Some("thinking") => serde_json::from_value::<ThinkingBlock>(value)
+                .map_or_else(|_| Self::Other(Value::Null), Self::Thinking),
+            Some("toolCall") => serde_json::from_value::<ToolCallBlock>(value)
+                .map_or_else(|_| Self::Other(Value::Null), Self::ToolCall),
+            _ => restore(value, kind),
         }
     }
 }

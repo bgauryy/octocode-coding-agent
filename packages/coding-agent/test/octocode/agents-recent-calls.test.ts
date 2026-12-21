@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Member } from "@octocodeai/octocode-contracts/team";
 import { agentDetail } from "../../src/octocode/subagents/detail/content.ts";
-import { recentCalls } from "../../src/octocode/subagents/detail/recent-calls.ts";
+import { inspectTranscript, recentCalls } from "../../src/octocode/subagents/detail/recent-calls.ts";
 
 const NOW = Date.parse("2026-11-20T12:00:00Z");
 const dirs: string[] = [];
@@ -32,7 +32,7 @@ function transcript(id: string, calls: Array<[string, Record<string, unknown>]>)
 	return dir;
 }
 
-describe("recent tool calls", () => {
+describe("recent tool calls and session tail inspection", () => {
 	it("lists the last five calls newest first from the child's transcript", () => {
 		const dir = transcript(
 			"s1",
@@ -57,7 +57,8 @@ describe("recent tool calls", () => {
 				{ command: `c${i}`, note: pad },
 			]),
 		);
-		expect(fs.statSync(path.join(big, fs.readdirSync(big)[0])).size).toBeGreaterThan(1024 * 1024);
+		const bigEntry = fs.readdirSync(big)[0] ?? "";
+		expect(fs.statSync(path.join(big, bigEntry)).size).toBeGreaterThan(1024 * 1024);
 		expect(recentCalls(big, "s3").map((call) => call.args.split(" ")[0])).toEqual([
 			"command=c599",
 			"command=c598",
@@ -125,5 +126,73 @@ describe("recent tool calls", () => {
 		const row = detail.facts.find(([label]) => label === "recent calls");
 		expect(row?.[1]).toContain("read path=a.ts");
 		expect(row?.[1]).toMatch(/\(1m ago\)|ago/);
+	});
+
+	it("extracts multi-line thinking blocks, toolResult outputs, latest output, and context tokens", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inspect-tail-"));
+		dirs.push(dir);
+		const entries = [
+			{ type: "session", id: "s9", version: 3, timestamp: "2026-11-20T11:50:00Z", cwd: "/repo" },
+			{
+				type: "message",
+				id: "m1",
+				parentId: null,
+				timestamp: new Date(NOW - 30_000).toISOString(),
+				message: {
+					role: "assistant",
+					usage: { input: 4_000, cacheRead: 76_000, cacheWrite: 0, output: 1_200 },
+					content: [
+						{ type: "thinking", thinking: "First check the lock table.\nThen verify bash script confinement." },
+						{ type: "toolCall", id: "tc1", name: "bash", arguments: { command: "yarn test" } },
+					],
+				},
+			},
+			{
+				type: "message",
+				id: "m2",
+				parentId: "m1",
+				timestamp: new Date(NOW - 20_000).toISOString(),
+				message: {
+					role: "toolResult",
+					toolCallId: "tc1",
+					toolName: "bash",
+					isError: false,
+					content: [{ type: "text", text: "\nTest Files  4 passed (4)\nTests  39 passed\n" }],
+				},
+			},
+			{
+				type: "message",
+				id: "m3",
+				parentId: "m2",
+				timestamp: new Date(NOW - 5_000).toISOString(),
+				message: {
+					role: "assistant",
+					usage: { input: 2_000, cacheRead: 82_000, cacheWrite: 0, output: 600 },
+					content: [
+						{ type: "thinking", thinking: "All 39 checks passed cleanly." },
+						{ type: "text", text: "done: Fixed script confinement and verified all 4 suites." },
+					],
+				},
+			},
+		];
+		fs.writeFileSync(
+			path.join(dir, "2026-11-20T11-50-00-000Z_s9.jsonl"),
+			entries.map((e) => JSON.stringify(e)).join("\n") + "\n",
+		);
+
+		const inspected = inspectTranscript(dir, "s9");
+		expect(inspected.contextTokens).toBe(84_600);
+		expect(inspected.lastOutput).toBe("done: Fixed script confinement and verified all 4 suites.");
+		expect(inspected.thinking.map((t) => t.text)).toEqual([
+			"All 39 checks passed cleanly.",
+			"First check the lock table.\nThen verify bash script confinement.",
+		]);
+		expect(inspected.recentCalls).toEqual([
+			expect.objectContaining({
+				name: "bash",
+				args: "command=yarn test",
+				output: "Test Files 4 passed (4)",
+			}),
+		]);
 	});
 });

@@ -2,16 +2,22 @@
 
 use ignore::{WalkBuilder, WalkState};
 use napi_derive::napi;
+use std::cell::RefCell;
 use std::collections::BinaryHeap;
 use std::fs;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::UNIX_EPOCH;
 
 const ALWAYS_SKIP: [&str; 2] = [".git", "node_modules"];
 const BINARY_SNIFF_BYTES: usize = 8192;
 const MAX_SEARCH_FILE_BYTES: u64 = 8 * 1024 * 1024;
+const RETAINED_READ_BUF_CAP: usize = 256 * 1024;
+
+thread_local! {
+    static SEARCH_READ_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
 
 /// A scanned session file.
 #[napi(object)]
@@ -85,7 +91,7 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Collect regular files under `root`, unordered.
 #[cfg(test)]
-fn walk_files(root: &Path) -> Vec<PathBuf> {
+fn walk_files(root: &Path) -> Vec<std::path::PathBuf> {
     let out = Mutex::new(Vec::new());
     walk_parallel(root, |p| locked(&out).push(p.to_path_buf()));
     out.into_inner().unwrap_or_else(PoisonError::into_inner)
@@ -205,8 +211,24 @@ pub async fn scan_session_files(
         .map_err(|e| join_err(&e))
 }
 
-/// Matching `(line, text)` pairs of one file.
-type FileHits = (PathBuf, Vec<(u32, String)>);
+/// Matching `(line, text)` pairs of one file, ordered lexicographically by relative path.
+#[derive(Eq, PartialEq)]
+struct FileHits {
+    rel: String,
+    hits: Vec<(u32, String)>,
+}
+
+impl Ord for FileHits {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.rel.cmp(&other.rel)
+    }
+}
+
+impl PartialOrd for FileHits {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
 
 /// Hits of `needle` in one file, at most `max`; empty for oversize, binary or unreadable files.
 fn search_file(path: &Path, needle: &str, max: usize) -> Vec<(u32, String)> {
@@ -219,45 +241,68 @@ fn search_file(path: &Path, needle: &str, max: usize) -> Vec<(u32, String)> {
     if meta.len() > MAX_SEARCH_FILE_BYTES {
         return Vec::new();
     }
-    let mut bytes = Vec::new();
-    if file
-        .take(MAX_SEARCH_FILE_BYTES)
-        .read_to_end(&mut bytes)
-        .is_err()
-        || bytes.iter().take(BINARY_SNIFF_BYTES).any(|b| *b == 0)
-    {
-        return Vec::new();
-    }
-    String::from_utf8_lossy(&bytes)
-        .lines()
-        .enumerate()
-        .filter(|(_, line)| line.contains(needle))
-        .take(max)
-        .map(|(idx, line)| {
-            (
-                u32::try_from(idx + 1).unwrap_or(u32::MAX),
-                line.chars().take(500).collect(),
-            )
-        })
-        .collect()
+    SEARCH_READ_BUF.with(|cell| {
+        let mut bytes = cell.borrow_mut();
+        bytes.clear();
+        let out = if file
+            .take(MAX_SEARCH_FILE_BYTES)
+            .read_to_end(&mut bytes)
+            .is_err()
+            || bytes.iter().take(BINARY_SNIFF_BYTES).any(|b| *b == 0)
+        {
+            Vec::new()
+        } else {
+            String::from_utf8_lossy(&bytes)
+                .lines()
+                .enumerate()
+                .filter(|(_, line)| line.contains(needle))
+                .take(max)
+                .map(|(idx, line)| {
+                    (
+                        u32::try_from(idx + 1).unwrap_or(u32::MAX),
+                        line.chars().take(500).collect(),
+                    )
+                })
+                .collect()
+        };
+        if bytes.capacity() > RETAINED_READ_BUF_CAP {
+            bytes.clear();
+            bytes.shrink_to(RETAINED_READ_BUF_CAP);
+        }
+        out
+    })
 }
 
 fn search_literal(root: &Path, needle: &str, max: usize) -> Vec<SearchHit> {
     if needle.is_empty() || max == 0 {
         return Vec::new();
     }
-    let found: Mutex<Vec<FileHits>> = Mutex::new(Vec::new());
+    // At least 1 hit per matching file => the lexicographically first `max` matching files suffice for `max` total hits.
+    let keep: Mutex<SmallestK<FileHits>> = Mutex::new(SmallestK::new(max));
     walk_parallel(root, |path| {
+        let rel = rel_string(root, path);
+        {
+            let guard = locked(&keep);
+            if guard.heap.len() >= guard.cap
+                && guard
+                    .heap
+                    .peek()
+                    .is_some_and(|worst| rel.as_str() >= worst.rel.as_str())
+            {
+                return;
+            }
+        }
         let hits = search_file(path, needle, max);
         if !hits.is_empty() {
-            locked(&found).push((path.to_path_buf(), hits));
+            locked(&keep).offer(FileHits { rel, hits });
         }
     });
-    let mut per_file = found.into_inner().unwrap_or_else(PoisonError::into_inner);
-    per_file.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut out = Vec::new();
-    for (path, hits) in per_file {
-        let rel = rel_string(root, &path);
+    let per_file = keep
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner)
+        .into_sorted();
+    let mut out = Vec::with_capacity(max.min(per_file.len()));
+    for FileHits { rel, hits } in per_file {
         for (line, text) in hits {
             if out.len() >= max {
                 return out;

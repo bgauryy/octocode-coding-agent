@@ -8,7 +8,7 @@ import { withDialog } from "../shared/locks.ts";
 import { plural } from "../shared/text.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { Checkpoints, RewindResult } from "./checkpoint.ts";
-import { inheritCheckpoints, sessionIdOf } from "./checkpoint-store.ts";
+import { type CheckpointEntry, inheritCheckpoints, sessionIdOf } from "./checkpoint-store.ts";
 import { harnessSource, sourcedText } from "../events/source.ts";
 
 /** The named answers of the rewind prompts: the safe one first, never Yes/No. */
@@ -35,6 +35,55 @@ function parentSessionFile(
 ): string | undefined {
 	if (event?.reason === "fork" && event.previousSessionFile) return event.previousSessionFile;
 	return ctx.sessionManager.getHeader?.()?.parentSession || undefined;
+}
+
+const MAX_PREVIEW_FILES = 8;
+
+export type RewindFileAction = "restored" | "removed";
+
+export interface RewindPreviewItem {
+	path: string;
+	action: RewindFileAction;
+}
+
+/**
+ * Preview the files rewinding `turns` would affect, using each file's oldest settled entry in `turns`
+ * (`before === null` means the file was newly created by these turns, so rewinding removes it).
+ */
+export function previewRewind(entries: readonly CheckpointEntry[], turns: number[]): RewindPreviewItem[] {
+	const chosen = new Set(turns);
+	const oldestByPath = new Map<string, CheckpointEntry>();
+	for (const entry of entries) {
+		if (!chosen.has(entry.turn) || entry.after === undefined) continue;
+		const previous = oldestByPath.get(entry.path);
+		if (!previous || entry.turn < previous.turn) oldestByPath.set(entry.path, entry);
+	}
+	const items: RewindPreviewItem[] = [];
+	for (const [file, entry] of oldestByPath) {
+		items.push({
+			path: file,
+			action: entry.before === null ? "removed" : "restored",
+		});
+	}
+	return items;
+}
+
+/** Concise per-file preview shown in rewind/restore confirmation dialogs (up to 8 paths + overflow count). */
+export function formatRewindPreview(items: readonly RewindPreviewItem[], cwd: string): string {
+	if (items.length === 0) return "";
+	const sorted = items
+		.map((item) => ({
+			rel: path.relative(cwd, item.path) || item.path,
+			action: item.action,
+		}))
+		.sort((a, b) => a.rel.localeCompare(b.rel));
+	const shown = sorted.slice(0, MAX_PREVIEW_FILES);
+	const lines = shown.map(
+		(item) => `  - ${item.rel} (${item.action === "removed" ? "removed, newly created" : "restored"})`,
+	);
+	const remaining = sorted.length - shown.length;
+	if (remaining > 0) lines.push(`  +${remaining} more`);
+	return lines.join("\n");
 }
 
 function describe(result: RewindResult, cwd: string, turns: number): string {
@@ -182,13 +231,15 @@ export function registerCheckpoints(
 					"warning",
 				);
 			// Ask first when someone can answer.
+			const preview = formatRewindPreview(previewRewind(checkpoints.list(), turns), ctx.cwd);
+			const confirmTitle = [
+				"Rewind file changes?",
+				`Restore the files the last ${turns.length === 1 ? "turn" : `${turns.length} turns`} on this branch changed to their earlier content. Files changed since are left alone. This cannot be undone.`,
+				...(preview ? [`Affected files:\n${preview}`] : []),
+			].join("\n");
 			if (
 				ctx.hasUI &&
-				!(await confirmAction(
-					(title, options) => ctx.ui.select(title, options),
-					`Rewind file changes?\nRestore the files the last ${turns.length === 1 ? "turn" : `${turns.length} turns`} on this branch changed to their earlier content. Files changed since are left alone. This cannot be undone.`,
-					[REWIND],
-				))
+				!(await confirmAction((title, options) => ctx.ui.select(title, options), confirmTitle, [REWIND]))
 			)
 				return say(ctx, cancelledText("rewound"));
 			const result = await apply(turns, ctx);
@@ -215,13 +266,18 @@ export function registerCheckpoints(
 	const offer = async (turns: number[], ctx: FeatureContext, signal?: AbortSignal): Promise<void> => {
 		chosen = undefined;
 		if (turns.length === 0) return;
-		const files = new Set(
-			checkpoints
-				.list()
-				.filter((entry) => turns.includes(entry.turn))
-				.map((entry) => entry.path),
-		).size;
-		const title = `The agent changed ${files} file${files === 1 ? "" : "s"} after this point. Restore them?`;
+		const previewItems = previewRewind(checkpoints.list(), turns);
+		const files =
+			previewItems.length ||
+			new Set(
+				checkpoints
+					.list()
+					.filter((entry) => turns.includes(entry.turn))
+					.map((entry) => entry.path),
+			).size;
+		const preview = formatRewindPreview(previewItems, ctx.cwd);
+		const header = `The agent changed ${files} file${files === 1 ? "" : "s"} after this point. Restore them?`;
+		const title = preview ? `${header}\n${preview}` : header;
 		const choice = await withDialog(
 			() => ctx.ui.select(title, [KEEP_FILES, RESTORE_FILES], signal ? { signal } : undefined),
 			signal,

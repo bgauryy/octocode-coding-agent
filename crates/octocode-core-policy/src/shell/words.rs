@@ -3,6 +3,7 @@
 //! `tables.rs`.
 
 use super::tables::TABLES;
+use crate::static_regex;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -401,17 +402,19 @@ fn set_body(bodies: &mut Vec<String>, index: usize, text: String) {
     bodies[index] = text;
 }
 
-static SEPARATOR: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"\|\||&&|[;&|\n()`]|\$\(").ok());
+static SEPARATOR: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"\|\||&&|[;&|\n()`]|\$\("));
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = &*SEPARATOR;
+}
 
 /// `text.split(SEPARATOR)` with the separators kept: parts at even indexes, separators at odd ones.
 pub(crate) fn split_separators(text: &str) -> Vec<String> {
-    let Some(re) = SEPARATOR.as_ref() else {
-        return vec![text.to_owned()];
-    };
     let mut parts = Vec::new();
     let mut last = 0;
-    for found in re.find_iter(text) {
+    for found in SEPARATOR.find_iter(text) {
         parts.push(text[last..found.start()].to_owned());
         parts.push(found.as_str().to_owned());
         last = found.end();

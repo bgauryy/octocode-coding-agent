@@ -87,7 +87,7 @@ export const cursorRoute: HeadlessRoute = {
 		if (!isolated)
 			return {
 				refuse:
-					"Cursor's print mode writes files in its workspace whatever Octocode approves, so a task that may write runs only in its own worktree. Start it with isolate: true, or give it a read-only task.",
+					'Cursor\'s print mode writes files in its workspace whatever Octocode approves, so a task that may write runs only in its own worktree. Start it with isolate: "worktree", or give it a read-only task.',
 			};
 		return { args: [] };
 	},

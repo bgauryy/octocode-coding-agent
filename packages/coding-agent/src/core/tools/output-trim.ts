@@ -21,6 +21,9 @@ export function collapseCarriageReturns(text: string): string {
 
 /** Lines that usually say what went wrong: compiler and test errors, crashes, assertion output. */
 const FAILURE_LINE = /error|fail|panic|exception|traceback|fatal|assert|✗|✖|npm ERR!/i;
+/** Benign zero-count summary lines (`0 errors`, `no failures`, `failed: 0`, `0 failed`) that match `FAILURE_LINE` words. */
+const ZERO_FAILURE_SUMMARY =
+	/\b(?:0|no|zero)\s+(?:errors?|failures?|failed|warnings?(?:\s+or\s+errors?)?)\b|\b(?:errors?|failures?|failed)\s*[:=]\s*0\b/i;
 /** The words of `FAILURE_LINE`, for the note that tells a reader what the shown lines matched. */
 export const FAILURE_WORDS = "error, fail, panic, exception, traceback, fatal, assert";
 
@@ -54,27 +57,73 @@ export class FailureLineScanner {
 	}
 
 	scan(line: number, text: string): void {
-		if (this.found.length >= CANDIDATE_CAP || !FAILURE_LINE.test(text)) return;
+		if (!FAILURE_LINE.test(text)) return;
+		if (
+			ZERO_FAILURE_SUMMARY.test(text) &&
+			!/[1-9]\d*\s+(?:errors?|failures?|failed)\b|✗|✖|panic|exception|traceback|fatal/i.test(text)
+		) {
+			return;
+		}
 		if (this.found.at(-1)?.line === line) return;
 		const trimmed = text.trim();
-		this.found.push({
+		const entry = {
 			line,
 			text: trimmed.length > MATCHED_LINE_CHARS ? `${trimmed.slice(0, MATCHED_LINE_CHARS)}…` : trimmed,
-		});
+		};
+		if (this.found.length < CANDIDATE_CAP) {
+			this.found.push(entry);
+		} else {
+			// Keep the first half of early errors and slide the second half so final test/build summaries are never lost.
+			const keepHead = CANDIDATE_CAP >> 1;
+			this.found.splice(keepHead, 1);
+			this.found.push(entry);
+		}
 	}
 
 	/** The matched lines numbered `from` to `to`, within the line and byte allowance; nothing outside that range. */
 	between(from: number, to: number): MatchedLine[] {
-		const picked: MatchedLine[] = [];
-		let bytes = 0;
-		for (const match of this.found) {
-			if (match.line < from || match.line > to) continue;
-			const size = Buffer.byteLength(formatMatchedLine(match), "utf-8") + 1;
-			if (picked.length >= MATCHED_MAX_LINES || bytes + size > MATCHED_MAX_BYTES) break;
-			picked.push(match);
-			bytes += size;
+		const inRange = this.found.filter((match) => match.line >= from && match.line <= to);
+		if (inRange.length === 0) return [];
+		if (inRange.length <= MATCHED_MAX_LINES) {
+			const picked: MatchedLine[] = [];
+			let bytes = 0;
+			for (const match of inRange) {
+				const size = Buffer.byteLength(formatMatchedLine(match), "utf-8") + 1;
+				if (bytes + size > MATCHED_MAX_BYTES) break;
+				picked.push(match);
+				bytes += size;
+			}
+			return picked;
 		}
-		return picked;
+		// Split budget evenly between earliest errors and latest errors/summaries so both root cause and final summary survive.
+		const halfLines = MATCHED_MAX_LINES >> 1;
+		const halfBytes = MATCHED_MAX_BYTES >> 1;
+		const head: MatchedLine[] = [];
+		let headBytes = 0;
+		let headEnd = 0;
+		while (headEnd < inRange.length && head.length < halfLines) {
+			const match = inRange[headEnd];
+			if (!match) break;
+			const size = Buffer.byteLength(formatMatchedLine(match), "utf-8") + 1;
+			if (headBytes + size > halfBytes) break;
+			head.push(match);
+			headBytes += size;
+			headEnd++;
+		}
+		const tailRev: MatchedLine[] = [];
+		let tailBytes = 0;
+		const remainingLines = MATCHED_MAX_LINES - head.length;
+		const remainingBytes = MATCHED_MAX_BYTES - headBytes;
+		for (let i = inRange.length - 1; i >= headEnd && tailRev.length < remainingLines; i--) {
+			const match = inRange[i];
+			if (!match) break;
+			const size = Buffer.byteLength(formatMatchedLine(match), "utf-8") + 1;
+			if (tailBytes + size > remainingBytes) break;
+			tailRev.push(match);
+			tailBytes += size;
+		}
+		tailRev.reverse();
+		return [...head, ...tailRev];
 	}
 }
 

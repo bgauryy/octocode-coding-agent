@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,6 +10,7 @@ import {
 	resolveRegistryDependencies,
 	rewriteOutsideLinks,
 	stageProjectDocs,
+	stagePublishTarball,
 } from "./publish-stage.mjs";
 
 const source = {
@@ -55,6 +57,75 @@ test("keeps only what stays outside the bundle and drops development fields", ()
 	for (const field of ["scripts", "overrides", "devDependencies", "octocodeRelease"])
 		assert.equal(published[field], undefined);
 	assert.equal(source.dependencies.chalk, "1.0.0", "the source manifest is not changed");
+});
+
+test("populates optionalDependencies from octocodeRelease.platforms and filters by platformVersions", () => {
+	const withPlatforms = {
+		...source,
+		octocodeRelease: {
+			...source.octocodeRelease,
+			platforms: ["darwin-arm64", "linux-x64", "win32-x64"],
+		},
+	};
+	assert.deepEqual(publishedManifest(withPlatforms).optionalDependencies, {
+		"@octocodeai/octocode-agent-darwin-arm64": "1.2.3",
+		"@octocodeai/octocode-agent-linux-x64": "1.2.3",
+		"@octocodeai/octocode-agent-win32-x64": "1.2.3",
+	});
+	assert.deepEqual(
+		publishedManifest(withPlatforms, { platformVersions: { "darwin-arm64": "1.2.3" } }).optionalDependencies,
+		{ "@octocodeai/octocode-agent-darwin-arm64": "1.2.3" },
+	);
+	assert.equal(publishedManifest(withPlatforms, { platformVersions: {} }).optionalDependencies, undefined);
+});
+
+test("stagePublishTarball strips dist/native/rust while preserving terminal helper prebuilds", (t) => {
+	const integrity = `sha512-${Buffer.alloc(64, 1).toString("base64")}`;
+	const repo = tree(t, {
+		"docs/FEATURES.md": "# features",
+		"packages/agent/package.json": JSON.stringify({
+			name: "@octocodeai/octocode-agent",
+			version: "1.2.3",
+			repository: { type: "git", url: "git+https://github.com/owner/repo.git" },
+			files: ["dist", "docs", "LICENSE", "README.md"],
+			dependencies: { photon: "2.0.0" },
+			octocodeRelease: {
+				platforms: ["darwin-arm64", "linux-x64"],
+				runtime: ["photon"],
+				registry: {},
+			},
+		}),
+		"packages/agent/LICENSE": "MIT",
+		"packages/agent/README.md": "# x",
+		"packages/agent/docs/guide.md": "# guide",
+		"packages/agent/dist/bundle/octocode.js": "export {};",
+		"packages/agent/dist/bundle/db-writer-worker.js": `export {};${" ".repeat(2000)}`,
+		"packages/agent/dist/bundle/archive-index-worker.js": `export {};${" ".repeat(2000)}`,
+		"packages/agent/dist/bundle/dir-watch-worker.js": `export {};${" ".repeat(2000)}`,
+		"packages/agent/dist/bundle/cli.js": 'await import("./octocode.js");',
+		"packages/agent/dist/licenses/THIRD_PARTY_NOTICES.md": "# notices",
+		"packages/agent/dist/native/darwin/prebuilds/darwin-arm64/helper.node": "helper",
+		"packages/agent/dist/native/rust/darwin-arm64/octocode-core.node": "big-rust-addon",
+		"packages/agent/dist/native/rust/darwin-arm64/octocode-tui": "big-rust-tui",
+		"packages/agent/dist/bundle/vendor/seccomp/x64/apply-seccomp": "",
+		"packages/agent/dist/bundle/vendor/seccomp/arm64/apply-seccomp": "",
+		"packages/agent/dist/bundle/vendor/java-proxy-agent/srt-proxy-agent.jar": "",
+	});
+	const outDir = join(repo, "out");
+	mkdirSync(outDir);
+	const { manifest, packed } = stagePublishTarball({
+		packageDirectory: join(repo, "packages/agent"),
+		packagePath: "packages/agent",
+		docsDirectory: join(repo, "docs"),
+		mapping: { photon: { version: "2.0.0", integrity, sourceRevision: "abcdef12" } },
+		destination: outDir,
+		platformVersions: { "darwin-arm64": "1.2.3" },
+		stripBundledHostRust: true,
+	});
+	assert.deepEqual(manifest.optionalDependencies, { "@octocodeai/octocode-agent-darwin-arm64": "1.2.3" });
+	const entries = execFileSync("tar", ["-tzf", packed.path], { encoding: "utf8" }).split("\n");
+	assert.ok(entries.some((entry) => entry.endsWith("dist/native/darwin/prebuilds/darwin-arm64/helper.node")));
+	assert.ok(!entries.some((entry) => entry.includes("dist/native/rust")));
 });
 
 test("leaves a manifest without octocodeRelease alone", () => {

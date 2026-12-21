@@ -6,6 +6,7 @@ use super::ast::{Ast, MAX_BYTES, herestring_error, misread_herestring, parse_tre
 use super::cwd::{Dirs, RELATIVE_AFTER_CD, directories_at, directory_command, directory_states};
 use super::variables::{literal_variables, resolved_word};
 use super::words::wrapped_command;
+use crate::static_regex;
 use regex::Regex;
 use std::sync::LazyLock;
 use tree_sitter::Node;
@@ -134,26 +135,39 @@ fn is_absolute(path: &str) -> bool {
     path.starts_with('/')
 }
 
-static CAT_OPTION: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"^(?:-[AbeEnstTuv]+|--(?:show-all|number-nonblank|show-ends|number|squeeze-blank|show-tabs|show-nonprinting))$").ok()
+static CAT_OPTION: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r"^(?:-[AbeEnstTuv]+|--(?:show-all|number-nonblank|show-ends|number|squeeze-blank|show-tabs|show-nonprinting))$")
 });
-static WC_OPTION: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"^(?:-[clmwL]+|--(?:bytes|chars|lines|words|max-line-length))$").ok()
+static WC_OPTION: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r"^(?:-[clmwL]+|--(?:bytes|chars|lines|words|max-line-length))$")
 });
-static HEAD_OPTION: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"^(?:-[qv]+|-[nc][+-]?[0-9]+[bBkKmMgGtTpPeEzZyY]?|-[0-9]+|--(?:quiet|silent|verbose)|--(?:lines|bytes)=[+-]?[0-9]+[bBkKmMgGtTpPeEzZyY]?)$").ok()
+static HEAD_OPTION: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r"^(?:-[qv]+|-[nc][+-]?[0-9]+[bBkKmMgGtTpPeEzZyY]?|-[0-9]+|--(?:quiet|silent|verbose)|--(?:lines|bytes)=[+-]?[0-9]+[bBkKmMgGtTpPeEzZyY]?)$")
 });
-static COUNT: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^[+-]?[0-9]+[bBkKmMgGtTpPeEzZyY]?$").ok());
-static COUNT_OPTION: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^(?:-[nc]|--lines|--bytes)$").ok());
-static TEE_OPTION: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"^(?:-[ai]+|--append|--ignore-interrupts|--output-error(?:=.*)?)$").ok()
+static COUNT: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^[+-]?[0-9]+[bBkKmMgGtTpPeEzZyY]?$"));
+static COUNT_OPTION: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^(?:-[nc]|--lines|--bytes)$"));
+static TEE_OPTION: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r"^(?:-[ai]+|--append|--ignore-interrupts|--output-error(?:=.*)?)$")
 });
-static PLUS_NUMBER: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^\+[0-9]+$").ok());
+static PLUS_NUMBER: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^\+[0-9]+$"));
 
-fn matches(re: &LazyLock<Option<Regex>>, text: &str) -> bool {
-    re.as_ref().is_some_and(|re| re.is_match(text))
+fn matches(re: &LazyLock<Regex>, text: &str) -> bool {
+    re.is_match(text)
+}
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = (
+        &*CAT_OPTION,
+        &*WC_OPTION,
+        &*HEAD_OPTION,
+        &*COUNT,
+        &*COUNT_OPTION,
+        &*TEE_OPTION,
+        &*PLUS_NUMBER,
+    );
 }
 
 /// The indexes of the commands a wrapper line may run: the first word, then each command after a wrapper's options

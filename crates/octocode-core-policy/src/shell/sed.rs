@@ -1,6 +1,7 @@
 //! What sed's words say and what its script writes. Ports `shell/sed-script.ts`.
 
 use super::forms::Word;
+use crate::static_regex;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -332,8 +333,13 @@ fn sed_script_writes(script: &str) -> SedWrites {
     }
 }
 
-static ARITHMETIC: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"\$\(\([^()$`\\]*\)\)").ok());
+static ARITHMETIC: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"\$\(\([^()$`\\]*\)\)"));
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = &*ARITHMETIC;
+}
 
 /// A sed script word spelled only from text and `$((…))` arithmetic (`"$((n+1))p"`), with each arithmetic read as `0`:
 /// a number cannot start a command, so the commands the script holds are the ones the line spells. `None` when the
@@ -343,11 +349,10 @@ pub(crate) fn arithmetic_script(raw: &str) -> Option<String> {
         .strip_prefix('"')
         .and_then(|rest| rest.strip_suffix('"'))
         .unwrap_or(raw);
-    let re = ARITHMETIC.as_ref()?;
-    if !re.is_match(inner) {
+    if !ARITHMETIC.is_match(inner) {
         return None;
     }
-    let plain = re.replace_all(inner, "0");
+    let plain = ARITHMETIC.replace_all(inner, "0");
     (!plain.contains(['$', '`', '\\', '"', '\'', '(', ')'])).then(|| plain.into_owned())
 }
 

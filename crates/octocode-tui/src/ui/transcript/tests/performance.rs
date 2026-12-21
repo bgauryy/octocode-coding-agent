@@ -25,6 +25,24 @@ fn partial_measurement_does_not_rebuild_the_transcript_index_on_each_scroll() {
 }
 
 #[test]
+fn toggling_streaming_does_not_rebuild_the_transcript_index() {
+    let mut rig = Rig::new(200);
+    rig.store.session.streaming = true;
+    for _ in 0..50 {
+        rig.draw(100, 30);
+    }
+    let rebuilds = rig.view.transcript.rebuilds;
+    rig.store.session.streaming = false;
+    rig.draw(100, 30);
+    rig.store.session.streaming = true;
+    rig.draw(100, 30);
+    assert_eq!(
+        rig.view.transcript.rebuilds, rebuilds,
+        "a streaming flip re-measures tool cells, not the whole index"
+    );
+}
+
+#[test]
 #[ignore = "manual release-mode scroll benchmark; no network or user state"]
 fn large_session_scroll_cost() {
     for count in [1_000, 10_000, 50_000] {

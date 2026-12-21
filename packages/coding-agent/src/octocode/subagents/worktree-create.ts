@@ -19,7 +19,7 @@ export function refuseLinkedIsolation(cwd: string): void {
 	// Read without a git process, so the calls of one batch still claim in order (no await before the claim).
 	refuseFromLinkedWorktree(
 		{ checkout: repoKey(cwd).root, main: path.dirname(git.commonDir) },
-		"starting an isolated subagent (isolate: true)",
+		'starting an isolated subagent (isolate: "worktree")',
 	);
 }
 

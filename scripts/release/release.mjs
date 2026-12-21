@@ -22,6 +22,7 @@ import { execSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { findPackageDirectories } from "./package-workspaces.mjs";
+import { INDEPENDENT_PACKAGES } from "./release-packages.mjs";
 
 const RELEASE_TARGET = process.argv[2];
 const BUMP_TYPES = new Set(["major", "minor", "patch"]);
@@ -46,7 +47,7 @@ function run(cmd, options = {}) {
 }
 
 function getVersion() {
-	const pkg = JSON.parse(readFileSync("packages/ai/package.json", "utf-8"));
+	const pkg = JSON.parse(readFileSync("packages/coding-agent/package.json", "utf-8"));
 	return pkg.version;
 }
 
@@ -110,6 +111,10 @@ function bumpOrSetVersion(target) {
 
 function getChangelogs() {
 	return findPackageDirectories()
+		.filter((directory) => {
+			const pkg = JSON.parse(readFileSync(join(directory, "package.json"), "utf-8"));
+			return !INDEPENDENT_PACKAGES.has(pkg.name);
+		})
 		.map((directory) => join(directory, "CHANGELOG.md"))
 		.filter((path) => existsSync(path));
 }

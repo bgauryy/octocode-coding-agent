@@ -12,6 +12,7 @@
 			"archive": ["get", "list", "search"],
 			"backlog": ["get"],
 			"backlogPlan": ["list", "stat"],
+			"configuration": ["get", "list"],
 			"memory": ["get", "list", "search"]
 		},
 		"mcpManage": { "tool": "mcp", "reads": ["list", "read", "resources", "restart", "tools"] }

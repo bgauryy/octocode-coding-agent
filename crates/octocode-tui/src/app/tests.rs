@@ -133,7 +133,7 @@ async fn the_assembled_ui_sleeps_when_idle_and_wakes_only_while_something_moves(
         "the working row steps no faster than its family's 80 ms: {running} draws in 4 s"
     );
 
-    // Unfocused, decoration slows to the 500 ms grid; the run clock still ticks.
+    // Unfocused, decoration freezes to the still mark; only the run clock ticks (~1 Hz).
     let (now, _) = clock.now();
     client.batch(Vec::new(), vec![Event::FocusLost], now);
     frames.schedule_frame();
@@ -147,8 +147,8 @@ async fn the_assembled_ui_sleeps_when_idle_and_wakes_only_while_something_moves(
     )
     .await;
     assert!(
-        (7..=13).contains(&unfocused),
-        "unfocused decoration steps every 500 ms: {unfocused} draws in 4 s"
+        (3..=6).contains(&unfocused),
+        "unfocused decoration freezes so only the 1 Hz clock draws: {unfocused} draws in 4 s"
     );
 
     // Reduced motion: decoration holds still; only the clocks tick, about once a second.

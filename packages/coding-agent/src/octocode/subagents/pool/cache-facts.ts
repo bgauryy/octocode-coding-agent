@@ -3,7 +3,7 @@ import path from "node:path";
 import { atomicWriteFileSync } from "@octocodeai/octocode-common/atomic-file";
 import { PRIVATE_FILE_MODE } from "@octocodeai/octocode-common/file-mode";
 import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
-import { loadRustCoreNapi } from "../../../core/rust-core/napi-bridge.ts";
+import { requireRustCoreNapi } from "../../../core/rust-core/napi-bridge.ts";
 import type { ChildSession } from "../process/session.ts";
 import type { RustCacheFacts, RustCacheState } from "./rust-pool-types.ts";
 
@@ -86,9 +86,9 @@ export function writeCacheFacts(session: ChildSession, facts: RustCacheFacts): s
 	}
 }
 
-/** The runtime's cache rule applied to `facts` at `now` (epoch ms); undefined when the addon is not built. */
+/** The runtime's cache rule applied to `facts` at `now` (epoch ms). Throws `RustRuntimeMissingError` when the addon is not built. */
 export function cacheStateOf(facts: RustCacheFacts, now: number): RustCacheState | undefined {
-	const addon = loadRustCoreNapi();
-	if (!addon || typeof addon.cacheState !== "function") return undefined;
+	const addon = requireRustCoreNapi();
+	if (typeof addon.cacheState !== "function") return undefined;
 	return JSON.parse(addon.cacheState(JSON.stringify(facts), Math.max(0, Math.floor(now)))) as RustCacheState;
 }

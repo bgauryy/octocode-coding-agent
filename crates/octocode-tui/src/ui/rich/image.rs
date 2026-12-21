@@ -84,9 +84,9 @@ fn next_kitty_id() -> u32 {
     }
 }
 
-fn kitty_delete_id(id: u32, multiplexer: bool) -> String {
+fn kitty_delete_id(id: u32, tmux_passthrough: bool) -> String {
     let raw = format!("\x1b_Ga=d,d=I,i={id}\x1b\\");
-    if multiplexer {
+    if tmux_passthrough {
         osc::tmux_wrap(&raw)
     } else {
         raw
@@ -641,10 +641,10 @@ impl ImageState {
     }
 
     /// Kitty delete sequences (`\x1b_Ga=d,d=I,i=<id>\x1b\\`) queued by LRU eviction since the last draw.
-    pub fn take_deletes(&mut self, multiplexer: bool) -> Vec<String> {
+    pub fn take_deletes(&mut self, tmux_passthrough: bool) -> Vec<String> {
         std::mem::take(&mut self.pending_deletes)
             .into_iter()
-            .map(|id| kitty_delete_id(id, multiplexer))
+            .map(|id| kitty_delete_id(id, tmux_passthrough))
             .collect()
     }
 
@@ -652,6 +652,12 @@ impl ImageState {
     pub fn begin_frame(&mut self) {
         self.defer_overlays = true;
         self.deferred.clear();
+    }
+
+    /// Whether `flush_deferred` needs modal `overlay_rects` on this frame (a deferred Sixel/iTerm2 raster is on
+    /// screen, or a prior frame latched `overlay_seen` and is waiting for all overlays to close).
+    pub fn needs_overlay_tracking(&self) -> bool {
+        !self.deferred.is_empty() || self.overlay_seen
     }
 
     /// Emits deferred non-occluded Sixel/iTerm2 rasters and triggers a synchronized clear+repaint only on boolean
@@ -686,10 +692,10 @@ impl ImageState {
         }
     }
 
-    /// The kitty delete-all sequence to write on exit and session switch (wrapped for tmux).
-    pub fn delete_sequence(&self, multiplexer: bool) -> Option<String> {
+    /// The kitty delete-all sequence to write on exit and session switch (wrapped for tmux passthrough).
+    pub fn delete_sequence(&self, tmux_passthrough: bool) -> Option<String> {
         self.uses_kitty().then(|| {
-            if multiplexer {
+            if tmux_passthrough {
                 osc::tmux_wrap(osc::KITTY_DELETE_ALL)
             } else {
                 osc::KITTY_DELETE_ALL.to_string()
@@ -698,8 +704,8 @@ impl ImageState {
     }
 
     /// Drops every thumbnail and request (a session switch); returns the kitty delete sequence when needed.
-    pub fn reset(&mut self, multiplexer: bool) -> Option<String> {
-        let sequence = self.delete_sequence(multiplexer);
+    pub fn reset(&mut self, tmux_passthrough: bool) -> Option<String> {
+        let sequence = self.delete_sequence(tmux_passthrough);
         self.cache.clear();
         self.building.clear();
         self.failed.clear();
@@ -838,7 +844,7 @@ impl ImageState {
         if picker.protocol_type() != protocol {
             picker.set_protocol_type(protocol);
         }
-        let data = payload.data.clone();
+        let data = Arc::clone(&payload.data);
         let finished = Arc::clone(&self.finished);
         let worker_key = key.clone();
         let spawned = std::thread::Builder::new()
@@ -963,7 +969,7 @@ mod tests {
                 AssetPayload {
                     asset: asset(asset_id, 10),
                     encoding: "base64".to_string(),
-                    data: base64_encode(&png(width, height)),
+                    data: base64_encode(&png(width, height)).into(),
                 },
             );
         }
@@ -1278,7 +1284,7 @@ mod tests {
             AssetPayload {
                 asset: asset("img-bad", 3),
                 encoding: "base64".to_string(),
-                data: base64_encode(b"not an image"),
+                data: base64_encode(b"not an image").into(),
             },
         );
         let theme = Theme::default();
@@ -1322,7 +1328,7 @@ mod tests {
         let payload = AssetPayload {
             asset: asset("same", 3),
             encoding: "base64".into(),
-            data: String::new(),
+            data: Arc::from(""),
         };
         let now = Instant::now();
         let size = Size::new(4, 2);
@@ -1354,7 +1360,7 @@ mod tests {
         let payload = AssetPayload {
             asset: asset("stuck", 3),
             encoding: "base64".to_string(),
-            data: String::new(),
+            data: Arc::from(""),
         };
         let start = Instant::now();
         // A worker that never answers (its result is lost).

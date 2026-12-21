@@ -2,7 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Checkpoints } from "../../src/octocode/files/checkpoint.ts";
-import { registerCheckpoints } from "../../src/octocode/files/checkpoint-command.ts";
+import {
+	formatRewindPreview,
+	previewRewind,
+	registerCheckpoints,
+} from "../../src/octocode/files/checkpoint-command.ts";
 import { inheritCheckpoints, sessionIdOf } from "../../src/octocode/files/checkpoint-store.ts";
 import { registerFileTool } from "../../src/octocode/native/tools/file/tool.ts";
 import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
@@ -636,7 +640,7 @@ describe("/rewind and the fork offer", () => {
 
 		// Forking before the first user message offers to restore the files the agent changed after it.
 		await handlers.get("session_before_fork")!({ type: "session_before_fork", entryId: "u1", position: "before" }, ctx);
-		expect(selects).toEqual(["The agent changed 1 file after this point. Restore them?"]);
+		expect(selects).toEqual(["The agent changed 1 file after this point. Restore them?\n  - a.txt (restored)"]);
 		// Nothing changes until Octocode tears the session down for the fork: it can still refuse the fork.
 		expect(fs.readFileSync(file, "utf8")).toBe("two");
 		await handlers.get("session_shutdown")!({ type: "session_shutdown", reason: "fork" }, ctx);
@@ -783,7 +787,7 @@ describe("/rewind and the fork offer", () => {
 		expect(selects).toEqual([]);
 		// Selecting the second user message puts it back in the editor: the leaf becomes a1, so turn 2 is left behind.
 		await tree("u2");
-		expect(selects).toEqual(["The agent changed 1 file after this point. Restore them?"]);
+		expect(selects).toEqual(["The agent changed 1 file after this point. Restore them?\n  - a.txt (restored)"]);
 		// A navigation cancelled after the answer (Esc during the summary) never reaches session_tree: files stay.
 		expect(fs.readFileSync(file, "utf8")).toBe("three");
 		await tree("u2");
@@ -924,5 +928,63 @@ describe("/rewind and the fork offer", () => {
 			streamed.mockRestore();
 		}
 		expect(fs.existsSync(file)).toBe(false);
+	});
+
+	it("previews restored and newly created files in /rewind confirmation and caps at 8 with +N more", async () => {
+		process.env.OCTOCODE_HOME = tmp();
+		const cwd = tmp();
+		const existing = path.join(cwd, "existing.txt");
+		fs.writeFileSync(existing, "v0");
+		const created = path.join(cwd, "brand-new.txt");
+
+		const store = path.join(tmp(), "cp");
+		const checkpoints = new Checkpoints();
+		checkpoints.open(store);
+		checkpoints.beginTurn();
+		await change(checkpoints, existing, () => fs.writeFileSync(existing, "v1"));
+		await change(checkpoints, created, () => fs.writeFileSync(created, "fresh"));
+		checkpoints.beginTurn();
+		await change(checkpoints, created, () => fs.writeFileSync(created, "fresh-edited"));
+
+		// Rewinding only turn 2 restores brand-new.txt to turn 1's version; rewinding turns 2 & 1 removes it.
+		expect(previewRewind(checkpoints.list(), [2])).toEqual([{ path: created, action: "restored" }]);
+		expect(previewRewind(checkpoints.list(), [2, 1])).toEqual([
+			{ path: existing, action: "restored" },
+			{ path: created, action: "removed" },
+		]);
+
+		// Formatting sorts by relative path and caps at 8 entries with +N more.
+		const many = Array.from({ length: 10 }, (_, idx) => ({
+			path: path.join(cwd, `file-${String(idx).padStart(2, "0")}.txt`),
+			action: idx % 2 === 0 ? ("restored" as const) : ("removed" as const),
+		}));
+		const formatted = formatRewindPreview(many, cwd);
+		expect(formatted.split("\n")).toHaveLength(9);
+		expect(formatted).toContain("  - file-00.txt (restored)");
+		expect(formatted).toContain("  - file-01.txt (removed, newly created)");
+		expect(formatted).toContain("  +2 more");
+
+		// /rewind confirmation prompt includes the affected files preview before restoring.
+		fs.writeFileSync(existing, "v0");
+		const { handlers, commands, ctx, run } = host(cwd);
+		const seenTitles: string[] = [];
+		const baseSelect = ctx.ui.select;
+		ctx.ui.select = async (title: string, options: string[]) => {
+			seenTitles.push(title);
+			return baseSelect(title, options);
+		};
+		await handlers.get("session_start")!({}, ctx);
+		await handlers.get("agent_start")!({}, ctx);
+		await run([
+			{ reason: "r", type: "write", path: "existing.txt", content: "v1" },
+			{ reason: "r", type: "write", path: "added.txt", content: "new" },
+		]);
+		await commands.get("rewind")!.handler("", ctx as never);
+		expect(seenTitles).toHaveLength(1);
+		expect(seenTitles[0]).toContain("Affected files:");
+		expect(seenTitles[0]).toContain("  - added.txt (removed, newly created)");
+		expect(seenTitles[0]).toContain("  - existing.txt (restored)");
+		expect(fs.existsSync(path.join(cwd, "added.txt"))).toBe(false);
+		expect(fs.readFileSync(existing, "utf8")).toBe("v0");
 	});
 });

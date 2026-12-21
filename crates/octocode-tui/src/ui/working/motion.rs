@@ -3,9 +3,10 @@
 
 use super::*;
 
-/// Whether decoration moves: reduced motion (and a screen reader) freezes it; an unfocused terminal only slows it.
+/// Whether decoration moves: reduced motion, a screen reader and an unfocused terminal freeze it to the still state
+/// glyph, so a pane in the background redraws only when a shown clock turns.
 pub(super) fn decor_moves(ctx: &Ctx<'_>) -> bool {
-    crate::ui::accessibility::motion_allowed(ctx)
+    crate::ui::accessibility::motion_allowed(ctx) && ctx.focused
 }
 
 /// How a spinner frame is painted.
@@ -17,25 +18,49 @@ pub(super) enum SpinnerPaint {
     Tone(Token),
 }
 
-/// The family a run stage animates: a pulse before the first token, a sparkle while the reply streams, braille
-/// while tools run.
+/// The step of a calm wait (on subagents or background work): twice the motion grid, so waiting reads as calm.
+pub(super) const CALM_STEP: Duration =
+    Duration::from_millis(2 * glyphs::MOTION_STEP.as_millis() as u64);
+
+/// The family a run stage animates: smooth braille while the model thinks, a sparkle while it streams its reply, the
+/// crisp orbit while tools run.
 pub(super) fn stage_family(stage: Stage) -> Family {
     match stage {
-        Stage::FirstToken => Family::Pulse,
+        Stage::FirstToken => Family::Braille,
         Stage::Streaming => Family::Sparkle,
-        Stage::Tools => Family::Braille,
+        Stage::Tools => Family::Orbit,
     }
+}
+
+/// The step of a row's spinner: the calm cadence while it only waits, else its family's.
+pub(super) fn model_every(model: &Model) -> Duration {
+    if model.calm {
+        CALM_STEP
+    } else {
+        model.family.interval()
+    }
+}
+
+/// The spinner frame of a row at its own cadence ([`model_every`]).
+pub(super) fn model_spinner(ctx: &Ctx<'_>, paint: SpinnerPaint, model: &Model) -> Span<'static> {
+    spinner_span_every(ctx, paint, model.family, model_every(model))
 }
 
 /// The spinner frame of the shared decoration clock (ASCII `|/-\` in an ASCII locale).
 pub(super) fn spinner_span(ctx: &Ctx<'_>, paint: SpinnerPaint, family: Family) -> Span<'static> {
+    spinner_span_every(ctx, paint, family, family.interval())
+}
+
+/// The spinner frame of `family` stepping every `step` on the shared decoration clock.
+fn spinner_span_every(
+    ctx: &Ctx<'_>,
+    paint: SpinnerPaint,
+    family: Family,
+    step: Duration,
+) -> Span<'static> {
     let frames = family.frames(glyphs::set());
     let count = frames.len().max(1);
-    let every = glyphs::session_decor_every(
-        ctx.focused,
-        ctx.store.session.background_only(),
-        family.interval(),
-    );
+    let every = glyphs::session_decor_every(ctx.focused, ctx.store.session.background_only(), step);
     let step = (ctx.wall_ms / every.as_secs_f64() / 1000.0).floor();
     let index = if step.is_finite() {
         step.rem_euclid(count as f64) as usize
@@ -65,8 +90,8 @@ pub(super) fn rising_wait(ms: f64) -> Duration {
     glyphs::millis((1000.0 - into).max(1.0))
 }
 
-/// Snaps a 1 Hz clock wait to the next active motion grid tick (`120 ms` focused / `500 ms` unfocused) while a
-/// spinner is active so the clock and spinner share wakeups.
+/// Snaps a 1 Hz clock wait to the next active motion grid tick while a spinner is active so the clock and spinner
+/// share wakeups.
 pub(super) fn snap_clock_to_motion(wall_ms: f64, wait: Duration, focused: bool) -> Duration {
     glyphs::snap_to_grid(
         wall_ms,
@@ -95,7 +120,7 @@ pub(super) fn decor_cadence(ctx: &Ctx<'_>, model: &Model) -> Option<Duration> {
     let every = if model.kind == Kind::Working && ctx.store.status.working_frames.is_some() {
         custom_interval(ctx)
     } else {
-        model.family.interval()
+        model_every(model)
     };
     moves.then(|| {
         glyphs::session_decor_every(ctx.focused, ctx.store.session.background_only(), every)

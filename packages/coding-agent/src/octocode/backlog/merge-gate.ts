@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { Backlog } from "./context.ts";
@@ -22,11 +22,57 @@ function outputRefs(item: Item): string[] {
 	return [...new Set(refs)];
 }
 
-/** Whether git still has `ref`: saved, not merged or discarded. */
+/** Runs a read-only git probe; returns true when it exits 0 and false on any non-zero exit (rethrows aborts). */
+async function gitOk(repoRoot: string, args: readonly string[], signal?: AbortSignal): Promise<boolean> {
+	try {
+		await run("git", ["-C", repoRoot, ...args], { timeout: GIT_TIMEOUT_MS, signal });
+		return true;
+	} catch {
+		signal?.throwIfAborted();
+		return false;
+	}
+}
+
+/** Reverse-applies `patch` with `--check`: whether the working tree of `repoRoot` already holds every change it makes. */
+function reverseApplies(repoRoot: string, patch: string, zeroContext = false, signal?: AbortSignal): Promise<boolean> {
+	const args = ["-C", repoRoot, "apply", "--reverse", ...(zeroContext ? ["--unidiff-zero"] : []), "--check", "-"];
+	return new Promise((resolve) => {
+		const child = spawn("git", args, {
+			stdio: ["pipe", "ignore", "ignore"],
+			...(signal ? { signal } : {}),
+		});
+		child.once("error", () => resolve(false));
+		child.once("close", (code) => resolve(code === 0));
+		child.stdin.on("error", () => {});
+		child.stdin.end(patch);
+	});
+}
+
+/** Whether every change of `ref` since its merge base with HEAD is already applied in the working tree. */
+async function refChangesInTree(repoRoot: string, ref: string, signal?: AbortSignal): Promise<boolean> {
+	const diff = async (extra: readonly string[]): Promise<string | undefined> => {
+		try {
+			const { stdout } = await run("git", ["-C", repoRoot, "diff", ...extra, "--binary", `HEAD...${ref}`], {
+				timeout: GIT_TIMEOUT_MS,
+				maxBuffer: 256 * 1024 * 1024,
+				signal,
+			});
+			return stdout;
+		} catch {
+			signal?.throwIfAborted();
+			return undefined;
+		}
+	};
+	const stdout = await diff([]);
+	if (stdout && (await reverseApplies(repoRoot, stdout, false, signal))) return true;
+	const zero = await diff(["-U0"]);
+	return !!zero && reverseApplies(repoRoot, zero, true, signal);
+}
+
+/** Whether git still has `ref` with unmerged changes not yet in HEAD or the working tree. */
 async function unmerged(repoRoot: string, item: Item, ref: string, signal?: AbortSignal): Promise<boolean> {
 	try {
 		await run("git", ["-C", repoRoot, "rev-parse", "--verify", "--quiet", ref], { timeout: GIT_TIMEOUT_MS, signal });
-		return true;
 	} catch (error) {
 		signal?.throwIfAborted();
 		// `--verify --quiet` exits 1 for a ref that does not exist; any other failure (git missing or stuck, not a repository) says nothing about the ref.
@@ -35,6 +81,14 @@ async function unmerged(repoRoot: string, item: Item, ref: string, signal?: Abor
 			`${item.ref} cannot be completed: git could not check whether its isolated change ${ref} is still unmerged (${errorMessage(error)}). Fix git, then retry.`,
 		);
 	}
+	const isAncestor = await gitOk(repoRoot, ["merge-base", "--is-ancestor", ref, "HEAD"], signal);
+	const emptyDiff = isAncestor || (await gitOk(repoRoot, ["diff", "--quiet", `HEAD...${ref}`], signal));
+	if (emptyDiff) {
+		await gitOk(repoRoot, ["update-ref", "-d", ref], signal);
+		return false;
+	}
+	if (await refChangesInTree(repoRoot, ref, signal)) return false;
+	return true;
 }
 
 /**
@@ -54,7 +108,7 @@ export async function checkMerged(
 	if (!pending.length) return refs;
 	const ids = pending.map((ref) => ref.slice(REF_PREFIX.length));
 	throw new BacklogError(
-		`${item.ref} is not done while its isolated change is unmerged (${pending.join(", ")}). Check live sessions with \`agent\` type \`coordinate\` action \`list\` and tell any that touch these files, then merge with action \`merge\` subagent \`${ids[0]}\` (a change already applied by hand only drops the ref) and verify; or discard work you replaced with action \`discard\` (asks the user), or close the item if the work is abandoned.`,
+		`${item.ref} is not done while its isolated change is unmerged (${pending.join(", ")}). Check live sessions with \`coordinate\` (\`action: "list"\`) and tell any that touch these files, then merge with \`coordinate\` (\`action: "merge"\`, \`id: "${ids[0]}"\`) (a change already applied by hand only drops the ref) and verify; or discard work you replaced with \`action: "discard"\` (asks the user), or close the item if the work is abandoned.`,
 	);
 }
 

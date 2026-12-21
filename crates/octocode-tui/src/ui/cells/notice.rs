@@ -26,7 +26,7 @@ use crate::ui::interact::{HoverStyle, Target};
 /// `NOTICE_FOLD_THRESHOLD`.
 pub const NOTICE_FOLD_ROWS: usize = 60;
 /// `RESPONSE_FOLD_THRESHOLD`, `RESPONSE_HEAD_LINES`, `RESPONSE_TAIL_LINES`.
-pub const RESPONSE_FOLD_ROWS: usize = 30;
+pub const RESPONSE_FOLD_ROWS: usize = 60;
 pub const RESPONSE_HEAD_ROWS: usize = 12;
 pub const RESPONSE_TAIL_ROWS: usize = 6;
 
@@ -47,6 +47,33 @@ pub fn expand_hint(ctx: &Ctx<'_>, verb: &str, command: &str) -> String {
         (true, false) => format!("({key} to {verb})"),
         (false, true) => format!("(click to {verb})"),
         (false, false) => String::new(),
+    }
+}
+
+/// Below this width the repeated expand hint shrinks to its key.
+const NARROW_HINT_WIDTH: u16 = 80;
+
+/// On a narrow screen `(ctrl+o or click to expand)` reads `(ctrl+o)`, leaving the row to the content.
+pub fn compact_expand_hints(lines: &mut [Line<'static>], width: u16) {
+    if width >= NARROW_HINT_WIDTH {
+        return;
+    }
+    for span in lines.iter_mut().flat_map(|line| line.spans.iter_mut()) {
+        let text = span.content.as_ref();
+        let Some(start) = text.rfind('(') else {
+            continue;
+        };
+        let hint = &text[start..];
+        let key = ["expand", "collapse"].into_iter().find_map(|verb| {
+            let hint = hint.strip_suffix(&format!(" to {verb})"))?;
+            Some(hint.strip_suffix(" or click").unwrap_or(hint))
+        });
+        if let Some(key) = key
+            && key.len() > 1
+            && !key.starts_with("(click")
+        {
+            span.content = format!("{}{key})", &text[..start]).into();
+        }
     }
 }
 
@@ -288,6 +315,12 @@ pub fn fold(
             remap(block.row).map(|row| PlacedBlock { row, ..block })
         })
         .collect();
+    let opaque_rows = layout
+        .opaque_rows
+        .iter()
+        .filter_map(|&row| remap(row))
+        .collect();
+    compact_expand_hints(&mut lines, width);
     CellLayout {
         lines,
         blocks,
@@ -295,7 +328,7 @@ pub fn fold(
         animated: None,
         breaks,
         chrome_cols,
-        opaque_rows: Vec::new(),
+        opaque_rows,
         clipped_head_lines: 0,
         regions_sorted_len: None,
     }
@@ -910,6 +943,32 @@ mod tests {
         for row in continued {
             assert!(row.starts_with("     "), "{row:?}");
         }
+    }
+
+    #[test]
+    fn a_folded_reply_keeps_its_visible_code_headers_opaque() {
+        let store = Store::new();
+        let (cell, _) = notice_cell(NoticeLevel::Info, "x");
+        let lines: Vec<Line<'static>> = (0..100).map(|i| Line::from(format!("row {i}"))).collect();
+        let mut layout = CellLayout::from_lines(lines);
+        layout.opaque_rows = vec![3, 50, 97];
+        let folded = with_ctx(&store, |ctx| fold(layout, &cell.id, ctx, false, 30, 80));
+        let tail_start = 100 - RESPONSE_TAIL_ROWS;
+        assert_eq!(
+            folded.opaque_rows,
+            vec![3, 97 - tail_start + RESPONSE_HEAD_ROWS + 1],
+            "the hidden middle header drops, the visible ones follow their rows"
+        );
+    }
+
+    #[test]
+    fn narrow_widths_shorten_the_expand_hint_to_its_key() {
+        let mut lines = vec![Line::from("   ⎿  42 passed (ctrl+o or click to expand)")];
+        compact_expand_hints(&mut lines, 60);
+        assert_eq!(text_of(&lines[0]), "   ⎿  42 passed (ctrl+o)");
+        let mut wide = vec![Line::from("a (ctrl+o or click to expand)")];
+        compact_expand_hints(&mut wide, 80);
+        assert_eq!(text_of(&wide[0]), "a (ctrl+o or click to expand)");
     }
 
     #[test]

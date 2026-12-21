@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONFIG_DIR_NAME } from "../../src/config.ts";
 import { sensitiveReason } from "../../src/configuration/sensitive.ts";
@@ -116,14 +117,35 @@ describe("configuration tool approval", () => {
 		expect(confirm.mock.calls[0][1]).not.toContain(secret);
 	});
 
-	it("refuses workspace scope when the folder is untrusted, after the user approves", async () => {
+	it("refuses workspace scope when the folder is untrusted without prompting, and sets isError", async () => {
 		const { run } = setup("workspace", { trusted: false });
-		const { text } = await run(
+		const { text, confirm } = await run(
 			{ op: "set", id: "retry.maxRetries", value: 2, scope: "workspace" },
 			{ confirms: [true] },
 		);
 		expect(text).toMatch(/Refused/);
+		expect(confirm).not.toHaveBeenCalled();
 		expect(fs.existsSync(projectSettingsFile(sandbox))).toBe(false);
+	});
+
+	it("prevalidates invalid settings before confirm and redacts secrets in get and list", async () => {
+		const secret = "sk-proj-abc123def456ghi789jkl012mno345pqr678";
+		fs.mkdirSync(path.join(sandbox.cwd, CONFIG_DIR_NAME), { recursive: true });
+		fs.writeFileSync(projectSettingsFile(sandbox), JSON.stringify({ customPrompt: `Bearer ${secret}` }));
+		const { tools, run } = setup();
+		const invalid = await tools
+			.get("configuration")
+			.execute("call", { op: "set", id: "retry.maxRetries", value: "not-a-number" }, undefined, undefined, {
+				cwd: sandbox.cwd,
+				hasUI: true,
+				isProjectTrusted: () => true,
+				ui: { confirm: vi.fn(async () => true) },
+			});
+		expect(invalid.isError).toBe(true);
+		const got = await run({ op: "get", id: "customPrompt" });
+		expect(got.text).not.toContain(secret);
+		const listed = await run({ op: "list", id: "customPrompt" });
+		expect(listed.text).not.toContain(secret);
 	});
 
 	it("writes the workspace file when the folder is trusted", async () => {

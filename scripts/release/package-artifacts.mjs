@@ -27,8 +27,8 @@ function packPackages(packages, tarballDirectory) {
 	for (const pkg of packages) {
 		const sourceManifest = JSON.parse(readFileSync(join(pkg.directory, "package.json"), "utf8"));
 		if (sourceManifest.name !== pkg.name) throw new Error(`Unexpected package name in ${pkg.directory}`);
-		// The same dependencies a registry consumer gets: what the bundle compiled in is not installed separately.
-		const packageJson = publishedManifest(sourceManifest);
+		// The same dependencies a registry consumer gets, minus remote optional platform packages (local builds bundle dist/native/rust).
+		const packageJson = publishedManifest(sourceManifest, { platformVersions: {} });
 		let output = execNpmSync(["pack", "--ignore-scripts", "--json", "--pack-destination", tarballDirectory], {
 			cwd: pkg.directory,
 			encoding: "utf8",

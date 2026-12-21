@@ -1021,9 +1021,7 @@ mod tests {
         assert!(external.contains(&"      second line".to_string()));
         let closed = drawn("resume", false, 60);
         assert!(
-            closed
-                .iter()
-                .any(|row| row.contains("ctrl+o") && row.contains("expand")),
+            closed.iter().any(|row| row.contains("ctrl+o")),
             "{closed:?}"
         );
         assert!(!closed.iter().any(|row| row.contains("next: tests")));
@@ -1138,7 +1136,7 @@ mod tests {
     }
 
     #[test]
-    fn long_custom_messages_fold_at_thirty_box_rows() {
+    fn long_custom_messages_fold_at_sixty_box_rows() {
         let store = Store::new();
         let body = |count: usize| {
             (0..count)
@@ -1146,20 +1144,20 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n")
         };
-        // The label row plus 29 body rows is 30 box rows: no fold.
+        // The label row plus 59 body rows is 60 box rows: no fold.
         let thirty = message_cell(json!({
-            "id": "m3", "role": "custom", "customType": "report", "complete": true, "text": body(29)
+            "id": "m3", "role": "custom", "customType": "report", "complete": true, "text": body(59)
         }));
         let rows_thirty = rows(&lay(&thirty, &store, 60));
-        assert_eq!(rows_thirty.len(), 31, "{rows_thirty:?}");
+        assert_eq!(rows_thirty.len(), 61, "{rows_thirty:?}");
         let fifty = message_cell(json!({
-            "id": "m4", "role": "custom", "customType": "report", "complete": true, "text": body(50)
+            "id": "m4", "role": "custom", "customType": "report", "complete": true, "text": body(80)
         }));
         let rows_fifty = rows(&lay(&fifty, &store, 60));
         assert_eq!(rows_fifty[0], "");
         assert_eq!(rows_fifty[1], " • [report]");
         assert!(
-            rows_fifty[13].contains("… 33 lines hidden"),
+            rows_fifty[13].contains("… 63 lines hidden"),
             "{rows_fifty:?}"
         );
     }

@@ -314,7 +314,7 @@ describe("the Cursor route", () => {
 
 	it("refuses a write task in the session's folder before any CLI starts", () => {
 		expect(() => resolve("cursor", false)).toThrow(
-			/cursor cannot run this task headless: .*own worktree.*isolate: true/,
+			/cursor cannot run this task headless: .*own worktree.*isolate: "worktree"/,
 		);
 	});
 

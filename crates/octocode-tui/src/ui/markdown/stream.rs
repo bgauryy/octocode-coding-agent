@@ -2,10 +2,12 @@
 //! tail, and show the partial last line as plain text. `StreamCache` keeps the rows of the stable prefix (everything up
 //! to the last blank line that ends a plain paragraph, heading or closed fence) so a delta renders only what follows it.
 
+#[cfg(test)]
 use std::sync::Arc;
 
 use ratatui::style::Style;
 
+#[cfg(test)]
 use super::inline::Row;
 use super::{Options, append_rows, context, render_rows};
 use crate::ui::cells::CellLayout;
@@ -363,12 +365,15 @@ pub struct StreamCache {
     scan: Scan,
     /// Bytes of the source the prefix layout covers.
     prefix_len: usize,
-    /// Cached prefix rows shared via `Arc<[Row]>`.
+    /// Cached prefix rows shared via `Arc<[Row]>` (inspected by stream-cache tests).
+    #[cfg(test)]
     prefix_rows: Arc<[Row]>,
     /// The stable prefix's rows, laid out.
     prefix: CellLayout,
 }
 
+// `#[cfg(test)] prefix_rows: Arc<[Row]>` has no `Default`, so non-test builds need the lint silenced.
+#[allow(clippy::derivable_impls)]
 impl Default for StreamCache {
     fn default() -> Self {
         Self {
@@ -376,6 +381,7 @@ impl Default for StreamCache {
             scanned: String::new(),
             scan: Scan::default(),
             prefix_len: 0,
+            #[cfg(test)]
             prefix_rows: Arc::from([]),
             prefix: CellLayout::default(),
         }
@@ -392,7 +398,10 @@ impl StreamCache {
         self.scanned.clear();
         self.scan = Scan::default();
         self.prefix_len = 0;
-        self.prefix_rows = Arc::from([]);
+        #[cfg(test)]
+        {
+            self.prefix_rows = Arc::from([]);
+        }
         self.prefix = CellLayout::default();
     }
 
@@ -445,16 +454,22 @@ pub fn render_cached(
     let boundary = cache.scan.boundary(source);
     if boundary < cache.prefix_len {
         cache.prefix_len = 0;
-        cache.prefix_rows = Arc::from([]);
+        #[cfg(test)]
+        {
+            cache.prefix_rows = Arc::from([]);
+        }
         cache.prefix = CellLayout::default();
     }
     if boundary > cache.prefix_len {
         let segment = &source[cache.prefix_len..boundary];
         let rows = render_rows(&cx, segment, content, base, options);
-        let mut combined = Vec::with_capacity(cache.prefix_rows.len() + rows.len());
-        combined.extend(cache.prefix_rows.iter().cloned());
-        combined.extend(rows.iter().cloned());
-        cache.prefix_rows = Arc::from(combined);
+        #[cfg(test)]
+        {
+            let mut combined = Vec::with_capacity(cache.prefix_rows.len() + rows.len());
+            combined.extend(cache.prefix_rows.iter().cloned());
+            combined.extend(rows.iter().cloned());
+            cache.prefix_rows = Arc::from(combined);
+        }
         append_rows(&mut cache.prefix, rows, indent);
         cache.prefix_len = boundary;
     }

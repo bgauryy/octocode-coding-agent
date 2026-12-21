@@ -43,6 +43,33 @@ const MOVED: u16 = HINTS_PRIORITY + 1;
 const HOST_STEP_SEPARATOR: &str = " · ▶ ";
 /// Host protocol separator inside status strings (`2 agents · 1 bash`).
 const HOST_STATUS_SEPARATOR: &str = " · ";
+/// Host protocol warning mark inside `chip.counters` (`12 actions · 2 ⚠`).
+const HOST_WARN_MARK: &str = "⚠";
+
+/// First segment of a `keys::RUNNING` status string (`2 agents · 1 bash` -> `2 agents`).
+pub(super) fn running_short(full: &str) -> &str {
+    full.split(HOST_STATUS_SEPARATOR).next().unwrap_or("")
+}
+
+/// Compact `(middle, short)` forms of a `keys::BACKLOG` status (`tasks: 4 active · 5 todo` -> `tasks: 4 active`, `4 active`).
+pub(super) fn backlog_forms(full: &str) -> (Option<&str>, Option<&str>) {
+    let first = full.split(HOST_STATUS_SEPARATOR).next().unwrap_or("");
+    let bare = first.strip_prefix("tasks: ").unwrap_or(first);
+    let middle = (first != full).then_some(first);
+    let short = (bare != full && Some(bare) != middle).then_some(bare);
+    (middle, short)
+}
+
+/// Routine `"N action(s)"` counters stay silent; only warnings, blocks or denials show.
+fn has_counter_alert(counters: &str) -> bool {
+    if counters.contains(HOST_WARN_MARK) || counters.contains(glyphs::set().warning) {
+        return true;
+    }
+    let lower = counters.to_ascii_lowercase();
+    ["warn", "block", "deni", "deny", "refus"]
+        .iter()
+        .any(|word| lower.contains(word))
+}
 /// Alert rows below the two base lines.
 const ALERT_ROWS: usize = 2;
 
@@ -137,7 +164,7 @@ fn identity_parts(paint: &Paint<'_>, state: &FooterView, width: u16) -> Vec<Part
             state
                 .kind
                 .as_deref()
-                .filter(|kind| !kind.is_empty())
+                .filter(|kind| !matches!(*kind, "" | "API key" | "account"))
                 .map(|kind| vec![paint.span(Token::Muted, kind.to_string())])
                 .unwrap_or_default(),
             5,
@@ -184,6 +211,17 @@ fn detail_parts(paint: &Paint<'_>, state: &FooterView, statuses: &Statuses<'_>) 
     if steps_count != steps {
         steps_part = steps_part.short(statuses.spans(keys::STEPS, Some(steps_count)));
     }
+    let backlog = statuses.text(keys::BACKLOG);
+    let (backlog_mid, backlog_short) = backlog_forms(&backlog);
+    let mut backlog_part = Part::new(statuses.spans(keys::BACKLOG, None), 25)
+        .later(42)
+        .details();
+    if let Some(mid) = backlog_mid {
+        backlog_part = backlog_part.middle(statuses.spans(keys::BACKLOG, Some(mid.to_string())));
+    }
+    if let Some(short) = backlog_short {
+        backlog_part = backlog_part.short(statuses.spans(keys::BACKLOG, Some(short.to_string())));
+    }
     let github = github_part(paint, state.github_token, glyphs::set());
     let speed = statuses.text(keys::SPEED);
     let mut others: Vec<&StatusEntry> = statuses
@@ -194,9 +232,7 @@ fn detail_parts(paint: &Paint<'_>, state: &FooterView, statuses: &Statuses<'_>) 
     others.sort_by(|a, b| a.key.cmp(&b.key));
     let mut details: Vec<Part> = vec![
         steps_part,
-        Part::new(statuses.spans(keys::BACKLOG, None), 20)
-            .keep()
-            .short(vec![paint.span(Token::Dim, "/web")]),
+        backlog_part,
         github,
         // The speed of the last run: hidden while the next one works.
         Part::new(
@@ -256,7 +292,9 @@ pub fn build(
     let counters = state
         .chip
         .as_ref()
-        .map(|chip| chip.counters.clone())
+        .map(|chip| chip.counters.as_str())
+        .filter(|text| has_counter_alert(text))
+        .map(ToOwned::to_owned)
         .unwrap_or_default();
 
     let mut running_part = Part::new(
@@ -336,14 +374,16 @@ pub fn build(
     let identity = identity_parts(paint, state, width);
     let details = detail_parts(paint, state, &statuses);
 
-    // A detail line 1 dropped whole moves to line 2 into room only the hints held.
+    // A detail line 1 dropped whole moves to line 2 into room only the hints held,
+    // preserving relative priority within `MOVED..=9` (above hints, below every line-2 detail).
     let moved: Vec<Part> = top
         .dropped
         .iter()
         .cloned()
         .map(|mut part| {
-            part.priority = MOVED;
-            part.later = Some(MOVED);
+            let rank = MOVED + (part.priority.min(99) * 6 / 99);
+            part.priority = rank;
+            part.later = Some(rank);
             part.floor = None;
             part.keep = false;
             part.spills = false;
@@ -484,10 +524,18 @@ pub fn effective_state_with_light(
     }
 }
 
-/// The statuses the host sent in `host.footer`, without the empty ones.
+/// The statuses the host sent in `host.footer`, without the empty ones, plus any transient
+/// client-side optimistic status (e.g. model/thinking switch in flight).
 pub fn footer_statuses(ctx: &Ctx<'_>) -> Vec<StatusEntry> {
     let mut statuses = ctx.store.session.footer.statuses.clone();
     statuses.retain(|entry| !entry.text.is_empty());
+    if let Some(text) = ctx.store.status.optimistic_text() {
+        statuses.push(StatusEntry {
+            key: crate::store::status::OPTIMISTIC_STATUS_KEY.to_string(),
+            text: text.to_string(),
+            tone: Some(StatusTone::Accent),
+        });
+    }
     statuses
 }
 
@@ -532,24 +580,14 @@ pub fn footer_lines_with_light(
     build(&paint, &state, ctx.store.session.branch(), &statuses, width)
 }
 
-/// The GitHub sign-in mark, in the marks of the active glyph set.
+/// Healthy GitHub auth stays silent; only a missing token (`Some(false)`) warns, in the active glyph set.
 fn github_part(paint: &Paint<'_>, token: Option<bool>, set: &glyphs::GlyphSet) -> Part {
     match token {
-        None => Part::empty(0),
-        Some(true) => Part::new(
-            vec![paint.span(
-                state_token(&crate::protocol::UiState::Done),
-                format!("{} GitHub", set.state(&crate::protocol::UiState::Done)),
-            )],
-            30,
-        ),
+        None | Some(true) => Part::empty(0),
         Some(false) => Part::new(
             vec![paint.span(
                 state_token(&crate::protocol::UiState::Failed),
-                format!(
-                    "{} GitHub token",
-                    set.state(&crate::protocol::UiState::Failed)
-                ),
+                format!("{} no GitHub", set.state(&crate::protocol::UiState::Failed)),
             )],
             60,
         )
@@ -641,20 +679,19 @@ mod tests {
                 .map(|span| span.content.to_string())
                 .collect()
         };
-        assert_eq!(
-            shown(Some(true), &ascii),
-            format!("{} GitHub", ascii.state(&crate::protocol::UiState::Done))
-        );
+        assert!(shown(None, &ascii).is_empty());
+        assert!(shown(Some(true), &ascii).is_empty());
+        assert!(shown(Some(true), &glyphs::GlyphSet::unicode()).is_empty());
         assert_eq!(
             shown(Some(false), &ascii),
             format!(
-                "{} GitHub token",
+                "{} no GitHub",
                 ascii.state(&crate::protocol::UiState::Failed)
             )
         );
         assert_ne!(
-            shown(Some(true), &ascii),
-            shown(Some(true), &glyphs::GlyphSet::unicode())
+            shown(Some(false), &ascii),
+            shown(Some(false), &glyphs::GlyphSet::unicode())
         );
     }
 
@@ -690,8 +727,28 @@ mod tests {
         assert!(rows[1].contains("subscription"));
         assert!(rows[1].contains("fix login"));
         assert!(rows[1].contains("1 compaction"));
-        assert!(rows[1].contains("✓ GitHub"));
+        assert!(!rows[1].contains("GitHub"));
+        assert!(!rows[1].contains("/web"));
         assert!(rows[1].trim_end().ends_with("/model · /resume"));
+    }
+
+    #[test]
+    fn routine_auth_kinds_and_action_counts_stay_silent() {
+        let theme = Theme::octocode_dark(ColorMode::TrueColor);
+        let mut view = state();
+        view.state.chip.as_mut().unwrap().counters = "299 actions".to_string();
+        for routine in ["API key", "account"] {
+            view.state.kind = Some(routine.to_string());
+            let rows = text(&build(&paint(&theme), &view, Some("main"), &[], 200));
+            assert!(!rows[0].contains("299 actions"), "{rows:?}");
+            assert!(!rows[1].contains("299 actions"), "{rows:?}");
+            assert!(!rows[1].contains(routine), "{routine}: {rows:?}");
+        }
+        for notable in ["subscription", "CLI", "local"] {
+            view.state.kind = Some(notable.to_string());
+            let rows = text(&build(&paint(&theme), &view, Some("main"), &[], 200));
+            assert!(rows[1].contains(notable), "{notable}: {rows:?}");
+        }
     }
 
     #[test]
@@ -826,7 +883,11 @@ mod tests {
         state.github_token = Some(false);
         let statuses = vec![
             status(keys::STEPS, "2/5 · ▶ B-12 write the docs", None),
-            status(keys::BACKLOG, "backlog 3 open", Some(StatusTone::Muted)),
+            status(
+                keys::BACKLOG,
+                "tasks: 4 active · 5 todo",
+                Some(StatusTone::Muted),
+            ),
             status(keys::SPEED, "42 tok/s", None),
             status(keys::TIMERS, "timers $0.02", None),
             status("octocode-zeta", "zeta on", None),
@@ -835,8 +896,8 @@ mod tests {
         let wide = text(&build(&paint(&theme), &state, None, &statuses, 240));
         for part in [
             "2/5 · ▶ B-12 write the docs",
-            "backlog 3 open",
-            "✗ GitHub token",
+            "tasks: 4 active · 5 todo",
+            "✗ no GitHub",
             "42 tok/s",
             "timers $0.02",
         ] {
@@ -855,7 +916,7 @@ mod tests {
             let rows = text(&build(&paint(&theme), &state, None, &statuses, width));
             assert!(!rows[1].contains("write the docs"), "{width}: {rows:?}");
             assert!(rows[1].contains("2/5"), "{width}: {rows:?}");
-            assert!(!rows[1].contains("GitHub token"), "{width}: {rows:?}");
+            assert!(!rows[1].contains("no GitHub"), "{width}: {rows:?}");
         }
     }
 
@@ -948,5 +1009,83 @@ mod tests {
                 assert!(line_width(line) <= usize::from(width), "{width}");
             }
         }
+    }
+
+    #[test]
+    fn running_agents_and_bash_survive_at_standard_width_and_moved_parts_keep_relative_rank() {
+        let theme = Theme::octocode_dark(ColorMode::TrueColor);
+        let statuses = vec![
+            status(keys::RUNNING, "2 agents · 1 bash", Some(StatusTone::Accent)),
+            status(keys::HOOKS, "Waiting for SessionStart hooks", None),
+        ];
+        // At 100 cols (standard), low-signal chrome shrinks before `2 agents · 1 bash` collapses.
+        let std_rows = text(&build(
+            &paint(&theme),
+            &state(),
+            Some("main"),
+            &statuses,
+            100,
+        ));
+        assert!(
+            std_rows[0].contains("2 agents · 1 bash"),
+            "standard 100-col footer should keep both agents and bash visible: {std_rows:?}"
+        );
+        // At 60 cols (narrow), high-signal floors survive cleanly.
+        let narrow_rows = text(&build(
+            &paint(&theme),
+            &state(),
+            Some("main"),
+            &statuses,
+            60,
+        ));
+        assert!(narrow_rows[0].contains("2 agents"), "{narrow_rows:?}");
+        assert!(narrow_rows[0].contains("ctx 34%"), "{narrow_rows:?}");
+        assert!(narrow_rows[0].contains("Σ ≈$1.24"), "{narrow_rows:?}");
+        assert!(narrow_rows[1].contains(":high"), "{narrow_rows:?}");
+    }
+
+    #[test]
+    fn optimistic_model_and_thinking_status_renders_in_footer_until_cleared() {
+        use crate::protocol::{CommandBody, RpcCommand, ThinkingLevel};
+        use crate::store::{Outgoing, Store};
+        let mut store = Store::new();
+        let theme = Theme::octocode_dark(ColorMode::TrueColor);
+        let now = std::time::Instant::now();
+
+        store
+            .status
+            .note_outgoing(&Outgoing::App(CommandBody::SetModel {
+                provider: "openai".into(),
+                model_id: "gpt-5.4".into(),
+                persist: false,
+                scope: None,
+            }));
+        let ctx = Ctx::new(&store, &theme, now, 0.0);
+        let rows = text(&footer_lines(&ctx, 140));
+        assert!(
+            rows.iter()
+                .any(|r| r.contains("Switching to openai/gpt-5.4…")),
+            "{rows:?}"
+        );
+
+        store
+            .status
+            .note_outgoing(&Outgoing::Rpc(RpcCommand::SetThinkingLevel {
+                level: ThinkingLevel::High,
+            }));
+        let ctx = Ctx::new(&store, &theme, now, 0.0);
+        let rows = text(&footer_lines(&ctx, 140));
+        assert!(
+            rows.iter().any(|r| r.contains("Thinking: high…")),
+            "{rows:?}"
+        );
+
+        store.status.clear_optimistic();
+        let ctx = Ctx::new(&store, &theme, now, 0.0);
+        let rows = text(&footer_lines(&ctx, 140));
+        assert!(
+            rows.iter().all(|r| !r.contains("Thinking: high…")),
+            "{rows:?}"
+        );
     }
 }

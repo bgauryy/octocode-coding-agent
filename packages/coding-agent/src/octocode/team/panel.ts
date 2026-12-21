@@ -15,7 +15,8 @@ import { ActivityHold } from "./panel/hold.ts";
 import { widgetLines } from "./panel/layout.ts";
 import { teamMarks } from "./panel/marks.ts";
 import { type Moving, PanelMotion } from "./panel/motion.ts";
-import { buildStructuredWidget } from "./panel/structured.ts";
+import { buildStructuredWidget, indexStructuredRows } from "./panel/structured.ts";
+import { PanelTelemetryCache } from "./panel/telemetry.ts";
 import { nextMinuteDelay } from "./panel/work.ts";
 import { TeamOutage } from "./panel/outage.ts";
 import { withEndpoints } from "./endpoint.ts";
@@ -24,10 +25,7 @@ import type { Team } from "./session.ts";
 
 export { trafficRow, widgetLines };
 
-/** The panel widget's key. The widget is static text only: its rows are pure in (members, width, now), so repainting never moves the transcript. */
 const WIDGET_KEY = "octocode-agents";
-
-/** Modes whose host renders the below-editor `octocode-agents` widget. */
 const drawsWidget = (ctx: FeatureContext): boolean => ctx.mode === "tui" || ctx.mode === "terminal-client";
 
 /** Syncs the below-editor `octocode-agents` widget, running-work rows, and footer status with the team ticker. */
@@ -36,19 +34,16 @@ export class AgentsView {
 	private members: Member[] = [];
 	private traffic: Traffic[] = [];
 	private readonly finished: FinishedTracker;
-	/** The activity lines as drawn: a thought held briefly, a running bash command kept until the next tool. */
 	private readonly hold = new ActivityHold();
-	/** Says a team database failure and its recovery in the messages list; the footer keeps only the short state. */
+	private readonly telemetry = new PanelTelemetryCache();
 	private readonly outage = new TeamOutage();
 	private shown = false;
-	/** Agents whose detail line is open (a left click on any of their rows toggles it). */
 	private readonly expanded = new Set<string>();
-	/** Last footer text sent: an unchanged one is not sent again on every tick. */
+	private rowIds = new Map<number, string>();
+	private unclick: (() => void) | undefined;
 	private status: string | undefined;
 	private render: (() => void) | undefined;
-	/** Bumped whenever the roster, traffic, work rows or open details change: a frame with the same stamp reuses its rows. */
 	private revision = 0;
-	/** Repaints once a second on the animation clock while an agent works or any work row runs, and not otherwise. */
 	private readonly motion = new PanelMotion(
 		(now) => [
 			...teamMarks(this.members, this.traffic, this.team.id, this.finished.finished, now),
@@ -70,22 +65,15 @@ export class AgentsView {
 		(now) => nextMinuteDelay(this.workItems(), now),
 		() => this.ctx?.mode !== "terminal-client",
 	);
-	/** This session's live subagents as of the last team read. */
 	private liveIds = new Set<string>();
-	/** Live team rows from the latest successful refresh, used when unlisted work changes between polls. */
 	private liveSnapshot: Member[] = [];
-	/** The footer's typed counts last sent. */
 	private runningStatus: string | undefined;
 	private unwork: (() => void) | undefined;
 	private ctx: FeatureContext | undefined;
-	/** True while `paint` runs: the count it publishes must not start a second paint. */
 	private painting = false;
-
 	private readonly team: Team;
 	private readonly work: RunningWork;
-	/** Where this session's footer reads the live descendants it adds to `Σ` (`liveAgentsOf` the session's setup). */
 	private readonly live: LiveAgentsStore;
-	/** Publishes live, unlisted and wave-retained finished subagents to the working-line checklist. */
 	private readonly waveChecklist: WaveChecklist;
 
 	constructor(
@@ -122,15 +110,20 @@ export class AgentsView {
 			return;
 		}
 		this.unwatch = this.team.watch(() => this.paint(ctx));
+		// The client draws the structured widget itself and reports a click on an agent row by its `lineIndex`.
+		if (ctx.ui.setStatusWidgets && ctx.ui.onClientEvent) {
+			this.unclick = ctx.ui.onClientEvent((event) => {
+				if (event.type === "widget.click" && event.key === WIDGET_KEY) this.clicked(ctx, event.line);
+			});
+		}
 	}
 
-	/** Without a widget: follows the team's live agents for the footer count. */
 	private track(ctx: FeatureContext): void {
-		const { members, error, retrying } = this.team.view;
+		const { members, traffic, error, retrying } = this.team.view;
 		this.members = members;
+		this.traffic = traffic;
 		this.refreshLive(error);
 		this.showRunning(ctx);
-		// No widget names this session or shows the outage, so the footer's team status does (as `paint` does with none).
 		if (error) this.setStatus(ctx, retrying ? "team retrying" : "team off", retrying ? "warning" : "error");
 		else this.setStatus(ctx, this.team.id ? `${terminalMainMark()} ${safe(this.team.id, 64)}` : undefined, "muted");
 	}
@@ -147,7 +140,10 @@ export class AgentsView {
 	}
 
 	private publishChecklist(now: number): void {
-		this.waveChecklist.publish(this.liveSnapshot, this.unlisted(), now);
+		if (this.ctx?.ui.setStatusWidgets) return;
+		const held = this.hold.apply(this.liveSnapshot, now);
+		const snap = this.telemetry.snapshot(this.team, this.ctx, held, this.expanded, this.hold.thoughtsSnapshot());
+		this.waveChecklist.publish(held, this.unlisted(), now, snap, this.traffic);
 	}
 
 	/** This session's live agents: a finished parent still links its running children, as the roster draws them. */
@@ -224,6 +220,9 @@ export class AgentsView {
 		this.unwatch = undefined;
 		this.unwork?.();
 		this.unwork = undefined;
+		this.unclick?.();
+		this.unclick = undefined;
+		this.rowIds = new Map();
 		this.motion.dispose();
 		this.ctx = undefined;
 		this.liveIds = new Set();
@@ -246,6 +245,7 @@ export class AgentsView {
 		this.traffic = [];
 		this.finished.clear();
 		this.hold.clear();
+		this.telemetry.clear();
 		this.expanded.clear();
 		this.outage.reset();
 	}
@@ -268,6 +268,33 @@ export class AgentsView {
 		} catch {
 			// The session was replaced.
 		}
+	}
+
+	/** Sends the structured widget (`host.widgets`) and keeps which agent each clickable row's `lineIndex` names. */
+	private sendStructured(ctx: FeatureContext, now: number): void {
+		const held = this.hold.apply(this.members, now);
+		const snap = this.telemetry.snapshot(this.team, ctx, held, this.expanded, this.hold.thoughtsSnapshot());
+		const agents = buildStructuredWidget(
+			held,
+			this.workItems(),
+			this.team.id,
+			this.traffic,
+			this.finished.finished,
+			now,
+			this.expanded,
+			snap,
+		);
+		this.rowIds = indexStructuredRows(agents);
+		ctx.ui.setStatusWidgets?.({ agents });
+	}
+
+	/** A click on a structured agent row opens or closes its detail lines, then repaints. */
+	private clicked(ctx: FeatureContext, line: number): void {
+		const id = this.rowIds.get(line);
+		if (id === undefined) return;
+		if (!this.expanded.delete(id)) this.expanded.add(id);
+		this.revision++;
+		this.paint(ctx);
 	}
 
 	/** Mounts the widget when it is not shown; true when this call mounted it. */
@@ -321,23 +348,12 @@ export class AgentsView {
 			const hasWork = this.workItems().length > 0;
 			this.showRunning(ctx, teamVisible);
 			if (error) {
-				// A foreign database turns the team off for this session; a locked one is retried on the next tick.
-				// Either way the widget keeps its state, and mounts once a read succeeds. The footer shows the state; the
-				// error itself went to the messages list above. Running work that needs no team still shows.
+				// Keep widget state across transient DB locks; running work that needs no team still renders.
 				this.setStatus(ctx, retrying ? "team retrying" : "team off", retrying ? "warning" : "error");
 				if (hasWork) {
 					if (ctx.ui.setStatusWidgets) {
 						this.shown = true;
-						ctx.ui.setStatusWidgets({
-							agents: buildStructuredWidget(
-								this.hold.apply(this.members, now),
-								this.workItems(),
-								this.team.id,
-								this.traffic,
-								this.finished.finished,
-								now,
-							),
-						});
+						this.sendStructured(ctx, now);
 					} else if (this.mount(ctx)) {
 						this.render?.();
 					}
@@ -355,16 +371,7 @@ export class AgentsView {
 			if (ctx.ui.setStatusWidgets) {
 				this.shown = true;
 				this.motion.dispose();
-				ctx.ui.setStatusWidgets({
-					agents: buildStructuredWidget(
-						this.hold.apply(this.members, now),
-						this.workItems(),
-						this.team.id,
-						this.traffic,
-						this.finished.finished,
-						now,
-					),
-				});
+				this.sendStructured(ctx, now);
 				return;
 			}
 			const mounted = this.mount(ctx);

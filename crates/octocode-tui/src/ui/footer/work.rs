@@ -27,7 +27,7 @@ fn mark(set: &GlyphSet) -> &'static str {
     set.state(&crate::protocol::UiState::Done)
 }
 
-/// `✓ 3 files +1 ~2 −1 (+88 −12)`, then `✓3 +88−12`, then `✓3`.
+/// `✓ 1 file (+181 −0)` for a single change bucket, `✓ 3 files +1 ~2 (+88 −12)` for mixed buckets, then `✓3 +88−12`, then `✓3`.
 pub fn changes_part(paint: &Paint<'_>, state: &FooterState) -> Part {
     let Some(changes) = state.changes.as_ref() else {
         return Part::empty(priority::CHANGES);
@@ -38,7 +38,7 @@ pub fn changes_part(paint: &Paint<'_>, state: &FooterState) -> Part {
     }
     let set = glyphs::set();
     let minus = set.minus;
-    let buckets = [
+    let buckets: Vec<String> = [
         ("+", changes.added),
         ("~", changes.modified),
         (minus, changes.deleted),
@@ -46,8 +46,7 @@ pub fn changes_part(paint: &Paint<'_>, state: &FooterState) -> Part {
     .iter()
     .filter(|(_, n)| *n > 0)
     .map(|(sign, n)| format!("{sign}{n}"))
-    .collect::<Vec<_>>()
-    .join(" ");
+    .collect();
     let lines = format!("+{} {minus}{}", changes.plus, changes.minus);
     let head = paint.span(state_token(&UiState::Done), mark(set));
     let files = format!(" {total} file{}", if total == 1 { "" } else { "s" });
@@ -60,11 +59,12 @@ pub fn changes_part(paint: &Paint<'_>, state: &FooterState) -> Part {
             )
             .collect()
     };
-    let wide = line(vec![
-        (Token::Muted, files),
-        (Token::Dim, format!(" {buckets}")),
-        (Token::Dim, format!(" ({lines})")),
-    ]);
+    let mut wide_spans = vec![(Token::Muted, files)];
+    if buckets.len() >= 2 {
+        wide_spans.push((Token::Dim, format!(" {}", buckets.join(" "))));
+    }
+    wide_spans.push((Token::Dim, format!(" ({lines})")));
+    let wide = line(wide_spans);
     let middle = line(vec![
         (Token::Muted, total.to_string()),
         (
@@ -213,7 +213,17 @@ pub fn agents_part(paint: &Paint<'_>, state: &FooterState) -> Part {
     if agents.failed > 0 { part.keep() } else { part }
 }
 
-/// `◈ 1 ready to merge`, then `◈1 merge`: isolated results the user still has to land (`/agents merge <id>`).
+/// Exact span forms `merge_part` emits for `ready > 0` (`wide`, `middle`, `short`).
+pub fn merge_forms(ready: u32, set: &GlyphSet) -> [String; 3] {
+    let head = set.subagent;
+    [
+        format!("{head} {ready} unmerged (/agents)"),
+        format!("{head} {ready} unmerged"),
+        format!("{head}{ready}"),
+    ]
+}
+
+/// `◈ 1 unmerged (/agents)`, then `◈ 1 unmerged`, then `◈1`: isolated results to land via `/agents`.
 pub fn merge_part(paint: &Paint<'_>, state: &FooterState) -> Part {
     let Some(ready) = state
         .agents
@@ -223,16 +233,12 @@ pub fn merge_part(paint: &Paint<'_>, state: &FooterState) -> Part {
     else {
         return Part::empty(priority::MERGE_READY);
     };
-    let head = glyphs::set().subagent;
-    Part::new(
-        vec![paint.span(Token::Accent, format!("{head} {ready} ready to merge"))],
-        priority::MERGE_READY,
-    )
-    .short(vec![
-        paint.span(Token::Accent, format!("{head}{ready} merge")),
-    ])
-    .keep()
-    .details()
+    let [wide, middle, short] = merge_forms(ready, glyphs::set());
+    Part::new(vec![paint.span(Token::Accent, wide)], priority::MERGE_READY)
+        .middle(vec![paint.span(Token::Accent, middle)])
+        .short(vec![paint.span(Token::Accent, short)])
+        .keep()
+        .details()
 }
 
 #[cfg(test)]
@@ -320,7 +326,7 @@ mod tests {
             "✓ 3 files +1 ~2 (+88 −12)",
             "✓ 3 saved · report.md",
             "✓ 3 done ✗ 1 failed",
-            "◈ 1 ready to merge",
+            "◈ 1 unmerged (/agents)",
             "▸ 12 web · 31 read · 4 mcp",
         ] {
             assert!(wide.contains(want), "{want:?} in {wide:?}");
@@ -331,8 +337,34 @@ mod tests {
         println!(" 40: {}", row_one(&view, 40));
         // Narrow: what the user must act on stays, the research counts go first.
         let narrow = row_one(&view, 40);
-        assert!(narrow.contains("merge"), "{narrow:?}");
+        assert!(narrow.contains('◈'), "{narrow:?}");
         assert!(!narrow.contains("web"), "{narrow:?}");
+    }
+
+    #[test]
+    fn single_bucket_changes_omit_redundant_bucket_stutter() {
+        let mut view = view();
+        view.state.changes = Some(FooterChanges {
+            added: 1,
+            modified: 0,
+            deleted: 0,
+            plus: 181,
+            minus: 0,
+        });
+        let one = row_one(&view, 160);
+        assert!(one.contains("✓ 1 file (+181 −0)"), "{one:?}");
+        assert!(!one.contains("1 file +1"), "{one:?}");
+
+        view.state.changes = Some(FooterChanges {
+            added: 0,
+            modified: 3,
+            deleted: 0,
+            plus: 181,
+            minus: 12,
+        });
+        let same_kind = row_one(&view, 160);
+        assert!(same_kind.contains("✓ 3 files (+181 −12)"), "{same_kind:?}");
+        assert!(!same_kind.contains("3 files ~3"), "{same_kind:?}");
     }
 
     #[test]
@@ -343,7 +375,7 @@ mod tests {
         view.state.sources = None;
         let tight = row_one(&view, 34);
         assert!(tight.contains('✗'), "{tight:?}");
-        assert!(tight.contains("merge"), "{tight:?}");
+        assert!(tight.contains('◈'), "{tight:?}");
     }
 
     #[test]
@@ -357,7 +389,7 @@ mod tests {
             ..FooterAgents::default()
         });
         let row = row_one(&view, 120);
-        for absent in ["file", "saved", "▸", "done", "merge"] {
+        for absent in ["file", "saved", "▸", "done", "unmerged", "◈"] {
             assert!(!row.contains(absent), "{absent:?} in {row:?}");
         }
     }
@@ -387,7 +419,7 @@ mod tests {
             "3 saved",
             "3 done",
             "1 failed",
-            "ready to merge",
+            "& 1 unmerged (/agents)",
         ] {
             assert!(row.contains(want), "{want:?} in {row:?}");
         }

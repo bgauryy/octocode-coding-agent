@@ -169,8 +169,15 @@ fn apply_event(store: &mut Store, event: ApplicationEvent) -> Result<Vec<Effect>
             sync_wait_clock(store);
             sync_working(store, None);
         }
-        // The receipt of a command arrives as its `response`; the event carries nothing the client shows.
-        ApplicationEvent::CommandReceipt(_) => {}
+        ApplicationEvent::CommandReceipt(event) => {
+            if event.receipt.status == crate::protocol::ReceiptStatus::Failed
+                && let Some(message) = event.receipt.message.as_deref()
+                && !message.is_empty()
+            {
+                let _ = store.requests.take(&event.receipt.id);
+                store.notice(NoticeLevel::Error, message);
+            }
+        }
         ApplicationEvent::SessionUsage(event) => store.session.usage = Some(event.usage),
         // The footer's quota chip comes from `host.footer`.
         ApplicationEvent::SessionQuota(_) => {}

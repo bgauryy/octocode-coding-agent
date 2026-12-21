@@ -47,6 +47,11 @@ const MOVED = HINTS_PRIORITY + 1;
 
 const isAlert = (entry: StatusEntry | undefined) => entry?.tone === "error" || entry?.tone === "warning";
 
+const hasCounterAlert = (counters: string): boolean =>
+	counters.includes("⚠") ||
+	counters.includes(GLYPH.warning) ||
+	/\b(?:warn\w*|block\w*|deni\w*|deny|refus\w*)\b/i.test(counters);
+
 export function footerLines(
 	state: FooterState,
 	branch: string | null,
@@ -63,7 +68,8 @@ export function footerLines(
 	const running = text(OWN.running);
 	const firstCount = running.split(SEPARATOR)[0];
 	const team = statuses.get(OWN.team);
-	const counters = state.chip?.counters ?? "";
+	const rawCounters = state.chip?.counters ?? "";
+	const counters = hasCounterAlert(rawCounters) ? rawCounters : "";
 	const top = fitFooterZones(
 		{
 			left: [
@@ -132,8 +138,11 @@ export function footerLines(
 			later: 94,
 			keep: true,
 		},
-		// The provider's kind beside the model: the first part to go on a narrow terminal.
-		{ text: state.kind ? theme.fg("muted", state.kind) : "", priority: 5 },
+		// Only non-routine billing/runtime kinds (`subscription`, `CLI`, `local`) earn a slot; `API key` and `account` stay silent.
+		{
+			text: state.kind && state.kind !== "API key" && state.kind !== "account" ? theme.fg("muted", state.kind) : "",
+			priority: 5,
+		},
 		// Session names come from anywhere (RPC, other features); Octocode strips only newlines.
 		{ text: state.sessionName ? theme.fg("muted", plainRow(state.sessionName)) : "", priority: 50 },
 		{
@@ -150,6 +159,12 @@ export function footerLines(
 	const others = [...statuses]
 		.filter(([key]) => !(Object.values(OWN) as string[]).includes(key))
 		.sort(([a], [b]) => a.localeCompare(b));
+	const backlog = text(OWN.backlog);
+	const backlogFirst = backlog.split(SEPARATOR)[0] ?? "";
+	const backlogBare = backlogFirst.replace(/^tasks:\s*/, "");
+	const backlogMiddle = backlogFirst !== backlog ? status(OWN.backlog, backlogFirst) : undefined;
+	const backlogShort =
+		backlogBare !== backlog && backlogBare !== backlogFirst ? status(OWN.backlog, backlogBare) : undefined;
 	const details: FooterPart[] = [
 		{
 			text: status(OWN.steps),
@@ -158,17 +173,22 @@ export function footerLines(
 			keep: true,
 			details: true,
 		},
-		{ text: status(OWN.backlog), priority: 20, keep: true, short: theme.fg("dim", "/web") },
-		// Glyph and word, never colour alone: NO_COLOR still reads.
-		state.githubToken === undefined
-			? { text: "", priority: 0 }
-			: state.githubToken
-				? { text: theme.fg(STATE_COLOR.done, `${GLYPH.done} GitHub`), priority: 30 }
-				: {
-						text: theme.fg(STATE_COLOR.failed, `${GLYPH.failed} GitHub token`),
-						priority: 60,
-						short: theme.fg(STATE_COLOR.failed, `${GLYPH.failed} GitHub`),
-					},
+		{
+			text: status(OWN.backlog),
+			priority: 25,
+			later: 42,
+			details: true,
+			...(backlogMiddle ? { middle: backlogMiddle } : {}),
+			...(backlogShort ? { short: backlogShort } : {}),
+		},
+		// Healthy GitHub auth stays silent; only a missing token (`false`) warns, with glyph and word for NO_COLOR.
+		state.githubToken === false
+			? {
+					text: theme.fg(STATE_COLOR.failed, `${GLYPH.failed} no GitHub`),
+					priority: 60,
+					short: theme.fg(STATE_COLOR.failed, `${GLYPH.failed} GitHub`),
+				}
+			: { text: "", priority: 0 },
 		// The speed of the last run: hidden while the next one works.
 		{ text: text(OWN.speed) && !state.running ? theme.fg("dim", text(OWN.speed)) : "", priority: 10 },
 		// What judging timer conditions spent.

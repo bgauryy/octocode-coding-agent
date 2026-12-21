@@ -181,7 +181,7 @@ impl TextArea {
     ) -> (Vec<Line<'static>>, (usize, u16)) {
         let wrap = usize::from(width).saturating_sub(1).max(1);
         self.width.set(wrap);
-        let rows = self.buffer.visual_lines(wrap);
+        let rows = self.buffer.visual_lines_arc(wrap);
         let (row, column) = self.buffer.cursor_cell(wrap);
         let max_rows = max_rows.max(1);
         let top = (row + 1).saturating_sub(max_rows);

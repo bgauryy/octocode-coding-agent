@@ -956,7 +956,7 @@ fn resolved_text<'a>(
 ) -> &'a str {
     full.and_then(|asset| ctx.store.transcript.assets.get(&asset.id))
         .filter(|payload| payload.encoding == "utf8")
-        .map_or(text, |payload| payload.data.as_str())
+        .map_or(text, |payload| &payload.data)
 }
 
 /// Whether `tool` is currently waiting on an `asset.read` payload for its expanded or shown output result.
@@ -1002,19 +1002,30 @@ fn plain_lines(text: &str, token: Token, ctx: &Ctx<'_>) -> Vec<StyledLine> {
     lines
 }
 
-fn list_item_lines(item: &ListItem, ctx: &Ctx<'_>) -> Vec<StyledLine> {
+fn list_item_lines(item: &ListItem, ctx: &Ctx<'_>, open: bool) -> Vec<StyledLine> {
     let theme = ctx.theme;
     let mut spans = Vec::new();
     if let Some(state) = &item.state {
         spans.push(design::item_mark(theme, state));
     }
+    let is_failed = item.state == Some(UiState::Failed);
+    let text_cap = if open || is_failed {
+        EXPANDED_VALUE_CHARS
+    } else {
+        RESULT_SUMMARY_CHARS
+    };
     spans.push(Span::styled(
-        clip(&item.text, 300),
+        clip(&item.text, text_cap),
         theme.style(design::tone_token(item.tone.as_ref(), Token::ToolOutput)),
     ));
     let mut lines = vec![StyledLine::plain(Line::from(spans))];
     if let Some(detail) = &item.detail {
-        for line in plain_lines(detail, Token::Muted, ctx) {
+        let detail_token = if is_failed {
+            Token::ToolOutput
+        } else {
+            Token::Muted
+        };
+        for line in plain_lines(&clip(detail, EXPANDED_VALUE_CHARS), detail_token, ctx) {
             let mut spans = vec![Span::raw("  ")];
             spans.extend(line.line.spans);
             lines.push(StyledLine::plain(Line::from(spans)));
@@ -1031,7 +1042,7 @@ fn block_body(block: &DisplayBlock, ctx: &Ctx<'_>, markdown_width: u16) -> Vec<S
         DisplayBlock::List(list) => list
             .items
             .iter()
-            .flat_map(|item| list_item_lines(item, ctx))
+            .flat_map(|item| list_item_lines(item, ctx, true))
             .collect(),
         DisplayBlock::Fields(fields) => {
             let entries = &fields.entries;
@@ -1205,7 +1216,11 @@ fn collapsed_changes(shown: &[&DisplayBlock], spec: &mut ResultSpec<'_>, ctx: &C
         .iter()
         .map(|file| diff::file_head(file, ctx))
         .collect();
-    rows.extend(failures.iter().flat_map(|item| list_item_lines(item, ctx)));
+    rows.extend(
+        failures
+            .iter()
+            .flat_map(|item| list_item_lines(item, ctx, false)),
+    );
     if diff_lines > 0 {
         let more = format!(
             "{ell} +{}",
@@ -1600,6 +1615,12 @@ fn finish_line(
 }
 
 pub fn layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout {
+    let mut layout = full_layout(cell, tool, ctx, width);
+    crate::ui::cells::notice::compact_expand_hints(&mut layout.lines, width);
+    layout
+}
+
+fn full_layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayout {
     if draws_nothing(tool) {
         return CellLayout::default();
     }

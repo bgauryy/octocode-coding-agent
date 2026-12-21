@@ -164,9 +164,25 @@ pub fn keyboard_route(target: &Target) -> Route {
             cmd::TOP,
             cmd::BOTTOM,
         ]),
-        Target::Custom { owner, .. } => match *owner {
+        Target::Custom { owner, id } => match (*owner, *id) {
             // The transcript's search box and its next and previous buttons.
-            "transcript" => Route::Keys(&[cmd::SEARCH_NEXT, cmd::SEARCH_PREVIOUS, cmd::SEARCH]),
+            ("transcript", _) => {
+                Route::Keys(&[cmd::SEARCH_NEXT, cmd::SEARCH_PREVIOUS, cmd::SEARCH])
+            }
+            // Footer clickable pills: model picker, running/unmerged agents, backlog, and `/status` overflow route.
+            (super::footer::target::OWNER, super::footer::target::MODEL) => {
+                Route::Keys(&[cmd::MODEL_SELECT])
+            }
+            (
+                super::footer::target::OWNER,
+                super::footer::target::RUNNING | super::footer::target::MERGE,
+            ) => Route::Slash("/agents"),
+            (super::footer::target::OWNER, super::footer::target::STATUS) => {
+                Route::Slash("/status")
+            }
+            (super::footer::target::OWNER, super::footer::target::BACKLOG) => {
+                Route::Slash("/backlog")
+            }
             _ => Route::Missing,
         },
     }
@@ -908,11 +924,31 @@ mod tests {
                 owner: "transcript",
                 id: 0,
             },
+            Target::Custom {
+                owner: crate::ui::footer::target::OWNER,
+                id: crate::ui::footer::target::MODEL,
+            },
+            Target::Custom {
+                owner: crate::ui::footer::target::OWNER,
+                id: crate::ui::footer::target::RUNNING,
+            },
+            Target::Custom {
+                owner: crate::ui::footer::target::OWNER,
+                id: crate::ui::footer::target::STATUS,
+            },
+            Target::Custom {
+                owner: crate::ui::footer::target::OWNER,
+                id: crate::ui::footer::target::MERGE,
+            },
+            Target::Custom {
+                owner: crate::ui::footer::target::OWNER,
+                id: crate::ui::footer::target::BACKLOG,
+            },
         ]
     }
 
     /// Slash commands the host's table has.
-    const SLASH_ROUTES: &[&str] = &["/links", "/status"];
+    const SLASH_ROUTES: &[&str] = &["/agents", "/backlog", "/links", "/status"];
 
     #[test]
     fn every_target_kind_has_a_bound_keyboard_route() {

@@ -112,6 +112,15 @@ pub async fn run(args: Args) -> Result<i32> {
         store.session.meta.cwd = std::env::current_dir()
             .map(|dir| dir.display().to_string())
             .unwrap_or_default();
+        store.session.meta.home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(|dir| std::path::PathBuf::from(dir).display().to_string());
+        store.session.meta.version = env!("CARGO_PKG_VERSION").to_string();
+        store.session.meta.startup = Some(crate::protocol::StartupInfo {
+            reason: "startup".to_string(),
+            has_messages: false,
+            ..crate::protocol::StartupInfo::default()
+        });
         if let Some(model_hint) = args.initial_model.as_deref() {
             let (provider, id) = model_hint
                 .split_once('/')
@@ -134,6 +143,25 @@ pub async fn run(args: Args) -> Result<i32> {
         }
     }
     open_debug_log(&mut store, args.debug_log.as_deref());
+    let mut draft_autosaver =
+        if has_lazy_host && !args.demo && !args.pre_session && !args.open_settings {
+            let cwd = store.session.meta.cwd.clone();
+            crate::store::draft_persist::default_draft_path(&cwd).map(|path| {
+                if store.editor.is_empty()
+                    && let Some(saved) = crate::store::draft_persist::load_draft(&path, &cwd)
+                {
+                    store.editor.restore_draft(&saved);
+                }
+                crate::store::draft_persist::DraftAutosaver::new(
+                    path,
+                    cwd,
+                    store.editor.rev,
+                    store.editor.draft_text(),
+                )
+            })
+        } else {
+            None
+        };
     let mut first_frame_logged = false;
     let mut host_bound_logged = false;
     #[cfg(unix)]
@@ -276,9 +304,6 @@ pub async fn run(args: Args) -> Result<i32> {
                     }) {
                         Ok(spawned_host) => {
                             runner.host = Some(spawned_host);
-                            // Enter pre_session while Node boots so any pre-session trust/theme dialog draws cleanly;
-                            // `HostMeta` immediately clears `pre_session = false` once the session opens.
-                            client.store.app.pre_session = true;
                             client.store.debug.record("startup.nodeSpawned", || {
                                 vec![("ms", crate::debug_log::since_start_ms().to_string())]
                             });
@@ -441,11 +466,11 @@ pub async fn run(args: Args) -> Result<i32> {
         // Tab title and OSC 9;4 progress: written only when they change; a progress keepalive asks for its own
         // wake-up, and an idle screen asks for none.
         let now = Instant::now();
+        crate::terminal::note_tmux_passthrough(tmux_passthrough(&client.store));
         if let Some(bytes) = client.decor.update_for_store(&client.store, now) {
             let _ = crate::terminal::write_status(&bytes);
         }
         crate::terminal::note_progress(client.decor.progress_shown());
-        crate::terminal::note_tmux_passthrough(tmux_passthrough(&client.store));
         output.set_cap(client.store.session.meta.settings.frame_queue_limit_bytes);
         decoder.set_timing(timing(&client.store));
         let decor_wake = client
@@ -463,6 +488,9 @@ pub async fn run(args: Args) -> Result<i32> {
         // progress keepalive, and next paced frame deadline all share one timer in `select!`.
         let frame_due = frame_driver.next_deadline();
         let layer_due = client.view.layers.next_deadline(&client.store);
+        let draft_due = draft_autosaver
+            .as_ref()
+            .and_then(crate::store::draft_persist::DraftAutosaver::next_deadline);
         let overflow_wake = (!action_queue.is_empty()).then_some(now);
         let wake = [
             decoder.deadline(),
@@ -470,6 +498,7 @@ pub async fn run(args: Args) -> Result<i32> {
             decor_wake,
             frame_due,
             layer_due,
+            draft_due,
             overflow_wake,
         ]
         .into_iter()
@@ -599,6 +628,26 @@ pub async fn run(args: Args) -> Result<i32> {
         let _ = guard.note_events(&terminal_events);
         guard.pasting = decoder.pasting();
         let batch = client.batch(actions, terminal_events, now);
+        #[cfg(unix)]
+        if runner.host.is_none()
+            && lazy_host.is_some()
+            && client.store.editor.text().trim_start().starts_with('/')
+        {
+            // Pre-warm the lazy host as soon as the user starts typing a `/` command so the full
+            // slash catalog, skills, and model list load while they type `/model`!
+            client.effects.extend(crate::store::wire::request_resync(
+                &mut client.store,
+                "slash_prewarm",
+            ));
+        }
+        if let Some(saver) = draft_autosaver.as_mut() {
+            saver.note_editor_with(
+                client.store.editor.rev,
+                || client.store.editor.draft_text(),
+                now,
+            );
+            saver.flush_if_due_with(|| client.store.editor.draft_text(), now);
+        }
         frame_driver.set_focused(client.store.app.focused);
         if batch.focus_gained {
             let _ = guard.reassert_modes();
@@ -701,6 +750,9 @@ pub async fn run(args: Args) -> Result<i32> {
         ));
     }
     // From here the process has `exit::GRACE` to end, however the restore and the exit transcript fare.
+    if let Some(saver) = draft_autosaver.as_mut() {
+        saver.flush_now(&client.store.editor.draft_text());
+    }
     client.store.debug.flush();
     let exit_code = client.store.app.exit_code;
     crate::crash_log::remember_session(client.store.session_id());

@@ -8,6 +8,7 @@ struct Fixture {
     store: Store,
     view: ViewState,
     theme: Theme,
+    clock: Instant,
 }
 
 impl Fixture {
@@ -18,6 +19,7 @@ impl Fixture {
             store,
             view: ViewState::new(),
             theme: Theme::default(),
+            clock: Instant::now(),
         }
     }
 
@@ -61,7 +63,9 @@ impl Fixture {
     }
 
     fn key(&mut self, code: KeyCode, mods: KeyModifiers) -> Vec<Action> {
-        self.key_at(code, mods, KeyEventKind::Press, Instant::now())
+        self.clock += Duration::from_millis(50);
+        let now = self.clock;
+        self.key_at(code, mods, KeyEventKind::Press, now)
     }
 
     fn type_str(&mut self, text: &str) {
@@ -110,6 +114,18 @@ fn a_frame_wraps_the_draft_once_and_an_edit_or_a_new_width_wraps_it_again() {
         *fixture.store.editor.visual_rows(26),
         wrapped,
         "the memo holds what a wrap gives"
+    );
+    // Moving the cursor across rows and re-rendering re-wraps nothing.
+    fixture.render(30);
+    let after_edit = fixture.store.editor.row_builds();
+    fixture.key(KeyCode::Left, KeyModifiers::NONE);
+    fixture.key(KeyCode::Up, KeyModifiers::NONE);
+    fixture.key(KeyCode::Down, KeyModifiers::NONE);
+    fixture.render(30);
+    assert_eq!(
+        fixture.store.editor.row_builds(),
+        after_edit,
+        "cursor movement and streaming redraws do not re-wrap unchanged text"
     );
 }
 
@@ -261,7 +277,7 @@ fn a_running_status_takes_the_top_border_in_place_of_the_label() {
     assert_eq!(screen.len(), 3, "no row of its own above the box");
     assert!(screen[0].starts_with("╭──"), "{}", screen[0]);
     assert!(
-        screen[0].contains("Working (0s)") && screen[0].ends_with("──╮"),
+        screen[0].contains("Working") && screen[0].ends_with("──╮"),
         "{}",
         screen[0]
     );
@@ -340,13 +356,17 @@ fn the_cursor_is_reverse_video_under_the_text_or_after_it() {
 }
 
 #[test]
-fn the_cursor_stays_reversed_while_the_terminal_is_unfocused() {
+fn the_cursor_and_border_dim_while_the_terminal_is_unfocused() {
     let mut fixture = Fixture::new(30);
     fixture.text("abc");
     fixture.store.app.focused = false;
     let buf = fixture.render(40);
-    assert!(buf[(5, 1)].modifier.contains(Modifier::REVERSED));
-    assert!(!buf[(5, 1)].modifier.contains(Modifier::UNDERLINED));
+    assert!(!buf[(5, 1)].modifier.contains(Modifier::REVERSED));
+    assert!(buf[(5, 1)].modifier.contains(Modifier::UNDERLINED));
+    assert_eq!(
+        buf[(0, 0)].style().fg,
+        fixture.theme.style(Token::BorderMuted).fg
+    );
     assert!(
         fixture.view.cursor.is_none(),
         "no hardware cursor unfocused"
@@ -540,6 +560,7 @@ fn ctrl_v_asks_for_the_clipboard_off_the_event_loop() {
         shell: false,
         before: Some('a'),
         after: Some('b'),
+        takes_images: false,
     };
     // The key only asks: the clipboard is read where the effect runs, never in the key handler.
     assert_eq!(
@@ -628,7 +649,8 @@ fn enter_submits_but_a_trailing_backslash_makes_a_newline() {
 fn a_burst_of_keys_ending_in_enter_is_a_paste() {
     let mut fixture = Fixture::new(30);
     let start = Instant::now();
-    // Off by default: Enter submits.
+    // On by default: a rapid multi-char burst ending in Enter inserts a newline instead of submitting.
+    assert!(fixture.view.editor.burst_detection);
     for (n, ch) in "abcdefgh".chars().enumerate() {
         fixture.key_at(
             KeyCode::Char(ch),
@@ -637,27 +659,11 @@ fn a_burst_of_keys_ending_in_enter_is_a_paste() {
             start + Duration::from_millis(n as u64),
         );
     }
-    let actions = fixture.key_at(
-        KeyCode::Enter,
-        KeyModifiers::NONE,
-        KeyEventKind::Press,
-        start + Duration::from_millis(9),
-    );
-    assert!(matches!(actions.as_slice(), [Action::Submit(_)]));
-    fixture.view.editor.burst_detection = true;
-    for (n, ch) in "abcdefgh".chars().enumerate() {
-        fixture.key_at(
-            KeyCode::Char(ch),
-            KeyModifiers::NONE,
-            KeyEventKind::Press,
-            start + Duration::from_millis(100 + n as u64),
-        );
-    }
     fixture.key_at(
         KeyCode::Enter,
         KeyModifiers::NONE,
         KeyEventKind::Press,
-        start + Duration::from_millis(109),
+        start + Duration::from_millis(9),
     );
     assert_eq!(fixture.store.editor.text(), "abcdefgh\n");
     // A human pause then Enter submits.
@@ -666,6 +672,41 @@ fn a_burst_of_keys_ending_in_enter_is_a_paste() {
         KeyModifiers::NONE,
         KeyEventKind::Press,
         start + Duration::from_millis(900),
+    );
+    assert!(matches!(actions.as_slice(), [Action::Submit(_)]));
+    // When burst detection is explicitly turned off, a rapid burst ending in Enter submits.
+    fixture.view.editor.burst_detection = false;
+    for (n, ch) in "abcdefgh".chars().enumerate() {
+        fixture.key_at(
+            KeyCode::Char(ch),
+            KeyModifiers::NONE,
+            KeyEventKind::Press,
+            start + Duration::from_millis(1000 + n as u64),
+        );
+    }
+    let actions = fixture.key_at(
+        KeyCode::Enter,
+        KeyModifiers::NONE,
+        KeyEventKind::Press,
+        start + Duration::from_millis(1009),
+    );
+    assert!(matches!(actions.as_slice(), [Action::Submit(_)]));
+    // Even with burst detection on, a single-line `/slash` command (e.g. `/model` typed during
+    // the 100 ms startup terminal probe) submits on Enter instead of inserting a trailing newline.
+    fixture.view.editor.burst_detection = true;
+    for (n, ch) in "/model".chars().enumerate() {
+        fixture.key_at(
+            KeyCode::Char(ch),
+            KeyModifiers::NONE,
+            KeyEventKind::Press,
+            start + Duration::from_millis(2000 + n as u64),
+        );
+    }
+    let actions = fixture.key_at(
+        KeyCode::Enter,
+        KeyModifiers::NONE,
+        KeyEventKind::Press,
+        start + Duration::from_millis(2006),
     );
     assert!(matches!(actions.as_slice(), [Action::Submit(_)]));
 }
@@ -1251,4 +1292,109 @@ fn visual_rows_keeps_working_for_plain_callers() {
     assert_eq!(cursor, (2, 2));
     let (_, start) = visual_rows("abc", 0, 10);
     assert_eq!(start, (0, 0));
+}
+
+#[test]
+fn ctrl_v_text_routes_through_paste_marker_folding_and_sanitization() {
+    let mut fixture = Fixture::new(30);
+    let large = (0..40)
+        .map(|n| format!("line {n}\x07"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let actions = clipboard_text_actions(large);
+    assert!(matches!(
+        actions.as_slice(),
+        [Action::Editor(EditorAction::Paste(_))]
+    ));
+    fixture.apply(actions);
+    assert_eq!(fixture.store.editor.text(), "[paste #1 +40 lines]");
+    assert!(!fixture.store.editor.expanded_text().contains('\x07'));
+}
+
+#[test]
+fn ctrl_v_file_list_and_screenshot_gate_images_and_quote_paths() {
+    let img = PathBuf::from("/tmp/my shot.png");
+    let no_vision = PasteContext {
+        shell: false,
+        before: Some('a'),
+        after: Some('b'),
+        takes_images: false,
+    };
+    let actions = clipboard_file_list_actions(std::slice::from_ref(&img), &no_vision);
+    assert!(matches!(
+        actions.as_slice(),
+        [
+            Action::Notice {
+                level: NoticeLevel::Warning,
+                text,
+            },
+            Action::Editor(EditorAction::InsertStr(inserted)),
+        ] if text.contains("cannot take images") && inserted == " /tmp/my shot.png "
+    ));
+
+    let vision = PasteContext {
+        takes_images: true,
+        ..no_vision
+    };
+    let actions = clipboard_file_list_actions(std::slice::from_ref(&img), &vision);
+    assert!(matches!(
+        actions.as_slice(),
+        [
+            Action::Editor(EditorAction::InsertStr(inserted)),
+            Action::Notice {
+                level: NoticeLevel::Info,
+                text,
+            },
+        ] if inserted == " '/tmp/my shot.png' " && text == "1 image attaches when you send."
+    ));
+
+    let shot_actions = clipboard_image_path_actions("/tmp/my clip.png".to_string(), &vision);
+    assert!(matches!(
+        shot_actions.as_slice(),
+        [
+            Action::Editor(EditorAction::InsertStr(inserted)),
+            Action::Notice {
+                level: NoticeLevel::Info,
+                text,
+            },
+        ] if inserted == " '/tmp/my clip.png' " && text == "1 image attaches when you send."
+    ));
+}
+
+#[test]
+fn ghost_text_starts_at_cursor_without_a_one_column_hole() {
+    let mut fixture = Fixture::new(30);
+    fixture.text("hel");
+    fixture.store.extension.suggestion = Some("hello".to_string());
+    let buf = fixture.render(40);
+    let lines = rows(&buf);
+    assert!(
+        lines[1].contains("hello"),
+        "ghost text should read continuously without gap: {:?}",
+        lines[1]
+    );
+    // `hel` is at x=2,3,4; `l` of `lo` is at cursor_x=5 with REVERSED style, `o` at x=6.
+    assert_eq!(buf[(5, 1)].symbol(), "l");
+    assert!(buf[(5, 1)].modifier.contains(Modifier::REVERSED));
+    assert_eq!(buf[(6, 1)].symbol(), "o");
+    assert!(!buf[(6, 1)].modifier.contains(Modifier::REVERSED));
+}
+
+#[test]
+fn shell_badge_and_steer_hint_show_while_streaming() {
+    let mut fixture = Fixture::new(30);
+    fixture.store.session.streaming = true;
+    fixture.text("!ls");
+    let buf = fixture.render(70);
+    let lines = rows(&buf);
+    assert!(
+        lines[0].contains("!"),
+        "shell badge should stay visible while streaming: {:?}",
+        lines[0]
+    );
+    assert!(
+        lines[2].contains("enter steer") && lines[2].contains("alt+enter follow-up"),
+        "bottom rule should show steer/follow-up hint while streaming: {:?}",
+        lines[2]
+    );
 }

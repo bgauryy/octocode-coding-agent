@@ -4,7 +4,7 @@
 
 use crate::normalize::{Assets, annotations, apply_message_fields, inline_limit, str_at};
 use crate::text::{OUTPUT_CHARS, append_preview_text, message_text, utf16, view_delta};
-use octocode_core_session::js_json::{to_js_json, utf16_len};
+use octocode_core_session::js_json::{same_json, to_js_json, utf16_len};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
@@ -416,10 +416,17 @@ pub fn message_delta(message: &Value, update: &Value) -> Value {
 /// `unchangedDisplay`: whether `update` left the displayed message as it was.
 #[must_use]
 pub fn unchanged_display(previous: Option<&Value>, message: &Value, update: &Value) -> bool {
-    let json_of = |value: Option<&Value>| value.map(to_js_json);
+    let same_opt = |left: Option<&Value>, right: Option<&Value>| match (left, right) {
+        (None, None) => true,
+        (Some(a), Some(b)) => same_json(a, b),
+        _ => false,
+    };
     str_at(update, "type") != Some("text_delta")
         && previous.is_some()
-        && json_of(previous.and_then(|p| p.get("content"))) == json_of(message.get("content"))
-        && json_of(previous.and_then(|p| p.get("full"))) == json_of(message.get("full"))
         && previous.and_then(|p| p.get("text")) == message.get("text")
+        && same_opt(previous.and_then(|p| p.get("full")), message.get("full"))
+        && same_opt(
+            previous.and_then(|p| p.get("content")),
+            message.get("content"),
+        )
 }

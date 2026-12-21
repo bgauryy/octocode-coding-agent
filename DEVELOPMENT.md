@@ -124,7 +124,10 @@ flowchart LR
 
 `publish:dry` rehearses without uploading; `publish` requires a clean git tree, an authenticated npm session (`npm login`), an unpublished version, and every dependency in `packages/coding-agent/package.json` `octocodeRelease.registry` already published on npm. To cut a versioned release (bump versions, stamp `CHANGELOG.md`, regenerate models, run `yarn run check`, `yarn run build:offline`, `./test.sh`, `yarn run check:package-install`, commit, tag and push), run `yarn run release:patch` (or `release:minor` / `release:major`), then `yarn run publish`.
 
-`yarn build` stages the current host's Rust binaries (`octocode-tui`, `octocode-core.node`) into `packages/coding-agent/dist/native/rust/<platform>-<arch>/`; for multi-platform releases, stage per-platform packages (`@octocodeai/octocode-agent-<os>-<arch>`) with `yarn run stage:platform-package` on each target OS/arch. What each script does: [scripts/README.md](scripts/README.md).
+`yarn build` stages the current host's Rust binaries (`octocode-tui`, `octocode-core.node`) into `packages/coding-agent/dist/native/rust/<platform>-<arch>/`. For npm distribution, `publish.mjs` ships per-platform optional packages (`@octocodeai/octocode-agent-<os>-<arch>` for `darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, `win32-arm64`, `win32-x64`) ahead of `@octocodeai/octocode-agent` and strips `dist/native/rust` from the main tarball:
+
+- Build and stage each target into `dist/platform-packages/octocode-agent-<os>-<arch>/` with `yarn run build:rust --target <rust-triple>` and `yarn run stage:platform-package --target <rust-triple>` (or copy directories built on each OS host into `dist/platform-packages/`). `publish.mjs` auto-stages the current host if `target/release` is built; a real publish requires all six platforms staged or already on npm unless `--allow-partial-platforms` is passed.
+- Generate the Homebrew Tap formula (`Formula/octocode.rb`) after staging or publishing with `yarn run release:homebrew -- --out Formula/octocode.rb` (add `--tarball <path>` before upload to hash a local tarball). What each script does: [scripts/README.md](scripts/README.md).
 
 ### Publish the agentic testkit
 
@@ -136,8 +139,7 @@ yarn pack --dry-run        # prepack builds, rewrites declaration specifiers and
 npm publish --access public
 ```
 
-Bump `version` and move the CHANGELOG's Unreleased entries under it first. The `agentic-testkit` GitHub workflow runs
-the same checks on Linux and macOS with Node 24 and 26.
+Bump `version` and move the CHANGELOG's Unreleased entries under it first.
 
 ## Packages
 

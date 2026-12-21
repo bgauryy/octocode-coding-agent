@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createBashToolDefinition } from "../../src/core/tools/bash.ts";
 import { BashExecutionError } from "../../src/core/tools/bash/outcome.ts";
 import { foregroundFailure } from "../../src/octocode/files/bash/results.ts";
+import { bashOutcome } from "../../src/octocode/files/outcome.ts";
 import { renderBashResult } from "../../src/octocode/files/render.ts";
 import { fakeCtx, rendered, theme } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
@@ -63,5 +64,73 @@ describe("Bash outcome facts", () => {
 				how: "deadline",
 			}),
 		).toThrow(/^Command timed out after is ordinary output$/);
+	});
+
+	it("surfaces a crisp 1-line passing Vitest summary when collapsed while keeping full output on expand", () => {
+		const output = [
+			" RUN  v4.0.0 /repo",
+			" ✓ test/a.test.ts (5 tests) 12ms",
+			" ✓ test/b.test.ts (9 tests) 18ms",
+			"",
+			" Test Files  2 passed (2)",
+			"      Tests  14 passed (14)",
+			"   Start at  12:00:00",
+			"   Duration  312ms",
+		].join("\n");
+		const result = { content: [{ type: "text" as const, text: output }], details: { exitCode: 0, output } };
+
+		const collapsed = rendered(
+			renderBashResult(result, { expanded: false, isPartial: false }, theme, { isError: false }),
+		);
+		expect(collapsed).toContain("exit 0 · ✓ 2 test files, 14 tests passed · 8 lines");
+		expect(collapsed).not.toContain("✓ test/a.test.ts");
+
+		const expanded = rendered(
+			renderBashResult(result, { expanded: true, isPartial: false }, theme, { isError: false }),
+		);
+		expect(expanded).toContain("exit 0 · ✓ 2 test files, 14 tests passed · 8 lines");
+		expect(expanded).toContain("✓ test/a.test.ts (5 tests) 12ms");
+		expect(expanded).toContain("Duration  312ms");
+	});
+
+	it("summarizes passing Cargo test and oxfmt/oxlint runs", () => {
+		const cargo = [
+			"running 10 tests",
+			"test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s",
+			"running 5 tests",
+			"test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+		].join("\n");
+		expect(bashOutcome(cargo, false, false, undefined, { exitCode: 0, output: cargo }).summary).toBe(
+			"exit 0 · ✓ 15 passed (1 ignored) · 4 lines",
+		);
+
+		const oxfmt = "Finished in 45ms on 12 files using 8 threads.\n";
+		expect(bashOutcome(oxfmt, false, false, undefined, { exitCode: 0, output: oxfmt }).summary).toBe(
+			"exit 0 · ✓ 12 files (45ms) · 1 line",
+		);
+
+		const oxlint = "Found 0 warnings and 0 errors.\nFinished in 120ms on 42 files with 8 threads.\n";
+		expect(bashOutcome(oxlint, false, false, undefined, { exitCode: 0, output: oxlint }).summary).toBe(
+			"exit 0 · ✓ 0 errors, 0 warnings (42 files, 120ms) · 2 lines",
+		);
+	});
+
+	it("never hides failure output or attaches a pass badge on non-zero exit runs", () => {
+		const failedVitest = [
+			" FAIL  test/a.test.ts > fails cleanly",
+			"AssertionError: expected 1 to be 2",
+			" Test Files  1 failed | 1 passed (2)",
+			"      Tests  1 failed | 5 passed (6)",
+		].join("\n");
+		const result = {
+			content: [{ type: "text" as const, text: failedVitest }],
+			details: { exitCode: 1, output: failedVitest },
+		};
+		const collapsed = rendered(
+			renderBashResult(result, { expanded: false, isPartial: false }, theme, { isError: true }),
+		);
+		expect(collapsed).toContain("exit 1 · 4 lines");
+		expect(collapsed).not.toContain("✓");
+		expect(collapsed).toContain("AssertionError: expected 1 to be 2");
 	});
 });

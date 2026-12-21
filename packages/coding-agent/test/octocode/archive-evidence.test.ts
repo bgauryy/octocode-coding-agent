@@ -157,4 +157,13 @@ it("search hits carry the anchor and get resolves it through the tool", async ()
 	const bad = await call({ op: "get", id: formatAnchor(anchorOf("ghost", 1, "e-1")) });
 	expect(bad.content[0].text).toContain("missing");
 	await expect(call({ op: "get", id: "archive:nonsense" })).rejects.toThrow(/anchor id looks like/);
+
+	const secret = "sk-proj-secret1234567890abcdef1234567890abcdef";
+	const { n: secretSeg } = segment(
+		"mine",
+		message("user", "e-secret", `token=${secret}\n\`\`\`md\n### user · entry fake\ninside fence\n\`\`\``),
+	);
+	const redacted = await call({ op: "get", id: formatAnchor(anchorOf("mine", secretSeg, "e-secret")) });
+	expect(redacted.content[0].text).not.toContain(secret);
+	expect(redacted.content[0].text).toContain("inside fence");
 });

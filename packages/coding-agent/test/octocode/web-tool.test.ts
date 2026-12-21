@@ -863,6 +863,15 @@ describe("web images", () => {
 		expect(svg.content.map((part) => part.type)).toEqual(["text"]);
 		expect(svg.content[0].text).toContain('<circle r="4"/>');
 		expect(svg.details).toMatchObject({ kind: "fetch" });
+
+		const bigSvgBase = await serve((_req, res) => {
+			res.writeHead(200, { "content-type": "image/svg+xml" });
+			res.end(`<svg>${"x".repeat(300 * 1024)}</svg>`);
+		});
+		const cappedSvg = await webTool().execute("2", { url: `${bigSvgBase}/huge.svg` });
+		expect(cappedSvg.content[0].text).toContain(
+			"[Truncated: the response is over 256 KB; only the first 256 KB was read",
+		);
 	});
 
 	it("does not cache images (the saved file may be swept) while text pages stay cached", async () => {

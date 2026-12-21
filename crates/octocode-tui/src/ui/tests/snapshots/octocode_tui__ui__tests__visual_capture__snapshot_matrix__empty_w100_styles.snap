@@ -8,6 +8,6 @@ expression: style_runs(&harness)
 20   4..55  fg=#a7b0bc bg=- NONE
 20  99..100 fg=#c084fc bg=- NONE
 21   0..100 fg=#c084fc bg=- NONE
-23   0..1   fg=#8b949e bg=- NONE
-23   2..10  fg=#c084fc bg=- NONE
-23  84..100 fg=#8b949e bg=- NONE
+23   1..2   fg=#8b949e bg=- NONE
+23   3..11  fg=#c084fc bg=- NONE
+23  83..99  fg=#8b949e bg=- NONE

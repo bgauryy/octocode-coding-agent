@@ -58,7 +58,9 @@ async function setup() {
 	fs.mkdirSync(cwd, { recursive: true });
 	const git = (command: string) => execSync(command, { cwd, stdio: "ignore" });
 	git("git init -q && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m base");
-	git("git update-ref refs/octocode/kid-1 HEAD");
+	fs.writeFileSync(path.join(cwd, "kid.txt"), "unmerged work\n");
+	git("git add kid.txt && git -c user.email=t@t -c user.name=t commit -q -m kid-work");
+	git("git update-ref refs/octocode/kid-1 HEAD && git reset -q --hard HEAD~1");
 	const text = async (params: Record<string, unknown>) =>
 		(
 			(await fake.tools

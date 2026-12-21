@@ -169,13 +169,14 @@ describe("compaction-prewarm", () => {
 		expect(s.notes).toHaveLength(1);
 	});
 
-	it("alerts when the early summary was discarded unused", async () => {
+	it("alerts in the ledger when the early summary was discarded unused, without showing a UI warning banner", async () => {
 		const s = session();
 		await s.start();
 		await s.prewarm();
 		await flush();
 		s.discard();
 		expect(s.prewarmRule()).toMatchObject({ alerts: 1, subject: "discarded" });
+		expect(s.notes).toEqual([]);
 	});
 
 	it("alerts when a newer prewarm replaced the first, once for the cycle however many follow", async () => {

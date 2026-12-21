@@ -11,8 +11,6 @@ pub(super) struct LayoutKey {
     pub(super) epoch: u64,
     pub(super) expand_all: bool,
     pub(super) thinking_hidden: bool,
-    pub(super) streaming: bool,
-    pub(super) lists_background_work: bool,
 }
 
 /// `LayoutKey` and the rows above the first cell (the banner and the history row).
@@ -31,6 +29,9 @@ pub(super) struct FrameMemo {
     pub(super) order: Vec<usize>,
     pub(super) seq: u64,
     pub(super) heights: measurement::Heights,
+    /// The session's `streaming` and background-work flags the heights were measured under. Only active tool cells
+    /// depend on them, so a flip re-measures those cells instead of rebuilding the index.
+    pub(super) session_flags: (bool, bool),
 }
 
 /// Borrow the cached order directly. A warm frame only dereferences cells it visits.

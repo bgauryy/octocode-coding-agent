@@ -188,18 +188,52 @@ const computedRedirect = (redirect: string): boolean => {
  * that swaps the program run; or code or a program hidden from the parse (`bash -c "$X"`, `xargs rm`, `$X a b`). Nor
  * when a redirection's file is computed or the line has no parse.
  */
+const scopableCommand = (command: ParsedCommand, functions: ReadonlySet<string>, splitting: boolean): boolean =>
+	// A redirection is judged below and by the write check, so the reader is judged without its own.
+	(command.opaque !== true ||
+		command.hiddenArithmetic === true ||
+		allowedReader({ ...command, redirects: [] }, functions, splitting)) &&
+	!command.redirects.some(computedRedirect);
+
 export function pathScopable(parsed: ParsedShell | undefined | null): boolean {
 	if (!parsed || parsed.commands.length === 0) return false;
 	const functions = new Set(parsed.functions);
 	const splitting = splitsArguments(parsed.commands);
-	return parsed.commands.every(
+	return parsed.commands.every((command) => scopableCommand(command, functions, splitting));
+}
+
+/**
+ * The first stage of `parsed` that fails `pathScopable`, so a multi-line command with an earlier path-scopable script
+ * (`sh check.sh`) names the stage that actually prevented path scoping (`export PATH=…`, `sort $X`, `> "$OUT"`) instead
+ * of blaming `sh`.
+ */
+export function unscopableStage(parsed: ParsedShell | undefined): { name: string; cause: string } | undefined {
+	if (!parsed || parsed.commands.length === 0) return undefined;
+	const functions = new Set(parsed.functions);
+	const splitting = splitsArguments(parsed.commands);
+	const opaqueStage = parsed.commands.find(
 		(command) =>
-			// A redirection is judged below and by the write check, so the reader is judged without its own.
-			(command.opaque !== true ||
-				command.hiddenArithmetic === true ||
-				allowedReader({ ...command, redirects: [] }, functions, splitting)) &&
-			!command.redirects.some(computedRedirect),
+			command.opaque === true &&
+			command.hiddenArithmetic !== true &&
+			!allowedReader({ ...command, redirects: [] }, functions, splitting),
 	);
+	const stage = opaqueStage ?? parsed.commands.find((command) => !scopableCommand(command, functions, splitting));
+	if (!stage) return undefined;
+	const text = stage.words.join(" ");
+	const name = stage.literals[stage.program ?? 0] ?? text.split(" ")[0] ?? "";
+	if (!opaqueStage) {
+		const redirect = stage.redirects.find(computedRedirect);
+		if (redirect) {
+			return {
+				name,
+				cause: `redirection \`${redirect.trim()}\` writes a computed or globbed path`,
+			};
+		}
+	}
+	return {
+		name,
+		cause: stage.opaqueBecause ?? `\`${text}\` may write files reservations cover`,
+	};
 }
 
 /**

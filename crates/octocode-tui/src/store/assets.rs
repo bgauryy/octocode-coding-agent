@@ -165,7 +165,7 @@ mod tests {
                 name: None,
             },
             encoding: "utf8".to_string(),
-            data: "x".repeat(bytes),
+            data: "x".repeat(bytes).into(),
         }
     }
 

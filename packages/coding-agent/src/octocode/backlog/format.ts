@@ -9,7 +9,7 @@ import { evidenceLine } from "./receipts.ts";
 import type { BacklogTask, TaskTally, WorkLink } from "@octocodeai/octocode-contracts/backlogs";
 import { taskBlock, taskLine } from "./task-format.ts";
 import { refuseExportSecrets } from "./export-secrets.ts";
-import { type BacklogCounts, openEpics } from "./counts.ts";
+import type { BacklogCounts } from "./counts.ts";
 import type { ItemMarks } from "./marks.ts";
 import type { AgentRun } from "../../../../db/src/api.ts";
 
@@ -293,17 +293,14 @@ export function sessionTaskTally(store: BacklogStore, self: string): TaskTally {
 	return store.tasks.counts(self).total;
 }
 
-/** Keep the web workspace discoverable even when there are no open items; append the open backlog counts (closed items stay in `/backlog`). */
+/** Active and queued work for the footer (`tasks: 4 active · 5 todo`); empty when none are active or todo. */
 export function countsText(counts: BacklogCounts): string {
 	const { items } = counts;
-	const epics = openEpics(counts);
-	const parts = [
-		items.ongoing ? `${items.ongoing} ongoing` : "",
-		items.todo ? `${items.todo} todo` : "",
-		items.backlog ? `${items.backlog} backlog` : "",
-		epics ? `${epics} epic${epics === 1 ? "" : "s"}` : "",
-	].filter(Boolean);
-	return ["/web · backlogs & activity", ...parts].join(" · ");
+	if (items.ongoing === 0 && items.todo === 0) return "";
+	const parts = [items.ongoing ? `${items.ongoing} active` : "", items.todo ? `${items.todo} todo` : ""].filter(
+		Boolean,
+	);
+	return `tasks: ${parts.join(" · ")}`;
 }
 
 /** Markdown snapshot of the whole board with every note, for `<repo>/.octocode/agent/backlog.md`. Nothing reads it back. */

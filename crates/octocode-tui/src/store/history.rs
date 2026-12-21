@@ -1809,7 +1809,7 @@ mod tests {
                 .transcript
                 .assets
                 .get("final")
-                .map(|payload| payload.data.as_str()),
+                .map(|payload| &*payload.data),
             Some("the whole text")
         );
     }

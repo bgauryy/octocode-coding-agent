@@ -146,17 +146,22 @@ fn probed_backgrounds_ansi16_and_no_color_satisfy_v8() {
     let light256 = Theme::builtin("octocode-light", ColorMode::Ansi256).unwrap();
     assert_ne!(light256.bg(Token::SelectedBg), Color::Indexed(231));
 
-    // octocode-ansi in Ansi16, Ansi256, AND TrueColor emits only ANSI 0..15 / Reset (never Color::Rgb or Indexed(16..)).
+    // octocode-ansi in Ansi16 emits strictly 0..15 / Reset; in Ansi256 and TrueColor it emits 0..15 / Reset
+    // except Error and ToolDiffRemoved which intentionally use Indexed(203) (#ff5f5f, >= 4.5:1 WCAG AA on #1e1e1e,
+    // documented in docs/themes.md and theme-design-system-parity.test.ts) and never Color::Rgb.
     for mode in [ColorMode::Ansi16, ColorMode::Ansi256, ColorMode::TrueColor] {
         let ansi = Theme::builtin("octocode-ansi", mode).unwrap();
         for &token in Token::ALL {
             let color = ansi.color(token);
+            let allowed_203 = mode != ColorMode::Ansi16
+                && matches!(token, Token::Error | Token::ToolDiffRemoved)
+                && color == Color::Indexed(203);
             assert!(
-                !matches!(color, Color::Rgb(..) | Color::Indexed(16..)),
+                allowed_203 || !matches!(color, Color::Rgb(..) | Color::Indexed(16..)),
                 "octocode-ansi {mode:?} {token:?} emitted {color:?}"
             );
         }
-        // State-light settle glow on octocode-ansi must also stay strictly in 0..15 palette indices.
+        // State-light settle glow on octocode-ansi never blends to Color::Rgb (discrete palette index only).
         for state in [
             crate::protocol::UiState::Done,
             crate::protocol::UiState::Failed,
@@ -170,8 +175,12 @@ fn probed_backgrounds_ansi16_and_no_color_satisfy_v8() {
                     reduced_motion: false,
                 },
             );
+            let allowed_203 = mode != ColorMode::Ansi16
+                && state == crate::protocol::UiState::Failed
+                && style.fg == Some(Color::Indexed(203));
             assert!(
-                !matches!(style.fg, Some(Color::Rgb(..)) | Some(Color::Indexed(16..))),
+                allowed_203
+                    || !matches!(style.fg, Some(Color::Rgb(..)) | Some(Color::Indexed(16..))),
                 "octocode-ansi {mode:?} {state:?} glow emitted {:?}",
                 style.fg
             );

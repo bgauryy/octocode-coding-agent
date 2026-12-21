@@ -50,7 +50,13 @@ fn user_box(text: &str, ctx: &Ctx<'_>, width: u16) -> CellLayout {
         SurfaceFill::User,
         ctx.store.session.meta.settings.surface_fills,
     );
-    let inner = width.saturating_sub(pad.saturating_mul(2)).max(1);
+    // The bar always has a cell of air before the text, whatever the pad setting.
+    let lead = if pad > 0 && width >= 8 {
+        pad.max(2)
+    } else {
+        pad
+    };
+    let inner = width.saturating_sub(lead + pad).max(1);
     let options = markdown::Options {
         preserve_markers: true,
         preserve_escapes: true,
@@ -75,8 +81,8 @@ fn user_box(text: &str, ctx: &Ctx<'_>, width: u16) -> CellLayout {
                 glyphs::set().user_bar,
                 theme.style(Token::Accent),
             ));
-            if pad > 1 {
-                spans.push(spaces(pad - 1));
+            if lead > 1 {
+                spans.push(spaces(lead - 1));
             }
         }
         spans.extend(row);
@@ -98,14 +104,14 @@ fn user_box(text: &str, ctx: &Ctx<'_>, width: u16) -> CellLayout {
         layout.breaks.push(crate::text::RowBreak::Hard);
     }
     if pad > 0 {
-        layout.set_chrome_range(0..layout.lines.len(), pad);
+        layout.set_chrome_range(0..layout.lines.len(), lead);
     }
     layout.blocks = body
         .blocks
         .into_iter()
         .map(|mut block| {
             block.row += 1;
-            block.col = block.col.saturating_add(pad);
+            block.col = block.col.saturating_add(lead);
             block
         })
         .collect();
@@ -114,7 +120,7 @@ fn user_box(text: &str, ctx: &Ctx<'_>, width: u16) -> CellLayout {
         .into_iter()
         .map(|mut region| {
             region.row += 1;
-            region.col += pad;
+            region.col += lead;
             region
         })
         .collect();
@@ -219,9 +225,9 @@ mod tests {
         let store = Store::new();
         let layout = lay(&user_cell(json!({"text": "hello"})), &store, 30);
         // A lone cell is the first visible one only when the store holds it; here a spacer precedes it.
-        assert_eq!(rows(&layout), vec!["", "▎", "▎hello", "▎"]);
+        assert_eq!(rows(&layout), vec!["", "▎", "▎ hello", "▎"]);
         let buf = draw(&layout, 30);
-        assert_eq!(buffer_row(&buf, 2), "▎hello");
+        assert_eq!(buffer_row(&buf, 2), "▎ hello");
         // The surface covers the whole row, the pad on the right included.
         let surface = with_ctx(&store, |ctx| {
             ctx.theme.surface_fill(SurfaceFill::User, false).bg
@@ -292,7 +298,7 @@ mod tests {
             ]
         }));
         let rows = rows(&lay(&cell, &store, 30));
-        assert_eq!(rows, vec!["", "▎", "▎one", "▎", "▎", "▎two", "▎"]);
+        assert_eq!(rows, vec!["", "▎", "▎ one", "▎", "▎", "▎ two", "▎"]);
     }
 
     #[test]
@@ -304,7 +310,7 @@ mod tests {
         assert_eq!(rows[0], "");
         assert_eq!(rows[1], "");
         assert!(rows[2].starts_with(" [skill] deploy"), "{rows:?}");
-        assert!(rows.iter().any(|row| row == "▎ship it"), "{rows:?}");
+        assert!(rows.iter().any(|row| row == "▎ ship it"), "{rows:?}");
     }
 
     #[test]
@@ -322,7 +328,7 @@ mod tests {
         );
         let first = store.transcript.cells().first().cloned().expect("the cell");
         let rows = rows(&lay(&first, &store, 30));
-        assert_eq!(rows, vec!["▎", "▎hello", "▎"]);
+        assert_eq!(rows, vec!["▎", "▎ hello", "▎"]);
     }
 
     #[test]
@@ -340,8 +346,8 @@ mod tests {
         assert_eq!(layout.blocks.len(), 1);
         let image_row = layout.blocks[0].row;
         let rows = rows(&layout);
-        let see = rows.iter().position(|row| row == "▎see");
-        let after = rows.iter().position(|row| row == "▎after");
+        let see = rows.iter().position(|row| row == "▎ see");
+        let after = rows.iter().position(|row| row == "▎ after");
         assert!(see.is_some_and(|see| see < image_row), "{rows:?}");
         assert!(after.is_some_and(|after| after > image_row), "{rows:?}");
     }

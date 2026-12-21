@@ -240,6 +240,18 @@ describe("feed shaping", () => {
 		).toEqual([{ id: 2, at: 2, command: "bash", output: "boom", status: "failed" }]);
 	});
 
+	it("terminalEntries collapses carriage-return progress overwrites and maps not_run to not run", () => {
+		expect(
+			terminalEntries([
+				event(1, "tool.result", "bash\n10%\r50%\r100% done\nnext line"),
+				event(2, "tool.result", "bash\nskipped", { details: { status: "not_run" } }),
+			]),
+		).toEqual([
+			{ id: 1, at: 1, command: "bash", output: "100% done\nnext line", status: "done" },
+			{ id: 2, at: 2, command: "bash", output: "skipped", status: "not run" },
+		]);
+	});
+
 	it("settleToolStarts pairs starts and results per tool name, oldest start first", () => {
 		const events = [
 			event(1, "tool.start", "read", { details: { hint: "a.ts" } }),
@@ -273,5 +285,21 @@ describe("modelChanges", () => {
 		const events = [reply(1, "a"), reply(2), reply(3, "a"), reply(4, "b"), reply(5, "b"), reply(6, "a")];
 		expect([...modelChanges(events as never)]).toEqual([1, 4, 6]);
 		expect([...modelChanges([reply(1, "a"), reply(2, "a", "q")] as never)]).toEqual([1, 2]);
+	});
+});
+
+describe("terminalEntries hint sanitization", () => {
+	it("strips ANSI escapes and collapses newlines in command hints", () => {
+		const entries = terminalEntries([
+			{
+				id: 1,
+				at: 1,
+				type: "tool.end",
+				text: "bash\nok\n",
+				outcome: "done",
+				hint: "\u001b[32myarn\u001b[0m\n  test",
+			} as unknown as WorkspaceEvent,
+		]);
+		expect(entries[0]?.command).toBe("bash yarn test");
 	});
 });

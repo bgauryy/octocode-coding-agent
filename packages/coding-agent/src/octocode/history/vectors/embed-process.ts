@@ -20,7 +20,7 @@ export const MAX_CRASHES = 3;
 const MAX_PENDING = 32;
 const BACKOFF_MS = 1_000;
 const BACKOFF_CAP_MS = 60_000;
-const IDLE_MS = 60_000;
+const IDLE_MS = 15_000;
 /** One request's budget, a first model load included; a child that holds it longer is hung and is replaced. */
 const REQUEST_TIMEOUT_MS = 120_000;
 

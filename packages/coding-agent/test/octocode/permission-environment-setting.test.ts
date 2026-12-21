@@ -169,13 +169,56 @@ describe("reservation gate: environment set before a reader", () => {
 			'PATH=/tmp/x; cat "$f"',
 			"PATH=/tmp/x; cat a.ts",
 			"PATH=/tmp/x cat a.ts",
+			'export PATH=/tmp/x; cat "$f"',
+			"export NODE_OPTIONS=--require=/tmp/x.js; cargo fmt -- src/b.rs",
+			"export GIT_SSH_COMMAND; git status",
 			"[[ -v 'a[$(touch /tmp/p)]' ]] && cat a.ts",
-		])
-			expect(await peer.gate(command), command).toMatchObject({
+		]) {
+			const verdict = await peer.gate(command);
+			expect(verdict, command).toMatchObject({
 				block: true,
 				reason: expect.stringContaining(`reserved by ${owner.team.id}`),
 			});
-		for (const command of ['f=a.ts; cat "$f"', "LC_ALL=C sort a.ts"])
+			if (!command.includes("git")) {
+				expect(verdict?.reason, command).not.toContain("(`git`)");
+			}
+		}
+		for (const command of [
+			'f=a.ts; cat "$f"',
+			"LC_ALL=C sort a.ts",
+			"export OCTOCODE_LANE=tinyeditor\ncargo fmt -- src/b.rs\nwc -l src/b.rs",
+			"declare -x TINYEDITOR_APP_ONLY=1; wc -l src/b.rs",
+		])
 			expect(await peer.gate(command), command).toBeUndefined();
+
+		// Writing a reserved path after a benign export stays refused, naming the holder and the path.
+		expect(await peer.gate("export OCTOCODE_LANE=tinyeditor\nsed -i '' s/x/y/ src/a.ts")).toMatchObject({
+			block: true,
+			reason: expect.stringContaining("src/a.ts"),
+		});
+
+		// Multi-line check script (`set -eu`, benign export, line-count check, `sh <script>`) asks as an opaque runner
+		// rather than hard-blocking, unless it names the reserved path or contains an unscopable stage (which names that stage, not `sh`).
+		const multiLineRunner = [
+			"set -eu",
+			"export OCTOCODE_LANE=tinyeditor",
+			"cargo fmt -- src/b.rs",
+			"n=$(wc -l < src/b.rs)",
+			'[ "$n" -le 400 ]',
+			"sh scripts/check-structure.sh",
+		].join("\n");
+		const runnerVerdict = await peer.gate(multiLineRunner);
+		expect(runnerVerdict?.block).toBeFalsy();
+		expect(runnerVerdict).toMatchObject({ askReason: "reservation.runner" });
+
+		const misattributed = await peer.gate("set -eu\nsh scripts/check-structure.sh\nexport PATH=/tmp/x");
+		expect(misattributed).toMatchObject({ block: true });
+		expect(misattributed?.reason).toContain("`PATH`");
+		expect(misattributed?.reason).not.toContain("(`sh`)");
+
+		const computedRedir = await peer.gate('set -eu\nsh scripts/check-structure.sh\necho ok > "$OUT"');
+		expect(computedRedir).toMatchObject({ block: true });
+		expect(computedRedir?.reason).toContain('redirection `> "$OUT"`');
+		expect(computedRedir?.reason).not.toContain("(`sh`)");
 	});
 });

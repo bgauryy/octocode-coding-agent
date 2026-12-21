@@ -12,6 +12,7 @@ use super::mutation::home_spelling;
 use super::syntax::{Command, executables, parse_syntax};
 use super::tables::TABLES;
 use super::words::{base, mask, split_separators, unhide, words, wrapped_command};
+use crate::static_regex;
 use regex::Regex;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -64,15 +65,20 @@ const REBASE_VALUES: [&str; 9] = [
 ];
 
 /// A commit-ish no pathspec reads as: `HEAD~1`, `HEAD^`, `@{u}`, `ORIG_HEAD` or a hash.
-static COMMITISH: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"^(?:(?:HEAD|@)(?:[~^]\d*|@\{.*\})|[0-9a-f]{7,40}|(?:ORIG|FETCH|MERGE)_HEAD)").ok()
+static COMMITISH: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r"^(?:(?:HEAD|@)(?:[~^]\d*|@\{.*\})|[0-9a-f]{7,40}|(?:ORIG|FETCH|MERGE)_HEAD)")
 });
-static SHORTS: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^-[a-zA-Z]+$").ok());
-static UPSTREAM_SHORT: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^-[a-zA-Z]*u$").ok());
+static SHORTS: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^-[a-zA-Z]+$"));
+static UPSTREAM_SHORT: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^-[a-zA-Z]*u$"));
 
-fn is(re: &LazyLock<Option<Regex>>, text: &str) -> bool {
-    re.as_ref().is_some_and(|re| re.is_match(text))
+fn is(re: &LazyLock<Regex>, text: &str) -> bool {
+    re.is_match(text)
+}
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = (&*COMMITISH, &*SHORTS, &*UPSTREAM_SHORT);
 }
 
 /// Each landing subcommand, with the options that start no landing: they manage one already under way or print.

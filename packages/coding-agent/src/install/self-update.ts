@@ -9,7 +9,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // Install Method Detection
 
-export type InstallMethod = "bun-binary" | "npm" | "pnpm" | "yarn" | "bun" | "unknown";
+export type InstallMethod = "bun-binary" | "homebrew" | "npm" | "pnpm" | "yarn" | "bun" | "unknown";
 
 interface SelfUpdateCommandStep {
 	command: string;
@@ -53,12 +53,55 @@ function makeSelfUpdateCommandStep(command: string, args: string[]): SelfUpdateC
 	};
 }
 
+function getNormalizedPackageLocationCandidates(): string[] {
+	const baseDir = process.env.OCTOCODE_PACKAGE_DIR ? getPackageDir() : __dirname;
+	const candidates = [baseDir];
+	if (existsSync(baseDir)) {
+		try {
+			const resolved = realpathSync(baseDir);
+			if (resolved !== baseDir) {
+				candidates.push(resolved);
+			}
+		} catch {
+			// Fall back to the unresolved path when realpath fails.
+		}
+	}
+	return candidates.map((candidate) => candidate.toLowerCase().replace(/\\/g, "/"));
+}
+
+/**
+ * Only classify an install as `"homebrew"` when the package directory itself (never `process.execPath`) lives inside a
+ * Homebrew `Cellar` path. An `npm install -g` executed with Homebrew's `node` puts the package under
+ * `<prefix>/lib/node_modules/...` (not `Cellar`) and must stay `"npm"`.
+ */
+function isHomebrewCellarPackagePath(normalizedPackagePaths: string[]): boolean {
+	const cellarMarkers = ["/opt/homebrew/cellar/", "/usr/local/cellar/", "/home/linuxbrew/.linuxbrew/cellar/"];
+	if (process.env.HOMEBREW_CELLAR) {
+		const customCellar = process.env.HOMEBREW_CELLAR.toLowerCase().replace(/\\/g, "/").replace(/\/+$/, "");
+		if (customCellar) cellarMarkers.push(`${customCellar}/`);
+	}
+	if (process.env.HOMEBREW_PREFIX) {
+		const customPrefix = process.env.HOMEBREW_PREFIX.toLowerCase().replace(/\\/g, "/").replace(/\/+$/, "");
+		if (customPrefix) cellarMarkers.push(`${customPrefix}/cellar/`);
+	}
+	return normalizedPackagePaths.some(
+		(pkgPath) =>
+			cellarMarkers.some((marker) => pkgPath.startsWith(marker) || pkgPath.includes(marker)) ||
+			/\/cellar\/[^/]+\/[^/]+\//.test(pkgPath),
+	);
+}
+
 export function detectInstallMethod(): InstallMethod {
 	if (isBunBinary) {
 		return "bun-binary";
 	}
 
-	const resolvedPath = `${__dirname}\0${process.execPath || ""}`.toLowerCase().replace(/\\/g, "/");
+	const packagePaths = getNormalizedPackageLocationCandidates();
+	if (isHomebrewCellarPackagePath(packagePaths)) {
+		return "homebrew";
+	}
+
+	const resolvedPath = [...packagePaths, (process.execPath || "").toLowerCase().replace(/\\/g, "/")].join("\0");
 
 	if (resolvedPath.includes("/pnpm/") || resolvedPath.includes("/.pnpm/")) {
 		return "pnpm";
@@ -104,6 +147,7 @@ function getSelfUpdateCommandForMethod(
 	const target = normalizeSelfUpdatePackageTarget(updatePackageTarget);
 	switch (method) {
 		case "bun-binary":
+		case "homebrew":
 			return undefined;
 		case "pnpm": {
 			const match = readCommandOutput("pnpm", ["root", "-g"])
@@ -229,6 +273,7 @@ function getGlobalPackageRoots(method: InstallMethod, _packageName: string, npmC
 			return roots;
 		}
 		case "bun-binary":
+		case "homebrew":
 		case "unknown":
 			return [];
 	}
@@ -288,6 +333,9 @@ function isSelfUpdatePathWritable(): boolean {
 }
 
 function isManagedByGlobalPackageManager(method: InstallMethod, packageName: string, npmCommand?: string[]): boolean {
+	if (method === "homebrew" || method === "bun-binary" || method === "unknown") {
+		return false;
+	}
 	const packageDirs = [getPackageDir(), getEntrypointPackageDir()].filter((dir): dir is string => !!dir);
 	const packageDirCandidates = packageDirs.flatMap((dir) => getPathComparisonCandidates(dir));
 	return getGlobalPackageRoots(method, packageName, npmCommand).some((root) => {
@@ -318,8 +366,11 @@ export function getSelfUpdateUnavailableInstruction(
 ): string {
 	const method = detectInstallMethod();
 	const target = normalizeSelfUpdatePackageTarget(updatePackageTarget);
+	if (method === "homebrew") {
+		return "Installed via Homebrew. Run: brew upgrade octocode";
+	}
 	if (method === "bun-binary") {
-		return `Download from: https://github.com/bgauryy/octocodecode/releases/latest`;
+		return `Standalone binary installations cannot update in place. Update with: npm install -g ${target.installSpec}`;
 	}
 	const command = getSelfUpdateCommandForMethod(method, packageName, target, npmCommand);
 	if (command) {

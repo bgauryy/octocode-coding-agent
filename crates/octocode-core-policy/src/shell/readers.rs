@@ -10,6 +10,7 @@ use super::git_programs::program_setting;
 use super::syntax::parse_syntax;
 use super::tables::TABLES;
 use super::words::{js_space, mask, split_separators, unhide, words, wrapped_command};
+use crate::static_regex;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -220,15 +221,15 @@ fn value_options(name: &str) -> &'static [&'static str] {
     }
 }
 
-static DOUBLE_QUOTED: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r#"(?s)^"(?:[^"\\]|\\.)*"$"#).ok());
-static PRINTS_A_REVISION: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r#"^"?\$\(git (?:merge-base(?: --[a-z-]+)*(?: [A-Za-z0-9_@~^/.:-]+)+|rev-parse(?: --(?:short|verify|abbrev-ref))*(?: [A-Za-z0-9_@~^/.:][A-Za-z0-9_@~^/.:-]*)+)\)(?:\.\.\.?[A-Za-z0-9_@~^/.-]+)?"?$"#).ok()
+static DOUBLE_QUOTED: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r#"(?s)^"(?:[^"\\]|\\.)*"$"#));
+static PRINTS_A_REVISION: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r#"^"?\$\(git (?:merge-base(?: --[a-z-]+)*(?: [A-Za-z0-9_@~^/.:-]+)+|rev-parse(?: --(?:short|verify|abbrev-ref))*(?: [A-Za-z0-9_@~^/.:][A-Za-z0-9_@~^/.:-]*)+)\)(?:\.\.\.?[A-Za-z0-9_@~^/.-]+)?"?$"#)
 });
-static LITERAL_START: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r#"^(?:""|'')*["']?[A-Za-z0-9_./]"#).ok());
-static NAMED_LONG: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^--[A-Za-z0-9][A-Za-z0-9_-]*=").ok());
+static LITERAL_START: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r#"^(?:""|'')*["']?[A-Za-z0-9_./]"#));
+static NAMED_LONG: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^--[A-Za-z0-9][A-Za-z0-9_-]*="));
 
 /// Whether `raw`, a word's source text, has a `$` or backtick outside quotes.
 pub(crate) fn splits(raw: &str) -> bool {
@@ -254,26 +255,20 @@ pub(crate) fn splits(raw: &str) -> bool {
 }
 
 fn cannot_be_option(raw: &str, previous: Option<&str>, values: &[&str], test: &OptionTest) -> bool {
-    if PRINTS_A_REVISION
-        .as_ref()
-        .is_some_and(|re| re.is_match(raw))
-    {
+    if PRINTS_A_REVISION.is_match(raw) {
         return true;
     }
     if splits(raw) {
         return false;
     }
-    if LITERAL_START.as_ref().is_some_and(|re| re.is_match(raw)) {
+    if LITERAL_START.is_match(raw) {
         return true;
     }
-    if previous.is_some_and(|p| values.contains(&p))
-        && DOUBLE_QUOTED.as_ref().is_some_and(|re| re.is_match(raw))
-    {
+    if previous.is_some_and(|p| values.contains(&p)) && DOUBLE_QUOTED.is_match(raw) {
         return true;
     }
     NAMED_LONG
-        .as_ref()
-        .and_then(|re| re.find(raw))
+        .find(raw)
         .is_some_and(|named| !test.matches(named.as_str()))
 }
 
@@ -366,8 +361,8 @@ pub(crate) fn reads(tokens: &[Word], input: Option<&RunInput>, raws: Option<&[St
     name != "uniq" || !writes_operand(&all)
 }
 
-static HARMLESS_REDIRECT: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"(?:&|[0-9]*)>>?\s*(?:&[0-9]+|/dev/null)(\s|$)").ok());
+static HARMLESS_REDIRECT: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"(?:&|[0-9]*)>>?\s*(?:&[0-9]+|/dev/null)(\s|$)"));
 
 fn split_words(text: &str) -> Vec<String> {
     text.split(js_space)
@@ -380,10 +375,7 @@ fn split_words(text: &str) -> Vec<String> {
 fn masked_read_only(command: &str) -> bool {
     let mut bodies = Vec::new();
     let masked = mask(command, &mut bodies);
-    let cleaned = HARMLESS_REDIRECT.as_ref().map_or_else(
-        || masked.clone(),
-        |re| re.replace_all(&masked, " ${1}").into_owned(),
-    );
+    let cleaned = HARMLESS_REDIRECT.replace_all(&masked, " ${1}").into_owned();
     let parts = split_separators(&cleaned);
     let mut commands = 0;
     for at in (0..parts.len()).step_by(2) {
@@ -455,16 +447,24 @@ fn parsed_read_only(command: &str) -> bool {
     })
 }
 
-static POWERSHELL_ONLY: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r#"`|<#|#>|@['"]|--%"#).ok());
+static POWERSHELL_ONLY: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r#"`|<#|#>|@['"]|--%"#));
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = (
+        &*DOUBLE_QUOTED,
+        &*PRINTS_A_REVISION,
+        &*LITERAL_START,
+        &*NAMED_LONG,
+        &*HARMLESS_REDIRECT,
+        &*POWERSHELL_ONLY,
+    );
+}
 
 /// Whether every command `command` runs only reads: the quick reading and the bash parse must agree.
 pub(crate) fn read_only_command(command: &str, powershell: bool) -> bool {
-    if powershell
-        && POWERSHELL_ONLY
-            .as_ref()
-            .is_some_and(|re| re.is_match(command))
-    {
+    if powershell && POWERSHELL_ONLY.is_match(command) {
         return false;
     }
     masked_read_only(command) && parsed_read_only(command)

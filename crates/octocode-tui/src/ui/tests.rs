@@ -418,12 +418,12 @@ fn an_idle_screen_requests_no_frame_and_unfocused_decoration_slows() {
         focused.is_some_and(|delay| delay <= crate::theme::glyphs::SPINNER_INTERVAL),
         "the working row steps with the spinner while running: {focused:?}"
     );
-    // Unfocused, decoration steps on the 500 ms grid and the run clock still ticks (Node slows, not stops).
+    // Unfocused, decoration freezes to the still mark and only the run clock ticks (~1 Hz).
     harness.event(Event::FocusLost);
     assert!(!harness.store.app.focused);
     let unfocused = harness.draw().next_frame_in;
     assert!(
-        unfocused.is_some_and(|delay| delay <= crate::theme::glyphs::UNFOCUSED_DECOR),
+        unfocused.is_some_and(|delay| delay > crate::theme::glyphs::SPINNER_INTERVAL && delay <= Duration::from_secs(1)),
         "{unfocused:?}"
     );
     // The run settles: nothing asks for a frame, focused or not.

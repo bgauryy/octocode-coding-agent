@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { repairAnthropicSse } from "../src/api/ai-sdk/anthropic-sse.ts";
+import { isCleanAnthropicDelta, repairAnthropicSse } from "../src/api/ai-sdk/anthropic-sse.ts";
 import { getBuiltinModel } from "../src/providers/all.ts";
 import { anthropicFrames } from "./anthropic-fetch-fixture.ts";
 
@@ -56,5 +56,48 @@ describe("Anthropic SDK SSE repair mapping", () => {
 	});
 	it("blocks an unmocked remote fetch before sending it", async () => {
 		await expect(fetch("https://api.anthropic.com/v1/messages")).rejects.toThrow("network blocked in tests:");
+	});
+	it("recognizes strictly valid content_block_delta frames and rejects malformed or extended frames", () => {
+		expect(
+			isCleanAnthropicDelta(
+				'{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"héllo\\n\\u0041\\\\"}}',
+			),
+		).toBe(true);
+		expect(
+			isCleanAnthropicDelta(
+				'{"type":"content_block_delta","index":12,"delta":{"type":"input_json_delta","partial_json":"{\\"a\\":1}"}}',
+			),
+		).toBe(true);
+		expect(
+			isCleanAnthropicDelta('{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":""}}'),
+		).toBe(true);
+		expect(
+			isCleanAnthropicDelta(
+				'{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig"}}',
+			),
+		).toBe(true);
+		// Malformed escapes, control chars, leading-zero index, escaped closing quote, or extra fields fall back to full parse.
+		expect(
+			isCleanAnthropicDelta(
+				String.raw`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"A\H"}}`,
+			),
+		).toBe(false);
+		expect(
+			isCleanAnthropicDelta('{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"a\tb"}}'),
+		).toBe(false);
+		expect(
+			isCleanAnthropicDelta('{"type":"content_block_delta","index":01,"delta":{"type":"text_delta","text":"a"}}'),
+		).toBe(false);
+		expect(
+			isCleanAnthropicDelta('{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"\\"}}'),
+		).toBe(false);
+		expect(
+			isCleanAnthropicDelta('{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"}}'),
+		).toBe(false);
+		expect(
+			isCleanAnthropicDelta(
+				'{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"a"},"usage":{"output_tokens":1}}',
+			),
+		).toBe(false);
 	});
 });

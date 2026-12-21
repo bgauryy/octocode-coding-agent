@@ -138,13 +138,100 @@ pub(super) fn command_item(row: &MenuCommand) -> PopupItem {
 }
 
 /// Argument rows: values starting with the text; with none, a fuzzy match. `/help` lists the commands themselves.
-pub(super) fn argument_items(store: &Store, entry: &CommandEntry, text: &str) -> Vec<PopupItem> {
+pub(super) fn argument_items(
+    store: &Store,
+    command_name: &str,
+    entry: Option<&CommandEntry>,
+    text: &str,
+) -> Vec<PopupItem> {
+    let sep = crate::theme::glyphs::set().sep;
     let plain = |value: &str, description: &str| PopupItem {
         value: value.to_string(),
         label: clean_line(value),
         description: clean_line(description).trim().to_string(),
         kind: ItemKind::Plain,
         matches: Vec::new(),
+    };
+    if command_name == "model" && !store.session.models.is_empty() {
+        let lower = text.trim().to_lowercase();
+        let current = store
+            .session
+            .model
+            .as_ref()
+            .map(|m| (m.provider.as_str(), m.id.as_str()));
+        let mut ranked: Vec<(usize, i32, PopupItem)> = Vec::new();
+        for (idx, model) in store.session.models.iter().enumerate() {
+            let full = format!("{}/{}", model.provider, model.id);
+            let matched = lower.is_empty()
+                || full.to_lowercase().contains(&lower)
+                || model.id.to_lowercase().contains(&lower)
+                || model.name.to_lowercase().contains(&lower)
+                || model.provider.to_lowercase().contains(&lower)
+                || "--set-default".starts_with(&lower);
+            if !matched {
+                continue;
+            }
+            let is_cur = current == Some((model.provider.as_str(), model.id.as_str()));
+            let is_def = model
+                .badges
+                .contains(&crate::protocol::ModelBadge::StartupDefault);
+            let mut tags: Vec<&str> = Vec::new();
+            if is_cur {
+                tags.push("active");
+            }
+            if is_def {
+                tags.push("default");
+            }
+            let mut desc = if !model.name.is_empty() && !model.name.eq_ignore_ascii_case(&model.id)
+            {
+                model.name.clone()
+            } else {
+                model.provider.clone()
+            };
+            if !tags.is_empty() {
+                desc.push_str(sep);
+                desc.push_str(&tags.join(sep));
+            }
+            let score = if !lower.is_empty() && full.to_lowercase().starts_with(&lower) {
+                0
+            } else if !lower.is_empty() && model.id.to_lowercase().starts_with(&lower) {
+                1
+            } else if is_cur {
+                2
+            } else if is_def {
+                3
+            } else {
+                4
+            };
+            ranked.push((idx, score, plain(&full, &desc)));
+        }
+        let mut extra_from_entry: Vec<&str> = Vec::new();
+        if let Some(entry) = entry {
+            for val in &entry.argument_values {
+                if !store
+                    .session
+                    .models
+                    .iter()
+                    .any(|m| format!("{}/{}", m.provider, m.id) == *val)
+                {
+                    extra_from_entry.push(val.as_str());
+                }
+            }
+        }
+        ranked.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        let mut items: Vec<PopupItem> = ranked.into_iter().map(|(_, _, item)| item).collect();
+        for extra in extra_from_entry {
+            if lower.is_empty() || extra.to_lowercase().contains(&lower) {
+                items.push(plain(extra, ""));
+            }
+        }
+        if !lower.is_empty() && "--set-default".starts_with(&lower) {
+            items.insert(0, plain("--set-default ", "save model as startup default"));
+        }
+        return items;
+    }
+    let Some(entry) = entry else {
+        return Vec::new();
     };
     if entry.argument_values.is_empty() {
         if entry.name != "help" {

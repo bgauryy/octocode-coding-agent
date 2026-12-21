@@ -158,7 +158,10 @@ impl SseDecoder {
     }
 
     fn held(&self) -> usize {
-        self.line.len() + self.data.len()
+        self.line.len()
+            + self.data.len()
+            + self.event.as_ref().map_or(0, String::len)
+            + self.id.as_ref().map_or(0, String::len)
     }
 
     fn read_line(&mut self, bytes: &[u8]) -> Option<SseEvent> {

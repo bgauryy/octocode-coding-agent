@@ -18,7 +18,7 @@ import { envFlag, SUBAGENT_ENV, TEAM_WORKSPACE_ENV } from "@octocodeai/octocode-
 import { forgetCheck, recordCheck } from "./shared/locks.ts";
 import type { snapshotLocalReads } from "./shared/local-reads.ts";
 import { snapshotReadCall } from "./files/read-continuations.ts";
-import { untilCommand } from "./shared/until-command.ts";
+import { untilCommands } from "./shared/until-command.ts";
 import { desktopMcpRequest, desktopRefusal } from "./permission/desktop-mcp.ts";
 import { browserMcpRequest, browserMetadataRefusal } from "./web/browser-mcp.ts";
 import { protectedBranch } from "./worktrees/default-branch.ts";
@@ -53,27 +53,38 @@ export interface ToolGatesOptions {
  * user's answer apply when it is set (`timer/conditions/command.ts` rechecks plan mode and the role each time it runs). Any
  * other wait call has no effect class.
  */
-function timerOperation<T extends { toolName: string; input: Record<string, unknown> }>(event: T): T {
-	if (event.toolName !== "notify") return event;
-	const command = untilCommand(event.input);
-	return command ? { ...event, toolName: "bash", input: { command } } : event;
+function timerOperations<T extends { toolName: string; input: Record<string, unknown> }>(event: T): T[] {
+	if (event.toolName !== "notify") return [];
+	return untilCommands(event.input).map((command) => ({ ...event, toolName: "bash", input: { command } }));
 }
 
 /**
- * Runs `gate` on the bash form of a wait call (`timerOperation`). A rewrite of that command (a hook's `updatedInput`, the
+ * Runs `gate` on every bash form of a wait call (`timerOperations`). A rewrite of any command (a hook's `updatedInput`, the
  * reservation gate's Node confinement) is refused: it would change only the bash form, never the wait's condition.
  */
 const asBash =
 	(gate: Gate): Gate =>
 	async (event, ctx, prior) => {
-		const bash = timerOperation(event);
-		if (bash === event) return gate(event, ctx, prior);
-		const command = bash.input.command;
-		const verdict = await gate(bash, ctx, prior);
-		if (verdict?.block) return verdict;
-		return verdict?.rewritten || bash.input.command !== command
-			? { block: true, reason: renderPrompt("notices/timer/rewrite-refused.md") }
-			: verdict;
+		const bashCalls = timerOperations(event);
+		if (bashCalls.length === 0) return gate(event, ctx, prior);
+		const asks: string[] = [];
+		let askReason = prior?.askReason;
+		let askGrant = prior?.askGrant;
+		for (const bash of bashCalls) {
+			const command = bash.input.command;
+			const verdict = await gate(bash, ctx, prior);
+			if (verdict?.block) return verdict;
+			if (verdict?.rewritten || bash.input.command !== command)
+				return { block: true, reason: renderPrompt("notices/timer/rewrite-refused.md") };
+			if (verdict?.ask) {
+				asks.push(verdict.ask);
+				askReason ??= verdict.askReason;
+				askGrant = asks.length === 1 ? verdict.askGrant : undefined;
+			}
+		}
+		return asks.length > 0
+			? { ask: asks.join("\n"), ...(askReason ? { askReason } : {}), ...(askGrant ? { askGrant } : {}) }
+			: undefined;
 	};
 
 /** Registers, in this order, the `tool_call` pipeline, its `tool_execution_end` cleanup and the `user_bash` gate. */
@@ -149,21 +160,29 @@ export function registerToolGates(
 	};
 	// An early call's audit entries, by call id: written when it ends, dropped when it is discarded.
 	const parked = new Map<string, Array<() => void>>();
-	const permissionStep: Gate = (event, ctx, prior) =>
-		permissionGate({
-			early: { park: (id, record) => void parked.set(id, [...(parked.get(id) ?? []), record]) },
-			permission,
-			provenance,
-			network: async (toolName, input, cwd) =>
-				(await desktopMcpRequest(toolName, input, cwd)) ?? (await browserMcpRequest(toolName, input, undefined, cwd)),
-			annotations: annotationsOf,
-			protectedBranch,
-			replacement: {
-				definition: toolDefinition,
-				refresh: (ctx) => sourcePolicy.refresh(ctx),
-				reserved: invariants,
-			},
-		})(timerOperation(event), ctx, prior, event);
+	const runPermission = permissionGate({
+		early: { park: (id, record) => void parked.set(id, [...(parked.get(id) ?? []), record]) },
+		permission,
+		provenance,
+		network: async (toolName, input, cwd) =>
+			(await desktopMcpRequest(toolName, input, cwd)) ?? (await browserMcpRequest(toolName, input, undefined, cwd)),
+		annotations: annotationsOf,
+		protectedBranch,
+		replacement: {
+			definition: toolDefinition,
+			refresh: (ctx) => sourcePolicy.refresh(ctx),
+			reserved: invariants,
+		},
+	});
+	const permissionStep: Gate = async (event, ctx, prior) => {
+		const bashCalls = timerOperations(event);
+		if (bashCalls.length === 0) return runPermission(event, ctx, prior, event);
+		for (const bash of bashCalls) {
+			const verdict = await runPermission(bash, ctx, prior, event);
+			if (verdict?.block || verdict?.defer) return verdict;
+		}
+		return undefined;
+	};
 	const bodies: GateStepBodies = {
 		loop,
 		"plan-mode": async (event) => planning?.gate(event),
@@ -227,7 +246,7 @@ export function registerToolGates(
 				: undefined;
 			// A shell call's targets (a wait's command included) are only checked above; the `file` tool checks its own at write time. Between this
 			// point and the run, a batch's later approvals, a dialog or a peer's lock can change what the checks saw.
-			return event.toolName === "bash" || event.toolName === "powershell" || timerOperation(event) !== event
+			return event.toolName === "bash" || event.toolName === "powershell" || timerOperations(event).length > 0
 				? { revalidate: () => audited(invariants)(event, ctx) }
 				: retake
 					? { revalidate: () => retake(event, ctx) }

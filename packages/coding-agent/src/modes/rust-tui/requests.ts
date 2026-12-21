@@ -125,7 +125,16 @@ function savedDefault(
 			);
 		return;
 	}
-	bridge.status("Default model saved");
+	const scopeLabel = command.scope === "project" ? " (this project)" : "";
+	const saved =
+		command.action === "setModel" &&
+		"provider" in command &&
+		"modelId" in command &&
+		typeof command.provider === "string" &&
+		typeof command.modelId === "string"
+			? `: ${command.provider}/${command.modelId}`
+			: "";
+	bridge.status(`Default model saved${scopeLabel}${saved}`);
 	if (command.scope !== "project" && (project.defaultModel !== undefined || project.defaultProvider !== undefined))
 		bridge.notice(
 			`This project's default model (${project.defaultProvider ?? "?"}/${project.defaultModel ?? "?"}) takes precedence here; change it with /model --set-default --local.`,
@@ -145,6 +154,18 @@ const ANSWERS: { [T in TerminalRequestType]: Answer<T> } = {
 		if ((command.action === "setModel" || command.action === "setThinking") && command.persist)
 			return Promise.resolve(executed).then((receipt) => {
 				if (receipt.status === "accepted") savedDefault(bridge, command);
+				return receipt;
+			});
+		if (command.action === "setModel")
+			return Promise.resolve(executed).then((receipt) => {
+				if (receipt.status === "accepted") {
+					const active = bridge.session?.model;
+					const switched =
+						active && active.provider === command.provider && active.id === command.modelId
+							? `${active.provider}/${active.id}`
+							: undefined;
+					if (switched) bridge.status(`Switched to ${switched}`);
+				}
 				return receipt;
 			});
 		return executed;

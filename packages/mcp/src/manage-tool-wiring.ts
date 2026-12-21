@@ -1,5 +1,6 @@
 /** Connects the model's `mcp` tool to this session's servers. */
 
+import { imageLimits } from "@octocodeai/octocode-ai/utils/vision";
 import { readServerResource, resourceListing } from "./catalog-requests.ts";
 import { reconnect } from "./connections.ts";
 import { toToolResult } from "./tool-result.ts";
@@ -43,8 +44,13 @@ export function registerMcpManageTool(state: McpFeatureState): void {
 			instructions: (name) => serverInstructions(state, name),
 			instructionsInPrompt: (name) => instructionsInPrompt(state, name),
 			resources: (name, signal) => resourceListing(state, name, signal),
-			read: async (name, uri, signal) =>
-				toToolResult(`resource ${uri}`, { content: await readServerResource(state, name, uri, signal) }, false),
+			read: async (name, uri, signal, ctx) =>
+				toToolResult(
+					`resource ${uri}`,
+					{ content: await readServerResource(state, name, uri, signal) },
+					false,
+					imageLimits(ctx?.model),
+				),
 			servers: (): ManagedMcpServer[] =>
 				state.servers.map((server) => ({
 					name: server.entry.name,

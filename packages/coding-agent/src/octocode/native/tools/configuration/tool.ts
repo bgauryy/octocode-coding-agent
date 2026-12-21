@@ -1,16 +1,23 @@
+import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
 import { StringEnum } from "@octocodeai/octocode-ai";
 import { Type } from "typebox";
 import { join } from "node:path";
 import { CONFIG_DIR_NAME, getAgentDir } from "../../../../config.ts";
 import {
 	type ConfigCatalog,
+	type ConfigEntry,
 	type ConfigOp,
+	type ConfigRefused,
 	type ConfigScope,
 	type ConfigVerb,
 } from "../../../../configuration/index.ts";
+import { kindOf } from "../../../../configuration/result.ts";
 import { appliesText, formatResult } from "../../../../configuration/command.ts";
+import { OWNED_SETTINGS, coerceSettingValue, findLeaf } from "../../../../configuration/settings-leaves.ts";
+import { redactValue } from "../../../../core/session-manager/codec.ts";
 import type { FeatureContext, FeatureSetup } from "../../../../core/features/index.ts";
 import { renderPrompt } from "../../../../core/prompt-template.ts";
+import { workspaceRoot } from "../../../../utils/git-repository.ts";
 import type { Permission } from "../../../permission/ask.ts";
 import { textResultDisplay } from "../../../render/display.ts";
 import { timedTool } from "../../../render/rows.ts";
@@ -47,7 +54,54 @@ const parameters = Type.Object({
 /** The settings file of a scope, for the approval text. */
 function fileOf(ctx: FeatureContext, id: string, scope: ConfigScope, detail: string | undefined): string {
 	if (id.includes(":") && !id.startsWith("toggles:")) return detail ?? "the entry owner's configuration file";
-	return scope === "project" ? join(ctx.cwd, CONFIG_DIR_NAME, "settings.json") : join(getAgentDir(), "settings.json");
+	const root = workspaceRoot(ctx.cwd) ?? ctx.cwd;
+	return scope === "project" ? join(root, CONFIG_DIR_NAME, "settings.json") : join(getAgentDir(), "settings.json");
+}
+
+function redactConfigEntry(entry: ConfigEntry): ConfigEntry {
+	const scopes: Partial<Record<ConfigScope, unknown>> = {};
+	for (const [scope, value] of Object.entries(entry.scopes) as [ConfigScope, unknown][]) {
+		scopes[scope] = redactValue(value);
+	}
+	return {
+		...entry,
+		value: redactValue(entry.value),
+		scopes,
+		...(entry.default !== undefined ? { default: redactValue(entry.default) } : {}),
+	};
+}
+
+function prevalidateOp(catalog: ConfigCatalog, op: ConfigOp, trusted: boolean): ConfigRefused | undefined {
+	const fail = (reason: string): ConfigRefused => ({
+		id: op.id,
+		verb: op.verb,
+		scope: op.scope ?? "global",
+		status: "refused",
+		reason,
+	});
+	if (op.scope === "project" && !trusted) {
+		return fail(
+			"This folder is not trusted, so project configuration is refused. Trust it first (/trust, or `octocode trust add`).",
+		);
+	}
+	if ((op.verb === "set" || op.verb === "add") && op.value === undefined) return fail(`${op.verb} needs value.`);
+	const kind = kindOf(op.id);
+	if (!catalog.kinds().includes(kind)) return fail(`Unknown configuration kind "${kind}".`);
+	if (kind === "setting") {
+		const owner = OWNED_SETTINGS[op.id] ?? OWNED_SETTINGS[op.id.split(".")[0]];
+		if (owner) return fail(`"${op.id}" is managed through ${owner}, not as a raw setting.`);
+		if (op.verb === "add" || op.verb === "remove") return fail(`Settings do not support ${op.verb}; use set or unset.`);
+		const leaf = findLeaf(op.id);
+		if (!leaf && op.verb !== "unset") return fail(`Unknown setting "${op.id}".`);
+		if (leaf && op.verb === "set") {
+			const coerced = coerceSettingValue(leaf, op.value);
+			if (!coerced.ok) return fail(`Invalid value for "${op.id}": ${coerced.reason}`);
+		}
+		if (leaf && (op.verb === "enable" || op.verb === "disable") && leaf.valueType.type !== "boolean") {
+			return fail(`"${op.id}" is ${leaf.valueType.type}, not boolean; use set.`);
+		}
+	}
+	return undefined;
 }
 
 const scopeOf = (scope: ConfigurationParams["scope"]): ConfigScope => (scope === "workspace" ? "project" : "global");
@@ -90,6 +144,11 @@ export function registerConfigurationTool(
 			);
 		}
 		const catalog = catalogFor(ctx);
+		const invalid = prevalidateOp(catalog, op, ctx.isProjectTrusted());
+		if (invalid) {
+			audit(what, `refused: ${invalid.reason}`, false);
+			return { ...textResult(formatResult(invalid).join("\n"), invalid), isError: true };
+		}
 		const before = await catalog.get(op.id);
 		const approved = await ctx.ui.confirm(
 			approvalTitle(op),
@@ -105,7 +164,8 @@ export function registerConfigurationTool(
 		audit(what, "the user approved", true);
 		const result = await catalog.apply(op);
 		const extra = await catalog.settle([result]);
-		return textResult([...formatResult(result), ...extra].join("\n"), result);
+		const out = textResult([...formatResult(result), ...extra].join("\n"), result);
+		return result.status === "applied" ? out : { ...out, isError: true };
 	}
 
 	api.tools.register(
@@ -139,8 +199,12 @@ export function registerConfigurationTool(
 					const entries = await catalogFor(ctx).list({ text: params.id });
 					const rows = entries.slice(0, LIST_ROWS).map((entry) => {
 						const state =
-							entry.valueType.type === "toggle" ? (entry.value === false ? "off" : "on") : JSON.stringify(entry.value);
-						return `${entry.id}\t${state}\t${entry.setBy}\t${appliesText(entry.appliesWhen)}`;
+							entry.valueType.type === "toggle"
+								? entry.value === false
+									? "off"
+									: "on"
+								: redactSecrets(JSON.stringify(redactValue(entry.value)) ?? "undefined");
+						return redactSecrets(`${entry.id}\t${state}\t${entry.setBy}\t${appliesText(entry.appliesWhen)}`);
 					});
 					const more = entries.length > LIST_ROWS ? [`${entries.length - LIST_ROWS} more: narrow with id.`] : [];
 					return textResult([...rows, ...more].join("\n") || "No entries match.");
@@ -148,7 +212,9 @@ export function registerConfigurationTool(
 				if (params.op === "get") {
 					if (!params.id) throw new Error("get needs id.");
 					const entry = await catalogFor(ctx).get(params.id);
-					return textResult(entry ? JSON.stringify(entry, null, 1) : `No entry ${params.id}.`);
+					return textResult(
+						entry ? redactSecrets(JSON.stringify(redactConfigEntry(entry), null, 1)) : `No entry ${params.id}.`,
+					);
 				}
 				return write(params, ctx, signal);
 			},

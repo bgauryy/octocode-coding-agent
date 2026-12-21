@@ -3,7 +3,7 @@ import { Type } from "typebox";
 import type { FeatureSetup } from "../../../../core/features/index.ts";
 import { renderPrompt } from "../../../../core/prompt-template.ts";
 import { ask } from "../../../ask/ask.ts";
-import { askUserResult } from "../../../ask/decode.ts";
+import { askUserResult, confirmed } from "../../../ask/decode.ts";
 import { timedTool } from "../../../render/rows.ts";
 import { toolHeader } from "../../../render/tool.ts";
 import { clip, plural } from "../../../shared/text.ts";
@@ -73,16 +73,29 @@ export function registerRender(api: FeatureSetup, options: { isSubagent: boolean
 					);
 				const questions = questionsOf(call);
 				if (questions.length === 0) return shownResult(call);
-				const result = askUserResult(questions, await ask(ctx, questions, signal ? { signal } : {}));
-				const accepted = result.answers.find((entry) => entry.question === questions.at(-1)?.question);
+				const table = call.type === "table" ? shownResult(call) : undefined;
+				const replies = await ask(ctx, questions, signal ? { signal } : {});
+				const result = askUserResult(questions, replies);
 				const needsAccept = call.type === "confirm" || call.permission === true;
-				const refused = needsAccept && (accepted === undefined || accepted.answer !== "Yes");
+				const proceedQuestion = needsAccept ? questions.at(-1) : undefined;
+				const accepted =
+					proceedQuestion !== undefined &&
+					confirmed(
+						proceedQuestion,
+						replies.find((reply) => reply.id === PROCEED_ID),
+					);
+				const refused = needsAccept && !accepted;
+				const tableText = table && table.content[0].text !== "Shown." ? `\n${table.content[0].text}` : "";
 				const note = refused
 					? `\nNot accepted: do not proceed with "${clip(call.title, 80)}" unless the user asks.`
 					: "";
 				return {
-					content: [{ type: "text", text: `${formatAnswers(result)}${note}` }],
-					details: { ...result, ...(needsAccept ? { accepted: !refused, step: PROCEED_ID } : {}) },
+					content: [{ type: "text", text: `${formatAnswers(result)}${tableText}${note}` }],
+					details: {
+						...result,
+						...(table ? { table: table.details } : {}),
+						...(needsAccept ? { accepted: !refused, step: PROCEED_ID } : {}),
+					},
 				};
 			},
 			display(input) {

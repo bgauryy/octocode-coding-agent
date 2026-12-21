@@ -12,9 +12,18 @@ const STATE_TONE: Record<TrafficState, NonNullable<PageRow["tone"]>> = {
 	"dead-lettered": "error",
 };
 
-/** `ink(main) [worktree fix, tmux %2]`: the name, then where the agent works when that is known. */
-function endpointText(endpoint: Endpoint): string {
-	const marks = endpointMarks(endpoint);
+/** Marks for `endpoint`, omitting `worktree` and/or `branch` when redundant in the route. */
+function filteredMarks(endpoint: Endpoint, omitWorktree: boolean, omitBranch: boolean): string[] {
+	return endpointMarks({
+		...endpoint,
+		...(omitWorktree ? { worktree: undefined } : {}),
+		...(omitBranch ? { branch: undefined } : {}),
+	});
+}
+
+/** `ink(main) [worktree fix, tmux %2]`: the name, then non-redundant location marks when known. */
+function endpointText(endpoint: Endpoint, omitWorktree = false, omitBranch = false): string {
+	const marks = filteredMarks(endpoint, omitWorktree, omitBranch);
 	return marks.length ? `${endpointName(endpoint)} [${marks.join(", ")}]` : endpointName(endpoint);
 }
 
@@ -31,12 +40,28 @@ export function feedKind(entry: FeedEntry): string {
 	return entry.replyRequired ? "request" : "FYI";
 }
 
-/** The recipients: each named with its marks. */
-const recipients = (entry: FeedEntry): string => entry.to.map(endpointText).join(", ") || "nobody";
+/** `sender(role) [marks] → recipient(role) [marks]`, omitting redundant worktree/branch marks. */
+function routeText(entry: FeedEntry): string {
+	const all = [entry.from, ...entry.to];
+	const sharedMain =
+		all.length > 1 && all.every((ep) => ep.worktree === "main") && all.every((ep) => ep.branch === entry.from.branch);
+	const fromText = endpointText(entry.from, sharedMain, sharedMain);
+	const toText =
+		entry.to
+			.map((recipient) =>
+				endpointText(
+					recipient,
+					sharedMain || (recipient.worktree !== undefined && recipient.worktree === entry.from.worktree),
+					sharedMain || (recipient.branch !== undefined && recipient.branch === entry.from.branch),
+				),
+			)
+			.join(", ") || "nobody";
+	return `${fromText} → ${toText}`;
+}
 
 /** `sender(role) [marks] → recipient(role) [marks] · #N · kind · time`; a notice has no number. */
 export function feedHeader(entry: FeedEntry, now?: number): string {
-	const route = `${endpointText(entry.from)} → ${recipients(entry)}`;
+	const route = routeText(entry);
 	const number = entry.id === undefined ? [] : [`#${entry.id}`];
 	return [route, ...number, feedKind(entry), feedTime(entry.at, now)].join(" · ");
 }
@@ -46,9 +71,7 @@ export function feedRow(entry: FeedEntry, keys: Readonly<Record<string, string>>
 	return {
 		id: entry.key,
 		name: entry.id === undefined ? "notice" : `#${entry.id}`,
-		detail: [`${endpointText(entry.from)} → ${recipients(entry)}`, feedKind(entry), feedTime(entry.at, now)].join(
-			" · ",
-		),
+		detail: [routeText(entry), feedKind(entry), feedTime(entry.at, now)].join(" · "),
 		...(entry.state ? { badge: entry.state, tone: STATE_TONE[entry.state] } : { badge: "internal", tone: "muted" }),
 		keys,
 	};

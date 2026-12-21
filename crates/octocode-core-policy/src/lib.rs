@@ -23,6 +23,13 @@ pub mod scrubber;
 mod shell;
 pub use shell::api as shell_parse;
 
+pub(crate) fn static_regex(pattern: &str) -> regex::Regex {
+    match regex::Regex::new(pattern) {
+        Ok(re) => re,
+        Err(_) => unreachable!("invalid static policy regex"),
+    }
+}
+
 #[cfg(test)]
 mod decision_corpus;
 
@@ -185,5 +192,11 @@ mod tests {
                 .unwrap_or("")
                 .contains("[REDACTED]")
         );
+    }
+
+    #[test]
+    fn all_static_policy_regexes_initialize() {
+        crate::credential::touch_static_regexes();
+        crate::shell::touch_static_regexes();
     }
 }

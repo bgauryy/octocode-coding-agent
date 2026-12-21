@@ -348,7 +348,14 @@ fn rules_cap_at_eighty_cells() {
 
 /// A code fence's header row at `width`: the label, then `[copy]` flush right.
 fn head(label: &str, width: usize) -> String {
-    format!("  {label}{}[copy]", " ".repeat(width - 2 - label.len() - 6))
+    if label.is_empty() {
+        format!("  {}[copy]", " ".repeat(width - 2 - 6))
+    } else {
+        format!(
+            "  {label} {} [copy]",
+            "─".repeat(width - 2 - label.len() - 6 - 2)
+        )
+    }
 }
 
 #[test]
@@ -695,7 +702,7 @@ const NODE_CASES: &[(&str, u16, bool, bool, &[&str])] = &[
         false,
         false,
         &[
-            "  rust                            [copy]",
+            "  rust ────────────────────────── [copy]",
             "  fn main() {}",
             "",
             "after",
@@ -1112,7 +1119,7 @@ const NODE_CASES: &[(&str, u16, bool, bool, &[&str])] = &[
         &[
             "- item",
             "",
-            "    sh                            [copy]",
+            "    sh ────────────────────────── [copy]",
             "    ls",
             "",
             "- next",

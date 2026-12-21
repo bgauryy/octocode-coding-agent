@@ -172,7 +172,7 @@ Schema: `{"type":"object","properties":{"reason":{"type":"string"},"op":{"type":
 List teammates and reserve files (blocks conflicting edits and parsed bash writes; script runs are refused while a peer holds a lock). Worktrees share a team (`· worktree <dir>`); locks, `changes`, scratch are per worktree Also accepted: since, limit; a rejected call returns their schema.
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"action":{"type":"string","enum":["list","lock","unlock","changes"]},"paths":{"type":"array","items":{"type":"string"}}},"required":["action","reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"action":{"type":"string","enum":["list","changes"]},"paths":{"type":"array","items":{"type":"string"}}},"required":["action","reason"]}`
 
 ### sendMessage
 

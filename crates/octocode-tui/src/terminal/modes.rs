@@ -209,7 +209,7 @@ pub fn leave_sequence(options: &LeaveOptions) -> String {
         }
     }
     if options.progress {
-        out.push_str("\x1b]9;4;0\x07");
+        out.push_str(&osc::progress(false, options.tmux));
     }
     out.push_str(&ansi(EndSynchronizedUpdate));
     out.push_str(&ansi(DisableMouse));
@@ -707,9 +707,11 @@ mod tests {
         assert!(all.contains("\x1b[?1007l"));
         let tmux = leave_sequence(&LeaveOptions {
             images: true,
+            progress: true,
             tmux: true,
             ..LeaveOptions::default()
         });
         assert!(tmux.contains("\x1bPtmux;\x1b\x1b_Ga=d,d=A\x1b\x1b\\\x1b\\"));
+        assert!(tmux.contains("\x1bPtmux;\x1b\x1b]9;4;0\x07\x1b\\"));
     }
 }

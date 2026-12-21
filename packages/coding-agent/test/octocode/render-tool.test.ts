@@ -224,4 +224,35 @@ describe("render tool", () => {
 			text: "Continue work covered by authorization.",
 		});
 	});
+
+	it("matches permission proceed by step id rather than label, validates table rows, and preserves table truncation with permission", async () => {
+		const { ctx } = session((questions) => [
+			{ id: questions[0].id, picks: [questions[0].options![0].id] },
+			{ id: questions[1].id, picks: [questions[1].options![1].id] },
+		]);
+		const collision = await run(
+			{
+				type: "form",
+				title: "Deploy",
+				permission: true,
+				fields: [{ id: "step1", label: "Proceed: Deploy?", options: ["Yes", "No"] }],
+			},
+			ctx,
+		);
+		expect(collision.details).toMatchObject({ accepted: false, step: "proceed" });
+		expect(collision.content[0]?.text).toContain("Not accepted:");
+
+		await expect(run({ type: "table", title: "Empty", rows: [] }, ctx)).rejects.toThrow(/table needs rows/);
+
+		const { ctx: yesCtx } = session((questions) => [
+			{ id: questions.at(-1)!.id, picks: [questions.at(-1)!.options![0].id] },
+		]);
+		const hugeRows = [["id"], ...Array.from({ length: 65 }, (_, i) => [`r${i}`])];
+		const tableWithPerm = await run({ type: "table", title: "Big", rows: hugeRows, permission: true }, yesCtx);
+		expect(tableWithPerm.details).toMatchObject({
+			accepted: true,
+			table: { rows: { shown: 50, total: 65 } },
+		});
+		expect(tableWithPerm.content[0]?.text).toContain("Shown, cut to 50 of 65 rows");
+	});
 });

@@ -139,7 +139,12 @@ export interface WorkingIndicatorOptions {
  * What a terminal client in another process (`terminal-client` mode) reports about the person at it: the terminal's
  * focus, that a key was pressed (no key data), and the permission-cycle key (Shift+Tab by default).
  */
-export type ClientUiEvent = { type: "focus"; focused: boolean } | { type: "keypress" } | { type: "permission.cycle" };
+export type ClientUiEvent =
+	| { type: "focus"; focused: boolean }
+	| { type: "keypress" }
+	| { type: "permission.cycle" }
+	/** A click on line `line` of a widget the client draws natively (`host.widgets`: the row's `lineIndex`). */
+	| { type: "widget.click"; key: string; line: number };
 
 /** A command page's content (`showCommandPage`), for a client that draws pages itself: the page without its callbacks. */
 export type PageView = Omit<

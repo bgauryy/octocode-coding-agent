@@ -3,7 +3,10 @@
 
 use napi_derive::napi;
 use octocode_core_session::append::{self, OwnTail, SyncMode};
-use octocode_core_session::codec::{SessionCodec, json_exceeds_depth, parse_json};
+use octocode_core_session::codec::{
+    MAX_JSON_DEPTH, SessionCodec, clamp_json_depth, drop_deep_value_safely, json_exceeds_depth,
+    parse_json,
+};
 use octocode_core_session::js_json::to_js_json;
 use octocode_core_session::redact::{redact_all_strings, redact_entry, set_secret_values};
 use serde_json::Value;
@@ -11,29 +14,6 @@ use std::path::Path;
 
 fn err(message: impl Into<String>) -> napi::Error {
     napi::Error::from_reason(message.into())
-}
-
-/// Nesting at which an entry is handled on a thread with a stack of its own: parsing, encoding and dropping a value
-/// recurse, and an entry may nest as deep as a tool's output did.
-const DEEP_ENTRY: usize = 64;
-const DEEP_STACK_BYTES: usize = 512 * 1024 * 1024;
-
-fn on_deep_stack<T: Send>(
-    deep: bool,
-    work: impl FnOnce() -> Result<T, String> + Send,
-) -> Result<T, String> {
-    if !deep {
-        return work();
-    }
-    std::thread::scope(|scope| {
-        let handle = std::thread::Builder::new()
-            .stack_size(DEEP_STACK_BYTES)
-            .spawn_scoped(scope, work)
-            .map_err(|error| format!("cannot start the deep entry thread: {error}"))?;
-        handle
-            .join()
-            .map_err(|_| "the deep entry thread panicked".to_owned())?
-    })
 }
 
 /// The codec of one session file: encodes entries as the file stores them, against what it already holds.
@@ -57,16 +37,26 @@ impl NapiSessionCodec {
     /// The line that stores the entry (JSON text), without its newline. Nothing is remembered until `observe`.
     #[napi]
     pub fn line(&mut self, entry: String) -> napi::Result<String> {
-        let deep = json_exceeds_depth(&entry, DEEP_ENTRY);
-        let codec = &self.inner;
-        let (line, kept) = on_deep_stack(deep, || {
-            let record =
-                parse_json(&entry).ok_or_else(|| "session entry is not valid JSON".to_owned())?;
-            let line = codec.line(&record)?;
-            Ok::<_, String>((line, (!deep).then_some(record)))
-        })
-        .map_err(err)?;
-        self.last = kept;
+        let over_max = json_exceeds_depth(&entry, MAX_JSON_DEPTH);
+        let record = parse_json(&entry).ok_or_else(|| err("session entry is not valid JSON"))?;
+        let line_res = self.inner.line(&record);
+        let kept = if over_max {
+            let clamped = clamp_json_depth(&record, MAX_JSON_DEPTH);
+            drop_deep_value_safely(record);
+            clamped
+        } else {
+            record
+        };
+        let line = match line_res {
+            Ok(line) => line,
+            Err(error) => {
+                drop_deep_value_safely(kept);
+                return Err(err(error));
+            }
+        };
+        if let Some(previous) = self.last.replace(kept) {
+            drop_deep_value_safely(previous);
+        }
         Ok(line)
     }
 
@@ -76,6 +66,7 @@ impl NapiSessionCodec {
         match self.last.take() {
             Some(record) => {
                 self.inner.observe(&record);
+                drop_deep_value_safely(record);
                 true
             }
             None => false,
@@ -85,15 +76,18 @@ impl NapiSessionCodec {
     /// Remembers a whole entry (JSON text) the file holds, so later lines can refer to it.
     #[napi]
     pub fn observe(&mut self, entry: String) -> napi::Result<()> {
-        let deep = json_exceeds_depth(&entry, DEEP_ENTRY);
-        let codec = &mut self.inner;
-        on_deep_stack(deep, || {
-            let record =
-                parse_json(&entry).ok_or_else(|| "session entry is not valid JSON".to_owned())?;
-            codec.observe(&record);
-            Ok::<(), String>(())
-        })
-        .map_err(err)
+        let over_max = json_exceeds_depth(&entry, MAX_JSON_DEPTH);
+        let record = parse_json(&entry).ok_or_else(|| err("session entry is not valid JSON"))?;
+        if over_max {
+            let clamped = clamp_json_depth(&record, MAX_JSON_DEPTH);
+            drop_deep_value_safely(record);
+            self.inner.observe(&clamped);
+            drop_deep_value_safely(clamped);
+        } else {
+            self.inner.observe(&record);
+            drop_deep_value_safely(record);
+        }
+        Ok(())
     }
 }
 
@@ -113,59 +107,40 @@ pub fn set_session_secret_values(values: Vec<String>) {
 /// from memory (an export) with the same rules the file writer applies.
 #[napi]
 pub fn redact_session_entry(entry: String) -> napi::Result<String> {
-    let deep = json_exceeds_depth(&entry, DEEP_ENTRY);
-    on_deep_stack(deep, || {
-        let record =
-            parse_json(&entry).ok_or_else(|| "session entry is not valid JSON".to_owned())?;
-        serde_json::to_string(&redact_entry(&record)).map_err(|error| error.to_string())
-    })
-    .map_err(err)
+    let record = parse_json(&entry).ok_or_else(|| err("session entry is not valid JSON"))?;
+    let redacted = redact_entry(&record);
+    drop_deep_value_safely(record);
+    let out = to_js_json(&redacted);
+    drop_deep_value_safely(redacted);
+    Ok(out)
 }
 
 /// The JSON text with credentials removed from every string it holds, nothing exempt: for evidence shown to a client
 /// (a snapshot, an event), where `redact_session_entry` keeps traces, signatures and images as written.
 #[napi]
 pub fn redact_json_value(json: String) -> napi::Result<String> {
-    let deep = json_exceeds_depth(&json, DEEP_ENTRY);
-    on_deep_stack(deep, || {
-        let value = parse_json(&json).ok_or_else(|| "value is not valid JSON".to_owned())?;
-        Ok(to_js_json(&redact_all_strings(&value)))
-    })
-    .map_err(err)
-}
-
-/// Whether `value` nests deeper than `limit` levels, found without recursion.
-fn value_exceeds_depth(value: &Value, limit: usize) -> bool {
-    let mut level = vec![value];
-    for _ in 0..limit {
-        let next: Vec<&Value> = level
-            .iter()
-            .flat_map(|value| match value {
-                Value::Array(items) => items.iter().collect::<Vec<_>>(),
-                Value::Object(map) => map.values().collect(),
-                _ => Vec::new(),
-            })
-            .collect();
-        if next.is_empty() {
-            return false;
-        }
-        level = next;
-    }
-    true
+    let value = parse_json(&json).ok_or_else(|| err("value is not valid JSON"))?;
+    let redacted = redact_all_strings(&value);
+    drop_deep_value_safely(value);
+    let out = to_js_json(&redacted);
+    drop_deep_value_safely(redacted);
+    Ok(out)
 }
 
 /// `redact_json_value` for a value that crosses as an object, not as text: the same rules, no JSON text between.
 #[napi]
 pub fn redact_value(value: Value) -> napi::Result<Value> {
-    let deep = value_exceeds_depth(&value, DEEP_ENTRY);
-    on_deep_stack(deep, move || Ok(redact_all_strings(&value))).map_err(err)
+    let out = redact_all_strings(&value);
+    drop_deep_value_safely(value);
+    Ok(out)
 }
 
 /// `redact_session_entry` for an entry that crosses as an object, not as text.
 #[napi]
 pub fn redact_entry_value(entry: Value) -> napi::Result<Value> {
-    let deep = value_exceeds_depth(&entry, DEEP_ENTRY);
-    on_deep_stack(deep, move || Ok(redact_entry(&entry))).map_err(err)
+    let out = redact_entry(&entry);
+    drop_deep_value_safely(entry);
+    Ok(out)
 }
 
 /// The outcome of an append: `ok`, else the message, error code and the file's size afterwards.
@@ -257,4 +232,56 @@ pub fn session_sync_recovered(path: String) {
 #[napi]
 pub fn sync_pending_sessions() {
     append::sync_pending();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NapiSessionCodec;
+    use octocode_core_session::codec::{MAX_JSON_DEPTH, json_exceeds_depth};
+
+    fn nested_json(depth: usize) -> String {
+        let mut s = String::with_capacity(depth * 6 + 8);
+        for _ in 0..depth {
+            s.push_str(r#"{"n":"#);
+        }
+        s.push('1');
+        for _ in 0..depth {
+            s.push('}');
+        }
+        s
+    }
+
+    #[test]
+    fn observe_last_retains_entries_across_deep_65_to_256_and_clamped_depths() {
+        for depth in [100_usize, 250, 320] {
+            let mut codec = NapiSessionCodec::new();
+            let big_prompt = "System instructions for session snapshot deduplication. ".repeat(20);
+            let nested = nested_json(depth);
+            let first = format!(
+                r#"{{"type":"message","id":"s1","parentId":null,"timestamp":"2026-12-01T00:00:00.000Z","extra":{nested},"message":{{"role":"system","content":"{big_prompt}"}}}}"#
+            );
+            let second = format!(
+                r#"{{"type":"message","id":"s2","parentId":"s1","timestamp":"2026-12-01T00:00:01.000Z","message":{{"role":"system","content":"{big_prompt}"}}}}"#
+            );
+            let Ok(first_line) = codec.line(first) else {
+                assert_eq!(depth, 0, "first line failed");
+                return;
+            };
+            assert!(!json_exceeds_depth(&first_line, MAX_JSON_DEPTH));
+            assert!(
+                codec.observe_last(),
+                "observe_last dropped entry at depth {depth}"
+            );
+            assert!(!codec.observe_last(), "observe_last must consume self.last");
+
+            let Ok(second_line) = codec.line(second) else {
+                assert_eq!(depth, 0, "second line failed");
+                return;
+            };
+            assert!(
+                second_line.contains("\"$ref\""),
+                "snapshot was not remembered after observe_last at depth {depth}: {second_line}"
+            );
+        }
+    }
 }

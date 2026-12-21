@@ -84,6 +84,20 @@ describe("tool displays", () => {
 				{ type: "path", label: "saved", path: "/tmp/out.log" },
 			],
 		});
+
+		const multiLine = bashDisplay({
+			toolName: "bash",
+			args: { command: "# check\nset -euo pipefail\ncargo fmt -- a.rs\nsh scripts/check.sh" },
+			status: "running",
+		});
+		expect(multiLine.summary).toBe("cargo fmt -- a.rs; sh scripts/check.sh");
+
+		const heredoc = bashDisplay({
+			toolName: "bash",
+			args: { command: "set -eu\npython3 - <<'PY'\nprint('secret body')\nPY" },
+			status: "running",
+		});
+		expect(heredoc.summary).toBe("python3 - <<'PY'");
 	});
 
 	it("leaves a successful single-file edit without an error outcome, and names a failed call's error", () => {
@@ -129,7 +143,13 @@ describe("tool displays", () => {
 				details: {
 					outcomes: [
 						{ type: "edit", path: "a.ts", reason: "r", ok: true, message: "", diff },
-						{ type: "edit", path: "b.ts", reason: "r", ok: false, message: "no match" },
+						{
+							type: "edit",
+							path: "b.ts",
+							reason: "r",
+							ok: false,
+							message: "no match\nNearest text in the file (lines 10-12): oldText mismatch",
+						},
 					],
 				},
 			},
@@ -144,7 +164,16 @@ describe("tool displays", () => {
 			outcome: { text: "Applied 1 of 2 changes", tone: "warning" },
 			blocks: [
 				{ type: "diff", files: [{ path: "a.ts", operation: "modify", additions: 2, removals: 1, patch: diff }] },
-				{ type: "list", items: [{ text: "edit b.ts: no match", state: "failed" }] },
+				{
+					type: "list",
+					items: [
+						{
+							text: "edit b.ts: no match",
+							detail: "Nearest text in the file (lines 10-12): oldText mismatch",
+							state: "failed",
+						},
+					],
+				},
 			],
 		});
 	});

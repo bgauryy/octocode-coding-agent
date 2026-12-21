@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -73,4 +73,17 @@ test("fixture registry cannot be written to the production installer lock", (t) 
 			),
 		/Command failed/,
 	);
+});
+
+test("default --check mode in a Yarn 4 repo reports an actionable message instead of ENOENT on root package-lock.json", (t) => {
+	const out = mkdtempSync(join(tmpdir(), "octocode-yarn-check-lock-"));
+	t.after(() => rmSync(out, { recursive: true, force: true }));
+	const script = join(import.meta.dirname, "generate-coding-agent-install-lock.mjs");
+	const rootLock = join(import.meta.dirname, "../../../package-lock.json");
+	assert.equal(existsSync(rootLock), false);
+
+	const result = spawnSync(process.execPath, [script, "--check", "--out", out], { encoding: "utf8" });
+	assert.equal(result.status, 1);
+	assert.doesNotMatch(result.stderr, /ENOENT/);
+	assert.match(result.stderr, /has no generated npm installer lock/);
 });

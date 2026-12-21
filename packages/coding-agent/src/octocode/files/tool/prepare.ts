@@ -5,13 +5,13 @@ import type { ToolContext } from "../../../core/features/index.ts";
 import type { Permission } from "../../permission/ask.ts";
 import { changesOnlyWorkspace, runsLater } from "../../permission/file-access.ts";
 import { protectedFileRefusal } from "./protected-files.ts";
-import { sha256 } from "@octocodeai/octocode-common/atomic-file";
+import { changedOnDisk, sha256, sha256File } from "@octocodeai/octocode-common/atomic-file";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
 import { workspaceRoot } from "../../../utils/git-repository.ts";
 import { resolveToolPath } from "../../shared/home.ts";
 import { transformPatch, type ParsedPatch } from "../../tool-input/codex-patch/patch.ts";
 import { type FileGuard, judgeChange, lostAnchor, staleRefusal } from "./guard.ts";
-import { copiedElision, type FileQuery, type PreparedChange } from "./queries.ts";
+import { copiedElision, type FileQuery, MAX_LARGE_FILE_BYTES, type PreparedChange } from "./queries.ts";
 import { resolveAnchoredEdits } from "./anchored.ts";
 import { workspaceRefusal } from "./run.ts";
 
@@ -25,6 +25,7 @@ export async function preparePatch(
 	signal: AbortSignal | undefined,
 	permission: Permission,
 	id: string,
+	approvedTargets?: ReadonlyMap<string, string>,
 ): Promise<PreparedChange[]> {
 	const prepared: PreparedChange[] = [];
 	const seen = new Set<string>();
@@ -47,12 +48,32 @@ export async function preparePatch(
 	const inspect = async (query: FileQuery, mode = query.type) => {
 		signal?.throwIfAborted();
 		const file = resolveToolPath(ctx.cwd, query.path);
-		const outside = await workspaceRefusal(file, query, ctx, signal, permission, id);
+		const outside = await workspaceRefusal(file, query, ctx, signal, permission, id, approvedTargets?.get(query.path));
 		if (outside) throw new Error(outside);
+		const real = canonicalPath(file);
 		const check = guard.inspect(file, mode, query.path);
 		if (check.refusal) throw new Error(check.refusal);
-		const data = check.current ? await fs.promises.readFile(file) : undefined;
-		const digest = data ? sha256(data) : null;
+		if (mode === "edit" && (check.current?.size ?? 0) > MAX_LARGE_FILE_BYTES) {
+			throw new Error(
+				`${query.path} is over 8 MiB and too large for in-memory text editing. Replace it whole with a write, or change it with a streaming tool in \`bash\`.`,
+			);
+		}
+		const streamHash =
+			mode !== "edit" && check.lines === undefined && (check.current?.size ?? 0) > MAX_LARGE_FILE_BYTES;
+		const data = check.current && !streamHash ? await fs.promises.readFile(file) : undefined;
+		if (mode === "edit" && data?.includes(0)) {
+			throw new Error(
+				`${query.path} contains NUL bytes (binary content) and cannot be edited as text. Replace it whole with a write, or change it from \`bash\`.`,
+			);
+		}
+		const digest = streamHash
+			? ((await sha256File(file)) ??
+				(() => {
+					throw changedOnDisk(query.path);
+				})())
+			: data
+				? sha256(data)
+				: null;
 		const judged = judgeChange(query.path, mode, check, data, digest, guard.reader);
 		if (judged.refusal) throw new Error(judged.refusal);
 		const copied = copiedElision(query, data?.toString("utf8") ?? "");
@@ -60,7 +81,7 @@ export async function preparePatch(
 			throw new Error(
 				`The new text contains "${copied}": an output-cut placeholder, not file content. Re-read the source and write the full text.`,
 			);
-		return { data, digest, changed: judged.changed, unread: check.unread === true };
+		return { data, digest, real, changed: judged.changed, unread: check.unread === true };
 	};
 	for (const hunk of patch.hunks) {
 		const source = resolveToolPath(ctx.cwd, hunk.path);
@@ -75,12 +96,12 @@ export async function preparePatch(
 				reason,
 			};
 			const checked = await inspect(query);
-			prepared.push({ query, mode: "write", digest: checked.digest });
+			prepared.push({ query, mode: "write", digest: checked.digest, canonicalPath: checked.real });
 		} else if (hunk.kind === "delete") {
 			const query: FileQuery = { type: "delete", path: hunk.path, reason };
 			const checked = await inspect(query);
-			if (!checked.data) throw new Error(`Cannot delete missing file ${hunk.path}`);
-			prepared.push({ query, mode: "delete", digest: checked.digest });
+			if (checked.digest === null) throw new Error(`Cannot delete missing file ${hunk.path}`);
+			prepared.push({ query, mode: "delete", digest: checked.digest, canonicalPath: checked.real });
 		} else {
 			const edits = hunk.chunks
 				.filter((c) => c.old.length)
@@ -111,14 +132,15 @@ export async function preparePatch(
 				const target = await inspect(destination);
 				const samePath = canonicalPath(resolveToolPath(ctx.cwd, hunk.move_path)) === key;
 				// A move removes the source, so require the source deletion guard too.
-				await inspect({ type: "delete", path: hunk.path, reason });
+				const deletedSource = await inspect({ type: "delete", path: hunk.path, reason });
 				prepared.push(
-					{ query: destination, mode: "write", digest: target.digest },
+					{ query: destination, mode: "write", digest: target.digest, canonicalPath: target.real },
 					{
 						query: { type: "delete", path: hunk.path, reason },
 						mode: "delete",
 						// A same-path Move writes first, then deletes those newly written bytes.
 						digest: samePath ? sha256(content) : checked.digest,
+						canonicalPath: deletedSource.real,
 					},
 				);
 			} else
@@ -126,6 +148,7 @@ export async function preparePatch(
 					query: { type: "write", path: hunk.path, content, reason },
 					mode: "edit",
 					digest: checked.digest,
+					canonicalPath: checked.real,
 				});
 		}
 	}
@@ -154,6 +177,12 @@ export async function inspectQueryBatch(
 		if (state) throw new Error(state);
 		const root = workspaceRoot(ctx.cwd);
 		outside ||= !root || !changesOnlyWorkspace(real, root) || runsLater(real, root);
+		if (query.movePath) {
+			const moveReal = canonicalPath(resolveToolPath(ctx.cwd, query.movePath));
+			const moveState = protectedFileRefusal(moveReal, query.movePath, ctx.cwd);
+			if (moveState) throw new Error(moveState);
+			outside ||= !root || !changesOnlyWorkspace(moveReal, root) || runsLater(moveReal, root);
+		}
 		if (query.type === "edit" && !query.edits?.length) throw new Error("edit needs a non-empty edits array.");
 		if (query.type === "write" && query.content === undefined) throw new Error("write needs content.");
 		if (repeated) {
@@ -170,9 +199,28 @@ export async function inspectQueryBatch(
 		}
 		const inspection = guard.inspect(file, query.type, query.path);
 		if (inspection.refusal) throw new Error(inspection.refusal);
-		const data = inspection.current ? await fs.promises.readFile(file) : undefined;
+		if (query.type === "edit" && (inspection.current?.size ?? 0) > MAX_LARGE_FILE_BYTES) {
+			throw new Error(
+				`${query.path} is over 8 MiB and too large for in-memory text editing. Replace it whole with a write, or change it with a streaming tool in \`bash\`.`,
+			);
+		}
+		const streamHash =
+			query.type !== "edit" && inspection.lines === undefined && (inspection.current?.size ?? 0) > MAX_LARGE_FILE_BYTES;
+		const data = inspection.current && !streamHash ? await fs.promises.readFile(file) : undefined;
+		if (query.type === "edit" && data?.includes(0)) {
+			throw new Error(
+				`${query.path} contains NUL bytes (binary content) and cannot be edited as text. Replace it whole with a write, or change it from \`bash\`.`,
+			);
+		}
 		signal?.throwIfAborted();
-		const digest = data ? sha256(data) : null;
+		const digest = streamHash
+			? ((await sha256File(file)) ??
+				(() => {
+					throw changedOnDisk(query.path);
+				})())
+			: data
+				? sha256(data)
+				: null;
 		const judged = judgeChange(query.path, query.type, inspection, data, digest, guard.reader);
 		if (judged.refusal) throw new Error(judged.refusal);
 		if (query.type === "edit") {

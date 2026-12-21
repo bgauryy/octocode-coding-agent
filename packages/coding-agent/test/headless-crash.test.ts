@@ -1,20 +1,13 @@
-import { afterEach, describe, expect, it } from "vitest";
-import {
-	crashLine,
-	installHeadlessCrashHandlers,
-	TERMINAL_RESET,
-	type HeadlessCrashPorts,
-} from "../src/modes/headless-crash.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { crashLine, installHeadlessCrashHandlers, type HeadlessCrashPorts } from "../src/modes/headless-crash.ts";
 
-function ports(isTty: boolean) {
+function ports() {
 	const calls: string[] = [];
 	let finish: (code: number) => void = () => {};
 	const exit = new Promise<number>((resolve) => {
 		finish = resolve;
 	});
 	const port: HeadlessCrashPorts = {
-		isTty,
-		writeTerminal: (text) => calls.push(`terminal:${text}`),
 		writeError: (line) => calls.push(`error:${line}`),
 		flush: async () => {
 			calls.push("flush");
@@ -28,11 +21,16 @@ function ports(isTty: boolean) {
 }
 const emitter: NodeJS.EventEmitter = process;
 let remove: (() => void) | undefined;
-afterEach(() => remove?.());
+afterEach(() => {
+	remove?.();
+	remove = undefined;
+	vi.restoreAllMocks();
+});
 
 describe("headless crash handlers", () => {
 	it("prints one redacted line, flushes and exits 1 on an uncaught exception", async () => {
-		const { calls, exit, port } = ports(false);
+		const { calls, exit, port } = ports();
+		const stdoutWrite = vi.spyOn(process.stdout, "write").mockReturnValue(true);
 		remove = installHeadlessCrashHandlers(port);
 		emitter.emit(
 			"uncaughtException",
@@ -44,17 +42,18 @@ describe("headless crash handlers", () => {
 		expect(errors).toHaveLength(1);
 		expect(errors[0]).not.toContain("abcdefghijklmnopqrstuvwxyz");
 		expect(errors[0]).not.toContain("at stack");
-		expect(calls.some((call) => call.startsWith("terminal:"))).toBe(false);
+		expect(stdoutWrite).not.toHaveBeenCalled();
 		expect(calls.indexOf("flush")).toBeLessThan(calls.indexOf("exit:1"));
 	});
 
-	it("restores terminal modes first when stdout is a terminal, once for repeated crashes", async () => {
-		const { calls, exit, port } = ports(true);
+	it("writes no ANSI escapes to stdout and exits once on repeated crashes", async () => {
+		const { calls, exit, port } = ports();
+		const stdoutWrite = vi.spyOn(process.stdout, "write").mockReturnValue(true);
 		remove = installHeadlessCrashHandlers(port);
 		emitter.emit("unhandledRejection", "nope", Promise.resolve());
 		emitter.emit("unhandledRejection", "again", Promise.resolve());
 		await exit;
-		expect(calls[0]).toBe(`terminal:${TERMINAL_RESET}`);
+		expect(stdoutWrite).not.toHaveBeenCalled();
 		expect(calls.filter((call) => call.startsWith("error:"))).toEqual([
 			"error:Octocode stopped on an unexpected error (unhandledRejection): nope\n",
 		]);

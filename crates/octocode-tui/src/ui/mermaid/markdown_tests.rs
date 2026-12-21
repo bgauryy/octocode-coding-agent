@@ -40,7 +40,7 @@ fn rows(source: &str, width: u16) -> Vec<String> {
 }
 
 const CODE: [&str; 3] = [
-    "  mermaid                         [copy]",
+    "  mermaid ─────────────────────── [copy]",
     "  graph LR",
     "    A --> B",
 ];
@@ -83,7 +83,7 @@ fn a_diagram_wider_than_the_width_draws_the_fence() {
 fn an_unparsable_diagram_draws_the_fence() {
     assert_eq!(
         rows("```mermaid\ngraph TD\n```", 40),
-        ["  mermaid                         [copy]", "  graph TD"]
+        ["  mermaid ─────────────────────── [copy]", "  graph TD"]
     );
 }
 
@@ -93,7 +93,7 @@ fn a_diagram_with_warnings_draws_the_fence_and_a_warning_row() {
     assert_eq!(
         drawn,
         [
-            "  mermaid                         [copy]",
+            "  mermaid ─────────────────────── [copy]",
             "  graph TD",
             "   A[Start --> B",
             "Mermaid diagram not rendered: node \"A\": label is missing its closing `]`",

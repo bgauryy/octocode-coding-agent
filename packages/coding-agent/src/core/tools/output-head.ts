@@ -53,7 +53,7 @@ export class OutputHead {
 	 * lines before `text`, and `continuesLine` says its first line began in earlier text.
 	 */
 	scan(text: string, completedLines: number, continuesLine: boolean): void {
-		if (!this.smartTrim || (!this.plainOpen && this.failures.full)) return;
+		if (!this.smartTrim) return;
 		const parts = text.split("\n");
 		for (let i = 0; i < parts.length; i++) {
 			const part = parts[i];

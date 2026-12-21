@@ -62,7 +62,7 @@ export interface McpManageOperations {
 	/** The server's resources and templates, one per line. */
 	resources?(name: string, signal?: AbortSignal): Promise<string>;
 	/** One resource's contents as the tool's result content. */
-	read?(name: string, uri: string, signal?: AbortSignal): Promise<ResourceReply>;
+	read?(name: string, uri: string, signal?: AbortSignal, ctx?: McpContext): Promise<ResourceReply>;
 }
 
 /** A resource's contents as tool result content (text capped and saved like a tool's). */
@@ -245,7 +245,7 @@ export function createMcpManageTool(operations: McpManageOperations): McpToolDef
 					const server = find(params.server);
 					if (!params.uri) throw new Error("Name the resource in the uri field; list them with intent resources.");
 					if (!operations.read) throw new Error("Resources are not available in this session.");
-					const read = await operations.read(server.name, params.uri, signal);
+					const read = await operations.read(server.name, params.uri, signal, ctx);
 					return {
 						content: read.content,
 						details: { intent: params.intent, server: server.name, uri: params.uri },
@@ -255,8 +255,7 @@ export function createMcpManageTool(operations: McpManageOperations): McpToolDef
 				case "restart": {
 					const server = find(params.server);
 					const last = lastRestart.get(server.name);
-					// A stopped or failed server starts at once; the guard only stops a loop from thrashing a live one.
-					if (server.connected && last !== undefined && Date.now() - last < MCP_RESTART_COOLDOWN_MS)
+					if (server.state !== "stopped" && last !== undefined && Date.now() - last < MCP_RESTART_COOLDOWN_MS)
 						throw new Error(
 							`MCP server "${server.name}" was restarted ${Math.round((Date.now() - last) / 1000)}s ago; list it to check its state before restarting again.`,
 						);
@@ -270,6 +269,7 @@ export function createMcpManageTool(operations: McpManageOperations): McpToolDef
 					const server = find(params.server);
 					const failure = await operations.stop(server.name);
 					if (failure) throw new Error(failure);
+					lastRestart.delete(server.name);
 					return reply(`Stopped for this session. ${describe(find(server.name))}`);
 				}
 				default:

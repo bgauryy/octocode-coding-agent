@@ -5,6 +5,7 @@ expression: style_runs(&harness)
  1   1..16  fg=- bg=- BOLD | UNDERLINED
  3  13..17  fg=- bg=- BOLD
  7   3..7   fg=- bg=- DIM
+ 7   8..92  fg=- bg=- DIM
  7  93..99  fg=- bg=- DIM
 12   7..40  fg=- bg=- UNDERLINED
 14   3..57  fg=- bg=- DIM
@@ -20,9 +21,9 @@ expression: style_runs(&harness)
 23   3..7   fg=- bg=- BOLD
 24   1..44  fg=- bg=- DIM
 26   2..3   fg=- bg=- REVERSED
-28  30..33  fg=- bg=- DIM
+28  31..34  fg=- bg=- DIM
 28  57..67  fg=- bg=- DIM
 28  75..78  fg=- bg=- DIM
-29   0..1   fg=- bg=- DIM
-29  19..22  fg=- bg=- DIM
-29  69..100 fg=- bg=- DIM
+29   1..2   fg=- bg=- DIM
+29  20..23  fg=- bg=- DIM
+29  68..99  fg=- bg=- DIM

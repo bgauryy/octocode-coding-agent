@@ -17,6 +17,7 @@ import {
 	groupFeed,
 	modelChanges,
 	runPhase,
+	settleToolStarts,
 	terminalEntries,
 } from "./model.ts";
 import { RunIndicator } from "./RunIndicator.tsx";
@@ -62,9 +63,13 @@ export function ActivityView({ index, params, setParams }: ViewProps) {
 		events.length,
 		available && layout === "feed",
 	);
-	const commands = useMemo(
-		() => (layout === "terminal" ? terminalEntries(displayedEvents) : []),
+	const settledEvents = useMemo(
+		() => (layout === "terminal" ? settleToolStarts(displayedEvents) : []),
 		[layout, displayedEvents],
+	);
+	const commands = useMemo(
+		() => (layout === "terminal" ? terminalEntries(settledEvents) : []),
+		[layout, settledEvents],
 	);
 	const ongoing = index.items.filter((it) => it.state === "ongoing").length;
 

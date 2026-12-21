@@ -164,7 +164,7 @@ export async function mergeWorktreeBranch(
 			.filter((member) => member.status === "working")
 			.map((member) => member.id);
 		return working.length > 0
-			? `${working.join(", ")} ${working.length > 1 ? "are" : "is"} still working in ${linked.path}. Wait until ${working.length > 1 ? "they are" : "it is"} idle or gone (\`agent\` type \`coordinate\`, action \`list\` shows it), then send the request again.`
+			? `${working.join(", ")} ${working.length > 1 ? "are" : "is"} still working in ${linked.path}. Wait until ${working.length > 1 ? "they are" : "it is"} idle or gone (\`coordinate\` (\`action: "list"\`) shows it), then send the request again.`
 			: undefined;
 	};
 	const dirtyBefore = await dirtyWork();

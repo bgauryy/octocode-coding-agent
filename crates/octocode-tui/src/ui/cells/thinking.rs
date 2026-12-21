@@ -208,6 +208,19 @@ fn header_lines(
     };
     let mut spans = vec![Span::styled(format!("{glyph} {mark} "), header_style)];
     spans.extend(label_spans(label, run.active, header_style, ctx));
+    if hidden && !run.active && !run.interrupted {
+        // The size of the folded trace, so a two-line thought reads differently from a deep one.
+        let lines = run
+            .text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .count();
+        let used: usize = spans.iter().map(|span| span.content.chars().count()).sum();
+        let cue = format!("{}{lines} lines", glyphs::set().sep);
+        if lines >= 2 && used + cue.chars().count() + 30 <= usize::from(width) {
+            spans.push(Span::styled(cue, theme.style(Token::Dim)));
+        }
+    }
     if hidden {
         let hint = reveal_hint(ctx);
         if !hint.is_empty() {

@@ -24,6 +24,7 @@ use super::syntax::{Command, Kind, executables, parse_syntax};
 use super::tables::TABLES;
 use super::words::{base, wrapped_command};
 use super::writers::writer_effect;
+use crate::static_regex;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -163,24 +164,34 @@ fn merge(into: &mut ShellMutation, other: ShellMutation, dirs: &Dirs, moved: boo
     into.after_unjoined_cd = into.after_unjoined_cd || other.after_unjoined_cd;
 }
 
-static OUTPUT_OPTION: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^(?:-[a-zA-Z0-9]*o|--output)").ok());
-static GIT_OUTPUT: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^--output(?:=|$)").ok());
-static SYMBOLIC: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^-[a-zA-Z]*s|^--sym").ok());
-static PERL_INPLACE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^-[a-zA-Z]*i").ok());
-static PERL_SCRIPT: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^-[a-zA-Z]*[eE]$").ok());
-static CURL_OUTPUT: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^-[a-zA-Z]*[oO]|^--(?:output|remote-name)").ok());
-static TAR_EXTRACT: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^(?:-[a-zA-Z]*x|x[a-zA-Z]*$|--extract)").ok());
+static OUTPUT_OPTION: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^(?:-[a-zA-Z0-9]*o|--output)"));
+static GIT_OUTPUT: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^--output(?:=|$)"));
+static SYMBOLIC: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^-[a-zA-Z]*s|^--sym"));
+static PERL_INPLACE: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^-[a-zA-Z]*i"));
+static PERL_SCRIPT: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^-[a-zA-Z]*[eE]$"));
+static CURL_OUTPUT: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^-[a-zA-Z]*[oO]|^--(?:output|remote-name)"));
+static TAR_EXTRACT: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^(?:-[a-zA-Z]*x|x[a-zA-Z]*$|--extract)"));
 
-fn any_match(re: &LazyLock<Option<Regex>>, words: &[Word]) -> bool {
-    words
-        .iter()
-        .flatten()
-        .any(|w| re.as_ref().is_some_and(|re| re.is_match(w)))
+fn any_match(re: &LazyLock<Regex>, words: &[Word]) -> bool {
+    words.iter().flatten().any(|w| re.is_match(w))
+}
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = (
+        &*OUTPUT_OPTION,
+        &*GIT_OUTPUT,
+        &*SYMBOLIC,
+        &*PERL_INPLACE,
+        &*PERL_SCRIPT,
+        &*CURL_OUTPUT,
+        &*TAR_EXTRACT,
+    );
 }
 
 fn reads_board(rest: &[Word]) -> bool {
@@ -398,10 +409,7 @@ fn inspect_program(
     } else if TABLES.destination_only.contains(name) {
         let target = option_values(&rest, "t", &["--target-directory"]);
         let hard = name == "link"
-            || (name == "ln"
-                && !options
-                    .iter()
-                    .any(|w| SYMBOLIC.as_ref().is_some_and(|re| re.is_match(w))));
+            || (name == "ln" && !options.iter().any(|w| SYMBOLIC.is_match(w)));
         if hard {
             let mut words = operands.clone();
             words.extend(target);
@@ -446,15 +454,9 @@ fn inspect_program(
         if let Some(unread) = script.unread {
             unsure_script(found, format!("sed's script {unread}"));
         }
-    } else if name == "perl"
-        && options
-            .iter()
-            .any(|w| PERL_INPLACE.as_ref().is_some_and(|re| re.is_match(w)))
-    {
+    } else if name == "perl" && options.iter().any(|w| PERL_INPLACE.is_match(w)) {
         changes(found, "perl -i", &[]);
-        if let Some(script) = PERL_SCRIPT.as_ref() {
-            take(found, &scripted_files(&rest, script));
-        }
+        take(found, &scripted_files(&rest, &PERL_SCRIPT));
     } else if let Some(awk) = awk {
         if found.awk_unread.is_none() {
             found.awk_unread = awk.because.clone();
@@ -472,11 +474,7 @@ fn inspect_program(
             take(found, &operands.iter().take(1).cloned().collect::<Vec<_>>());
         }
         changes(found, name, &named.areas);
-    } else if name == "curl"
-        && options
-            .iter()
-            .any(|w| CURL_OUTPUT.as_ref().is_some_and(|re| re.is_match(w)))
-    {
+    } else if name == "curl" && options.iter().any(|w| CURL_OUTPUT.is_match(w)) {
         take(found, &named.writes);
         changes(found, "curl -o", &named.areas);
     } else if let Some(effect) = writer_effect(name, &rest) {
@@ -512,15 +510,14 @@ fn inspect_program(
     } else if !reader_writing_options(name, &reader_words(name, &sub, &rest)).is_empty() {
         let writing = reader_writing_options(name, &reader_words(name, &sub, &rest));
         take(found, &named.writes);
-        let output: &LazyLock<Option<Regex>> = if name == "git" {
+        let output: &Regex = if name == "git" {
             &GIT_OUTPUT
         } else {
             &OUTPUT_OPTION
         };
-        let runs = writing.iter().find(|option| {
-            option.as_str() != "uniq OUTPUT"
-                && !output.as_ref().is_some_and(|re| re.is_match(option))
-        });
+        let runs = writing
+            .iter()
+            .find(|option| option.as_str() != "uniq OUTPUT" && !output.is_match(option));
         if let Some(runs) = runs {
             unsure(
                 found,

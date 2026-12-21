@@ -39,6 +39,7 @@ import {
 } from "../../core/extensibility/toggles.ts";
 
 export { type Inventory, type InventoryHost, type InventoryItem } from "../../core/extensibility/inventory-types.ts";
+
 /** Headings in display order. */
 export const HOST_TITLES: Record<InventoryHost, string> = {
 	harness: "Harnesses",

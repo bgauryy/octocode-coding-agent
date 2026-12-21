@@ -29,7 +29,7 @@ export function noteSavedRef(backlog: Backlog, item: string, ref: string, patch?
 		current.ref,
 		{
 			links: mergeLinks(current.links, [refLink(backlog, ref)]),
-			note: `The isolated change is saved on ${ref}, not merged yet. Merge it with \`agent\` type \`coordinate\`, action \`merge\`, id \`${id}\` (the user: \`/agents merge ${id}\`).${patch ? ` The ref did not take the child's change cleanly; its own change is the patch ${patch}.` : ""}`,
+			note: `The isolated change is saved on ${ref}, not merged yet. Merge it with \`coordinate\` (\`action: "merge"\`, \`id: "${id}"\`) (the user: \`/agents merge ${id}\`).${patch ? ` The ref did not take the child's change cleanly; its own change is the patch ${patch}.` : ""}`,
 		},
 		backlog.actor,
 	);

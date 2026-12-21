@@ -172,7 +172,11 @@ export function createClientUi(ports: ClientUiPorts): ClientUi {
 		send: ports.send,
 		keybindings: ports.keybindings,
 		resized: (columns, rows) => components.resize(columns, rows),
-		widgetClicked: (key, line) => components.click(key, line),
+		widgetClicked: (key, line) => {
+			components.click(key, line);
+			// A natively drawn widget (`host.widgets`) has no component here: its owner listens for the click.
+			void emit({ type: "widget.click", key, line });
+		},
 		recovery: ports.recovery,
 	});
 	/**

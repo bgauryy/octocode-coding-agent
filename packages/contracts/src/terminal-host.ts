@@ -317,11 +317,17 @@ export const TerminalAgentRowSchema = Type.Object(
 		prefix: Type.Optional(Type.String()),
 		name: Type.String(),
 		role: Type.Optional(Type.String()),
+		/** Compact model:effort badge (e.g. "neon:med", "opus-5-5:med"). */
+		model: Type.Optional(Type.String()),
 		state: TerminalAgentRowStateSchema,
 		/** Short status/goal/activity summary. */
 		detail: Type.Optional(Type.String()),
 		/** Optional secondary action/note lines (e.g. expanded detail or latest message). */
 		sublines: Type.Optional(Type.Array(Type.String())),
+		/** Fresh prompt + output tokens spent by this agent, rendered right-aligned with duration. */
+		tokens: Type.Optional(u64()),
+		/** Estimated USD cost spent by this agent. */
+		cost: Type.Optional(Type.Number({ minimum: 0 })),
 		/** Epoch ms when the row started running; Rust renders live elapsed duration on its own clock. */
 		startedAt: Type.Optional(Type.Number({ minimum: 0 })),
 		/** Optional fixed duration in ms for finished rows. */

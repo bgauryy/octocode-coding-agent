@@ -19,15 +19,17 @@
 //!   ([`DiffRole`]); 24-bit/256-colour line & word tints fall back to foreground + bold words in 16-colour/`NO_COLOR`.
 //!
 //! ## Spinners & State Marks
-//! - **Motion**: every spinner steps on the 120 ms motion grid (`glyphs::MOTION_STEP`). The working header with a
-//!   live checklist and a running subagent row spin the brand orbit (`Family::Orbit`, `⣾⣽⣻⢿⡿⣟⣯⣷`, painted
-//!   with the brand ramp); reduced motion holds the still running light `◐`, ASCII uses `| / - \`.
+//! - **Motion**: spinners step on the 120 ms motion grid (`glyphs::MOTION_STEP`), with calm waits at 240 ms. Thinking
+//!   steps Braille, streaming steps Sparkle, tool/checklist headers and waits step Orbit (`Family::Orbit`, painted
+//!   with the brand ramp), and running subagent rows step smooth Braille when focused; reduced motion or an unfocused
+//!   terminal holds the still running light `◐`, ASCII uses `| / - \`.
 //! - **Marks** come from the state table (`theme/state.rs`), never literals, and take [`state_token`]:
 //!   `✓` Done in `Success` (label `Dim`), `◐` Running in `Accent` (label `Text`; `●` is Done's light, not
 //!   Running's), `◇` Waiting in `Warning`, `✗` Failed in `Error`, `⊘` Stopped in `Muted` (label `Muted`), `○`
 //!   Pending in `Dim`. Rows and footers draw the *light*; finished results and checklist rows the *outcome* mark.
-//! - A checklist folds its counts into the one working line (`N/M steps · A/B agents · <action> <clock>`); its
-//!   rows hang under it with `└`, steps and subagents counted apart, stopped rows in neither count.
+//! - Subagents appear once in the `octocode-agents` widget below the editor (`├─`/`└─` tree, `model:effort` badge, and
+//!   flush-right `tokens · cost · time`); headless fallback checklists fold counts (`N/M steps · K active`) above the
+//!   editor with `├─`/`└─` connectors.
 //!
 //! ## Spacing, Borders & Glyph Fallbacks
 //! - **Spacing** ([`space`]): `GAP` (2 cells between columns/zones), `PAD` (1 cell frame inset), `INDENT` (2 cells

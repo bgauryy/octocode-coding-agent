@@ -2,8 +2,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChangeNotice } from "@octocodeai/octocode-contracts/change-notice";
+import type { ChangeNotice, ChangeNoticePlan } from "@octocodeai/octocode-contracts/change-notice";
 import { ChangeNotices } from "../../../src/octocode/team/change-notice/notices.ts";
+import { renderPlan } from "../../../src/octocode/team/change-notice/render.ts";
 import type { ChangeNoticePorts, HeldPath } from "../../../src/octocode/team/change-notice/types.ts";
 import { changeNoticePlan } from "../../../src/octocode/team/change-notice/plan.ts";
 import {
@@ -456,4 +457,102 @@ describe("change notices for held paths", () => {
 		},
 		NATIVE_MS + 5000,
 	);
+
+	describe("burst coalescing in renderPlan", () => {
+		const planOf = (notices: ChangeNotice[]): ChangeNoticePlan => ({
+			notices,
+			related: [],
+			moreRelated: 0,
+			deferred: [],
+			lastNotified: {},
+		});
+
+		it("deduplicates duplicate paths in one plan, keeping the latest event", () => {
+			const text = renderPlan(
+				planOf([
+					{
+						path: "src/a.ts",
+						kind: "created",
+						actor: "outside",
+						agents: [],
+						relation: "held",
+						heldPath: "src/a.ts",
+						atMs: 100,
+					},
+					{
+						path: "src/a.ts",
+						kind: "changed",
+						actor: "outside",
+						agents: [],
+						relation: "held",
+						heldPath: "src/a.ts",
+						atMs: 200,
+					},
+				]),
+			);
+			expect(text).toBe(
+				"Changed under you: src/a.ts by the user or another process. Act only if you edit these paths.",
+			);
+		});
+
+		it("collapses individually held files in the same folder during a formatter burst", () => {
+			const files = ["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts", "src/e.ts"];
+			const text = renderPlan(
+				planOf(
+					files.map((file, i) => ({
+						path: file,
+						kind: "changed" as const,
+						actor: "outside" as const,
+						agents: [],
+						relation: "held" as const,
+						heldPath: file,
+						atMs: 100 + i,
+						during: "yarn oxfmt",
+					})),
+				),
+			);
+			expect(text).toBe(
+				"Changed under you: src/ (5 files changed) by the user or another process, while your `yarn oxfmt` ran (did it write this? if not, someone else did). Act only if you edit these paths.",
+			);
+		});
+
+		it("coalesces a multi-folder formatter burst into one clause with a single command attribution", () => {
+			const files = ["a/1.ts", "b/2.ts", "c/3.ts", "d/4.ts", "e/5.ts"];
+			const text = renderPlan(
+				planOf(
+					files.map((file, i) => ({
+						path: file,
+						kind: "changed" as const,
+						actor: "outside" as const,
+						agents: [],
+						relation: "held" as const,
+						heldPath: file,
+						atMs: 100 + i,
+						during: "yarn oxfmt",
+					})),
+				),
+			);
+			expect(text).toBe(
+				"Changed under you: a/1.ts, b/2.ts, c/3.ts (+2 more) by the user or another process, while your `yarn oxfmt` ran (did it write this? if not, someone else did). Act only if you edit these paths.",
+			);
+		});
+
+		it("coalesces multi-folder codegen bursts into one summary sharing the command tag", () => {
+			const mk = (dir: string, count: number) =>
+				Array.from({ length: count }, (_, i) => ({
+					path: `${dir}/f${i}.ts`,
+					kind: "changed" as const,
+					actor: "outside" as const,
+					agents: [],
+					relation: "held" as const,
+					heldPath: dir,
+					atMs: 100 + i,
+					during: "generate:workspace",
+				}));
+			const text = renderPlan(planOf([...mk("src/gen", 5), ...mk("pkg/gen", 4)]));
+			expect(text).toBe(
+				"Changed under you: src/gen/ (5 files changed), pkg/gen/ (4 files changed) by the user or another process, while your `generate:workspace` ran (did it write this? if not, someone else did). Act only if you edit these paths.",
+			);
+		});
+	});
 });

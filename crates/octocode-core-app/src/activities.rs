@@ -588,29 +588,56 @@ struct Shell {
     exclude_from_context: bool,
 }
 
-/// `text` cut to its start (or, with `tail`, its end) so that its JSON form fits `max` characters.
-fn bounded_json(text: &str, max: usize, tail: bool) -> String {
-    let mut kept: Vec<u16> = text.encode_utf16().collect();
-    let cut_to = |kept: &mut Vec<u16>, count: usize| {
-        if tail {
-            let from = kept.len().saturating_sub(count);
-            *kept = kept[from..].to_vec();
-        } else {
-            kept.truncate(count);
-        }
-    };
-    cut_to(&mut kept, max);
-    let json_len =
-        |kept: &[u16]| utf16_len(&Value::String(String::from_utf16_lossy(kept)).to_string());
-    while !kept.is_empty() && json_len(&kept) > max {
-        let cut = kept.len().div_ceil(2);
-        if tail {
-            kept = kept[cut..].to_vec();
-        } else {
-            kept.truncate(kept.len() - cut);
+/// Whether `text` has more than `limit` UTF-16 units, checked in `O(limit)` time.
+fn utf16_exceeds(text: &str, limit: usize) -> bool {
+    if text.len() <= limit {
+        return false;
+    }
+    if text.len() > limit.saturating_mul(4) {
+        return true;
+    }
+    let mut count = 0_usize;
+    for ch in text.chars() {
+        count += ch.len_utf16();
+        if count > limit {
+            return true;
         }
     }
-    String::from_utf16_lossy(&kept)
+    false
+}
+
+/// `text` cut to its start (or, with `tail`, its end) so that its JSON form fits `max` characters.
+fn bounded_json(text: &str, max: usize, tail: bool) -> String {
+    let mut kept = Vec::with_capacity(max.min(text.len()));
+    if tail {
+        for ch in text.chars().rev() {
+            if kept.len() >= max {
+                break;
+            }
+            let mut buf = [0u16; 2];
+            for &unit in ch.encode_utf16(&mut buf).iter().rev() {
+                if kept.len() == max {
+                    break;
+                }
+                kept.push(unit);
+            }
+        }
+        kept.reverse();
+    } else {
+        kept.extend(text.encode_utf16().take(max));
+    }
+    let mut slice: &[u16] = &kept;
+    let json_len =
+        |units: &[u16]| utf16_len(&to_js_json(&Value::String(String::from_utf16_lossy(units))));
+    while !slice.is_empty() && json_len(slice) > max {
+        let cut = slice.len().div_ceil(2);
+        if tail {
+            slice = &slice[cut..];
+        } else {
+            slice = &slice[..slice.len() - cut];
+        }
+    }
+    String::from_utf16_lossy(slice)
 }
 
 const SHELL_COMMAND_JSON: usize = 1200;
@@ -625,7 +652,7 @@ fn shell_data(shell: &Shell, output: &str) -> Value {
     if shell.exclude_from_context {
         data.insert("excludeFromContext".to_owned(), json!(true));
     }
-    if utf16_len(output) > ACTIVITY_TEXT_CHARS {
+    if utf16_exceeds(output, ACTIVITY_TEXT_CHARS) {
         data.insert(
             "tail".to_owned(),
             json!(bounded_json(output, SHELL_TAIL_JSON, true)),
@@ -694,14 +721,14 @@ impl Activities {
         }
         if let Some(shown) = &input.data {
             let text = to_js_json(shown);
-            if utf16_len(&text) > ACTIVITY_TEXT_CHARS {
+            if utf16_exceeds(&text, ACTIVITY_TEXT_CHARS) {
                 let full = assets.put(&text, "application/json", "utf8", None, slot)?;
                 activity.insert("full".to_owned(), full);
             } else {
                 activity.insert("data".to_owned(), shown.clone());
             }
         }
-        if utf16_len(&input.text) > ACTIVITY_TEXT_CHARS {
+        if utf16_exceeds(&input.text, ACTIVITY_TEXT_CHARS) {
             let has_full = activity.contains_key("full");
             let text = assets.put(
                 &input.text,
@@ -784,10 +811,15 @@ impl Activities {
             let mut activity = previous.as_object().cloned().unwrap_or_default();
             activity.insert("full".to_owned(), appended.clone());
             if let Some(shell) = shell {
-                let output = assets
-                    .text(appended["id"].as_str().unwrap_or(""))
-                    .unwrap_or_default();
-                activity.insert("data".to_owned(), shell_data(shell, &output));
+                let asset_id = appended["id"].as_str().unwrap_or("");
+                let data = if let Some(output) = assets.text_ref(asset_id) {
+                    shell_data(shell, output)
+                } else if let Some(output) = assets.text(asset_id) {
+                    shell_data(shell, &output)
+                } else {
+                    shell_data(shell, "")
+                };
+                activity.insert("data".to_owned(), data);
             }
             let activity = Value::Object(activity);
             self.set(activity.clone());
@@ -963,8 +995,9 @@ impl Activities {
 
 #[cfg(test)]
 mod tests {
-    use super::{native_activity, parse_iso_ms};
-    use serde_json::json;
+    use super::{bounded_json, native_activity, parse_iso_ms};
+    use octocode_core_session::js_json::{to_js_json, utf16_len};
+    use serde_json::{Value, json};
 
     /// Values `Date.parse` gives in Node.
     #[test]
@@ -1010,5 +1043,49 @@ mod tests {
             single_failure.text,
             "Retry failed after 1 attempt: 503 Service Unavailable"
         );
+    }
+
+    fn reference_bounded_json(text: &str, max: usize, tail: bool) -> String {
+        let mut kept: Vec<u16> = text.encode_utf16().collect();
+        if tail {
+            let from = kept.len().saturating_sub(max);
+            kept = kept[from..].to_vec();
+        } else {
+            kept.truncate(max);
+        }
+        let json_len =
+            |units: &[u16]| utf16_len(&Value::String(String::from_utf16_lossy(units)).to_string());
+        while !kept.is_empty() && json_len(&kept) > max {
+            let cut = kept.len().div_ceil(2);
+            if tail {
+                kept = kept[cut..].to_vec();
+            } else {
+                kept.truncate(kept.len() - cut);
+            }
+        }
+        String::from_utf16_lossy(&kept)
+    }
+
+    #[test]
+    fn bounded_json_matches_reference_at_head_tail_and_surrogate_boundaries() {
+        let cases = [
+            "",
+            "plain ascii output",
+            "ab😀cd😀ef",
+            "😀ab😀",
+            "line1\nline2\t\"quoted\"\x00\x1f😀tail",
+        ];
+        for sample in cases {
+            for max in [0, 1, 2, 3, 4, 5, 6, 10, 20, 100] {
+                for tail in [false, true] {
+                    let got = bounded_json(sample, max, tail);
+                    let expected = reference_bounded_json(sample, max, tail);
+                    assert_eq!(got, expected, "sample={sample:?} max={max} tail={tail}");
+                    if max >= 2 {
+                        assert!(utf16_len(&to_js_json(&Value::String(got))) <= max);
+                    }
+                }
+            }
+        }
     }
 }

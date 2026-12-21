@@ -114,7 +114,7 @@ fn a_failed_tool_call() {
 #[test]
 fn a_subagent_run() {
     let messages = json!([
-        { "id": "u1", "role": "user", "complete": true, "order": 1, "timestamp": 1.0, "text": "go" }
+        { "id": "u1", "role": "user", "complete": true, "order": 1, "timestamp": 1_699_999_988_000.0, "text": "go" }
     ]);
     let tools = json!([
         {

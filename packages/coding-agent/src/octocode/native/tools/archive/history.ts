@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { loadRustCoreNapi } from "../../../../core/rust-core/napi-bridge.ts";
+import { requireRustCoreNapi } from "../../../../core/rust-core/napi-bridge.ts";
 import { listHistory } from "../../../history/list.ts";
 import path from "node:path";
 import { Type } from "typebox";
@@ -88,28 +88,27 @@ export function pattern(query: string): RegExp {
 
 const NO_SCAN_LIMIT = 0xffffffff;
 
-/** The files changed since `from` (ms), by the native directory scan; `undefined` when the addon is absent, throws, or cannot see every file. */
-async function recentByScan(files: HistoryFile[], from: number): Promise<HistoryFile[] | undefined> {
-	const addon = loadRustCoreNapi();
-	if (!addon?.scanSessionFiles || !files.every((file) => /\.(jsonl|md)$/.test(file.file))) return undefined;
-	try {
-		const dirs = [...new Set(files.map((file) => path.dirname(file.file)))];
-		const scans = await Promise.all(dirs.map((dir) => addon.scanSessionFiles(dir, from, NO_SCAN_LIMIT)));
-		const recent = new Set(scans.flatMap((entries) => entries.map((entry) => entry.path)));
-		return files.filter((file) => recent.has(path.join(path.dirname(file.file), path.basename(file.file))));
-	} catch {
-		return undefined;
-	}
-}
-
 async function narrowFiles(files: HistoryFile[], params: { since?: string; errors?: boolean }): Promise<HistoryFile[]> {
-	if (!params.since?.trim() || params.errors) return files;
+	if (!params.since?.trim() || params.errors || files.length === 0) return files;
 	const from = Date.parse(sinceTime(params.since.trim()));
-	const scanned = Number.isNaN(from) ? undefined : await recentByScan(files, from);
-	if (scanned) return scanned;
-	const recent: HistoryFile[] = [];
-	for (let at = 0; at < files.length; at += 64) {
-		const batch = files.slice(at, at + 64);
+	if (Number.isNaN(from)) return [];
+	const addon = requireRustCoreNapi();
+	const recent = new Set<string>();
+	const other: HistoryFile[] = [];
+	const scannable: HistoryFile[] = [];
+	for (const file of files) {
+		if (file.file.endsWith(".jsonl")) scannable.push(file);
+		else other.push(file);
+	}
+	if (scannable.length > 0) {
+		const dirs = [...new Set(scannable.map((file) => path.dirname(file.file)))];
+		const scans = await Promise.all(dirs.map((dir) => addon.scanSessionFiles(dir, Math.max(0, from), NO_SCAN_LIMIT)));
+		for (const entries of scans) {
+			for (const entry of entries) recent.add(entry.path);
+		}
+	}
+	for (let at = 0; at < other.length; at += 64) {
+		const batch = other.slice(at, at + 64);
 		const times = await Promise.all(
 			batch.map((file) =>
 				fs.promises.stat(file.file).then(
@@ -119,10 +118,14 @@ async function narrowFiles(files: HistoryFile[], params: { since?: string; error
 			),
 		);
 		batch.forEach((file, index) => {
-			if ((times[index] ?? Number.NEGATIVE_INFINITY) >= from) recent.push(file);
+			if ((times[index] ?? Number.NEGATIVE_INFINITY) >= from) recent.add(file.file);
 		});
 	}
-	return recent;
+	return files.filter((file) =>
+		file.file.endsWith(".jsonl")
+			? recent.has(path.join(path.dirname(file.file), path.basename(file.file)))
+			: recent.has(file.file),
+	);
 }
 
 /** What a bounded search read and how it goes on, so a short result is never taken for a complete one. */

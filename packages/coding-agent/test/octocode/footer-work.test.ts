@@ -92,8 +92,10 @@ describe("agent tally", () => {
 	});
 
 	it("words the merge-ready notice once per child, with the command", () => {
-		expect(mergeReadyNotice("ab12", "done")).toBe("◈ ab12 finished · ready to merge (/agents merge ab12)");
-		expect(mergeReadyNotice("ab12", "failed")).toContain("✗ ab12 failed · ref kept");
+		expect(mergeReadyNotice("ab12", "done")).toBe(
+			"◈ ab12 finished · unmerged branch (/agents merge ab12 · /agents discard ab12)",
+		);
+		expect(mergeReadyNotice("ab12", "failed")).toContain("▲ ab12 failed · partial commits saved");
 	});
 });
 

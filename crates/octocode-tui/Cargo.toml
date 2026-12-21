@@ -2,8 +2,11 @@
 name = "octocode-tui"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 description = "Rust Ratatui terminal UI for Octocode coding agent"
 license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 [[bin]]
 name = "octocode-tui"

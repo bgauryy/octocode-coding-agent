@@ -22,13 +22,13 @@ export const NOT_CHECKED_HELD = ({ name, cause }: { name: string; cause: string 
  * `node`), and formatter runs, which the repository-wide format gate owns (`yarn oxfmt <files>` names its writes).
  */
 const OPAQUE_RUNNER_PATTERN =
-	/(?:^|[;&|("'`]\s*)(?:(?:[A-Za-z_]\w*=\S*|(?:env|time|nohup|sudo|command|exec)(?:\s+-\S+(?:\s+[^\s-]\S*)?)*)\s+)*(?:npx\s+(?!(?:tsx|ts-node|node|oxfmt|prettier)\b)\S|npm\s+(?:run(?:-script)?|test|start|exec)\b|(?:yarn|pnpm|bun)(?:\s+(?!(?:-v|--version|help|info|why|list|bin|oxfmt|prettier)\b)[\w@./:-]+|(?=\s*(?:$|[;&|)])))|make\b|(?:bash|sh|zsh)(?:\s+-(?!c\b)\S+)*\s+[^\s-]\S*|\.{1,2}\/\S+)/;
+	/(?:^|[\r\n;&|("'`]\s*)(?:(?:[A-Za-z_]\w*=\S*|(?:env|time|nohup|sudo|command|exec)(?:\s+-\S+(?:\s+[^\s-]\S*)?)*)\s+)*(?:npx\s+(?!(?:tsx|ts-node|node|oxfmt|prettier)\b)\S|npm\s+(?:run(?:-script)?|test|start|exec)\b|(?:yarn|pnpm|bun)(?:\s+(?!(?:-v|--version|help|info|why|list|bin|oxfmt|prettier)\b)[\w@./:-]+|(?=\s*(?:$|[\r\n;&|)])))|make\b|(?:bash|sh|zsh)(?:\s+-(?!c\b)\S+)*\s+[^\s-]\S*|\.{1,2}\/\S+)/;
 
 /** A quote that opens the code a shell or `eval` runs: after `-c` (`bash -c '…'`, `sh -ec "…"`) or `eval`, whose string is read as a command line. */
 const OPENS_CODE = /(?:\s-[A-Za-z]*c|\beval)\s*$/;
 
 /** Text before a command word: a line or stage start, then only assignments (`VAR=x`) and wrappers (`env`, `sudo`): a quote here names the program (`"./x.sh"`, `'yarn' test`). */
-const COMMAND_WORD = /(?:^|[;&|(`])\s*(?:(?:[A-Za-z_]\w*=\S*|env|time|nohup|sudo|command|exec)\s+)*$/;
+const COMMAND_WORD = /(?:^|[\r\n;&|(`])\s*(?:(?:[A-Za-z_]\w*=\S*|env|time|nohup|sudo|command|exec)\s+)*$/;
 
 /**
  * The command with the text of its quoted arguments blanked, except a string that holds code (`bash -c '…'`, `eval "…"`)
@@ -92,7 +92,7 @@ export const opaqueRunner = (command: string): boolean => OPAQUE_RUNNER_PATTERN.
 
 /** A formatter run (`yarn oxfmt`, `npx prettier`, `node_modules/.bin/oxfmt`): it rewrites the files it is given, which no write parse names. */
 const FORMATTER_PATTERN =
-	/(?:^|[;&|(]\s*)(?:(?:[A-Za-z_]\w*=\S*|env|time|nohup|command|exec)\s+)*(?:(?:yarn|npx|pnpm|bun)\s+(?:exec\s+)?)?(?:\S*\/)?(?:oxfmt|prettier)\b/;
+	/(?:^|[\r\n;&|(]\s*)(?:(?:[A-Za-z_]\w*=\S*|env|time|nohup|command|exec)\s+)*(?:(?:yarn|npx|pnpm|bun)\s+(?:exec\s+)?)?(?:\S*\/)?(?:oxfmt|prettier)\b/;
 
 /** Whether `command` runs a formatter (`FORMATTER_PATTERN`) outside quoted data. */
 export const formatterRun = (command: string): boolean => FORMATTER_PATTERN.test(blankData(command));

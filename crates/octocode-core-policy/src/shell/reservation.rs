@@ -5,30 +5,43 @@
 use super::ast::parse_bash;
 use super::mutation::shell_mutation;
 use super::readers::reads;
+use crate::static_regex;
 use regex::Regex;
 use std::sync::LazyLock;
 
 /// One word of a plain command: literal characters and quoted text with no expansion (`$`, backtick, `\`, `!`) in it.
 const PLAIN_WORD: &str = r#"(?:[A-Za-z0-9_@%+=:,./~-]|'[^']*'|"[^"$`\\!]*")+"#;
-static PLAIN_COMMAND: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(&format!(
+static PLAIN_COMMAND: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(&format!(
         r"^[ \t]*{PLAIN_WORD}(?:[ \t]+{PLAIN_WORD})*[ \t]*$"
     ))
-    .ok()
 });
-static PLAIN_TOKEN: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(PLAIN_WORD).ok());
-static QUOTED: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r#"'([^']*)'|"([^"]*)""#).ok());
-static PROGRAM: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^[A-Za-z][A-Za-z0-9_.-]*$").ok());
+static PLAIN_TOKEN: LazyLock<Regex> = LazyLock::new(|| static_regex(PLAIN_WORD));
+static QUOTED: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r#"'([^']*)'|"([^"]*)""#));
+static PROGRAM: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^[A-Za-z][A-Za-z0-9_.-]*$"));
 /// `sed -n 'A,Bp'`: the one `sed` form that prints lines and cannot write (`w`), run (`e`) or edit in place (`-i`).
-static SED_PRINT: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^[0-9]+(?:,(?:[0-9]+|\$))?p$").ok());
-static BACKTICKS: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"`([^`]*)`").ok());
-static SPLIT: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r#"[\s;&|<>()`'"=]+"#).ok());
+static SED_PRINT: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^[0-9]+(?:,(?:[0-9]+|\$))?p$"));
+static BACKTICKS: LazyLock<Regex> = LazyLock::new(|| static_regex(r"`([^`]*)`"));
+static SPLIT: LazyLock<Regex> = LazyLock::new(|| static_regex(r#"[\s;&|<>()`'"=]+"#));
 
-fn is(re: &LazyLock<Option<Regex>>, text: &str) -> bool {
-    re.as_ref().is_some_and(|re| re.is_match(text))
+fn is(re: &LazyLock<Regex>, text: &str) -> bool {
+    re.is_match(text)
+}
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = (
+        &*PLAIN_COMMAND,
+        &*PLAIN_TOKEN,
+        &*QUOTED,
+        &*PROGRAM,
+        &*SED_PRINT,
+        &*BACKTICKS,
+        &*SPLIT,
+    );
 }
 
 /// Whether `command` is one plain simple command that only reads, judged by its text alone (`plainReader`): words with
@@ -37,13 +50,10 @@ pub(crate) fn plain_reader(command: &str) -> bool {
     if !is(&PLAIN_COMMAND, command) {
         return false;
     }
-    let (Some(token), Some(quoted)) = (PLAIN_TOKEN.as_ref(), QUOTED.as_ref()) else {
-        return false;
-    };
-    let tokens: Vec<String> = token
+    let tokens: Vec<String> = PLAIN_TOKEN
         .find_iter(command)
         .map(|word| {
-            quoted
+            QUOTED
                 .replace_all(word.as_str(), |found: &regex::Captures<'_>| {
                     found
                         .get(1)
@@ -96,12 +106,11 @@ pub(crate) fn without_heredoc_bodies(command: &str) -> String {
                     .into_iter()
                     .map(|node| ast.text(node))
                     .collect();
-                if let Some(re) = BACKTICKS.as_ref() {
-                    runs.extend(
-                        re.captures_iter(text)
-                            .map(|found| found.get(1).map_or("", |m| m.as_str())),
-                    );
-                }
+                runs.extend(
+                    BACKTICKS
+                        .captures_iter(text)
+                        .map(|found| found.get(1).map_or("", |m| m.as_str())),
+                );
                 out.push_str(&runs.join("\n"));
             }
             out.push('\n');
@@ -130,10 +139,7 @@ fn unparsed_targets(command: &str, writes: Vec<String>) -> Vec<String> {
     }
     let mut targets = writes;
     let stripped = without_heredoc_bodies(command);
-    let Some(split) = SPLIT.as_ref() else {
-        return targets;
-    };
-    for word in split.split(&stripped) {
+    for word in SPLIT.split(&stripped) {
         if word.is_empty()
             || word.starts_with('-')
             || word.contains(['$', '*', '?', '[', ']', '{', '}'])

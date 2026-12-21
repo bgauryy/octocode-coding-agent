@@ -61,6 +61,7 @@ const ALLOWED = [
 	'n=$(ls | wc -l); echo "$((n-1))"',
 	'n=$(ls | wc -l src); echo "$((n-1))"',
 	'n=$(wc -c f); echo "$((n*2))"',
+	'n=$(wc -l < "$f"); echo "$((n-1))"',
 ];
 const KEPT = [
 	// A redirection to a file.
@@ -137,6 +138,7 @@ const KEPT = [
 	// Arithmetic does not excuse a write-capable stage.
 	'for f in a; do echo "$((n-h))"; sed -i s/x/y/ "$f"; done',
 	'echo "$((n-h))" > out.txt',
+	'set -- -o; rg -n foo "$dir"',
 ];
 
 beforeAll(() => shellParserReady());

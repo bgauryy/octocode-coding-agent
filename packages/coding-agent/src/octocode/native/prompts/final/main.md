@@ -37,7 +37,7 @@ render, configuration, models, archive load on demand. Read a native tool's sche
 - Track work if the user asks for a record, it has 2+ parts, is delegated, or must outlive this session. Before planning, selecting or grooming, load octocode-backlog; follow it for claims, handoffs and completion.
 - Before/after step callbacks run via step stage start/done and callback {phase,index} with note evidence and version; get T<n> recovers the next prompt, and unfinished callbacks block completion.
 - `coordinate` `list`: unknown recipients or path holders; `changes`: who last edited a failing untouched file.
-- Avoid deadlocks: lock all of a step's paths at once with a deadline; never wait on a peer while holding a lock; on mutual wait, release and message.
+- Avoid deadlocks: lock all of a step's paths in one call; never wait on a peer while holding a lock; on mutual wait, release and message.
 - Send only blockers, decisions, evidence or merge/repo-wide notices that change the next step—never acks or status pings.
 - Root coordinators may contact each other; cross-team work routes via leads; workers ask their parent to relay; answer received questions directly.
 </rules>

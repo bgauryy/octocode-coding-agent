@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { fetchSdkResponse, prepareSdkRequest, resolveHeaderTimeoutMs } from "../src/api/ai-sdk/transport.ts";
+import {
+	fetchSdkResponse,
+	observeSdkResponse,
+	prepareSdkRequest,
+	resolveHeaderTimeoutMs,
+} from "../src/api/ai-sdk/transport.ts";
 import { getBuiltinModel } from "../src/providers/all.ts";
 
 const model = getBuiltinModel("google", "gemini-2.5-flash");
@@ -132,5 +137,32 @@ describe("SDK transport policy", () => {
 		controller!.enqueue(new TextEncoder().encode("done"));
 		controller!.close();
 		expect(await response.text()).toBe("done");
+	});
+
+	it("reuses raw unmodified SSE payloads and still normalizes multiline or CONTINUATION frames", async () => {
+		const anthropic = getBuiltinModel("anthropic", "claude-sonnet-4-5");
+		const delta = '{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}';
+		const formatted = '{ "type": "ping" }';
+		const observedAnthropic = observeSdkResponse(
+			new Response(`event: content_block_delta\ndata: ${delta}\n\nevent: ping\ndata: ${formatted}\n\n`),
+			{},
+			anthropic,
+			{},
+		);
+		expect(await observedAnthropic.text()).toBe(`data: ${delta}\n\ndata: ${formatted}\n\n`);
+
+		const multilineAndContinuation = observeSdkResponse(
+			new Response(
+				'data: {"candidates":[{"content":{"parts":[{"text":"a"}]}}]}\n\n' +
+					'data: {"candidates":[{"finishReason":"CONTINUATION",\ndata: "continuationToken":"secret"}]}\n\n',
+			),
+			{},
+			model,
+			{},
+		);
+		expect(await multilineAndContinuation.text()).toBe(
+			'data: {"candidates":[{"content":{"parts":[{"text":"a"}]}}]}\n\n' +
+				'data: {"candidates":[{"finishReason":"CONTINUATION"}]}\n\n',
+		);
 	});
 });

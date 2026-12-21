@@ -165,10 +165,7 @@ fn without_a_summary_one_output_line_shows_and_many_fold() {
         "display": { "title": "Read", "blocks": [{ "type": "output", "text": "a\nb\nc" }] }
     });
     let rows = render(&cell_of(many), 60).rows;
-    assert_eq!(
-        rows[1],
-        "   ⎿  … +3 earlier lines (ctrl+o or click to expand)"
-    );
+    assert_eq!(rows[1], "   ⎿  … +3 earlier lines (ctrl+o)");
     assert_eq!(rows.len(), 2);
 }
 
@@ -260,7 +257,7 @@ fn sub_lines_fold_above_four() {
     let rows = render(&cell_of(tool.clone()), 60).rows;
     assert_eq!(rows[1], "   query 1");
     assert_eq!(rows[3], "   query 3");
-    assert_eq!(rows[4], "   … +3 more (ctrl+o or click to expand)");
+    assert_eq!(rows[4], "   … +3 more (ctrl+o)");
     let open_rows = render(&open(cell_of(tool)), 60).rows;
     assert_eq!(open_rows.len(), 7);
     let four = json!({
@@ -299,10 +296,7 @@ fn diff_blocks_show_heads_and_toggle_to_the_patch() {
         }
     });
     let collapsed = render(&cell_of(tool.clone()), 70);
-    assert_eq!(
-        collapsed.rows[1],
-        "   ⎿  Applied 1 change (ctrl+o or click to expand)"
-    );
+    assert_eq!(collapsed.rows[1], "   ⎿  Applied 1 change (ctrl+o)");
     let expanded = render(&open(cell_of(tool)), 70);
     assert_eq!(expanded.rows[2], "      modify src/a.rs +1 -1");
     assert_eq!(expanded.rows[3], "      @@ -1 +1 @@");
@@ -370,7 +364,7 @@ fn generic_call_has_a_key_value_header_and_plain_output() {
     });
     let rows = render(&cell_of(tool.clone()), 70).rows;
     assert_eq!(rows[0], " ● localSearch(foo in src) · octocode");
-    assert_eq!(rows[1], "   ⎿  … +2 lines (ctrl+o or click to expand)");
+    assert_eq!(rows[1], "   ⎿  … +2 lines (ctrl+o)");
     let open_rows = render(&open(cell_of(tool)), 70).rows;
     assert_eq!(open_rows[1], "   queries: [");
     assert!(
@@ -661,7 +655,7 @@ fn edit_calls_draw_like_file_edits_with_title_path_and_counts() {
         "{:?}",
         collapsed.rows
     );
-    assert_eq!(collapsed.rows[1], "   ⎿  +4 -1 (ctrl+o or click to expand)");
+    assert_eq!(collapsed.rows[1], "   ⎿  +4 -1 (ctrl+o)");
     let expanded = render(&open(cell_of(tool)), 60);
     assert!(expanded.rows.iter().any(|row| row.ends_with("+new")));
 }
@@ -687,7 +681,7 @@ fn a_single_file_change_closes_to_its_counts() {
     });
     let collapsed = render(&cell_of(tool.clone()), 60);
     assert_eq!(collapsed.rows.len(), 2, "{:?}", collapsed.rows);
-    assert_eq!(collapsed.rows[1], "   ⎿  +4 -1 (ctrl+o or click to expand)");
+    assert_eq!(collapsed.rows[1], "   ⎿  +4 -1 (ctrl+o)");
     let theme = Theme::octocode_dark(ColorMode::TrueColor);
     let colours: Vec<_> = collapsed.layout.lines[1]
         .spans
@@ -725,7 +719,7 @@ fn several_changes_list_a_row_per_file_and_count_the_diff_lines() {
             "      modify a.rs +1 -1",
             "      modify b.rs +2",
             "      ✗ edit c.rs: boom",
-            "      … +6 diff lines (ctrl+o or click to expand)",
+            "      … +6 diff lines (ctrl+o)",
         ]
     );
     let paths: Vec<(usize, u16, &str)> = collapsed
@@ -1040,10 +1034,7 @@ fn shell_notices_stay_visible_under_a_collapsed_result() {
     let rows = render(&cell_of(job.clone()), 70).rows;
     assert_eq!(
         &rows[1..],
-        &[
-            "   ⎿  job bash-1 started (pid 7) (ctrl+o or click to expand)",
-            "     note one",
-        ]
+        &["   ⎿  job bash-1 started (pid 7) (ctrl+o)", "     note one",]
     );
     let open_rows = render(&open(cell_of(job)), 60).rows;
     assert_eq!(
@@ -1689,15 +1680,15 @@ fn a_card_with_a_cut_reason_and_a_folded_result_shows_one_expand_hint_at_its_foo
         }
     });
     let rows = render(&cell_of(tool), 60).rows;
-    let hints = rows.iter().filter(|row| row.contains("to expand")).count();
+    let hints = rows.iter().filter(|row| row.contains("(ctrl+o)")).count();
     assert_eq!(hints, 1, "{rows:#?}");
     // The reason row still says what was cut; only its copy of the hint went.
     assert!(
         rows.iter()
-            .any(|row| row.contains("… +") && !row.contains("to expand")),
+            .any(|row| row.contains("… +") && !row.contains("(ctrl+o)")),
         "{rows:#?}"
     );
-    let last_hint = rows.iter().rposition(|row| row.contains("to expand"));
+    let last_hint = rows.iter().rposition(|row| row.contains("(ctrl+o)"));
     let reason = rows.iter().position(|row| row.contains("↳"));
     assert!(last_hint > reason, "{rows:#?}");
 }

@@ -1,6 +1,6 @@
 import type { ParsedCommand, ParsedShell } from "../../shared/shell-commands.ts";
 import { initializeBashSyntax } from "../bash-syntax.ts";
-import { shellParse } from "./native.ts";
+import { hostEnvironment, shellParse } from "./native.ts";
 
 type Wire = {
 	commands: Array<Omit<ParsedCommand, "literals"> & { literals: Array<string | null> }>;
@@ -12,9 +12,12 @@ type Wire = {
  * `eval`, `trap`, `find -exec`) read too; code it cannot read comes back `opaque`. Undefined when the parse failed
  * (errors, size, time). The contract is `shared/shell-commands.ts`.
  */
-export async function parsedShell(command: string): Promise<ParsedShell | undefined> {
+export async function parsedShell(
+	command: string,
+	env: NodeJS.ProcessEnv = process.env,
+): Promise<ParsedShell | undefined> {
 	await initializeBashSyntax().catch(() => undefined);
-	const found = shellParse<Wire | null>("commands", { command });
+	const found = shellParse<Wire | null>("commands", { command, env: hostEnvironment(env) });
 	if (!found) return undefined;
 	return {
 		commands: found.commands.map((each) => ({

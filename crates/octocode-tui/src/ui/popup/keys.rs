@@ -63,7 +63,33 @@ impl Edit {
     }
 }
 
-/// Accepts item `index` (a click, Tab, or Right on a directory): inserts it, then a directory in an `@` list reopens
+/// Clicks item `index`: standalone slash commands (or `/model`, which opens the model picker modal)
+/// execute immediately like `Enter`; commands that require an inline argument, `@` paths, and shell
+/// items insert and continue completion.
+pub fn click_index(view: &mut ViewState, index: usize, store: &Store) -> Vec<Action> {
+    view.popup.sync(store);
+    if view.popup.kind == Some(PopupKind::Command)
+        && let Some(item) = view.popup.items.get(index)
+    {
+        let name = item.value.as_str();
+        let takes_args = name != "model"
+            && (name == "help"
+                || store.session.commands.iter().any(|entry| {
+                    entry.name == name
+                        && (entry.argument_kind.as_deref() == Some("path")
+                            || !entry.argument_values.is_empty())
+                }));
+        if !takes_args {
+            view.popup.selected = index;
+            if let KeyOutcome::Consumed(actions) = confirm(view, store) {
+                return actions;
+            }
+        }
+    }
+    accept_index(view, index, store)
+}
+
+/// Accepts item `index` (Tab, or Right on a directory): inserts it, then a directory in an `@` list reopens
 /// on its children and a command continues with its arguments (`acceptCompletion`, `continueCommandCompletion`).
 pub fn accept_index(view: &mut ViewState, index: usize, store: &Store) -> Vec<Action> {
     view.popup.sync(store);
@@ -122,7 +148,13 @@ fn tab_completion(view: &mut ViewState, store: &Store) -> KeyOutcome {
     let slash_context = first_line && before.trim_start().starts_with('/');
     let (context, forced) = if slash_context {
         (
-            detect(before, first_line, Mode::Open, &store.session.commands),
+            detect(
+                before,
+                first_line,
+                Mode::Open,
+                &store.session.commands,
+                !store.session.models.is_empty(),
+            ),
             false,
         )
     } else {
@@ -131,7 +163,13 @@ fn tab_completion(view: &mut ViewState, store: &Store) -> KeyOutcome {
             return KeyOutcome::consumed();
         }
         (
-            detect(before, first_line, Mode::Force, &store.session.commands),
+            detect(
+                before,
+                first_line,
+                Mode::Force,
+                &store.session.commands,
+                !store.session.models.is_empty(),
+            ),
             true,
         )
     };
@@ -300,6 +338,18 @@ pub(super) fn confirm(view: &mut ViewState, store: &Store) -> KeyOutcome {
         return KeyOutcome::Consumed(accept_index(view, selected, store));
     }
     let (text, cursor) = text_and_cursor(store);
+    // When `/model ` was Tab-completed and the user immediately presses Enter without typing or
+    // navigating an inline argument, submit bare `/model` so the ModelPicker modal opens instead
+    // of silently inserting row 0 into the editor.
+    if popup.kind == Some(PopupKind::Argument)
+        && popup.prefix.is_empty()
+        && popup.selected == 0
+        && text.trim() == "/model"
+    {
+        popup.close();
+        popup.dismissed = None;
+        return KeyOutcome::Consumed(vec![Action::Submit(SubmitKind::Default)]);
+    }
     let Some(edit) = popup.completion_edit(&item, text, cursor) else {
         popup.close();
         return KeyOutcome::Pass;

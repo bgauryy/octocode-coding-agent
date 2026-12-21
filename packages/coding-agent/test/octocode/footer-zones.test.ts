@@ -66,21 +66,21 @@ describe("footer zones (footer.md §4.3)", () => {
 			"~/code/octocodecode ⎇ main · ⏸ permission: manual · shift+tab",
 			"ctx ▰▰▰▱▱▱▱▱ 34% of 271k · 723k tok (↑578k ↓145k) · 96% cached",
 			"claude-opus-5-5:high · subscription",
-			"backlog 12 open · 3 ongoing · ✓ GitHub · 58 tok/s · /providers · /model · /resume",
+			"backlog 12 open · 3 ongoing · 58 tok/s · /providers · /model · /resume",
 		],
 		[
 			120,
 			"~/code/octocodecode ⎇ main · ⏸ manual · shift+tab",
 			"ctx ▰▰▰▱▱▱▱▱ 34% of 271k · 723k tok · 96% cached",
 			"claude-opus-5-5:high · subscription",
-			"backlog 12 open · 3 ongoing · ✓ GitHub · 58 tok/s · … /status",
+			"backlog 12 open · 3 ongoing · 58 tok/s · /providers · /model · /resume · … /status",
 		],
 		[
 			80,
 			"~/code/octocodecode ⎇ main · ⏸ manual",
 			"ctx 34% · 723k tok · 96% cached",
 			"claude-opus-5-5:high",
-			"backlog 12 open · 3 ongoing · ✓ GitHub · … /status",
+			"backlog 12 open · 3 ongoing · 58 tok/s · … /status",
 		],
 	])(
 		"idle at %i columns: environment, health and Σ on line 1, model:effort and details on line 2",
@@ -96,7 +96,7 @@ describe("footer zones (footer.md §4.3)", () => {
 			"ctx ▰▰▰▱▱▱▱▱ 34% of 271k · 723k tok (↑578k ↓145k) · 96% cached",
 			"5 agents · 1 bash · ✉ 2 · Σ ≈$13.13",
 			"claude-opus-5-5:high · subscription",
-			"3/7 · backlog 12 open · 3 ongoing · ✓ GitHub · /providers · /model · /resume",
+			"3/7 · backlog 12 open · 3 ongoing · /providers · /model · /resume",
 		],
 		[
 			120,
@@ -104,7 +104,7 @@ describe("footer zones (footer.md §4.3)", () => {
 			"ctx ▰▰▰▱▱▱▱▱ 34% · 723k tok · 96% cached",
 			"5 agents · ✉ 2 · Σ ≈$13.13",
 			"claude-opus-5-5:high · subscription",
-			"3/7 · backlog 12 open · 3 ongoing · ✓ GitHub · … /status",
+			"3/7 · backlog 12 open · 3 ongoing · /providers · /model · /resume · … /status",
 		],
 		[
 			80,
@@ -112,7 +112,7 @@ describe("footer zones (footer.md §4.3)", () => {
 			"ctx 34%",
 			"5 agents · ✉ 2 · Σ ≈$13.13",
 			"claude-opus-5-5:high",
-			"3/7 · backlog 12 open · 3 ongoing · ✓ GitHub · … /status",
+			"723k tok · 3/7 · backlog 12 open · 3 ongoing · … /status",
 		],
 	])("busy at %i columns: counts collapse, the speed hides, Σ adds live agents", (width, e, h, a, i, d) => {
 		expect(render(busy, busyStatuses, width)).toEqual([pad(e, h, a, width), ends(i, d, width)]);
@@ -223,19 +223,20 @@ describe("footer zones (footer.md §4.3)", () => {
 		}
 	});
 
-	it("moves a detail line 1 drops onto line 2's free room instead of pointing to /status", () => {
-		const state = { ...idle, chip: chipParts("full", { actions: 12, warnings: 0 }) };
-		const [top, bottom] = render(state, new Map(), 140);
-		expect(top).not.toContain("12 actions");
-		expect(bottom).toBe(
-			ends("claude-opus-5-5:high · subscription", "12 actions · ✓ GitHub · /providers · /model · /resume", 140),
-		);
+	it("suppresses routine action counters while moving warning counters onto line 2's free room", () => {
+		const routine = { ...idle, chip: chipParts("full", { actions: 12, warnings: 0 }) };
+		expect(render(routine, new Map(), 140).join("\n")).not.toContain("12 actions");
+
+		const state = { ...idle, chip: chipParts("full", { actions: 12, warnings: 2 }) };
+		const [top, bottom] = render(state, new Map(), 130);
+		expect(top).not.toContain("2 ⚠");
+		expect(bottom).toContain("2 ⚠");
 		// Line 2's own details keep their place: a moved detail takes only the room the hints held.
-		const crowded = render(state, idleStatuses, 120)[1];
-		expect(crowded).toContain("backlog 12 open · 3 ongoing · ✓ GitHub · 58 tok/s");
-		const narrow = render(state, idleStatuses, 100)[1];
+		const crowded = render(state, idleStatuses, 115)[1];
+		expect(crowded).toContain("backlog 12 open · 3 ongoing · 58 tok/s");
+		const narrow = render(state, idleStatuses, 90)[1];
 		expect(narrow).toContain("backlog 12 open · 3 ongoing");
-		expect(narrow).not.toContain("12 actions");
+		expect(narrow).not.toContain("2 ⚠");
 		expect(crowded).toContain("… /status");
 	});
 

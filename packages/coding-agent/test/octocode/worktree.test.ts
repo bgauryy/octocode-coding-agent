@@ -84,11 +84,14 @@ describe("isolated subagent worktrees", () => {
 		expect(await pendingRefs(dir)).toEqual(["snapshot-conflict"]);
 	});
 
-	it("counts only agent result refs, not snapshot or QA baseline refs", async () => {
+	it("counts only unmerged agent result refs, pruning ancestor/HEAD refs and skipping snapshot or QA baseline refs", async () => {
 		const dir = repo();
-		git(dir, "update-ref", "refs/octocode/snapshots/1-0", "HEAD");
-		git(dir, "update-ref", "refs/octocode/qa-baseline/B1", "HEAD");
-		git(dir, "update-ref", "refs/octocode/some-agent", "HEAD");
+		const worktree = await createWorktree(dir, "some-agent", tmp());
+		fs.writeFileSync(path.join(worktree.path, "agent.txt"), "delta\n");
+		await finishWorktree(worktree);
+		git(dir, "update-ref", "refs/octocode/snapshots/1-0", "refs/octocode/some-agent");
+		git(dir, "update-ref", "refs/octocode/qa-baseline/B1", "refs/octocode/some-agent");
+		git(dir, "update-ref", "refs/octocode/already-merged", "HEAD");
 		expect(await pendingRefs(dir)).toEqual(["some-agent"]);
 	});
 

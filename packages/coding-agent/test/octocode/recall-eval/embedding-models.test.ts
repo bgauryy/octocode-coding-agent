@@ -81,7 +81,15 @@ it("allows cached inference offline and forbids remote model files", async () =>
 		expect(pipeline).toHaveBeenCalledWith("feature-extraction", "fake-offline", {
 			dtype: "q8",
 			local_files_only: true,
+			session_options: {
+				intraOpNumThreads: expect.any(Number),
+				interOpNumThreads: 1,
+				enableCpuMemArena: false,
+			},
 		});
+		const passed = pipeline.mock.calls[0]?.[2] as { session_options?: { intraOpNumThreads?: number } } | undefined;
+		expect(passed?.session_options?.intraOpNumThreads).toBeGreaterThanOrEqual(1);
+		expect(passed?.session_options?.intraOpNumThreads).toBeLessThanOrEqual(2);
 	} finally {
 		vi.unstubAllEnvs();
 	}

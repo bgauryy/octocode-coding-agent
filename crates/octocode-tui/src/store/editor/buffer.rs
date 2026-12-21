@@ -8,6 +8,7 @@
 //! Backspace removes it.
 
 use std::ops::Range;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -56,8 +57,22 @@ pub fn locate(rows: &[VisualLine], offset: usize) -> usize {
         .unwrap_or(rows.len().saturating_sub(1))
 }
 
+#[derive(Debug, Default)]
+struct LinesCache(Mutex<Option<(usize, Arc<Vec<VisualLine>>)>>);
+
+impl Clone for LinesCache {
+    fn clone(&self) -> Self {
+        let cached = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        Self(Mutex::new(cached))
+    }
+}
+
 /// Text plus a cursor (a byte offset on a grapheme boundary).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct TextBuffer {
     text: String,
     cursor: usize,
@@ -67,15 +82,35 @@ pub struct TextBuffer {
     preferred: Option<usize>,
     /// Where the cursor was before it snapped to the start of an atomic segment.
     snapped_from: Option<usize>,
+    /// Bumps whenever `text` or `markers` mutates (cursor moves leave it untouched).
+    text_rev: u64,
+    /// Cached byte ranges of registered paste markers in `text`.
+    marker_ranges_cache: OnceLock<Arc<[Range<usize>]>>,
+    /// Cached wrapped visual lines at the most recent wrap width.
+    lines_cache: LinesCache,
 }
+
+impl PartialEq for TextBuffer {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text
+            && self.cursor == other.cursor
+            && self.markers == other.markers
+            && self.preferred == other.preferred
+            && self.snapped_from == other.snapped_from
+    }
+}
+
+impl Eq for TextBuffer {}
 
 impl TextBuffer {
     pub fn new(text: impl Into<String>) -> Self {
         let text = normalize(&text.into());
         let cursor = text.len();
+        let text_rev = u64::from(!text.is_empty());
         Self {
             text,
             cursor,
+            text_rev,
             ..Self::default()
         }
     }
@@ -92,13 +127,35 @@ impl TextBuffer {
         self.text.is_empty()
     }
 
-    /// Sets which paste ids make atomic markers.
-    pub fn set_markers(&mut self, ids: Vec<usize>) {
-        self.markers = ids;
+    /// Monotonic revision of `text` and `markers` (unchanged across cursor movements).
+    pub fn text_rev(&self) -> u64 {
+        self.text_rev
     }
 
-    fn ranges(&self) -> Vec<Range<usize>> {
-        marker_ranges(&self.text, &self.markers)
+    /// Sets which paste ids make atomic markers.
+    pub fn set_markers(&mut self, ids: Vec<usize>) {
+        if self.markers != ids {
+            self.markers = ids;
+            self.touch_text();
+        }
+    }
+
+    fn ranges(&self) -> &[Range<usize>] {
+        if self.markers.is_empty() {
+            return &[];
+        }
+        self.marker_ranges_cache
+            .get_or_init(|| Arc::from(marker_ranges(&self.text, &self.markers)))
+    }
+
+    fn touch_text(&mut self) {
+        self.text_rev = self.text_rev.wrapping_add(1);
+        let _ = self.marker_ranges_cache.take();
+        *self
+            .lines_cache
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     /// Forgets the sticky column (every edit and horizontal move does).
@@ -107,11 +164,17 @@ impl TextBuffer {
         self.snapped_from = None;
     }
 
+    /// Invalidates text/marker caches and forgets the sticky column after a text mutation.
+    fn edited(&mut self) {
+        self.touch_text();
+        self.touch();
+    }
+
     /// Replaces the text; the cursor goes to the end.
     pub fn set(&mut self, text: impl Into<String>) {
         self.text = normalize(&text.into());
         self.cursor = self.text.len();
-        self.touch();
+        self.edited();
     }
 
     /// Restores text and cursor (undo).
@@ -121,14 +184,15 @@ impl TextBuffer {
         while !self.text.is_char_boundary(self.cursor) {
             self.cursor -= 1;
         }
-        self.touch();
+        self.edited();
     }
 
     /// Takes the text, leaving the buffer empty.
     pub fn take(&mut self) -> String {
         self.cursor = 0;
-        self.touch();
-        std::mem::take(&mut self.text)
+        let taken = std::mem::take(&mut self.text);
+        self.edited();
+        taken
     }
 
     /// Inserts `value` at the cursor (line endings and tabs normalised).
@@ -136,7 +200,7 @@ impl TextBuffer {
         let value = normalize(value);
         self.text.insert_str(self.cursor, &value);
         self.cursor += value.len();
-        self.touch();
+        self.edited();
     }
 
     pub fn insert_char(&mut self, ch: char) {
@@ -145,7 +209,7 @@ impl TextBuffer {
             _ => {
                 self.text.insert(self.cursor, ch);
                 self.cursor += ch.len_utf8();
-                self.touch();
+                self.edited();
             }
         }
     }
@@ -182,8 +246,9 @@ impl TextBuffer {
     pub fn marker_before_cursor(&self) -> Option<(Range<usize>, usize)> {
         let range = self
             .ranges()
-            .into_iter()
-            .find(|range| range.end == self.cursor)?;
+            .iter()
+            .find(|range| range.end == self.cursor)?
+            .clone();
         let (id, _) = super::paste::parse_marker(&self.text[range.start..])?;
         Some((range, id))
     }
@@ -195,7 +260,7 @@ impl TextBuffer {
         while !self.text.is_char_boundary(self.cursor) {
             self.cursor -= 1;
         }
-        self.touch();
+        self.edited();
     }
 
     /// Deletes the grapheme before the cursor (or the line break). Returns whether anything changed.
@@ -206,7 +271,7 @@ impl TextBuffer {
         let start = self.prev_boundary(self.cursor);
         self.text.replace_range(start..self.cursor, "");
         self.cursor = start;
-        self.touch();
+        self.edited();
         true
     }
 
@@ -217,7 +282,7 @@ impl TextBuffer {
         }
         let end = self.next_boundary(self.cursor);
         self.text.replace_range(self.cursor..end, "");
-        self.touch();
+        self.edited();
         true
     }
 
@@ -272,8 +337,9 @@ impl TextBuffer {
     fn atomic_around(&self, offset: usize) -> Option<Range<usize>> {
         if let Some(range) = self
             .ranges()
-            .into_iter()
+            .iter()
             .find(|r| r.start < offset && offset < r.end)
+            .cloned()
         {
             return Some(range);
         }
@@ -296,7 +362,12 @@ impl TextBuffer {
 
     /// The unit the cursor sits on: a whole marker or one grapheme (empty at the end of the text).
     pub fn segment_at_cursor(&self) -> Range<usize> {
-        if let Some(range) = self.ranges().into_iter().find(|r| r.start == self.cursor) {
+        if let Some(range) = self
+            .ranges()
+            .iter()
+            .find(|r| r.start == self.cursor)
+            .cloned()
+        {
             return range;
         }
         if self.char_after().is_none_or(|ch| ch == '\n') {
@@ -312,7 +383,7 @@ impl TextBuffer {
         let line = &self.text[row.start..row.end];
         let mut seen = 0;
         let mut last = row.start;
-        for seg in segments(line, row.start, &ranges) {
+        for seg in segments(line, row.start, ranges) {
             last = seg.unit;
             if col < seen + seg.width {
                 return seg.unit;
@@ -473,7 +544,7 @@ impl TextBuffer {
         let removed = self.text[start..end].to_string();
         self.text.replace_range(start..end, "");
         self.cursor = start;
-        self.touch();
+        self.edited();
         removed
     }
 
@@ -537,7 +608,7 @@ impl TextBuffer {
         let value = normalize(value);
         self.text.replace_range(start..end, &value);
         self.cursor = start + value.len();
-        self.touch();
+        self.edited();
     }
 
     /// Deletes `len` bytes before the cursor (yank-pop removes what it inserted).
@@ -568,13 +639,23 @@ impl TextBuffer {
 
     // ---- visual lines ----------------------------------------------------------------------------------------
 
-    /// The text wrapped to `width` columns, one entry per visual row.
-    pub fn visual_lines(&self, width: usize) -> Vec<VisualLine> {
+    /// The text wrapped to `width` columns, shared across repeated queries until `text` or `markers` mutates.
+    pub fn visual_lines_arc(&self, width: usize) -> Arc<Vec<VisualLine>> {
+        let mut cache = self
+            .lines_cache
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((cached_width, rows)) = cache.as_ref()
+            && *cached_width == width
+        {
+            return Arc::clone(rows);
+        }
         let ranges = self.ranges();
         let mut rows = Vec::new();
         let mut offset = 0;
         for line in self.text.split('\n') {
-            let chunks = wrap_line(line, offset, width, &ranges);
+            let chunks = wrap_line(line, offset, width, ranges);
             let count = chunks.len();
             for (index, chunk) in chunks.into_iter().enumerate() {
                 rows.push(VisualLine {
@@ -585,12 +666,19 @@ impl TextBuffer {
             }
             offset += line.len() + 1;
         }
+        let rows = Arc::new(rows);
+        *cache = Some((width, Arc::clone(&rows)));
         rows
+    }
+
+    /// The text wrapped to `width` columns, one entry per visual row.
+    pub fn visual_lines(&self, width: usize) -> Vec<VisualLine> {
+        (*self.visual_lines_arc(width)).clone()
     }
 
     /// The cursor's row at `width` and its display column within the row.
     pub fn cursor_cell(&self, width: usize) -> (usize, usize) {
-        let rows = self.visual_lines(width);
+        let rows = self.visual_lines_arc(width);
         let row = locate(&rows, self.cursor);
         let column = rows.get(row).map_or(0, |vl| {
             str_width(&self.text[vl.start..self.cursor.clamp(vl.start, vl.end)])
@@ -600,12 +688,12 @@ impl TextBuffer {
 
     /// Whether the cursor is on the first visual row at `width`.
     pub fn on_first_row(&self, width: usize) -> bool {
-        locate(&self.visual_lines(width), self.cursor) == 0
+        locate(&self.visual_lines_arc(width), self.cursor) == 0
     }
 
     /// Whether the cursor is on the last visual row at `width`.
     pub fn on_last_row(&self, width: usize) -> bool {
-        let rows = self.visual_lines(width);
+        let rows = self.visual_lines_arc(width);
         locate(&rows, self.cursor) + 1 >= rows.len()
     }
 
@@ -642,7 +730,7 @@ impl TextBuffer {
 
     /// Moves `delta` visual rows (`-1` up, `1` down) with the sticky column. Returns false when there is no such row.
     pub fn move_vertical(&mut self, delta: isize, width: usize) -> bool {
-        let rows = self.visual_lines(width);
+        let rows = self.visual_lines_arc(width);
         let current = locate(&rows, self.cursor);
         let Some(target) = current
             .checked_add_signed(delta)
@@ -656,7 +744,7 @@ impl TextBuffer {
 
     /// Page Up/Down: `pages` rows (negative up), clamped to the text.
     pub fn move_page(&mut self, rows_per_page: usize, up: bool, width: usize) {
-        let rows = self.visual_lines(width);
+        let rows = self.visual_lines_arc(width);
         let current = locate(&rows, self.cursor);
         let target = if up {
             current.saturating_sub(rows_per_page)
@@ -1176,5 +1264,29 @@ mod tests {
         assert!(emoji_buf.move_vertical(1, 40));
         assert_eq!(emoji_buf.cursor_cell(40), (1, 8));
         assert_eq!(emoji_buf.char_after(), Some('i'));
+    }
+
+    #[test]
+    fn text_rev_and_caches_ignore_cursor_moves_and_preserve_value_equality() {
+        let mut a = TextBuffer::new("a [paste #1 +20 lines] b");
+        a.set_markers(vec![1]);
+        let rev0 = a.text_rev();
+        let rows0 = a.visual_lines_arc(12);
+        a.move_home();
+        a.move_right();
+        a.move_right();
+        assert_eq!(a.text_rev(), rev0);
+        assert!(Arc::ptr_eq(&rows0, &a.visual_lines_arc(12)));
+
+        // Reaching the same text, cursor, and markers via a different edit sequence preserves PartialEq.
+        let mut b = TextBuffer::default();
+        b.insert_str("a [paste #1 +20 lines] bx");
+        b.backspace();
+        b.set_markers(vec![1]);
+        b.move_home();
+        b.move_right();
+        b.move_right();
+        assert_ne!(a.text_rev(), b.text_rev());
+        assert_eq!(a, b);
     }
 }

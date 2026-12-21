@@ -13,7 +13,7 @@ import { SHELL_TOOLS } from "./shell.ts";
 const gitStateRefusal = (what: string): string =>
 	`Refused: \`${what}\` changes git state (the index, stashes, commits or checked-out files) that every agent in this working tree shares. ` +
 	"Leave git state to your coordinator: do not stage, unstage, stash, commit, reset or restore; report the files you changed instead. " +
-	"A subagent started with isolate: true works in its own worktree and may run it.";
+	'A subagent started with isolate: "worktree" works in its own worktree and may run it.';
 
 /** `who` is what `peers` found: true for another Octocode session, else a description such as `a Codex session (pid 7)`. */
 const peerAsk = (what: string, who: string | true): string =>

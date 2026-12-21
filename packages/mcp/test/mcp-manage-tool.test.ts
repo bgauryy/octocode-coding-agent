@@ -127,15 +127,14 @@ describe("mcp tool", () => {
 		expect(operations.restart).toHaveBeenCalledTimes(1);
 	});
 
-	it("starts a stopped or failed server at once, even right after a restart", async () => {
-		const servers: ManagedMcpServer[] = [{ name: "docs", state: "connected · 3 tools", connected: true }];
+	it("starts a stopped server at once, and throttles repeated restarts of a failed server", async () => {
+		const servers: ManagedMcpServer[] = [{ name: "docs", state: "failed", connected: false, error: "boom" }];
 		const { run, operations } = setup(servers);
 		await run({ intent: "restart", server: "docs" });
+		await expect(run({ intent: "restart", server: "docs" })).rejects.toThrow(/restarted \ds ago/);
 		servers[0] = { name: "docs", state: "stopped", connected: false };
 		await run({ intent: "restart", server: "docs" });
-		servers[0] = { name: "docs", state: "failed", connected: false, error: "boom" };
-		await run({ intent: "restart", server: "docs" });
-		expect(operations.restart).toHaveBeenCalledTimes(3);
+		expect(operations.restart).toHaveBeenCalledTimes(2);
 	});
 
 	it("reports a failed restart as an error", async () => {

@@ -349,6 +349,7 @@ export class SessionBoundaries {
 		run.isBeforeSettle = true;
 		run.beforeSettleAbort = new AbortController();
 		try {
+			this.host.flushPendingCustomMessages();
 			const result = await runner.emitBoundary(
 				{ type: "agent_before_settle", outcome: this._lastActivityOutcome },
 				(entries) => this._buildBoundaryContext(entries, "agent_before_settle"),

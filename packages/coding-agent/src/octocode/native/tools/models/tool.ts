@@ -1,3 +1,5 @@
+import { envFlag, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
+import { readOnlyRole } from "../../../shared/read-only-env.ts";
 import { modelAvailableToChild, modelEnabled, sessionOnlyProvider } from "../../../subagents/task-model-visibility.ts";
 import { modelSizeClass } from "../../../subagents/size-class.ts";
 import type { ExternalModelFilters } from "../../../shared/model-filters.ts";
@@ -84,6 +86,10 @@ export function registerModelsTool(
 				}),
 				async execute(_id, params, signal, _onUpdate, ctx) {
 					signal?.throwIfAborted();
+					if (params.check && (envFlag(process.env, SUBAGENT_ENV) || readOnlyRole()))
+						throw new Error(
+							"models check: true runs live provider calls and is only available in a non-read-only main session.",
+						);
 					if (params.offset !== undefined && (!Number.isSafeInteger(params.offset) || params.offset < 0))
 						throw new Error("offset must be a nonnegative safe integer.");
 					const { catalog, source } = await modelCatalog();

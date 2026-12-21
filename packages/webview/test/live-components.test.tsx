@@ -155,6 +155,17 @@ describe("terminal transcript", () => {
 		expect(screen.queryByText(/1 running/)).toBeNull();
 		expect(vi.getTimerCount()).toBe(0);
 	});
+
+	it("renders a single slugged status-not-run class for skipped/cancelled commands", () => {
+		render(
+			<TerminalTranscript
+				entries={[{ id: 1, at: 1000, command: "bash · rm -rf", output: "Denied", status: "not run" }]}
+			/>,
+		);
+		const item = within(screen.getByRole("log", { name: "Terminal transcript" })).getByRole("listitem");
+		expect(item).toHaveClass("terminal-entry", "status-not-run");
+		expect(item).not.toHaveClass("status-not");
+	});
 });
 
 describe("file diffs", () => {

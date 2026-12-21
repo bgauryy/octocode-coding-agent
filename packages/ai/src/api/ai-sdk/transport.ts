@@ -12,6 +12,7 @@ import {
 	resolveStreamIdleTimeoutMs,
 	streamIdleError,
 } from "./stream-idle.ts";
+import { isCleanAnthropicDelta } from "./anthropic-sse.ts";
 import { iterateSseMessages, throwOnSseErrorEvent } from "../../utils/server-sent-events.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
@@ -228,6 +229,10 @@ export function observeSdkResponse(
 	const encoder = new TextEncoder();
 	const idleMs = resolveStreamIdleTimeoutMs(options.streamIdleTimeoutMs);
 	const url = response.url || model.baseUrl;
+	const isAnthropic = model.api === "anthropic-messages";
+	const isGoogle = model.api === "google-generative-ai" || model.api === "google-vertex";
+	const isResponses = model.api.endsWith("responses");
+	const onStreamEvent = options.onProviderStreamEvent;
 	const iterator = (async function* () {
 		for await (const event of iterateSseMessages(body, signal, {
 			maxEventIdleMs: resolveSemanticIdleTimeoutMs(idleMs),
@@ -235,12 +240,20 @@ export function observeSdkResponse(
 		})) {
 			throwOnSseErrorEvent(event);
 			if (event.data === "[DONE]") return;
+			if (!onStreamEvent && isAnthropic && isCleanAnthropicDelta(event.data)) {
+				yield encoder.encode(`data: ${event.data}\n\n`);
+				continue;
+			}
 			const parsed = JSON.parse(event.data);
-			await options.onProviderStreamEvent?.(parsed, model);
+			await onStreamEvent?.(parsed, model);
 			if (parsed.promptFeedback?.blockReason)
 				state.blockedPrompt = parsed.promptFeedback.blockReasonMessage || parsed.promptFeedback.blockReason;
 			let normalized = parsed;
-			if ((model.api === "google-generative-ai" || model.api === "google-vertex") && Array.isArray(parsed.candidates)) {
+			if (
+				isGoogle &&
+				Array.isArray(parsed.candidates) &&
+				parsed.candidates.some((candidate: Record<string, unknown>) => candidate.finishReason === "CONTINUATION")
+			) {
 				// The SDK otherwise follows continuation tokens with additional billed requests.
 				normalized = {
 					...parsed,
@@ -251,7 +264,7 @@ export function observeSdkResponse(
 					}),
 				};
 			}
-			if (model.api.endsWith("responses")) {
+			if (isResponses) {
 				if (
 					parsed.type === "response.output_item.done" &&
 					parsed.item?.type === "function_call" &&
@@ -267,7 +280,9 @@ export function observeSdkResponse(
 					throw new Error(`${code ? `${code}: ` : ""}${message ?? "Response failed"}`);
 				}
 			}
-			yield encoder.encode(`data: ${JSON.stringify(normalized)}\n\n`);
+			const rawReusable =
+				!onStreamEvent && normalized === parsed && !event.data.includes("\n") && !event.data.includes("\r");
+			yield encoder.encode(`data: ${rawReusable ? event.data : JSON.stringify(normalized)}\n\n`);
 		}
 	})();
 	return new Response(

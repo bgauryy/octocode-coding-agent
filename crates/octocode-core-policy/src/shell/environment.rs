@@ -6,31 +6,47 @@ use super::ast::Ast;
 use super::git_programs::{git_variable, program_setting};
 use super::tables::TABLES;
 use super::words::{base, is_wrapper, leading_operands, option_width};
+use crate::static_regex;
 use regex::Regex;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 use tree_sitter::Node;
 
-static LOCALE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^LC_[A-Z]+$").ok());
-static PROGRAM_FACING: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"PATH$|HOME$|DIR$|OPTIONS$|OPTS?$|LIB$|CONFIG|STARTUP|^(?:LD|DYLD|XDG|NODE|NPM|YARN|PYTHON|PERL5?|RUBY|JAVA|BUN|DENO|CARGO|RUST|GO|BASH|ZSH|SSH|GPG)_").ok()
+static LOCALE: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^LC_[A-Z]+$"));
+static PROGRAM_FACING: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r"PATH$|HOME$|DIR$|OPTIONS$|OPTS?$|LIB$|CONFIG|STARTUP|^(?:LD|DYLD|XDG|NODE|NPM|YARN|PYTHON|PERL5?|RUBY|JAVA|BUN|DENO|CARGO|RUST|GO|BASH|ZSH|SSH|GPG)_")
 });
-static LOCATION: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"PATH$|DIR$|^(?:HOME|BASH_ENV|ENV|PWD|OLDPWD|IFS)$|^(?:LD|DYLD|XDG)_").ok()
+static LOCATION: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r"PATH$|DIR$|^(?:HOME|BASH_ENV|ENV|PWD|OLDPWD|IFS)$|^(?:LD|DYLD|XDG)_")
 });
-static EXPORTS: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^-[a-zA-Z]*x").ok());
-static ALIASES: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^-[a-zA-Z]*n").ok());
-static ASSIGNMENT: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?\+?=").ok());
-static DIGITS: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^[^=]*=[0-9]+$").ok());
-static ESCAPED_NAME: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^[^=\s]*[\\$][^=\s]*=").ok());
-static UNSET_NAME: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^([A-Za-z_][A-Za-z0-9_]*)(?:\[[0-9]+\])?$").ok());
+static EXPORTS: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^-[a-zA-Z]*x"));
+static ALIASES: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^-[a-zA-Z]*n"));
+static ASSIGNMENT: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?\+?="));
+static DIGITS: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^[^=]*=[0-9]+$"));
+static ESCAPED_NAME: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^[^=\s]*[\\$][^=\s]*="));
+static UNSET_NAME: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^([A-Za-z_][A-Za-z0-9_]*)(?:\[[0-9]+\])?$"));
 
-fn is(re: &LazyLock<Option<Regex>>, text: &str) -> bool {
-    re.as_ref().is_some_and(|re| re.is_match(text))
+fn is(re: &LazyLock<Regex>, text: &str) -> bool {
+    re.is_match(text)
+}
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = (
+        &*LOCALE,
+        &*PROGRAM_FACING,
+        &*LOCATION,
+        &*EXPORTS,
+        &*ALIASES,
+        &*ASSIGNMENT,
+        &*DIGITS,
+        &*ESCAPED_NAME,
+        &*UNSET_NAME,
+    );
 }
 
 fn data_name(name: &str) -> bool {
@@ -98,7 +114,6 @@ fn reaches(name: &str) -> String {
 /// Why the assignment `text` (`NAME=value`, `NAME+=value`) may change what a later command runs.
 pub(crate) fn setting_risk(text: &str, numeric: bool, program: Option<&str>) -> Option<String> {
     let name = ASSIGNMENT
-        .as_ref()?
         .captures(text)?
         .get(1)?
         .as_str()
@@ -123,20 +138,32 @@ pub(crate) fn setting_risk_as_written(text: &str, program: Option<&str>) -> Opti
     setting_risk(text, is(&DIGITS, text), program)
 }
 
-fn export_risk(name: &str, text: &str) -> Option<String> {
+fn export_risk(name: &str, text: &str, all_exports: bool) -> Option<String> {
     if git_variable(name) {
-        return program_setting(text);
+        return if text.contains('=') {
+            program_setting(text)
+        } else {
+            program_setting(&format!("{name}=x"))
+        };
     }
     if data_name(name) {
-        None
-    } else {
-        Some(format!(
+        return None;
+    }
+    if all_exports {
+        return Some(format!(
             "`export {text}` hands the variable to every program after it"
-        ))
+        ));
+    }
+    if text.contains('=') {
+        setting_risk_as_written(text, None)
+    } else if program_facing(name) {
+        Some(reaches(name))
+    } else {
+        None
     }
 }
 
-fn declaration_risk(ast: Ast<'_>, node: Node<'_>) -> Option<String> {
+fn declaration_risk(ast: Ast<'_>, node: Node<'_>, all_exports: bool) -> Option<String> {
     let keyword = node.child(0).map_or("", |n| ast.text(n));
     let mut exported = keyword == "export";
     for child in ast.named(node) {
@@ -160,11 +187,18 @@ fn declaration_risk(ast: Ast<'_>, node: Node<'_>) -> Option<String> {
                 "`{keyword} {text}` takes a word the line does not spell out"
             ));
         };
-        if exported && let Some(because) = export_risk(name, text) {
+        if exported && let Some(because) = export_risk(name, text, all_exports) {
             return Some(because);
         }
     }
     None
+}
+
+/// Whether `root` exports a non-data variable: not a program swap on its own, yet not a pure reader line either.
+pub(crate) fn non_data_export(ast: Ast<'_>, root: Node<'_>) -> bool {
+    ast.descendants(root, &["declaration_command"])
+        .into_iter()
+        .any(|node| declaration_risk(ast, node, true).is_some())
 }
 
 fn unset_risk(ast: Ast<'_>, node: Node<'_>) -> Option<String> {
@@ -179,8 +213,7 @@ fn unset_risk(ast: Ast<'_>, node: Node<'_>) -> Option<String> {
             continue;
         }
         let Some(name) = UNSET_NAME
-            .as_ref()
-            .and_then(|re| re.captures(text))
+            .captures(text)
             .and_then(|caps| caps.get(1))
             .map(|m| m.as_str().to_owned())
         else {
@@ -307,7 +340,7 @@ fn environment_change(ast: Ast<'_>, root: Node<'_>, prefixes: bool) -> Option<St
     }
     for node in ast.descendants(root, &["declaration_command", "unset_command"]) {
         let because = if node.kind() == "declaration_command" {
-            declaration_risk(ast, node)
+            declaration_risk(ast, node, prefixes)
         } else {
             unset_risk(ast, node)
         };

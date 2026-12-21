@@ -4,7 +4,7 @@ expression: text
 ---
 |v1.3.0 beta · github.com/bgauryy/octocodecode/issues|
 |▎|
-|▎Show me a tool card, a diff and some Markdown.|
+|▎ Show me a tool card, a diff and some Markdown.|
 |▎|
 ||
 | ▸ ∴ Thought (ctrl+t or click to expand)|
@@ -15,7 +15,7 @@ expression: text
 | - tool cards in call order|
 | - a coloured diff when expanded|
 ||
-|   rust                                              [copy]|
+|   rust ──────────────────────────────────────────── [copy]|
 |   fn main() {|
 |       println!("hello");|
 |   }|
@@ -25,16 +25,16 @@ expression: text
 | • Demo mode: no host is connected; replies are scripted.|
 ||
 | ● Edit(src/main.rs) · 1.2s|
-|   ⎿  Applied 1 change (ctrl+o or click to expand)|
+|   ⎿  Applied 1 change (ctrl+o)|
 ||
 | ● Bash(cargo test -p octocode-tui) · timeout 60s · 3.4s|
 |   ↳ Check the change compiles and passes|
-|   ⎿  42 passed (ctrl+o or click to expand)|
+|   ⎿  42 passed (ctrl+o)|
 ||
 | ● Read(Cargo.toml)|
-|   ⎿  … +3 lines (ctrl+o or click to expand)|
+|   ⎿  … +3 lines (ctrl+o)|
 |╭── octocode ──────────────────────────────────────────────╮|
 |│                                                          │|
 |╰──────────────────────────────────────────────────────────╯|
-|octocode-tui ⎇ main · workspace  ctx ▰▱▱▱▱▱▱▱ 12%   Σ ≈$0.42|
-|○ demo-model:medium · demo  8.9k tok · demo mode · … /status|
+| octocode-tui ⎇ main · workspace      ctx 12%      Σ ≈$0.42|
+| ○ demo-model:medium · demo           demo mode · … /status|

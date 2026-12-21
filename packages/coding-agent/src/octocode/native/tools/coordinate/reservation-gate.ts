@@ -8,7 +8,7 @@ import { singleFileEdit } from "../../../shared/edit-input.ts";
 import type { ShellParse } from "../../../shared/shell-commands.ts";
 import { optionalString } from "../../../shared/util.ts";
 import { confineNode } from "../../../team/node-confine.ts";
-import { onlyAllowedReaders, pathScopable, refusedStage } from "../../../team/reservation-readers.ts";
+import { onlyAllowedReaders, pathScopable, refusedStage, unscopableStage } from "../../../team/reservation-readers.ts";
 import type { Team } from "../../../team/session.ts";
 import {
 	formatterRun,
@@ -93,10 +93,15 @@ export function createReservationGate(
 				// write check below: a redirection on a group or loop (`{ cat "$f"; } > held`) is not part of the reader parse.
 				const parsed = parse ? await parse(command) : undefined;
 				if (!onlyAllowedReaders(parsed)) {
-					const stage = NOT_CHECKED_HELD(refusedStage(parsed) ?? unchecked);
-					if (!pathScopable(parsed)) return { block: true, reason: `${stage} ${held}` };
+					if (!pathScopable(parsed)) {
+						const stage = NOT_CHECKED_HELD(unscopableStage(parsed) ?? refusedStage(parsed) ?? unchecked);
+						return { block: true, reason: `${stage} ${held}` };
+					}
 					const scoped = await lineReservation(command, ctx.cwd, fileReservation, treeReservation, globSource(command));
-					if (scoped) return { block: true, reason: `${stage} ${scoped}` };
+					if (scoped) {
+						const stage = NOT_CHECKED_HELD(refusedStage(parsed) ?? unchecked);
+						return { block: true, reason: `${stage} ${scoped}` };
+					}
 				}
 			}
 			if (verdict && "refusal" in verdict && named)

@@ -99,7 +99,7 @@ The lead agent’s `models` tool accepts the same `size` filter. Combine it with
 
 ### Save a startup default
 
-In `/model`, highlight a model: **Enter** switches this chat, and **Ctrl+S** (“make default”) switches it and saves its provider and model together as the startup default (in a trusted workspace, choose this project or every project). With the details open (**Alt+I**), **Alt+S** (`app.models.preferred`, configurable) makes it its provider's preferred model and leaves the chat on its current model. In `/models`, `d` saves the highlighted model as the default for new chats.
+In `/model` (or **Ctrl+L**), highlight a model: **Enter** switches this chat, **Ctrl+S** (“set default”) switches it and saves its provider and model together as the global startup default, and **Opt+S** on macOS / **Alt+S** on Linux & Windows (“project default”) saves it as the startup default for this project. You can also run `/model --set-default <provider>/<id>` directly from the prompt. In `/models` (scoped shortcut list), `d` saves the highlighted model as the default for new chats.
 
 To start new chats with a provider and follow its preferred model, open `/providers`, select the provider, and choose **Set as default provider for new chats**. This clears a previously pinned global model; when that model belongs to another provider, the status line names the replaced `provider/model`. If that provider has no preferred model, Octocode uses its built-in default or an available model from its catalog. Web Settings offers the same global controls in the provider’s model settings.
 
@@ -109,7 +109,7 @@ Saving a global default preserves existing global shortcut ordering. Workspace/r
 
 | Surface                    | Select for the current chat/run                  | Save a startup default                                                                                     |
 | -------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| Terminal picker            | Enter, or `/model <provider>/<id>`               | Ctrl+S in `/model`                                                                                         |
+| Terminal picker            | Enter, or `/model <provider>/<id>`               | Ctrl+S (global) or Opt+S / Alt+S (project) in `/model`, or `/model --set-default <provider>/<id>` |
 | CLI                        | `octocode --model <provider>/<id>`               | `octocode configuration set defaultProvider <provider>` and `octocode configuration set defaultModel <id>` |
 | Configuration/web settings | Changing defaults keeps the current chat's model | Set global defaults or trusted workspace defaults; new sessions use them                                   |
 | RPC                        | `set_model`                                      | No persistence option; use configuration separately                                                        |

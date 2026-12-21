@@ -4,29 +4,42 @@
 
 use super::tables::TABLES;
 use super::words::{base, words};
+use crate::static_regex;
 use regex::Regex;
 use std::sync::LazyLock;
 
-static GH_API_WRITES: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"^(?:-X|--method|-f|-F|--field|--raw-field|--input)(?:=|$)|^-[XfF].").ok()
+static GH_API_WRITES: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r"^(?:-X|--method|-f|-F|--field|--raw-field|--input)(?:=|$)|^-[XfF].")
 });
-static TAR_EXEC: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"^(?:--to-command|--use-compress-program|--checkpoint-action|--info-script|--new-volume-script|--rsh-command|--rmt-command)(?:=|$)|^-[IF]").ok()
+static TAR_EXEC: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r"^(?:--to-command|--use-compress-program|--checkpoint-action|--info-script|--new-volume-script|--rsh-command|--rmt-command)(?:=|$)|^-[IF]")
 });
-static MAN: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^(?:-P|--pager|-H|--html)(?:=|$)|^-[PH].").ok());
-static BASE64: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^(?:-o|--output)(?:=|$)|^-o.").ok());
-static CTAGS: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^(?:-[fo]|--output)(?:=|$)|^-[fo].").ok());
-static SEGMENTS: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"&&|\|\||[;|&\n()`]|\$\(").ok());
-static GH_METHOD_INLINE: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^(?:-X|--method=)").ok());
+static MAN: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^(?:-P|--pager|-H|--html)(?:=|$)|^-[PH]."));
+static BASE64: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^(?:-o|--output)(?:=|$)|^-o."));
+static CTAGS: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^(?:-[fo]|--output)(?:=|$)|^-[fo]."));
+static SEGMENTS: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"&&|\|\||[;|&\n()`]|\$\("));
+static GH_METHOD_INLINE: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^(?:-X|--method=)"));
 
-fn option(rest: &[String], pattern: &LazyLock<Option<Regex>>) -> bool {
-    rest.iter()
-        .any(|w| pattern.as_ref().is_some_and(|re| re.is_match(w)))
+fn option(rest: &[String], pattern: &LazyLock<Regex>) -> bool {
+    rest.iter().any(|w| pattern.is_match(w))
+}
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = (
+        &*GH_API_WRITES,
+        &*TAR_EXEC,
+        &*MAN,
+        &*BASE64,
+        &*CTAGS,
+        &*SEGMENTS,
+        &*GH_METHOD_INLINE,
+    );
 }
 
 fn gh_change(rest: &[String]) -> Option<String> {
@@ -35,14 +48,10 @@ fn gh_change(rest: &[String]) -> Option<String> {
         let method = rest.iter().position(|w| w == "-X" || w == "--method");
         let inline = rest
             .iter()
-            .find(|w| GH_METHOD_INLINE.as_ref().is_some_and(|re| re.is_match(w)) && w.len() > 2);
+            .find(|w| GH_METHOD_INLINE.is_match(w) && w.len() > 2);
         let verb = match method {
             Some(at) => rest.get(at + 1).cloned(),
-            None => inline.map(|w| {
-                GH_METHOD_INLINE
-                    .as_ref()
-                    .map_or_else(|| w.clone(), |re| re.replace(w, "").into_owned())
-            }),
+            None => inline.map(|w| GH_METHOD_INLINE.replace(w, "").into_owned()),
         }
         .map(|v| v.to_uppercase());
         if let Some(verb) = &verb
@@ -80,11 +89,7 @@ fn gh_change(rest: &[String]) -> Option<String> {
 
 /// The first program form in `command` a read-only role refuses, described, or `None`.
 pub(crate) fn role_exec_change(command: &str) -> Option<String> {
-    let segments: Vec<&str> = match SEGMENTS.as_ref() {
-        Some(re) => re.split(command).collect(),
-        None => vec![command],
-    };
-    for segment in segments {
+    for segment in SEGMENTS.split(command) {
         let tokens = words(segment, false);
         for at in 0..tokens.len() {
             let name = base(&tokens[at]);

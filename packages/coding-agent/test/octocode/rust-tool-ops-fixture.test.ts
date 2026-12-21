@@ -20,7 +20,7 @@ const FILE = join(
 const LISTS = new URL("../../src/octocode/permission/gate-lists.json", import.meta.url);
 const UPDATE = process.env.OCTOCODE_TEST_UPDATE_WIRE_FIXTURES === "1";
 /** The tools whose operations the policy decides on. */
-const OP_TOOLS = ["archive", "backlog", "backlogPlan", "memory"];
+const OP_TOOLS = ["archive", "backlog", "backlogPlan", "configuration", "memory"];
 
 let saved: NodeJS.ProcessEnv;
 beforeEach(() => {

@@ -58,10 +58,84 @@ fn number_text(number: &Number) -> String {
     number.as_f64().map_or_else(|| "null".to_owned(), js_f64)
 }
 
+fn push_number(out: &mut String, number: &Number) {
+    use std::fmt::Write as _;
+    if let Some(int) = number.as_i64() {
+        let _ = write!(out, "{int}");
+        return;
+    }
+    if let Some(int) = number.as_u64() {
+        let _ = write!(out, "{int}");
+        return;
+    }
+    match number.as_f64() {
+        Some(value) => out.push_str(&js_f64(value)),
+        None => out.push_str("null"),
+    }
+}
+
 fn push_string(out: &mut String, text: &str) {
-    match serde_json::to_string(text) {
-        Ok(encoded) => out.push_str(&encoded),
-        Err(_) => out.push_str("\"\""),
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    out.push('"');
+    let bytes = text.as_bytes();
+    let mut start = 0;
+    for (i, &byte) in bytes.iter().enumerate() {
+        let escape = match byte {
+            b'"' => "\\\"",
+            b'\\' => "\\\\",
+            0x08 => "\\b",
+            0x09 => "\\t",
+            0x0a => "\\n",
+            0x0c => "\\f",
+            0x0d => "\\r",
+            0x00..=0x1f => {
+                if start < i {
+                    out.push_str(&text[start..i]);
+                }
+                out.push_str("\\u00");
+                out.push(char::from(HEX[usize::from(byte >> 4)]));
+                out.push(char::from(HEX[usize::from(byte & 0x0f)]));
+                start = i + 1;
+                continue;
+            }
+            _ => continue,
+        };
+        if start < i {
+            out.push_str(&text[start..i]);
+        }
+        out.push_str(escape);
+        start = i + 1;
+    }
+    if start < bytes.len() {
+        out.push_str(&text[start..]);
+    }
+    out.push('"');
+}
+
+fn capacity_hint(root: &Value) -> usize {
+    let shallow = |v: &Value| match v {
+        Value::Null | Value::Bool(true) => 4,
+        Value::Bool(false) => 5,
+        Value::Number(_) => 20,
+        Value::String(s) => s.len().saturating_add(2),
+        Value::Array(a) => 2_usize.saturating_add(a.len().saturating_mul(16)),
+        Value::Object(m) => 2_usize.saturating_add(m.len().saturating_mul(24)),
+    };
+    match root {
+        Value::Array(items) => items
+            .iter()
+            .take(64)
+            .fold(2_usize.saturating_add(items.len()), |acc, item| {
+                acc.saturating_add(shallow(item))
+            }),
+        Value::Object(map) => map
+            .iter()
+            .take(64)
+            .fold(2_usize.saturating_add(map.len()), |acc, (k, v)| {
+                acc.saturating_add(k.len().saturating_add(3))
+                    .saturating_add(shallow(v))
+            }),
+        other => shallow(other),
     }
 }
 
@@ -73,7 +147,7 @@ pub fn to_js_json(root: &Value) -> String {
         Raw(&'static str),
         Key(&'a str),
     }
-    let mut out = String::new();
+    let mut out = String::with_capacity(capacity_hint(root));
     let mut stack = vec![Step::Val(root)];
     while let Some(step) = stack.pop() {
         match step {
@@ -85,7 +159,7 @@ pub fn to_js_json(root: &Value) -> String {
             Step::Val(value) => match value {
                 Value::Null => out.push_str("null"),
                 Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
-                Value::Number(number) => out.push_str(&number_text(number)),
+                Value::Number(number) => push_number(&mut out, number),
                 Value::String(text) => push_string(&mut out, text),
                 Value::Array(items) => {
                     if items.is_empty() {
@@ -94,9 +168,10 @@ pub fn to_js_json(root: &Value) -> String {
                     }
                     out.push('[');
                     stack.push(Step::Raw("]"));
-                    for (index, item) in items.iter().enumerate().rev() {
+                    let last = items.len() - 1;
+                    for (rev_idx, item) in items.iter().rev().enumerate() {
                         stack.push(Step::Val(item));
-                        if index > 0 {
+                        if rev_idx < last {
                             stack.push(Step::Raw(","));
                         }
                     }
@@ -108,11 +183,11 @@ pub fn to_js_json(root: &Value) -> String {
                     }
                     out.push('{');
                     stack.push(Step::Raw("}"));
-                    let entries: Vec<(&String, &Value)> = map.iter().collect();
-                    for (index, (key, item)) in entries.into_iter().enumerate().rev() {
+                    let last = map.len() - 1;
+                    for (rev_idx, (key, item)) in map.iter().rev().enumerate() {
                         stack.push(Step::Val(item));
                         stack.push(Step::Key(key));
-                        if index > 0 {
+                        if rev_idx < last {
                             stack.push(Step::Raw(","));
                         }
                     }
@@ -188,5 +263,25 @@ mod tests {
     fn serializes_without_spaces_in_insertion_order() {
         let value = json!({"b": [1, 2.5, null], "a": "x\ny"});
         assert_eq!(to_js_json(&value), r#"{"b":[1,2.5,null],"a":"x\ny"}"#);
+    }
+
+    #[test]
+    fn string_escaping_matches_serde_json_across_all_control_and_unicode_chars()
+    -> Result<(), serde_json::Error> {
+        let mut all = String::new();
+        for cp in 0u8..=0x7f {
+            all.push(char::from(cp));
+        }
+        all.push_str("\u{0080}\u{07ff}\u{2028}\u{2029}\u{fffd}שלום😀\"\\/\x08\x0c\n\r\t");
+        let obj = json!({
+            &all: &all,
+            "empty": "",
+            "plain": "hello_world",
+            "order_z": 1,
+            "order_a": -9_007_199_254_740_991_i64,
+        });
+        assert_eq!(to_js_json(&Value::String(all.clone())), serde_json::to_string(&all)?);
+        assert_eq!(to_js_json(&obj), serde_json::to_string(&obj)?);
+        Ok(())
     }
 }

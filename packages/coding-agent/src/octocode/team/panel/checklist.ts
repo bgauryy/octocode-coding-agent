@@ -1,4 +1,6 @@
-import type { Member } from "@octocodeai/octocode-contracts/team";
+import { clip } from "@octocodeai/octocode-common/clip";
+import type { ChecklistItem } from "@octocodeai/octocode-contracts";
+import type { Member, Traffic } from "@octocodeai/octocode-contracts/team";
 import type { FeatureContext } from "../../../core/features/index.ts";
 import { billingFacts, runBilling } from "../../../core/usage-totals.ts";
 import {
@@ -12,6 +14,14 @@ import { type LiveAgentsStore, publishLiveAgents } from "../../shared/team-spend
 import { FINISHED_MS } from "./compact.ts";
 import type { AgentEnd, FinishedTracker } from "./finished.ts";
 import { descendants, liveMembers } from "./roster.ts";
+import {
+	agentTraffic,
+	formatLiveDoing,
+	formatModelBadge,
+	formatRoleBadge,
+	formatTaskTitle,
+	type PanelTelemetry,
+} from "./telemetry.ts";
 
 /** Background and foreground subagents with no live team row yet. */
 export function unlistedSubagents(
@@ -67,6 +77,41 @@ export function refreshLiveMembers(
 	return live;
 }
 
+function enrichChecklistLabel(member: Member, title: string | undefined): string {
+	const modelBadge = formatModelBadge(member);
+	const role = member.role.trim();
+	const showRole = Boolean(modelBadge) || (role !== "" && role !== "general" && role !== "main");
+	const badge = showRole ? ` (${formatRoleBadge(member)})` : "";
+	return title ? `${member.id}${badge}: ${clip(title, 72)}` : `${member.id}${badge}`;
+}
+
+function enrichLiveChecklistItem(
+	member: Member,
+	telemetry?: PanelTelemetry,
+	traffic: readonly Traffic[] = [],
+): ChecklistItem {
+	const base = memberToChecklistItem(member);
+	const details = telemetry?.details?.get(member.id);
+	const title = formatTaskTitle(member, details?.item);
+	const latestThought = telemetry?.thoughts?.get(member.id);
+	const doing = formatLiveDoing(member, latestThought);
+	const unanswered = agentTraffic(traffic, member.id, 2).filter((msg) => msg.state === "awaiting reply");
+	const askSuffix = unanswered.length > 0 ? ` · ✉ ${unanswered.length} ask` : "";
+	const detail =
+		base.state === "running" || base.state === "waiting"
+			? doing
+				? `${doing}${askSuffix}`
+				: unanswered.length > 0
+					? `✉ ${unanswered.length} awaiting reply`
+					: base.detail
+			: base.detail;
+	return {
+		...base,
+		label: enrichChecklistLabel(member, title),
+		...(detail ? { detail } : {}),
+	};
+}
+
 /** Tracks wave-retained finished subagents and publishes live, unlisted and finished rows to `ChecklistStore`. */
 export class WaveChecklist {
 	private readonly store: ChecklistStore;
@@ -114,7 +159,13 @@ export class WaveChecklist {
 		publishChecklistAgents(this.store, []);
 	}
 
-	publish(live: readonly Member[], unlisted: readonly WorkRow[], now: number): void {
+	publish(
+		live: readonly Member[],
+		unlisted: readonly WorkRow[],
+		now: number,
+		telemetry?: PanelTelemetry,
+		traffic: readonly Traffic[] = [],
+	): void {
 		const liveById = new Set(live.map((member) => member.id));
 		this.syncFinished(liveById);
 		const unlistedIds = new Set(unlisted.map((row) => row.id));
@@ -126,15 +177,21 @@ export class WaveChecklist {
 					!unlistedIds.has(entry.member.id) &&
 					(waveActive || now - entry.at <= FINISHED_MS),
 			)
-			.map((entry) =>
-				memberToChecklistItem(entry.member, {
+			.map((entry) => {
+				const base = memberToChecklistItem(entry.member, {
 					ended: true,
 					outcome: entry.end?.outcome ?? entry.member.outcome,
 					headline: entry.end?.headline ?? entry.member.headline,
-				}),
-			);
+				});
+				const details = telemetry?.details?.get(entry.member.id);
+				const title = formatTaskTitle(entry.member, details?.item);
+				return {
+					...base,
+					label: enrichChecklistLabel(entry.member, title),
+				};
+			});
 		publishChecklistAgents(this.store, [
-			...live.map((member) => memberToChecklistItem(member)),
+			...live.map((member) => enrichLiveChecklistItem(member, telemetry, traffic)),
 			...unlisted.map((row) => workRowToChecklistItem(row, now)),
 			...finishedRows,
 		]);

@@ -5,6 +5,8 @@ import { rewriteFileQuery, type FileInputReplacement } from "../../../tool-input
 import type { ToolContext } from "../../../../core/features/index.ts";
 import type { Permission } from "../../../permission/ask.ts";
 import { systemLines } from "../../../permission/effect.ts";
+import { changesOnlyWorkspace, runsLater } from "../../../permission/file-access.ts";
+import { workspaceRoot } from "../../../../utils/git-repository.ts";
 import { changedOnDisk } from "@octocodeai/octocode-common/atomic-file";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
@@ -82,12 +84,25 @@ export function changeExecutor(tool: ChangeTool, deps: ChangeDeps) {
 			);
 		// An attachment's text joins its write here, so every check below sees the bytes that will be written.
 		if (!canonical) queries = withAttachments(queries, ctx, attachmentContent);
+		const queryLabel = (query: FileQuery) =>
+			query.movePath ? `${query.type} ${query.path} -> ${query.movePath}` : `${query.type} ${query.path}`;
 		// A curated memory file and Octocode's own state folder are never changed: refused in every mode before any dialog asks.
+		const patchTargets = canonical ? new Map<string, string>() : undefined;
+		let patchOutside = false;
+		const root = canonical ? workspaceRoot(ctx.cwd) : undefined;
 		for (const query of queries) {
-			const refusal = protectedFileRefusal(canonicalPath(resolveToolPath(ctx.cwd, query.path)), query.path, ctx.cwd);
-			if (!refusal) continue;
-			permission.refused([`${query.type} ${query.path}`], refusal, tool.name);
-			throw new Error(refusal);
+			for (const target of [query.path, ...(query.movePath ? [query.movePath] : [])]) {
+				const real = canonicalPath(resolveToolPath(ctx.cwd, target));
+				const refusal = protectedFileRefusal(real, target, ctx.cwd);
+				if (refusal) {
+					permission.refused([queryLabel(query)], refusal, tool.name);
+					throw new Error(refusal);
+				}
+				if (patchTargets) {
+					patchTargets.set(target, real);
+					patchOutside ||= !root || !changesOnlyWorkspace(real, root) || runsLater(real, root);
+				}
+			}
 		}
 		const sourceBatch = !canonical && replacementOwner?.enabled(params, ctx.cwd, tool.name) === true;
 		const originalInspection = sourceBatch ? await inspectQueryBatch(queries, guard, ctx, signal) : undefined;
@@ -139,7 +154,7 @@ export function changeExecutor(tool: ChangeTool, deps: ChangeDeps) {
 					action: "file.workspace" as const,
 					...(inspected.outside ? { also: ["file.outside" as const] } : {}),
 					title: "Apply replacement file changes?",
-					what: nextQueries.map((query) => `${query.type} ${query.path}`),
+					what: nextQueries.map(queryLabel),
 					...changePurpose(nextQueries),
 					toolCallId: id,
 					cwd: ctx.cwd,
@@ -187,10 +202,10 @@ export function changeExecutor(tool: ChangeTool, deps: ChangeDeps) {
 			ctx,
 			{
 				action: "file.workspace",
-				...(originalInspection?.outside ? { also: ["file.outside" as const] } : {}),
+				...(originalInspection?.outside || patchOutside ? { also: ["file.outside" as const] } : {}),
 				...(sourceBatch ? { invocation: originalInvocation } : {}),
 				title: "Apply these file changes?",
-				what: queries.map((query) => `${query.type} ${query.path}`),
+				what: queries.map(queryLabel),
 				...changePurpose(queries),
 				toolCallId: id,
 				cwd: ctx.cwd,
@@ -226,7 +241,7 @@ export function changeExecutor(tool: ChangeTool, deps: ChangeDeps) {
 		}
 		if (canonical && rejected.size) throw new Error("Patch rejected; no changes applied");
 		const prepared = canonical
-			? await preparePatch(canonical, params.reason ?? "Apply patch", guard, ctx, signal, permission, id)
+			? await preparePatch(canonical, params.reason ?? "Apply patch", guard, ctx, signal, permission, id, patchTargets)
 			: undefined;
 		if (prepared) queries = prepared.map((item) => item.query);
 		for (const [index, query] of queries.entries()) {
@@ -250,7 +265,9 @@ export function changeExecutor(tool: ChangeTool, deps: ChangeDeps) {
 						permission,
 						checkpoints,
 						prepared?.[index] ?? effectivePrepared?.[index],
-						sourceBatch ? (effectivePrepared ?? originalInspection!.prepared)[index].canonicalPath : undefined,
+						sourceBatch
+							? (effectivePrepared ?? originalInspection!.prepared)[index].canonicalPath
+							: prepared?.[index]?.canonicalPath,
 					)),
 			);
 			if (canonical && !outcomes.at(-1)!.ok) break;

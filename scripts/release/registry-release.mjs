@@ -23,6 +23,18 @@ function validIntegrity(integrity) {
 	return Buffer.from(encoded, "base64").length === 64 && Buffer.from(encoded, "base64").toString("base64") === encoded;
 }
 
+function assertReviewedMapping(name, mapping) {
+	if (!mapping) throw new Error(`Missing reviewed release mapping for ${name}`);
+	if (
+		!exactVersion.test(mapping.version) ||
+		!validIntegrity(mapping.integrity) ||
+		typeof mapping.sourceRevision !== "string" ||
+		mapping.sourceRevision.length < 8
+	) {
+		throw new Error(`Incomplete reviewed release mapping for ${name}`);
+	}
+}
+
 export function stageRegistryManifest(source, releaseMap, workspaceVersions = {}) {
 	for (const name of Object.keys(releaseMap)) {
 		if (Object.hasOwn(workspaceVersions, name)) throw new Error(`Reviewed mapping shadows workspace package ${name}`);
@@ -34,19 +46,14 @@ export function stageRegistryManifest(source, releaseMap, workspaceVersions = {}
 		for (const [name, spec] of Object.entries(staged[section] ?? {})) {
 			if (isLocal(spec)) {
 				if (!/^link:/i.test(spec)) throw new Error(`Local dependency ${name}: ${spec}`);
-				const mapping = releaseMap[name];
-				if (!mapping) throw new Error(`Missing reviewed release mapping for ${name}`);
-				if (
-					!exactVersion.test(mapping.version) ||
-					!validIntegrity(mapping.integrity) ||
-					typeof mapping.sourceRevision !== "string" ||
-					mapping.sourceRevision.length < 8
-				) {
-					throw new Error(`Incomplete reviewed release mapping for ${name}`);
-				}
-				staged[section][name] = mapping.version;
+				assertReviewedMapping(name, releaseMap[name]);
+				staged[section][name] = releaseMap[name].version;
 			} else {
 				assertRegistrySpecifier(name, spec);
+				if (Object.hasOwn(releaseMap, name)) {
+					assertReviewedMapping(name, releaseMap[name]);
+					staged[section][name] = releaseMap[name].version;
+				}
 			}
 			if (Object.hasOwn(workspaceVersions, name) && staged[section][name] !== workspaceVersions[name]) {
 				throw new Error(

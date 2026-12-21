@@ -28,7 +28,7 @@ import { mutationEpoch, recordMutation } from "../feedback/revisions.ts";
 import { applyEdit, applyWrite } from "./apply.ts";
 import { resolveAnchoredEdits } from "./anchored.ts";
 import { type FileGuard, judgeChange, lostAnchor, type WrittenContent } from "./guard.ts";
-import { copiedElision, type FileQuery } from "./queries.ts";
+import { copiedElision, type FileQuery, MAX_LARGE_FILE_BYTES } from "./queries.ts";
 
 /** One query of the `file` tool, run against the disk: the guard's checks, the checkpoint, and the change itself. */
 
@@ -37,10 +37,7 @@ const TARGET_MOVED = "File target identity changed after approval; no changes ap
 
 const warnedCheckpoints = new WeakSet<Checkpoints>();
 
-/**
- * Records a change in the checkpoint without failing the change itself. A failure means /rewind would miss this file,
- * so it is noted in the outcome and notified once per session.
- */
+/** Records a change in the checkpoint without failing the change itself; warns once if /rewind will miss it. */
 async function settleCheckpoint(
 	ctx: ToolContext,
 	checkpoints: Checkpoints | undefined,
@@ -70,10 +67,7 @@ async function settleCheckpoint(
 /** Largest written content, in characters, whose change is kept as a diff for the transcript. */
 const WRITE_DIFF_MAX_CHARS = 64 * 1024;
 
-/**
- * What a write changed, for display: every line added for a new file, else a diff against the bytes it replaced.
- * Undefined for large or binary content (the transcript keeps the diff) and for writes that changed nothing.
- */
+/** Diff for display: every line added for a new file, else against replaced bytes; undefined for large/binary/unchanged. */
 function writeDiff(before: Buffer | undefined, content: string | undefined): string | undefined {
 	if (content === undefined || content.length > WRITE_DIFF_MAX_CHARS) return undefined;
 	if (before && (before.length > WRITE_DIFF_MAX_CHARS || before.includes(0))) return undefined;
@@ -83,11 +77,7 @@ function writeDiff(before: Buffer | undefined, content: string | undefined): str
 	return generateDiffString(old, next).diff || undefined;
 }
 
-/**
- * Filesystem operations for Octocode's edit and write engines: writes are atomic and succeed only if the file still holds
- * what was checked (`checked`: the digest of `initial`, the bytes already read for this change; null = still absent).
- * Octocode's first read of that file is served from `initial` instead of the disk.
- */
+/** Atomic compare-and-swap filesystem operations for Octocode's edit and write engines. */
 function guardedOperations(
 	display: string,
 	checked: string | null,
@@ -121,6 +111,11 @@ function guardedOperations(
 		},
 		writeFile: async (file: string, content: string) => {
 			reserved?.();
+			const markWritten = () => {
+				const bytes = Buffer.from(content);
+				written = { sha256: sha256(bytes), size: bytes.length, lines: lineCount(bytes) };
+				onCommit?.(written.sha256);
+			};
 			try {
 				// The user's bytes are flushed; the directory is not (a crash may undo the rename, never tear the file).
 				await atomicWriteFile(file, content, read ?? checked, {
@@ -128,29 +123,13 @@ function guardedOperations(
 					beforeCommit: reserved,
 					durability: "data",
 				});
-				const bytes = Buffer.from(content);
-				written = {
-					sha256: sha256(bytes),
-					size: bytes.length,
-					lines: lineCount(bytes),
-				};
+				markWritten();
 				text = content;
-				onCommit?.(written.sha256);
 			} catch (error) {
-				if (error instanceof FileLockReleaseError) {
-					const bytes = Buffer.from(content);
-					written = {
-						sha256: sha256(bytes),
-						size: bytes.length,
-						lines: lineCount(bytes),
-					};
-					onCommit?.(written.sha256);
-				}
+				if (error instanceof FileLockReleaseError) markWritten();
 				throw error instanceof ChangedOnDiskError ? changedOnDisk(display) : error;
 			}
-			// Check the file after the write: one that is gone or has another size (torn, truncated or replaced right
-			// after) must not report success. A stat, not a read: a change keeps to two reads (before it, and the
-			// compare-and-swap), and a same-size rewrite is caught by the next change's compare-and-swap.
+			// Stat after write: keeps to two reads while catching missing/torn writes; same-size rewrites fail next CAS.
 			const landed = await fs.promises.stat(file).then(
 				(stat) => (stat.isFile() ? stat.size : null),
 				() => null,
@@ -220,15 +199,31 @@ export async function runQuery(
 			const now = guard.reservedBy?.(file);
 			if (now) throw new Error(now);
 		};
-		// The one read before the change: it serves the content check, the checkpoint and Octocode's edit engine. The atomic
-		// write's locked content check is the only other read.
-		const data = inspection.current
-			? await fs.promises.readFile(file).catch(() => {
-					throw changedOnDisk(query.path);
-				})
-			: undefined;
+		if (mode === "edit" && (inspection.current?.size ?? 0) > MAX_LARGE_FILE_BYTES)
+			throw new Error(
+				`${query.path} is over 8 MiB and too large for in-memory text editing. Replace it whole with a write, or change it with a streaming tool in \`bash\`.`,
+			);
+		const streamHash =
+			mode !== "edit" && inspection.lines === undefined && (inspection.current?.size ?? 0) > MAX_LARGE_FILE_BYTES;
+		const data =
+			inspection.current && !streamHash
+				? await fs.promises.readFile(file).catch(() => {
+						throw changedOnDisk(query.path);
+					})
+				: undefined;
+		if (mode === "edit" && data?.includes(0))
+			throw new Error(
+				`${query.path} contains NUL bytes (binary content) and cannot be edited as text. Replace it whole with a write, or change it from \`bash\`.`,
+			);
 		before = data;
-		const checked = data ? sha256(data) : null;
+		const checked = streamHash
+			? ((await sha256File(file)) ??
+				(() => {
+					throw changedOnDisk(query.path);
+				})())
+			: data
+				? sha256(data)
+				: null;
 		beforeDigest = checked;
 		if (prepared && checked !== prepared.digest) throw changedOnDisk(query.path);
 		// A write or delete over changed bytes is refused. An edit goes on when every anchor still matches once.
@@ -256,7 +251,11 @@ export async function runQuery(
 		capture = await checkpoints?.capture(
 			file,
 			() => lastUserEntry(ctx),
-			data && checked ? { data, sha256: checked, mode: inspection.current?.mode ?? 0o644 } : null,
+			streamHash
+				? undefined
+				: data && checked
+					? { data, sha256: checked, mode: inspection.current?.mode ?? 0o644 }
+					: null,
 		);
 		const note = capture?.note ? ` (${capture.note})` : "";
 		if (query.type === "delete") {
@@ -299,7 +298,7 @@ export async function runQuery(
 		const known = written && guard.wholeReadDigest(file) === written.sha256 ? written.sha256 : undefined;
 		const unsaved = await settleCheckpoint(ctx, checkpoints, capture, file, true, written?.sha256);
 		const message = (applied.message.trim() || `${query.type} ${query.path}`) + note + unsaved + editing.text;
-		const diff = applied.diff ?? (query.type === "write" ? writeDiff(data, query.content) : undefined);
+		const diff = applied.diff ?? (query.type === "write" && !streamHash ? writeDiff(data, query.content) : undefined);
 		return {
 			...base,
 			ok: true,

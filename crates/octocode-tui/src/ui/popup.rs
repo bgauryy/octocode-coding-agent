@@ -94,10 +94,15 @@ pub struct PopupItem {
     pub matches: Vec<usize>,
 }
 
-/// Built-in commands offered before the host sends its catalog (`--demo`, an older bridge).
-const FALLBACK_COMMANDS: &[(&str, &str)] = &[
+/// Built-in commands offered before the host sends its catalog (`--demo`, lazy startup, an older bridge).
+pub(crate) const FALLBACK_COMMANDS: &[(&str, &str)] = &[
+    ("commands", "Browse commands and skills"),
     ("compact", "Compact the conversation"),
+    ("effort", "Set thinking level"),
+    ("fork", "Fork from a message"),
     ("help", "Show commands"),
+    ("hotkeys", "Show keyboard shortcuts"),
+    ("links", "Open a transcript link"),
     ("model", "Pick a model"),
     ("new", "Start a new session"),
     ("quit", "Exit"),
@@ -138,6 +143,7 @@ struct SyncKey {
     index_gen: u64,
     landed: u64,
     commands: usize,
+    models: usize,
     max_visible: usize,
     indexing: bool,
     count: usize,
@@ -306,6 +312,7 @@ impl PopupState {
                     line_start == 0,
                     Mode::Force,
                     &store.session.commands,
+                    !store.session.models.is_empty(),
                 ) {
                     Some(context) => self.apply(context, store, status, cursor, true),
                     None => self.close(),
@@ -370,6 +377,7 @@ impl PopupState {
             index_gen: self.index_gen,
             landed: files::slow::landed(),
             commands: store.session.commands.len(),
+            models: store.session.models.len(),
             max_visible: max_visible(store),
             indexing,
             count: if indexing { status.count } else { 0 },
@@ -415,7 +423,13 @@ impl PopupState {
             (true, false) => Mode::Open,
             _ => Mode::Natural,
         };
-        let Some(context) = detect(before, line_start == 0, mode, &store.session.commands) else {
+        let Some(context) = detect(
+            before,
+            line_start == 0,
+            mode,
+            &store.session.commands,
+            !store.session.models.is_empty(),
+        ) else {
             self.close();
             return;
         };
@@ -539,13 +553,15 @@ impl PopupState {
                     .session
                     .commands
                     .iter()
-                    .find(|entry| &entry.name == command)?;
-                let items = if entry.argument_kind.as_deref() == Some("path") {
+                    .find(|entry| &entry.name == command);
+                let wants_path =
+                    entry.and_then(|entry| entry.argument_kind.as_deref()) == Some("path");
+                let items = if wants_path {
                     Self::path_items(store, text)
                 } else {
-                    argument_items(store, entry, text)
+                    argument_items(store, command, entry, text)
                 };
-                let kind = if entry.argument_kind.as_deref() == Some("path") {
+                let kind = if wants_path {
                     PopupKind::Path
                 } else {
                     PopupKind::Argument

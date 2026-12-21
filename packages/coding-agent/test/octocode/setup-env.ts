@@ -22,7 +22,8 @@ for (const name of Object.keys(process.env))
 		name.startsWith("OCTOCODE_") &&
 		!name.startsWith("OCTOCODE_TEST_") &&
 		name !== "OCTOCODE_E2E_CHROME" &&
-		name !== "OCTOCODE_E2E_SOAK"
+		name !== "OCTOCODE_E2E_SOAK" &&
+		name !== "OCTOCODE_RUST_CORE_ADDON"
 	)
 		delete process.env[name];
 

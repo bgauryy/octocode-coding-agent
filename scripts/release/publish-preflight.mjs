@@ -4,8 +4,9 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { codingAgentName, smokeTestCodingAgent } from "./coding-agent-smoke.mjs";
 import { execNpmSync } from "../lib/npm-command.mjs";
+import { codingAgentName, smokeTestCodingAgent } from "./coding-agent-smoke.mjs";
+import { platformPackageName } from "./stage-platform-packages.mjs";
 
 /** The research tools this version is built around (the `roles` of `octocode` in `packages/mcp/src/default_mcp_config.json`, `subagents/core-tools.ts`). */
 const REQUIRED_RESEARCH_TOOLS = ["localFetch", "localSearch", "structureSearch", "lspSearch"];
@@ -14,7 +15,6 @@ const FINAL_TEXT = "PREFLIGHT-FINAL";
 const BASH_COMMAND = "echo preflight-$((40+2)) | cat";
 const BASH_OUTPUT = "preflight-42";
 const SESSION_TIMEOUT_MS = 180_000;
-// A 1x1 PNG.
 
 function completionChunks(request) {
 	const chunk = (choice) => ({
@@ -155,20 +155,67 @@ function findNativeHelperProblems(consumerDirectory, platform = process.platform
 	});
 }
 
+function normalizePlatformOverrides(localPlatformTarballs) {
+	const overrides = {};
+	for (const [keyOrName, tarballPath] of Object.entries(localPlatformTarballs ?? {})) {
+		if (!tarballPath) continue;
+		const pkgName = keyOrName.startsWith("@") ? keyOrName : platformPackageName(keyOrName);
+		overrides[pkgName] = `file:${tarballPath}`;
+	}
+	return overrides;
+}
+
 /** Install the tarball from npm as a consumer would and run every check. Returns the failures and non-fatal warnings. */
-export async function runPublishPreflight(tarball, parentDirectory = tmpdir()) {
+export async function runPublishPreflight(tarball, parentOrOptions = tmpdir(), maybeOptions = {}) {
+	const options =
+		typeof parentOrOptions === "string"
+			? { parentDirectory: parentOrOptions, ...maybeOptions }
+			: { parentDirectory: tmpdir(), ...parentOrOptions };
+	const { parentDirectory = tmpdir(), localPlatformTarballs = {}, omitOptional = false } = options;
 	const consumer = mkdtempSync(join(parentDirectory, "octocode-publish-consumer-"));
 	try {
-		writeFileSync(
-			join(consumer, "package.json"),
-			`${JSON.stringify({ private: true, type: "module", dependencies: { [codingAgentName]: `file:${tarball}` } })}\n`,
-		);
-		execNpmSync(["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error"], {
+		const platformOverrides = normalizePlatformOverrides(localPlatformTarballs);
+		const hostPlatformPkg = platformPackageName(`${process.platform}-${process.arch}`);
+		const dependencies = {
+			[codingAgentName]: `file:${tarball}`,
+			...(omitOptional && platformOverrides[hostPlatformPkg]
+				? { [hostPlatformPkg]: platformOverrides[hostPlatformPkg] }
+				: {}),
+		};
+		const consumerManifest = {
+			private: true,
+			type: "module",
+			dependencies,
+			...(Object.keys(platformOverrides).length > 0 ? { overrides: platformOverrides } : {}),
+		};
+		writeFileSync(join(consumer, "package.json"), `${JSON.stringify(consumerManifest, null, "\t")}\n`);
+		const installArgs = [
+			"install",
+			"--omit=dev",
+			"--ignore-scripts",
+			...(omitOptional ? ["--no-optional"] : []),
+			"--no-audit",
+			"--no-fund",
+			"--loglevel=error",
+		];
+		execNpmSync(installArgs, {
 			cwd: consumer,
 			encoding: "utf8",
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 		const failures = [];
+		if (platformOverrides[hostPlatformPkg]) {
+			const installedAddon = join(consumer, "node_modules", hostPlatformPkg, "octocode-core.node");
+			if (!existsSync(installedAddon)) {
+				failures.push(`host platform package ${hostPlatformPkg} did not install octocode-core.node`);
+			}
+			if (process.platform !== "win32") {
+				const installedTui = join(consumer, "node_modules", hostPlatformPkg, "bin", "octocode-tui");
+				if (!existsSync(installedTui)) {
+					failures.push(`host platform package ${hostPlatformPkg} did not install bin/octocode-tui`);
+				}
+			}
+		}
 		try {
 			smokeTestCodingAgent(consumer, process.execPath, { strictRuntime: true });
 		} catch (error) {

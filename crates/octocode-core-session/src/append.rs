@@ -196,7 +196,11 @@ pub fn sync_pending() {
 }
 
 fn write_all(path: &Path, text: &str, flush: bool) -> io::Result<()> {
-    let mut file = OpenOptions::new().append(true).create(true).open(path)?;
+    let mut options = OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path)?;
     file.write_all(text.as_bytes())?;
     if flush {
         file.sync_all()?;
@@ -372,5 +376,18 @@ mod tests {
         assert_eq!(own_tail(&file, 0, 8, line).unwrap(), OwnTail::Foreign);
         std::fs::write(&file, "xyz").unwrap();
         assert_eq!(own_tail(&file, 0, 3, line).unwrap(), OwnTail::Foreign);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn append_creates_owner_only_file_on_unix() -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("newly_appended.jsonl");
+        append(&file, "{}\n", SyncMode::Plain).map_err(|e| e.message)?;
+        let mode = std::fs::metadata(&file)?.permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        Ok(())
     }
 }

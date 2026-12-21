@@ -79,7 +79,7 @@ Limits:
 - A terminal that attaches later has not received earlier images. With `focus-events on`, Octocode resends them (and redraws on a size change). Without focus events, a same-size attach shows blank cells until you resize.
 - An image over about 1 MB needs several passthrough envelopes and can go blank if another pane uploads at the same moment; it returns on the next redraw.
 - Not supported in tmux: iTerm2 inline images, SIXEL, images in WezTerm and Warp (text fallback instead).
-- Bracketed paste is enabled once at startup; tmux clearing it later is not undone.
+- Bracketed paste is re-armed inside tmux on focus gain, resize, and resume (when not already mid-paste).
 
 ## Troubleshooting
 

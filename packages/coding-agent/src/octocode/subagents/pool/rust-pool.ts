@@ -125,10 +125,21 @@ export class RustPoolExecutor implements SubagentExecutor {
 		return true;
 	}
 
+	/** The live child matching `runId` (its pool slot key, `identity.runId`, or `identity.id`). */
+	#resolveActive(runId: string): ActiveChild | undefined {
+		const direct = this.#active.get(runId);
+		if (direct) return direct;
+		let matched: ActiveChild | undefined;
+		for (const child of this.#active.values()) {
+			if (child.run.identity.runId === runId || child.run.identity.id === runId) matched = child;
+		}
+		return matched;
+	}
+
 	/** The live child of `runId` when the pool can still deliver to it: not closing, the runtime running. */
 	#deliverable(runId: string): ActiveChild | undefined {
 		if (this.#lifetime.signal.aborted || this.#runtime.handle === undefined) return undefined;
-		return this.#active.get(runId);
+		return this.#resolveActive(runId);
 	}
 
 	/** A queued message the child never got: said once as a warning, never thrown into the caller that already moved on. */

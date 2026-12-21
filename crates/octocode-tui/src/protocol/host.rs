@@ -439,12 +439,16 @@ pub struct FooterQuota {
 }
 
 /// `LiveAgent` (`octocode/shared/team-spend.ts`), as the footer's `Σ` reads it.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct LiveAgent {
     pub id: String,
+    pub parent_id: Option<String>,
     pub billing: Option<String>,
     pub cost: Option<f64>,
+    pub input: Option<u64>,
+    pub cache_read: Option<u64>,
+    pub output: Option<u64>,
     /// Any further fields the host sends, kept for the footer port.
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
@@ -1142,13 +1146,21 @@ pub struct OpenRun {
     pub args: Vec<String>,
 }
 
+fn deserialize_arc_str<'de, D>(deserializer: D) -> Result<std::sync::Arc<str>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(std::sync::Arc::from)
+}
+
 /// `asset.read` response data (`ApplicationAssetPayload`): text as `utf8`, images and other bytes as `base64`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct AssetPayload {
     pub asset: super::application::Asset,
     /// `base64` | `utf8`.
     pub encoding: String,
-    pub data: String,
+    #[serde(deserialize_with = "deserialize_arc_str")]
+    pub data: std::sync::Arc<str>,
 }
 
 /// `get_fork_messages` response data entry.
@@ -1390,9 +1402,12 @@ pub struct AgentRow {
     pub prefix: Option<String>,
     pub name: String,
     pub role: Option<String>,
+    pub model: Option<String>,
     pub state: AgentRowState,
     pub detail: Option<String>,
     pub sublines: Vec<String>,
+    pub tokens: Option<u64>,
+    pub cost: Option<f64>,
     pub started_at: Option<f64>,
     pub duration_ms: Option<f64>,
     pub clickable: Option<bool>,

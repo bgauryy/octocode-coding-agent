@@ -16,11 +16,15 @@ pub const NODE_ENV: &str = "OCTOCODE_NODE";
 pub const CLI_ENV: &str = "OCTOCODE_CLI";
 
 #[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Routes {
-    /// Top-level command names: a first word that names one runs that command, not a session.
+    /// Top-level command names: the first positional word naming one runs (or is rejected as misplaced by) Node.
     subcommands: Vec<String>,
     /// Options that make a start non-interactive (print, RPC, help, version, listings, export, no input).
     flags: Vec<String>,
+    /// Options that consume the next separate argument as their value (when not `--flag=value`).
+    #[serde(default)]
+    value_flags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,16 +54,39 @@ fn route_with(routes: &Routes, argv: &[String], terminal: bool, no_input_env: bo
     {
         return Route::Node;
     }
-    for word in argv
-        .iter()
-        .map(String::as_str)
-        .take_while(|word| *word != "--")
-    {
-        if routes.flags.iter().any(|flag| matches_flag(flag, word))
-            || routes.subcommands.iter().any(|name| name == word)
-        {
+    let mut i = 0;
+    let mut first_positional: Option<&str> = None;
+    while i < argv.len() {
+        let word = argv[i].as_str();
+        if word == "--" {
+            break;
+        }
+        if routes.flags.iter().any(|flag| matches_flag(flag, word)) {
             return Route::Node;
         }
+        if word.starts_with('@') {
+            i += 1;
+            continue;
+        }
+        if routes.value_flags.iter().any(|flag| flag == word) {
+            let takes_next = argv.get(i + 1).map(String::as_str).is_some_and(|next| {
+                next != "--"
+                    && !next.starts_with("--")
+                    && !routes.flags.iter().any(|flag| flag == next)
+                    && !routes.value_flags.iter().any(|flag| flag == next)
+            });
+            i += if takes_next { 2 } else { 1 };
+            continue;
+        }
+        if word.starts_with("--") || (word.starts_with('-') && word.len() > 1) {
+            i += 1;
+            continue;
+        }
+        first_positional.get_or_insert(word);
+        i += 1;
+    }
+    if first_positional.is_some_and(|first| routes.subcommands.iter().any(|name| name == first)) {
+        return Route::Node;
     }
     Route::Terminal
 }
@@ -228,13 +255,20 @@ mod tests {
 
     #[test]
     fn an_interactive_start_owns_the_terminal() {
-        assert_eq!(routed(&[]), Route::Terminal);
-        assert_eq!(routed(&["--model", "x", "fix the tests"]), Route::Terminal);
-        assert_eq!(
-            routed(&["--tui-mode=regular", "@notes.md"]),
-            Route::Terminal
-        );
-        assert_eq!(routed(&["--continue"]), Route::Terminal);
+        for words in [
+            &[][..],
+            &["--model", "x", "fix the tests"],
+            &["--model", "update"],
+            &["--session", "auth"],
+            &["--name", "mcp", "hi"],
+            &["fix", "list"],
+            &["--model", "opus", "fix", "update"],
+            &["--model", "opus", "--", "update"],
+            &["--tui-mode=regular", "@notes.md"],
+            &["--continue"],
+        ] {
+            assert_eq!(routed(words), Route::Terminal, "{words:?}");
+        }
     }
 
     #[test]
@@ -249,8 +283,11 @@ mod tests {
             &["--list-models"],
             &["--export", "a.jsonl"],
             &["--no-input"],
+            &["update"],
             &["mcp", "list"],
             &["--offline", "update"],
+            &["--model", "opus", "update"],
+            &["--model", "--help"],
             &["mistyped"],
         ] {
             assert_eq!(routed(words), Route::Node, "{words:?}");

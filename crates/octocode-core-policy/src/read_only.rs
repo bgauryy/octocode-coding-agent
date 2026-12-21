@@ -171,6 +171,19 @@ pub fn check_read_only_call(
             .then(|| refusal("Saving shared memory")),
         "backlogPlan" => (!crate::shell::plan_native_read(tool_name, input))
             .then(|| refusal("Filing or editing backlog items")),
+        "coordinate" => (!crate::shell::plan_native_read(tool_name, input))
+            .then(|| refusal("Reserving or managing team state")),
+        "models" => (!crate::shell::plan_native_read(tool_name, input))
+            .then(|| refusal("Running live provider checks")),
+        "notify" => crate::shell::notify_commands(input)
+            .into_iter()
+            .find_map(|command| {
+                crate::shell::bash_refusal(
+                    &serde_json::json!({ "command": command }),
+                    cwd,
+                    allowed_scratch_roots,
+                )
+            }),
         // `edit` takes `queries` only; `file` takes `queries` or `patch`.
         "file" | "edit" => {
             let mut target_paths = Vec::new();
@@ -316,5 +329,31 @@ mod tests {
             assert!(crate::gate_question::is_shell_tool(name), "{name}");
         }
         assert!(!crate::gate_question::is_shell_tool("powershell_exec"));
+    }
+
+    #[test]
+    fn read_only_checks_coordinate_models_and_batch_notify_commands() {
+        let cwd = Path::new("/");
+        assert!(check_read_only_call("coordinate", &json!({ "action": "list" }), cwd, &[]).is_none());
+        assert!(check_read_only_call("coordinate", &json!({ "action": "changes" }), cwd, &[]).is_none());
+        assert!(check_read_only_call("coordinate", &json!({ "action": "lock" }), cwd, &[]).is_some());
+        assert!(check_read_only_call("coordinate", &json!({ "action": "unlock" }), cwd, &[]).is_some());
+        assert!(check_read_only_call("models", &json!({}), cwd, &[]).is_none());
+        assert!(check_read_only_call("models", &json!({ "check": true }), cwd, &[]).is_some());
+        assert!(
+            check_read_only_call(
+                "notify",
+                &json!({
+                    "op": "on",
+                    "items": [
+                        { "event": "check.result", "filter": { "command": "ls" } },
+                        { "event": "check.result", "filter": { "command": "rm -rf /tmp/x" } },
+                    ]
+                }),
+                cwd,
+                &[]
+            )
+            .is_some()
+        );
     }
 }

@@ -79,21 +79,20 @@ function holds(
  * Whether what the branch keeps from the plan's cut on is still about what a fresh cut would keep: the plan's tail
  * grows with the run, and one that outgrew the lead before the threshold several times over would leave a context that compacts again at once.
  */
-function tailIsBounded(
-	plan: Plan,
-	branchEntries: readonly SessionEntry[],
+function tailIsBoundedFromNewest(
+	entries: Iterable<SessionEntry>,
+	firstKeptEntryId: string,
 	model: Model<any>,
 	settings: CompactionSettings,
 ): boolean {
 	const bound = settings.keepRecentTokens + 3 * prewarmLeadTokens(model.contextWindow);
-	const start = branchEntries.findIndex((entry) => entry.id === plan.preparation.firstKeptEntryId);
 	let tokens = 0;
-	for (let i = branchEntries.length - 1; i >= start && start >= 0; i--) {
-		const entry = branchEntries[i];
+	for (const entry of entries) {
 		if (entry.type === "message") tokens += estimateTokens(entry.message, model);
 		if (tokens > bound) return false;
+		if (entry.id === firstKeptEntryId) return true;
 	}
-	return true;
+	return false;
 }
 
 /** A plan taken out for a manual compaction (`detach`): its summary request runs on until `release`. */
@@ -177,11 +176,12 @@ export class CompactionPrewarm {
 	): CompactionPreparation | undefined {
 		const plan = this.plan;
 		if (!plan) return undefined;
-		if (
-			!holds(plan, branchEntries, sessionId, model, settings, forcedSystemPrompt, thinkingLevel) ||
-			!tailIsBounded(plan, branchEntries, model, settings)
-		) {
-			this.drop();
+		if (!holds(plan, branchEntries, sessionId, model, settings, forcedSystemPrompt, thinkingLevel)) {
+			this.drop("the branch, model or settings changed");
+			return undefined;
+		}
+		if (!tailIsBoundedFromNewest(newestFirst(branchEntries), plan.preparation.firstKeptEntryId, model, settings)) {
+			this.drop("the context grew past the prewarm plan's tail bound");
 			return undefined;
 		}
 		return plan.preparation;
@@ -205,8 +205,8 @@ export class CompactionPrewarm {
 	}
 
 	/** Ends the plan and its request. The next approach to the threshold plans again. */
-	drop(): void {
-		this.plan?.controller.abort();
+	drop(reason?: string): void {
+		this.plan?.controller.abort(reason);
 		this.plan = undefined;
 	}
 
@@ -217,8 +217,9 @@ export class CompactionPrewarm {
 
 	/**
 	 * Ends a plan made for another model or other settings, or for a branch the session left (a `/tree` jump or a rewind
-	 * since: the plan's last entry is not on the branch now), so its request stops and the request that follows plans for
-	 * the model, settings and branch in use. The branch is walked from its leaf back only until the plan's entry.
+	 * since: the plan's last entry is not on the branch now), or whose tail outgrew the prewarm bound, so its request stops
+	 * and the request that follows plans for the model, settings and branch in use. The branch is walked from its leaf back
+	 * only until the plan's entry.
 	 */
 	dropIfStale(
 		model: Model<any>,
@@ -229,10 +230,16 @@ export class CompactionPrewarm {
 	): void {
 		const plan = this.plan;
 		if (!plan) return;
-		if (plan.target !== targetOf(model, settings, forcedSystemPrompt, thinkingLevel)) return this.drop();
+		if (plan.target !== targetOf(model, settings, forcedSystemPrompt, thinkingLevel)) {
+			return this.drop("the model or settings changed");
+		}
 		if (!sessionManager) return;
-		if (plan.sessionId !== sessionManager.getSessionId()) return this.drop();
-		const branch = ancestors(sessionManager.getLeafEntry(), (id) => sessionManager.getEntry(id));
-		if (!hasUnchangedContextPrefix(branch, plan.leafId)) this.drop();
+		if (plan.sessionId !== sessionManager.getSessionId()) return this.drop("the session changed");
+		const leaf = sessionManager.getLeafEntry();
+		const lookup = (id: string) => sessionManager.getEntry(id);
+		if (!hasUnchangedContextPrefix(ancestors(leaf, lookup), plan.leafId)) return this.drop("the branch changed");
+		if (!tailIsBoundedFromNewest(ancestors(leaf, lookup), plan.preparation.firstKeptEntryId, model, settings)) {
+			this.drop("the context grew past the prewarm plan's tail bound");
+		}
 	}
 }

@@ -1,3 +1,4 @@
+import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
 import { agentEvents, agents, compactions, type Db, recordAnchors } from "../../../../db/src/api.ts";
 import { sharedAgentDb } from "../../storage/database.ts";
 import { workspaceDb } from "../../storage/workspace-database.ts";
@@ -72,14 +73,14 @@ export function getRecord(cwd: string, id: string): string {
 	const workspace = bound.id;
 	if (id.startsWith("event:")) {
 		const event = agentEvents.get(events.db, workspace, id.slice(6));
-		if (event) return JSON.stringify(event, null, 2);
+		if (event) return redactSecrets(JSON.stringify(event, null, 2));
 	} else if (id.startsWith("compaction:")) {
 		const [, sessionId, entryId] = id.split(":");
 		const row = sessionId && entryId ? compactions.get(agent.mirror.db, sessionId, entryId) : undefined;
 		const own = new Set(ownArchives().map((folder) => path.basename(path.dirname(folder))));
 		if (row && (row.workspace === workspace || own.has(row.sessionId))) {
 			const anchors = recordAnchors.forRecord(agent.mirror.db, row.workspace, "compaction", id);
-			return formatCompactionSummaryText(row, anchors, cwd);
+			return redactSecrets(formatCompactionSummaryText(row, anchors, cwd));
 		}
 	} else if (id.startsWith("session:")) {
 		const sessionId = id.slice(8);
@@ -89,24 +90,26 @@ export function getRecord(cwd: string, id: string): string {
 			.forSession(agent.mirror.db, sessionId)
 			.filter((row) => row.workspace === workspace || own.has(sessionId));
 		if (summaries.length || history)
-			return JSON.stringify(
-				{
-					id,
-					record: history?.record,
-					compactions: summaries.map((row) => ({
-						id: `compaction:${sessionId}:${row.entryId}`,
-						committedAt: row.committedAt,
-						detailState: row.detailState,
-					})),
-				},
-				null,
-				2,
+			return redactSecrets(
+				JSON.stringify(
+					{
+						id,
+						record: history?.record,
+						compactions: summaries.map((row) => ({
+							id: `compaction:${sessionId}:${row.entryId}`,
+							committedAt: row.committedAt,
+							detailState: row.detailState,
+						})),
+					},
+					null,
+					2,
+				),
 			);
 	} else if (id.startsWith("agent:")) {
 		const row = agents.inWorkspace(events.db, workspace).find((entry) => entry.id === id.slice(6));
 		// The agent's transcript is a session record: name its id so the caller can read it next.
 		const session = typeof row?.session_id === "string" && row.session_id ? `session:${row.session_id}` : undefined;
-		if (row) return JSON.stringify({ ...(session ? { session } : {}), ...row }, null, 2);
+		if (row) return redactSecrets(JSON.stringify({ ...(session ? { session } : {}), ...row }, null, 2));
 	}
 	throw new Error("No visible archive record with that id.");
 }
@@ -346,7 +349,7 @@ export async function readRecords(
 	}
 	const more = selected.some((source) => cursor[source]?.seq !== 0);
 	return {
-		text: groups.join("\n\n"),
+		text: redactSecrets(groups.join("\n\n")),
 		hits,
 		...(more ? { cursor: Buffer.from(JSON.stringify(cursor)).toString("base64url") } : {}),
 	};

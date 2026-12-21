@@ -99,9 +99,12 @@ function registerCoordinateTool(
 	// `stop` exists only for an agent that can start subagents, which is also the one that joins and leaves by hand: a
 	// subagent joins when it starts and leaves when its run ends (`Team.start`, `onAgentSettled`), and would only be refused `stop`.
 	const canStop = stopAgent !== undefined;
-	const actions = canStop
-		? (["list", "join", "leave", "lock", "unlock", "stop", "merge", "discard", "grant", "changes"] as const)
-		: (["list", "lock", "unlock", "changes"] as const);
+	const readOnly = readOnlyRole();
+	const actions = readOnly
+		? (["list", "changes"] as const)
+		: canStop
+			? (["list", "join", "leave", "lock", "unlock", "stop", "merge", "discard", "grant", "changes"] as const)
+			: (["list", "lock", "unlock", "changes"] as const);
 	registerTool(
 		timedTool({
 			name: "coordinate",
@@ -114,14 +117,15 @@ function registerCoordinateTool(
 				.filter(Boolean),
 			parameters: Type.Object({
 				action: StringEnum(actions, {
-					description:
-						"list: team/locks; " +
-						(canStop ? "join: set goal; leave: unregister; " : "") +
-						"lock: reserve; unlock: release (none: all); " +
-						(canStop
-							? "stop: kill child; merge: land branch (asks user); discard: drop child change (asks user); grant: add requests; "
-							: "") +
-						"changes: recent edits",
+					description: readOnly
+						? "list: team/locks; changes: recent edits"
+						: "list: team/locks; " +
+							(canStop ? "join: set goal; leave: unregister; " : "") +
+							"lock: reserve; unlock: release (none: all); " +
+							(canStop
+								? "stop: kill child; merge: land branch (asks user); discard: drop child change (asks user); grant: add requests; "
+								: "") +
+							"changes: recent edits",
 				}),
 				...(canStop
 					? {
@@ -147,6 +151,9 @@ function registerCoordinateTool(
 				// The schema's optional `id` and `goal` depend on the agent, so Octocode infers them as unknown: this is the one place that names them.
 				const params = input as CoordinateParams;
 				signal?.throwIfAborted();
+				if (readOnlyRole() && params.action !== "list" && params.action !== "changes") {
+					throw new Error("Read-only agents may only run `coordinate` `list` or `changes`.");
+				}
 				const now = Date.now();
 				// Writes go through `patiently`: a database another process holds never stalls the screen while they wait.
 				if (params.action === "join") {

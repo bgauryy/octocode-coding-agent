@@ -244,10 +244,10 @@ export function resumableChild(
 		throw new Error(
 			`No subagent "${id}" in this session. ${children.length > 0 ? `Its subagents: ${children.map(describeChild).join("; ")}.` : "It started none."}`,
 		);
-	if (running.has(id)) throw new Error(`${id} is running; send it a message with \`agent\` type \`message\` instead.`);
+	if (running.has(id)) throw new Error(`${id} is running; send it a message with \`sendMessage\` instead.`);
 	if (options.stillExiting?.has(id))
 		throw new Error(
-			`${id} is still exiting from the previous session's run; resume it once it has left the team (\`agent\` type \`coordinate\` action \`list\`).`,
+			`${id} is still exiting from the previous session's run; resume it once it has left the team (\`coordinate\` (\`action: "list"\`)).`,
 		);
 	const worktree = child.isolated ? isolatedWorktree(id, options) : undefined;
 	const more = worktree ? { worktree } : {};

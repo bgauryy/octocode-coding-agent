@@ -13,6 +13,7 @@ use super::stores::{
     changes_only_workspace, memory_file_refusal, runs_later, state_folder_refusal,
 };
 use crate::paths::{canonical_path, is_within, shell_path};
+use crate::static_regex;
 use octocode_core_contracts::gate::{
     ShellDetail, ShellModeFacts, ShellPlace, ShellPlaceKind, ShellSourceTarget,
 };
@@ -76,17 +77,16 @@ fn unfollowable(command: &str) -> bool {
     false
 }
 
-static CD_STATEMENT: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r#"^\s*cd\s+([^\s$*?\[\\~'"<>-][^\s$*?\[\\'"<>]*)\s*$"#).ok());
-static SPLIT_WORDS: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r#"[\s;&|()<>=`'"]+"#).ok());
-static STATEMENTS: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"&&|;|\n").ok());
+static CD_STATEMENT: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r#"^\s*cd\s+([^\s$*?\[\\~'"<>-][^\s$*?\[\\'"<>]*)\s*$"#)
+});
+static SPLIT_WORDS: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r#"[\s;&|()<>=`'"]+"#));
+static STATEMENTS: LazyLock<Regex> = LazyLock::new(|| static_regex(r"&&|;|\n"));
 
 fn split_words(text: &str) -> Vec<String> {
-    let Some(re) = SPLIT_WORDS.as_ref() else {
-        return vec![text.to_owned()];
-    };
-    re.split(text)
+    SPLIT_WORDS
+        .split(text)
         .map(|word| home_spelling(word).unwrap_or_else(|| word.to_owned()))
         .collect()
 }
@@ -101,13 +101,9 @@ fn words_with_directory(command: &str, cwd: &str, home: &Path) -> Vec<(String, S
     }
     let mut found = Vec::new();
     let mut dir = cwd.to_owned();
-    let statements: Vec<&str> = STATEMENTS
-        .as_ref()
-        .map_or_else(|| vec![command], |re| re.split(command).collect());
-    for statement in statements {
+    for statement in STATEMENTS.split(command) {
         let operand = CD_STATEMENT
-            .as_ref()
-            .and_then(|re| re.captures(statement))
+            .captures(statement)
             .and_then(|caps| caps.get(1))
             .map(|m| m.as_str().to_owned());
         if let Some(operand) = operand {
@@ -319,26 +315,36 @@ fn command_targets(command: &str, facts: &ShellModeFacts, home: &Path) -> Vec<Ta
     targets
 }
 
-static POWERSHELL_HOST: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r#"(?i)(?:^|[\s;|&(`'"\\/])(?:powershell|pwsh)(?:\.exe)?[\s'"]"#).ok()
+static POWERSHELL_HOST: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r#"(?i)(?:^|[\s;|&(`'"\\/])(?:powershell|pwsh)(?:\.exe)?[\s'"]"#)
 });
-static POWERSHELL_FLAG: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r#"(?i)(?:^|\s)-(e[a-z]*)(?:[\s:'"]|$)"#).ok());
+static POWERSHELL_FLAG: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r#"(?i)(?:^|\s)-(e[a-z]*)(?:[\s:'"]|$)"#));
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = (
+        &*CD_STATEMENT,
+        &*SPLIT_WORDS,
+        &*STATEMENTS,
+        &*POWERSHELL_HOST,
+        &*POWERSHELL_FLAG,
+    );
+}
 
 /// A PowerShell host run with an encoded script (`-EncodedCommand`, `-enc`, `-e`: any prefix of the name from `-e`). The
 /// script is opaque and may print a stored secret: the credential family asks about it (`credential.read`,
 /// `credential.rs`).
 pub(crate) fn encoded_powershell(command: &str) -> bool {
-    let (Some(host), Some(flag)) = (POWERSHELL_HOST.as_ref(), POWERSHELL_FLAG.as_ref()) else {
+    let Some(found) = POWERSHELL_HOST.find(command) else {
         return false;
     };
-    let Some(found) = host.find(command) else {
-        return false;
-    };
-    flag.captures_iter(&command[found.start()..]).any(|caps| {
-        caps.get(1)
-            .is_some_and(|name| "encodedcommand".starts_with(&name.as_str().to_lowercase()))
-    })
+    POWERSHELL_FLAG
+        .captures_iter(&command[found.start()..])
+        .any(|caps| {
+            caps.get(1)
+                .is_some_and(|name| "encodedcommand".starts_with(&name.as_str().to_lowercase()))
+        })
 }
 
 fn covered(facts: &ShellModeFacts, class: &str) -> bool {

@@ -151,8 +151,14 @@ export class ModelRuntime extends ModelCatalog implements Models {
 	dispose(): void {
 		this.credentialRefresh.dispose();
 		this.liveReload?.dispose();
+		this.availability.clearListeners();
 		this.reloadErrors.clearListeners();
 		this.pins.clearListeners();
+	}
+
+	/** Subscribe to changes in available models, provider auth, or disabled/hidden model filters. */
+	onAvailabilityChange(listener: () => void): () => void {
+		return this.availability.subscribe(listener);
 	}
 	private rebuildProviders(): void {
 		this.layers.rebuildProviders();
@@ -358,11 +364,7 @@ export class ModelRuntime extends ModelCatalog implements Models {
 		this.registrations.unregisterProvider(providerId);
 	}
 
-	/**
-	 * Register a virtual model under `definition.provider`, which may also list physical models or
-	 * several virtual models. Re-registering the same provider and id replaces the virtual model.
-	 * Throws when the id belongs to a physical model of that provider.
-	 */
+	/** Register a virtual model under `definition.provider`; throws on physical-model id collision. */
 	registerVirtualModel(definition: VirtualModelDefinition): void {
 		this.registrations.registerVirtualModel(definition);
 	}
@@ -371,13 +373,7 @@ export class ModelRuntime extends ModelCatalog implements Models {
 		this.registrations.unregisterVirtualModel(providerId, id);
 	}
 
-	/**
-	 * Ask a virtual model's router for the model and thinking level of one request. The router must
-	 * return a physical catalog model whose provider has credentials; the thinking level is clamped
-	 * to that model. Throws when routing fails.
-	 * `previous` reports the latest successful response in `messages`. A retry passes the failed
-	 * response as `options.failed`. The caller owns the router state (`options.state` and the returned state).
-	 */
+	/** Route a virtual model for one request; returns a physical model with clamped thinking level. */
 	async resolveModel(
 		model: Model<Api>,
 		messages: readonly Message[],

@@ -109,7 +109,7 @@ describe("a child bound to a backlog item", () => {
 			{ relation: "output", target: { resource: "files", repositoryKey: backlog.store.repo, path: ref } },
 		]);
 		expect(notes().at(-1)!.text).toBe(
-			`The isolated change is saved on ${ref}, not merged yet. Merge it with \`agent\` type \`coordinate\`, action \`merge\`, id \`${id}\` (the user: \`/agents merge ${id}\`).`,
+			`The isolated change is saved on ${ref}, not merged yet. Merge it with \`coordinate\` (\`action: "merge"\`, \`id: "${id}"\`) (the user: \`/agents merge ${id}\`).`,
 		);
 
 		await s.commands.get("agents").handler(`merge ${id}`, s.ctx);

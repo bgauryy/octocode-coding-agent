@@ -214,12 +214,6 @@ pub fn layout(left: Spans, centre: Spans, right: Spans, width: usize) -> Spans {
         out.extend(right);
         return out;
     }
-    // Nothing on the right: push the middle zone flush to the right edge so two-zone rows align cleanly.
-    if right.is_empty() {
-        out.push(spaces(free.max(min_left)));
-        out.extend(centre);
-        return out;
-    }
     let mut gap_left = min_left.max(free / 2);
     if free - gap_left < min_right {
         gap_left = free - min_right;
@@ -227,8 +221,10 @@ pub fn layout(left: Spans, centre: Spans, right: Spans, width: usize) -> Spans {
     let gap_right = free - gap_left;
     out.push(spaces(gap_left));
     out.extend(centre);
-    out.push(spaces(gap_right));
-    out.extend(right);
+    if !right.is_empty() {
+        out.push(spaces(gap_right));
+        out.extend(right);
+    }
     out
 }
 

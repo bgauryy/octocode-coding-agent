@@ -29,10 +29,9 @@ pub struct Replacement {
     pub new_text: Vec<u16>,
 }
 
-/// The edits applied: the content they matched in, the content after, and the replacements between them.
+/// The edits applied: the content after, and the replacements that produced it.
 #[derive(Clone, Debug)]
 pub struct Applied {
-    pub base_content: Vec<u16>,
     pub new_content: Vec<u16>,
     pub replacements: Vec<Replacement>,
 }
@@ -320,7 +319,16 @@ const MIN_SIMILARITY: f64 = 0.6;
 
 fn show(line: &[u16]) -> String {
     if line.len() > SHOWN_UNITS {
-        let mut cut = line[..SHOWN_UNITS].to_vec();
+        let end = if (0xd800..=0xdbff).contains(&line[SHOWN_UNITS - 1])
+            && line
+                .get(SHOWN_UNITS)
+                .is_some_and(|next| (0xdc00..=0xdfff).contains(next))
+        {
+            SHOWN_UNITS - 1
+        } else {
+            SHOWN_UNITS
+        };
+        let mut cut = line[..end].to_vec();
         cut.push(0x2026);
         js_json_string(&cut)
     } else {
@@ -380,8 +388,8 @@ fn has_extra_leading_tab(content: &[u16], wanted: &[Vec<u16>]) -> bool {
         .is_some_and(|first| index_of(content, &needle, first + 1).is_none())
 }
 
-fn collapse(line: &[u16]) -> Vec<u16> {
-    let mut out = Vec::new();
+fn collapse_into(line: &[u16], out: &mut Vec<u16>) {
+    out.clear();
     let mut in_space = false;
     for unit in js_trim(line) {
         if is_js_space(*unit) {
@@ -394,26 +402,42 @@ fn collapse(line: &[u16]) -> Vec<u16> {
             in_space = false;
         }
     }
+}
+
+fn collapse(line: &[u16]) -> Vec<u16> {
+    let mut out = Vec::new();
+    collapse_into(line, &mut out);
     out
+}
+
+fn bigrams_into(text: &[u16], counts: &mut std::collections::HashMap<(u16, u16), usize>) {
+    counts.clear();
+    for pair in text.windows(2) {
+        *counts.entry((pair[0], pair[1])).or_insert(0) += 1;
+    }
 }
 
 fn bigrams(text: &[u16]) -> std::collections::HashMap<(u16, u16), usize> {
     let mut counts = std::collections::HashMap::new();
-    for pair in text.windows(2) {
-        *counts.entry((pair[0], pair[1])).or_insert(0) += 1;
-    }
+    bigrams_into(text, &mut counts);
     counts
 }
 
 #[allow(clippy::cast_precision_loss)]
-fn similarity(a: &std::collections::HashMap<(u16, u16), usize>, a_size: f64, b: &[u16]) -> f64 {
+fn similarity(
+    a: &std::collections::HashMap<(u16, u16), usize>,
+    a_size: f64,
+    b: &[u16],
+    b_grams: &mut std::collections::HashMap<(u16, u16), usize>,
+) -> f64 {
     let size = b.len() as f64 - 1.0;
     if a_size <= 0.0 || size <= 0.0 {
         return 0.0;
     }
-    let shared: usize = bigrams(b)
-        .into_iter()
-        .map(|(gram, count)| count.min(a.get(&gram).copied().unwrap_or(0)))
+    bigrams_into(b, b_grams);
+    let shared: usize = b_grams
+        .iter()
+        .map(|(gram, count)| (*count).min(a.get(gram).copied().unwrap_or(0)))
         .sum();
     (2.0 * shared as f64) / (a_size + size)
 }
@@ -421,19 +445,25 @@ fn similarity(a: &std::collections::HashMap<(u16, u16), usize>, a_size: f64, b: 
 #[allow(clippy::cast_precision_loss)]
 fn nearest_region(lines: &[&[u16]], wanted: &[Vec<u16>]) -> Option<String> {
     let mut key: Option<usize> = None;
+    let mut collapsed = Vec::new();
+    let mut floor = 3;
     for (index, line) in wanted.iter().enumerate() {
-        let floor = key.map_or(3, |key| collapse(&wanted[key]).len());
-        if collapse(line).len() > floor {
+        collapse_into(line, &mut collapsed);
+        if collapsed.len() > floor {
+            floor = collapsed.len();
             key = Some(index);
         }
     }
     let key = key?;
     let target = collapse(&wanted[key]);
     let grams = bigrams(&target);
+    let mut scratch_grams = std::collections::HashMap::new();
     let mut best: Option<usize> = None;
     let mut best_score = MIN_SIMILARITY;
+    let target_size = target.len() as f64 - 1.0;
     for (index, line) in lines.iter().enumerate() {
-        let score = similarity(&grams, target.len() as f64 - 1.0, &collapse(line));
+        collapse_into(line, &mut collapsed);
+        let score = similarity(&grams, target_size, &collapsed, &mut scratch_grams);
         if score > best_score {
             best_score = score;
             best = Some(index);
@@ -521,8 +551,21 @@ fn duplicate(path: &str, index: usize, total: usize, occurrences: usize) -> Stri
     }
 }
 
+const MAX_EDITABLE_UTF16_UNITS: usize = 8 * 1024 * 1024;
+
 /// Apply `edits` to LF-normalized `content`, all matched against the same content; the refusal text on failure.
 pub fn apply_edits(content: &[u16], edits: &[Edit], path: &str) -> Result<Applied, String> {
+    if content.len() > MAX_EDITABLE_UTF16_UNITS {
+        return Err(format!(
+            "{path} is too large to edit in memory ({} UTF-16 units; limit {MAX_EDITABLE_UTF16_UNITS}). Replace it whole with a write, or change it with a streaming tool in `bash`.",
+            content.len()
+        ));
+    }
+    if content.contains(&0) {
+        return Err(format!(
+            "{path} contains NUL bytes (binary content) and cannot be edited as text. Replace it whole with a write, or change it from `bash`."
+        ));
+    }
     let edits: Vec<Edit> = edits
         .iter()
         .map(|edit| Edit {
@@ -604,7 +647,6 @@ pub fn apply_edits(content: &[u16], edits: &[Edit], path: &str) -> Result<Applie
         });
     }
     Ok(Applied {
-        base_content: content.to_vec(),
         new_content,
         replacements: matched,
     })
@@ -782,5 +824,16 @@ mod tests {
             String::from_utf16(&applied.new_content).unwrap(),
             "let a = 1;   \nlet b = 2;\nlet c = 3;\n"
         );
+    }
+
+    #[test]
+    fn rejects_binary_nul_and_oversized_content_before_normalizing() {
+        let binary = vec![b'a' as u16, 0, b'b' as u16];
+        let err = apply_edits(&binary, &[edit("a", "b")], "bin.dat").unwrap_err();
+        assert!(err.contains("NUL bytes"), "{err}");
+
+        let huge = vec![b'a' as u16; super::MAX_EDITABLE_UTF16_UNITS + 1];
+        let err = apply_edits(&huge, &[edit("a", "b")], "huge.log").unwrap_err();
+        assert!(err.contains("too large"), "{err}");
     }
 }

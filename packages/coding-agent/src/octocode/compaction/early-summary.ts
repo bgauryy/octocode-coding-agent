@@ -206,7 +206,11 @@ export async function takeEarlySummary(
 		return undefined;
 	}
 	if (entry.signal.aborted) {
-		discarded(entry, "its plan was dropped (the branch, model or settings changed)", note);
+		const cause =
+			typeof entry.signal.reason === "string" && entry.signal.reason
+				? entry.signal.reason
+				: "the branch, model or settings changed";
+		discarded(entry, `its plan was dropped (${cause})`, note);
 		return undefined;
 	}
 	if (entry.plan !== earlySummaryKey(model, preparation, thinking, forcedSystemPrompt)) {

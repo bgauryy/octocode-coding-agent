@@ -14,7 +14,8 @@ pub mod line;
 pub mod skill_words;
 
 use crate::ui::design::Stress as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ratatui::buffer::Buffer;
@@ -22,6 +23,7 @@ use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::keymap::{KeyContext, cmd};
 use crate::protocol::RpcCommand;
@@ -37,7 +39,7 @@ use crate::ui::pointer::PointerEvent;
 use crate::ui::{CursorRequest, ViewState, layers};
 
 use self::keymap::{action_for, legacy_alias, shift_variant, typed_char};
-use crate::store::editor::buffer::locate;
+use crate::store::editor::buffer::{VisualLine, locate};
 use crate::store::editor::paste::{self, PasteBurst};
 
 /// Below this width the box, labels and hint step aside and plain rules remain (`BOX_MIN_WIDTH`).
@@ -52,7 +54,7 @@ pub const ESCAPE_WINDOW: Duration = Duration::from_millis(500);
 const HINT_PARTS: [&str; 4] = ["Ask about any code", "/ commands", "@ files", "! shell"];
 
 /// View state of the editor.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone)]
 pub struct EditorState {
     /// The box of the last draw (the popup anchors to it).
     pub area: Rect,
@@ -72,6 +74,46 @@ pub struct EditorState {
     escape_quiet_until: Option<Instant>,
     burst: PasteBurst,
     burst_detection: bool,
+    /// View-side memo of wrapped visual lines keyed by `(buffer.text_rev(), wrap_width)`.
+    visual_cache: Option<(u64, u16, Arc<Vec<VisualLine>>)>,
+}
+
+impl Default for EditorState {
+    fn default() -> Self {
+        Self {
+            area: Rect::default(),
+            scroll: 0,
+            text_origin: Position::default(),
+            visible_rows: 0,
+            wrap_width: 0,
+            jump: None,
+            escape_at: None,
+            escape_quiet_until: None,
+            burst: PasteBurst::default(),
+            burst_detection: true,
+            visual_cache: None,
+        }
+    }
+}
+
+impl EditorState {
+    fn visual_rows(
+        &mut self,
+        editor: &crate::store::editor::EditorSlice,
+        wrap: u16,
+    ) -> Arc<Vec<VisualLine>> {
+        let wrap = wrap.max(1);
+        let text_rev = editor.buffer.text_rev();
+        if let Some((rev, width, rows)) = &self.visual_cache
+            && *rev == text_rev
+            && *width == wrap
+        {
+            return Arc::clone(rows);
+        }
+        let rows = editor.visual_rows(usize::from(wrap));
+        self.visual_cache = Some((text_rev, wrap, Arc::clone(&rows)));
+        rows
+    }
 }
 
 /// The buffer as visual rows at `width`, and the cursor's (row, column). Hard line breaks and wide characters are
@@ -212,6 +254,28 @@ fn rule_line(
     }
 }
 
+/// A rule with a right-aligned dim/muted label (`───...─── label ──`).
+fn right_rule_line(
+    ctx: &Ctx<'_>,
+    border: Token,
+    width: usize,
+    text: &str,
+    token: Token,
+) -> Vec<Span<'static>> {
+    let style = ctx.theme.style(border);
+    let label_w = str_width(text);
+    if label_w + 4 > width {
+        return rule_line(ctx, border, width, None);
+    }
+    let after = 2;
+    let before = width - label_w - after;
+    vec![
+        Span::styled(glyphs::set().rule.repeat(before), style),
+        Span::styled(text.to_string(), ctx.theme.style(token)),
+        Span::styled(glyphs::set().rule.repeat(after), style),
+    ]
+}
+
 /// The editor component.
 pub struct Editor;
 
@@ -295,7 +359,9 @@ impl Component for Editor {
             .model
             .as_ref()
             .and_then(|model| model.thinking_level.as_ref());
-        let border = if mode == EditorMode::Prompt {
+        let border = if !ctx.focused {
+            Token::BorderMuted
+        } else if mode == EditorMode::Prompt {
             crate::theme::Theme::prompt_border_token(thinking)
         } else {
             Token::BashMode
@@ -303,7 +369,7 @@ impl Component for Editor {
         let border_style = theme.style(border);
 
         // Layout, scroll and the visible window (`editor.ts:155-184`).
-        let rows = editor.visual_rows(usize::from(geometry.wrap));
+        let rows = view.editor.visual_rows(editor, geometry.wrap);
         let cursor_row = locate(&rows, editor.buffer.cursor());
         let visible_max = usize::from(area.height - 2).min(max_rows(ctx.store)).max(1);
         let state = &mut view.editor;
@@ -329,29 +395,44 @@ impl Component for Editor {
         state.wrap_width = geometry.wrap;
 
         // Top border: the working status (with the scroll mark as its overflow label), else the scroll mark, else
-        // the mode label in the rule; a running status that has no width leaves the plain rule (no label).
+        // the mode label in the rule; a `!`/`!!` shell badge stays visible even while a run is active.
         let inner = usize::from(geometry.inner);
-        let top_spans =
-            if let Some(spans) = super::working::top_border(ctx, inner, scroll, border_style) {
-                spans
-            } else if scroll > 0 {
-                vec![Span::styled(
-                    scroll_border(glyphs::set().arrow_up, scroll, inner),
-                    border_style,
-                )]
-            } else if geometry.boxed && !super::working::is_active(ctx) {
-                let (label, token) = match mode {
-                    EditorMode::Prompt => (" octocode ".to_string(), Token::Accent),
-                    EditorMode::Shell => (" ! shell ".to_string(), Token::BashMode),
-                    EditorMode::ShellNoContext => (
-                        format!(" !! shell{}no context ", glyphs::set().sep),
-                        Token::BashMode,
-                    ),
-                };
-                rule_line(ctx, border, inner, Some((&label, token)))
-            } else {
-                rule_line(ctx, border, inner, None)
+        let shell_badge = match mode {
+            EditorMode::Prompt => None,
+            EditorMode::Shell => Some(" ! "),
+            EditorMode::ShellNoContext => Some(" !! no-ctx "),
+        };
+        let top_spans = if let Some(badge) = shell_badge.filter(|_| geometry.boxed)
+            && let badge_w = str_width(badge)
+            && inner >= badge_w + 8
+            && let Some(mut working_spans) =
+                super::working::top_border(ctx, inner - badge_w, scroll, border_style)
+        {
+            let mut combined = Vec::with_capacity(working_spans.len() + 1);
+            combined.push(Span::styled(badge, theme.style(Token::BashMode)));
+            combined.append(&mut working_spans);
+            combined
+        } else if let Some(spans) = super::working::top_border(ctx, inner, scroll, border_style) {
+            spans
+        } else if scroll > 0 {
+            vec![Span::styled(
+                scroll_border(glyphs::set().arrow_up, scroll, inner),
+                border_style,
+            )]
+        } else if geometry.boxed && (mode != EditorMode::Prompt || !super::working::is_active(ctx))
+        {
+            let (label, token) = match mode {
+                EditorMode::Prompt => (" octocode ".to_string(), Token::Accent),
+                EditorMode::Shell => (" ! shell ".to_string(), Token::BashMode),
+                EditorMode::ShellNoContext => (
+                    format!(" !! shell{}no context ", glyphs::set().sep),
+                    Token::BashMode,
+                ),
             };
+            rule_line(ctx, border, inner, Some((&label, token)))
+        } else {
+            rule_line(ctx, border, inner, None)
+        };
         let bottom_spans = if below > 0 {
             vec![Span::styled(
                 scroll_border(glyphs::set().arrow_down, below, inner),
@@ -366,6 +447,14 @@ impl Component for Editor {
                 inner,
                 Some((&format!(" {note} "), Token::Muted)),
             )
+        } else if geometry.boxed
+            && ctx.store.session.streaming
+            && ctx.focused
+            && !editor.is_empty()
+            && area.width >= 60
+        {
+            let hint = format!(" enter steer{}alt+enter follow-up ", glyphs::set().sep);
+            right_rule_line(ctx, border, inner, &hint, Token::Dim)
         } else {
             rule_line(ctx, border, inner, None)
         };
@@ -504,11 +593,15 @@ impl Component for Editor {
             let cursor_x = content_x + u16::try_from(column).unwrap_or(0);
             let unit = editor.buffer.segment_at_cursor();
             let right = content_x + geometry.content;
-            // Reverse video marks the cursor unless the terminal's own cursor stands there: only while focused with
-            // `showHardwareCursor` (`resolveFakeCursors`); unfocused, the cell stays reversed as in Node.
+            // Reverse video marks the cursor while focused unless the terminal's own hardware cursor stands there;
+            // unfocused, step down to a dim underline so multi-pane layouts show which pane owns keyboard focus.
             let hardware = ctx.focused && ctx.store.session.meta.settings.show_hardware_cursor;
             let cursor_style = if hardware {
                 Style::default()
+            } else if !ctx.focused {
+                theme
+                    .style(Token::Dim)
+                    .emphasize(crate::ui::design::Emphasis::Underline)
             } else {
                 Style::default().emphasize(crate::ui::design::Emphasis::Reverse)
             };
@@ -522,28 +615,44 @@ impl Component for Editor {
                     }
                 }
             };
-            if unit.is_empty() {
-                mark(buf, cursor_x, 1, cursor_style);
-            } else {
-                mark(
-                    buf,
-                    cursor_x,
-                    str_width(&editor.buffer.text()[unit]),
-                    cursor_style,
-                );
-            }
-            // The suggestion's untyped rest, dimmed after the cursor cell (or on the next empty row inside the
-            // box when the cursor stands at the right wrap boundary).
-            if let Some(rest) = ctx
+            let ghost = ctx
                 .store
                 .extension
-                .ghost(editor.buffer.text(), editor.buffer.cursor())
-            {
-                let from = cursor_x.saturating_add(1);
-                let room = usize::from(right.saturating_sub(from));
-                if room > 0 {
-                    buf.set_stringn(from, cursor_y, rest, room, theme.style(Token::Dim));
+                .ghost(editor.buffer.text(), editor.buffer.cursor());
+            if let Some(rest) = ghost {
+                // Draw the first ghost grapheme at `cursor_x` (with cursor style when software cursor is active,
+                // or dim under hardware cursor) and continue immediately after it so `hel` -> `hello` has no gap.
+                if let Some(first) = rest.graphemes(true).next()
+                    && cursor_x < right
+                    && unit.is_empty()
+                {
+                    let first_w = str_width(first).max(1);
+                    let first_style = if hardware {
+                        theme.style(Token::Dim)
+                    } else {
+                        theme.style(Token::Dim).patch(cursor_style)
+                    };
+                    let room_first = usize::from(right.saturating_sub(cursor_x));
+                    buf.set_stringn(cursor_x, cursor_y, first, room_first, first_style);
+                    let tail = &rest[first.len()..];
+                    if !tail.is_empty() {
+                        let from = cursor_x.saturating_add(u16::try_from(first_w).unwrap_or(1));
+                        let room = usize::from(right.saturating_sub(from));
+                        if room > 0 {
+                            buf.set_stringn(from, cursor_y, tail, room, theme.style(Token::Dim));
+                        }
+                    }
                 } else {
+                    if unit.is_empty() {
+                        mark(buf, cursor_x, 1, cursor_style);
+                    } else {
+                        mark(
+                            buf,
+                            cursor_x,
+                            str_width(&editor.buffer.text()[unit]),
+                            cursor_style,
+                        );
+                    }
                     let next_y = cursor_y.saturating_add(1);
                     let box_bottom = area.bottom().saturating_sub(u16::from(geometry.boxed));
                     if next_y < box_bottom && cursor_row + 1 >= rows.len() && geometry.content > 0 {
@@ -556,6 +665,15 @@ impl Component for Editor {
                         );
                     }
                 }
+            } else if unit.is_empty() {
+                mark(buf, cursor_x, 1, cursor_style);
+            } else {
+                mark(
+                    buf,
+                    cursor_x,
+                    str_width(&editor.buffer.text()[unit]),
+                    cursor_style,
+                );
             }
             if ctx.focused {
                 view.cursor = Some(CursorRequest {
@@ -725,7 +843,11 @@ fn submit(view: &mut ViewState, store: &Store, now: Instant, follow_up: bool) ->
                 ],
             );
         }
-        if view.editor.burst_detection && view.editor.burst.in_burst(now) {
+        let is_single_line_slash = {
+            let trimmed = editor.text().trim_start();
+            trimmed.starts_with('/') && !trimmed.contains('\n')
+        };
+        if !is_single_line_slash && view.editor.burst_detection && view.editor.burst.in_burst(now) {
             return edit(view, store, EditorAction::Newline);
         }
     }
@@ -941,22 +1063,116 @@ fn file_paths_text(
     Ok(format!("{lead}{joined}{trail}"))
 }
 
-/// The text around the cursor that a ctrl+v file list is spaced from.
+/// The text around the cursor that a ctrl+v file list is spaced from, plus whether the model accepts images.
 fn paste_context(store: &Store) -> PasteContext {
     let buffer = &store.editor.buffer;
     let text = buffer.text();
     let cursor = buffer.cursor().min(text.len());
+    let takes_images = store
+        .session
+        .model
+        .as_ref()
+        .is_some_and(crate::protocol::Model::accepts_images);
     PasteContext {
         shell: store.editor.mode() != EditorMode::Prompt,
         before: text[..cursor].chars().next_back().filter(|ch| *ch != '\n'),
         after: text[cursor..].chars().next().filter(|ch| *ch != '\n'),
+        takes_images,
+    }
+}
+
+fn image_attach_notice(count: usize) -> String {
+    if count == 1 {
+        "1 image attaches when you send.".to_string()
+    } else {
+        format!("{count} images attach when you send.")
+    }
+}
+
+/// Pure routing for a clipboard file list (`Ctrl+V`): quotes & spaces paths, gates image files on `takes_images`,
+/// and emits the attachment notice when vision attachments will be sent.
+fn clipboard_file_list_actions(paths: &[PathBuf], context: &PasteContext) -> Vec<Action> {
+    let failed = |error: String| {
+        vec![Action::Notice {
+            level: NoticeLevel::Error,
+            text: format!("Failed to paste from clipboard: {error}"),
+        }]
+    };
+    let path_strings: Vec<String> = paths
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    let image_count = paths
+        .iter()
+        .filter(|path| paste::has_image_extension(path))
+        .count();
+    if !context.shell && image_count > 0 {
+        if !context.takes_images {
+            return match file_paths_text(
+                &path_strings,
+                context.shell,
+                context.before,
+                context.after,
+            ) {
+                Ok(text) => vec![
+                    Action::Notice {
+                        level: NoticeLevel::Warning,
+                        text: "This model cannot take images: the pasted path stays text."
+                            .to_string(),
+                    },
+                    Action::Editor(EditorAction::InsertStr(text)),
+                ],
+                Err(error) => failed(error),
+            };
+        }
+        return match file_paths_text(&path_strings, true, context.before, context.after) {
+            Ok(text) => vec![
+                Action::Editor(EditorAction::InsertStr(text)),
+                Action::Notice {
+                    level: NoticeLevel::Info,
+                    text: image_attach_notice(image_count),
+                },
+            ],
+            Err(error) => failed(error),
+        };
+    }
+    match file_paths_text(&path_strings, context.shell, context.before, context.after) {
+        Ok(text) => vec![Action::Editor(EditorAction::InsertStr(text))],
+        Err(error) => failed(error),
+    }
+}
+
+/// Pure routing for a clipboard PNG screenshot path (`Ctrl+V`).
+fn clipboard_image_path_actions(path: String, context: &PasteContext) -> Vec<Action> {
+    match file_paths_text(&[path], true, context.before, context.after) {
+        Ok(text) => vec![
+            Action::Editor(EditorAction::InsertStr(text)),
+            Action::Notice {
+                level: NoticeLevel::Info,
+                text: image_attach_notice(1),
+            },
+        ],
+        Err(error) => vec![Action::Notice {
+            level: NoticeLevel::Error,
+            text: format!("Failed to paste from clipboard: {error}"),
+        }],
+    }
+}
+
+/// Pure routing for plain clipboard text (`Ctrl+V`): goes through `EditorAction::Paste` so control/ANSI bytes
+/// are sanitized and large pastes fold into `[paste #1 +N lines]`.
+fn clipboard_text_actions(text: String) -> Vec<Action> {
+    if text.is_empty() {
+        Vec::new()
+    } else {
+        vec![Action::Editor(EditorAction::Paste(text))]
     }
 }
 
 /// Ctrl+V, on a blocking task (`Effect::PasteClipboard`): file paths on the clipboard (a Finder copy) are inserted as
 /// text; else an image goes to a private temp file whose path is inserted (the host attaches it when the prompt is
-/// sent); else the clipboard text is inserted (`handleClipboardPaste`). The temp file is always a PNG: the clipboard
-/// hands over decoded pixels.
+/// sent); else the clipboard text goes through `EditorAction::Paste` (`handleClipboardPaste`). The temp file is always
+/// a PNG: the clipboard hands over decoded pixels.
 pub fn clipboard_paste(context: &PasteContext) -> Vec<Action> {
     let failed = |error: String| {
         vec![Action::Notice {
@@ -971,16 +1187,15 @@ pub fn clipboard_paste(context: &PasteContext) -> Vec<Action> {
     if let Ok(paths) = clipboard.get().file_list()
         && !paths.is_empty()
     {
-        let paths: Vec<String> = paths
-            .iter()
-            .map(|path| path.display().to_string())
-            .collect();
-        return match file_paths_text(&paths, context.shell, context.before, context.after) {
-            Ok(text) => vec![Action::Editor(EditorAction::InsertStr(text))],
-            Err(error) => failed(error),
-        };
+        return clipboard_file_list_actions(&paths, context);
     }
     if let Ok(image) = clipboard.get_image() {
+        if !context.takes_images {
+            return vec![Action::Notice {
+                level: NoticeLevel::Warning,
+                text: "This model cannot take images: the pasted path stays text.".to_string(),
+            }];
+        }
         let (Ok(width), Ok(height)) = (u32::try_from(image.width), u32::try_from(image.height))
         else {
             return failed("the clipboard image is too large".to_string());
@@ -996,13 +1211,12 @@ pub fn clipboard_paste(context: &PasteContext) -> Vec<Action> {
             return failed(error.to_string());
         }
         return match write_private_temp(&png) {
-            Ok(path) => vec![Action::Editor(EditorAction::InsertStr(path))],
+            Ok(path) => clipboard_image_path_actions(path, context),
             Err(error) => failed(error),
         };
     }
     match clipboard.get_text() {
-        Ok(text) if !text.is_empty() => vec![Action::Editor(EditorAction::InsertStr(text))],
-        Ok(_) => Vec::new(),
+        Ok(text) => clipboard_text_actions(text),
         Err(error) => failed(error.to_string()),
     }
 }
@@ -1040,21 +1254,24 @@ pub fn handle_pointer(view: &mut ViewState, event: &PointerEvent, store: &Store)
     else {
         return Vec::new();
     };
-    let state = &view.editor;
-    if state.visible_rows == 0
-        || pos.y < state.text_origin.y
-        || usize::from(pos.y - state.text_origin.y) >= state.visible_rows
+    let (visible_rows, text_origin, wrap_width, scroll) = (
+        view.editor.visible_rows,
+        view.editor.text_origin,
+        view.editor.wrap_width,
+        view.editor.scroll,
+    );
+    if visible_rows == 0
+        || pos.y < text_origin.y
+        || usize::from(pos.y - text_origin.y) >= visible_rows
     {
         return Vec::new();
     }
-    let rows = store
-        .editor
-        .visual_rows(usize::from(state.wrap_width.max(1)));
-    let index = state.scroll + usize::from(pos.y - state.text_origin.y);
+    let rows = view.editor.visual_rows(&store.editor, wrap_width.max(1));
+    let index = scroll + usize::from(pos.y - text_origin.y);
     let Some(row) = rows.get(index) else {
         return Vec::new();
     };
-    let column = usize::from(pos.x.saturating_sub(state.text_origin.x));
+    let column = usize::from(pos.x.saturating_sub(text_origin.x));
     let offset = store.editor.buffer.click_offset(row, column);
     vec![Action::Editor(EditorAction::SetCursor(offset))]
 }

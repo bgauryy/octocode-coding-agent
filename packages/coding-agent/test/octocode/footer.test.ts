@@ -4,8 +4,9 @@ import { agentTallyOf, noteAgentResult, setMergeReady } from "../../src/octocode
 import { chipOf, publishChip } from "../../src/octocode/permission/chip-store.ts";
 import { describe, expect, it, vi } from "vitest";
 import { chipParts, chipText } from "../../src/octocode/permission/mode.ts";
+import { countsText } from "../../src/octocode/backlog/format.ts";
 import { STATUS } from "../../src/octocode/shared/status.ts";
-import { liveAgentsOf, publishLiveAgents } from "../../src/octocode/shared/team-spend.ts";
+import { liveAgentsOf, publishLiveAgents, totalTokens } from "../../src/octocode/shared/team-spend.ts";
 import * as importedModule2 from "../../src/octocode/ui/footer.ts";
 import { contextBar, type FooterState, footerLines as paintFooter } from "../../src/octocode/ui/footer.ts";
 import { alarmPercent } from "../../src/octocode/ui/footer/parts.ts";
@@ -109,7 +110,15 @@ describe("footer", () => {
 		);
 	});
 
-	it("names the provider's kind beside the model, writes plan-billed replies as a plan estimate, and drops the kind right after the hints", () => {
+	it("names notable provider kinds beside the model, hides routine API key and account, and drops the kind right after the hints", () => {
+		for (const routine of ["API key", "account"] as const) {
+			const row = footerLines({ ...state, kind: routine }, "main", statuses, theme, 200)[1];
+			expect(row).not.toContain(routine);
+		}
+		for (const notable of ["subscription", "CLI", "local"] as const) {
+			const row = footerLines({ ...state, kind: notable }, "main", statuses, theme, 200)[1];
+			expect(row).toContain(notable);
+		}
 		const sub: FooterState = { ...state, kind: "subscription", planBilled: { replies: 1, cost: 0.84 } };
 		const [top, wide] = footerLines(sub, "main", statuses, theme, 200);
 		expect(wide).toMatch(/^claude-opus-5-5:high · subscription · fix login /);
@@ -339,16 +348,25 @@ describe("footer line 1 work statuses", () => {
 	});
 
 	it('places the hooks status on line 1 and the backlog counts on line 2, neither as an "other" status', () => {
+		const emptyCounts = {
+			items: { ongoing: 0, todo: 0, backlog: 6, done: 2 },
+			epics: { ongoing: 1, todo: 1, backlog: 2, done: 0 },
+			closed: 1,
+		};
+		expect(countsText(emptyCounts)).toBe("");
+		expect(countsText({ ...emptyCounts, items: { ...emptyCounts.items, ongoing: 4, todo: 5 } })).toBe(
+			"tasks: 4 active · 5 todo",
+		);
 		const own = new Map([
 			[STATUS.hooks, "hook 3s"],
-			[STATUS.backlog, "2 ongoing · /backlog"],
+			[STATUS.backlog, "tasks: 2 active · 4 todo"],
 		]);
 		const [top, bottom] = footerLines(state, "main", own, theme, 200);
 		expect(top).toContain("hook 3s");
 		expect(bottom).not.toContain("hook 3s");
-		expect(bottom).toContain("2 ongoing · /backlog");
-		expect(top).not.toContain("2 ongoing");
-		expect(bottom.match(/2 ongoing/g)).toHaveLength(1);
+		expect(bottom).toContain("tasks: 2 active · 4 todo");
+		expect(top).not.toContain("2 active");
+		expect(bottom.match(/2 active/g)).toHaveLength(1);
 	});
 
 	it("paints each status in its tone with the theme of the frame, and a tone-less status as written", () => {
@@ -418,6 +436,41 @@ describe("footer bottom line: team totals, GitHub token, hints", () => {
 		expect(money({ ...after, live: [] })).toEqual(["Σ ≈$2.34"]);
 	});
 
+	it("includes unreported live subagent tokens and cache reads in health totals, deduplicating reported ancestors", () => {
+		const live = [
+			{ id: "a-0001", parentId: "main", cost: 0.4, unpriced: false, input: 100_000, cacheRead: 90_000, output: 5_000 },
+			{
+				id: "lead-done",
+				parentId: "main",
+				cost: 0.2,
+				unpriced: false,
+				input: 80_000,
+				cacheRead: 70_000,
+				output: 4_000,
+			},
+			{
+				id: "child-of-done",
+				parentId: "lead-done",
+				cost: 0.1,
+				unpriced: false,
+				input: 40_000,
+				cacheRead: 30_000,
+				output: 2_000,
+			},
+		];
+		const baseUsage = { input: 100_000, cacheRead: 50_000, output: 10_000, cost: 0.84, unpriced: false };
+		const combined = totalTokens(baseUsage, live, new Set(["lead-done"]));
+		expect(combined).toEqual({ input: 200_000, cacheRead: 140_000, output: 15_000 });
+		const [top] = footerLines(
+			{ ...bare, usage: baseUsage, live, reported: new Set(["lead-done"]) },
+			"main",
+			new Map(),
+			theme,
+			200,
+		);
+		expect(top).toContain("75k tok (↑60k ↓15k) · 70% cached");
+	});
+
 	it("ends with the command hints, and drops them before anything else when the line is narrow", () => {
 		const wide = footerLines(bare, "main", new Map(), theme, 200)[1];
 		expect(wide).toBe(ends("claude-opus-5-5:high", HINTS, 200));
@@ -429,22 +482,21 @@ describe("footer bottom line: team totals, GitHub token, hints", () => {
 		expect(withHints.length).toBeGreaterThan(0);
 		expect(withHints.length).toBeLessThan(rows.length);
 		for (const row of withHints)
-			for (const part of ["fix login", "✓ GitHub", "58 tok/s", "mcp 3/3", "lint ok"]) expect(row).toContain(part);
+			for (const part of ["fix login", "58 tok/s", "mcp 3/3", "lint ok"]) expect(row).toContain(part);
 	});
 
-	it("marks the GitHub token with a glyph and a word: ✓ present, ✗ missing, nothing when unknown", () => {
+	it("silences healthy GitHub auth and warns with glyph and word when the token is missing", () => {
 		const line = (githubToken: boolean | undefined, width = 200) =>
 			footerLines({ ...bare, githubToken }, "main", new Map(), theme, width)[1];
-		expect(line(true)).toContain("✓ GitHub");
-		expect(line(true)).not.toContain("GitHub token");
-		expect(line(false)).toContain("✗ GitHub token");
+		expect(line(true)).not.toContain("GitHub");
+		expect(line(false)).toContain("✗ no GitHub");
 		expect(line(undefined)).not.toContain("GitHub");
 		// A missing token outlives the hints; narrow, it shortens to `✗ GitHub` before it goes.
 		const rows = Array.from({ length: 120 }, (_, i) => line(false, 120 - i));
-		const shortened = rows.filter((row) => row.includes("✗ GitHub") && !row.includes("GitHub token"));
+		const shortened = rows.filter((row) => row.includes("✗ GitHub") && !row.includes("no GitHub"));
 		expect(shortened.length).toBeGreaterThan(0);
 		// The hints give way before the mark does.
-		expect(rows.filter((row) => row.includes("/providers") && !row.includes("✗ GitHub")).length).toBe(0);
+		expect(rows.filter((row) => row.includes("/providers") && !row.includes("GitHub")).length).toBe(0);
 		const painted: string[] = [];
 		const recorder = {
 			fg: (color: string, text: string) => {
@@ -454,9 +506,9 @@ describe("footer bottom line: team totals, GitHub token, hints", () => {
 			bold: (text: string) => text,
 		} as never;
 		footerLines({ ...bare, githubToken: true }, "main", new Map(), recorder, 200);
+		expect(painted.some((entry) => entry.includes("GitHub"))).toBe(false);
 		footerLines({ ...bare, githubToken: false }, "main", new Map(), recorder, 200);
-		expect(painted).toContain("success:✓ GitHub");
-		expect(painted).toContain("error:✗ GitHub token");
+		expect(painted).toContain("error:✗ no GitHub");
 	});
 });
 
@@ -575,7 +627,8 @@ describe("footer wiring", () => {
 		);
 		// The session's activity light leads the model (contract change: status dots, wave C): idle with no port, light alone.
 		// Idle draws its own glyph, ○: ⏺ means running only.
-		expect(bottom).toBe(ends("○ model-x:medium · API key", "✓ GitHub · mcp 1/1 · /providers · /model · /resume", 120));
+		// Routine auth kind (`API key`) and healthy GitHub auth stay silent on line 2.
+		expect(bottom).toBe(ends("○ model-x:medium", "mcp 1/1 · /providers · /model · /resume", 120));
 		percent = 64;
 		await fake.emit(
 			"message_end",
@@ -990,6 +1043,15 @@ describe("footer wiring", () => {
 		expect(chipText("full", { actions: 1, warnings: 0 })).toBe("⏵⏵ permission: full · 1 action · shift+tab");
 		expect(chipText("full", { actions: 12, warnings: 2 })).toBe("⏵⏵ permission: full · 12 actions · 2 ⚠ · shift+tab");
 		expect(chipText("workspace", { actions: 12, warnings: 2 })).toBe("permission: workspace · shift+tab");
+		const routineChip = chipParts("full", { actions: 299, warnings: 0 });
+		const [routineWide] = footerLines(
+			{ ...state, context: undefined, chip: routineChip },
+			"main",
+			new Map(),
+			theme,
+			200,
+		);
+		expect(routineWide).not.toContain("299 actions");
 		const chip = chipParts("full", { actions: 12, warnings: 2 });
 		const [wide] = footerLines({ ...state, context: undefined, chip }, "main", new Map(), theme, 200);
 		expect(wide).toMatch(/^~\/code\/app ⎇ main · ⏵⏵ permission: full · shift\+tab .* 12 actions · 2 ⚠ · Σ ≈\$0\.84$/);

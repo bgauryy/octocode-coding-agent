@@ -7,6 +7,7 @@ use super::forms::{Word, git_options_end};
 use super::git_state::{nested_scripts, stdin_of};
 use super::words::{base, mask, split_separators, unhide, words};
 use crate::paths::canonical_path;
+use crate::static_regex;
 use regex::Regex;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -21,25 +22,24 @@ pub(crate) struct Place {
     pub(crate) own: Option<String>,
 }
 
-static FORK_BOMB: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r":\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;?\s*:").ok());
-static SYSTEM: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:mkfs(?:\.[a-z0-9]+)?|newfs(?:_[a-z0-9]+)?|shutdown|reboot|halt|poweroff)$")
-        .ok()
+static FORK_BOMB: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r":\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;?\s*:"));
+static SYSTEM: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r"(?i)^(?:mkfs(?:\.[a-z0-9]+)?|newfs(?:_[a-z0-9]+)?|shutdown|reboot|halt|poweroff)$")
 });
-static DISKUTIL_ERASE: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"(?i)^(?:erase\w*|zeroDisk|randomDisk|secureErase)$").ok());
-static BLOCK_DEVICE: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"(?i)^/dev/(?:sd[a-z]|hd[a-z]|vd[a-z]|xvd[a-z]|nvme\d|mmcblk\d|r?disk\d)").ok()
+static DISKUTIL_ERASE: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"(?i)^(?:erase\w*|zeroDisk|randomDisk|secureErase)$"));
+static BLOCK_DEVICE: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r"(?i)^/dev/(?:sd[a-z]|hd[a-z]|vd[a-z]|xvd[a-z]|nvme\d|mmcblk\d|r?disk\d)")
 });
-static REDIRECT: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^(?:\d*|&)>>?\|?(.*)$").ok());
-static STAR_TAIL: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"/\.?\*$").ok());
-static HOME_PREFIX: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^(?:~|\$HOME|\$\{HOME\})(?:/|$)").ok());
+static REDIRECT: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^(?:\d*|&)>>?\|?(.*)$"));
+static STAR_TAIL: LazyLock<Regex> = LazyLock::new(|| static_regex(r"/\.?\*$"));
+static HOME_PREFIX: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^(?:~|\$HOME|\$\{HOME\})(?:/|$)"));
 
-fn is(re: &LazyLock<Option<Regex>>, text: &str) -> bool {
-    re.as_ref().is_some_and(|re| re.is_match(text))
+fn is(re: &LazyLock<Regex>, text: &str) -> bool {
+    re.is_match(text)
 }
 
 const SYSTEM_DIRS: &[&str] = &[
@@ -91,10 +91,7 @@ fn locate(target: &str, place: &Place) -> Option<String> {
         resolved.trim_end_matches('/').to_owned()
     };
     let normalized = posix_normalize(&absolute);
-    let stripped = STAR_TAIL.as_ref().map_or_else(
-        || normalized.clone(),
-        |re| re.replace(&normalized, "").into_owned(),
-    );
+    let stripped = STAR_TAIL.replace(&normalized, "").into_owned();
     let normalized = if stripped.is_empty() {
         "/".to_owned()
     } else {
@@ -330,7 +327,7 @@ fn written_words(tokens: &[String]) -> Vec<String> {
     let words: Vec<String> = tokens.iter().map(|token| unhide(token)).collect();
     let mut found: Vec<String> = Vec::new();
     for (at, word) in words.iter().enumerate() {
-        if let Some(redirect) = REDIRECT.as_ref().and_then(|re| re.captures(word)) {
+        if let Some(redirect) = REDIRECT.captures(word) {
             let target = redirect.get(1).map_or("", |m| m.as_str());
             found.push(if target.is_empty() {
                 words.get(at + 1).cloned().unwrap_or_default()
@@ -509,8 +506,22 @@ pub(crate) fn destructive_in(command: &str, start: &Place) -> Option<String> {
     None
 }
 
-static DD_DEVICE_HARMLESS: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"(?i)^of=/dev/(?:(?:null|zero|stdout|stderr|tty)$|fd/)").ok());
+static DD_DEVICE_HARMLESS: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"(?i)^of=/dev/(?:(?:null|zero|stdout|stderr|tty)$|fd/)"));
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = (
+        &*FORK_BOMB,
+        &*SYSTEM,
+        &*DISKUTIL_ERASE,
+        &*BLOCK_DEVICE,
+        &*REDIRECT,
+        &*STAR_TAIL,
+        &*HOME_PREFIX,
+        &*DD_DEVICE_HARMLESS,
+    );
+}
 
 /// Whether `command` run in `cwd` is destructive: the nearest checkout (a `.git` entry on the way up) is the workspace
 /// whose root a recursive removal may not reach.

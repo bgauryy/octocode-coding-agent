@@ -8,7 +8,7 @@ use crate::watch_filter::{Passed, RawEvent, WatchFilter};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -16,6 +16,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// The host calls registration synchronously. A stuck filesystem must not hold its event
 /// loop indefinitely. The change-notice pool retries unsuccessful watches on refresh.
 const WATCH_WAIT: Duration = Duration::from_secs(1);
+/// Maximum queued raw watcher commands so FSEvents storms (`git checkout`, `yarn install`) stay bounded in RAM.
+const COMMAND_QUEUE_CAPACITY: usize = 4096;
 
 /// Receives the events that passed the filter.
 pub type Sink = Arc<dyn Fn(Vec<Passed>) + Send + Sync>;
@@ -29,8 +31,9 @@ enum Command {
 }
 
 pub struct DirWatcher {
-    commands: Sender<Command>,
+    commands: SyncSender<Command>,
     registering: Arc<AtomicBool>,
+    stopped: Arc<AtomicBool>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -69,10 +72,12 @@ impl DirWatcher {
     /// # Errors
     /// The native watcher or its thread could not start.
     pub fn start(root: PathBuf, settle_ms: u64, sink: Sink) -> Result<Self, String> {
-        let (commands, inbox) = mpsc::channel::<Command>();
+        let (commands, inbox) = mpsc::sync_channel::<Command>(COMMAND_QUEUE_CAPACITY);
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(0);
         let registering = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::new(AtomicBool::new(false));
         let busy = Arc::clone(&registering);
+        let worker_stopped = Arc::clone(&stopped);
         let feed = commands.clone();
         let thread = std::thread::Builder::new()
             .name("octocode-dir-watch".to_owned())
@@ -80,7 +85,8 @@ impl DirWatcher {
                 let mut watcher: RecommendedWatcher =
                     match notify::recommended_watcher(move |event: notify::Result<Event>| {
                         if let Ok(event) = event {
-                            let _ = feed.send(Command::Event(event));
+                            // Never block OS FSEvents callback threads if the bounded queue fills during a storm.
+                            let _ = feed.try_send(Command::Event(event));
                         }
                     }) {
                         Ok(watcher) => {
@@ -96,6 +102,9 @@ impl DirWatcher {
                     };
                 let mut filter = WatchFilter::new(&root, settle_ms);
                 loop {
+                    if worker_stopped.load(Ordering::Acquire) {
+                        break;
+                    }
                     let wait = filter
                         .next_due()
                         .map(|due| Duration::from_millis(due.saturating_sub(now_ms()).max(1)));
@@ -160,6 +169,7 @@ impl DirWatcher {
         Ok(Self {
             commands,
             registering,
+            stopped,
             thread: Mutex::new(Some(thread)),
         })
     }
@@ -204,7 +214,8 @@ impl DirWatcher {
 
     /// Stops the thread and closes the watchers; returns without waiting for them.
     pub fn stop(&self) {
-        let _ = self.commands.send(Command::Stop);
+        self.stopped.store(true, Ordering::Release);
+        let _ = self.commands.try_send(Command::Stop);
         if let Ok(mut thread) = self.thread.lock() {
             thread.take();
         }

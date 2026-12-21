@@ -37,9 +37,26 @@ export class ModelAvailability {
 	private readonly providerAvailabilitySeq = new Map<string, number>();
 	availabilityError: string | undefined;
 
+	private readonly listeners = new Set<() => void>();
+
 	constructor(models: MutableModels, credentials: RuntimeCredentials) {
 		this.models = models;
 		this.credentials = credentials;
+	}
+
+	subscribe(listener: () => void): () => void {
+		this.listeners.add(listener);
+		return () => {
+			this.listeners.delete(listener);
+		};
+	}
+
+	clearListeners(): void {
+		this.listeners.clear();
+	}
+
+	private notify(): void {
+		for (const listener of Array.from(this.listeners)) listener();
 	}
 
 	/**
@@ -71,12 +88,14 @@ export class ModelAvailability {
 
 	private publishAvailable(): void {
 		this.snapshot = { ...this.snapshot, available: this.visible(this.rawAvailable) };
+		this.notify();
 	}
 
 	updateModelSnapshot(): void {
 		const all = [...this.models.getModels()];
 		this.rawAvailable = all.filter((model) => this.snapshot.configuredProviders.has(model.provider));
 		this.snapshot = { ...this.snapshot, all, available: this.visible(this.rawAvailable) };
+		this.notify();
 	}
 
 	isModelAvailableToChild(model: Pick<Model<Api>, "provider" | "id">): boolean {
@@ -129,6 +148,7 @@ export class ModelAvailability {
 			auth,
 		};
 		if (errorSeq === this.availabilityErrorSeq) this.availabilityError = undefined;
+		this.notify();
 	}
 
 	queueAvailabilityRefresh(signal?: AbortSignal): Promise<void> {
@@ -191,6 +211,7 @@ export class ModelAvailability {
 				auth: authByProvider,
 			};
 			if (errorSeq === this.availabilityErrorSeq) this.availabilityError = undefined;
+			this.notify();
 		} catch (error) {
 			if (
 				this.providerAvailabilitySeq.get(providerId) === providerSeq &&
@@ -234,6 +255,7 @@ export class ModelAvailability {
 		if (!auth.get(providerId)) auth.set(providerId, { type, source: "configured provider" });
 		this.rawAvailable = this.snapshot.all.filter((model) => configuredProviders.has(model.provider));
 		this.snapshot = { ...this.snapshot, auth, configuredProviders, available: this.visible(this.rawAvailable) };
+		this.notify();
 	}
 
 	/**

@@ -146,7 +146,8 @@ impl WidgetRowsCache {
                 width,
                 wall_ms,
             ));
-            self.has_roster = self.below.iter().any(is_roster_row);
+            self.has_roster =
+                store.status.agents_widget.is_some() || self.below.iter().any(is_roster_row);
             self.key = Some(key);
         }
         (Arc::clone(&self.above), Arc::clone(&self.below))
@@ -433,19 +434,31 @@ fn render_pre_session(
     buf: &mut Buffer,
 ) -> DrawReport {
     view.overlay_rects.clear();
+    let track_overlays = view.images.needs_overlay_tracking();
     let layers = std::mem::take(&mut view.layers);
+    let top_modal = layers
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (_, layer))| layer.modal().then_some(i))
+        .last();
     for (index, (id, layer)) in layers.iter().enumerate() {
+        if layer.modal() && Some(index) != top_modal {
+            continue;
+        }
         let z = u16::try_from(index + 1)
             .unwrap_or(u16::MAX / 100)
             .saturating_mul(100);
         view.interact.set_z(z);
         if layer.modal() {
+            design::dim_area(buf, area);
             view.interact.blocker(area, id);
             view.cursor = None;
         }
-        let before = buf.clone();
+        let before = track_overlays.then(|| buf.clone());
         layer.render(ctx, area, buf, view);
-        if let Some(rect) = changed_bounds(&before, buf, layer.modal(), area) {
+        if let Some(before) = before
+            && let Some(rect) = changed_bounds(&before, buf, layer.modal(), area)
+        {
             view.overlay_rects.push(rect);
         }
         if let Some(delay) = layer.next_frame_in(ctx, view) {
@@ -512,16 +525,28 @@ pub fn render_root(
     avail = avail.saturating_sub(working_rows);
     let queue_rows = queue.desired_height(&ctx, width).min(avail);
     avail = avail.saturating_sub(queue_rows);
-    let popup_rows = view.popup.height(store).min(avail);
-    avail = avail.saturating_sub(popup_rows);
-    let below_limit = if view.widget_cache.has_roster {
-        avail.min(area.height / 3)
-    } else {
-        avail
+    let below_for = |avail: u16| {
+        let limit = if view.widget_cache.has_roster {
+            avail.min(area.height / 3)
+        } else {
+            avail
+        };
+        u16::try_from(below_len).unwrap_or(u16::MAX).min(limit)
     };
-    let below_rows = u16::try_from(below_len)
-        .unwrap_or(u16::MAX)
-        .min(below_limit);
+    // A popup that does not fit below the editor but fits above it flips there (`Popup::render_in`): it then takes
+    // no rows below, so none stand blank between the editor and the footer.
+    let popup_need = view.popup.height(store);
+    let room_above_unreserved = area
+        .height
+        .saturating_sub(footer_rows + editor_rows + below_for(avail));
+    let flips_above = popup_need > avail && room_above_unreserved >= popup_need;
+    let popup_rows = if flips_above {
+        0
+    } else {
+        popup_need.min(avail)
+    };
+    avail = avail.saturating_sub(popup_rows);
+    let below_rows = below_for(avail);
     let above_rows = u16::try_from(above_len)
         .unwrap_or(u16::MAX)
         .min(avail.saturating_sub(below_rows));
@@ -568,7 +593,18 @@ pub fn render_root(
     if queue_area.height == 1 {
         let total = store.status.queue_view.total();
         if total > 0 && !store.overlay.is_open(&crate::store::OverlayKind::QueueList) {
-            let label = format!(" {total} queued messages (alt+q)");
+            let key = store
+                .keymap
+                .shortcut_text(crate::keymap::cmd::MESSAGE_DEQUEUE);
+            let key = if key == "unbound" {
+                crate::theme::glyphs::set().arrow_up.to_string()
+            } else {
+                key
+            };
+            let label = format!(
+                " {} ({key})",
+                crate::text::plural(total as u64, "queued message")
+            );
             buf.set_stringn(
                 queue_area.x,
                 queue_area.y,
@@ -596,20 +632,32 @@ pub fn render_root(
         view,
     );
 
+    let track_overlays = view.images.needs_overlay_tracking();
     let layers = std::mem::take(&mut view.layers);
+    let top_modal = layers
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (_, layer))| layer.modal().then_some(i))
+        .last();
     for (index, (id, layer)) in layers.iter().enumerate() {
+        if layer.modal() && Some(index) != top_modal {
+            continue;
+        }
         let z = u16::try_from(index + 1)
             .unwrap_or(u16::MAX / 100)
             .saturating_mul(100);
         view.interact.set_z(z);
         if layer.modal() {
+            design::dim_area(buf, area);
             view.interact.blocker(area, id);
             // A modal owns the cursor; the editor's is dropped unless the layer sets its own.
             view.cursor = None;
         }
-        let before = buf.clone();
+        let before = track_overlays.then(|| buf.clone());
         layer.render(&ctx, area, buf, view);
-        if let Some(rect) = changed_bounds(&before, buf, layer.modal(), area) {
+        if let Some(before) = before
+            && let Some(rect) = changed_bounds(&before, buf, layer.modal(), area)
+        {
             view.overlay_rects.push(rect);
         }
         if let Some(delay) = layer.next_frame_in(&ctx, view) {

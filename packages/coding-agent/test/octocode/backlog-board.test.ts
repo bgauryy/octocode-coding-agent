@@ -247,10 +247,8 @@ describe("counts, headless board and resume brief carry the tasks", () => {
 		s.tasks.update("T1", { state: "done" }, USER);
 		expect(openTaskCount(s, SESSION)).toBe(2);
 		expect(openTaskCount(s, "someone-else")).toBe(0);
-		expect(countsText(itemCounts({ backlog: 0, todo: 1, ongoing: 2, done: 0 }))).toBe(
-			"/web · backlogs & activity · 2 ongoing · 1 todo",
-		);
-		expect(countsText(itemCounts({ backlog: 0, todo: 0, ongoing: 0, done: 0 }))).toBe("/web · backlogs & activity");
+		expect(countsText(itemCounts({ backlog: 0, todo: 1, ongoing: 2, done: 0 }))).toBe("tasks: 2 active · 1 todo");
+		expect(countsText(itemCounts({ backlog: 0, todo: 0, ongoing: 0, done: 0 }))).toBe("");
 	});
 
 	it("lists open tasks under their items, the derived epic state and the session's tasks in the headless board", () => {

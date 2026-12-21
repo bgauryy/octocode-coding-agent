@@ -19,7 +19,6 @@ use super::fit::{Part, Spans};
 pub mod priority {
     pub const HOOKS: u16 = 32;
     pub const ACTIONS: u16 = 34;
-    pub const RUNNING_COLLAPSE: u16 = 40;
     pub const TEAM: u16 = 44;
     pub const BREAKDOWN: u16 = 50;
     pub const WHERE_ELIDE: u16 = 51;
@@ -27,11 +26,13 @@ pub mod priority {
     pub const CTX_WINDOW: u16 = 54;
     pub const CHIP_KEY: u16 = 56;
     pub const CTX_BAR: u16 = 58;
+    pub const QUOTA: u16 = 60;
+    pub const TOKENS: u16 = 62;
+    /// Active agents + background bash survive past low-signal chrome (`permission:`, `shift+tab`, `of 271k`, token breakdown).
+    pub const RUNNING_COLLAPSE: u16 = 64;
     /// At 50 % and over the gauge holds until the health zone's floor.
     pub const CTX_BAR_HALF: u16 = 69;
-    pub const TOKENS: u16 = 62;
-    pub const QUOTA: u16 = 60;
-    pub const CACHED: u16 = 66;
+    pub const CACHED: u16 = 74;
     pub const QUOTA_SHORT: u16 = 86;
     pub const WHERE_BASENAME: u16 = 88;
     pub const WAKE_RETRY: u16 = 90;
@@ -307,9 +308,9 @@ pub fn health_parts(paint: &Paint<'_>, state: &FooterState) -> Vec<Part> {
             ctx_part.short = Some(vec![label, sp(), unknown]);
         }
     }
-    let usage = &state.usage;
-    let fresh = new_prompt_tokens(usage.input, usage.cache_read);
-    let spent = fresh + usage.output;
+    let (input, cache_read, output) = combined_tokens(state);
+    let fresh = new_prompt_tokens(input, cache_read);
+    let spent = fresh + output;
     let tokens_part = if spent > 0 {
         let tokens = paint.span(Token::Muted, format!("{} tok", format_tokens(spent)));
         let breakdown = paint.span(
@@ -319,7 +320,7 @@ pub fn health_parts(paint: &Paint<'_>, state: &FooterState) -> Vec<Part> {
                 glyphs::set().arrow_up,
                 format_tokens(fresh),
                 glyphs::set().arrow_down,
-                format_tokens(usage.output)
+                format_tokens(output)
             ),
         );
         Part::new(
@@ -332,7 +333,7 @@ pub fn health_parts(paint: &Paint<'_>, state: &FooterState) -> Vec<Part> {
     } else {
         Part::empty(priority::BREAKDOWN)
     };
-    let cached_part = match state.cached_percent {
+    let cached_part = match live_cached_percent(cache_read, input).or(state.cached_percent) {
         Some(rate) => Part::new(
             vec![paint.span(Token::Muted, format!("{rate}% cached"))],
             priority::CACHED,
@@ -341,6 +342,56 @@ pub fn health_parts(paint: &Paint<'_>, state: &FooterState) -> Vec<Part> {
         None => Part::empty(priority::CACHED),
     };
     vec![ctx_part, tokens_part, cached_part]
+}
+
+/// Combined `(input, cache_read, output)` across `state.usage` and live descendants that have not reported yet
+/// (nor has any ancestor between them and this session, matching `team-spend.ts::totalTokens`).
+fn combined_tokens(state: &FooterState) -> (u64, u64, u64) {
+    let mut input = state.usage.input;
+    let mut cache_read = state.usage.cache_read;
+    let mut output = state.usage.output;
+    if state.live.is_empty() {
+        return (input, cache_read, output);
+    }
+    let held = |start: &str| -> bool {
+        let mut current = Some(start);
+        let mut seen: Vec<&str> = Vec::new();
+        while let Some(id) = current {
+            if seen.contains(&id) {
+                return false;
+            }
+            if state.reported.iter().any(|rep| rep == id) {
+                return true;
+            }
+            seen.push(id);
+            current = state
+                .live
+                .iter()
+                .find(|agent| agent.id == id)
+                .and_then(|agent| agent.parent_id.as_deref());
+        }
+        false
+    };
+    for agent in &state.live {
+        if !held(&agent.id) {
+            input = input.saturating_add(agent.input.unwrap_or(0));
+            cache_read = cache_read.saturating_add(agent.cache_read.unwrap_or(0));
+            output = output.saturating_add(agent.output.unwrap_or(0));
+        }
+    }
+    (input, cache_read, output)
+}
+
+/// Prompt cache share in whole percent, matching `shared/format.ts::cachedPercent(read, prompt, 0)`.
+fn live_cached_percent(read: u64, prompt: u64) -> Option<u64> {
+    if prompt == 0 || read == 0 {
+        return None;
+    }
+    if read >= prompt {
+        return Some(100);
+    }
+    let rounded = js_round((read as f64 / prompt as f64) * 100.0) as i64;
+    Some(u64::try_from(rounded.clamp(1, 99)).unwrap_or(1))
 }
 
 /// A reset as a reader plans by it: `14:20` within a day, `Fri 09:00` within a week, else `Dec 1`. Local time.
@@ -510,7 +561,7 @@ pub fn light_span(paint: &Paint<'_>, state: &UiState) -> Span<'static> {
         } else {
             None
         },
-        reduced_motion: !paint.animate,
+        reduced_motion: !paint.animate || !paint.focused,
     };
     crate::ui::design::state_light_for(paint.theme, state, options, paint.focused)
 }
@@ -526,6 +577,29 @@ pub fn activity_word(paint: &Paint<'_>, activity: &ActivityLight) -> Span<'stati
     paint.span(token, activity.label.clone())
 }
 
+/// Truncates `stem` + optional `:effort` to `budget`, keeping the `:effort` suffix intact whenever the budget leaves
+/// enough room for a readable model stem (`budget > effort.len() + 5`, i.e. `effort_name.len() + 6`).
+fn truncate_model_with_effort(stem: &str, effort: Option<&str>, budget: usize) -> String {
+    let effort_w = effort.map_or(0, crate::text::str_width);
+    if crate::text::str_width(stem) + effort_w <= budget {
+        return match effort {
+            Some(suffix) => format!("{stem}{suffix}"),
+            None => stem.to_string(),
+        };
+    }
+    if let Some(suffix) = effort
+        && budget > effort_w + 5
+    {
+        let stem_budget = budget - effort_w;
+        return format!("{}{suffix}", truncate(stem, stem_budget));
+    }
+    let full = match effort {
+        Some(suffix) => format!("{stem}{suffix}"),
+        None => stem.to_string(),
+    };
+    truncate(&full, budget).into_owned()
+}
+
 /// The identity part: `◐ needs you · model:effort`, then `◐ model:effort`, then the cut model.
 pub fn identity_part(
     paint: &Paint<'_>,
@@ -533,17 +607,18 @@ pub fn identity_part(
     light: &ActivityLight,
     width: u16,
 ) -> Part {
-    let model = plain_row(&format!(
-        "{}{}",
-        state.model.as_deref().unwrap_or("no model"),
-        state
-            .thinking
-            .as_deref()
-            .filter(|level| !level.is_empty())
-            .map(|level| format!(":{level}"))
-            .unwrap_or_default()
-    ));
-    let short_model = plain_row(&truncate(&model, usize::from(width / 3).max(1)));
+    let stem = plain_row(state.model.as_deref().unwrap_or("no model"));
+    let effort = state
+        .thinking
+        .as_deref()
+        .filter(|level| !level.is_empty())
+        .map(|level| plain_row(&format!(":{level}")));
+    let model = match &effort {
+        Some(suffix) => format!("{stem}{suffix}"),
+        None => stem.clone(),
+    };
+    let short_model =
+        truncate_model_with_effort(&stem, effort.as_deref(), usize::from(width / 3).max(1));
     let word: Spans = if light.tone == LightTone::Idle {
         Spans::new()
     } else {
@@ -705,6 +780,50 @@ mod tests {
         assert_eq!(plain(&parts[2].text), "67% cached");
         let none = health_parts(&paint, &FooterState::default());
         assert!(none[1].is_empty() && none[2].is_empty());
+
+        let with_live = FooterState {
+            usage: TokenTotals {
+                input: 100_000,
+                cache_read: 50_000,
+                output: 10_000,
+                ..TokenTotals::default()
+            },
+            reported: vec!["lead-done".to_string()],
+            live: vec![
+                crate::protocol::LiveAgent {
+                    id: "active-1".to_string(),
+                    parent_id: Some("main".to_string()),
+                    cost: Some(0.4),
+                    input: Some(100_000),
+                    cache_read: Some(90_000),
+                    output: Some(5_000),
+                    ..crate::protocol::LiveAgent::default()
+                },
+                crate::protocol::LiveAgent {
+                    id: "lead-done".to_string(),
+                    parent_id: Some("main".to_string()),
+                    cost: Some(0.2),
+                    input: Some(80_000),
+                    cache_read: Some(70_000),
+                    output: Some(4_000),
+                    ..crate::protocol::LiveAgent::default()
+                },
+                crate::protocol::LiveAgent {
+                    id: "grandchild-of-done".to_string(),
+                    parent_id: Some("lead-done".to_string()),
+                    cost: Some(0.1),
+                    input: Some(40_000),
+                    cache_read: Some(30_000),
+                    output: Some(2_000),
+                    ..crate::protocol::LiveAgent::default()
+                },
+            ],
+            ..FooterState::default()
+        };
+        // Main (50k fresh + 10k out) + active-1 (10k fresh + 5k out) = 75k tok (↑60k ↓15k), 140k/200k = 70% cached.
+        let combined = health_parts(&paint, &with_live);
+        assert_eq!(plain(&combined[1].text), "75k tok (↑60k ↓15k)");
+        assert_eq!(plain(&combined[2].text), "70% cached");
     }
 
     #[test]
@@ -837,5 +956,30 @@ mod tests {
         assert!(reset_clock(now + 2.0 * 86_400_000.0, now).contains(' '));
         let far = reset_clock(now + 10.0 * 86_400_000.0, now);
         assert!(far.split(' ').count() == 2 && !far.contains(':'));
+    }
+
+    #[test]
+    fn narrow_identity_preserves_effort_suffix_and_cached_outranks_ctx_bar_half() {
+        let theme = theme();
+        let paint = paint(&theme);
+        let state = FooterState {
+            model: Some("claude-sonnet-4-5-20250929".to_string()),
+            thinking: Some("high".to_string()),
+            ..FooterState::default()
+        };
+        let idle = ActivityLight {
+            tone: LightTone::Idle,
+            state: UiState::Pending,
+            label: "idle".to_string(),
+        };
+        // 60-col pane -> budget = 20 cols -> stem truncates, `:high` stays intact.
+        let part = identity_part(&paint, &state, &idle, 60);
+        let short = plain(part.short.as_ref().unwrap());
+        assert!(
+            short.ends_with(":high"),
+            "expected :high preserved: {short}"
+        );
+        assert!(short.contains('…'), "expected truncated stem: {short}");
+        const { assert!(priority::CACHED > priority::CTX_BAR_HALF) };
     }
 }

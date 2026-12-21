@@ -34,9 +34,34 @@ export type {
 	ShellParseKind,
 } from "./napi-bridge-types.ts";
 
-const ADDON_ENV = "OCTOCODE_RUST_CORE_ADDON";
+export const RUST_CORE_ADDON_ENV = "OCTOCODE_RUST_CORE_ADDON";
 
 let cached: { addon: RustCoreNapiAddon | undefined } | undefined;
+
+/**
+ * If `checkoutRoot` is a linked git worktree (its `.git` is a file pointing at `<common>/worktrees/<name>`), returns
+ * the main checkout directory (`dirname(<common>)`) without spawning `git`.
+ */
+function linkedWorktreeMainCheckout(checkoutRoot: string): string | undefined {
+	try {
+		const dotGit = path.join(checkoutRoot, ".git");
+		if (!fs.statSync(dotGit).isFile()) return undefined;
+		const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(dotGit, "utf8"))?.[1];
+		if (!pointer) return undefined;
+		const admin = path.resolve(checkoutRoot, pointer);
+		let common: string | undefined;
+		const commondirFile = path.join(admin, "commondir");
+		if (fs.existsSync(commondirFile)) {
+			common = path.resolve(admin, fs.readFileSync(commondirFile, "utf8").trim());
+		} else if (path.basename(path.dirname(admin)) === "worktrees") {
+			common = path.dirname(path.dirname(admin));
+		}
+		if (!common || path.basename(common) !== ".git") return undefined;
+		return path.dirname(common);
+	} catch {
+		return undefined;
+	}
+}
 
 /**
  * Resolve `octocode-core.node` across:
@@ -44,6 +69,7 @@ let cached: { addon: RustCoreNapiAddon | undefined } | undefined;
  * 2. Platform package (`@octocodeai/octocode-agent-<platform>-<arch>/octocode-core.node`)
  * 3. Packaged addon inside `dist/native/rust/<platform>-<arch>/octocode-core.node`
  * 4. Monorepo cargo output (`../../target/release/octocode-core.node`)
+ * 5. Main checkout's packaged addon or cargo output when running inside a linked git worktree
  */
 export function resolveRustCoreAddonPath(
 	packageDir: string = getPackageDir(),
@@ -51,7 +77,7 @@ export function resolveRustCoreAddonPath(
 	platform: NodeJS.Platform = process.platform,
 	arch: string = process.arch,
 ): string | undefined {
-	const named = env[ADDON_ENV]?.trim();
+	const named = env[RUST_CORE_ADDON_ENV]?.trim();
 	if (named) return fs.existsSync(named) ? path.resolve(named) : undefined;
 	const platformKey = `${platform}-${arch}`;
 	const pkgName = `@octocodeai/octocode-agent-${platformKey}`;
@@ -75,6 +101,17 @@ export function resolveRustCoreAddonPath(
 		path.join(packageDir, "..", "..", "target", "release", "octocode-core.node"),
 	]) {
 		if (fs.existsSync(candidate)) return path.resolve(candidate);
+	}
+	// 3. Linked git worktree fallback: reuse the main checkout's built addon without symlinking `target/`.
+	const checkoutRoot = path.resolve(packageDir, "..", "..");
+	const mainCheckout = linkedWorktreeMainCheckout(checkoutRoot) ?? linkedWorktreeMainCheckout(path.resolve(packageDir));
+	if (mainCheckout) {
+		for (const candidate of [
+			path.join(mainCheckout, "packages", "coding-agent", "dist", "native", "rust", platformKey, "octocode-core.node"),
+			path.join(mainCheckout, "target", "release", "octocode-core.node"),
+		]) {
+			if (fs.existsSync(candidate)) return path.resolve(candidate);
+		}
 	}
 	return undefined;
 }

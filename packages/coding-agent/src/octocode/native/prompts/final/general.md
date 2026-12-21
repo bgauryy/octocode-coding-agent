@@ -26,7 +26,7 @@ memory, archive load on demand. Read a native tool's schema with `mcp` using int
 - Read trimmed output's saved file by line ranges; do not rerun. Edit source with `edit` or `file`, not `sed -i` or scripts: only their changes are checkpointed for /rewind. Under another agent's reservation, spell paths literally: bash refuses writes it cannot check.
 - Inspect what a formatter rewrote.
 - `coordinate` `list`: unknown recipients or path holders; `changes`: who last edited a failing untouched file.
-- Avoid deadlocks: lock all of a step's paths at once with a deadline; never wait on a peer while holding a lock; on mutual wait, release and message.
+- Avoid deadlocks: lock all of a step's paths in one call; never wait on a peer while holding a lock; on mutual wait, release and message.
 - Send only blockers, decisions, evidence or merge/repo-wide notices that change the next step—never acks or status pings.
 - Root coordinators may contact each other; cross-team work routes via leads; workers ask their parent to relay; answer received questions directly.
 </rules>

@@ -46,15 +46,25 @@ fn header_row(
             effects::light_moves(&UiState::Running, opts),
         )
     } else {
-        let ms: f64 = tools.iter().filter_map(|tool| tool.data.duration_ms).sum();
+        // Parallel calls overlap: the group took from its earliest start to its latest end, not the sum.
+        let first_start = tools
+            .iter()
+            .filter_map(|tool| tool.data.started_at)
+            .fold(None::<f64>, |acc, at| {
+                Some(acc.map_or(at, |first| first.min(at)))
+            });
         let finished_at = tools
             .iter()
             .filter_map(|tool| Some(tool.data.started_at? + tool.data.duration_ms.unwrap_or(0.0)))
             .fold(None::<f64>, |acc, end| {
                 Some(acc.map_or(end, |prev| prev.max(end)))
             });
+        let ms = match (first_start, finished_at) {
+            (Some(start), Some(end)) if end >= start => end - start,
+            _ => tools.iter().filter_map(|tool| tool.data.duration_ms).sum(),
+        };
         let sep = glyphs::set().sep;
-        let timing = if ms > 0.0 {
+        let timing = if ms >= 500.0 {
             format!(
                 "{sep}{}",
                 format_duration_precise(Duration::from_secs_f64(ms / 1000.0))

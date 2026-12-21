@@ -71,7 +71,7 @@ pub fn modal_rect(area: Rect, width: u16, height: u16) -> Rect {
     }
 }
 
-/// Clears `rect`, draws the frame with `title`, returns the inner area.
+/// Clears `rect`, draws the frame with `title`, returns the inner area (`ui.rs` dims the backdrop once per modal).
 pub fn frame(ctx: &Ctx<'_>, rect: Rect, title: &str, border: Token, buf: &mut Buffer) -> Rect {
     Clear.render(rect, buf);
     let block = crate::ui::design::frame_block(ctx.theme, Some(title), border);

@@ -7,7 +7,7 @@ import { usageCells, usagePercent } from "../../../core/agent-session/usage-gaug
 import type { Theme } from "../../../theme/theme.ts";
 import { CHIPS, type ChipParts, chipLabel, chipShortLabel } from "../../permission/mode.ts";
 import { cachedPercent, formatCost, formatTokens, newPromptTokens } from "../../shared/format.ts";
-import { totalSpend } from "../../shared/team-spend.ts";
+import { totalSpend, totalTokens } from "../../shared/team-spend.ts";
 import { resetClock } from "@octocodeai/octocode-common/time";
 import { QUOTA_ALARM } from "../../shared/quota-text.ts";
 import type { FooterPaint, FooterPart } from "./fit.ts";
@@ -162,13 +162,13 @@ export function healthParts(state: FooterState, theme: FooterPaint): FooterPart[
 		}
 	}
 	// Cache reads are re-reads of the conversation on every request: they show as the cached share, not in the tokens.
-	const usage = state.usage;
+	const usage = totalTokens(state.usage, state.live ?? [], state.reported ?? new Set<string>());
 	const fresh = newPromptTokens(usage);
 	const spent = fresh + usage.output;
 	// Nothing spent yet (a fresh session): no `0 tok` placeholder.
 	const tokens = spent > 0 ? theme.fg("muted", `${formatTokens(spent)} tok`) : "";
 	const breakdown = theme.fg("dim", `(↑${formatTokens(fresh)} ↓${formatTokens(usage.output)})`);
-	// The session's cumulative share of prompt tokens read from cache (the turn line shows each run's own share).
+	// The cumulative share of prompt tokens read from cache across the session and unreported live subagents.
 	// Hidden until a provider reports a cache read, so models without prompt caching show no permanent `0%`.
 	const hitRate = usage.cacheRead > 0 ? cachedPercent(usage.cacheRead, usage.input) : undefined;
 	return [

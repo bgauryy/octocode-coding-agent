@@ -51,27 +51,82 @@ export function resolveAnchoredEdits(query: FileQuery, data: Buffer, guard: File
 	const normalized = normalizeToLF(source);
 	const lines = normalized.split("\n");
 	if (normalized.endsWith("\n")) lines.pop();
-	const edits = query.edits.map((edit) => {
-		if (edit.line === undefined && edit.sourceSha256 === undefined) return edit;
-		// The digest of an earlier version is accepted only through this tool's own edits since, at the line they moved it to.
-		const line = edit.sourceSha256 === digest ? edit.line! : guard.ownLine(file, edit.sourceSha256!, edit.line!);
-		if (line === undefined || lines[line - 1] !== edit.oldText) fresh();
-		const at = line! - 1;
-		let first = at;
-		let last = at;
-		let oldText = lines[at];
-		const occurrences = (value: string) => normalized.split(value).length - 1;
-		while ((!oldText || occurrences(oldText) !== 1) && (first > 0 || last < lines.length - 1)) {
+	const isUnique = (value: string): boolean => {
+		if (!value) return false;
+		const idx = normalized.indexOf(value);
+		return idx !== -1 && normalized.indexOf(value, idx + 1) === -1;
+	};
+	const widen = (startFirst: number, startLast: number): { first: number; last: number; oldText: string } => {
+		let first = startFirst;
+		let last = startLast;
+		let oldText = lines.slice(first, last + 1).join("\n");
+		while (!isUnique(oldText) && (first > 0 || last < lines.length - 1)) {
 			if (last - first + 1 >= MAX_CONTEXT_LINES) fresh();
 			if (first > 0) first--;
 			if (last < lines.length - 1 && last - first + 1 < MAX_CONTEXT_LINES) last++;
 			oldText = lines.slice(first, last + 1).join("\n");
 		}
-		if (!oldText || occurrences(oldText) !== 1) fresh();
-		const selected = at - first;
+		if (!isUnique(oldText)) fresh();
+		return { first, last, oldText };
+	};
+	type ResolvedAnchored = {
+		slot: number;
+		at: number;
+		newText: string;
+		first: number;
+		last: number;
+		duplicateAt: boolean;
+	};
+	const seenAt = new Map<number, ResolvedAnchored>();
+	const anchored: ResolvedAnchored[] = [];
+	const slots: Array<{ kind: "plain"; edit: NonNullable<FileQuery["edits"]>[number] } | { kind: "anchored" }> = [];
+	for (const edit of query.edits) {
+		if (edit.line === undefined && edit.sourceSha256 === undefined) {
+			slots.push({ kind: "plain", edit });
+			continue;
+		}
+		// The digest of an earlier version is accepted only through this tool's own edits since, at the line they moved it to.
+		const line = edit.sourceSha256 === digest ? edit.line! : guard.ownLine(file, edit.sourceSha256!, edit.line!);
+		if (line === undefined || lines[line - 1] !== edit.oldText) fresh();
+		const at = line! - 1;
+		const { first, last } = widen(at, at);
+		const prior = seenAt.get(at);
+		if (prior) prior.duplicateAt = true;
+		const item: ResolvedAnchored = {
+			slot: slots.length,
+			at,
+			newText: edit.newText,
+			first,
+			last,
+			duplicateAt: prior !== undefined,
+		};
+		if (!prior) seenAt.set(at, item);
+		slots.push({ kind: "anchored" });
+		anchored.push(item);
+	}
+	anchored.sort((a, b) => a.at - b.at || a.slot - b.slot);
+	const groups: Array<{ slot: number; first: number; last: number; targets: ResolvedAnchored[] }> = [];
+	for (const item of anchored) {
+		const prev = groups.at(-1);
+		if (prev && !item.duplicateAt && !prev.targets[0].duplicateAt && prev.last >= item.first) {
+			prev.first = Math.min(prev.first, item.first);
+			prev.last = Math.max(prev.last, item.last);
+			prev.targets.push(item);
+		} else {
+			groups.push({ slot: item.slot, first: item.first, last: item.last, targets: [item] });
+		}
+	}
+	const bySlot = new Map<number, { oldText: string; newText: string }>();
+	for (const group of groups) {
+		const { first, last, oldText } = widen(group.first, group.last);
 		const replacement = lines.slice(first, last + 1);
-		replacement[selected] = edit.newText;
-		return { oldText, newText: replacement.join("\n") };
+		for (const target of group.targets) replacement[target.at - first] = target.newText;
+		bySlot.set(group.slot, { oldText, newText: replacement.join("\n") });
+	}
+	const edits = slots.flatMap((entry, index) => {
+		if (entry.kind === "plain") return [entry.edit];
+		const built = bySlot.get(index);
+		return built ? [built] : [];
 	});
 	return { ...query, edits };
 }

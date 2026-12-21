@@ -228,7 +228,7 @@ export class Peers {
 		});
 		if (!linked)
 			throw notSent(
-				`This session is in the main checkout, so it is the ${COORDINATOR}. Nothing was sent; merge with \`agent\` type \`coordinate\`, action \`merge\`.`,
+				`This session is in the main checkout, so it is the ${COORDINATOR}. Nothing was sent; merge with \`coordinate\` (\`action: "merge"\`).`,
 			);
 		if (instance) return instance;
 		throw notSent(

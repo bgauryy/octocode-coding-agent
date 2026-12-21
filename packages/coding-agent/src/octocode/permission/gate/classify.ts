@@ -1,5 +1,6 @@
 import type { FeatureContext, ToolAnnotations, ToolCallEvent } from "../../../core/features/index.ts";
 import { mcpCallAnswer } from "../browser-escalation.ts";
+import { mcpServerHasReadRole } from "../mcp-reads.ts";
 import { isMcpToolName } from "@octocodeai/octocode-common/mcp-names";
 import { callReason, derivedReason, hasDerivedReason } from "../../shared/reason.ts";
 import { optionalString } from "../../shared/util.ts";
@@ -106,6 +107,38 @@ function classOf(
 			what: [optionalString(input.query) ?? ""],
 			grant: { key: "search", label: "web searches" },
 		};
+	}
+	if (tool === "models") {
+		if (input.check !== true) return undefined;
+		const provider = optionalString(input.provider);
+		return {
+			action: "web",
+			title: "Test provider credentials with live requests?",
+			what: [provider ? `models check (${provider})` : "models check (connected providers)"],
+			grant: { key: "models:check", label: "live model credential checks" },
+		};
+	}
+	if (tool === "mcp") {
+		const intent = optionalString(input.intent);
+		if (intent === "read" || intent === "resources") {
+			const server = optionalString(input.server)?.trim() || "mcp";
+			const uri = intent === "read" ? optionalString(input.uri) : undefined;
+			const label = `mcp ${intent} (${server})${uri ? ` ${uri}` : ""}`;
+			if (mcpServerHasReadRole(server)) {
+				return {
+					action: "mcp.read",
+					title: intent === "read" ? "Read this MCP resource?" : "List MCP resources?",
+					what: [label, args(input)],
+				};
+			}
+			return {
+				action: "mcp.write",
+				title: intent === "read" ? "Read a resource from this MCP server?" : "List resources on this MCP server?",
+				what: [label, args(input)],
+				grant: { key: `mcp:${server}:resource`, label: `MCP resource reads on ${server}` },
+			};
+		}
+		return undefined;
 	}
 	if (isMcpToolName(tool)) {
 		// Rust decides the class: the server's own hint only adds an ask; a read needs a trusted entry's `roles`.

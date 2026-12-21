@@ -186,9 +186,9 @@ impl Component for QueueArea {
                         },
                         Target::QueueItem(index - 2),
                     )
-                    .accepts(Accepts::HOVER)
+                    .accepts(Accepts::CLICK | Accepts::HOVER)
                     .tooltip(format!(
-                        "{} in an empty editor manages queued messages",
+                        "Click or {} in an empty editor manages queued messages",
                         glyphs::set().arrow_up
                     )),
                 );

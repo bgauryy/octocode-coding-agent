@@ -4,6 +4,7 @@ import { gateDecide } from "../../core/rust-core/gate-decide.ts";
 import { toolEffect } from "./tool-effects.ts";
 import { resolveToolPath } from "../shared/home.ts";
 import { SHELL_TOOLS } from "./shell.ts";
+import { untilCommands } from "../shared/until-command.ts";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
 import { workspaceRoot } from "../../utils/git-repository.ts";
 
@@ -31,7 +32,7 @@ export function isolatedMainTree(cwd: string, env: NodeJS.ProcessEnv = process.e
 }
 
 const refusal = (what: string, main: string): string =>
-	`${what} is refused: this subagent is isolated (isolate: true) and may not change the main tree (${main}). ` +
+	`${what} is refused: this subagent is isolated (isolate: "worktree") and may not change the main tree (${main}). ` +
 	"Change files in your own worktree; the user merges them with `/agents merge`.";
 
 /** The refusal text for what Rust found in a shell command (`kind` and `subject` of its answer). */
@@ -80,6 +81,13 @@ export function isolatedTreeRefusal(
 			},
 		});
 		return answer.decision === "allow" ? undefined : refusal(`Changing ${answer.params?.subject ?? ""}`, main);
+	}
+	if (event.toolName === "notify") {
+		for (const command of untilCommands(input)) {
+			const reason = isolatedTreeRefusal({ toolName: "bash", input: { command } }, cwd, env);
+			if (reason) return reason;
+		}
+		return undefined;
 	}
 	if (!SHELL_TOOLS.has(event.toolName)) return undefined;
 	// Rust reads the command and resolves every path it names as the shell does (`..` after the symlinks before it).

@@ -7,15 +7,16 @@
 use super::arithmetic::hidden_arithmetic;
 use super::ast::{Ast, misread_herestring, parse_bash, static_word, translated_string};
 use super::awk::awk_effect;
-use super::environment::{env_lookup_swap, program_swap, setting_risk_as_written};
+use super::environment::{env_lookup_swap, non_data_export, program_swap, setting_risk_as_written};
 use super::forms::{RunInput, Word, awk_words, run_input};
 use super::git_programs::git_program;
 use super::loops::unroll_loops;
 use super::readers::{computed_option, input_may_write, reads, splits};
 use super::sed::{sed_in_place, sed_writes};
 use super::tables::TABLES;
-use super::variables::{literal_variables, resolved_word};
+use super::variables::{LiteralVariables, literal_variables, resolved_word};
 use super::words::{base, is_wrapper, split_string, wrapped_command};
+use crate::static_regex;
 use regex::Regex;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -26,21 +27,33 @@ const MAX_NESTING: usize = 4;
 const MAX_COMMANDS: usize = 2048;
 const FIND_EXEC: [&str; 4] = ["-exec", "-execdir", "-ok", "-okdir"];
 
-static SHELL_CODE_FLAG: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^-[a-zA-Z]*c[a-zA-Z]*$").ok());
-static STDIN_SOURCE: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^(?:-|/dev/stdin|/dev/fd/[0-9]+)$").ok());
+static SHELL_CODE_FLAG: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^-[a-zA-Z]*c[a-zA-Z]*$"));
+static STDIN_SOURCE: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^(?:-|/dev/stdin|/dev/fd/[0-9]+)$"));
 /// A word that starts with a literal character (after quotes) cannot expand to an option: not `$x`, `*.ts`, `{a,b}`.
-static STARTS_LITERAL: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r#"^(?:""|'')*["']?[A-Za-z0-9_./~]"#).ok());
+static STARTS_LITERAL: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r#"^(?:""|'')*["']?[A-Za-z0-9_./~]"#));
 /// `$((…))` with no other expansion inside: its value is an integer, whatever the variables hold.
-static ARITHMETIC: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"\$\(\([^()$`\\]*\)\)").ok());
-static BACKTICKS: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"`([^`]*)`").ok());
-static CONTINUATION: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\\\r?\n").ok());
+static ARITHMETIC: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"\$\(\([^()$`\\]*\)\)"));
+static BACKTICKS: LazyLock<Regex> = LazyLock::new(|| static_regex(r"`([^`]*)`"));
+static CONTINUATION: LazyLock<Regex> = LazyLock::new(|| static_regex(r"\\\r?\n"));
 
-fn is(re: &LazyLock<Option<Regex>>, text: &str) -> bool {
-    re.as_ref().is_some_and(|re| re.is_match(text))
+fn is(re: &LazyLock<Regex>, text: &str) -> bool {
+    re.is_match(text)
+}
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = (
+        &*SHELL_CODE_FLAG,
+        &*STDIN_SOURCE,
+        &*STARTS_LITERAL,
+        &*ARITHMETIC,
+        &*BACKTICKS,
+        &*CONTINUATION,
+    );
 }
 
 /// Where a command's standard input comes from.
@@ -166,7 +179,15 @@ fn feeds_stdin<'t>(ast: Ast<'_>, root: Node<'t>, redirect: Node<'t>) -> bool {
 }
 
 /// The source text of a redirection; a here-document shows its start word, not the body.
-fn redirect_text<'t>(ast: Ast<'_>, root: Node<'t>, redirect: Node<'t>) -> String {
+/// When a file redirection's destination resolves to a known plain variable value (`OUT=/tmp/a; cmd > "$OUT"`),
+/// spell that resolved path so the team gate sees a fixed target rather than an unknown computed redirection.
+fn redirect_text<'t>(
+    ast: Ast<'_>,
+    root: Node<'t>,
+    redirect: Node<'t>,
+    variables: &LiteralVariables,
+    word: &dyn Fn(Node<'t>) -> Option<String>,
+) -> String {
     let start = ast
         .children(redirect)
         .into_iter()
@@ -181,12 +202,29 @@ fn redirect_text<'t>(ast: Ast<'_>, root: Node<'t>, redirect: Node<'t>) -> String
         destination
     });
     let whole = ast.text(redirect);
-    let text = match end {
+    let mut text = match end {
         Some(end) => whole
             .get(..end.end_byte() - redirect.start_byte())
-            .unwrap_or(whole),
-        None => whole,
+            .unwrap_or(whole)
+            .to_owned(),
+        None => whole.to_owned(),
     };
+    if redirect.kind() == "file_redirect"
+        && !misread_herestring(ast, redirect)
+        && let Some(dest) = destination
+        && word(dest).is_none()
+        && let Some(resolved) = resolved_word(ast, dest, variables, word)
+        && !resolved.contains(['$', '`', '*', '?', '['])
+    {
+        let rel_start = dest.start_byte() - redirect.start_byte();
+        let rel_end = (dest.end_byte() - redirect.start_byte()).min(text.len());
+        if rel_start <= rel_end
+            && text.is_char_boundary(rel_start)
+            && text.is_char_boundary(rel_end)
+        {
+            text.replace_range(rel_start..rel_end, &resolved);
+        }
+    }
     // A here-string the grammar split into `<<` and `< word` (`cat > f <<< hi`) is shown as written.
     let split = if misread_herestring(ast, redirect) && !whole.contains("<<<") {
         "<<"
@@ -351,11 +389,7 @@ fn literal_of(ast: Ast<'_>, node: Node<'_>) -> Option<String> {
 
 /// A word's source text with line continuations removed; a `$"…"` keeps its `$`, which the grammar holds outside the string.
 fn raw(ast: Ast<'_>, node: Node<'_>) -> String {
-    let text = ast.text(node);
-    let text = CONTINUATION.as_ref().map_or_else(
-        || text.to_owned(),
-        |re| re.replace_all(text, "").into_owned(),
-    );
+    let text = CONTINUATION.replace_all(ast.text(node), "").into_owned();
     if translated_string(node) {
         format!("${text}")
     } else {
@@ -385,11 +419,10 @@ fn computed_because(name: &str, word: &str) -> String {
 /// (`"$((n+1)),$((n+4))p"` is `1,1p` for the sed guard); `None` for any other expansion or glob.
 fn settled(raw: Option<&str>) -> Option<String> {
     let raw = raw?;
-    let re = ARITHMETIC.as_ref()?;
-    if !re.is_match(raw) {
+    if !ARITHMETIC.is_match(raw) {
         return None;
     }
-    let inner = re.replace_all(raw, "1").into_owned();
+    let inner = ARITHMETIC.replace_all(raw, "1").into_owned();
     let text = if inner.len() > 1 && inner.starts_with('"') && inner.ends_with('"') {
         inner[1..inner.len() - 1].to_owned()
     } else {
@@ -694,10 +727,7 @@ fn walk(ast: Ast<'_>, root: Node<'_>, depth: usize) -> Option<Collected> {
             .into_iter()
             .find(|child| child.kind() == "heredoc_body")
             .map_or("", |node| ast.text(node));
-        let Some(re) = BACKTICKS.as_ref() else {
-            continue;
-        };
-        for found in re.captures_iter(body) {
+        for found in BACKTICKS.captures_iter(body) {
             let script = found.get(1).map_or("", |m| m.as_str());
             let inner = if depth < MAX_NESTING {
                 collect(script, depth + 1)
@@ -749,7 +779,7 @@ fn walk(ast: Ast<'_>, root: Node<'_>, depth: usize) -> Option<Collected> {
         };
         let redirects: Vec<String> = redirects_of(ast, command)
             .into_iter()
-            .map(|redirect| redirect_text(ast, root, redirect))
+            .map(|redirect| redirect_text(ast, root, redirect, &variables, &literal))
             .collect();
         // Arguments read a variable the line gave a plain literal; the program name does not.
         let mut all: Vec<Word> = nodes
@@ -779,15 +809,24 @@ fn walk(ast: Ast<'_>, root: Node<'_>, depth: usize) -> Option<Collected> {
             return None;
         }
     }
-    // A variable set outside a command reaches the commands after it, and `[[ -v 'a[$(cmd)]' ]]` runs what its subscript
-    // names. Named `git`, the program it reaches: an entry of assignments only is no command to the team gate.
+    // A program-facing variable set outside a command reaches the commands after it, and `[[ -v 'a[$(cmd)]' ]]` runs
+    // what its subscript names. Use `$ENV` so the refusal states `opaque_because` directly instead of blaming `git`.
+    // A non-program-facing `export` (`export OCTOCODE_LANE=tinyeditor`) is a harmless builtin for path-scoping, while
+    // still visible as an `export` command so `onlyAllowedReaders` rejects exported variables before computed readers.
     if let Some(because) = program_swap(ast, root, false) {
         out.commands.push(ParsedCommand {
-            words: vec!["git".to_owned()],
+            words: vec!["$ENV".to_owned()],
             literals: vec![None],
             opaque: true,
             swaps_program: true,
             opaque_because: Some(because),
+            ..ParsedCommand::default()
+        });
+    } else if non_data_export(ast, root) {
+        out.commands.push(ParsedCommand {
+            words: vec!["export".to_owned()],
+            literals: vec![Some("export".to_owned())],
+            program: Some(0),
             ..ParsedCommand::default()
         });
     }
@@ -877,5 +916,41 @@ mod tests {
         assert!(shell.commands.iter().any(|c| c.hidden_arithmetic));
         let shell = parsed_shell("sort $X in").expect("parses");
         assert!(shell.commands[0].opaque_because.is_some());
+    }
+
+    #[test]
+    fn non_program_facing_exports_stay_scopable_while_program_swaps_stay_opaque() {
+        let benign = parsed_shell("export OCTOCODE_LANE=tinyeditor\ncargo fmt -- crates/a.rs")
+            .expect("parses");
+        assert!(
+            benign
+                .commands
+                .iter()
+                .all(|c| !c.opaque && !c.swaps_program)
+        );
+        assert!(benign.commands.iter().any(|c| c.words == ["export"]));
+
+        for swapped in [
+            "export PATH=/tmp/x; cargo fmt -- crates/a.rs",
+            "export NODE_OPTIONS=--require=/tmp/x.js; node -e 1",
+            "export GIT_SSH_COMMAND; git status",
+        ] {
+            let parsed = parsed_shell(swapped).expect("parses");
+            let swap = parsed
+                .commands
+                .iter()
+                .find(|c| c.swaps_program)
+                .unwrap_or_else(|| panic!("expected swaps_program for {swapped}"));
+            assert!(swap.opaque);
+            assert_ne!(swap.words, ["git"]);
+        }
+
+        let resolved =
+            parsed_shell("OUT=/tmp/check.log; sh scripts/check.sh > \"$OUT\"").expect("parses");
+        assert_eq!(resolved.commands[0].redirects, vec!["> /tmp/check.log"]);
+
+        let numeric_wc =
+            parsed_shell("n=$(wc -l < crates/a.rs); echo $((n <= 400))").expect("parses");
+        assert!(numeric_wc.commands.iter().all(|c| !c.hidden_arithmetic));
     }
 }

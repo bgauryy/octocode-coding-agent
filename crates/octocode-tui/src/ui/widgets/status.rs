@@ -3,19 +3,22 @@
 //! - `octocode-agents` (`AgentsWidget`, below editor)
 //!
 //! Animated spinners step on Rust's `MOTION_STEP` clock and elapsed durations count up locally from
-//! `started_at`, eliminating Node `animationClock` ANSI IPC traffic.
+//! `started_at`, eliminating Node `animationClock` ANSI IPC traffic. Reduced motion and an unfocused terminal hold
+//! the spinner on the still running light; only the row clocks then ask for a frame, once a second.
 
 use std::time::Duration;
 
 use ratatui::text::{Line, Span};
 
-use crate::protocol::{AgentRow, AgentRowState, UiState};
+use crate::protocol::AgentRowState;
 use crate::store::{Store, status::WidgetPlacement};
-use crate::text::{format_duration, truncate_line};
-use crate::theme::effects::state_token;
+use crate::text::truncate_line;
 use crate::theme::glyphs::{self, MOTION_STEP, session_decor_every};
 use crate::theme::{Theme, Token};
 use crate::ui::component::Ctx;
+
+#[path = "agents_row.rs"]
+mod agents_row;
 
 /// Widget key used when emitting `WidgetClick` for clickable agent rows.
 const AGENTS_KEY: &str = "octocode-agents";
@@ -26,17 +29,6 @@ const MAX_AGENT_ROWS: usize = 12;
 
 /// One rendered row paired with its optional click owner `(widget_key, line_index)`.
 pub type StatusOwnedRow = (Line<'static>, Option<(String, usize)>);
-
-fn to_ui_state(state: AgentRowState) -> UiState {
-    match state {
-        AgentRowState::Running => UiState::Running,
-        AgentRowState::Waiting => UiState::Waiting,
-        AgentRowState::Pending => UiState::Pending,
-        AgentRowState::Done => UiState::Done,
-        AgentRowState::Failed => UiState::Failed,
-        AgentRowState::Stopped => UiState::Stopped,
-    }
-}
 
 fn has_running_agents(store: &Store) -> bool {
     store
@@ -54,32 +46,75 @@ fn has_timed_running_agents(store: &Store) -> bool {
     })
 }
 
-/// Cache-busting tick bucket for `WidgetRowsCache`: `0` when static/idle so no cache invalidation occurs.
-pub fn tick_key(store: &Store, wall_ms: f64) -> u64 {
-    if !has_running_agents(store) {
+fn flashing_done_mask(store: &Store, wall_ms: f64) -> u64 {
+    if !spinner_moves(store) {
         return 0;
     }
-    let reduced = store.session.meta.settings.reduced_motion;
-    if !reduced {
-        let step_ms = session_decor_every(store.app.focused, false, MOTION_STEP).as_millis() as f64;
-        if step_ms > 0.0 && wall_ms.is_finite() && wall_ms >= 0.0 {
-            return (wall_ms / step_ms).floor() as u64;
+    let Some(widget) = store.status.agents_widget.as_ref() else {
+        return 0;
+    };
+    let mut mask = 0u64;
+    for (idx, row) in widget.rows.iter().take(MAX_AGENT_ROWS).enumerate() {
+        if agents_row::done_flash_remaining(row, wall_ms).is_some() {
+            mask |= 1u64 << idx;
         }
     }
-    if has_timed_running_agents(store) && wall_ms.is_finite() && wall_ms >= 0.0 {
-        return (wall_ms / 1000.0).floor() as u64;
+    mask
+}
+
+fn done_flash_due(store: &Store, wall_ms: f64) -> Option<Duration> {
+    if !spinner_moves(store) {
+        return None;
     }
-    0
+    let widget = store.status.agents_widget.as_ref()?;
+    widget
+        .rows
+        .iter()
+        .take(MAX_AGENT_ROWS)
+        .filter_map(|row| agents_row::done_flash_remaining(row, wall_ms))
+        .min()
+}
+
+/// Cache-busting tick bucket for `WidgetRowsCache`: `0` when static/idle so no cache invalidation occurs.
+pub fn tick_key(store: &Store, wall_ms: f64) -> u64 {
+    let flash_mask = flashing_done_mask(store, wall_ms);
+    if has_running_agents(store) {
+        if spinner_moves(store) {
+            let step_ms =
+                session_decor_every(store.app.focused, false, MOTION_STEP).as_millis() as f64;
+            if step_ms > 0.0 && wall_ms.is_finite() && wall_ms >= 0.0 {
+                let base = (wall_ms / step_ms).floor() as u64;
+                return if flash_mask == 0 {
+                    base
+                } else {
+                    base.wrapping_mul(31).wrapping_add(flash_mask)
+                };
+            }
+        }
+        if has_timed_running_agents(store) && wall_ms.is_finite() && wall_ms >= 0.0 {
+            return (wall_ms / 1000.0).floor() as u64;
+        }
+    }
+    flash_mask
+}
+
+/// Whether running rows spin: not with reduced motion, not while the terminal lacks focus.
+fn spinner_moves(store: &Store) -> bool {
+    !store.session.meta.settings.reduced_motion && store.app.focused
 }
 
 /// Next animation/clock frame deadline for structured status widgets (`None` when idle).
 pub fn next_frame_in(ctx: &Ctx<'_>) -> Option<Duration> {
+    let flash_due = if ctx.focused && !ctx.reduced_motion {
+        done_flash_due(ctx.store, ctx.wall_ms)
+    } else {
+        None
+    };
     if !has_running_agents(ctx.store) {
-        return None;
+        return flash_due;
     }
-    let reduced = ctx.store.session.meta.settings.reduced_motion;
     let grid = session_decor_every(ctx.store.app.focused, false, MOTION_STEP);
-    let spinner_due = (!reduced).then(|| glyphs::next_step(ctx.wall_ms, grid));
+    let spinner_due = spinner_moves(ctx.store).then(|| glyphs::next_step(ctx.wall_ms, grid));
     let clock_due = has_timed_running_agents(ctx.store).then(|| {
         let rem = 1000.0 - ctx.wall_ms.rem_euclid(1000.0);
         let ms = if rem.is_finite() && rem >= 1.0 {
@@ -94,56 +129,10 @@ pub fn next_frame_in(ctx: &Ctx<'_>) -> Option<Duration> {
             raw
         }
     });
-    match (spinner_due, clock_due) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (Some(a), None) => Some(a),
-        (None, Some(b)) => Some(b),
-        (None, None) => None,
-    }
-}
-
-fn format_row_duration(row: &AgentRow, wall_ms: f64) -> Option<String> {
-    if row.state == AgentRowState::Running
-        && let Some(started) = row.started_at
-        && wall_ms.is_finite()
-        && started.is_finite()
-        && wall_ms >= started
-    {
-        let secs = ((wall_ms - started) / 1000.0).max(0.0);
-        if let Ok(dur) = Duration::try_from_secs_f64(secs) {
-            return Some(format_duration(dur));
-        }
-    }
-    if let Some(ms) = row.duration_ms
-        && ms.is_finite()
-        && ms >= 0.0
-        && let Ok(dur) = Duration::try_from_secs_f64(ms / 1000.0)
-    {
-        return Some(format_duration(dur));
-    }
-    None
-}
-
-fn state_glyph(state: AgentRowState, reduced: bool, focused: bool, wall_ms: f64) -> &'static str {
-    let g = glyphs::set();
-    match state {
-        AgentRowState::Pending => g.lights[0],
-        AgentRowState::Running => {
-            if reduced || g.spinner.is_empty() {
-                g.lights[1]
-            } else {
-                let step = session_decor_every(focused, false, glyphs::MOTION_STEP)
-                    .as_millis()
-                    .max(1) as u64;
-                let idx = ((wall_ms.max(0.0) as u64) / step) as usize % g.spinner.len();
-                g.spinner[idx]
-            }
-        }
-        AgentRowState::Waiting => g.lights[2],
-        AgentRowState::Done => g.lights[3],
-        AgentRowState::Failed => g.lights[4],
-        AgentRowState::Stopped => g.lights[5],
-    }
+    [spinner_due, clock_due, flash_due]
+        .into_iter()
+        .flatten()
+        .min()
 }
 
 /// Appends structured status widget rows for `placement` (`AboveEditor` = delivery, `BelowEditor` = agents).
@@ -200,7 +189,7 @@ pub fn append_rows(
             if agents.header.is_none() && agents.rows.is_empty() && agents.footer.is_none() {
                 return;
             }
-            let reduced = store.session.meta.settings.reduced_motion;
+            let moving = spinner_moves(store);
             if let Some(header) = agents.header.as_deref()
                 && !header.is_empty()
             {
@@ -212,39 +201,7 @@ pub fn append_rows(
             }
 
             for (idx, row) in agents.rows.iter().take(MAX_AGENT_ROWS).enumerate() {
-                let ui_state = to_ui_state(row.state);
-                let mark = state_glyph(row.state, reduced, store.app.focused, wall_ms);
-                let mark_style = theme.style(state_token(&ui_state));
-                let mut spans = vec![Span::raw(pad.to_string())];
-                if let Some(prefix) = row.prefix.as_deref()
-                    && !prefix.is_empty()
-                {
-                    spans.push(Span::styled(prefix.to_string(), theme.style(Token::Dim)));
-                }
-                spans.push(Span::styled(format!("{mark} "), mark_style));
-                spans.push(Span::styled(row.name.clone(), theme.style(Token::Text)));
-                if let Some(role) = row.role.as_deref()
-                    && !role.is_empty()
-                {
-                    spans.push(Span::styled(
-                        format!(" ({role})"),
-                        theme.style(Token::Muted),
-                    ));
-                }
-                if let Some(detail) = row.detail.as_deref()
-                    && !detail.is_empty()
-                {
-                    spans.push(Span::styled(
-                        format!(" {} {detail}", g.sep),
-                        theme.style(Token::Muted),
-                    ));
-                }
-                if let Some(elapsed) = format_row_duration(row, wall_ms) {
-                    spans.push(Span::styled(
-                        format!(" ({elapsed})"),
-                        theme.style(Token::Dim),
-                    ));
-                }
+                let line = agents_row::row_line(row, theme, pad, moving, wall_ms, max_width);
                 let owner = if row.clickable.unwrap_or(false) {
                     Some((
                         AGENTS_KEY.to_string(),
@@ -253,7 +210,7 @@ pub fn append_rows(
                 } else {
                     None
                 };
-                out.push((truncate_line(&Line::from(spans), max_width), owner.clone()));
+                out.push((truncate_line(&line, max_width), owner.clone()));
                 for sub in &row.sublines {
                     if sub.trim().is_empty() {
                         continue;
@@ -299,7 +256,8 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
-    use crate::protocol::{AgentsWidget, DeliveryItem, DeliveryWidget, HostWidgets};
+    use crate::protocol::{AgentRow, AgentsWidget, DeliveryItem, DeliveryWidget, HostWidgets};
+    use crate::text::str_width;
 
     #[test]
     fn renders_delivery_above_and_agents_below_and_schedules_clock_only_while_running() {
@@ -332,6 +290,7 @@ mod tests {
                     duration_ms: None,
                     clickable: Some(true),
                     line_index: Some(1),
+                    ..AgentRow::default()
                 }],
                 more: None,
                 footer: None,
@@ -369,12 +328,321 @@ mod tests {
         assert!(below[0].0.to_string().contains("coordinator"));
         let row_text = below[1].0.to_string();
         assert!(row_text.contains("wily-hare"));
-        assert!(row_text.contains("(12s)"));
+        assert!(row_text.contains("(implementer)"), "{row_text:?}");
+        assert!(row_text.ends_with("12s"), "{row_text:?}");
+        assert_eq!(str_width(&row_text), 80);
         assert_eq!(below[1].1, Some((AGENTS_KEY.to_string(), 1)));
         assert!(below[2].0.to_string().contains("cargo test"));
 
         let ctx_running = Ctx::new(&store, &theme, now, 1_700_000_012_000.0);
         assert!(next_frame_in(&ctx_running).is_some());
         assert_ne!(tick_key(&store, 1_700_000_012_000.0), 0);
+    }
+
+    fn agents_store(detail: &str) -> Store {
+        let mut store = Store::default();
+        store.status.apply_structured_widgets(HostWidgets {
+            delivery: None,
+            agents: Some(AgentsWidget {
+                rows: vec![AgentRow {
+                    id: "wily-hare".into(),
+                    name: "wily-hare".into(),
+                    state: AgentRowState::Running,
+                    detail: Some(detail.into()),
+                    started_at: Some(1_700_000_000_000.0),
+                    ..AgentRow::default()
+                }],
+                ..AgentsWidget::default()
+            }),
+        });
+        store
+    }
+
+    fn agent_row(store: &Store, width: u16, wall_ms: f64) -> String {
+        let mut below = Vec::new();
+        append_rows(
+            store,
+            &Theme::default(),
+            WidgetPlacement::BelowEditor,
+            width,
+            wall_ms,
+            &mut below,
+        );
+        below[0].0.to_string()
+    }
+
+    #[test]
+    fn the_detail_is_set_off_once_and_clipped_before_the_clock() {
+        let store = agents_store("editing decor.rs");
+        let wall = 1_700_000_012_000.0;
+        let sep = glyphs::set().sep;
+        assert!(agent_row(&store, 80, wall).contains(&format!("wily-hare{sep}editing")));
+        let long = agents_store(&"x".repeat(200));
+        let row = agent_row(&long, 40, wall);
+        assert!(row.ends_with("  12s"), "{row:?}");
+    }
+
+    #[test]
+    fn an_unfocused_terminal_holds_the_spinner_and_ticks_only_the_clock() {
+        let mut store = agents_store("editing");
+        store.app.focused = false;
+        let theme = Theme::default();
+        let wall = 1_700_000_012_250.0;
+        let ctx = Ctx::new(&store, &theme, Instant::now(), wall);
+        assert_eq!(next_frame_in(&ctx), Some(Duration::from_millis(750)));
+        assert_eq!(tick_key(&store, wall), 1_700_000_012);
+        let still = glyphs::set().lights[1];
+        assert!(agent_row(&store, 80, wall).contains(&format!("{still} wily-hare")));
+        assert_eq!(
+            agent_row(&store, 80, wall),
+            agent_row(&store, 80, wall + 200.0)
+        );
+    }
+
+    fn telemetry_store() -> Store {
+        let mut store = Store::default();
+        let row = |name: &str, state, detail: &str| AgentRow {
+            id: name.into(),
+            name: name.into(),
+            role: Some("implementer".into()),
+            model: Some("opus-5.5:med".into()),
+            state,
+            detail: Some(detail.into()),
+            tokens: Some(142_000),
+            cost: Some(0.84),
+            started_at: Some(1_700_000_000_000.0),
+            duration_ms: Some(399_000.0),
+            ..AgentRow::default()
+        };
+        store.status.apply_structured_widgets(HostWidgets {
+            delivery: None,
+            agents: Some(AgentsWidget {
+                rows: vec![
+                    row("wily-hare", AgentRowState::Done, "done"),
+                    row("bold-lynx", AgentRowState::Done, &"long detail ".repeat(20)),
+                ],
+                ..AgentsWidget::default()
+            }),
+        });
+        store
+    }
+
+    fn agent_rows(store: &Store, width: u16) -> Vec<String> {
+        let mut below = Vec::new();
+        append_rows(
+            store,
+            &Theme::default(),
+            WidgetPlacement::BelowEditor,
+            width,
+            1_700_000_012_000.0,
+            &mut below,
+        );
+        below.iter().map(|(line, _)| line.to_string()).collect()
+    }
+
+    /// The model badge leads the detail and the spend and time sit flush right at every width, never clipped.
+    #[test]
+    fn model_and_telemetry_align_flush_right_at_every_width() {
+        let store = telemetry_store();
+        let sep = glyphs::set().sep;
+        let check = glyphs::set().outcomes[3];
+        for (width, right) in [
+            (60u16, "6m39s".to_string()),
+            (85, format!("142k{sep}6m39s")),
+            (120, format!("142k tok{sep}$0.84{sep}6m39s")),
+        ] {
+            let rows = agent_rows(&store, width);
+            assert_eq!(rows.len(), 2);
+            for row in &rows {
+                assert!(row.ends_with(&format!("  {right}")), "{width}: {row:?}");
+                assert_eq!(str_width(row), usize::from(width), "{width}: {row:?}");
+            }
+            assert!(
+                rows[0].starts_with(&format!(" {check} wily-hare{sep}opus-5.5:med{sep}done")),
+                "{width}: {:?}",
+                rows[0]
+            );
+            assert!(
+                !rows[0].contains("implementer"),
+                "default role hides behind the model"
+            );
+        }
+    }
+
+    #[test]
+    fn compact_tokens_and_role_rules() {
+        assert_eq!(agents_row::compact_tokens(950), "950");
+        assert_eq!(agents_row::compact_tokens(1_250), "1.3k");
+        assert_eq!(agents_row::compact_tokens(2_000), "2k");
+        assert_eq!(agents_row::compact_tokens(142_000), "142k");
+        assert_eq!(agents_row::compact_tokens(1_400_000), "1.4M");
+        let mut store = telemetry_store();
+        if let Some(widget) = store.status.agents_widget.as_mut() {
+            widget.rows[0].role = Some("reviewer".into());
+            widget.rows[1].model = None;
+        }
+        let rows = agent_rows(&store, 120);
+        assert!(rows[0].contains("opus-5.5:med (reviewer)"), "{:?}", rows[0]);
+        assert!(rows[1].contains("bold-lynx (implementer)"), "{:?}", rows[1]);
+    }
+
+    /// Each state draws its own mark in its own colour: braille while running and focused, lights while waiting
+    /// or pending, outcome marks once finished.
+    #[test]
+    fn each_state_draws_its_own_mark() {
+        let g = glyphs::set();
+        let wall = 1_700_000_012_000.0;
+        let mark = |state, moving| agents_row::state_mark(state, moving, wall);
+        assert!(g.spinner.contains(&mark(AgentRowState::Running, true)));
+        assert_eq!(mark(AgentRowState::Running, false), g.lights[1]);
+        assert_eq!(mark(AgentRowState::Waiting, true), g.lights[2]);
+        assert_eq!(mark(AgentRowState::Pending, true), g.lights[0]);
+        assert_eq!(mark(AgentRowState::Done, true), g.outcomes[3]);
+        assert_eq!(mark(AgentRowState::Failed, true), g.outcomes[4]);
+        assert_eq!(mark(AgentRowState::Stopped, true), g.outcomes[5]);
+    }
+
+    fn done_store(started_at: f64, duration_ms: f64) -> Store {
+        let mut store = Store::default();
+        store.status.apply_structured_widgets(HostWidgets {
+            delivery: None,
+            agents: Some(AgentsWidget {
+                rows: vec![AgentRow {
+                    id: "flash-fox".into(),
+                    name: "flash-fox".into(),
+                    state: AgentRowState::Done,
+                    detail: Some("finished".into()),
+                    started_at: Some(started_at),
+                    duration_ms: Some(duration_ms),
+                    ..AgentRow::default()
+                }],
+                ..AgentsWidget::default()
+            }),
+        });
+        store
+    }
+
+    #[test]
+    fn done_row_flashes_crisp_until_settle_window_expires() {
+        use ratatui::style::Modifier;
+        let started = 1_700_000_000_000.0;
+        let duration = 5_000.0;
+        let finished = started + duration;
+        let store = done_store(started, duration);
+        let theme = Theme::default();
+        let now = Instant::now();
+
+        // Within the 480 ms settle window: crisp bold Success mark, Text name, Muted detail.
+        let during = finished + 120.0;
+        let ctx_during = Ctx::new(&store, &theme, now, during);
+        assert_eq!(next_frame_in(&ctx_during), Some(Duration::from_millis(360)));
+        assert_ne!(tick_key(&store, during), 0);
+
+        let mut during_rows = Vec::new();
+        append_rows(
+            &store,
+            &theme,
+            WidgetPlacement::BelowEditor,
+            80,
+            during,
+            &mut during_rows,
+        );
+        let line = &during_rows[0].0;
+        let mark_span = line
+            .spans
+            .iter()
+            .find(|s| s.content.contains(glyphs::set().outcomes[3]))
+            .expect("done mark");
+        assert!(mark_span.style.add_modifier.contains(Modifier::BOLD));
+        assert_eq!(mark_span.style.fg, theme.style(Token::Success).fg);
+        let name_span = line
+            .spans
+            .iter()
+            .find(|s| s.content == "flash-fox")
+            .expect("name");
+        assert_eq!(name_span.style, theme.style(Token::Text));
+        let detail_span = line
+            .spans
+            .iter()
+            .find(|s| s.content.contains("finished"))
+            .expect("detail");
+        assert_eq!(detail_span.style, theme.style(Token::Muted));
+
+        // After 480 ms: settled dimmed Done state, no more frame wakeups.
+        let after = finished + 480.0;
+        let ctx_after = Ctx::new(&store, &theme, now, after);
+        assert_eq!(next_frame_in(&ctx_after), None);
+        assert_eq!(tick_key(&store, after), 0);
+
+        let mut after_rows = Vec::new();
+        append_rows(
+            &store,
+            &theme,
+            WidgetPlacement::BelowEditor,
+            80,
+            after,
+            &mut after_rows,
+        );
+        let settled_line = &after_rows[0].0;
+        let settled_mark = settled_line
+            .spans
+            .iter()
+            .find(|s| s.content.contains(glyphs::set().outcomes[3]))
+            .expect("settled mark");
+        assert!(!settled_mark.style.add_modifier.contains(Modifier::BOLD));
+        let settled_name = settled_line
+            .spans
+            .iter()
+            .find(|s| s.content == "flash-fox")
+            .expect("settled name");
+        assert_eq!(settled_name.style, theme.style(Token::Muted));
+        let settled_detail = settled_line
+            .spans
+            .iter()
+            .find(|s| s.content.contains("finished"))
+            .expect("settled detail");
+        assert_eq!(settled_detail.style, theme.style(Token::Dim));
+    }
+
+    #[test]
+    fn done_flash_is_skipped_when_unfocused_or_reduced_motion() {
+        use ratatui::style::Modifier;
+        let started = 1_700_000_000_000.0;
+        let duration = 5_000.0;
+        let during = started + duration + 100.0;
+        let theme = Theme::default();
+        let now = Instant::now();
+
+        for (focused, reduced_motion) in [(false, false), (true, true)] {
+            let mut store = done_store(started, duration);
+            store.app.focused = focused;
+            store.session.meta.settings.reduced_motion = reduced_motion;
+            let ctx = Ctx::new(&store, &theme, now, during);
+            assert_eq!(next_frame_in(&ctx), None);
+            assert_eq!(tick_key(&store, during), 0);
+
+            let mut rows = Vec::new();
+            append_rows(
+                &store,
+                &theme,
+                WidgetPlacement::BelowEditor,
+                80,
+                during,
+                &mut rows,
+            );
+            let line = &rows[0].0;
+            let mark_span = line
+                .spans
+                .iter()
+                .find(|s| s.content.contains(glyphs::set().outcomes[3]))
+                .expect("done mark");
+            assert!(!mark_span.style.add_modifier.contains(Modifier::BOLD));
+            let name_span = line
+                .spans
+                .iter()
+                .find(|s| s.content == "flash-fox")
+                .expect("name");
+            assert_eq!(name_span.style, theme.style(Token::Muted));
+        }
     }
 }

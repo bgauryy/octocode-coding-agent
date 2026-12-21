@@ -33,4 +33,13 @@ describe("a lock beyond the reserved paths", () => {
 	it("does not claim the parent was told when the send failed", async () => {
 		expect(await tellParentBeyondBrief(team([], { error: "no parent" }), ["src/other.ts"], "r")).toBe("");
 	});
+	it("skips FYI spam for direct sibling test mirrors of reserved source files while still reporting unrelated tests", () => {
+		const pkgEnv = { [RESERVED_PATHS_ENV]: JSON.stringify(["packages/native/src/fetch-binary.ts"]) };
+		expect(
+			pathsBeyondBrief(pkgEnv, cwd, [
+				"packages/native/tests/fetch-binary.test.cjs",
+				"packages/native/tests/other.test.cjs",
+			]),
+		).toEqual(["packages/native/tests/other.test.cjs"]);
+	});
 });

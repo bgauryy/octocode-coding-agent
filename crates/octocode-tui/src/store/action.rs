@@ -128,12 +128,13 @@ impl Outgoing {
 }
 
 /// The text around the cursor when ctrl+v was pressed: a file list from the clipboard is spaced from a word on either
-/// side and, in a `!` draft (`shell`), quoted on one line.
+/// side and, in a `!` draft (`shell`), quoted on one line; `takes_images` gates vision attachments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PasteContext {
     pub shell: bool,
     pub before: Option<char>,
     pub after: Option<char>,
+    pub takes_images: bool,
 }
 
 /// Every input to `reduce`.

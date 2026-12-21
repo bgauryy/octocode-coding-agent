@@ -10,6 +10,7 @@ import {
 export { historyFiles, type HistorySession, type HistoryFile } from "./archive/scope.ts";
 import { historyRoots } from "./history-roots.ts";
 import { registeredWorkspace } from "../../storage/workspace-database.ts";
+import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
 import fs from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -180,7 +181,12 @@ async function readLines(file: string, from: number, signal?: AbortSignal) {
 				pending = "";
 				start = end + 1;
 			}
-			pending += text.slice(start);
+			const nextLine = total + 1;
+			if (nextLine >= from && nextLine < from + READ_LINES) {
+				pending += text.slice(start);
+			} else if (nextLine < from && pending.length < 65_536) {
+				pending += text.slice(start, start + (65_536 - pending.length));
+			}
 		}
 		total++;
 		const last = pending + decoder.end();
@@ -241,7 +247,7 @@ export async function searchHistory(
 				const text = lines[at];
 				if (text === undefined) continue;
 				shown.push(
-					`${lineLabel(at + 1, hit.has(at))}${typeof text === "number" ? `[a context line of ${text} characters, not a hit: read it with file and line ${at + 1}]` : text}`,
+					`${lineLabel(at + 1, hit.has(at))}${typeof text === "number" ? `[a context line of ${text} characters, not a hit: read it with file and line ${at + 1}]` : redactSecrets(text)}`,
 				);
 			}
 			end = Math.max(end, index + HIT_CONTEXT);
@@ -284,7 +290,9 @@ export async function readHistory(
 	if (!read) return undefined;
 	const { lines, first, total } = read;
 	const last = Math.min(first + READ_LINES - 1, total);
-	const pages = paginate([{ lines: lines.map((text, index) => `${lineLabel(first + index, false)}${text}`) }]);
+	const pages = paginate([
+		{ lines: lines.map((text, index) => `${lineLabel(first + index, false)}${redactSecrets(text)}`) },
+	]);
 	const index = Math.min(Math.max(page, 1), pages.length);
 	return { text: pages[index - 1] ?? "", page: index, pages: pages.length, first, last, total };
 }

@@ -143,7 +143,7 @@ describe("messages page over a fake feed", () => {
 		expect(hidden.notes?.join(" ")).toContain("Internal notices hidden · i shows them");
 		expect(rowsOf(hidden)[0].keys).toEqual({ i: "show internal" });
 		expect(rowsOf(withNotices).map((row) => row.name)).toEqual(["notice", "#2", "#1"]);
-		expect(rowsOf(withNotices)[0].detail).toMatch(/^team\(team\) → beta\(implementer\).* · octocode-agent-message · /);
+		expect(rowsOf(withNotices)[0].detail).toMatch(/^team → beta\(implementer\).* · octocode-agent-message · /);
 		expect(withNotices.notes?.join(" ")).toContain("Internal notices shown");
 		expect(rowsOf(withNotices)[0].keys).toEqual({ i: "hide internal" });
 		expect(rowsOf(hiddenAgain).map((row) => row.name)).toEqual(["#2", "#1"]);

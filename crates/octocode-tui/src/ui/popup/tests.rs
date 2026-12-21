@@ -150,7 +150,7 @@ fn detects_every_trigger() {
         },
         entry("new", ""),
     ];
-    let go = |before: &str, first: bool, mode| detect(before, first, mode, &commands);
+    let go = |before: &str, first: bool, mode| detect(before, first, mode, &commands, false);
     assert_eq!(
         go("@src", true, Mode::Natural),
         Some(Context::At("@src".into()))
@@ -1132,7 +1132,10 @@ fn the_shell_list_closes_when_the_draft_changes() {
 
 #[test]
 fn an_answer_without_rows_falls_back_to_the_file_list() {
-    let mut rig = Rig::new(&["src/main.rs", "src/lib.rs"]);
+    let mut rig = Rig::with_dirs(&["src/main.rs", "src/lib.rs"], &["src"], "shell-fallback");
+    let cwd = std::path::PathBuf::from(rig.store.session.cwd());
+    std::fs::write(cwd.join("src/main.rs"), "").expect("main.rs");
+    std::fs::write(cwd.join("src/lib.rs"), "").expect("lib.rs");
     host_frame(
         &mut rig,
         serde_json::json!({ "type": "editor.watch", "change": false, "complete": true }),
@@ -1145,6 +1148,7 @@ fn an_answer_without_rows_falls_back_to_the_file_list() {
     );
     assert!(rig.view.popup.is_open());
     assert_ne!(rig.view.popup.kind, Some(PopupKind::Shell));
+    let _ = std::fs::remove_dir_all(&cwd);
 }
 
 #[test]
@@ -1242,4 +1246,97 @@ fn large_rankings_follow_the_current_query_and_index_only() {
     rig.type_text(" @file0010");
     wait_for_ranking(&mut rig);
     assert_eq!(rig.labels(), vec!["file0010.rs"]);
+}
+
+#[test]
+fn slash_model_space_completes_models_from_session_models_without_duplicate_argument_values() {
+    let mut rig = Rig::new(&[]);
+    rig.store.session.models = vec![
+        crate::protocol::ModelOption {
+            provider: "gemini-custom".into(),
+            id: "gemini-4-carbon".into(),
+            name: "Gemini 4 Carbon".into(),
+            badges: vec![crate::protocol::ModelBadge::StartupDefault],
+            ..crate::protocol::ModelOption::default()
+        },
+        crate::protocol::ModelOption {
+            provider: "anthropic-custom".into(),
+            id: "claude-sonnet-5-5".into(),
+            name: "Claude Sonnet 5.5".into(),
+            ..crate::protocol::ModelOption::default()
+        },
+    ];
+    rig.store.session.model = Some(crate::protocol::Model {
+        provider: "anthropic-custom".into(),
+        id: "claude-sonnet-5-5".into(),
+        name: "Claude Sonnet 5.5".into(),
+        input: Vec::new(),
+        thinking_level: None,
+        thinking_levels: None,
+        billing: None,
+        kind: None,
+    });
+    rig.type_text("/model ");
+    assert!(rig.view.popup.is_open());
+    assert_eq!(
+        rig.labels(),
+        vec![
+            "anthropic-custom/claude-sonnet-5-5",
+            "gemini-custom/gemini-4-carbon",
+        ]
+    );
+    assert!(rig.view.popup.items[0].description.contains("active"));
+    assert!(rig.view.popup.items[1].description.contains("default"));
+    rig.type_text("--set");
+    assert_eq!(rig.labels()[0], "--set-default ");
+}
+
+#[test]
+fn clicking_slash_model_in_command_popup_opens_model_picker_modal_even_when_models_exist() {
+    let mut rig = Rig::new(&[]);
+    rig.store.session.models = vec![crate::protocol::ModelOption {
+        provider: "gemini-custom".into(),
+        id: "gemini-4-carbon".into(),
+        name: "Gemini 4 Carbon".into(),
+        ..crate::protocol::ModelOption::default()
+    }];
+    rig.type_text("/mod");
+    assert!(rig.view.popup.is_open());
+    let model_idx = rig
+        .view
+        .popup
+        .items
+        .iter()
+        .position(|item| item.value == "model")
+        .expect("/model in popup");
+    let actions = click_index(&mut rig.view, model_idx, &rig.store);
+    for action in actions {
+        reduce(&mut rig.store, action);
+    }
+    assert_eq!(
+        rig.store.overlay.stack().last().map(|entry| &entry.kind),
+        Some(&crate::store::OverlayKind::ModelPicker)
+    );
+    assert!(rig.store.editor.text().is_empty());
+}
+
+#[test]
+fn tab_then_enter_on_slash_model_opens_model_picker_modal_instead_of_inserting_first_arg() {
+    let mut rig = Rig::new(&[]);
+    rig.store.session.models = vec![crate::protocol::ModelOption {
+        provider: "gemini-custom".into(),
+        id: "gemini-4-carbon".into(),
+        name: "Gemini 4 Carbon".into(),
+        ..crate::protocol::ModelOption::default()
+    }];
+    rig.type_text("/mod");
+    rig.press(key(KeyCode::Tab));
+    assert_eq!(rig.store.editor.text(), "/model ");
+    assert_eq!(rig.view.popup.kind, Some(PopupKind::Argument));
+    rig.press(key(KeyCode::Enter));
+    assert_eq!(
+        rig.store.overlay.stack().last().map(|entry| &entry.kind),
+        Some(&crate::store::OverlayKind::ModelPicker)
+    );
+    assert!(rig.store.editor.text().is_empty());
 }

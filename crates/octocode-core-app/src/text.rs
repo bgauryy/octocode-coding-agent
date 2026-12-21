@@ -6,7 +6,7 @@ use serde_json::Value;
 /// Message text keeps this many characters, start and end (`OUTPUT_CHARS`).
 pub const OUTPUT_CHARS: usize = 16_000;
 const HEAD_CHARS: usize = 4_000;
-const PREVIEW_CHARS: usize = 4_000;
+pub(crate) const PREVIEW_CHARS: usize = 4_000;
 const PREVIEW_HEAD: usize = 2_000;
 const PREVIEW_TAIL: usize = 1_900;
 const PREVIEW_MARKER: &str = "\n… [Full content available]\n";
@@ -86,8 +86,14 @@ pub fn append_preview_text(current: &str, previewed: bool, delta: &str) -> Optio
 /// The first `count` UTF-16 units of `text` (`text.slice(0, count)`).
 #[must_use]
 pub fn utf16_prefix(text: &str, count: usize) -> String {
-    let units = utf16(text);
-    from_utf16(&units[..count.min(units.len())])
+    if text.len() <= count {
+        return text.to_owned();
+    }
+    let units: Vec<u16> = text.encode_utf16().take(count).collect();
+    if units.len() < count {
+        return text.to_owned();
+    }
+    from_utf16(&units)
 }
 
 const VIEW_DELTA_CHARS: usize = 64_000;

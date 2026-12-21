@@ -145,7 +145,12 @@ pub(super) fn apply_snapshot(store: &mut Store, frame: SnapshotFrame) -> Vec<Eff
     }
     let same_session = store.session.session_id == snapshot.session_id;
     let prev_wait_started_at = store.session.wait_started_at;
-    let run_started_wall = snapshot_run_started_wall(&snapshot.messages, snapshot.job_started_at);
+    let run_started_wall = snapshot_run_started_wall(
+        &snapshot.messages,
+        &snapshot.tools,
+        snapshot.job_started_at,
+        frame.at,
+    );
     let wait_started_at = snapshot_wait_started_at(
         &snapshot,
         frame.at,
@@ -190,6 +195,7 @@ pub(super) fn apply_snapshot(store: &mut Store, frame: SnapshotFrame) -> Vec<Eff
     session.status_until = snapshot.status_until;
     session.status_retry = snapshot.status_retry;
     store.status.compaction = compaction_info(&store.session.status, snapshot.status_compaction);
+    store.status.clear_optimistic();
     let session = &mut store.session;
     session.awaiting = snapshot.awaiting;
     session.model = snapshot.model;
@@ -213,8 +219,10 @@ pub(super) fn apply_snapshot(store: &mut Store, frame: SnapshotFrame) -> Vec<Eff
         snapshot.activity_before,
         snapshot.has_more_activities,
     );
-    // The window's truncated bodies.
-    super::super::history::asset_requests(store)
+    // The window's truncated bodies + any overlays opened while the lazy host was booting.
+    let mut effects = super::super::history::asset_requests(store);
+    effects.extend(super::super::overlay::refresh_open_overlays(store));
+    effects
 }
 
 /// Drops what one session's features and run showed: widgets, queue marker, held and restoring messages, the
@@ -228,18 +236,49 @@ fn clear_session_indicators(status: &mut StatusSlice) {
     status.working_message = None;
     status.working_frames = None;
     status.working_interval = None;
+    status.optimistic_status = None;
 }
 
-/// Derives the current run's start wall-clock timestamp on snapshot attach/resync from the latest user (or any)
-/// message in the snapshot, falling back to `job_started_at` only when no message carries a timestamp.
-fn snapshot_run_started_wall(messages: &[Message], job_started_at: Option<f64>) -> Option<f64> {
-    messages
+/// The earliest wall-clock time (ms since the epoch) taken as real: anything before it is a placeholder or a
+/// non-epoch value, not a run start.
+const MIN_EPOCH_MS: f64 = 1_600_000_000_000.0;
+/// How far ahead of the frame's own time a start may be (clock skew between host and message source).
+const MAX_FUTURE_MS: f64 = 60_000.0;
+/// How old a start may be before it needs a running tool's start to back it.
+const MAX_AGE_MS: f64 = 86_400_000.0;
+
+/// Derives the current run's start wall-clock timestamp on snapshot attach/resync. Takes the latest user (or any)
+/// message's time when it is a plausible epoch time (after [`MIN_EPOCH_MS`], at most [`MAX_FUTURE_MS`] after
+/// `frame_at`, and at most [`MAX_AGE_MS`] old unless a running tool started after it); else the earliest running
+/// tool's start; else a plausible, recent `job_started_at`; else `None`, so the clock counts from attach.
+fn snapshot_run_started_wall(
+    messages: &[Message],
+    tools: &[Tool],
+    job_started_at: Option<f64>,
+    frame_at: f64,
+) -> Option<f64> {
+    let known_now = frame_at > 0.0;
+    let plausible = |ts: f64| {
+        ts.is_finite() && ts >= MIN_EPOCH_MS && (!known_now || ts <= frame_at + MAX_FUTURE_MS)
+    };
+    let recent = |ts: f64| !known_now || frame_at - ts <= MAX_AGE_MS;
+    let tool_start = tools
+        .iter()
+        .filter(|tool| tool.status == ToolStatus::Running)
+        .filter_map(|tool| tool.data.started_at)
+        .filter(|&ts| plausible(ts))
+        .min_by(f64::total_cmp);
+    let message = messages
         .iter()
         .rev()
         .find(|m| m.role == "user" && m.timestamp.is_some())
         .and_then(|m| m.timestamp)
         .or_else(|| messages.iter().rev().find_map(|m| m.timestamp))
-        .or(job_started_at)
+        .filter(|&ts| plausible(ts));
+    match message {
+        Some(ts) if recent(ts) || tool_start.is_some_and(|tool| tool >= ts) => Some(ts),
+        _ => tool_start.or_else(|| job_started_at.filter(|&ts| plausible(ts) && recent(ts))),
+    }
 }
 
 /// Derives `session.wait_started_at` on snapshot attach/resync when waiting/resuming while not streaming:
@@ -320,5 +359,65 @@ pub(super) fn sync_wait_clock(store: &mut Store) {
         store.session.wait_started_at.get_or_insert(store.now);
     } else {
         store.session.wait_started_at = None;
+    }
+}
+
+#[cfg(test)]
+mod run_start_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    const NOW: f64 = 1_700_000_000_000.0;
+
+    fn user(timestamp: f64) -> Vec<Message> {
+        serde_json::from_value(json!([
+            { "id": "u1", "role": "user", "complete": true, "text": "go", "timestamp": timestamp }
+        ]))
+        .unwrap()
+    }
+
+    fn running(started_at: f64) -> Vec<Tool> {
+        serde_json::from_value(json!([
+            { "toolCallId": "t1", "toolName": "read", "status": "running", "text": "", "startedAt": started_at }
+        ]))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_non_epoch_message_time_falls_back_to_the_earliest_running_tool() {
+        let start = snapshot_run_started_wall(&user(1.0), &running(NOW - 12_000.0), None, NOW);
+        assert_eq!(start, Some(NOW - 12_000.0));
+    }
+
+    #[test]
+    fn an_implausible_start_with_nothing_to_back_it_is_none() {
+        // A placeholder, a time far in the future, and a stale job start are all rejected.
+        assert_eq!(snapshot_run_started_wall(&user(1.0), &[], None, NOW), None);
+        assert_eq!(
+            snapshot_run_started_wall(&user(NOW + 3_600_000.0), &[], None, NOW),
+            None
+        );
+        let two_days_ago = NOW - 2.0 * 86_400_000.0;
+        assert_eq!(
+            snapshot_run_started_wall(&[], &[], Some(two_days_ago), NOW),
+            None
+        );
+    }
+
+    #[test]
+    fn an_old_message_backed_by_a_running_tool_is_kept() {
+        let two_days_ago = NOW - 2.0 * 86_400_000.0;
+        let start = snapshot_run_started_wall(
+            &user(two_days_ago),
+            &running(two_days_ago + 1_000.0),
+            None,
+            NOW,
+        );
+        assert_eq!(start, Some(two_days_ago));
+        assert_eq!(
+            snapshot_run_started_wall(&user(two_days_ago), &[], None, NOW),
+            None
+        );
     }
 }

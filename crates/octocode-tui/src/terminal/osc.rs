@@ -22,12 +22,29 @@ pub fn title(text: &str) -> String {
     format!("\x1b]0;{clean}\x07")
 }
 
-/// OSC 9;4: the indeterminate tab progress (`busy`), or its removal.
-fn progress(busy: bool) -> &'static str {
-    if busy {
+/// How OSC 9;4 progress reaches the terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ProgressRoute {
+    /// Direct to the terminal (not inside tmux).
+    #[default]
+    Direct,
+    /// Inside tmux with `allow-passthrough` enabled: wrap in DCS passthrough.
+    TmuxPassthrough,
+    /// Inside tmux with `allow-passthrough` off: suppress (tmux drops bare OSC 9;4).
+    Suppressed,
+}
+
+/// OSC 9;4: the indeterminate tab progress (`busy`), or its removal, wrapped for tmux passthrough when enabled.
+pub fn progress(busy: bool, tmux_passthrough: bool) -> String {
+    let raw = if busy {
         "\x1b]9;4;3\x07"
     } else {
         "\x1b]9;4;0\x07"
+    };
+    if tmux_passthrough {
+        tmux_wrap(raw)
+    } else {
+        raw.to_string()
     }
 }
 
@@ -36,29 +53,51 @@ fn progress(busy: bool) -> &'static str {
 #[derive(Debug, Clone, Default)]
 pub struct ProgressIndicator {
     shown: bool,
+    tmux_passthrough: bool,
     last_write: Option<Instant>,
 }
 
 impl ProgressIndicator {
-    /// The bytes to write now for the wanted state, if any.
+    /// The bytes to write now for the wanted state, if any (direct to the terminal).
+    #[cfg(test)]
     pub fn update(&mut self, active: bool, now: Instant) -> Option<String> {
+        self.update_routed(active, ProgressRoute::Direct, now)
+    }
+
+    /// The bytes to write now for the wanted state and tmux route, if any.
+    pub fn update_routed(
+        &mut self,
+        active: bool,
+        route: ProgressRoute,
+        now: Instant,
+    ) -> Option<String> {
+        if route == ProgressRoute::Suppressed {
+            self.shown = false;
+            self.tmux_passthrough = false;
+            self.last_write = None;
+            return None;
+        }
+        let passthrough = route == ProgressRoute::TmuxPassthrough;
         if active {
             let due = self
                 .last_write
                 .is_none_or(|last| now.saturating_duration_since(last) >= PROGRESS_KEEPALIVE);
-            if self.shown && !due {
+            if self.shown && self.tmux_passthrough == passthrough && !due {
                 return None;
             }
             self.shown = true;
+            self.tmux_passthrough = passthrough;
             self.last_write = Some(now);
-            return Some(progress(true).to_string());
+            return Some(progress(true, passthrough));
         }
         if !self.shown {
             return None;
         }
+        let was_passthrough = self.tmux_passthrough;
         self.shown = false;
+        self.tmux_passthrough = false;
         self.last_write = None;
-        Some(progress(false).to_string())
+        Some(progress(false, was_passthrough))
     }
 
     /// Whether an indicator is on screen (exit must clear it).
@@ -122,6 +161,35 @@ mod tests {
             None
         );
         assert_eq!(indicator.next_in(start), None);
+        assert!(!indicator.is_shown());
+    }
+
+    #[test]
+    fn progress_wraps_for_tmux_passthrough_and_suppresses_when_disabled() {
+        let start = Instant::now();
+        let mut indicator = ProgressIndicator::default();
+        assert_eq!(
+            indicator.update_routed(true, ProgressRoute::Suppressed, start),
+            None
+        );
+        assert!(!indicator.is_shown());
+        assert_eq!(
+            indicator
+                .update_routed(true, ProgressRoute::TmuxPassthrough, start)
+                .as_deref(),
+            Some("\x1bPtmux;\x1b\x1b]9;4;3\x07\x1b\\")
+        );
+        assert!(indicator.is_shown());
+        assert_eq!(
+            indicator
+                .update_routed(
+                    false,
+                    ProgressRoute::TmuxPassthrough,
+                    start + Duration::from_millis(200)
+                )
+                .as_deref(),
+            Some("\x1bPtmux;\x1b\x1b]9;4;0\x07\x1b\\")
+        );
         assert!(!indicator.is_shown());
     }
 }

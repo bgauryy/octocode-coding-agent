@@ -58,7 +58,9 @@ fn the_status_has_spinner_detail_and_clock_without_a_row_of_its_own() {
     }));
     let (rows, height) = draw(&store, now, 80, 280.0, false);
     assert_eq!(height, 0, "the border holds the status");
-    assert_eq!(rows[1], "• Reading src/app.ts (12s)");
+    // Before the first token the model thinks: the smooth braille spinner, its third frame at 280 ms.
+    let frame = glyphs::set().spinner[2];
+    assert_eq!(rows[1], format!("{frame} Reading src/app.ts (12s)"));
 }
 
 /// Node paints the detail in the border `muted` (`StatusIndicator.renderInBorder`), never with the shimmer band its
@@ -94,11 +96,12 @@ fn the_spinner_is_hidden_for_the_first_200ms_but_keeps_its_cell() {
         .map(|w| w.started)
         .unwrap_or_else(Instant::now);
     let (rows, _) = draw(&store, started + Duration::from_millis(100), 60, 0.0, false);
-    assert_eq!(rows[1], "  Working (0s)");
+    // A clock under a second is not shown.
+    assert_eq!(rows[1], "  Working");
 }
 
 #[test]
-fn reduced_motion_shows_the_still_mark_and_no_focus_slows_the_spinner() {
+fn reduced_motion_and_no_focus_show_the_still_mark() {
     let (store, now) = working_store(3);
     let (rows, _) = draw(&store, now, 60, 280.0, true);
     assert_eq!(rows[1], "◐ Working (3s)");
@@ -106,17 +109,17 @@ fn reduced_motion_shows_the_still_mark_and_no_focus_slows_the_spinner() {
     let mut ctx = Ctx::new(&store, &theme, now, 280.0);
     ctx.focused = false;
     let view = ViewState::new();
-    // Unfocused, decoration steps on the 500 ms grid (next at 500) and indexes by 500 ms (step 0 = `·`).
+    // Unfocused, decoration holds still: only the clock asks for a frame, at its next turn.
     assert_eq!(
         WorkingRow.next_frame_in(&ctx, &view),
-        Some(Duration::from_millis(220))
+        Some(Duration::from_millis(500))
     );
     assert!(
-        status_text(&ctx, 60).starts_with("· "),
+        status_text(&ctx, 60).starts_with("◐ "),
         "{:?}",
         status_text(&ctx, 60)
     );
-    // Unfocused and reduced: only the clock asks for a frame, at its next turn.
+    // Unfocused and reduced: the same, the clock alone.
     let mut still = ctx;
     still.reduced_motion = true;
     assert_eq!(
@@ -551,19 +554,20 @@ fn the_status_sits_in_the_rule_and_shrinks_to_the_spinner_alone() {
     }));
     let theme = theme();
     let ctx = Ctx::new(&store, &theme, now, 280.0);
+    let frame = glyphs::set().spinner[2];
     let wide = border(&ctx, 50, 0).unwrap_or_default();
     assert!(
-        wide.starts_with("── • Reading src/app.ts (12s) ─"),
+        wide.starts_with(&format!("── {frame} Reading src/app.ts (12s) ─")),
         "{wide:?}"
     );
     // Too narrow for the label: the status is cut, the clock kept; then the spinner alone in the rule.
     let medium = border(&ctx, 20, 0).unwrap_or_default();
     assert!(
-        medium.starts_with("── • ") && medium.contains("(12s)"),
+        medium.starts_with(&format!("── {frame} ")) && medium.contains("(12s)"),
         "{medium:?}"
     );
     // Three columns: a short lead, then the spinner (`renderTopBorder`'s last branch).
-    assert_eq!(border(&ctx, 3, 0).as_deref(), Some("──•"));
+    assert_eq!(border(&ctx, 3, 0), Some(format!("──{frame}")));
     assert!(border(&ctx, 0, 0).is_none());
     // Idle: the plain rule draws.
     let idle = Store::new();
@@ -595,7 +599,8 @@ fn hidden_rows_show_as_an_overflow_label_that_keeps_the_spinner() {
         tight.contains(" ↑ 3 more ") && !tight.contains("Reading"),
         "{tight:?}"
     );
-    assert!(tight.starts_with("── • ─"), "{tight:?}");
+    let frame = glyphs::set().spinner[2];
+    assert!(tight.starts_with(&format!("── {frame} ─")), "{tight:?}");
 }
 
 #[test]
@@ -708,8 +713,9 @@ fn a_live_checklist_folds_its_counts_into_one_working_line() {
         .collect();
     // The generic `Working` gives way to the running step's label; the stopped row counts in no denominator.
     assert_eq!(rows[0], " ◐ 1/2 steps · Run release gates 7s");
-    assert_eq!(rows[1], "   └ ✓ Inspect modules");
-    assert_eq!(rows[2], "     ◐ Run release gates");
+    assert_eq!(rows[1], "   ├─ ✓ Inspect modules");
+    assert_eq!(rows[2], "   ├─ ◐ Run release gates");
+    assert_eq!(rows[3], "   └─ ⊘ Dropped idea");
     let all = rows.join("\n");
     assert_eq!(all.matches("7s").count(), 1, "{all}");
     assert_eq!(all.matches("steps").count(), 1, "{all}");
@@ -728,4 +734,57 @@ fn a_live_checklist_folds_its_counts_into_one_working_line() {
         .map(|span| span.content.as_ref())
         .collect();
     assert_eq!(text, "◐ 1/2 steps · Running command 7s");
+}
+
+#[test]
+fn live_agent_rows_below_collapse_the_border_to_a_summary() {
+    use crate::protocol::{AgentRow, AgentRowState, AgentsWidget, HostWidgets};
+    let (mut store, now) = working_store(12);
+    let (rows, _) = draw(&store, now, 80, 280.0, true);
+    assert_eq!(rows[1], "◐ Working (12s)");
+    let agent = |id: &str, state| AgentRow {
+        id: id.into(),
+        name: id.into(),
+        state,
+        detail: Some("Reading src/footer.rs".into()),
+        ..AgentRow::default()
+    };
+    store.status.apply_structured_widgets(HostWidgets {
+        agents: Some(AgentsWidget {
+            rows: vec![
+                agent("a", AgentRowState::Running),
+                agent("b", AgentRowState::Waiting),
+                agent("c", AgentRowState::Done),
+            ],
+            ..AgentsWidget::default()
+        }),
+        delivery: None,
+    });
+    // The main run only waits on its model: the border names the agents it waits on, never a count of zero done.
+    let (rows, _) = draw(&store, now, 80, 280.0, true);
+    assert_eq!(rows[1], "◐ Waiting on 2 agents (12s)");
+    store.status.working_message = Some(MODEL_WAIT.to_string());
+    store.session.footer.state.checklist = vec![crate::protocol::ChecklistItem {
+        kind: crate::protocol::ChecklistKind::Subagent,
+        ..checklist_step("a", "a", UiState::Running)
+    }];
+    let (rows, _) = draw(&store, now, 80, 280.0, true);
+    assert_eq!(rows[1], "◐ Waiting on 2 agents (12s)");
+    assert!(!rows.join("\n").contains("0/1"), "{rows:?}");
+    // A named action of the main run keeps its words; the agents widget lists the agents.
+    store.status.working_message = Some("Running command".to_string());
+    let (rows, _) = draw(&store, now, 80, 280.0, true);
+    assert_eq!(rows[1], "◐ Running command (12s)");
+    store.status.working_message = None;
+    store.session.footer.state.checklist.clear();
+    // Rows that are all settled list nothing live: the border keeps its own words.
+    store.status.apply_structured_widgets(HostWidgets {
+        agents: Some(AgentsWidget {
+            rows: vec![agent("c", AgentRowState::Done)],
+            ..AgentsWidget::default()
+        }),
+        delivery: None,
+    });
+    let (rows, _) = draw(&store, now, 80, 280.0, true);
+    assert_eq!(rows[1], "◐ Working (12s)");
 }

@@ -33,7 +33,7 @@ fn run(case: &Value) -> Value {
     match apply_edits(&normalized, &edits, path) {
         Ok(applied) => json!({
             "occurrences": occurrences,
-            "baseContent": string(&applied.base_content),
+            "baseContent": string(&normalized),
             "newContent": string(&applied.new_content),
             "replacements": applied.replacements.iter().map(|r| json!({
                 "matchIndex": r.match_index,

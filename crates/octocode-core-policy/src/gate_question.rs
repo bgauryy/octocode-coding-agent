@@ -168,29 +168,32 @@ fn plan_tool(tool: &str, input: &Value, facts: &PlanToolFacts) -> Result<GateAns
         ))
     };
     if facts.native {
-        let command = if tool == "bash" {
-            Some(input.clone())
-        } else if tool == "notify" {
-            shell::notify_command(input).map(|command| serde_json::json!({ "command": command }))
-        } else {
-            None
+        let may_run_bash = |shell_call: &Value| match (&facts.env_names, facts.cd_path) {
+            (Some(names), cd_path) => {
+                shell::with_environment(names, cd_path.unwrap_or(false), || {
+                    shell::plan_may_run_bash(shell_call)
+                })
+            }
+            (None, _) => shell::plan_may_run_bash(shell_call),
         };
-        if let Some(shell_call) = command {
-            let reads = match (&facts.env_names, facts.cd_path) {
-                (Some(names), cd_path) => {
-                    shell::with_environment(names, cd_path.unwrap_or(false), || {
-                        shell::plan_may_run_bash(&shell_call)
-                    })
-                }
-                (None, _) => shell::plan_may_run_bash(&shell_call),
+        if tool == "bash" {
+            return if may_run_bash(input) {
+                Ok(GateAnswer::allow())
+            } else {
+                blocked()
             };
+        }
+        if tool == "notify" {
+            let reads = shell::notify_commands(input)
+                .into_iter()
+                .all(|command| may_run_bash(&serde_json::json!({ "command": command })));
             return if reads {
                 Ok(GateAnswer::allow())
             } else {
                 blocked()
             };
         }
-        if tool == "notify" || shell::plan_native_read(tool, input) {
+        if shell::plan_native_read(tool, input) {
             return Ok(GateAnswer::allow());
         }
     }
@@ -456,9 +459,71 @@ mod tests {
             allow
         );
         assert_eq!(plan("notify", &json!({}), true, false, false), allow);
+        assert_eq!(
+            plan(
+                "notify",
+                &json!({
+                    "op": "on",
+                    "items": [
+                        { "event": "check.result", "filter": { "command": "ls" } },
+                        { "event": "check.result", "filter": { "command": "git status" } },
+                    ]
+                }),
+                true,
+                false,
+                false
+            ),
+            allow
+        );
+        assert_eq!(
+            plan("configuration", &json!({ "op": "list" }), true, false, false),
+            allow
+        );
+        assert_eq!(
+            plan(
+                "configuration",
+                &json!({ "op": "get", "id": "theme" }),
+                true,
+                false,
+                false
+            ),
+            allow
+        );
+        assert_eq!(
+            plan("coordinate", &json!({ "action": "list" }), true, false, false),
+            allow
+        );
+        assert_eq!(
+            plan(
+                "coordinate",
+                &json!({ "action": "changes" }),
+                true,
+                false,
+                false
+            ),
+            allow
+        );
+        assert_eq!(plan("models", &json!({}), true, false, false), allow);
+        assert_eq!(
+            plan("models", &json!({ "check": false }), true, false, false),
+            allow
+        );
         for (tool, input) in [
             ("memory", json!({})),
             ("memory", json!({ "op": "set" })),
+            ("configuration", json!({ "op": "set", "id": "theme", "value": "dark" })),
+            ("coordinate", json!({ "action": "lock", "paths": ["a.ts"] })),
+            ("models", json!({ "check": true })),
+            (
+                "notify",
+                json!({
+                    "op": "on",
+                    "items": [
+                        { "event": "check.result", "filter": { "command": "ls" } },
+                        { "event": "check.result", "filter": { "command": "touch a.txt" } },
+                    ]
+                }),
+            ),
             ("archive", json!({ "op": null })),
             ("backlog", json!({ "op": "set" })),
             ("file", json!({})),

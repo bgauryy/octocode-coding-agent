@@ -347,6 +347,6 @@ describe("agent-tally stopped counts", () => {
 			failed: 1,
 			mergeReady: 2,
 		});
-		expect(mergeReadyNotice("b", "stopped")).toContain("⊘ b stopped · ref kept");
+		expect(mergeReadyNotice("b", "stopped")).toContain("▲ b stopped · partial commits saved");
 	});
 });

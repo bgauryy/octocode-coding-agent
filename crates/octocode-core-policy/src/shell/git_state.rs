@@ -6,29 +6,41 @@
 
 use super::tables::{LISTS, TABLES};
 use super::words::{base, mask, split_separators, unhide, words};
+use crate::static_regex;
 use regex::Regex;
 use std::sync::LazyLock;
 
 const DRY_RUN: &[&str] = &["-n", "--dry-run"];
 const WORKTREE_ADD: &str = "git worktree add";
 
-static BODY: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new("^\u{2}(\\d+)$").ok());
-static SHELL_SCRIPT_FLAG: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^-[a-zA-Z]*c[a-zA-Z]*$").ok());
-static SHELL_STDIN_FLAG: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^-[a-zA-Z]*s").ok());
-static OPTION_VALUE: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^(?:[-+][oO]|\d*(?:<<<|<|>>?|&>))$").ok());
-static SIGNED: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^[-+]").ok());
-static REDIRECTION: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^\d*[<>&]").ok());
+static BODY: LazyLock<Regex> = LazyLock::new(|| static_regex("^\u{2}(\\d+)$"));
+static SHELL_SCRIPT_FLAG: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^-[a-zA-Z]*c[a-zA-Z]*$"));
+static SHELL_STDIN_FLAG: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^-[a-zA-Z]*s"));
+static OPTION_VALUE: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^(?:[-+][oO]|\d*(?:<<<|<|>>?|&>))$"));
+static SIGNED: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^[-+]"));
+static REDIRECTION: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^\d*[<>&]"));
 
-fn is(re: &LazyLock<Option<Regex>>, text: &str) -> bool {
-    re.as_ref().is_some_and(|re| re.is_match(text))
+fn is(re: &LazyLock<Regex>, text: &str) -> bool {
+    re.is_match(text)
+}
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = (
+        &*BODY,
+        &*SHELL_SCRIPT_FLAG,
+        &*SHELL_STDIN_FLAG,
+        &*OPTION_VALUE,
+        &*SIGNED,
+        &*REDIRECTION,
+    );
 }
 
 fn body_index(token: &str) -> Option<usize> {
-    BODY.as_ref()?
-        .captures(token)?
+    BODY.captures(token)?
         .get(1)?
         .as_str()
         .parse()

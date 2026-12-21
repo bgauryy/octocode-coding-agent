@@ -133,6 +133,8 @@ export async function findErrors(
 	// in the bounded search worker, never on this thread.
 	const batch: Array<{ session: string; results: ToolResult[] }> = [];
 	let batched = 0;
+	let batchedResults = 0;
+	const MAX_BATCH_RESULTS = 10_000;
 	const flush = async (): Promise<void> => {
 		if (batch.length === 0) return;
 		const errors = batch.flatMap(({ results }) =>
@@ -157,6 +159,7 @@ export async function findErrors(
 		}
 		batch.length = 0;
 		batched = 0;
+		batchedResults = 0;
 	};
 	for (const session of sessions) {
 		signal?.throwIfAborted();
@@ -242,7 +245,8 @@ export async function findErrors(
 			// A transcript that cannot be read to its end keeps what was counted before the failure.
 		}
 		batch.push({ session: session.id, results });
-		if (!filter || batched >= FILTER_BATCH_CHARS) await flush();
+		batchedResults += results.length;
+		if (!filter || batched >= FILTER_BATCH_CHARS || batchedResults >= MAX_BATCH_RESULTS) await flush();
 	}
 	await flush();
 	attachEmitted(

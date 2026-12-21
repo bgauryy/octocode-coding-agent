@@ -33,6 +33,14 @@
 		"CHANGELOG.md"
 	],
 	"octocodeRelease": {
+		"platforms": [
+			"darwin-arm64",
+			"darwin-x64",
+			"linux-arm64",
+			"linux-x64",
+			"win32-arm64",
+			"win32-x64"
+		],
 		"runtime": [
 			"@huggingface/transformers",
 			"@octocodeai/octocode-browser-tools",
@@ -82,7 +90,6 @@
 		"croner": "^11.0.1",
 		"cross-spawn": "^7.0.6",
 		"diff": "^9.0.0",
-		"grok-mermaid": "^0.2.3",
 		"highlight.js": "^11.12.0",
 		"hosted-git-info": "^10.1.1",
 		"ignore": "^7.0.16",
@@ -116,6 +123,7 @@
 		"@types/semver": "^7.8.0",
 		"@types/ws": "^8.18.2",
 		"@vitest/coverage-v8": "^5.1.1",
+		"grok-mermaid": "^0.2.3",
 		"highlight.js-browser": "npm:highlight.js@11.12.0",
 		"marked": "^18.2.1",
 		"shx": "^0.4.0",

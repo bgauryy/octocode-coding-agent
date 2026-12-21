@@ -123,7 +123,7 @@ export function registerBashTool(
 	};
 	const onExit = (job: BashJob, exit: JobExit) => {
 		showJobs();
-		rows.end(job, exit);
+		void rows.end(job, exit);
 		// Reported at session_shutdown already, while the session could still record it.
 		if (reportedAtShutdown.has(job)) return;
 		if (job.verification) job.verification = finishVerification(job.verification, exit, job);
@@ -245,7 +245,7 @@ export function registerBashTool(
 					if (verification) verification.startedAt = job.startedAt;
 					if (params.wake === false) unawaited.add(job.id);
 					try {
-						rows.record(job, owner.agent);
+						await rows.record(job, owner.agent);
 					} catch (error) {
 						// A job nothing can find or join is stopped rather than left running unseen.
 						jobs.stop(job.id, "run end");

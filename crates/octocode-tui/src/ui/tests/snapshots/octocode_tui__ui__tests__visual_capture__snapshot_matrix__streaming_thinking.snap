@@ -22,5 +22,5 @@ expression: text
 |╭─── ◐ Thinking · ~27 tok (2s) ────────────────────────────────────────────────────────────────────╮|
 |│                                                                                                  │|
 |╰──────────────────────────────────────────────────────────────────────────────────────────────────╯|
-|~/…/crates/octocode-tui ⎇ main · workspace     ctx ▰▱▱▱▱▱▱▱ 12% · 8.9k tok · 33% cached     Σ ≈$0.42|
-|◐ working · demo-model:medium · demo                        demo mode · /model · /resume · … /status|
+| ~/…/crates/octocode-tui ⎇ main · workspace    ctx ▰▱▱▱▱▱▱▱ 12% · 8.9k tok · 33% cached    Σ ≈$0.42|
+| ◐ working · demo-model:medium · demo                      demo mode · /model · /resume · … /status|

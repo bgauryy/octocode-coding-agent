@@ -4,7 +4,7 @@
 use crate::follow::Hint;
 use crate::normalize::str_at;
 use crate::redact::redact_value;
-use crate::text::{append_preview_text, message_text};
+use crate::text::{PREVIEW_CHARS, append_preview_text, message_text};
 use octocode_core_session::js_json::utf16_len;
 use octocode_core_session::secret_stream;
 use serde_json::{Map, Value, json};
@@ -18,6 +18,7 @@ struct WireBlock {
     /// Raw text length the view has, in UTF-16 units.
     raw: usize,
     text: String,
+    text_utf16_len: usize,
     previewed: bool,
 }
 
@@ -27,12 +28,29 @@ impl WireBlock {
             pending: String::new(),
             raw: 0,
             text: String::new(),
+            text_utf16_len: 0,
             previewed: false,
         }
     }
 
     fn release(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if !self.previewed {
+            let added = utf16_len(text);
+            if self.text_utf16_len + added <= PREVIEW_CHARS {
+                self.text.push_str(text);
+                self.text_utf16_len += added;
+                return;
+            }
+        }
         if let Some((next, previewed)) = append_preview_text(&self.text, self.previewed, text) {
+            self.text_utf16_len = if next.is_ascii() {
+                next.len()
+            } else {
+                utf16_len(&next)
+            };
             self.text = next;
             self.previewed = previewed;
         }
@@ -185,7 +203,7 @@ fn append(event: &Value, blocks: &mut Blocks, hint: &Hint) -> Append {
     if released.is_empty() {
         return Append::Held;
     }
-    let length = utf16_len(&block.text);
+    let length = block.text_utf16_len;
     block.release(&released);
     let full = display.and_then(|display| display.get("full"));
     if block.previewed && full.is_none() {

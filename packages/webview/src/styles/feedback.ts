@@ -1,3 +1,7 @@
+import { DARK_THEME_TOKENS } from "@octocodeai/octocode-contracts";
+
+const DARK = DARK_THEME_TOKENS.vars;
+
 /** Loaders and run state, file edit diffs, the terminal transcript and print styles. */
 export const FEEDBACK_CSS = `/* Loaders and run state */
 .spinner { display: inline-block; flex-shrink: 0; border: 2px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; border-radius: 50%; animation: spin .7s linear infinite; }
@@ -37,29 +41,45 @@ export const FEEDBACK_CSS = `/* Loaders and run state */
 .diff-hunk { color: var(--tool); background: var(--surface-2); }
 .diff-meta { color: var(--text-3); }
 
+/* Canonical semantic state glyphs & badges */
+.status-glyph { display: inline-flex; align-items: center; justify-content: center; font-family: var(--mono); line-height: 1; flex-shrink: 0; }
+.status-badge { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); font-weight: 500; }
+.status-badge.status-pending, .status-glyph.status-pending { color: var(--state-pending); }
+.status-badge.status-running, .status-glyph.status-running { color: var(--state-running); }
+.status-badge.status-done, .status-glyph.status-done { color: var(--state-done); }
+.status-badge.status-stopped, .status-glyph.status-stopped { color: var(--state-stopped); opacity: .78; }
+.status-badge.status-failed, .status-glyph.status-failed { color: var(--state-failed); }
+.status-badge.status-not-run, .status-glyph.status-not-run { color: var(--state-not-run); }
+
 /* Terminal transcript: dark in both themes, like the terminal it mirrors */
-.terminal { position: relative; display: grid; overflow: hidden; border: 1px solid #30363d; border-radius: var(--radius-lg); background: #0d1117; color: #e6edf3; box-shadow: var(--shadow-md); --term-dim: #8b949e; --term-accent: #c084fc; --term-ok: #56d364; --term-bad: #ff6b6b; --term-warn: #f2c14e; }
-.terminal-bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; border-bottom: 1px solid #21262d; background: #161b22; color: var(--term-dim); font-size: var(--fs-xs); }
+.terminal { position: relative; display: grid; overflow: hidden; border: 1px solid ${DARK["--border"]}; border-radius: var(--radius-lg); background: ${DARK["--bg"]}; color: ${DARK["--text"]}; box-shadow: var(--shadow-md); --term-dim: ${DARK["--text-3"]}; --term-accent: ${DARK["--accent"]}; --term-ok: ${DARK["--success"]}; --term-bad: ${DARK["--danger"]}; --term-warn: ${DARK["--warning"]}; --term-stopped: ${DARK["--text-2"]}; }
+.terminal-bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; border-bottom: 1px solid ${DARK["--border-soft"]}; background: ${DARK["--surface"]}; color: var(--term-dim); font-size: var(--fs-xs); }
 .terminal-bar .btn-ghost { color: var(--term-dim); }
-.terminal-bar .btn-ghost:hover:not(:disabled) { background: #21262d; color: #e6edf3; }
-.terminal-bar .btn[aria-pressed=true] { background: #1a1426; border-color: #3b2a5c; color: var(--term-accent); }
+.terminal-bar .btn-ghost:hover:not(:disabled) { background: ${DARK["--surface-3"]}; color: ${DARK["--text"]}; }
+.terminal-bar .btn[aria-pressed=true] { background: ${DARK["--accent-soft"]}; border-color: ${DARK["--accent-line"]}; color: var(--term-accent); }
 .terminal-title { margin-right: auto; font-family: var(--mono); }
 .terminal-dots { display: inline-flex; gap: 6px; margin-right: 6px; }
-.terminal-dots span { width: 10px; height: 10px; border-radius: 50%; background: #30363d; }
-.terminal-dots span:nth-child(1) { background: #ff6b6b; } .terminal-dots span:nth-child(2) { background: #f2c14e; } .terminal-dots span:nth-child(3) { background: #56d364; }
-.terminal-body { display: grid; gap: 14px; margin: 0; padding: 14px 16px 18px; max-height: min(60vh, 560px); overflow: auto; font: 12.5px/1.6 var(--mono); }
+.terminal-dots span { width: 10px; height: 10px; border-radius: 50%; background: ${DARK["--border"]}; }
+.terminal-dots span:nth-child(1) { background: ${DARK["--danger"]}; } .terminal-dots span:nth-child(2) { background: ${DARK["--warning"]}; } .terminal-dots span:nth-child(3) { background: ${DARK["--success"]}; }
+.terminal-body { display: grid; align-content: start; gap: 14px; margin: 0; padding: 14px 16px 18px; max-height: min(60vh, 560px); overflow: auto; list-style: none; font: 12.5px/1.6 var(--mono); }
 .terminal-body:focus-visible { outline-offset: -2px; }
-.terminal-entry { display: grid; gap: 4px; }
-.terminal-prompt { display: flex; align-items: baseline; gap: 8px; }
-.prompt-symbol { color: var(--term-accent); font-weight: 700; }
-.terminal-command { color: #e6edf3; font-weight: 600; }
-.terminal-status { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--term-dim); font-size: var(--fs-xs); }
+.terminal-entry { display: grid; gap: 4px; min-width: 0; }
+.terminal-prompt { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.prompt-symbol { flex-shrink: 0; color: var(--term-accent); font-weight: 700; }
+.terminal-command { min-width: 0; overflow-wrap: anywhere; color: ${DARK["--text"]}; font-weight: 600; }
+.terminal-status { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--term-dim); font-size: var(--fs-xs); }
+.terminal-entry .status-glyph { color: inherit; }
+.status-pending .terminal-status { color: var(--term-dim); }
 .status-done .terminal-status { color: var(--term-ok); }
+.status-stopped .terminal-status { color: var(--term-stopped); opacity: .78; }
+.status-stopped .prompt-symbol { color: var(--term-stopped); opacity: .78; }
 .status-failed .terminal-status { color: var(--term-bad); }
 .status-failed .prompt-symbol { color: var(--term-bad); }
+.status-not-run .terminal-status { color: var(--term-warn); }
+.status-not-run .prompt-symbol { color: var(--term-warn); }
 .status-running .terminal-status { color: var(--term-accent); }
 .terminal-entry .fold > summary { color: inherit; }
-.terminal-output { margin: 0; padding-left: 18px; color: #c9d1d9; white-space: pre; }
+.terminal-output { margin: 0; padding-left: 18px; color: #c9d1d9; white-space: pre; overflow-x: auto; }
 .terminal-body.is-wrapped .terminal-output { white-space: pre-wrap; overflow-wrap: anywhere; }
 .terminal-empty { place-items: center; padding: 48px 16px; text-align: center; font-family: var(--font); }
 .terminal-muted { color: var(--term-dim); font-size: var(--fs-sm); }

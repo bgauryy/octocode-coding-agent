@@ -90,6 +90,16 @@ describe("OutputAccumulator smart trim", () => {
 		expect(line.endsWith("…")).toBe(true);
 	});
 
+	it("retains both early errors and late failure summaries when more than 64 elided errors occur", () => {
+		const chunks: string[] = [numbered(1, 200)];
+		for (let i = 1; i <= 100; i++) chunks.push(`compiler error E${i}\n`);
+		chunks.push("FAILED summary: 100 tests failed\n");
+		chunks.push(numbered(302, 2000));
+		const snapshot = accumulate(chunks);
+		expect(snapshot.content).toContain("compiler error E1");
+		expect(snapshot.content).toContain("FAILED summary: 100 tests failed");
+	});
+
 	it("does not salvage when the output is not trimmed", () => {
 		const snapshot = accumulate(["ok\nerror: boom\nok\n"]);
 		expect(snapshot.truncation.truncated).toBe(false);
@@ -130,5 +140,18 @@ describe("OutputAccumulator smart trim", () => {
 	it("leaves plain accumulators alone", () => {
 		const snapshot = accumulate(["same\n".repeat(10)], { smartTrim: false });
 		expect(snapshot.content).toBe("same\n".repeat(10));
+	});
+
+	it("skips benign zero-error summary lines while keeping mixed failure summaries", () => {
+		const snapshot = accumulate([
+			numbered(1, 200),
+			"Found 0 errors.\nTest Suites: 0 failed, 12 passed\nerror TS2322: bad type\nTests: 2 failed, 10 passed, 0 errors\n",
+			numbered(205, 1000),
+		]);
+		expect(snapshot.truncation.truncated).toBe(true);
+		expect(snapshot.content).not.toContain("Found 0 errors.");
+		expect(snapshot.content).not.toContain("0 failed, 12 passed");
+		expect(snapshot.content).toContain("error TS2322: bad type");
+		expect(snapshot.content).toContain("Tests: 2 failed, 10 passed, 0 errors");
 	});
 });

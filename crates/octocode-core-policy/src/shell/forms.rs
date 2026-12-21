@@ -4,6 +4,7 @@
 
 use super::tables::TABLES;
 use super::words::{base, is_wrapper};
+use crate::static_regex;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -32,13 +33,13 @@ pub(crate) fn operands_of(words: &[Word]) -> Vec<Word> {
     operands
 }
 
+static SCRIPT_FLAG: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^-[a-zA-Z]*c$"));
+
 /// The script after `-c` (also `-lc`, `-ec`), when it is a plain literal.
 pub(crate) fn script_of(words: &[Word]) -> Option<Word> {
-    static FLAG: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^-[a-zA-Z]*c$").ok());
-    let flag = words.iter().position(|w| {
-        w.as_deref()
-            .is_some_and(|w| FLAG.as_ref().is_some_and(|re| re.is_match(w)))
-    })?;
+    let flag = words
+        .iter()
+        .position(|w| w.as_deref().is_some_and(|w| SCRIPT_FLAG.is_match(w)))?;
     Some(words.get(flag + 1).cloned().flatten())
 }
 
@@ -73,17 +74,15 @@ pub(crate) fn git_command(rest: &[Word]) -> (Word, Vec<Word>) {
     (sub, operands)
 }
 
-static GIT_CONFIG_READS: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"^(?:-l|--list|--get(?:-all|-regexp|-urlmatch|-color(?:bool)?)?|--show-(?:origin|scope)|--name-only|--type=.*|-z|--null)$").ok()
+static GIT_CONFIG_READS: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r"^(?:-l|--list|--get(?:-all|-regexp|-urlmatch|-color(?:bool)?)?|--show-(?:origin|scope)|--name-only|--type=.*|-z|--null)$")
 });
-static GIT_CONFIG_WRITE_FLAGS: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"^(?:--(?:unset|unset-all|add|replace-all|edit|remove-section|rename-section)|-e)$")
-        .ok()
+static GIT_CONFIG_WRITE_FLAGS: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r"^(?:--(?:unset|unset-all|add|replace-all|edit|remove-section|rename-section)|-e)$")
 });
 
-fn re_matches(re: &LazyLock<Option<Regex>>, word: &Word) -> bool {
-    word.as_deref()
-        .is_some_and(|w| re.as_ref().is_some_and(|re| re.is_match(w)))
+fn re_matches(re: &LazyLock<Regex>, word: &Word) -> bool {
+    word.as_deref().is_some_and(|w| re.is_match(w))
 }
 
 /// Whether `git config` writes: any form but a read flag or a single key.
@@ -124,11 +123,12 @@ pub(crate) fn scripted_files(words: &[Word], script_option: &Regex) -> Vec<Word>
     }
 }
 
+static AWK_NAME: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"awk$|^g?awk-[0-9.]+$|^mawk-"));
+
 /// The words of an awk call, or `None` when `name` runs no awk.
 pub(crate) fn awk_words<'a>(name: &str, rest: &'a [Word]) -> Option<&'a [Word]> {
-    static AWK: LazyLock<Option<Regex>> =
-        LazyLock::new(|| Regex::new(r"awk$|^g?awk-[0-9.]+$|^mawk-").ok());
-    let is_awk = |word: &str| AWK.as_ref().is_some_and(|re| re.is_match(word));
+    let is_awk = |word: &str| AWK_NAME.is_match(word);
     if is_awk(name) {
         return Some(rest);
     }
@@ -272,19 +272,33 @@ pub(crate) fn git_input_index_only(args: &[Word], input: &RunInput) -> bool {
     name == "rm" && has(options, "--cached") && !options.iter().any(|w| holds_input(input, w))
 }
 
+static PYTHON_CODE_FLAG: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^-[a-zA-Z]*c$"));
+static PERL_CODE_FLAG: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^-[a-zA-Z]*[eE]$"));
+static RUBY_CODE_FLAG: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^-[a-zA-Z]*e$"));
+static NODE_CODE_FLAG: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^(?:-[pe]{1,2}|--eval|--print)$"));
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = (
+        &*SCRIPT_FLAG,
+        &*GIT_CONFIG_READS,
+        &*GIT_CONFIG_WRITE_FLAGS,
+        &*AWK_NAME,
+        &*PYTHON_CODE_FLAG,
+        &*PERL_CODE_FLAG,
+        &*RUBY_CODE_FLAG,
+        &*NODE_CODE_FLAG,
+    );
+}
+
 /// Interpreters whose code can come from the command line or standard input, by the flag that takes it.
 fn code_flag(family: &str, word: &str) -> bool {
-    static PYTHON: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^-[a-zA-Z]*c$").ok());
-    static PERL: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^-[a-zA-Z]*[eE]$").ok());
-    static RUBY: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^-[a-zA-Z]*e$").ok());
-    static NODE: LazyLock<Option<Regex>> =
-        LazyLock::new(|| Regex::new(r"^(?:-[pe]{1,2}|--eval|--print)$").ok());
-    let re = |r: &LazyLock<Option<Regex>>| r.as_ref().is_some_and(|re| re.is_match(word));
     match family {
-        "python" => re(&PYTHON),
-        "perl" => re(&PERL),
-        "ruby" => re(&RUBY),
-        "node" | "nodejs" => re(&NODE),
+        "python" => PYTHON_CODE_FLAG.is_match(word),
+        "perl" => PERL_CODE_FLAG.is_match(word),
+        "ruby" => RUBY_CODE_FLAG.is_match(word),
+        "node" | "nodejs" => NODE_CODE_FLAG.is_match(word),
         "deno" => word == "eval",
         "php" => word == "-r",
         "lua" => word == "-e",

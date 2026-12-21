@@ -26,7 +26,28 @@ impl PickSource for CommandsSource {
     }
 
     fn entries(&self, ctx: &Ctx<'_>, query: &str) -> Option<Vec<Entry>> {
-        let rows = menu_commands(ctx.store);
+        let catalog = menu_commands(ctx.store);
+        let fallback: Vec<super::super::command_menu::MenuCommand> = if catalog.is_empty() {
+            crate::ui::popup::FALLBACK_COMMANDS
+                .iter()
+                .enumerate()
+                .map(|(idx, &(name, desc))| super::super::command_menu::MenuCommand {
+                    index: idx,
+                    name: name.to_string(),
+                    label: name.to_string(),
+                    aliases: Vec::new(),
+                    detail: desc.to_string(),
+                    skill: false,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let rows: &[super::super::command_menu::MenuCommand] = if catalog.is_empty() {
+            &fallback
+        } else {
+            catalog.as_slice()
+        };
         let order: Vec<usize> = if query.is_empty() {
             (0..rows.len()).collect()
         } else {
@@ -96,11 +117,14 @@ impl PickSource for CommandsSource {
     }
 
     fn confirm(&mut self, id: usize, store: &Store) -> Vec<Action> {
-        store
-            .session
-            .commands
-            .get(id)
-            .map(|entry| Action::Editor(EditorAction::SetText(format!("/{} ", entry.name))))
+        let name = if store.session.commands.is_empty() {
+            crate::ui::popup::FALLBACK_COMMANDS
+                .get(id)
+                .map(|&(name, _)| name)
+        } else {
+            store.session.commands.get(id).map(|entry| entry.name.as_str())
+        };
+        name.map(|name| Action::Editor(EditorAction::SetText(format!("/{name} "))))
             .into_iter()
             .collect()
     }

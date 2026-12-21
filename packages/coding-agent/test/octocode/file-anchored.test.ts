@@ -110,10 +110,31 @@ describe("optional anchored edit adapter", () => {
 		).toThrow(/stale/);
 		const conflict = fixture("a\nb\na\n");
 		const query = conflict.edit(1, "a", "A");
-		query.edits.push({ ...query.edits[0], line: 3 });
+		query.edits.push({ ...query.edits[0], line: 1, newText: "B" });
 		const resolved = resolveAnchoredEdits(query, conflict.bytes, conflict.guard, conflict.file);
 		expect(() => applyEditsToNormalizedContent(conflict.bytes.toString(), resolved.edits!, conflict.file)).toThrow(
 			/overlap/,
+		);
+	});
+
+	it("coalesces disjoint anchored edits whose widened context windows overlap, and disambiguates self-overlapping lines", () => {
+		const disjoint = fixture("a\nb\na\n");
+		const query = disjoint.edit(1, "a", "A1");
+		query.edits.push({ ...query.edits[0], line: 3, newText: "A3" });
+		const resolved = resolveAnchoredEdits(query, disjoint.bytes, disjoint.guard, disjoint.file);
+		expect(applyEditsToNormalizedContent(disjoint.bytes.toString(), resolved.edits!, disjoint.file).newContent).toBe(
+			"A1\nb\nA3\n",
+		);
+
+		const selfOverlap = fixture("b\na\na\na\n");
+		const tail = resolveAnchoredEdits(
+			selfOverlap.edit(4, "a", "LAST"),
+			selfOverlap.bytes,
+			selfOverlap.guard,
+			selfOverlap.file,
+		);
+		expect(applyEditsToNormalizedContent(selfOverlap.bytes.toString(), tail.edits!, selfOverlap.file).newContent).toBe(
+			"b\na\na\nLAST\n",
 		);
 	});
 

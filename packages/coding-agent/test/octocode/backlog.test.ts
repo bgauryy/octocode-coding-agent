@@ -779,13 +779,13 @@ describe("backlog tool", () => {
 		const t = setup();
 		const ctx = fakeCtx({ cwd: t.cwd });
 		await t.call({ op: "add", items: [{ why: "Required work", title: "one", goal: "it works", state: "todo" }] }, ctx);
-		expect(ctx.ui.statuses.get("octocode-backlog")).toBe("/web · backlogs & activity · 1 todo");
+		expect(ctx.ui.statuses.get("octocode-backlog")).toBe("tasks: 1 todo");
 		await t.call({ op: "claim", id: "B1" }, ctx);
-		expect(ctx.ui.statuses.get("octocode-backlog")).toBe("/web · backlogs & activity · 1 ongoing");
+		expect(ctx.ui.statuses.get("octocode-backlog")).toBe("tasks: 1 active");
 		// Items live on the board (`/backlog`), not in a widget under the editor.
 		expect(ctx.ui.widgets.has("octocode-backlog")).toBe(false);
 		await t.call({ op: "done", id: "B1", completion: completed(), note: "ok" }, ctx);
-		expect(ctx.ui.statuses.get("octocode-backlog")).toBe("/web · backlogs & activity");
+		expect(ctx.ui.statuses.get("octocode-backlog")).toBeUndefined();
 		expect(rendered(t.tool.renderCall({ op: "done", id: "B1" }, theme, {}))).toBe("○ Backlog(done B1)");
 		// A call stored before the tool was split (`op` update with a state) still draws as it did.
 		expect(rendered(t.tool.renderCall({ op: "update", id: "B1", state: "done" }, theme, {}))).toBe(
@@ -829,18 +829,16 @@ describe("backlog tool", () => {
 });
 
 describe("backlog status", () => {
-	it("names every open state and keeps the web hint when there are no open items", () => {
-		expect(countsText(itemCounts({ ongoing: 2, todo: 4, backlog: 1, done: 9 }))).toBe(
-			"/web · backlogs & activity · 2 ongoing · 4 todo · 1 backlog",
-		);
-		expect(countsText(itemCounts({ ongoing: 0, todo: 0, backlog: 0, done: 3 }))).toBe("/web · backlogs & activity");
+	it("shows concise active/todo counts and clears when no actionable items exist", () => {
+		expect(countsText(itemCounts({ ongoing: 2, todo: 4, backlog: 1, done: 9 }))).toBe("tasks: 2 active · 4 todo");
+		expect(countsText(itemCounts({ ongoing: 0, todo: 0, backlog: 3, done: 3 }))).toBe("");
 	});
 
-	it("shows the web workspace hint at session start before any item exists", async () => {
+	it("stays quiet at session start before any actionable item exists", async () => {
 		const t = setup();
 		const ctx = fakeCtx({ cwd: t.cwd });
 		await t.emit("session_start", {}, ctx);
-		expect(ctx.ui.statuses.get("octocode-backlog")).toBe("/web · backlogs & activity");
+		expect(ctx.ui.statuses.get("octocode-backlog")).toBeUndefined();
 	});
 
 	it("gives RPC clients the same status text and clears it when the database becomes unreadable", async () => {
@@ -848,7 +846,7 @@ describe("backlog status", () => {
 		const rpc = fakeCtx({ cwd: t.cwd, mode: "rpc" });
 		await t.call({ op: "add", items: [{ why: "Required work", title: "one", goal: "it works", state: "todo" }] }, rpc);
 		await t.call({ op: "claim", id: "B1" }, rpc);
-		expect(rpc.ui.statuses.get("octocode-backlog")).toBe("/web · backlogs & activity · 1 ongoing");
+		expect(rpc.ui.statuses.get("octocode-backlog")).toBe("tasks: 1 active");
 		expect(rpc.ui.widgets.has("octocode-backlog")).toBe(false);
 		const db = path.join(t.cwd, "foreign.sqlite");
 		fs.writeFileSync(db, "not sqlite at all, not even close to a header of one".repeat(20));

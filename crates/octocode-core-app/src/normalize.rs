@@ -46,6 +46,11 @@ pub trait Assets {
     fn text(&self, _id: &str) -> Option<String> {
         None
     }
+
+    /// Borrows the resident utf8 text stored under `id` without cloning when kept in memory.
+    fn text_ref(&self, _id: &str) -> Option<&str> {
+        None
+    }
 }
 
 /// A message this port cannot display yet: the caller must not show a guess.

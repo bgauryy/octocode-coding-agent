@@ -6,13 +6,16 @@ import { ArrowDownIcon, CheckIcon, CopyIcon, TerminalIcon, WrapIcon } from "../u
 import { Button, cx, Spinner } from "../ui/primitives.tsx";
 import type { TerminalEntry } from "./model.ts";
 import { Elapsed } from "./RunIndicator.tsx";
+import { StatusGlyph, statusBadgeProps } from "./StatusGlyph.tsx";
 
 /**
  * Tool calls as a terminal transcript, oldest first, pinned to the newest line while the reader stays at the bottom.
  * Read-only: commands run in the agent's session under the host's permissions, never from this page.
  */
 export function TerminalTranscript({ entries, live = true }: { entries: readonly TerminalEntry[]; live?: boolean }) {
-	const { ref: log, atBottom, jump } = useStickToBottom<HTMLOListElement>(entries);
+	const last = entries.at(-1);
+	const scrollKey = last ? `${entries.length}:${last.id}:${last.status}:${last.output.length}` : "0";
+	const { ref: log, atBottom, jump } = useStickToBottom<HTMLOListElement>(scrollKey);
 	const [wrap, setWrap] = useState(true);
 	const [copied, copy] = useCopy(() =>
 		entries.map((entry) => `$ ${entry.command}${entry.output ? `\n${entry.output}` : ""}`).join("\n\n"),
@@ -80,21 +83,22 @@ export function TerminalTranscript({ entries, live = true }: { entries: readonly
 
 const TerminalLine = memo(function TerminalLine({ entry, live }: { entry: TerminalEntry; live: boolean }) {
 	const running = live && entry.status === "running";
+	const badge = statusBadgeProps(entry.status);
 	return (
-		<li className={`terminal-entry status-${entry.status}`}>
+		<li className={`terminal-entry ${badge.token.className}`} data-status={badge.state}>
 			<div className="terminal-prompt">
 				<span className="prompt-symbol" aria-hidden="true">
 					❯
 				</span>
 				<span className="terminal-command">{entry.command}</span>
 				<span className="terminal-status">
-					{running ? <Spinner size={10} /> : null}
+					{running ? <Spinner size={10} /> : <StatusGlyph status={entry.status} />}
 					{running ? (
 						<Elapsed since={entry.at} prefix="running · " />
 					) : entry.status === "running" ? (
-						"last reported: running"
+						<span>last reported: running</span>
 					) : (
-						entry.status
+						<span>{entry.status}</span>
 					)}
 				</span>
 			</div>

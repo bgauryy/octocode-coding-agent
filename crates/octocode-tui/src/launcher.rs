@@ -201,7 +201,6 @@ fn spawn_host_process(
     let out = Tail::spawn(child.stdout.take());
     let err = Tail::spawn(child.stderr.take());
     let host = Host::watch(child, channel).map_err(std::io::Error::other)?;
-    exit::set_host(host.pid, HOST_DISPOSE + HOST_TERM + Duration::from_secs(1));
     Ok((host, started, out, err))
 }
 
@@ -337,9 +336,10 @@ fn socketpair() -> Result<(OwnedFd, OwnedFd)> {
     Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
 }
 
-/// A second descriptor for our end of the channel, kept to shut it down whatever the client's tasks still hold.
-#[derive(Clone, Copy)]
-struct Channel(i32);
+/// A second descriptor for our end of the channel, kept to shut it down whatever the client's tasks still hold,
+/// and closed automatically once both `Host` and `host-wait` release their `Arc`.
+#[derive(Clone)]
+struct Channel(Arc<OwnedFd>);
 
 impl Channel {
     fn of(fd: &OwnedFd) -> Result<Self> {
@@ -354,13 +354,42 @@ impl Channel {
         if copy < 0 {
             anyhow::bail!("dup: {}", std::io::Error::last_os_error());
         }
-        Ok(Self(copy))
+        // SAFETY: `copy` is a freshly duplicated descriptor owned solely by this `OwnedFd`.
+        let owned = unsafe { OwnedFd::from_raw_fd(copy) };
+        Ok(Self(Arc::new(owned)))
     }
 
-    /// The host reads the end of file at once. The descriptor stays open for the life of the process.
-    fn shut(self) {
-        // SAFETY: `shutdown` on a socket descriptor; an error (already shut) changes nothing.
-        unsafe { libc::shutdown(self.0, libc::SHUT_RDWR) };
+    /// Shuts down both directions of the socket so the host reads end of file at once.
+    fn shut(&self) {
+        // SAFETY: `self.0` is a live `OwnedFd` for our socketpair end; an error (already shut) changes nothing.
+        unsafe { libc::shutdown(std::os::fd::AsRawFd::as_raw_fd(&*self.0), libc::SHUT_RDWR) };
+    }
+}
+
+/// Blocks until `child_id` has exited without reaping it (`WNOWAIT`), keeping its PID reserved in the OS
+/// until `Child::wait` runs under the `ended` lock. Returns `false` only if `waitid` is rejected.
+fn wait_until_exited(child_id: u32) -> bool {
+    loop {
+        // SAFETY: `siginfo_t` is a plain C data struct for which an all-zero bit pattern is valid.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: `waitid` with `WEXITED | WNOWAIT` inspects our child `child_id` and writes into `info`
+        // without reaping the zombie or invalidating `Child::wait`.
+        let rc = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                child_id as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        };
+        if rc == 0 {
+            return true;
+        }
+        match std::io::Error::last_os_error().raw_os_error() {
+            Some(libc::EINTR) => continue,
+            Some(libc::ECHILD) => return true,
+            _ => return false,
+        }
     }
 }
 
@@ -376,25 +405,70 @@ struct Host {
 }
 
 impl Host {
-    fn watch(mut child: Child, channel: Channel) -> Result<Self> {
-        let pid = i32::try_from(child.id()).context("pid out of range")?;
+    fn watch(child: Child, channel: Channel) -> Result<Self> {
+        let child_id = child.id();
+        let pid = i32::try_from(child_id).context("pid out of range")?;
         let ended: Ended = Arc::new((Mutex::new(None), Condvar::new()));
         let slot = Arc::clone(&ended);
-        std::thread::Builder::new()
+        let wait_channel = channel.clone();
+        let child_cell = Arc::new(Mutex::new(Some(child)));
+        let wait_child = Arc::clone(&child_cell);
+        exit::set_host(pid, HOST_DISPOSE + HOST_TERM + Duration::from_secs(1));
+        let spawned = std::thread::Builder::new()
             .name("host-wait".into())
             .spawn(move || {
-                let status = child
-                    .wait()
-                    .unwrap_or_else(|_| ExitStatus::from_raw(1 << 8));
-                // A holder of the fd left behind (a grandchild) must not keep the client waiting for a host that is gone.
-                std::thread::sleep(EOF_WAIT);
-                channel.shut();
-                let (value, signal) = &*slot;
-                *value
+                let Some(mut child) = wait_child
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(status);
-                signal.notify_all();
-            })?;
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                else {
+                    return;
+                };
+                if wait_until_exited(child_id) {
+                    exit::clear_host(pid);
+                    // A holder of the fd left behind (a grandchild) must not keep the client waiting for a host that is gone.
+                    std::thread::sleep(EOF_WAIT);
+                    wait_channel.shut();
+                    let (value, signal) = &*slot;
+                    {
+                        let mut guard = value
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        exit::clear_host(pid);
+                        let status = child
+                            .wait()
+                            .unwrap_or_else(|_| ExitStatus::from_raw(1 << 8));
+                        *guard = Some(status);
+                    }
+                    signal.notify_all();
+                } else {
+                    let status = child
+                        .wait()
+                        .unwrap_or_else(|_| ExitStatus::from_raw(1 << 8));
+                    exit::clear_host(pid);
+                    {
+                        let (value, signal) = &*slot;
+                        *value
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(status);
+                        signal.notify_all();
+                    }
+                    std::thread::sleep(EOF_WAIT);
+                    wait_channel.shut();
+                }
+            });
+        if let Err(error) = spawned {
+            exit::clear_host(pid);
+            if let Some(mut child) = child_cell
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+            {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            return Err(error.into());
+        }
         Ok(Self {
             pid,
             channel,
@@ -422,9 +496,17 @@ impl Host {
     }
 
     fn signal(&self, signal: i32) {
+        let (value, _) = &*self.ended;
+        let guard = value
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.is_some() {
+            return;
+        }
         self.forced
             .store(true, std::sync::atomic::Ordering::Relaxed);
-        // SAFETY: `kill` to the pid of our own child, which is not reaped until its status was stored.
+        // SAFETY: `self.ended` is locked and `None`, and `host-wait` reaps `self.pid` via `child.wait()` under
+        // this same lock immediately before storing `Some`, so `self.pid` cannot have been reaped or recycled.
         unsafe { libc::kill(self.pid, signal) };
     }
 
@@ -451,14 +533,7 @@ impl Host {
 impl Drop for Host {
     /// A panic or early return past `stop` still leaves no host behind.
     fn drop(&mut self) {
-        let (value, _) = &*self.ended;
-        let done = value
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_some();
-        if !done {
-            self.signal(libc::SIGKILL);
-        }
+        self.signal(libc::SIGKILL);
     }
 }
 
@@ -633,5 +708,26 @@ mod abnormal_end_tests {
         crash_log::append(&path, crash).unwrap();
         assert!(!abnormal(&path));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn host_watch_guards_reap_under_lock_and_releases_duplicated_channel_fd() {
+        let (ours, theirs) = socketpair().unwrap();
+        drop(theirs);
+        let channel = Channel::of(&ours).unwrap();
+        let weak_fd = Arc::downgrade(&channel.0);
+        let child = Command::new("sh").args(["-c", "exit 7"]).spawn().unwrap();
+        let host = Host::watch(child, channel).unwrap();
+        let status = host.wait(Duration::from_secs(5));
+        assert_eq!(status.and_then(|s| s.code()), Some(7));
+        assert!(!host.was_forced());
+        // Signaling after exit is a locked no-op and never marks the host forced or targets a reaped PID.
+        host.signal(libc::SIGKILL);
+        assert!(!host.was_forced());
+        drop(host);
+        assert!(
+            weak_fd.upgrade().is_none(),
+            "duplicated Channel OwnedFd must be dropped once Host and host-wait finish"
+        );
     }
 }

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
@@ -16,6 +16,8 @@ import {
 const execPathDescriptor = Object.getOwnPropertyDescriptor(process, "execPath");
 const originalPath = process.env.PATH;
 const originalPackageDir = process.env.OCTOCODE_PACKAGE_DIR;
+const originalHomebrewPrefix = process.env.HOMEBREW_PREFIX;
+const originalHomebrewCellar = process.env.HOMEBREW_CELLAR;
 const originalArgv1 = process.argv[1];
 let tempDir: string | undefined;
 
@@ -39,6 +41,16 @@ afterEach(() => {
 		delete process.env.OCTOCODE_PACKAGE_DIR;
 	} else {
 		process.env.OCTOCODE_PACKAGE_DIR = originalPackageDir;
+	}
+	if (originalHomebrewPrefix === undefined) {
+		delete process.env.HOMEBREW_PREFIX;
+	} else {
+		process.env.HOMEBREW_PREFIX = originalHomebrewPrefix;
+	}
+	if (originalHomebrewCellar === undefined) {
+		delete process.env.HOMEBREW_CELLAR;
+	} else {
+		process.env.HOMEBREW_CELLAR = originalHomebrewCellar;
 	}
 	if (originalArgv1 === undefined) {
 		process.argv.splice(1, 1);
@@ -466,6 +478,61 @@ describe("detectInstallMethod", () => {
 		expect(getSelfUpdateUnavailableInstruction("@octocodeai/octocode-agent")).toContain(
 			"the install path is not writable",
 		);
+	});
+
+	test("detects Homebrew Cellar installs (including opt symlinks) and refuses Cellar mutation", () => {
+		const temp = mkdtempSync(join(tmpdir(), "octocode-brew-"));
+		tempDir = temp;
+		const brewPrefix = join(temp, "opt", "homebrew");
+		const formulaDir = join(brewPrefix, "Cellar", "octocode", "1.3.0");
+		const packageDir = join(formulaDir, "libexec", "lib", "node_modules", "@octocodeai", "octocode-agent");
+		mkdirSync(packageDir, { recursive: true });
+		mkdirSync(join(brewPrefix, "opt"), { recursive: true });
+		const optLink = join(brewPrefix, "opt", "octocode");
+		symlinkSync(formulaDir, optLink, "junction");
+
+		process.env.OCTOCODE_PACKAGE_DIR = packageDir;
+		setExecPath(join(brewPrefix, "Cellar", "node", "25.0.0", "bin", "node"));
+
+		expect(detectInstallMethod()).toBe("homebrew");
+		expect(getSelfUpdateCommand("@octocodeai/octocode-agent")).toBeUndefined();
+		expect(getSelfUpdateUnavailableInstruction("@octocodeai/octocode-agent")).toBe(
+			"Installed via Homebrew. Run: brew upgrade octocode",
+		);
+		expect(getUpdateInstruction("@octocodeai/octocode-agent")).toBe(
+			"Installed via Homebrew. Run: brew upgrade octocode",
+		);
+
+		// Symlinked opt path resolving into Cellar also classifies as Homebrew.
+		process.env.OCTOCODE_PACKAGE_DIR = join(optLink, "libexec", "lib", "node_modules", "@octocodeai", "octocode-agent");
+		expect(detectInstallMethod()).toBe("homebrew");
+		expect(getSelfUpdateCommand("@octocodeai/octocode-agent")).toBeUndefined();
+	});
+
+	test("keeps global npm installs under Homebrew's Node classified as npm instead of homebrew", () => {
+		const temp = mkdtempSync(join(tmpdir(), "octocode-brew-node-npm-"));
+		tempDir = temp;
+		const brewPrefix = join(temp, "opt", "homebrew");
+		const packageDir = join(brewPrefix, "lib", "node_modules", "@octocodeai", "octocode-agent");
+		mkdirSync(packageDir, { recursive: true });
+		process.env.HOMEBREW_PREFIX = brewPrefix;
+		process.env.OCTOCODE_PACKAGE_DIR = packageDir;
+		setExecPath(join(brewPrefix, "Cellar", "node", "25.0.0", "bin", "node"));
+
+		expect(detectInstallMethod()).toBe("npm");
+		expect(getSelfUpdateCommand("@octocodeai/octocode-agent")).toEqual({
+			command: "npm",
+			args: [
+				"--prefix",
+				brewPrefix,
+				"install",
+				"-g",
+				"--ignore-scripts",
+				"--min-release-age=0",
+				"@octocodeai/octocode-agent",
+			],
+			display: `npm --prefix ${brewPrefix} install -g --ignore-scripts --min-release-age=0 @octocodeai/octocode-agent`,
+		});
 	});
 });
 

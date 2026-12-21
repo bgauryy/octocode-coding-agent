@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { opaqueRunner } from "../../src/octocode/team/tools/held-text.ts";
+import { formatterRun, opaqueRunner } from "../../src/octocode/team/tools/held-text.ts";
 
 describe("opaqueRunner: a script, package script or program path outside quoted data", () => {
 	it.each([
@@ -31,6 +31,9 @@ describe("opaqueRunner: a script, package script or program path outside quoted 
 		'rg x f; "./run.sh"',
 		'A=1 "./x.sh"',
 		'env "./x.sh"',
+		"set -eu\nsh scripts/check-structure.sh",
+		"set -euo pipefail\n./scripts/check.sh",
+		'set -eu\n"./x.sh"',
 	])("asks for %j", (command) => {
 		expect(opaqueRunner(command)).toBe(true);
 	});
@@ -52,5 +55,10 @@ describe("opaqueRunner: a script, package script or program path outside quoted 
 	});
 	it("treats an unclosed quote as data", () => {
 		expect(opaqueRunner("rg 'a; ./b")).toBe(false);
+	});
+
+	it("detects formatter runs after newline boundaries, not inside quoted data", () => {
+		expect(formatterRun("set -eu\nyarn oxfmt held/a.ts")).toBe(true);
+		expect(formatterRun("rg 'yarn oxfmt\nyarn oxfmt' src")).toBe(false);
 	});
 });

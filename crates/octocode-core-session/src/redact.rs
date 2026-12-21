@@ -222,62 +222,165 @@ fn is_signature_key(key: &str) -> bool {
     key.to_ascii_lowercase().ends_with("signature")
 }
 
-fn redact_value(value: &Value, depth: usize) -> Value {
-    match value {
-        Value::String(text) => Value::String(redact_secrets_cow(text).into_owned()),
-        Value::Array(items) if depth < MAX_REDACT_DEPTH => Value::Array(
-            items
-                .iter()
-                .map(|item| redact_value(item, depth + 1))
-                .collect(),
-        ),
-        Value::Object(map) if depth < MAX_REDACT_DEPTH => {
-            if map.get("type").and_then(Value::as_str) == Some("image") {
-                value.clone()
-            } else {
-                Value::Object(redact_record(map, depth))
+pub(crate) fn clone_deep_value(root: &Value) -> Value {
+    enum Step<'a> {
+        Visit(&'a Value),
+        BuildArray(usize),
+        BuildObject(Vec<&'a str>),
+    }
+    let mut stack = vec![Step::Visit(root)];
+    let mut out: Vec<Value> = Vec::new();
+    while let Some(step) = stack.pop() {
+        match step {
+            Step::Visit(val) => match val {
+                Value::Null => out.push(Value::Null),
+                Value::Bool(b) => out.push(Value::Bool(*b)),
+                Value::Number(n) => out.push(Value::Number(n.clone())),
+                Value::String(s) => out.push(Value::String(s.clone())),
+                Value::Array(items) => {
+                    stack.push(Step::BuildArray(items.len()));
+                    for item in items.iter().rev() {
+                        stack.push(Step::Visit(item));
+                    }
+                }
+                Value::Object(map) => {
+                    let keys: Vec<&str> = map.keys().map(String::as_str).collect();
+                    stack.push(Step::BuildObject(keys));
+                    for (_, item) in map.iter().rev() {
+                        stack.push(Step::Visit(item));
+                    }
+                }
+            },
+            Step::BuildArray(len) => {
+                let split_at = out.len().saturating_sub(len);
+                let items = out.split_off(split_at);
+                out.push(Value::Array(items));
+            }
+            Step::BuildObject(keys) => {
+                let split_at = out.len().saturating_sub(keys.len());
+                let vals = out.split_off(split_at);
+                let mut map = Map::with_capacity(keys.len());
+                for (k, v) in keys.into_iter().zip(vals) {
+                    map.insert(k.to_owned(), v);
+                }
+                out.push(Value::Object(map));
             }
         }
-        other => other.clone(),
     }
+    out.pop().unwrap_or(Value::Null)
 }
 
-fn redact_record(record: &Map<String, Value>, depth: usize) -> Map<String, Value> {
-    record
-        .iter()
-        .map(|(key, value)| {
+fn redact_tree(root: &Value, entry_mode: bool) -> Value {
+    enum Step<'a> {
+        Visit { val: &'a Value, depth: usize },
+        BuildArray(usize),
+        BuildObject(Vec<&'a str>),
+    }
+    let mut stack = Vec::new();
+    let mut out: Vec<Value> = Vec::new();
+
+    if entry_mode {
+        let Some(record) = root.as_object() else {
+            return clone_deep_value(root);
+        };
+        let keys: Vec<&str> = record.keys().map(String::as_str).collect();
+        stack.push(Step::BuildObject(keys));
+        for (key, item) in record.iter().rev() {
             let kept = UNTOUCHED_KEYS.contains(&key.as_str()) || is_signature_key(key);
-            let next = if kept {
-                value.clone()
+            if kept {
+                stack.push(Step::Visit {
+                    val: item,
+                    depth: usize::MAX,
+                });
             } else {
-                redact_value(value, depth + 1)
-            };
-            (key.clone(), next)
-        })
-        .collect()
+                stack.push(Step::Visit {
+                    val: item,
+                    depth: 1,
+                });
+            }
+        }
+    } else {
+        stack.push(Step::Visit {
+            val: root,
+            depth: 0,
+        });
+    }
+
+    while let Some(step) = stack.pop() {
+        match step {
+            Step::Visit { val, depth } => {
+                if entry_mode && depth >= MAX_REDACT_DEPTH {
+                    out.push(clone_deep_value(val));
+                    continue;
+                }
+                match val {
+                    Value::String(text) => {
+                        out.push(Value::String(redact_secrets_cow(text).into_owned()));
+                    }
+                    Value::Array(items) => {
+                        stack.push(Step::BuildArray(items.len()));
+                        let next_depth = depth.saturating_add(1);
+                        for item in items.iter().rev() {
+                            stack.push(Step::Visit {
+                                val: item,
+                                depth: next_depth,
+                            });
+                        }
+                    }
+                    Value::Object(map) => {
+                        if entry_mode && map.get("type").and_then(Value::as_str) == Some("image") {
+                            out.push(clone_deep_value(val));
+                            continue;
+                        }
+                        let keys: Vec<&str> = map.keys().map(String::as_str).collect();
+                        stack.push(Step::BuildObject(keys));
+                        let next_depth = depth.saturating_add(1);
+                        for (key, item) in map.iter().rev() {
+                            let kept = entry_mode
+                                && (UNTOUCHED_KEYS.contains(&key.as_str())
+                                    || is_signature_key(key));
+                            stack.push(Step::Visit {
+                                val: item,
+                                depth: if kept { usize::MAX } else { next_depth },
+                            });
+                        }
+                    }
+                    Value::Null => out.push(Value::Null),
+                    Value::Bool(b) => out.push(Value::Bool(*b)),
+                    Value::Number(n) => out.push(Value::Number(n.clone())),
+                }
+            }
+            Step::BuildArray(len) => {
+                let split_at = out.len().saturating_sub(len);
+                let items = out.split_off(split_at);
+                out.push(Value::Array(items));
+            }
+            Step::BuildObject(keys) => {
+                let split_at = out.len().saturating_sub(keys.len());
+                let vals = out.split_off(split_at);
+                let mut map = Map::with_capacity(keys.len());
+                for (k, v) in keys.into_iter().zip(vals) {
+                    map.insert(k.to_owned(), v);
+                }
+                out.push(Value::Object(map));
+            }
+        }
+    }
+    out.pop().unwrap_or(Value::Null)
 }
 
 /// `value` with credentials removed from every string it holds, with no field or kind exempt: the policy of evidence
 /// shown to a client (a snapshot, an event), as opposed to a session line (`redact_entry`).
 #[must_use]
 pub fn redact_all_strings(value: &Value) -> Value {
-    match value {
-        Value::String(text) => Value::String(redact_secrets_cow(text).into_owned()),
-        Value::Array(items) => Value::Array(items.iter().map(redact_all_strings).collect()),
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(key, item)| (key.clone(), redact_all_strings(item)))
-                .collect(),
-        ),
-        other => other.clone(),
-    }
+    redact_tree(value, false)
 }
 
 /// `entry` with credentials removed from its text; a system message entry is left as it is.
 #[must_use]
 pub fn redact_entry(entry: &Value) -> Value {
     let Some(record) = entry.as_object() else {
-        return entry.clone();
+        return clone_deep_value(entry);
     };
     let system = record.get("type").and_then(Value::as_str) == Some("message")
         && record
@@ -286,9 +389,9 @@ pub fn redact_entry(entry: &Value) -> Value {
             .and_then(Value::as_str)
             == Some("system");
     if system {
-        return entry.clone();
+        return clone_deep_value(entry);
     }
-    Value::Object(redact_record(record, 0))
+    redact_tree(entry, true)
 }
 
 #[cfg(test)]

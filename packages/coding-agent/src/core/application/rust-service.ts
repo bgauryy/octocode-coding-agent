@@ -60,13 +60,7 @@ import { createApplicationState, initialApplicationState } from "./state.ts";
 import { terminalCommandsFor } from "./terminal-commands.ts";
 import { getWarningRegistry } from "./warnings.ts";
 
-/**
- * The application port of a session whose frames, events, transcript and activities the Rust projection makes
- * (`ApplicationProjection`). The host keeps what needs the session and user code: it feeds session events to the
- * projection (slim deltas), builds the context it hands over (`syncContext`), mirrors the state the projection
- * reports (`stateSource`), runs the output projector and the tools' own `display()` when Rust asks, and keeps the
- * listeners' and views' queues over the lines Rust writes.
- */
+/** Application port backed by Rust `ApplicationProjection` (`syncContext`, `stateSource`, `display()`). */
 export class RustApplicationService implements LocalApplicationPort<AgentSessionEvent, ApplicationOperations> {
 	private readonly state = createApplicationState();
 	private readonly counted = countedApplicationState(this.state, () => {
@@ -86,6 +80,7 @@ export class RustApplicationService implements LocalApplicationPort<AgentSession
 	private receiptStore?: ApplicationReceiptStore;
 	private readonly recording = new Map<string, RecordingCommand>();
 	private unsubscribe?: () => void;
+	private unsubscribeModels?: () => void;
 	private attached = false;
 	private disposed = false;
 	private readonly session: ApplicationSession;
@@ -115,11 +110,9 @@ export class RustApplicationService implements LocalApplicationPort<AgentSession
 	private following(): boolean {
 		return this.delivery.followed() || this.counted.hasViews();
 	}
-
 	private get currentSession(): string {
 		return this.state.getState().sessionId;
 	}
-
 	get sessionId(): string {
 		return this.session.sessionId;
 	}
@@ -140,11 +133,9 @@ export class RustApplicationService implements LocalApplicationPort<AgentSession
 	get terminalCommands() {
 		return terminalCommandsFor(this.session);
 	}
-
 	setReceiptStore(store: ApplicationReceiptStore): void {
 		this.receiptStore = store;
 	}
-
 	start(): void {
 		this.attach();
 	}
@@ -177,6 +168,9 @@ export class RustApplicationService implements LocalApplicationPort<AgentSession
 			});
 		}
 		this.lane.open();
+		this.unsubscribeModels ??= this.session.modelRuntime?.onAvailabilityChange?.(() => {
+			if (!this.disposed) this.delivery.run(() => this.syncFacts());
+		});
 		this.unsubscribe ??= this.session.subscribe?.(
 			(event) =>
 				this.delivery.runForSession(this.session, () => {
@@ -390,6 +384,8 @@ export class RustApplicationService implements LocalApplicationPort<AgentSession
 		this.stream.closeConnections();
 		this.unsubscribe?.();
 		this.unsubscribe = undefined;
+		this.unsubscribeModels?.();
+		this.unsubscribeModels = undefined;
 		this.projection.clearActivities();
 		this.projection.reset();
 		this.state.setState(initialApplicationState(this.sessionId));

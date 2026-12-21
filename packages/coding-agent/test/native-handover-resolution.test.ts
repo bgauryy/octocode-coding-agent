@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { platformPackageName, resolveNativeBinary } from "../src/cli/native-handover.ts";
-import { resolveRustCoreAddonPath } from "../src/core/rust-core/napi-bridge.ts";
+import { resolveRustCoreAddonPath, RUST_CORE_ADDON_ENV } from "../src/core/rust-core/napi-bridge.ts";
+import { subagentProcessEnv } from "../src/octocode/subagents/process/env.ts";
 
 const tempDirs: string[] = [];
 
@@ -116,5 +117,33 @@ describe("native Rust binary and addon resolution", () => {
 		expect(resolveRustCoreAddonPath(join(root, "repo/packages/coding-agent"), {}, "linux", "x64")).toBe(
 			join(root, "repo/target/release/octocode-core.node"),
 		);
+	});
+
+	it("falls back to the main checkout's octocode-core.node from a linked git worktree", () => {
+		const root = makeTree({
+			"main/.git/worktrees/child-1/commondir": "../..\n",
+			"main/target/release/octocode-core.node": "",
+			"worktrees/child-1/packages/coding-agent/package.json": "{}",
+			"main-dist/.git/worktrees/child-2/HEAD": "ref: refs/heads/main\n",
+			"main-dist/packages/coding-agent/dist/native/rust/darwin-arm64/octocode-core.node": "",
+			"worktrees/child-2/packages/coding-agent/package.json": "{}",
+		});
+		writeFileSync(join(root, "worktrees/child-1/.git"), `gitdir: ${join(root, "main/.git/worktrees/child-1")}\n`);
+		writeFileSync(join(root, "worktrees/child-2/.git"), `gitdir: ${join(root, "main-dist/.git/worktrees/child-2")}\n`);
+
+		expect(resolveRustCoreAddonPath(join(root, "worktrees/child-1/packages/coding-agent"), {}, "darwin", "arm64")).toBe(
+			join(root, "main/target/release/octocode-core.node"),
+		);
+
+		expect(resolveRustCoreAddonPath(join(root, "worktrees/child-2/packages/coding-agent"), {}, "darwin", "arm64")).toBe(
+			join(root, "main-dist/packages/coding-agent/dist/native/rust/darwin-arm64/octocode-core.node"),
+		);
+	});
+
+	it("propagates OCTOCODE_RUST_CORE_ADDON in subagentProcessEnv", () => {
+		const explicit = "/custom/octocode-core.node";
+		expect(subagentProcessEnv(undefined, { [RUST_CORE_ADDON_ENV]: explicit })[RUST_CORE_ADDON_ENV]).toBe(explicit);
+		const resolved = resolveRustCoreAddonPath();
+		expect(subagentProcessEnv(undefined, {})[RUST_CORE_ADDON_ENV]).toBe(resolved);
 	});
 });

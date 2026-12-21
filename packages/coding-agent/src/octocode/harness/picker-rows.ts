@@ -4,7 +4,9 @@ import { blockedReason, type SwitchScope } from "../../core/extensibility/switch
 import type { Theme } from "../../theme/theme.ts";
 import { cursorMark } from "../../theme/theme-tui-helpers.ts";
 import { HOST_TITLES, type InventoryItem } from "./inventory.ts";
+import { mcpItemHealth } from "./mcp-items.ts";
 import { type OverviewRow, overviewRows } from "./overview.ts";
+import { mcpPreviewLines, skillItemFootprint, skillPreviewLines } from "./picker-preview.ts";
 import { HARNESS_SECTIONS, type HarnessSection, sectionCount, sectionOf } from "./sections.ts";
 
 export type Row =
@@ -72,8 +74,20 @@ export function itemDetailLines(
 	hasTools: boolean,
 ): string[] {
 	const reason = blockedReason(item, scope);
+	const health = item.kind === "mcp" ? mcpItemHealth(item) : undefined;
+	const skillFootprint = item.kind === "skill" ? skillItemFootprint(item) : undefined;
+	const badgeParts: string[] = [];
+	if (health?.failed) badgeParts.push(health.error ? "⚠ error" : "⚠ failed");
+	else if (health?.needsAuth) badgeParts.push("⚠ sign-in required");
+	else if (health?.disconnected) badgeParts.push("disconnected (lazy)");
+	if (skillFootprint?.unloadedWorkspace) badgeParts.push("workspace (off)");
+	if (skillFootprint?.heavy) badgeParts.push("⚠ heavy description");
+	const badge = badgeParts.length ? ` · ${badgeParts.join(" · ")}` : "";
+	const previewLines =
+		item.kind === "mcp" ? mcpPreviewLines(item) : item.kind === "skill" ? skillPreviewLines(item) : [];
 	return [
-		`${item.label} · switch ${item.on ? "on" : "off"}`,
+		`${item.label} · switch ${item.on ? "on" : "off"}${badge}`,
+		...previewLines,
 		item.detail,
 		`ID: ${item.id}`,
 		`Switch scope: ${scope} · writes ${scopePath}`,
@@ -91,11 +105,46 @@ export function itemRowLine(
 	state: { selected: boolean; scope: SwitchScope; expanded: boolean },
 	t: Theme,
 ): string {
-	const box = item.locked ? t.fg("warning", "[-]") : item.on ? t.fg("success", "[x]") : t.fg("dim", "[ ]");
+	const health = item.kind === "mcp" ? mcpItemHealth(item) : undefined;
+	const skillFootprint = item.kind === "skill" ? skillItemFootprint(item) : undefined;
+	const box = item.locked
+		? t.fg("warning", "[-]")
+		: health?.failed
+			? t.fg("error", "[x]")
+			: health?.needsAuth
+				? t.fg("warning", "[x]")
+				: health?.disconnected
+					? t.fg("muted", "[x]")
+					: item.on
+						? t.fg("success", "[x]")
+						: t.fg("dim", "[ ]");
 	const label = sanitizeTerminalText(item.label);
 	const name = blockedReason(item, state.scope) ? t.fg("dim", label) : state.selected ? t.bold(label) : label;
 	const brief =
 		item.kind === "hook" ? (item.gate ? "gate" : "") : item.kind === "mcp" ? item.detail : item.detail.split(" · ")[0];
 	const fold = item.kind === "hook-file" && !item.locked ? (state.expanded ? "▾ " : "▸ ") : "";
-	return `${cursorMark(state.selected)}${"  ".repeat(item.depth)}${fold}${box} ${name}${brief ? t.fg("dim", `  ${sanitizeTerminalText(brief)}`) : ""}`;
+	let styledBrief = "";
+	if (brief) {
+		const cleanBrief = sanitizeTerminalText(brief);
+		if (health?.failed || health?.needsAuth || health?.disconnected) {
+			const tone = health.failed ? "error" : health.needsAuth ? "warning" : "muted";
+			const sep = cleanBrief.indexOf(" — ");
+			styledBrief =
+				sep === -1
+					? t.fg(tone, `  ${cleanBrief}`)
+					: `${t.fg("dim", `  ${cleanBrief.slice(0, sep)}`)}${t.fg(tone, cleanBrief.slice(sep))}`;
+		} else {
+			styledBrief = t.fg("dim", `  ${cleanBrief}`);
+		}
+	}
+	if (skillFootprint?.unloadedWorkspace) {
+		styledBrief += t.fg("accent", `${styledBrief ? " · " : "  "}workspace (off)`);
+	}
+	if (skillFootprint?.heavy) {
+		styledBrief += t.fg(
+			"warning",
+			`${styledBrief ? " · " : "  "}⚠ heavy description (~${skillFootprint.approxTokens} tok)`,
+		);
+	}
+	return `${cursorMark(state.selected)}${"  ".repeat(item.depth)}${fold}${box} ${name}${styledBrief}`;
 }

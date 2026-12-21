@@ -3,6 +3,8 @@
  * state, so the composition root installs it (`index.ts`, from `currentToolRoles`). Until then no MCP tool is a read,
  * which fails safe: a read-only role refuses them and every mode treats them as writes.
  */
+import { mcpNamespace } from "@octocodeai/octocode-common/mcp-names";
+
 let readOnlyTools: () => ReadonlySet<string> = () => new Set();
 
 /** Installs the source of the MCP tools declared read-only. */
@@ -16,3 +18,13 @@ export function setMcpReadOnlyTools(probe: () => ReadonlySet<string>): void {
  */
 export const mcpCallChange = (tool: string): string | undefined =>
 	readOnlyTools().has(tool) ? undefined : "its server does not declare it read-only";
+
+/** Whether a trusted server entry declares read-only tools under `server`, so resource listings/reads on it are trusted reads. */
+export function mcpServerHasReadRole(server: string): boolean {
+	if (!server.trim()) return false;
+	const prefix = `${mcpNamespace(server.trim())}__`;
+	for (const tool of readOnlyTools()) {
+		if (tool.startsWith(prefix)) return true;
+	}
+	return false;
+}

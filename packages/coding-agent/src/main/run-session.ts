@@ -327,9 +327,15 @@ async function runSessionUnguarded(
 	if (!offlineMode && appMode === "rpc") {
 		const controller = new AbortController();
 		const timeout = setTimeout(() => controller.abort(), 15_000);
+		timeout.unref();
 		void modelRuntime
 			.refresh({ signal: controller.signal })
-			.catch(() => {})
+			.catch((error: unknown) => {
+				if (parsed.verbose && !controller.signal.aborted) {
+					const detail = error instanceof Error ? error.message : String(error);
+					console.error(cliStyle.warn(`Warning: background model catalog refresh failed: ${detail}`));
+				}
+			})
 			.finally(() => clearTimeout(timeout));
 	}
 

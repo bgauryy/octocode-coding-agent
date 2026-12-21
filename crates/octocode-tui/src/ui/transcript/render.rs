@@ -29,8 +29,6 @@ pub(super) fn render_transcript(ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, vie
         epoch: store.transcript.layout_epoch,
         expand_all: store.transcript.expand_all,
         thinking_hidden: store.transcript.thinking_hidden,
-        streaming: store.session.streaming,
-        lists_background_work: store.session.lists_background_work(),
     };
     // LayoutCache::begin_frame(dragging) already freezes visible layouts in O(1) without rebuilding Heights.
     let memo = view
@@ -357,6 +355,10 @@ pub(super) fn render_transcript(ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, vie
         order,
         seq: content_seq,
         heights,
+        session_flags: (
+            store.session.streaming,
+            store.session.lists_background_work(),
+        ),
     });
     {
         let st = &mut view.transcript;

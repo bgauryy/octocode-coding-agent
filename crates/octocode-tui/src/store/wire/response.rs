@@ -38,6 +38,12 @@ pub(super) fn apply_response(store: &mut Store, response: ResponseFrame) -> Vec<
         return Vec::new();
     };
     if !response.ok {
+        if matches!(
+            purpose,
+            Purpose::App("setModel" | "setThinking") | Purpose::Rpc("set_thinking_level")
+        ) {
+            store.status.clear_optimistic();
+        }
         match &purpose {
             Purpose::Rpc("remove_queued") => {
                 super::super::status::on_queue_rpc(store, &response.id, None);
@@ -73,7 +79,10 @@ pub(super) fn apply_response(store: &mut Store, response: ResponseFrame) -> Vec<
     }
     let data = response.data.unwrap_or(Value::Null);
     match purpose {
-        Purpose::App(_) => {
+        Purpose::App(cmd) => {
+            if matches!(cmd, "setModel" | "setThinking") {
+                store.status.clear_optimistic();
+            }
             if let Some(receipt) = parse::<crate::protocol::Receipt>(store, "command", data) {
                 if receipt.status == ReceiptStatus::Failed {
                     store.notice(
@@ -96,7 +105,12 @@ pub(super) fn apply_response(store: &mut Store, response: ResponseFrame) -> Vec<
             super::super::status::on_queue_rpc(store, &response.id, Some(&data));
             Vec::new()
         }
-        Purpose::Rpc(kind) => apply_rpc_data(store, kind, data),
+        Purpose::Rpc(kind) => {
+            if kind == "set_thinking_level" {
+                store.status.clear_optimistic();
+            }
+            apply_rpc_data(store, kind, data)
+        }
         Purpose::SessionsList => {
             if let Some(list) = parse::<SessionList>(store, "sessions", data) {
                 store.overlay.data.sessions = Some(list.sessions);

@@ -21,22 +21,24 @@ describe("backlog discovery in the native footer", () => {
 		{ backlog: 0, todo: 0, ongoing: 0, done: 0 },
 		{ backlog: 0, todo: 0, ongoing: 0, done: 5 },
 		{ backlog: 3, todo: 4, ongoing: 2, done: 5 },
-	])("keeps the web entry point with counts %o", (counts) => {
-		const statuses = new Map([[STATUS.backlog, { text: countsText(itemCounts(counts)) }]]);
+	])("renders actionable active/todo tasks only when present %o", (counts) => {
+		const text = countsText(itemCounts(counts));
+		const statuses = text ? new Map([[STATUS.backlog, { text }]]) : new Map();
 		const [top, bottom] = footerLines(state, "main", statuses, theme, 200);
-		expect(bottom).toContain("/web · backlogs & activity");
+		expect(bottom).not.toContain("/web · backlogs & activity");
 		expect(top).not.toContain("/web");
 		expect(top).toContain("15.5k tok (↑12.4k ↓3.1k)");
 		expect(bottom).toMatch(/^model-x · Fix login · 2 compactions /);
-		if (counts.ongoing) expect(bottom).toContain("2 ongoing · 4 todo · 3 backlog");
+		if (counts.ongoing) expect(bottom).toContain("tasks: 2 active · 4 todo");
+		else expect(bottom).not.toContain("tasks:");
 	});
 
-	it("shows the open counts, never the closed total, and still shortens to the hint", () => {
+	it("shows active and todo counts, omits Someday backlog and done totals, and shortens gracefully", () => {
 		const statuses = new Map([
 			[STATUS.backlog, { text: countsText(itemCounts({ backlog: 3, todo: 4, ongoing: 2, done: 5 })) }],
 		]);
-		expect(footerLines(state, "main", statuses, theme, 200)[1]).toContain("2 ongoing · 4 todo · 3 backlog");
-		expect(footerLines(state, "main", statuses, theme, 60)[1]).toContain("/web");
+		expect(footerLines(state, "main", statuses, theme, 200)[1]).toContain("tasks: 2 active · 4 todo");
+		expect(footerLines(state, "main", statuses, theme, 60)[1]).toContain("2 active");
 	});
 
 	it("shows the step in progress when there is room and drops it before the bar and count", () => {
@@ -46,34 +48,35 @@ describe("backlog discovery in the native footer", () => {
 			[STATUS.steps, { text: chip }],
 		]);
 		expect(footerLines(state, "main", statuses, theme, 200)[1]).toContain(chip);
-		const narrow = footerLines(state, "main", statuses, theme, 80)[1];
+		const narrow = footerLines(state, "main", statuses, theme, 60)[1];
 		expect(narrow).toContain("▰▰▱▱ 2/4 steps");
 		expect(narrow).not.toContain("Run the focused");
-		expect(visibleWidth(narrow)).toBeLessThanOrEqual(80);
+		expect(visibleWidth(narrow)).toBeLessThanOrEqual(60);
 	});
 
-	it("keeps completed step progress and the web entry point at ordinary terminal widths", () => {
+	it("keeps completed step progress and task counts at ordinary terminal widths", () => {
 		const statuses = new Map([
 			[STATUS.backlog, { text: countsText(itemCounts({ backlog: 3, todo: 4, ongoing: 2, done: 5 })) }],
 			[STATUS.steps, { text: "2/3 steps done · 1 dropped" }],
 		]);
-		for (const width of [80, 100, 120, 200]) {
+		expect(footerLines(state, "main", statuses, theme, 80)[1]).toContain("2/3 steps done · 1 dropped");
+		for (const width of [90, 100, 120, 200]) {
 			const lines = footerLines(state, "main", statuses, theme, width);
 			expect(lines[1]).toContain("2/3 steps done");
 			expect(lines[1]).toContain("1 dropped");
-			expect(lines[1]).toContain("/web");
+			expect(lines[1]).toContain("2 active");
 			expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
 		}
 	});
 
-	it("shortens the hint to /web while line 1 keeps the location and usage at common terminal widths", () => {
+	it("shortens task counts while line 1 keeps the location and usage at common terminal widths", () => {
 		const statuses = new Map([
 			[STATUS.backlog, { text: countsText(itemCounts({ backlog: 3, todo: 4, ongoing: 2, done: 5 })) }],
 		]);
 		for (const width of [80, 100, 120]) {
 			const [top, bottom] = footerLines({ ...state, chip: chipParts("manual") }, "main", statuses, theme, width);
 			expect(top).toContain("manual");
-			expect(bottom).toContain("/web");
+			expect(bottom).toContain("2 active");
 			expect(top).toMatch(/^\/work\/project ⎇ main · /);
 			expect(top).toContain("15.5k tok");
 		}

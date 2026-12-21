@@ -143,6 +143,7 @@ pub(super) fn detect(
     first_line: bool,
     mode: Mode,
     commands: &[CommandEntry],
+    has_models: bool,
 ) -> Option<Context> {
     if let Some(prefix) = at_prefix(before) {
         if mode == Mode::Natural && !at_trigger_start(before, &prefix) {
@@ -163,6 +164,12 @@ pub(super) fn detect(
                         }
                         let name = &rest[..end];
                         let text = &rest[end + boundary.map_or(1, char::len_utf8)..];
+                        if name == "model" && has_models {
+                            return Some(Context::Argument {
+                                command: "model".to_string(),
+                                text: text.to_string(),
+                            });
+                        }
                         let command = commands.iter().find(|entry| entry.name == name)?;
                         let wants_path = command.argument_kind.as_deref() == Some("path");
                         if wants_path

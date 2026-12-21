@@ -5,6 +5,7 @@
 use super::destinations::option_values;
 use super::forms::Word;
 use super::tables::TABLES;
+use crate::static_regex;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -78,11 +79,17 @@ fn operands_without(words: &[Word], valued: &[&str]) -> Vec<Word> {
         .collect()
 }
 
+static ARCHIVE_EXT: LazyLock<Regex> = LazyLock::new(|| static_regex(r"\.[^/.]+$"));
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = &*ARCHIVE_EXT;
+}
+
 fn archive_names(file: &Word, extension: &str) -> Vec<Word> {
-    static EXT: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\.[^/.]+$").ok());
     match file {
         None => vec![None],
-        Some(f) if EXT.as_ref().is_some_and(|re| re.is_match(f)) => vec![file.clone()],
+        Some(f) if ARCHIVE_EXT.is_match(f) => vec![file.clone()],
         Some(f) => vec![file.clone(), Some(format!("{f}{extension}"))],
     }
 }

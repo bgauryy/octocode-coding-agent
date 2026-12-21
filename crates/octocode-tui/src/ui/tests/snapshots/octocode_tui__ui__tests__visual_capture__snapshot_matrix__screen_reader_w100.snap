@@ -9,7 +9,7 @@ expression: text
 | - tool cards in call order|
 | - a coloured diff when expanded|
 ||
-|   rust                                                                                      [copy]|
+|   rust ──────────────────────────────────────────────────────────────────────────────────── [copy]|
 |   fn main() {|
 |       println!("hello");|
 |   }|
@@ -30,5 +30,5 @@ expression: text
 |╭── octocode ──────────────────────────────────────────────────────────────────────────────────────╮|
 |│                                                                                                  │|
 |╰──────────────────────────────────────────────────────────────────────────────────────────────────╯|
-|~/…/crates/octocode-tui ⎇ main · workspace   context 12% of 200k · 8.9k tok · 33% cached    Σ ≈$0.42|
-|○ demo-model:medium · demo                                  demo mode · /model · /resume · … /status|
+| ~/…/crates/octocode-tui ⎇ main · workspace  context 12% of 200k · 8.9k tok · 33% cached   Σ ≈$0.42|
+| ○ demo-model:medium · demo                                demo mode · /model · /resume · … /status|

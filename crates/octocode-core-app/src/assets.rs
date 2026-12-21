@@ -451,6 +451,25 @@ impl Assets for AssetStore {
         Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
+    fn text_ref(&self, id: &str) -> Option<&str> {
+        let stored = self.stored.get(id)?;
+        if stored.encoding != "utf8" {
+            return None;
+        }
+        let revision = stored.asset.get("revision").and_then(Value::as_str);
+        if let Some((_, _, text)) = self.texts.iter().find(|(known, known_revision, _)| {
+            known == id && Some(known_revision.as_str()) == revision
+        }) {
+            return Some(text.as_str());
+        }
+        if let Some(value) = &stored.value
+            && let Ok(text) = std::str::from_utf8(value)
+        {
+            return Some(text);
+        }
+        None
+    }
+
     fn append(&mut self, slot: &str, data: &str) -> Result<Option<Value>, AssetError> {
         let id = slot_id(slot);
         let Some(stored) = self.stored.get(&id) else {

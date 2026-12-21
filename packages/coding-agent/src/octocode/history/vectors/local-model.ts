@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { isOfflineModeEnabled } from "../../../utils/env-flag.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { EmbedKind } from "./embedder.ts";
@@ -12,9 +13,19 @@ import { platformLabel, UNSUPPORTED } from "./status.ts";
  * on words. The int8 model downloads into `cacheDir` once.
  */
 
+interface OnnxSessionOptions {
+	intraOpNumThreads?: number;
+	interOpNumThreads?: number;
+	enableCpuMemArena?: boolean;
+}
+
 interface Transformers {
 	env: { cacheDir: string };
-	pipeline(task: string, model: string, options: { dtype: string; local_files_only: boolean }): Promise<unknown>;
+	pipeline(
+		task: string,
+		model: string,
+		options: { dtype: string; local_files_only: boolean; session_options?: OnnxSessionOptions },
+	): Promise<unknown>;
 }
 
 type Extractor = (
@@ -41,6 +52,11 @@ function load(model: string, cacheDir: string, loadRuntime: () => Promise<Transf
 			return (await runtime.pipeline("feature-extraction", model, {
 				dtype: "q8",
 				local_files_only: isOfflineModeEnabled(),
+				session_options: {
+					intraOpNumThreads: Math.max(1, Math.min(2, availableParallelism())),
+					interOpNumThreads: 1,
+					enableCpuMemArena: false,
+				},
 			})) as Extractor;
 		})();
 		// A failed load is retried by the next request, not remembered.

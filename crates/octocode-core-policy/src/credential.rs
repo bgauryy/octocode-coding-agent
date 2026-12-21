@@ -10,6 +10,7 @@
 
 use crate::paths::{CanonicalBatch, join, resolve_tool_path, shell_path};
 use crate::shell::{encoded_powershell, home_spelling};
+use crate::static_regex;
 use octocode_core_contracts::gate::{CredentialReadFacts, GateAnswer, GateCode, GateDecisionClass};
 use regex::Regex;
 use serde_json::Value;
@@ -69,31 +70,38 @@ const VENDOR_VARIABLES: [(&str, &[&str]); 3] = [
     ("XDG_DATA_HOME", &[".local", "share"]),
 ];
 
-fn regex(pattern: &str) -> Option<Regex> {
-    Regex::new(pattern).ok()
-}
-
 /// Commands that print a vendor tool's stored secrets, anywhere in a command line.
-static OPENCODE_EXPORT: LazyLock<Option<Regex>> =
-    LazyLock::new(|| regex(r#"(?:^|[\s;|&(`'"])(?:\S*/)?opencode\s+auth\s+export\b"#));
+static OPENCODE_EXPORT: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r#"(?:^|[\s;|&(`'"])(?:\S*/)?opencode\s+auth\s+export\b"#));
 /// `octocode auth print-api-key` and `print-bearer-token`.
-static OCTOCODE_PRINT: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    regex(r#"(?:^|[\s;|&(`'"])(?:\S*/)?octocode\s+auth\s+print-(?:api-key|bearer-token)\b"#)
+static OCTOCODE_PRINT: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(r#"(?:^|[\s;|&(`'"])(?:\S*/)?octocode\s+auth\s+print-(?:api-key|bearer-token)\b"#)
 });
 /// The programs and subcommands that print a keychain entry (or the keychain's contents).
-static KEYCHAIN_READ: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    regex(
+static KEYCHAIN_READ: LazyLock<Regex> = LazyLock::new(|| {
+    static_regex(
         r#"(?:^|[\s;|&(`'"])(?:/usr/bin/)?security\s+(?:-\S+\s+)*(?:find-generic-password|find-internet-password|dump-keychain)\b|(?:^|[\s;|&(`'"])(?:/usr/bin/)?security\s+-i\b|(?:^|[\s;|&(`'"])secret-tool\s+(?:lookup|search)\b"#,
     )
 });
 /// Where a command line splits into the words read for paths.
-static WORD_SPLIT: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"[\s;|&()<>=,]+"));
+static WORD_SPLIT: LazyLock<Regex> = LazyLock::new(|| static_regex(r"[\s;|&()<>=,]+"));
 /// A leading vendor variable: `$CODEX_HOME/auth.json`, `${XDG_DATA_HOME}/opencode/auth.json`.
-static VENDOR_WORD: LazyLock<Option<Regex>> =
-    LazyLock::new(|| regex(r"^\$(?:\{(\w+)\}|(\w+))(/.*)?$"));
+static VENDOR_WORD: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^\$(?:\{(\w+)\}|(\w+))(/.*)?$"));
 
-fn matches(pattern: &LazyLock<Option<Regex>>, text: &str) -> bool {
-    pattern.as_ref().is_some_and(|re| re.is_match(text))
+fn matches(pattern: &LazyLock<Regex>, text: &str) -> bool {
+    pattern.is_match(text)
+}
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = (
+        &*OPENCODE_EXPORT,
+        &*OCTOCODE_PRINT,
+        &*KEYCHAIN_READ,
+        &*WORD_SPLIT,
+        &*VENDOR_WORD,
+    );
 }
 
 /// `path.basename`: the last segment, trailing separators ignored.
@@ -258,7 +266,7 @@ fn vendor_locations(facts: &CredentialReadFacts) -> Vec<(Vendor, Vec<PathBuf>)> 
 
 /// `$CODEX_HOME/auth.json`: the word with its leading vendor variable expanded, as the shell would.
 fn expand_vendor_variable(facts: &CredentialReadFacts, word: &str) -> Option<PathBuf> {
-    let caps = VENDOR_WORD.as_ref()?.captures(word)?;
+    let caps = VENDOR_WORD.captures(word)?;
     let name = caps.get(1).or_else(|| caps.get(2))?.as_str();
     if !VENDOR_VARIABLES.iter().any(|(each, _)| *each == name) {
         return None;
@@ -272,7 +280,7 @@ fn expand_vendor_variable(facts: &CredentialReadFacts, word: &str) -> Option<Pat
 
 /// The vendor store a command prints, and how the command spells it.
 fn vendor_print(command: &str) -> Option<Hit> {
-    let found = OPENCODE_EXPORT.as_ref()?.find(command)?;
+    let found = OPENCODE_EXPORT.find(command)?;
     let shown = found
         .as_str()
         .trim()
@@ -305,10 +313,9 @@ fn shell_read(command: &str, facts: &CredentialReadFacts) -> Option<Hit> {
         .chars()
         .filter(|c| !matches!(c, '"' | '\'' | '`'))
         .collect();
-    let split = WORD_SPLIT.as_ref()?;
     let home = Path::new(&facts.home);
     let mut stores: Option<Stores> = None;
-    for word in split
+    for word in WORD_SPLIT
         .split(&unquoted)
         .filter(|word| !word.is_empty())
         .take(WORD_LIMIT)

@@ -779,8 +779,14 @@ impl SearchState {
             Some(Progress::Done) => {
                 if self.matches.is_empty() {
                     let folded = no_matches_folded();
+                    let compact = "0 matches (folded)";
                     if self.folded && str_width(&folded) + 2 <= inner_width / 2 {
                         folded
+                    } else if self.folded
+                        && str_width(compact) + 2
+                            <= inner_width.saturating_sub(min_input(inner_width))
+                    {
+                        compact.to_string()
                     } else {
                         "No matches".to_string()
                     }
@@ -874,6 +880,11 @@ fn input_spans(query: &str, cursor: usize, width: usize, base: Style) -> Vec<Spa
     spans
 }
 
+/// Columns the query keeps before the match status takes any: half the box, between 8 and 16.
+fn min_input(inner: usize) -> usize {
+    (inner / 2).clamp(8, 16)
+}
+
 /// The three rows of the search box at `width`. `previous_key` and `next_key` are the
 /// bound keys (`None` shows `Unbound`).
 pub fn render_box(
@@ -899,8 +910,18 @@ pub fn render_box(
     }
     let inner = width - 2;
     let key_text = |key: Option<&str>| key.map_or_else(|| "Unbound".to_string(), title_case);
-    let result_space = inner.saturating_sub(3);
-    let visible_result = clip(result, result_space);
+    let result_space = inner
+        .saturating_sub(3)
+        .min(inner.saturating_sub(min_input(inner)));
+    let visible_result = if str_width(result) > result_space && result_space > 1 {
+        format!(
+            "{}{}",
+            clip(result, result_space - 1),
+            crate::theme::glyphs::set().ellipsis
+        )
+    } else {
+        clip(result, result_space)
+    };
     let result_text = if visible_result.is_empty() {
         String::new()
     } else {
@@ -1278,7 +1299,8 @@ mod tests {
         assert_eq!(empty.result_text(80), "No matches");
         empty.folded = true;
         assert_eq!(empty.result_text(200), no_matches_folded());
-        assert_eq!(empty.result_text(40), "No matches");
+        assert_eq!(empty.result_text(40), "0 matches (folded)");
+        assert_eq!(empty.result_text(20), "No matches");
     }
 
     #[test]

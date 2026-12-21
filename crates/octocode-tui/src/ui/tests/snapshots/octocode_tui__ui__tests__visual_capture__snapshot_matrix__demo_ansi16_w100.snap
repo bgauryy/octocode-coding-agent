@@ -4,7 +4,7 @@ expression: text
 ---
 |v1.3.0 beta · demo-model · report issues: github.com/bgauryy/octocodecode/issues|
 |▎|
-|▎Show me a tool card, a diff and some Markdown.|
+|▎ Show me a tool card, a diff and some Markdown.|
 |▎|
 ||
 | ▸ ∴ Thought (ctrl+t or click to expand)|
@@ -15,7 +15,7 @@ expression: text
 | - tool cards in call order|
 | - a coloured diff when expanded|
 ||
-|   rust                                                                                      [copy]|
+|   rust ──────────────────────────────────────────────────────────────────────────────────── [copy]|
 |   fn main() {|
 |       println!("hello");|
 |   }|
@@ -36,5 +36,5 @@ expression: text
 |╭── octocode ──────────────────────────────────────────────────────────────────────────────────────╮|
 |│                                                                                                  │|
 |╰──────────────────────────────────────────────────────────────────────────────────────────────────╯|
-|~/…/crates/octocode-tui ⎇ main · workspace     ctx ▰▱▱▱▱▱▱▱ 12% · 8.9k tok · 33% cached     Σ ≈$0.42|
-|○ demo-model:medium · demo                                  demo mode · /model · /resume · … /status|
+| ~/…/crates/octocode-tui ⎇ main · workspace    ctx ▰▱▱▱▱▱▱▱ 12% · 8.9k tok · 33% cached    Σ ≈$0.42|
+| ○ demo-model:medium · demo                                demo mode · /model · /resume · … /status|

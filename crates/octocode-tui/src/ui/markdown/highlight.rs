@@ -415,6 +415,8 @@ impl Key {
 }
 
 struct Entry {
+    language: Box<str>,
+    code: Box<str>,
     lines: Arc<Lines>,
     size: usize,
     used: u64,
@@ -437,7 +439,13 @@ impl Cache {
         self.clock
     }
 
-    fn get(&mut self, key: &Key) -> Option<Arc<Lines>> {
+    fn get(&mut self, key: &Key, language: &str, code: &str) -> Option<Arc<Lines>> {
+        let matches = self.entries.get(key).is_some_and(|entry| {
+            entry.language.as_ref() == language && entry.code.as_ref() == code
+        });
+        if !matches {
+            return None;
+        }
         let now = self.tick();
         let entry = self.entries.get_mut(key)?;
         let previous = std::mem::replace(&mut entry.used, now);
@@ -448,7 +456,7 @@ impl Cache {
         Some(lines)
     }
 
-    fn insert(&mut self, key: Key, lines: Arc<Lines>) {
+    fn insert(&mut self, key: Key, language: &str, code: &str, lines: Arc<Lines>) {
         if let Some(previous) = self.entries.remove(&key) {
             self.chars = self.chars.saturating_sub(previous.size);
             self.order.remove(&previous.used);
@@ -464,7 +472,16 @@ impl Cache {
         let used = self.tick();
         self.chars += size;
         self.order.insert(used, key);
-        self.entries.insert(key, Entry { lines, size, used });
+        self.entries.insert(
+            key,
+            Entry {
+                language: language.into(),
+                code: code.into(),
+                lines,
+                size,
+                used,
+            },
+        );
         while self.entries.len() > self.max_entries || self.chars > self.max_chars {
             let Some((_, oldest)) = self.order.pop_first() else {
                 break;
@@ -484,7 +501,7 @@ fn cache() -> &'static Mutex<Cache> {
 fn cached(language: &str, code: &str) -> Option<Arc<Lines>> {
     let key = Key::of(language, code);
     if let Ok(mut guard) = cache().lock()
-        && let Some(hit) = guard.get(&key)
+        && let Some(hit) = guard.get(&key, language, code)
     {
         return Some(hit);
     }
@@ -493,7 +510,7 @@ fn cached(language: &str, code: &str) -> Option<Arc<Lines>> {
     let lines = Arc::new(lines);
     // Each step of a growing block would add its own copy of the block to the cache.
     if !continued && let Ok(mut guard) = cache().lock() {
-        guard.insert(key, lines.clone());
+        guard.insert(key, language, code, lines.clone());
     }
     Some(lines)
 }
@@ -671,35 +688,47 @@ mod tests {
     fn the_cache_evicts_the_least_recently_used_and_keeps_an_exact_size() {
         let key = |code: &str| Key::of("rust", code);
         let mut cache = Cache::new(2, 1_000_000);
-        cache.insert(key("a"), runs("1"));
-        cache.insert(key("b"), runs("2"));
-        assert!(cache.get(&key("a")).is_some());
-        cache.insert(key("c"), runs("3"));
+        cache.insert(key("a"), "rust", "a", runs("1"));
+        cache.insert(key("b"), "rust", "b", runs("2"));
+        assert!(cache.get(&key("a"), "rust", "a").is_some());
+        cache.insert(key("c"), "rust", "c", runs("3"));
         assert!(
-            cache.get(&key("b")).is_none(),
+            cache.get(&key("b"), "rust", "b").is_none(),
             "b was the least recently used"
         );
-        assert!(cache.get(&key("a")).is_some());
-        assert!(cache.get(&key("c")).is_some());
+        assert!(cache.get(&key("a"), "rust", "a").is_some());
+        assert!(cache.get(&key("c"), "rust", "c").is_some());
         assert_ne!(Key::of("rust", "a"), Key::of("python", "a"));
+
+        // A colliding 64-bit hash + charge never returns another block's source tokens.
+        let colliding = Key {
+            hash: 0xdead_beef,
+            charge: 10,
+        };
+        cache.insert(colliding, "rust", "let a", runs("let a"));
+        assert!(cache.get(&colliding, "rust", "let b").is_none());
+        assert!(cache.get(&colliding, "ruby", "let a").is_none());
+        assert_eq!(cache.get(&colliding, "rust", "let a"), Some(runs("let a")));
 
         // Thousands of multi-line blocks through a small cache: the charged size always equals the live entries, so
         // the cache never drifts into evicting everything.
         let mut small = Cache::new(8, 400);
         for index in 0..5000 {
-            small.insert(key(&format!("k{index}")), runs(&"line\n".repeat(index % 9)));
+            let code = format!("k{index}");
+            small.insert(key(&code), "rust", &code, runs(&"line\n".repeat(index % 9)));
             let live: usize = small.entries.values().map(|entry| entry.size).sum();
             assert_eq!(small.chars, live);
             assert!(small.chars <= 400 && small.entries.len() <= 8);
             assert_eq!(small.order.len(), small.entries.len());
         }
         assert!(
-            small.get(&key("k4999")).is_some(),
+            small.get(&key("k4999"), "rust", "k4999").is_some(),
             "the newest block is still cached"
         );
         // A block larger than the whole budget is not cached.
-        small.insert(key("huge"), runs(&"x".repeat(500)));
-        assert!(small.get(&key("huge")).is_none());
+        let huge = "x".repeat(500);
+        small.insert(key(&huge), "rust", &huge, runs(&huge));
+        assert!(small.get(&key(&huge), "rust", &huge).is_none());
     }
 
     #[test]

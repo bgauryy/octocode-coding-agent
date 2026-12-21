@@ -57,6 +57,16 @@ function boundCounts(state: Record<string, unknown>): void {
 			if (typeof record[field] === "number") record[field] = whole(record[field], max);
 	}
 	if (typeof state.compactions === "number") state.compactions = whole(state.compactions, U32_MAX);
+	if (Array.isArray(state.live)) {
+		for (const item of state.live) {
+			if (typeof item === "object" && item !== null) {
+				const row = item as Record<string, unknown>;
+				if (typeof row.input === "number") row.input = whole(row.input, U64_MAX);
+				if (typeof row.cacheRead === "number") row.cacheRead = whole(row.cacheRead, U64_MAX);
+				if (typeof row.output === "number") row.output = whole(row.output, U64_MAX);
+			}
+		}
+	}
 	if (Array.isArray(state.checklist)) {
 		for (const item of state.checklist) {
 			if (typeof item === "object" && item !== null) {

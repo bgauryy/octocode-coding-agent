@@ -41,6 +41,22 @@
 				"stat"
 			]
 		},
+		"configuration": {
+			"ops": [
+				"add",
+				"disable",
+				"enable",
+				"get",
+				"list",
+				"remove",
+				"set",
+				"unset"
+			],
+			"reads": [
+				"get",
+				"list"
+			]
+		},
 		"memory": {
 			"ops": [
 				"delete",

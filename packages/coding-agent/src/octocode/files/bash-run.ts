@@ -99,8 +99,12 @@ class KeptOutput {
 	private dropped = 0;
 
 	push(chunk: Buffer): void {
-		this.chunks.push(chunk);
-		this.bytes += chunk.length;
+		const kept = chunk.length > KEPT_OUTPUT_BYTES ? chunk.subarray(chunk.length - KEPT_OUTPUT_BYTES) : chunk;
+		if (kept.length < chunk.length) {
+			this.dropped += chunk.length - kept.length;
+		}
+		this.chunks.push(kept);
+		this.bytes += kept.length;
 		while (this.bytes > KEPT_OUTPUT_BYTES && this.chunks.length > 1) {
 			const first = this.chunks.shift()!;
 			this.bytes -= first.length;
@@ -166,21 +170,21 @@ function waitForExit(child: ChildProcess): {
 			target.on(event, handler);
 			unlisten.push(() => target.off(event, handler));
 		};
+		const cleanup = () => {
+			if (idle) clearTimeout(idle);
+			if (drain) clearTimeout(drain);
+			for (const off of unlisten.splice(0)) off();
+		};
 		detach = () => {
 			if (settled) return;
 			settled = true;
-			clearTimers();
-			for (const off of unlisten) off();
+			cleanup();
 			resolve(undefined);
-		};
-		const clearTimers = () => {
-			if (idle) clearTimeout(idle);
-			if (drain) clearTimeout(drain);
 		};
 		const finalize = () => {
 			if (settled) return;
 			settled = true;
-			clearTimers();
+			cleanup();
 			child.stdout?.destroy();
 			child.stderr?.destroy();
 			resolve(code);
@@ -210,7 +214,7 @@ function waitForExit(child: ChildProcess): {
 		listen(child, "error", (error) => {
 			if (settled) return;
 			settled = true;
-			clearTimers();
+			cleanup();
 			reject(error);
 		});
 		const onChildExit = (exitCode: number | null) => {
@@ -348,6 +352,10 @@ export function foregroundOperations(
 				// A signal-killed shell has no exit code: the shell convention keeps it from reading as success.
 				return { exitCode: code ?? (child.signalCode ? 128 + (osConstants.signals[child.signalCode] ?? 0) : 1) };
 			} finally {
+				if (!moved) {
+					child.stdout?.off("data", read);
+					child.stderr?.off("data", read);
+				}
 				if (pid) untrack(pid, moved);
 				if (timer) clearTimeout(timer);
 				stopWatcher?.();

@@ -22,6 +22,16 @@ pub(super) fn for_frame(
             heights.record(at, height);
         }
         debug_assert_eq!(seq, content_seq);
+        let session = &ctx.store.session;
+        if memo.session_flags != (session.streaming, session.lists_background_work()) {
+            // Only tool cells key their layout on these flags; every other height stays as measured.
+            for at in (0..cells.order.len())
+                .filter(|&at| matches!(cells.at(at).body, crate::store::CellBody::Tool(_)))
+            {
+                let height = st.cache.height(cells.at(at), ctx, width);
+                heights.record(at, height);
+            }
+        }
         return heights;
     }
     st.rebuilds += 1;

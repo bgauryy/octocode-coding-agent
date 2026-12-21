@@ -17,6 +17,7 @@ import { browserEscalations } from "./browser-escalation.ts";
 import { browserMcpTool } from "@octocodeai/octocode-common/browser-mcp";
 import { DESKTOP_SERVER, isMcpToolName, mcpNamespace } from "@octocodeai/octocode-common/mcp-names";
 import { mcpCallChange } from "./mcp-reads.ts";
+import { untilCommands } from "../shared/until-command.ts";
 
 /**
  * The permission-layer half of a `readOnly: true` profile (reviewer, researcher, browser): the child's prompt says to
@@ -138,6 +139,16 @@ export function readOnlyRoleRefusal(
 	// The role lists items; it reports follow-ups and its coordinator files them.
 	if (event.toolName === "backlogPlan" && input.op !== "list" && input.op !== "stat")
 		return refusal("Filing or editing backlog items");
+	if (event.toolName === "coordinate" && input.action !== "list" && input.action !== "changes")
+		return refusal("Reserving or managing team state");
+	if (event.toolName === "models" && input.check === true) return refusal("Running live provider checks");
+	if (event.toolName === "notify") {
+		for (const command of untilCommands(input)) {
+			const reason = readOnlyRoleRefusal({ toolName: "bash", input: { command } }, cwd, env);
+			if (reason) return reason;
+		}
+		return undefined;
+	}
 	if (browserMcpTool(event.toolName) !== undefined) {
 		const { control, outside } = browserEscalations(event.toolName, input, cwd);
 		const first =

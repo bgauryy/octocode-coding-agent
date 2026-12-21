@@ -2,6 +2,10 @@ import type { AssistantMessage, ImageContent } from "@octocodeai/octocode-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionShutdownEvent } from "../src/core/features/index.ts";
 import { createRunOutcome, recordRunMessage, type RunOutcome } from "../src/core/agent-session/run-outcome.ts";
+
+const dbMock = vi.hoisted(() => ({ drainDbWriters: vi.fn(async () => {}) }));
+vi.mock("../src/storage/database.ts", () => dbMock);
+
 import { runPrintMode } from "../src/modes/print-mode.ts";
 
 type EmitEvent = SessionShutdownEvent;
@@ -107,6 +111,8 @@ function createRuntimeHost(assistantMessage: AssistantMessage): FakeRuntimeHost 
 }
 
 afterEach(() => {
+	dbMock.drainDbWriters.mockReset();
+	dbMock.drainDbWriters.mockResolvedValue(undefined);
 	vi.restoreAllMocks();
 });
 
@@ -370,5 +376,22 @@ describe("runPrintMode", () => {
 		});
 		expect(exitCode).toBe(1);
 		expect(errorSpy).toHaveBeenCalledWith(truncated.errorMessage);
+	});
+
+	it("drains DB writers after runtime disposal on normal exit", async () => {
+		const order: string[] = [];
+		const runtimeHost = createRuntimeHost(createAssistantMessage({ text: "ok" }));
+		runtimeHost.dispose.mockImplementation(async () => {
+			order.push("dispose");
+		});
+		dbMock.drainDbWriters.mockImplementation(async () => {
+			order.push("drainDbWriters");
+		});
+		const exitCode = await runPrintMode(runtimeHost as unknown as Parameters<typeof runPrintMode>[0], {
+			mode: "text",
+			messages: ["hello"],
+		});
+		expect(exitCode).toBe(0);
+		expect(order).toEqual(["dispose", "drainDbWriters"]);
 	});
 });

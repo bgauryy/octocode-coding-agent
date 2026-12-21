@@ -191,9 +191,13 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 			await disposeRuntime();
 		} finally {
 			try {
-				await flushRawStdout();
+				await drainDbWriters();
 			} finally {
-				removeStdoutFailureHandler();
+				try {
+					await flushRawStdout();
+				} finally {
+					removeStdoutFailureHandler();
+				}
 			}
 		}
 	}

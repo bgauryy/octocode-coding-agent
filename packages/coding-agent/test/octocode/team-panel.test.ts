@@ -1,9 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { animationClock, stripRowMarks, visibleWidth } from "@octocodeai/octocode-tui";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { Member } from "@octocodeai/octocode-contracts/team";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Member, Traffic } from "@octocodeai/octocode-contracts/team";
+import type { TerminalAgentsWidget } from "@octocodeai/octocode-contracts";
+import type { ClientUiEvent } from "../../src/core/features/types/ui.ts";
 import { AgentsView, trafficRow } from "../../src/octocode/team/panel.ts";
+import { ActivityHold, THINKING_HOLD_MS } from "../../src/octocode/team/panel/hold.ts";
+import { buildStructuredWidget } from "../../src/octocode/team/panel/structured.ts";
+import { formatModelBadge, formatRoleBadge } from "../../src/octocode/team/panel/telemetry.ts";
+import { createChecklistStore } from "../../src/octocode/shared/checklist.ts";
 import { openWidgetLines as widgetLines } from "./two-line-panel.ts";
 import { FINISHED_MS, shownWorking } from "../../src/octocode/team/panel/compact.ts";
 import { collapsedRows } from "../../src/octocode/team/panel/rows.ts";
@@ -594,6 +600,234 @@ describe("the subagent list: a head row and an action row per live agent", () =>
 			}
 			expect(lines.join("\n")).not.toContain("rest-");
 			expect(lines.at(-1)).toContain(`+${12 - shown.length} more`);
+		}
+	});
+});
+
+describe("the structured agents widget (host.widgets)", () => {
+	const team = () => [
+		member("me-0001"),
+		member("general-1a2b", {
+			parentId: "me-0001",
+			status: "working",
+			goal: "audit the footer",
+			activity: "reading footer.rs",
+		}),
+	];
+
+	it("marks agent rows clickable by their index and opens an expanded agent's goal under it", () => {
+		const closed = buildStructuredWidget(team(), [], "me-0001", [], [], NOW);
+		const row = closed?.rows.find((r) => r.id === "general-1a2b");
+		expect(row).toMatchObject({ clickable: true, lineIndex: closed?.rows.indexOf(row!) });
+		expect(row?.sublines).toBeUndefined();
+		const open = buildStructuredWidget(team(), [], "me-0001", [], [], NOW, new Set(["general-1a2b"]));
+		expect(open?.rows.find((r) => r.id === "general-1a2b")?.sublines).toEqual(["audit the footer"]);
+	});
+
+	it("toggles an agent's detail when the client reports a click on its row, and stops listening on stop", () => {
+		const f = fakeHost();
+		const t = new Team(f.api, { OCTOCODE_AGENT_DB: path.join(tmp(), "none", "team.sqlite") });
+		const now = Date.now();
+		const live = (id: string, extra: Partial<Member> = {}) =>
+			member(id, { joinedAt: now - 5_000, updatedAt: now, ...extra });
+		const members = [
+			live("me-0001"),
+			live("general-1a2b", { parentId: "me-0001", status: "working", goal: "audit the footer", activity: "reading" }),
+		];
+		Object.defineProperty(t, "view", { get: () => ({ members, traffic: [] }) });
+		Object.defineProperty(t, "id", { get: () => "me-0001" });
+		let listener: ((event: ClientUiEvent) => unknown) | undefined;
+		const sent: Array<TerminalAgentsWidget | null | undefined> = [];
+		const ctx = fakeCtx({
+			cwd: tmp(),
+			mode: "terminal-client",
+			ui: {
+				onClientEvent: (fn) => {
+					listener = fn;
+					return () => {
+						listener = undefined;
+					};
+				},
+			},
+		});
+		Object.assign(ctx.ui, {
+			setStatusWidgets: (patch: { agents?: TerminalAgentsWidget | null }) => sent.push(patch.agents),
+		});
+		const view = new AgentsView(t);
+		view.start(ctx);
+		// A change of work paints the structured widget.
+		view.setBackground([]);
+		view.setBackground(["bash-1"]);
+		const row = () => sent.at(-1)?.rows.find((r) => r.id === "general-1a2b");
+		const line = row()?.lineIndex;
+		expect(row()).toMatchObject({ clickable: true });
+		expect(row()?.sublines).toBeUndefined();
+		listener?.({ type: "widget.click", key: "octocode-agents", line: line! });
+		expect(row()?.sublines).toEqual(["audit the footer"]);
+		listener?.({ type: "widget.click", key: "octocode-agents", line: line! });
+		expect(row()?.sublines).toBeUndefined();
+		// Another widget's click is not this panel's.
+		const count = sent.length;
+		listener?.({ type: "widget.click", key: "other", line: line! });
+		expect(sent.length).toBe(count);
+		view.stop(ctx);
+		expect(listener).toBeUndefined();
+	});
+
+	it("surfaces vendor/model:effort badges, item + title + live tool & thinking, inter-agent messages, and deep-down expanded telemetry", () => {
+		expect(formatModelBadge({ role: "implementer", model: "gemini-custom/gemini-4-carbon:medium" })).toBe(
+			"gemini/carbon:med",
+		);
+		expect(formatModelBadge({ role: "researcher", model: "anthropic-custom/claude-sonnet-5-5:high" })).toBe(
+			"anthropic/sonnet-5-5:high",
+		);
+		expect(formatRoleBadge({ role: "runner codex", model: "codex", mailbox: "pull" })).toBe("runner · codex-cli");
+
+		const hold = new ActivityHold();
+		const me = member("me-0001");
+		const lion = member("giddy-lion", {
+			role: "implementer",
+			parentId: "me-0001",
+			status: "working",
+			model: "gemini-custom/gemini-4-carbon:medium",
+			goal: "Audit bash reservation gate",
+			activity: "Thinking: Checking sh script gate edge cases",
+			cwd: "/repo",
+			checkout: "/repo",
+			locks: ["src/gate.ts"],
+			toolCalls: 14,
+			input: 100_000,
+			cacheRead: 90_000,
+			output: 5_000,
+			cost: 0.48,
+			sessionId: "01a29459-00e7-74ab-8942-0882e7529111",
+		});
+		const step1 = [me, lion];
+		hold.apply(step1, NOW);
+		const step2 = [
+			me,
+			{
+				...lion,
+				activity: "shell: cd /repo && cargo test -p octocode-core-policy",
+			},
+		];
+		const held = hold.apply(step2, NOW + 500);
+		expect(hold.thoughtOf("giddy-lion")).toBe("Checking sh script gate edge cases");
+
+		const traffic: Traffic[] = [
+			{
+				id: 42,
+				from: "giddy-lion",
+				to: ["me-0001"],
+				text: "May I also lock check.ts?",
+				at: NOW - 4_000,
+				state: "awaiting reply",
+				replyRequired: true,
+			},
+		];
+		const telemetry = {
+			details: new Map([
+				["giddy-lion", { item: { seq: 626, title: "Fix bash gate", why: "", more: 0 }, transcripts: "/logs" }],
+			]),
+			thoughts: hold.thoughtsSnapshot(),
+			inspections: new Map([
+				[
+					"giddy-lion",
+					{
+						recentCalls: [{ name: "bash", args: "command=cargo test", at: NOW - 2_000, output: "42 passed; 0 failed" }],
+						thinking: [{ text: "Line one of deep thought.\nLine two verifying falsifier.", at: NOW - 3_000 }],
+						contextTokens: 84_000,
+					},
+				],
+			]),
+			contextWindows: new Map([["giddy-lion", 200_000]]),
+		};
+
+		const closed = buildStructuredWidget(held, [], "me-0001", traffic, [], NOW, new Set(), telemetry);
+		expect(closed?.header).toContain("1 active");
+		expect(closed?.header).toContain("Σ 15k tok · ≈$0.48");
+		expect(closed?.header).toContain("✉ 1 ask");
+		expect(closed?.footer).toContain(
+			'✉ #42 giddy-lion → me-0001 (awaiting reply, 4s ago): "May I also lock check.ts?"',
+		);
+		const closedRow = closed?.rows.find((r) => r.id === "giddy-lion");
+		expect(closedRow?.role).toBe("implementer · gemini/carbon:med");
+		expect(closedRow?.model).toBe("gemini/carbon:med");
+		expect(closedRow?.tokens).toBe(15_000);
+		expect(closedRow?.cost).toBe(0.48);
+		expect(closedRow?.detail).toContain("B626 · Audit bash reservation gate");
+		expect(closedRow?.detail).toContain("shell: cargo test -p octocode-core-policy");
+		expect(closedRow?.detail).toContain("∴ Checking sh script gate edge cases");
+		expect(closedRow?.detail).toContain("✉ 1 awaiting reply");
+		// Closed row with an unanswered ask surfaces the live message subline immediately.
+		expect(closedRow?.sublines?.[0]).toContain("✉ #42 → me-0001 (awaiting reply, 4s ago)");
+
+		const open = buildStructuredWidget(held, [], "me-0001", traffic, [], NOW, new Set(["giddy-lion"]), telemetry);
+		const sublines = open?.rows.find((r) => r.id === "giddy-lion")?.sublines ?? [];
+		expect(sublines.join("\n")).toContain("B626 · Audit bash reservation gate");
+		expect(sublines.join("\n")).toContain("meta: gemini/carbon:med · ≈$0.48");
+		expect(sublines.join("\n")).toContain("90% cached · ctx 42% (84k/200k) · 14 tool calls");
+		expect(sublines.join("\n")).toContain("holds: src/gate.ts");
+		expect(sublines.join("\n")).toContain("∴ (3s ago) Line one of deep thought.");
+		expect(sublines.join("\n")).toContain("∴ Line two verifying falsifier.");
+		expect(sublines.join("\n")).toContain("↳ bash command=cargo test (2s ago) → ✓ 42 passed; 0 failed");
+		expect(sublines.join("\n")).toContain("✉ #42 → me-0001");
+		expect(sublines.join("\n")).toContain("inspect: /agents giddy-lion · archive session:01a29459");
+	});
+
+	it("enriches working-line checklist subagent items with vendor/effort, item, stripped shell action, and live thinking", () => {
+		const f = fakeHost();
+		const t = new Team(f.api, { OCTOCODE_AGENT_DB: path.join(tmp(), "none", "team.sqlite") });
+		const now = Date.now();
+		const minnow = member("steady-minnow", {
+			role: "implementer",
+			parentId: "me-0001",
+			status: "working",
+			model: "gemini-custom/gemini-4-neon:low",
+			goal: "Upgrade subagent UX",
+			activity: "Thinking: Designing compact vendor badge",
+			cwd: "/repo",
+			checkout: "/repo",
+			joinedAt: now - 5_000,
+			updatedAt: now,
+		});
+		const members = [member("me-0001", { joinedAt: now - 10_000, updatedAt: now }), minnow];
+		let watcher: (() => void) | undefined;
+		Object.defineProperty(t, "view", { get: () => ({ members, traffic: [] }) });
+		Object.defineProperty(t, "id", { get: () => "me-0001" });
+		Object.defineProperty(t, "watch", {
+			value: (cb: () => void) => {
+				watcher = cb;
+				cb();
+				return () => {
+					watcher = undefined;
+				};
+			},
+		});
+		Object.defineProperty(t, "audit", {
+			value: {
+				details: () => new Map([["steady-minnow", { item: { seq: 629, title: "Subagent UX", why: "", more: 0 } }]]),
+			},
+		});
+		vi.useFakeTimers();
+		try {
+			vi.setSystemTime(now);
+			const checklist = createChecklistStore();
+			const view = new AgentsView(t, undefined, undefined, checklist);
+			const ctx = fakeCtx({ cwd: tmp(), mode: "rpc" });
+			view.start(ctx);
+			const item1 = checklist.getState().agents[0];
+			expect(item1?.label).toBe("steady-minnow (implementer · gemini/neon:low): B629 · Upgrade subagent UX");
+			expect(item1?.detail).toBe("∴ Designing compact vendor badge");
+
+			vi.setSystemTime(now + THINKING_HOLD_MS + 50);
+			members[1] = { ...minnow, activity: "shell: cd /repo; yarn vitest run" };
+			watcher?.();
+			const item2 = checklist.getState().agents[0];
+			expect(item2?.detail).toBe("shell: yarn vitest run · ∴ Designing compact vendor badge");
+			view.stop(ctx);
+		} finally {
+			vi.useRealTimers();
 		}
 	});
 });

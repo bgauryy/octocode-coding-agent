@@ -25,9 +25,9 @@ export interface BackgroundJoins {
 	/** The running identical job this start joins, with this session registered for its exit; undefined: start a new run. */
 	join(request: JoinRequest): JobRow | undefined;
 	/** Writes the row of a job that just started. */
-	record(job: BashJob, agent: string | undefined): void;
-	/** Ends the row of a job that exited. */
-	end(job: BashJob, exit: JobExit): void;
+	record(job: BashJob, agent: string | undefined): Promise<void>;
+	/** Ends the row of a job that exited; never rejects so a job exit never turns into an unhandled rejection. */
+	end(job: BashJob, exit: JobExit): Promise<void>;
 	stop(): void;
 }
 
@@ -115,7 +115,13 @@ export function backgroundJoins(
 			return row;
 		},
 		record: (job, agent) => ledger.record(job, agent),
-		end: (job, exit) => ledger.end(job, exit),
+		end: (job, exit) =>
+			ledger.end(job, exit).then(
+				() => undefined,
+				(error: unknown) => {
+					warn(`Recording exit of job ${job.id} failed: ${errorMessage(error)}`);
+				},
+			),
 		stop: () => {
 			watch.stop();
 			for (const finish of ends.get(jobs)?.values() ?? []) finish();

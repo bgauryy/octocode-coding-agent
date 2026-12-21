@@ -636,23 +636,28 @@ fn identity_row(
     width: usize,
 ) -> (Line<'static>, Option<(usize, usize)>) {
     let muted = theme.style(Token::Muted);
-    let beta = if identity.version.is_empty() {
-        "beta".to_string()
-    } else {
-        format!("v{} beta", identity.version)
-    };
+    let version = identity.version.trim_start_matches('v');
+    let beta = (!version.is_empty()).then(|| format!("v{version} beta"));
     let model = identity.model.as_deref().filter(|model| !model.is_empty());
     let form = |with_cwd: bool, with_model: bool, with_label: bool| {
-        let mut spans = vec![Span::styled(beta.clone(), theme.style(Token::Warning))];
+        let mut spans: Vec<Span<'static>> = Vec::new();
+        let push_sep = |spans: &mut Vec<Span<'static>>| {
+            if !spans.is_empty() {
+                spans.push(Span::styled(glyphs::set().sep, muted));
+            }
+        };
+        if let Some(beta) = &beta {
+            spans.push(Span::styled(beta.clone(), theme.style(Token::Warning)));
+        }
         if let (true, Some(model)) = (with_model, model) {
-            spans.push(Span::styled(glyphs::set().sep, muted));
+            push_sep(&mut spans);
             spans.push(Span::styled(model.to_string(), muted));
         }
         if with_cwd && !identity.cwd.is_empty() {
-            spans.push(Span::styled(glyphs::set().sep, muted));
+            push_sep(&mut spans);
             spans.push(Span::styled(identity.cwd.clone(), muted));
         }
-        spans.push(Span::styled(glyphs::set().sep, muted));
+        push_sep(&mut spans);
         if with_label {
             spans.push(Span::styled("report issues:", muted));
             spans.push(Span::raw(" "));
@@ -1339,7 +1344,7 @@ mod tests {
         let mut view = ViewState::new();
         let identity = row(&draw(&store, &mut view, 120, Instant::now()), 2);
         assert!(
-            identity.starts_with("beta · ~/code/app · report"),
+            identity.starts_with("~/code/app · report"),
             "{identity:?}"
         );
     }

@@ -2,6 +2,7 @@
 //! `shell/awk-program.ts`.
 
 use super::forms::{Word, awk_words};
+use crate::static_regex;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -45,16 +46,26 @@ struct AwkCall {
     files: Vec<Word>,
 }
 
-static SHORT_WITH_VALUE: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^-[fEilWe]$").ok());
-static LONG_WITH_VALUE: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^--(?:file|exec|include|load|source)$").ok());
-static PROGRAM_FILE: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^(?:-[fE]|--(?:file|exec))(?:$|=)|^-[fE].").ok());
-static FV_ATTACHED: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^-[Fv].").ok());
+static SHORT_WITH_VALUE: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^-[fEilWe]$"));
+static LONG_WITH_VALUE: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^--(?:file|exec|include|load|source)$"));
+static PROGRAM_FILE: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^(?:-[fE]|--(?:file|exec))(?:$|=)|^-[fE]."));
+static FV_ATTACHED: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^-[Fv]."));
 
-fn test(re: &LazyLock<Option<Regex>>, word: &str) -> bool {
-    re.as_ref().is_some_and(|re| re.is_match(word))
+fn test(re: &LazyLock<Regex>, word: &str) -> bool {
+    re.is_match(word)
+}
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = (
+        &*SHORT_WITH_VALUE,
+        &*LONG_WITH_VALUE,
+        &*PROGRAM_FILE,
+        &*FV_ATTACHED,
+    );
 }
 
 fn read_call(words: &[Word]) -> AwkCall {

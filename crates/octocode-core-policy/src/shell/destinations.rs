@@ -5,6 +5,7 @@
 use super::cwd::under_directory;
 use super::forms::{Word, has};
 use super::syntax::{Command, Token};
+use crate::static_regex;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -222,11 +223,16 @@ pub(crate) fn git_destinations(rest: &[Word], sub: &Word, after: &[Word]) -> Des
     }
 }
 
-static ALPHA: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^[a-zA-Z]+$").ok());
+static ALPHA: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^[a-zA-Z]+$"));
+
+#[cfg(test)]
+pub(crate) fn touch_static_regexes() {
+    let _ = &*ALPHA;
+}
 
 fn tar_destinations(rest: &[Word]) -> Destinations {
     let first = rest.first().cloned().flatten().unwrap_or_default();
-    let bundle = if ALPHA.as_ref().is_some_and(|re| re.is_match(&first)) {
+    let bundle = if ALPHA.is_match(&first) {
         first
     } else {
         String::new()

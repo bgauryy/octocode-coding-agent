@@ -3,13 +3,40 @@
 //! its facts through the addon (`shell/api.rs`).
 
 use super::words::ansi_c;
+use std::cell::RefCell;
 use std::time::{Duration, Instant};
 use tree_sitter::{Node, Parser, Tree};
 
 /// A command line over this many bytes is not parsed (`MAX_BYTES`).
 pub(crate) const MAX_BYTES: usize = 128 * 1024;
-/// Wall-clock budgets for one parse: a stall past the first gets the second.
-const PARSE_BUDGETS: [Duration; 2] = [Duration::from_millis(50), Duration::from_millis(1000)];
+/// Wall-clock budget for one parse so pathological input cannot stall the thread.
+const PARSE_BUDGETS: [Duration; 1] = [Duration::from_millis(100)];
+
+thread_local! {
+    static BASH_PARSER: RefCell<Option<Parser>> = const { RefCell::new(None) };
+}
+
+fn take_bash_parser() -> Option<Parser> {
+    if let Some(mut parser) = BASH_PARSER.with(|cell| cell.borrow_mut().take()) {
+        parser.reset();
+        return Some(parser);
+    }
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_bash::LANGUAGE.into())
+        .ok()?;
+    Some(parser)
+}
+
+fn put_bash_parser(mut parser: Parser) {
+    parser.reset();
+    BASH_PARSER.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(parser);
+        }
+    });
+}
 
 /// The source text a tree was parsed from, with node access.
 #[derive(Clone, Copy)]
@@ -135,11 +162,9 @@ fn parse_in_time(source: &str) -> Option<Tree> {
 
 /// The parse, retried once per budget; none when every budget runs out first.
 fn parse_within(source: &str, budgets: &[Duration]) -> Option<Tree> {
-    let mut parser = Parser::new();
-    parser
-        .set_language(&tree_sitter_bash::LANGUAGE.into())
-        .ok()?;
+    let mut parser = take_bash_parser()?;
     let bytes = source.as_bytes();
+    let mut parsed = None;
     for &budget in budgets {
         let deadline = Instant::now() + budget;
         let mut progress = |_: &tree_sitter::ParseState| {
@@ -156,11 +181,13 @@ fn parse_within(source: &str, budgets: &[Duration]) -> Option<Tree> {
             Some(options),
         );
         if tree.is_some() {
-            return tree;
+            parsed = tree;
+            break;
         }
         parser.reset();
     }
-    None
+    put_bash_parser(parser);
+    parsed
 }
 
 /// Parses `source` and hands the root to `read`; `None` when the source is over the size limit, parsing exceeds its

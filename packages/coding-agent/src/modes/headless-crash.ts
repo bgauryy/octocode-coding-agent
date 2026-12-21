@@ -4,28 +4,20 @@ import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /**
  * Turns an uncaught exception or unhandled rejection in print, json, rpc and acp mode into one error line and a
- * non-zero exit. Without a listener Node prints a stack trace (which can carry secrets from error messages) and leaves
- * any terminal mode this process switched on. Interactive mode owns its own handlers.
+ * non-zero exit. Without a listener Node prints a stack trace (which can carry secrets from error messages). Headless
+ * modes never switch terminal modes and never write ANSI escapes to stdout, which would corrupt print/JSONL/RPC
+ * streams. Interactive mode owns its own handlers.
  */
-
-/** Cursor visible, mouse and focus reporting off, bracketed paste off, alternate screen left, keyboard protocol popped. */
-export const TERMINAL_RESET =
-	"\x1b[?25h\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?2004l\x1b[<u\x1b[?1049l";
 
 const FLUSH_DEADLINE_MS = 1000;
 
 export interface HeadlessCrashPorts {
-	/** Whether the process owns a terminal whose modes need restoring. */
-	isTty: boolean;
-	writeTerminal: (text: string) => void;
 	writeError: (line: string) => void;
 	flush: () => Promise<void>;
 	exit: (code: number) => void;
 }
 
 const processPorts: HeadlessCrashPorts = {
-	isTty: process.stdout.isTTY ?? false,
-	writeTerminal: (text) => void process.stdout.write(text),
 	writeError: (line) => void process.stderr.write(line),
 	flush: flushRawStdout,
 	exit: (code) => process.exit(code),
@@ -44,7 +36,6 @@ export function installHeadlessCrashHandlers(ports: HeadlessCrashPorts = process
 	const crash = (kind: string, error: unknown): void => {
 		if (crashing) return;
 		crashing = true;
-		if (ports.isTty) ports.writeTerminal(TERMINAL_RESET);
 		ports.writeError(crashLine(kind, error));
 		let deadline: NodeJS.Timeout | undefined;
 		const expired = new Promise<void>((resolve) => {

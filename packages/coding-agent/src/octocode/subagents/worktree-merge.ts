@@ -29,8 +29,10 @@ export async function mergeAgent(
 	// Delete only the commit that was merged: a ref moved meanwhile (a late save) keeps its newer work.
 	if ((await gitQuiet(repo, ["update-ref", "-d", ref, oid])) === undefined)
 		return {
-			ok: false,
-			text: `Merged ${ref} into ${merged.into}, but could not delete it (it moved or is locked); it is kept for review.`,
+			ok: true,
+			ref,
+			into: merged.into,
+			text: `Merged ${ref} into ${merged.into} (warning: could not delete ${ref} — it moved or is locked; it is kept for review).`,
 		};
 	return { ok: true, ref, into: merged.into, text: `Merged ${ref} into ${merged.into}.` };
 }
@@ -49,9 +51,10 @@ export async function savedChanges(
 }
 
 /** Reverse-applies `patch` with `--check`: whether the working tree of `repo` already holds every change it makes. */
-function reverseApplies(repo: string, patch: string): Promise<boolean> {
+function reverseApplies(repo: string, patch: string, zeroContext = false): Promise<boolean> {
+	const args = ["-C", repo, "apply", "--reverse", ...(zeroContext ? ["--unidiff-zero"] : []), "--check", "-"];
 	return new Promise((resolve, reject) => {
-		const child = spawn("git", ["-C", repo, "apply", "--reverse", "--check", "-"], {
+		const child = spawn("git", args, {
 			stdio: ["pipe", "ignore", "ignore"],
 		});
 		child.once("error", reject);
@@ -76,7 +79,12 @@ export async function changesInTree(cwd: string, agentId: string): Promise<boole
 		raw: true,
 		maxBuffer: 256 * 1024 * 1024,
 	});
-	return !!stdout && reverseApplies(repo, stdout);
+	if (stdout && (await reverseApplies(repo, stdout))) return true;
+	const zero = await gitQuiet(repo, ["diff", "-U0", "--binary", `HEAD...${ref}`], {
+		raw: true,
+		maxBuffer: 256 * 1024 * 1024,
+	});
+	return !!zero && reverseApplies(repo, zero, true);
 }
 
 /** Deletes the saved ref of `agentId` without merging it; the ref it deleted, or why there was none. */
@@ -105,10 +113,10 @@ export async function reservedChanges(
 	return ref ? heldChanges(repo, ref, reservation) : [];
 }
 
-/** Agent ids of isolated results not merged yet. */
+/** Agent ids of isolated results not merged yet; prunes refs already merged into HEAD or with no diff. */
 export async function pendingRefs(cwd: string): Promise<string[]> {
 	const out = (await gitQuiet(cwd, ["for-each-ref", "--format=%(refname)", REF_PREFIX])) ?? "";
-	return [
+	const candidates = [
 		...new Set(
 			out
 				.split("\n")
@@ -118,4 +126,18 @@ export async function pendingRefs(cwd: string): Promise<string[]> {
 				.filter((id) => !id.includes("/")),
 		),
 	];
+	const kept: string[] = [];
+	await Promise.all(
+		candidates.map(async (id) => {
+			const ref = `${REF_PREFIX}${id}`;
+			const isAncestor = (await gitQuiet(cwd, ["merge-base", "--is-ancestor", ref, "HEAD"])) !== undefined;
+			const emptyDiff = isAncestor || (await gitQuiet(cwd, ["diff", "--quiet", `HEAD...${ref}`])) !== undefined;
+			if (emptyDiff) {
+				await gitQuiet(cwd, ["update-ref", "-d", ref]);
+				return;
+			}
+			kept.push(id);
+		}),
+	);
+	return kept.sort();
 }

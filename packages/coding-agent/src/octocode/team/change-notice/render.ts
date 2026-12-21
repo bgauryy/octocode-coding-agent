@@ -38,12 +38,37 @@ function related(notice: ChangeNotice, reasons: Reasons, children: Children): st
 const while_ = (notice: ChangeNotice): string =>
 	notice.during ? `, while your \`${notice.during}\` ran (did it write this? if not, someone else did)` : "";
 
-/** A folder with more changed files than this is told as one line with the count. */
+/** A folder or burst with more changed files than this collapses the tail into a count. */
 const COLLAPSE_OVER = 3;
 
+/** Deduplicate identical paths within one notice list, keeping the latest event for each path. */
+function dedupeNotices(notices: ChangeNotice[]): ChangeNotice[] {
+	const indexByPath = new Map<string, number>();
+	const deduped: ChangeNotice[] = [];
+	for (const notice of notices) {
+		const existing = indexByPath.get(notice.path);
+		if (existing === undefined) {
+			indexByPath.set(notice.path, deduped.length);
+			deduped.push(notice);
+		} else if (notice.atMs >= deduped[existing].atMs) {
+			deduped[existing] = notice;
+		}
+	}
+	return deduped;
+}
+
+interface BurstEntry {
+	subject: string;
+	coalesceKey?: string;
+	coalesceSuffix: string;
+	attribution: string;
+}
+
 /**
- * Lines for `notices`, a folder's burst by one author collapsed to `dir/ (N files changed) by …`: a build or a generator
- * writes hundreds of files, and each would be a line.
+ * Lines for `notices`, collapsing bursts by one author/command:
+ * - > `COLLAPSE_OVER` files in the same folder become `dir/ (N files changed) by …`.
+ * - Multiple held entries sharing the same author, command window, item and verb coalesce their path labels so
+ *   formatters (`yarn oxfmt <10 files>`) or codegen emit one summary instead of repeating `by … while your … ran`.
  */
 function linesOf(
 	notices: ChangeNotice[],
@@ -51,28 +76,87 @@ function linesOf(
 	children: Children,
 	one: (notice: ChangeNotice) => string,
 ): string[] {
-	const groups = new Map<string, ChangeNotice[]>();
-	for (const notice of notices) {
+	const unique = dedupeNotices(notices);
+	const dirGroups = new Map<string, ChangeNotice[]>();
+	for (const notice of unique) {
+		const enclosing = notice.relation === "held" && notice.heldPath === notice.path ? "" : notice.heldPath;
 		const key = [
 			path.posix.dirname(notice.path),
 			notice.relation,
-			notice.heldPath,
+			enclosing,
 			notice.item ?? "",
 			by(notice, reasons, children),
 			notice.during ?? "",
 		].join("\0");
-		const group = groups.get(key);
+		const group = dirGroups.get(key);
 		if (group) group.push(notice);
-		else groups.set(key, [notice]);
+		else dirGroups.set(key, [notice]);
 	}
-	return [...groups.values()].map((group) => {
+
+	const entries: BurstEntry[] = [];
+	for (const group of dirGroups.values()) {
 		const [first] = group;
-		if (group.length <= COLLAPSE_OVER || !first) return group.map(one).join("; ");
-		const dir = path.posix.dirname(first.path);
-		const kinds = new Set(group.map((notice) => notice.kind));
-		const verb = kinds.size === 1 && first.kind !== "changed" ? ` ${first.kind}` : " changed";
-		const item = first.item ? ` (${first.item})` : "";
-		return `${dir}/${item} (${group.length} files${verb}) ${by(first, reasons, children)}${while_(first)}`;
+		if (!first) continue;
+		const attribution = `${by(first, reasons, children)}${while_(first)}`;
+		if (group.length > COLLAPSE_OVER) {
+			const dir = path.posix.dirname(first.path);
+			const kinds = new Set(group.map((notice) => notice.kind));
+			const verb = kinds.size === 1 && first.kind !== "changed" ? ` ${first.kind}` : " changed";
+			const item = first.item ? ` (${first.item})` : "";
+			entries.push({
+				subject: `${dir}/${item} (${group.length} files${verb})`,
+				...(first.relation === "held" ? { coalesceKey: ["dir", first.item ?? "", attribution].join("\0") } : {}),
+				coalesceSuffix: "",
+				attribution,
+			});
+			continue;
+		}
+		for (const notice of group) {
+			if (notice.relation !== "held") {
+				entries.push({ subject: one(notice), coalesceSuffix: "", attribution: "" });
+				continue;
+			}
+			const within = notice.heldPath !== notice.path ? ` in ${notice.heldPath}` : "";
+			const item = notice.item ? ` (${notice.item})` : "";
+			const suffix = `${item}${what(notice)}`;
+			entries.push({
+				subject: `${notice.path}${within}`,
+				coalesceKey: ["held", suffix, attribution].join("\0"),
+				coalesceSuffix: suffix,
+				attribution,
+			});
+		}
+	}
+
+	const coalesced = new Map<string, BurstEntry[]>();
+	const order: (BurstEntry | string)[] = [];
+	for (const entry of entries) {
+		if (!entry.coalesceKey) {
+			order.push(entry);
+			continue;
+		}
+		const bucket = coalesced.get(entry.coalesceKey);
+		if (bucket) {
+			bucket.push(entry);
+		} else {
+			coalesced.set(entry.coalesceKey, [entry]);
+			order.push(entry.coalesceKey);
+		}
+	}
+
+	return order.map((slot) => {
+		if (typeof slot !== "string") {
+			return slot.attribution ? `${slot.subject}${slot.coalesceSuffix} ${slot.attribution}` : slot.subject;
+		}
+		const bucket = coalesced.get(slot)!;
+		const [first] = bucket;
+		if (bucket.length === 1) {
+			return `${first.subject}${first.coalesceSuffix} ${first.attribution}`;
+		}
+		const shown = bucket.slice(0, COLLAPSE_OVER).map((entry) => entry.subject);
+		const rest = bucket.length - shown.length;
+		const labels = rest > 0 ? `${shown.join(", ")} (+${rest} more)` : shown.join(", ");
+		return `${labels}${first.coalesceSuffix} ${first.attribution}`;
 	});
 }
 

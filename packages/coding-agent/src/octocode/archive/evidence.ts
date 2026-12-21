@@ -1,13 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
+import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
 import { type EvidenceRead, formatAnchor, type SourceAnchor } from "@octocodeai/octocode-contracts/evidence";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { transcriptText } from "../history/transcript-text.ts";
 import { compactions, sessions as sessionRows, transcripts } from "../../../../db/src/api.ts";
 import { sharedAgentDb } from "../../storage/database.ts";
 import { segmentFiles, segmentsIn } from "../history/archive.ts";
-import { entryText, findEntry } from "../history/archive/entries.ts";
+import { streamSegmentEntry } from "../history/archive/entries.ts";
 import { historySessions } from "../history/transcripts.ts";
 
 /**
@@ -48,7 +49,7 @@ interface Found {
 
 /** `found`'s text from byte offset `cursor`, at most `limit` bytes, cut on a character boundary. */
 function page(anchor: SourceAnchor, found: Found, cursor: string | undefined, limit: number): EvidenceRead {
-	const bytes = Buffer.from(found.text);
+	const bytes = Buffer.from(redactSecrets(found.text));
 	let from = 0;
 	if (cursor !== undefined) {
 		const offset = CURSOR.exec(cursor)?.[1];
@@ -161,18 +162,17 @@ export async function readEvidence(
 	const segment = segmentsIn(session.folder, [listed])[0];
 	// Only a segment that persisted its entry ids makes a heading authoritative.
 	if (!segment?.entryIds || segment.session !== anchor.sessionId) return missing;
-	let lines: string[];
+	let entry: Awaited<ReturnType<typeof streamSegmentEntry>>;
 	try {
-		lines = fs.readFileSync(path.join(session.folder, listed.name), "utf8").split("\n");
+		entry = await streamSegmentEntry(path.join(session.folder, listed.name), anchor.entryId, options.signal);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return missing;
 		throw error;
 	}
-	const entry = findEntry(lines, anchor.entryId);
 	if (!entry) return missing;
 	return page(
 		anchor,
-		{ author: entry.role, ...(entry.time ? { time: entry.time } : {}), text: entryText(lines, entry) },
+		{ author: entry.role, ...(entry.time ? { time: entry.time } : {}), text: entry.text },
 		options.cursor,
 		limit,
 	);

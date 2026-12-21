@@ -1,7 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { sha256 } from "@octocodeai/octocode-common/atomic-file";
-import { type AgentDb, type JobRow, jobs } from "../../../../../db/src/api.ts";
+import { type AgentDb, type JobRow, jobs, transactionWhenReady } from "../../../../../db/src/api.ts";
 import { registeredWorkspaceDb, workspaceDb } from "../../../storage/workspace-database.ts";
 import { ownerAlive } from "../../shared/job-standing.ts";
 import type { BashJob, JobExit } from "./types.ts";
@@ -50,31 +50,35 @@ export class JobLedger {
 		this.env = env;
 	}
 
-	/** Records a job that just started. */
-	record(job: BashJob, agent: string | undefined): void {
+	/** Records a job that just started, waiting asynchronously if another process holds the write lock. */
+	async record(job: BashJob, agent: string | undefined): Promise<void> {
 		const { agent: db, workspace } = workspaceDb(job.cwd, this.env);
 		this.recorded.set(job.id, db);
-		jobs.insert(db.db, {
-			workspaceId: workspace.id,
-			sessionId: this.sessionId(),
-			job: job.id,
-			...(agent ? { agent } : {}),
-			...(job.item ? { item: job.item } : {}),
-			command: job.command,
-			cwd: job.cwd,
-			key: joinKey(workspace.id, job.cwd, job.command),
-			pid: job.pid,
-			host: os.hostname(),
-			log: job.log,
-			at: job.startedAt,
+		await transactionWhenReady(db, () => {
+			jobs.insert(db.db, {
+				workspaceId: workspace.id,
+				sessionId: this.sessionId(),
+				job: job.id,
+				...(agent ? { agent } : {}),
+				...(job.item ? { item: job.item } : {}),
+				command: job.command,
+				cwd: job.cwd,
+				key: joinKey(workspace.id, job.cwd, job.command),
+				pid: job.pid,
+				host: os.hostname(),
+				log: job.log,
+				at: job.startedAt,
+			});
 		});
 	}
 
-	/** Marks the job ended: stopped when the feature stopped it, else finished. */
-	end(job: BashJob, exit: JobExit, at = Date.now()): void {
+	/** Marks the job ended: stopped when the feature stopped it, else finished, waiting on transient SQLite locks. */
+	async end(job: BashJob, exit: JobExit, at = Date.now()): Promise<boolean> {
 		const db = this.recorded.get(job.id) ?? workspaceDb(job.cwd, this.env).agent;
 		this.recorded.delete(job.id);
-		jobs.end(db.db, this.sessionId(), job.id, job.stopped ? "stopped" : "finished", exit.code, at);
+		return transactionWhenReady(db, () =>
+			jobs.end(db.db, this.sessionId(), job.id, job.stopped ? "stopped" : "finished", exit.code, at),
+		);
 	}
 
 	/** The oldest running job with this workspace, folder and command whose owner is alive, if any. */

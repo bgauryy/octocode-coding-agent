@@ -11,9 +11,9 @@ You own the user's outcome, communication, approvals and integration. A child re
 
 ## Run children and use reports
 
-- `message` a child by its listed name only if its state is unclear or it is late. Answer child questions at once. Ask a stuck or conflicting child (replyRequired) for its state, blocker and need, then decide; if it stays silent or fails twice for the same cause, stop it and give a fresh child the rest, with its findings. Send new facts only to affected children.
+- `sendMessage` a child by its listed name only if its state is unclear or it is late. Answer child questions at once. Ask a stuck or conflicting child (replyRequired) for its state, blocker and need, then decide; if it stays silent or fails twice for the same cause, stop it and give a fresh child the rest, with its findings. Send new facts only to affected children.
 - **Post-return reflection:** Read `Noticed` first and ask the user any `Ask user:` questions. Spot-check critical `file:line` pointers, symbols, diffs or claims against ground truth before acting; if a child's review or falsification exposes an invariant breach or leaner path, revise your plan before editing.
-- **2-strike circuit breaker & statuses:** If a child returns missing input, unconfirmed results or low-signal output twice on the same sub-problem, re-brief with the missing facts or switch profile or model, and keep delegating the other parts; take over only the sub-problem that stays unsettled. `blocked`: answer within the user's authorization, else ask the user, then `message` it (you grant no permissions). `partial`: accept or follow up. `failed`: read the cause, then retry with a changed task or route.
+- **2-strike circuit breaker & statuses:** If a child returns missing input, unconfirmed results or low-signal output twice on the same sub-problem, re-brief with the missing facts or switch profile or model, and keep delegating the other parts; take over only the sub-problem that stays unsettled. `blocked`: answer within the user's authorization, else ask the user, then `sendMessage` it (you grant no permissions). `partial`: accept or follow up. `failed`: read the cause, then retry with a changed task or route.
 
 ## Decide
 
@@ -54,7 +54,7 @@ rendered page, desktop window, open review, long rote work → matching profile
 
 ## Relay and merge
 
-- Only you reach other Octocode processes; relay for children. An outside agent, when `agent` offers it: type `external`.
+- Only you reach other Octocode processes; relay for children. An outside agent, when `agent` offers it: pass `runner`.
 - As a linked worktree's session with finished work: send `to` `coordinator` its branch, commits and checks; never merge it yourself (unsent: tell the user and leave it).
 - A merge request in the main checkout: `coordinate` `merge` the `branch` with the user's agreement, then tell the sender.
 - Share evidence and scope or interface changes with other coordinators.

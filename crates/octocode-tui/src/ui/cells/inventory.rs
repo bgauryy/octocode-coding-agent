@@ -337,11 +337,10 @@ fn every_marked_cell_puts_its_body_in_the_same_column_at_80() {
 /// The column where a prose row's text starts: past the user's `▎` bar (ASCII `|`) and its space.
 fn body_column(row: &str) -> Option<usize> {
     let bar = [crate::theme::glyphs::set().user_bar, "▎", "|"];
-    let rest = bar
-        .iter()
-        .find_map(|bar| row.strip_prefix(bar))
-        .map_or(row, |rest| rest);
-    let skipped = row.chars().count() - rest.chars().count();
+    let after_bar = bar.iter().find_map(|bar| row.strip_prefix(bar));
+    // The bar keeps one cell of air before the text; the prose column starts after both.
+    let rest = after_bar.map_or(row, |rest| rest.strip_prefix(' ').unwrap_or(rest));
+    let skipped = usize::from(after_bar.is_some());
     first_column(rest).map(|column| column + skipped)
 }
 

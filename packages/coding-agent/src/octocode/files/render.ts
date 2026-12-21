@@ -12,6 +12,7 @@ import { timingOf } from "../render/rows.ts";
 import { formatDuration } from "../shared/format.ts";
 import { stateMark } from "../../theme/status.ts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
+import { commandSummary } from "./display.ts";
 import { bashOutcome, querySize, type BashDetails, type QueryOutcome } from "./outcome.ts";
 
 /**
@@ -42,7 +43,7 @@ export function renderBashCall(args: ShellCallArgs | undefined, theme: Theme, co
 		theme,
 		context,
 		args?.type === "powershell" ? "PowerShell" : "Bash",
-		typeof args?.command === "string" ? args.command : "",
+		typeof args?.command === "string" ? commandSummary(args.command) : "",
 		meta ? { meta } : {},
 	);
 }
@@ -195,7 +196,12 @@ export function renderFileResult(
 		// One change: collapsed shows only the file diff counts (`+4 -1 · ctrl+o to expand`), skipping `renderDiff` until clicked/expanded.
 		const [outcome] = outcomes;
 		if (!outcome.ok)
-			return resultBlock(theme, context, { summary: clip(outcome.message, 300), error: true, expanded, ...timing });
+			return resultBlock(theme, context, {
+				summary: clip(outcome.message, expanded ? 4096 : 600),
+				error: true,
+				expanded,
+				...timing,
+			});
 		const counts = diffCounts(theme, outcome.diff);
 		const source = outcome.diff ? sanitizeTerminalText(outcome.diff) : "";
 		const lines = expanded && source ? renderDiff(source, { filePath: outcome.path }).split("\n") : [];
@@ -219,7 +225,7 @@ export function renderFileResult(
 		rows.push(
 			outcome.ok
 				? `${target}${counts ? ` ${counts}` : ""}`
-				: `${stateMark(theme, "failed")} ${target}${theme.fg("error", `: ${clip(outcome.message, 300)}`)}`,
+				: `${stateMark(theme, "failed")} ${target}${theme.fg("error", `: ${clip(outcome.message, expanded ? 4096 : 600)}`)}`,
 		);
 		if (outcome.ok && outcome.diff) {
 			// A rendered diff has one row per diff line, so the count needs no rendering: collapsed, no diff is coloured.

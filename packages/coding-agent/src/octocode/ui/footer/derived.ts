@@ -1,5 +1,6 @@
 import { CHIPS } from "../../permission/mode.ts";
 import { cachedPercent } from "../../shared/format.ts";
+import { totalTokens } from "../../shared/team-spend.ts";
 import { alarmPercent, type SigmaRun, sigmaRuns } from "./parts.ts";
 import type { FooterState } from "./state.ts";
 
@@ -18,7 +19,8 @@ export interface FooterDerived {
 export function footerDerived(
 	state: Pick<FooterState, "usage" | "context" | "planBilled" | "reported" | "live" | "chip">,
 ): FooterDerived {
-	const rate = state.usage.cacheRead > 0 ? cachedPercent(state.usage.cacheRead, state.usage.input) : undefined;
+	const totals = totalTokens(state.usage, state.live ?? [], state.reported ?? new Set());
+	const rate = totals.cacheRead > 0 ? cachedPercent(totals.cacheRead, totals.input) : undefined;
 	const sigma = sigmaRuns(state);
 	return {
 		...(state.context ? { contextAlarmAt: alarmPercent(state.context) } : {}),

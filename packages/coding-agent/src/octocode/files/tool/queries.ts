@@ -42,9 +42,12 @@ export const Params = Type.Object({
  * A query after preparation: an `edit` tool query or a patch update is an `edit`; an attachment write may now carry
  * both its reference and the checked text.
  */
+export const MAX_LARGE_FILE_BYTES = 8 * 1024 * 1024;
+
 export interface FileQuery {
 	type: "edit" | Static<typeof Query>["type"];
 	path: string;
+	movePath?: string;
 	reason: string;
 	edits?: Static<typeof Edit>[];
 	content?: string;

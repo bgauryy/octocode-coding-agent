@@ -49,19 +49,25 @@ function ModelList({
 					<ul>
 						{options.map((option) => {
 							const selected = current?.provider === option.provider && current.id === option.id;
+							const displayName = option.name || option.id;
+							const showCode = displayName.toLowerCase() !== option.id.toLowerCase();
+							const priceLabel =
+								option.billing === "plan" && (!option.cost || (option.cost.input === 0 && option.cost.output === 0))
+									? "included in plan"
+									: modelPrice(option);
 							return (
 								<li key={option.id}>
 									<button
 										type="button"
 										className={cx("model-option", selected && "is-selected")}
 										aria-pressed={selected}
-										aria-label={`${option.name || option.id} (${option.id}), ${modelPrice(option)}, ${providerWords(option)}`}
+										aria-label={`${displayName} (${option.id}), ${modelPrice(option)}, ${providerWords(option)}`}
 										disabled={disabled}
 										onClick={() => onPick(option)}
 									>
-										<span className="model-option-name">{option.name || option.id}</span>
-										<code>{option.id}</code>
-										<span className="muted">{modelPrice(option)}</span>
+										<span className="model-option-name">{displayName}</span>
+										{showCode && <code>{option.id}</code>}
+										<span className="muted">{priceLabel}</span>
 										<Badge tone={option.billing === "plan" ? "accent" : "neutral"}>{providerWords(option)}</Badge>
 									</button>
 								</li>

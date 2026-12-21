@@ -62,7 +62,7 @@ describe.runIf(hostRuns)("a pooled run's steering through the runtime", () => {
 			if (sent) return;
 			sent = true;
 			expect(child.pool.steer("no-such-run", "stray steer")).toBe(false);
-			expect(child.pool.steer(runIdOf(child), "take the other path")).toBe(true);
+			expect(child.pool.steer(child.run.identity.id, "take the other path")).toBe(true);
 		};
 		const outcome = await child.execute();
 		expect(outcome.error).toBeUndefined();
@@ -71,6 +71,34 @@ describe.runIf(hostRuns)("a pooled run's steering through the runtime", () => {
 		expect(carried(contexts[0])).not.toContain("take the other path");
 		expect(carried(contexts[1])).toContain("take the other path");
 		expect(contexts.map(carried).join("")).not.toContain("stray steer");
+	}, 120_000);
+
+	it("executor.steer also resolves an explicit identity.runId and the internal sequenced slot key", async () => {
+		const child = await keep(pooledChild("implementer", { identity: { runId: "explicit-run-42" } }));
+		const contexts: TranscriptContext[] = [];
+		const target = inside(child.prepared, "steered-runid.txt");
+		child.faux.setResponses(
+			turns((context: TranscriptContext) => {
+				contexts.push(context);
+				if (context.messages.some((message) => message.role === "toolResult"))
+					return fauxAssistantMessage("Done: finished");
+				return fauxAssistantMessage([fauxToolCall("file", writeInput(target, "x\n"))], {
+					stopReason: "toolUse",
+				});
+			}),
+		);
+		let sent = false;
+		child.run.onProgress = () => {
+			if (sent) return;
+			sent = true;
+			expect(child.pool.steer("explicit-run-42", "by explicit runId")).toBe(true);
+			expect(child.pool.steer(runIdOf(child), "by sequenced key")).toBe(true);
+		};
+		const outcome = await child.execute();
+		expect(outcome.error).toBeUndefined();
+		expect(contexts).toHaveLength(2);
+		expect(carried(contexts[1])).toContain("by explicit runId");
+		expect(carried(contexts[1])).toContain("by sequenced key");
 	}, 120_000);
 
 	it("executor.followUp starts another turn after the run would have settled", async () => {
@@ -84,7 +112,7 @@ describe.runIf(hostRuns)("a pooled run's steering through the runtime", () => {
 		child.run.onProgress = () => {
 			if (sent) return;
 			sent = true;
-			expect(child.pool.followUp(runIdOf(child), "one more question")).toBe(true);
+			expect(child.pool.followUp(child.run.identity.id, "one more question")).toBe(true);
 		};
 		const outcome = await child.execute();
 		expect(outcome.error).toBeUndefined();

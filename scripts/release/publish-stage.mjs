@@ -2,10 +2,11 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
+import { BUNDLE_CODE_FILES } from "../build/bundle-layout.mjs";
 import { SANDBOX_VENDOR_FILES } from "../build/sandbox-vendor.mjs";
 import { execNpmSync } from "../lib/npm-command.mjs";
 import { stageRegistryManifest } from "./registry-release.mjs";
-import { BUNDLE_CODE_FILES } from "../build/bundle-layout.mjs";
+import { platformPackageName } from "./stage-platform-packages.mjs";
 
 /** What only this repository needs: a consumer never reads these, and development specifiers must not leak to npm. */
 const DEVELOPMENT_FIELDS = ["devDependencies", "scripts", "overrides", "octocodeRelease"];
@@ -16,10 +17,12 @@ const PROJECT_DOCS = "docs/project";
 const INTERNAL_DOC = /^(?:RFC_.+|.+_(?:REVIEW|AUDIT|VALIDATION|COVERAGE|ASSESSMENT|CONFORMANCE|ROLLOUT))\.md$/;
 
 /**
- * The manifest a consumer installs: development fields gone, and `dependencies` cut down to what stays outside the bundle
- * (`octocodeRelease.runtime` and the keys of `octocodeRelease.registry`). A package without `octocodeRelease` is unchanged.
+ * The manifest a consumer installs: development fields gone, `dependencies` cut down to what stays outside the bundle
+ * (`octocodeRelease.runtime` and the keys of `octocodeRelease.registry`), and `optionalDependencies` populated for
+ * `octocodeRelease.platforms` (defaulting to all declared platforms at `source.version`, or filtered to `platformVersions`
+ * when explicitly supplied). A package without `octocodeRelease` is unchanged.
  */
-export function publishedManifest(source) {
+export function publishedManifest(source, { platformVersions } = {}) {
 	const release = source.octocodeRelease;
 	if (!release) return source;
 	const runtime = new Set([...(release.runtime ?? []), ...Object.keys(release.registry ?? {})]);
@@ -31,6 +34,20 @@ export function publishedManifest(source) {
 	published.dependencies = Object.fromEntries(
 		Object.entries(source.dependencies).filter(([name]) => runtime.has(name)),
 	);
+	if (Array.isArray(release.platforms) && release.platforms.length > 0) {
+		const optional = { ...published.optionalDependencies };
+		for (const key of release.platforms) {
+			if (platformVersions !== undefined && !Object.hasOwn(platformVersions, key)) continue;
+			const version = platformVersions?.[key] ?? source.version;
+			if (!version) continue;
+			optional[platformPackageName(key)] = version;
+		}
+		if (Object.keys(optional).length > 0) {
+			published.optionalDependencies = optional;
+		} else {
+			delete published.optionalDependencies;
+		}
+	}
 	return published;
 }
 
@@ -209,31 +226,42 @@ export function findPackageProblems(packageDirectory) {
 	return problems;
 }
 
-function packInto(directory, destination) {
-	const packed = JSON.parse(
+export function packInto(directory, destination) {
+	const parsed = JSON.parse(
 		execNpmSync(["pack", "--ignore-scripts", "--json", "--pack-destination", destination], {
 			cwd: directory,
 			encoding: "utf8",
 			stdio: ["ignore", "pipe", "pipe"],
 		}),
 	);
-	if (!Array.isArray(packed) || packed.length !== 1 || !packed[0].filename)
-		throw new Error(`Unexpected npm pack result for ${directory}`);
-	return { ...packed[0], path: join(destination, packed[0].filename) };
+	const packed = Array.isArray(parsed) ? (parsed.length === 1 ? parsed[0] : undefined) : Object.values(parsed ?? {})[0];
+	if (!packed?.filename) throw new Error(`Unexpected npm pack result for ${directory}`);
+	return { ...packed, path: join(destination, packed.filename) };
 }
 
 /**
- * Pack the working package, swap in the published manifest and outside links, verify the result and repack it. The source
- * tree is not touched, so development keeps its `link:` dependencies.
+ * Pack the working package, swap in the published manifest and outside links, optionally strip `dist/native/rust` when
+ * platform packages ship via `optionalDependencies`, verify the result and repack it. The source tree is not touched.
  */
-export function stagePublishTarball({ packageDirectory, packagePath, docsDirectory, mapping, destination }) {
+export function stagePublishTarball({
+	packageDirectory,
+	packagePath,
+	docsDirectory,
+	mapping,
+	destination,
+	platformVersions,
+	stripBundledHostRust = false,
+}) {
 	const scratch = mkdtempSync(join(tmpdir(), "octocode-publish-stage-"));
 	try {
 		const first = packInto(packageDirectory, scratch);
 		execFileSync("tar", ["-xzf", first.path, "-C", scratch]);
 		const stagedDirectory = join(scratch, "package");
+		if (stripBundledHostRust) {
+			rmSync(join(stagedDirectory, "dist", "native", "rust"), { recursive: true, force: true });
+		}
 		const source = JSON.parse(readFileSync(join(stagedDirectory, "package.json"), "utf8"));
-		const manifest = stageRegistryManifest(publishedManifest(source), mapping);
+		const manifest = stageRegistryManifest(publishedManifest(source, { platformVersions }), mapping);
 		writeFileSync(join(stagedDirectory, "package.json"), `${JSON.stringify(manifest, null, "\t")}\n`);
 		const projectDocs = stageProjectDocs(docsDirectory, stagedDirectory, manifest, packagePath);
 		const rewrittenLinks = rewriteOutsideLinks(stagedDirectory, manifest, packagePath);

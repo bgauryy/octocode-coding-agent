@@ -26,6 +26,8 @@ const INTERNAL_COMMANDS = ["__codemode-executor", "__web-daemon"] as const;
 export interface LaunchRoutes {
 	subcommands: string[];
 	flags: string[];
+	/** Options that consume the next separate argument as their value (when not written as `--flag=value`). */
+	valueFlags: string[];
 }
 
 /** The routes for the commands `commandNames` (`CLI_COMMAND_NAMES`). */
@@ -35,5 +37,10 @@ export function launchRoutes(commandNames: readonly string[]): LaunchRoutes {
 		if (!spec) throw new Error(`launch-routes: no flag ${name}`);
 		return [name, ...(spec.short ? [spec.short] : [])];
 	});
-	return { subcommands: [...commandNames, ...INTERNAL_COMMANDS], flags };
+	const valueFlags = FLAG_SPECS.flatMap((spec) =>
+		spec.kind === "value" || spec.kind === "list" || spec.kind === "csv"
+			? [spec.name, ...(spec.short ? [spec.short] : [])]
+			: [],
+	);
+	return { subcommands: [...commandNames, ...INTERNAL_COMMANDS], flags, valueFlags };
 }

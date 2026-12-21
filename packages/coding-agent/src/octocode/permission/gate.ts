@@ -107,14 +107,15 @@ export function permissionGate(options: PermissionGateOptions) {
 			});
 			return blockWith(source.message);
 		},
-		role: async ({ event, ctx, input }) => {
+		role: async ({ event, originalEvent, ctx, input }) => {
 			// A read-only role (`readOnly: true` profile) is refused changes in every mode, before any dialog; so is an
 			// isolated child (`isolate: true`) that would change the parent's main tree.
 			// The shell parse decides a read-only role's and an isolated child's refusals, and every bash call's write targets.
 			if (event.toolName === "bash" || readOnlyRole(options.env) || isolatedMainTree(ctx.cwd, options.env))
 				await shellParserReady();
+			const roleTarget = originalEvent.toolName === "notify" ? originalEvent : event;
 			const roleRefusal =
-				readOnlyRoleRefusal(event, ctx.cwd, options.env) ?? isolatedTreeRefusal(event, ctx.cwd, options.env);
+				readOnlyRoleRefusal(roleTarget, ctx.cwd, options.env) ?? isolatedTreeRefusal(roleTarget, ctx.cwd, options.env);
 			if (!roleRefusal) return;
 			permission.refused([`${event.toolName} ${args(input)}`], roleRefusal, event.toolName);
 			return blockWith(roleRefusal);

@@ -410,7 +410,16 @@ fn code_fence(cx: &Cx<'_>, info: Option<&str>, text: &str, width: u16) -> Vec<Ro
         let mut copy = None;
         if fits {
             let gap = usize::from(width) - label_width - button_width;
-            spans.push(Span::raw(" ".repeat(gap)));
+            // When a language label is present, a dim rule ties the label to `[copy]` instead of leaving
+            // `[copy]` floating in empty space; unnamed fences keep a clean right-aligned `[copy]`.
+            if lang.is_some() && gap >= 4 {
+                let rule = crate::theme::glyphs::set().rule.repeat(gap - 2);
+                spans.push(Span::raw(" "));
+                spans.push(Span::styled(rule, theme.style(Token::Dim)));
+                spans.push(Span::raw(" "));
+            } else {
+                spans.push(Span::raw(" ".repeat(gap)));
+            }
             spans.push(Span::styled(button, theme.style(Token::Dim)));
             copy = Some(super::markdown::inline::CopySpan {
                 col: u16::try_from(usize::from(width) - button_width).unwrap_or(u16::MAX),

@@ -290,7 +290,24 @@ pub fn route_pointer(view: &mut ViewState, event: &PointerEvent, store: &Store) 
                 key: key.clone(),
                 line: *line,
             })],
-            Target::PopupItem(index) => super::popup::accept_index(view, *index, store),
+            Target::Custom {
+                owner: super::footer::target::OWNER,
+                id,
+            } => match *id {
+                super::footer::target::MODEL => vec![Action::Overlay(OverlayAction::Open(
+                    OverlayKind::ModelPicker,
+                ))],
+                super::footer::target::RUNNING | super::footer::target::MERGE => {
+                    vec![Action::Send(Outgoing::command("/agents"))]
+                }
+                super::footer::target::STATUS => vec![Action::Send(Outgoing::command("/status"))],
+                super::footer::target::BACKLOG => {
+                    vec![Action::Send(Outgoing::command("/backlog"))]
+                }
+                _ => Vec::new(),
+            },
+            Target::PopupItem(index) => super::popup::click_index(view, *index, store),
+            Target::QueueItem(_) => super::queue::open_list(store).into_iter().collect(),
             Target::Editor => super::editor::handle_pointer(view, event, store),
             _ => Vec::new(),
         },
@@ -527,6 +544,49 @@ mod tests {
         assert_eq!(
             ctrl_x(&store, &mut view),
             vec![Action::Send(Outgoing::command("/copy"))]
+        );
+    }
+
+    #[test]
+    fn clicking_footer_pills_routes_to_model_picker_agents_and_status() {
+        use crate::ui::footer::target;
+        use ratatui::layout::Position;
+        let store = Store::new();
+        let mut view = ViewState::new();
+        let click = |id: u64, view: &mut ViewState| {
+            route_pointer(
+                view,
+                &PointerEvent::Click {
+                    target: Target::Custom {
+                        owner: target::OWNER,
+                        id,
+                    },
+                    pos: Position { x: 0, y: 0 },
+                },
+                &store,
+            )
+        };
+        assert_eq!(
+            click(target::MODEL, &mut view),
+            vec![Action::Overlay(OverlayAction::Open(
+                OverlayKind::ModelPicker
+            ))]
+        );
+        assert_eq!(
+            click(target::RUNNING, &mut view),
+            vec![Action::Send(Outgoing::command("/agents"))]
+        );
+        assert_eq!(
+            click(target::STATUS, &mut view),
+            vec![Action::Send(Outgoing::command("/status"))]
+        );
+        assert_eq!(
+            click(target::MERGE, &mut view),
+            vec![Action::Send(Outgoing::command("/agents"))]
+        );
+        assert_eq!(
+            click(target::BACKLOG, &mut view),
+            vec![Action::Send(Outgoing::command("/backlog"))]
         );
     }
 }

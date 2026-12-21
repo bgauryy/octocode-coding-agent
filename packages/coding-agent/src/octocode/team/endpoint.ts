@@ -84,18 +84,17 @@ export function endpointMarks(endpoint: Endpoint, panes: readonly PaneLabel[] = 
 	];
 }
 
-/** `inky-kraken(implementer)`, `inky-kraken(implementer, left)` for an agent that left the team, the bare id when no role is known. */
+/** `inky-kraken(implementer)`, `inky-kraken(implementer, left)` for an agent that left the team, the bare id when no distinct role is known. */
 export function endpointName(endpoint: Endpoint): string {
-	const role = [endpoint.role, endpoint.departed ? "left" : ""].filter(Boolean).join(", ");
-	return role ? `${endpoint.id}(${role})` : endpoint.id;
+	const shownRole = endpoint.role && endpoint.role !== endpoint.id ? endpoint.role : undefined;
+	if (!shownRole) return endpoint.departed ? `${endpoint.id} (left)` : endpoint.id;
+	const detail = endpoint.departed ? `${shownRole}, left` : shownRole;
+	return `${endpoint.id}(${detail})`;
 }
 
 /** `inky-kraken (implementer) · worktree fix · feat/x · tmux work:2.0`; `(left)` after the role for an agent that left the team. */
 export function endpointLabel(endpoint: Endpoint, panes: readonly PaneLabel[] = []): string {
-	const role = endpoint.role
-		? ` (${endpoint.role}${endpoint.departed ? ", left" : ""})`
-		: endpoint.departed
-			? " (left)"
-			: "";
+	const shownRole = endpoint.role && endpoint.role !== endpoint.id ? endpoint.role : undefined;
+	const role = shownRole ? ` (${shownRole}${endpoint.departed ? ", left" : ""})` : endpoint.departed ? " (left)" : "";
 	return [`${endpoint.id}${role}`, ...endpointMarks(endpoint, panes)].join(" · ");
 }

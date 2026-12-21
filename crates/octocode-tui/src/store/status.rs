@@ -11,13 +11,18 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::protocol::{AgentsWidget, DeliveryWidget, HostWidgets, InvokeOp, RpcCommand};
+use crate::protocol::{
+    AgentsWidget, CommandBody, DeliveryWidget, HostWidgets, InvokeOp, RpcCommand,
+};
 
 use super::Store;
 use super::action::Outgoing;
 use super::effect::Effect;
 use super::overlay::{OverlayAction, OverlayKind};
 use super::transcript::NoticeLevel;
+
+/// The longest run a host start time is believed for (7 days, in ms).
+const MAX_RUN_MS: f64 = 7.0 * 86_400_000.0;
 
 /// A run in progress.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,13 +35,17 @@ pub struct Working {
 }
 
 impl Working {
-    /// Elapsed time at `now`; prefers the host's job start so a reconnect keeps the clock. A host time too far in the
-    /// past for a `Duration` reads as the longest one rather than panicking.
+    /// Elapsed time at `now`; prefers the host's job start so a reconnect keeps the clock. A host time that is not a
+    /// positive epoch time, lies ahead of `wall_now_ms`, or is more than [`MAX_RUN_MS`] old is not trusted: the clock
+    /// counts from when this client saw the run start instead.
     pub fn elapsed(&self, now: Instant, wall_now_ms: f64) -> Duration {
         match self.started_wall {
-            Some(started) if wall_now_ms >= started => {
-                Duration::try_from_secs_f64((wall_now_ms - started) / 1000.0)
-                    .unwrap_or(Duration::MAX)
+            Some(started)
+                if started > 0.0
+                    && wall_now_ms >= started
+                    && wall_now_ms - started <= MAX_RUN_MS =>
+            {
+                Duration::from_secs_f64((wall_now_ms - started) / 1000.0)
             }
             _ => now.saturating_duration_since(self.started),
         }
@@ -206,6 +215,9 @@ pub struct Restoring {
     pub remaining: usize,
 }
 
+/// Key used when surfacing an optimistic client-side status in the footer status strip.
+pub const OPTIMISTIC_STATUS_KEY: &str = "octocode-optimistic";
+
 /// The status slice.
 #[derive(Debug, Clone, Default)]
 pub struct StatusSlice {
@@ -235,6 +247,8 @@ pub struct StatusSlice {
     pub delivery_widget: Option<DeliveryWidget>,
     /// Monotonic revision bumped whenever `agents_widget` or `delivery_widget` changes.
     pub structured_widgets_rev: u64,
+    /// Transient client-side status shown immediately (<16 ms) while a model or thinking-level switch is in flight.
+    pub optimistic_status: Option<String>,
 }
 
 impl StatusSlice {
@@ -251,6 +265,31 @@ impl StatusSlice {
         self.agents_widget = frame.agents;
         self.delivery_widget = frame.delivery;
         self.structured_widgets_rev = self.structured_widgets_rev.wrapping_add(1);
+    }
+
+    /// Sets transient optimistic status (<16 ms) when a model or thinking-level switch is dispatched.
+    pub fn note_outgoing(&mut self, outgoing: &Outgoing) {
+        let text = match outgoing {
+            Outgoing::App(CommandBody::SetModel {
+                provider, model_id, ..
+            }) => format!("Switching to {provider}/{model_id}…"),
+            Outgoing::App(CommandBody::SetThinking { level, .. })
+            | Outgoing::Rpc(RpcCommand::SetThinkingLevel { level }) => {
+                format!("Thinking: {}…", level.as_str())
+            }
+            _ => return,
+        };
+        self.optimistic_status = Some(text);
+    }
+
+    /// Clears any active optimistic status (when a host response/receipt or snapshot lands).
+    pub fn clear_optimistic(&mut self) {
+        self.optimistic_status = None;
+    }
+
+    /// Current optimistic status text, if any.
+    pub fn optimistic_text(&self) -> Option<&str> {
+        self.optimistic_status.as_deref()
     }
 }
 
@@ -639,13 +678,23 @@ mod tests {
     }
 
     #[test]
-    fn a_host_clock_far_in_the_past_does_not_panic() {
+    fn an_implausible_host_clock_counts_from_the_local_start() {
+        let started = Instant::now();
         let working = Working {
             run_id: None,
-            started: Instant::now(),
+            started,
             started_wall: Some(-1e300),
         };
-        assert_eq!(working.elapsed(Instant::now(), 1_000.0), Duration::MAX);
+        assert_eq!(working.elapsed(started, 1_000.0), Duration::ZERO);
+        // A start more than a week back is a stale or non-epoch value, not a live run.
+        let stale = Working {
+            started_wall: Some(1.0),
+            ..working.clone()
+        };
+        assert_eq!(
+            stale.elapsed(started + Duration::from_secs(5), 1_700_000_000_000.0),
+            Duration::from_secs(5)
+        );
         let working = Working {
             started_wall: Some(1_000.0),
             ..working
@@ -654,5 +703,44 @@ mod tests {
             working.elapsed(Instant::now(), 4_000.0),
             Duration::from_secs(3)
         );
+    }
+
+    #[test]
+    fn optimistic_status_tracks_model_and_thinking_outgoing_and_clears() {
+        use crate::protocol::ThinkingLevel;
+        let mut status = StatusSlice::default();
+        assert_eq!(status.optimistic_text(), None);
+
+        status.note_outgoing(&Outgoing::App(CommandBody::SetModel {
+            provider: "anthropic".into(),
+            model_id: "claude-opus-4-6".into(),
+            persist: false,
+            scope: None,
+        }));
+        assert_eq!(
+            status.optimistic_text(),
+            Some("Switching to anthropic/claude-opus-4-6…")
+        );
+
+        status.note_outgoing(&Outgoing::App(CommandBody::SetThinking {
+            level: ThinkingLevel::High,
+            persist: false,
+            scope: None,
+        }));
+        assert_eq!(status.optimistic_text(), Some("Thinking: high…"));
+
+        // Unrelated outgoing commands leave optimistic status untouched.
+        status.note_outgoing(&Outgoing::PermissionCycle);
+        assert_eq!(status.optimistic_text(), Some("Thinking: high…"));
+
+        status.clear_optimistic();
+        assert_eq!(status.optimistic_text(), None);
+
+        status.note_outgoing(&Outgoing::Rpc(RpcCommand::SetThinkingLevel {
+            level: ThinkingLevel::Medium,
+        }));
+        assert_eq!(status.optimistic_text(), Some("Thinking: medium…"));
+        status.clear_optimistic();
+        assert_eq!(status.optimistic_text(), None);
     }
 }

@@ -13,7 +13,7 @@ use crate::protocol::{LightTone, Phase};
 use crate::store::Store;
 use crate::theme::glyphs;
 
-use super::osc::ProgressIndicator;
+use super::osc::{ProgressIndicator, ProgressRoute};
 use super::title::TitleWriter;
 
 /// Busy tab title animation cadence (matches legacy `TITLE_FRAME_MS = 1000`).
@@ -71,7 +71,7 @@ fn base_subject(session_name: Option<&str>, cwd: &str) -> String {
         .filter(|s| !s.is_empty());
     let sep = glyphs::set().sep;
     match (desc, dir) {
-        (Some(d), Some(c)) => format!("{d} {sep} {c}"),
+        (Some(d), Some(c)) => format!("{d}{sep}{c}"),
         (Some(d), None) => d,
         (None, Some(c)) => c,
         (None, None) => String::new(),
@@ -151,8 +151,9 @@ impl TerminalDecor {
             } else {
                 raw
             };
-            let reduced = store.session.meta.settings.reduced_motion;
-            let frame_idx = if effective.is_busy() && !reduced {
+            // Reduced motion and an unfocused terminal hold the busy mark still: no title write each second.
+            let still = store.session.meta.settings.reduced_motion || !store.app.focused;
+            let frame_idx = if effective.is_busy() && !still {
                 let since = *self.busy_since.get_or_insert(now);
                 let elapsed_ms = now.saturating_duration_since(since).as_millis();
                 let step_ms = TITLE_FRAME_MS.as_millis().max(1);
@@ -161,19 +162,40 @@ impl TerminalDecor {
                 self.busy_since = None;
                 0
             };
-            let formatted = format_native_title(store, effective, frame_idx);
+            let formatted = format_native_title(store, effective, frame_idx, still);
             self.title.set(&formatted);
         } else {
             self.busy_since = None;
         }
-        self.update(store.session.terminal_progress(), now)
+        let route =
+            match crate::clipboard::route(store.session.meta.terminal.multiplexer_facts.as_ref()) {
+                crate::clipboard::Route::Tmux { passthrough: true } => {
+                    ProgressRoute::TmuxPassthrough
+                }
+                crate::clipboard::Route::Tmux { passthrough: false } => ProgressRoute::Suppressed,
+                crate::clipboard::Route::Direct | crate::clipboard::Route::Screen => {
+                    ProgressRoute::Direct
+                }
+            };
+        self.update_routed(store.session.terminal_progress(), route, now)
     }
 
     /// The bytes to write now (title and progress), or `None` when nothing changed. `progress_active` is whether the
     /// tab progress should show (`SessionSlice::terminal_progress`).
+    #[cfg(test)]
     pub fn update(&mut self, progress_active: bool, now: Instant) -> Option<String> {
+        self.update_routed(progress_active, ProgressRoute::Direct, now)
+    }
+
+    /// The bytes to write now (title and progress) for the given tmux route, or `None` when nothing changed.
+    pub fn update_routed(
+        &mut self,
+        progress_active: bool,
+        route: ProgressRoute,
+        now: Instant,
+    ) -> Option<String> {
         let title = self.title.take_write();
-        let progress = self.progress.update(progress_active, now);
+        let progress = self.progress.update_routed(progress_active, route, now);
         match (title, progress) {
             (None, None) => None,
             (title, progress) => Some(format!(
@@ -213,37 +235,43 @@ impl TerminalDecor {
     }
 }
 
-fn format_native_title(store: &Store, state: TitleState, frame_idx: usize) -> String {
+/// The native tab title. `still` holds a busy state on the static working mark instead of a spinner frame; without
+/// `emojiMarks` the state marks are plain Unicode.
+fn format_native_title(store: &Store, state: TitleState, frame_idx: usize, still: bool) -> String {
     let ascii = glyphs::set().sep.is_ascii();
+    let emoji = store.session.meta.settings.emoji_marks;
     let brand = if ascii {
         "*"
-    } else if store.session.meta.settings.emoji_marks {
+    } else if emoji {
         "🦑"
     } else {
         "◈"
     };
+    let busy_mark = if still {
+        if ascii { "*" } else { "◐" }
+    } else if ascii {
+        ASCII_FRAMES[frame_idx % ASCII_FRAMES.len()]
+    } else {
+        BRAILLE_FRAMES[frame_idx % BRAILLE_FRAMES.len()]
+    };
+    // (ASCII, plain Unicode, emoji) marks of each settled state.
+    let mark = |marks: [&'static str; 3]| {
+        if ascii {
+            marks[0]
+        } else if emoji {
+            marks[2]
+        } else {
+            marks[1]
+        }
+    };
     let (state_mark, label) = match state {
         TitleState::Idle => ("", "Idle"),
-        TitleState::Thinking => {
-            let f = if ascii {
-                ASCII_FRAMES[frame_idx % ASCII_FRAMES.len()]
-            } else {
-                BRAILLE_FRAMES[frame_idx % BRAILLE_FRAMES.len()]
-            };
-            (f, "Thinking")
-        }
-        TitleState::Running => {
-            let f = if ascii {
-                ASCII_FRAMES[frame_idx % ASCII_FRAMES.len()]
-            } else {
-                BRAILLE_FRAMES[frame_idx % BRAILLE_FRAMES.len()]
-            };
-            (f, "Running")
-        }
-        TitleState::Background => (if ascii { "~" } else { "⏳" }, "Waiting"),
-        TitleState::Waiting => (if ascii { "!" } else { "⚠️" }, "Needs you"),
-        TitleState::Done => (if ascii { "+" } else { "🟢" }, "Done"),
-        TitleState::Failed => (if ascii { "x" } else { "🔴" }, "Error"),
+        TitleState::Thinking => (busy_mark, "Thinking"),
+        TitleState::Running => (busy_mark, "Running"),
+        TitleState::Background => (mark(["~", "◷", "⏳"]), "Waiting"),
+        TitleState::Waiting => (mark(["!", "!", "⚠️"]), "Needs you"),
+        TitleState::Done => (mark(["+", "✓", "🟢"]), "Done"),
+        TitleState::Failed => (mark(["x", "✗", "🔴"]), "Error"),
     };
     let subject = base_subject(
         store.session.meta.session_name.as_deref(),
@@ -436,5 +464,42 @@ mod tests {
             .expect("idle native title");
         assert!(idle.contains("Idle - fix login"));
         assert_eq!(decor.next_in(start + Duration::from_secs(3)), None);
+    }
+
+    #[test]
+    fn an_unfocused_busy_title_holds_a_still_mark_and_asks_for_no_frame() {
+        let start = Instant::now();
+        let mut decor = TerminalDecor::default();
+        let mut store = working_store();
+        store.session.meta.cwd = "/tmp/my-repo".to_string();
+        store.session.meta.session_name = Some("fix login".to_string());
+        store.app.focused = false;
+        let first = decor
+            .update_for_store(&store, start)
+            .expect("first native title");
+        assert!(first.contains("◐ Thinking - fix login"), "{first:?}");
+        assert_eq!(decor.next_in(start), None);
+        // Nothing to write a second later: the title holds still.
+        assert_eq!(
+            decor.update_for_store(&store, start + Duration::from_secs(1)),
+            None
+        );
+    }
+
+    #[test]
+    fn the_title_separates_name_and_folder_once_and_gates_emoji_marks() {
+        assert_eq!(
+            base_subject(Some("fix login"), "/tmp/repo"),
+            "fix login · repo"
+        );
+        let mut store = Store::default();
+        store.session.meta.settings.emoji_marks = false;
+        assert!(format_native_title(&store, TitleState::Done, 0, false).starts_with("◈✓ Done"));
+        assert!(format_native_title(&store, TitleState::Failed, 0, false).starts_with("◈✗ Error"));
+        assert!(
+            format_native_title(&store, TitleState::Background, 0, false).starts_with("◈◷ Waiting")
+        );
+        store.session.meta.settings.emoji_marks = true;
+        assert!(format_native_title(&store, TitleState::Done, 0, false).contains("🟢 Done"));
     }
 }
