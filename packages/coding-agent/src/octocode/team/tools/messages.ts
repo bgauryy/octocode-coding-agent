@@ -260,19 +260,19 @@ export function registerSendMessageTool(
 			promptSnippet: renderPrompt("tools/send-message/snippet.md"),
 			// A session that starts no children is told its parent is its relay.
 			description: canInterrupt
-				? "Queue steering, questions or evidence to your parent, children or same-lead peers (roots reach each other). Resumes a finished non-isolated or lingering child (siblings via coordinator)."
-				: "Queue questions or evidence to your parent or same-lead peers; runner mail waits.",
+				? "Send questions, evidence or steering to teammates. Can resume a finished non-isolated or lingering child. Check partial delivery before retrying."
+				: "Send questions or evidence to your parent or same-lead peers. Runner mail waits.",
 			promptGuidelines: renderPrompt("tools/send-message/guidelines.md").split("\n"),
 			parameters: Type.Object({
 				to: Type.Optional(
 					Type.Array(Type.String(), {
 						// Only a top-level session has `peers`; agent routing follows direct parent/child edges.
 						description: peers
-							? 'Agent id, role, process name, "parent", "all" or "coordinator" (linked worktree -> main checkout); other teams via leads; omit with replyTo'
-							: 'Agent id, role, "parent" (relays beyond) or "all", one or several; omit with replyTo',
+							? 'Agent ID, role, process, "parent", "all" or "coordinator" (main checkout). Omit with replyTo.'
+							: 'Agent ID, role, "parent" (relay) or "all". Omit with replyTo.',
 					}),
 				),
-				message: Type.Optional(Type.String()),
+				message: Type.Optional(Type.String({ description: "Text to send. Optional with forward." })),
 				item: Type.Optional(
 					Type.String({
 						description: "Backlog item for child `to` (claimed if free)",
@@ -349,6 +349,7 @@ export function registerSendMessageTool(
 					to.map((target) => ({ to: target })),
 					{},
 					(entry) => send(entry.to as string),
+					signal,
 				);
 			},
 			// The app and web transcript get the same words as the terminal rows (`message-rows.ts`).

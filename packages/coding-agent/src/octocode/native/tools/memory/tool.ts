@@ -12,7 +12,7 @@ import { exclusive } from "../../../shared/locks.ts";
 import { clip } from "../../../shared/text.ts";
 import { contentText, textResult } from "../../../shared/util.ts";
 import { batchEntries } from "../../../shared/batch.ts";
-import { withReason } from "../../../shared/reason.ts";
+import { withReason, withoutReason } from "../../../shared/reason.ts";
 import { MEMORY_TOOL_NAME } from "../../../memory/inject.ts";
 import { parseMemoryId } from "../../../memory/query.ts";
 import { compileQuery } from "../../../memory/safe-pattern.ts";
@@ -93,7 +93,7 @@ function withItems<T extends TObject>(parameters: T): T {
 	const items = {
 		type: "array",
 		items: { type: "object" },
-		description: "set/delete: [{title, body, ...}] or [{id}], no op",
+		description: "Batch set [{title, body?, scope?}] or delete [{id}]. Share op and reason.",
 	};
 	return { ...parameters, properties: { ...parameters.properties, items } };
 }
@@ -151,8 +151,11 @@ export function createMemoryTool(
 	const queued = exclusive(async (run: () => unknown) => run());
 	const writeNoteOp = <R>(run: () => R) => queued(run) as Promise<Awaited<R>>;
 	const parameters = Type.Object({
-		// A subagent's `op` enum (search, get, list) needs no description.
-		op: StringEnum(ops, subagent ? {} : { description: "set: add (needs title) or update id" }),
+		op: StringEnum(ops, {
+			description: subagent
+				? "Read only. Report corrections to the coordinator."
+				: "set adds by title, updates by id. Merge near-duplicates. delete needs id. Global/pinned ask user.",
+		}),
 		id: Type.Optional(
 			Type.String({
 				description: subagent
@@ -214,7 +217,7 @@ export function createMemoryTool(
 		promptSnippet: renderPrompt("tools/memory/snippet.md"),
 		// One description for every role (it leads the cached tool list); `op` and the field texts say what this one may do.
 		description:
-			"Saved notes (archive: past sessions). Search before planning, research or re-deciding. Update near-duplicates; global/pinned ask user. Batch set/delete: items [{title, body, kind?, scope?}] or [{id}].",
+			"Search saved notes before planning or re-deciding. Use get for a full note, archive for past sessions. Subagents read only.",
 		promptGuidelines: renderPrompt("tools/memory/guidelines.md", { subagent }).split("\n"),
 		// The main session's `items` batches set or delete; each entry is held to the single call's write fields.
 		parameters: subagent ? parameters : withItems(parameters),
@@ -242,7 +245,7 @@ export function createMemoryTool(
 				case "delete": {
 					if (subagent) throw new Error("Memory is read-only in a subagent: report it to your coordinator instead.");
 					const op = params.op;
-					const { items, op: _op, ...shared } = params;
+					const { items, op: _op, ...shared } = withoutReason(params);
 					if (items === undefined) return writeOne({ ...params, op }, toolCallId, store, ctx, signal);
 					if (Object.values(shared).some((value) => value !== undefined))
 						throw new Error("items carries each entry's fields: move the others into the entries.");
@@ -338,8 +341,9 @@ export function createMemoryTool(
 		ctx: FeatureContext,
 		signal: AbortSignal | undefined,
 	) {
-		const note = parseNoteId(params.id);
 		const { op } = params;
+		if (op === "delete" && !params.id?.trim()) throw new Error("delete needs id.");
+		const note = parseNoteId(params.id);
 		if (params.id !== undefined && note !== undefined) {
 			if (op === "delete") return writeNoteOp(() => deleteNote(ctx, options.appendEntry, note));
 			if (params.scope === undefined || params.scope === "session")

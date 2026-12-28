@@ -25,12 +25,15 @@ async function nativeRows(pid: number): Promise<ProcessRow[] | undefined> {
 export async function descendantRows(
 	pid: number | undefined,
 	includeRoot = false,
-	options: { fresh?: boolean } = {},
+	options: { fresh?: boolean; retryUnavailable?: boolean } = {},
 ): Promise<ProcessRow[]> {
 	if (!validPid(pid) || process.platform === "win32") return [];
 	const native = includeRoot ? undefined : await nativeRows(pid);
 	if (native) return native;
-	const table = await readProcessTable({ fresh: options.fresh ?? true });
+	let table = await readProcessTable({ fresh: options.fresh ?? true });
+	// Before EOF we still own the child. A failed read says nothing about its descendants.
+	// Retry once while they are attributable. A successful empty snapshot needs no retry.
+	if (!table && options.retryUnavailable) table = await readProcessTable({ fresh: true });
 	if (!table) return [];
 	const found = new Map<number, ProcessRow>();
 	const children = new Map<number, ProcessRow[]>();

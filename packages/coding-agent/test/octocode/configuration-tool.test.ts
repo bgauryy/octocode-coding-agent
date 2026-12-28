@@ -34,7 +34,7 @@ function setup(mode: PermissionMode = "workspace", options: { isSubagent?: boole
 		);
 		const confirm = vi.spyOn(ctx.ui, "confirm");
 		const result = await fake.tools.get("configuration").execute("call", params, undefined, undefined, ctx);
-		return { text: result.content[0].text as string, confirm, asked: ui.confirms ?? [] };
+		return { text: result.content[0].text as string, details: result.details, confirm, asked: ui.confirms ?? [] };
 	};
 	return { run, noted, tools: fake.tools };
 }
@@ -94,6 +94,8 @@ describe("configuration tool approval", () => {
 		const { run } = setup("full");
 		const listed = await run({ op: "list", id: "retry.maxRetries" });
 		expect(listed.text).toContain("retry.maxRetries");
+		const unset = await run({ op: "get", id: "httpProxy" });
+		expect(unset.text).toContain("httpProxy");
 		const got = await run({ op: "get", id: "retry.maxRetries" });
 		expect(got.text).toContain("retry.maxRetries");
 		expect(listed.confirm).not.toHaveBeenCalled();
@@ -115,6 +117,24 @@ describe("configuration tool approval", () => {
 			{ confirms: [false] },
 		);
 		expect(confirm.mock.calls[0][1]).not.toContain(secret);
+	});
+
+	it("keeps approved proxy credentials out of the result and audit while saving the original URL", async () => {
+		const { run, noted } = setup();
+		const value = "http://user:dummy-proxy-pass@proxy.test";
+		const { text, details, confirm } = await run({ op: "set", id: "httpProxy", value }, { confirms: [true] });
+		expect(readJson(globalSettingsFile(sandbox))?.httpProxy).toBe(value);
+		expect(text).toContain("httpProxy");
+		expect(details).toMatchObject({ status: "applied" });
+		expect(JSON.stringify([text, details, confirm.mock.calls, noted.mock.calls])).not.toContain("dummy-proxy-pass");
+	});
+
+	it("refuses a global-only workspace write before prompting", async () => {
+		const { run } = setup();
+		const { text, confirm } = await run({ op: "set", id: "httpProxy", value: "http://proxy.test", scope: "workspace" });
+		expect(text).toContain("global settings only");
+		expect(confirm).not.toHaveBeenCalled();
+		expect(fs.existsSync(projectSettingsFile(sandbox))).toBe(false);
 	});
 
 	it("refuses workspace scope when the folder is untrusted without prompting, and sets isError", async () => {
@@ -148,11 +168,19 @@ describe("configuration tool approval", () => {
 		expect(listed.text).not.toContain(secret);
 	});
 
-	it("writes the workspace file when the folder is trusted", async () => {
+	it("shows the exact workspace file it writes inside a nested checkout directory", async () => {
+		const root = sandbox.cwd;
+		fs.mkdirSync(path.join(root, ".git"));
+		sandbox.cwd = path.join(root, "nested");
+		fs.mkdirSync(sandbox.cwd);
 		const { run } = setup();
-		await run({ op: "set", id: "retry.maxRetries", value: 2, scope: "workspace" }, { confirms: [true] });
+		const { confirm } = await run(
+			{ op: "set", id: "retry.maxRetries", value: 2, scope: "workspace" },
+			{ confirms: [true] },
+		);
 		expect(readJson(projectSettingsFile(sandbox))?.retry?.maxRetries).toBe(2);
-		expect(projectSettingsFile(sandbox)).toContain(CONFIG_DIR_NAME);
+		expect(confirm.mock.calls[0][1]).toContain(`file: ${projectSettingsFile(sandbox)}`);
+		expect(fs.existsSync(path.join(root, CONFIG_DIR_NAME, "settings.json"))).toBe(false);
 	});
 
 	it("is not registered for a subagent", () => {

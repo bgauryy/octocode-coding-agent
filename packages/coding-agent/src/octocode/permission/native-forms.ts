@@ -3,6 +3,8 @@
  * transport that adds a declaration after the cached prefix.
  */
 
+import { thinParameters } from "../../../../mcp/src/api.ts";
+import type { TSchema } from "typebox";
 import { nativeLoads } from "./native-port.ts";
 import type { Api, Model } from "@octocodeai/octocode-ai";
 import { supportsNativeToolLoading } from "@octocodeai/octocode-ai/utils/tool-loading";
@@ -47,4 +49,27 @@ export const undeclared = (name: string, forms: Forms): boolean =>
 export function addsInPlace(model: unknown): boolean {
 	const valid = typeof model === "object" && model !== null && typeof (model as { api?: unknown }).api === "string";
 	return valid && supportsNativeToolLoading(model as Model<Api>);
+}
+
+/** Keep the owner's field guidance for first-call decisions that affect writes, cost, or limits.
+ * Only these fields add prose to the cached declaration. The server's own MCP schemas are separate.
+ */
+const firstCallFields = new Map<string, readonly string[]>([
+	["archive", ["limit"]],
+	["askUser", ["timeout"]],
+	["backlogPlan", ["items"]],
+	["codemode", ["save_as"]],
+	["compact", ["focus"]],
+	["configuration", ["scope"]],
+	["coordinate", ["paths"]],
+	["memory", ["op", "items"]],
+	["models", ["check"]],
+	["notify", ["every"]],
+	["render", ["fields", "permission"]],
+	["skill", ["names"]],
+	["web", ["maxResults"]],
+]);
+
+export function thinNativeParameters(name: string, parameters: TSchema): TSchema {
+	return thinParameters(parameters, { describe: firstCallFields.get(name) });
 }

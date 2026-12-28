@@ -88,7 +88,7 @@ export function registerBashTool(
 	/** Jobs the model started with `wake: false`: a success of theirs is recorded as a digest and starts no turn. */
 	const unawaited = new Set<string>();
 	const report = (job: BashJob, exit: JobExit, wake: boolean) => {
-		const digest = !wake && unawaited.delete(job.id) && !job.stopped && exit.code === 0;
+		const digest = unawaited.delete(job.id) && !wake && !job.stopped && exit.code === 0;
 		const context = current;
 		const generation = sessionGeneration;
 		const deliveryFailed = () => {
@@ -231,13 +231,19 @@ export function registerBashTool(
 				const inferred = params.background && !item ? soleOngoingItem(ctx) : undefined;
 				const owner = runOwner(agentNameOf(api).get(), item ?? inferred);
 				if (params.background) {
+					const execution = { ...settings, unsandboxed: params.sandbox === false, unchecked };
 					const joined = rows.join({
+						execution,
+						wake: params.wake,
 						command: params.command,
 						cwd: ctx.cwd,
 						fresh: params.fresh,
 						verify: params.verify,
 					});
-					if (joined) return backgroundJoined(joined, ctx.cwd, Date.now());
+					if (joined) {
+						if (joined.session_id === sessionId && params.wake !== false) unawaited.delete(joined.job);
+						return backgroundJoined(joined, ctx.cwd, Date.now());
+					}
 					const env = withRunOwner(bashSessionEnv(ctx), owner);
 					const job = await jobs.start(params.command, ctx.cwd, params.timeout, onExit, {
 						env: unchecked ? withoutRmGuard(env) : env,
@@ -250,7 +256,7 @@ export function registerBashTool(
 					if (verification) verification.startedAt = job.startedAt;
 					if (params.wake === false) unawaited.add(job.id);
 					try {
-						await rows.record(job, owner.agent);
+						await rows.record(job, owner.agent, execution);
 					} catch (error) {
 						// A job nothing can find or join is stopped rather than left running unseen.
 						jobs.stop(job.id, "run end");

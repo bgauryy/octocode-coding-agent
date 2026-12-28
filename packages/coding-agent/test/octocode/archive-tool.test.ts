@@ -187,7 +187,7 @@ describe("the archive tool", () => {
 		await expect(run({ op: "search", errors: true })).rejects.toThrow(
 			"errors is read by the main session only: ask your coordinator for it.",
 		);
-		for (const source of ["events"])
+		for (const source of ["events", "terminal"])
 			await expect(run({ op: "list", source })).rejects.toThrow(
 				`source ${source} is read by the main session only: ask your coordinator for it.`,
 			);
@@ -295,6 +295,29 @@ describe("the archive tool", () => {
 		}
 		expect(cursor).toBeUndefined();
 		expect(seen.size).toBe(3_000);
+	});
+
+	it("caps the session history page at 50 and keeps the remaining session reachable", async () => {
+		const cwd = repo();
+		for (let i = 0; i < 51; i++) fileFor(`item-${i}`, "history", cwd);
+		const fake = fakeHost();
+		registerArchiveTool(fake.api);
+		const archive = fake.tools.get("archive");
+		const run = (cursor?: string) =>
+			archive.execute(
+				"list",
+				{ ...why, op: "list", source: "sessions", limit: 500, cursor },
+				undefined,
+				undefined,
+				fakeCtx({ cwd }),
+			);
+		const first = await run();
+		expect(first.content[0].text).toContain("limit is capped at 50.");
+		expect(first.content[0].text.match(/^- item-\d+ /gm)).toHaveLength(50);
+		expect(first.details.nextCursor).toBeTruthy();
+		const second = await run(first.details.nextCursor);
+		expect(second.content[0].text.match(/^- item-\d+ /gm)).toHaveLength(1);
+		expect(second.details.nextCursor).toBeUndefined();
 	});
 
 	it("checks every argument before it repairs or reads any history, and says when limit is capped", async () => {

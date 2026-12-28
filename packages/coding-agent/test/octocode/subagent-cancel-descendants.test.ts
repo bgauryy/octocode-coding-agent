@@ -8,7 +8,12 @@ import { processAlive } from "../../src/octocode/shared/process.ts";
 import { runSubagent } from "../../src/octocode/subagents/process.ts";
 import { tmp } from "./helpers.ts";
 
-const observed = vi.hoisted(() => ({ root: 0, helper: 0, samples: [] as ProcessTable.ProcessRow[][] }));
+const observed = vi.hoisted(() => ({
+	root: 0,
+	helper: 0,
+	failNextRead: false,
+	samples: [] as ProcessTable.ProcessRow[][],
+}));
 
 vi.mock("../../src/config.ts", async (original) => ({
 	...(await original<typeof NativeConfig>()),
@@ -19,8 +24,15 @@ vi.mock("../../src/octocode/shared/process-table.ts", async (original) => {
 	return {
 		...real,
 		readProcessTable: async (...args: Parameters<typeof real.readProcessTable>) => {
+			// A background lookup started before spawn can finish after the helper reported its pid.
+			// Count the first lookup requested for this helper, never a previous lookup or run.
+			const helper = observed.helper;
+			if (helper && observed.failNextRead && args[0]?.fresh) {
+				observed.failNextRead = false;
+				return undefined;
+			}
 			const table = await real.readProcessTable(...args);
-			if (observed.helper && table) observed.samples.push([...table.rows.values()]);
+			if (helper && helper === observed.helper && table) observed.samples.push([...table.rows.values()]);
 			return table;
 		},
 	};
@@ -30,12 +42,13 @@ vi.mock("../../src/octocode/shared/process-table.ts", async (original) => {
 // descendant lookup itself and bypass it. The TypeScript path must hold on its own.
 beforeAll(() => registerNativeDescendantsProvider(undefined));
 
-it.skipIf(process.platform === "win32").each(["abort", "natural", "abrupt"] as const)(
+it.skipIf(process.platform === "win32").each(["abort", "natural", "abrupt", "abort-unavailable"] as const)(
 	"%s: retains ownership of detached descendants until cleanup",
 	async (mode) => {
 		observed.root = 0;
 		observed.helper = 0;
 		observed.samples = [];
+		observed.failNextRead = mode === "abort-unavailable";
 		const cwd = tmp("octocode-abort-descendants-");
 		const script = path.join(cwd, "child.cjs");
 		const events = path.join(cwd, "events.log");
@@ -101,6 +114,7 @@ process.stdin.on("end", () => { fs.appendFileSync(${JSON.stringify(events)}, "st
 			expect(fs.readFileSync(events, "utf8")).toContain(mode === "natural" ? "stdin-end" : '"holdShutdown":true');
 			if (mode !== "abrupt")
 				expect(observed.samples[0]?.find((row) => row.pid === observed.helper)).toMatchObject({ ppid: observed.root });
+			expect(observed.failNextRead).toBe(false);
 			expect(processAlive(observed.helper)).toBe(false);
 		} finally {
 			if (process.env.OCTOCODE_TEST_CANCEL_EVIDENCE)

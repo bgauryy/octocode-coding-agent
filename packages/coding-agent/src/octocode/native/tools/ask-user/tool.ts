@@ -88,7 +88,7 @@ const AskUserParameters = Type.Object({
 			),
 			type: Type.Optional(
 				StringEnum(QUESTION_TYPES, {
-					description: "text: free; choice: one option; multi: several. Omit: from options",
+					description: "text: free; choice/multi need options; omit to infer",
 				}),
 			),
 		}),
@@ -123,7 +123,7 @@ export function registerAskUser(api: FeatureSetup, storedQuestion?: StoredQuesti
 			prepareArguments: prepareAskUserArguments,
 			parameters: AskUserParameters,
 			async execute(_id, params, signal, _onUpdate, ctx) {
-				// `type` text, or no options, is a free-text question that opens its editor directly; multi means nothing without options.
+				// Only an implicit type can infer free text from a missing option list.
 				let skippedOptions = 0;
 				const dropped = { duplicate: 0, other: 0, over: 0 };
 				if (params.timeout !== undefined && (params.timeout < 1 || params.timeout > MAX_TIMEOUT))
@@ -160,6 +160,10 @@ export function registerAskUser(api: FeatureSetup, storedQuestion?: StoredQuesti
 						if (params.timeout !== undefined && !options.some((option) => isRecommended(option.label)))
 							throw new Error(
 								`askUser timeout needs a recommended option on every question; "${clip(q.question, 60)}" has none${q.type === "text" || options.length === 0 ? " (a free-text question cannot time out)" : ""}. Add an option labelled '(Recommended)' with its reason, or drop timeout.`,
+							);
+						if ((q.type === "choice" || q.type === "multi") && options.length === 0)
+							throw new Error(
+								`askUser ${q.type} question "${clip(q.question, 60)}" needs 2-${MAX_OPTIONS} distinct options. Use type text for free input.`,
 							);
 						// Free text takes no options; a choice needs a real alternative.
 						if (q.type !== "text" && (q.options?.length ?? 0) > 0 && options.length === 1)

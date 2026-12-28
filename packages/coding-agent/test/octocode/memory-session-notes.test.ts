@@ -16,6 +16,8 @@ import { DefaultResourceLoader } from "../../src/core/resource-loader.ts";
 import { SettingsManager } from "../../src/core/settings-manager.ts";
 import { CLEARED_RESULTS_TYPE } from "../../src/octocode/files/reads.ts";
 import { registerMemory } from "../../src/octocode/memory/register.ts";
+import { noteList, sessionNotes } from "../../src/octocode/memory/session-notes.ts";
+import { validateToolArguments } from "../../../ai/src/utils/validation.ts";
 import type { PermissionMode } from "../../src/octocode/permission/mode.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
 import { createTestSession } from "../helpers/session.ts";
@@ -94,6 +96,44 @@ function harness(options: { subagent?: boolean; mode?: PermissionMode; session?:
 }
 
 describe("session notes", () => {
+	it("requires a note id for deletes even with a title, through validation and direct execution", async () => {
+		const h = harness();
+		const args = { op: "delete", scope: "session", title: "Staging only" };
+		const tool = h.fake.tools.get("memory");
+		const validated = validateToolArguments(
+			tool,
+			{
+				type: "toolCall",
+				id: "delete",
+				name: "memory",
+				arguments: { ...args, reason: "Remove the obsolete note" },
+			},
+			tool.prepareArguments,
+		);
+		await expect(h.tool(args)).rejects.toThrow(/delete needs id/);
+		await expect(h.tool(validated)).rejects.toThrow(/delete needs id/);
+		expect(noteList(sessionNotes(h.session))).toEqual([]);
+	});
+
+	it("refuses a session delete missing its id inside a batch without creating a replacement", async () => {
+		const h = harness();
+		await h.tool({ op: "set", scope: "session", title: "Staging only" });
+		const reply = await h.tool({
+			op: "delete",
+			reason: "Remove obsolete notes",
+			items: [{ scope: "session", title: "No id" }, { id: "S1" }],
+		});
+		expect(reply.text).toContain("delete needs id");
+		expect(noteList(sessionNotes(h.session))).toEqual([]);
+	});
+
+	it("keeps write instructions out of the read-only schema", () => {
+		const child = harness({ subagent: true }).fake.tools.get("memory");
+		expect(child.parameters.properties.op.description).toMatch(/read only/i);
+		expect(child.description).not.toContain("Batch set");
+		expect(child.parameters.properties).not.toHaveProperty("items");
+	});
+
 	it("re-injects a saved note verbatim after a compaction summarized its result away", async () => {
 		const h = harness();
 		const saved = await h.tool({ op: "set", scope: "session", title: "Staging only", body: NOTE, kind: "decision" });

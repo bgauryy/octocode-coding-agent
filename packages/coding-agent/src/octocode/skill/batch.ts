@@ -75,7 +75,7 @@ export class SkillBatch {
 		catalog: SkillCatalog,
 		requests: readonly string[],
 		session: { id: string; cwd: string },
-		inContext: ReadonlySet<string> = new Set(),
+		inContext: ReadonlyMap<string, string> = new Map(),
 	): SkillBatch {
 		const batch = new SkillBatch();
 		const all = catalog.refresh({ allowStale: false });
@@ -92,7 +92,7 @@ export class SkillBatch {
 		listing: SkillListing,
 		byFile: ReadonlyMap<string, CatalogSkill>,
 		session: { id: string; cwd: string },
-		inContext: ReadonlySet<string>,
+		inContext: ReadonlyMap<string, string>,
 	): void {
 		const listed = listing.find(request);
 		const entry = listed ? byFile.get(listed.path) : undefined;
@@ -123,7 +123,7 @@ export class SkillBatch {
 			return;
 		}
 		if (this.loaded.some((done) => done.details.location === entry.file)) return;
-		if (inContext.has(entry.file)) {
+		if (inContext.get(entry.file) === entry.skill.name) {
 			if (!this.held.some((done) => done.location === entry.file))
 				this.held.push({ name: entry.skill.name, location: entry.file });
 			return;

@@ -1,4 +1,11 @@
-import type { Question, TableAlign, TableBlock, ToolDisplay, ToolDisplayBlock } from "@octocodeai/octocode-contracts";
+import {
+	QUESTION_LIMITS,
+	type Question,
+	type TableAlign,
+	type TableBlock,
+	type ToolDisplay,
+	type ToolDisplayBlock,
+} from "@octocodeai/octocode-contracts";
 import { choice, confirm, text } from "../../../ask/question.ts";
 import { clip } from "../../../shared/text.ts";
 
@@ -12,9 +19,9 @@ export interface RenderParams {
 	permission?: boolean;
 }
 
-const MAX_FIELDS = 6;
-const MAX_ROWS = 50;
-const MAX_COLUMNS = 8;
+export const MAX_FIELDS = 6;
+export const MAX_ROWS = 50;
+export const MAX_COLUMNS = 8;
 const MAX_CELL = 40;
 const MAX_RICH_CELL = 160;
 const MAX_OPTIONS = 8;
@@ -40,8 +47,10 @@ export function questionsOf(params: RenderParams): Question[] {
 	if (params.fields.length > MAX_FIELDS) throw new Error(`form takes at most ${MAX_FIELDS} fields.`);
 	const ids = new Set<string>();
 	const fields = params.fields.map((field): Question => {
-		if (!field.id || field.id === PROCEED_ID || ids.has(field.id))
+		if (!field.id?.trim() || field.id === PROCEED_ID || ids.has(field.id))
 			throw new Error(`form field id "${field.id}" is empty, reserved or repeated.`);
+		if (field.id.length > QUESTION_LIMITS.id)
+			throw new Error(`form field id exceeds ${QUESTION_LIMITS.id} characters.`);
 		ids.add(field.id);
 		const options = field.options ?? [];
 		if (options.length === 0) return text(field.id, field.label);
@@ -57,29 +66,32 @@ export function questionsOf(params: RenderParams): Question[] {
 
 /** One cell on one line, at most `max` characters. Unknown: cells are model output, unvalidated. */
 const cellText = (cell: unknown, max = MAX_CELL): string => clip(String(cell).replace(/\s+/g, " "), max);
-const richCellText = (cell: unknown): string => clip(String(cell).replace(/\s+/g, " ").trim(), MAX_RICH_CELL);
+const richCellText = (cell: unknown): string => cellText(cell, MAX_RICH_CELL);
 
 /** What a drawn table holds of the rows it was given: its rows below the header, its columns and its clipped cells. */
 export interface TableShown {
 	rows: { shown: number; total: number };
 	columns: { shown: number; total: number };
+	/** Cells cut in the plain-text fallback. */
 	clippedCells: number;
+	/** Cells cut in the structured table. */
+	richClippedCells: number;
 }
 
-/** How much of `rows` the table shows: at most `MAX_ROWS` rows below the header, `MAX_COLUMNS` columns, `MAX_CELL` characters a cell. */
+/** Count only cells actually drawn, after the same single-line normalization as both display formats. */
 export function tableShown(rows: readonly (readonly string[])[] | undefined): TableShown {
 	const all = rows ?? [];
 	const kept = all.slice(0, MAX_ROWS + 1);
-	const total = Math.max(0, ...all.map((row) => row.length));
+	const total = all.reduce((count, row) => Math.max(count, row.length), 0);
+	const shown = Math.min(MAX_COLUMNS, Math.max(0, ...kept.map((row) => row.length)));
+	const lengths = kept.flatMap((row) =>
+		row.slice(0, MAX_COLUMNS).map((cell) => cellText(cell, Number.MAX_SAFE_INTEGER).length),
+	);
 	return {
 		rows: { shown: Math.max(0, kept.length - 1), total: Math.max(0, all.length - 1) },
-		columns: { shown: Math.min(total, MAX_COLUMNS), total },
-		clippedCells: kept.reduce(
-			(sum, row) =>
-				sum +
-				row.slice(0, MAX_COLUMNS).filter((cell) => cellText(cell) !== cellText(cell, Number.MAX_SAFE_INTEGER)).length,
-			0,
-		),
+		columns: { shown, total },
+		clippedCells: lengths.filter((length) => length > MAX_CELL).length,
+		richClippedCells: lengths.filter((length) => length > MAX_RICH_CELL).length,
 	};
 }
 

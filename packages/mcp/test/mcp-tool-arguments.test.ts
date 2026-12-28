@@ -1,5 +1,5 @@
 import { validateToolArguments } from "@octocodeai/octocode-ai";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createMcpToolDefinition } from "../src/tool-definition.ts";
 
 const define = (inputSchema: Record<string, unknown>, sent: Record<string, unknown>[] = []) =>
@@ -42,6 +42,31 @@ const OCTOCODE = {
 // The server owns its input (by design): nothing is added, moved or converted, and a call its schema rejects fails
 // instead of being repaired, except that a list or object sent as a JSON string is parsed. The one field dropped is a top-level string `reason` that a closed schema
 // neither declares nor accepts, carried over from native tools.
+describe("MCP dispatch", () => {
+	it.each(["before lookup", "during lookup"])("stops a cancelled call %s", async (when) => {
+		const controller = new AbortController();
+		const callTool = vi.fn(async () => ({ content: [] }));
+		const getClient = vi.fn(async () => {
+			controller.abort(new Error("cancelled"));
+			return { callTool };
+		});
+		const tool = createMcpToolDefinition({
+			server: "docs",
+			tool: { name: "write", title: "  ", description: " ", inputSchema: { type: "object" } },
+			name: "mcp__docs__write",
+			exposure: "direct",
+			namespace: "mcp" as never,
+			timeoutMs: 1000,
+			getClient,
+		});
+		expect(tool.description).toBe("MCP tool write from server docs");
+		if (when === "before lookup") controller.abort(new Error("cancelled"));
+		await expect(tool.execute("id", {}, controller.signal, undefined, {} as never)).rejects.toThrow("cancelled");
+		expect(getClient).toHaveBeenCalledTimes(when === "before lookup" ? 0 : 1);
+		expect(callTool).not.toHaveBeenCalled();
+	});
+});
+
 describe("MCP tool arguments", () => {
 	it("prepares only by dropping a leaked top-level reason and opts out of validator coercion", () => {
 		const tool = define(OCTOCODE);

@@ -135,7 +135,10 @@ export class CompactRequests {
 			// The session reports the failure to the user; the model learns of it on its next turn, without a new one. A
 			// headless run has no next turn: its last reply was the status line it was told to end with, so it goes on from here.
 			onError: (error) => {
-				if (pending.byHarness) return;
+				if (pending.byHarness) {
+					if (this.#active === pending) this.#active = undefined;
+					return;
+				}
 				send(renderPrompt("notices/compaction/compact-failed.md", { error: errorMessage(error) }), !ctx.hasUI);
 			},
 		});
@@ -155,7 +158,9 @@ export function registerCompactTool(api: FeatureSetup, requests: CompactRequests
 			description: renderPrompt("tools/compact/description.md"),
 			parameters: Type.Object({
 				// No schema bound (tool schemas carry none, `schema-shape.test`): the length is applied in `execute`.
-				focus: Type.Optional(Type.String({ description: "Needed next: step, open questions, files" })),
+				focus: Type.Optional(
+					Type.String({ description: `Next step, questions, files (≤${MAX_COMPACTION_INSTRUCTIONS} chars)` }),
+				),
 			}),
 			async execute(_toolCallId, params, signal) {
 				signal?.throwIfAborted();

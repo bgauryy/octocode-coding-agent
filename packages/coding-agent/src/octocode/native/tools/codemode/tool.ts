@@ -14,7 +14,8 @@ import { type CallAnswer, CodemodeExecutors, type CodemodeOutcome, quickjsWasmPa
 import { CODEMODE_LIMITS } from "./protocol.ts";
 import { findOnPath } from "@octocodeai/octocode-common/find-on-path";
 import type { ToolDisplayInput, ToolInvocation } from "../../../../core/features/types.ts";
-import { CodemodBlocks, checkBlockName } from "./blocks.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
+import { CodemodBlocks } from "./blocks.ts";
 import { type ReadRule, workspaceFiles } from "./reader.ts";
 
 /**
@@ -53,7 +54,7 @@ const parameters = Type.Object({
 			description: "Saved blocks, called as `await name(input)`",
 		}),
 	),
-	save_as: Type.Optional(Type.String({ description: "Save as a block on success" })),
+	save_as: Type.Optional(Type.String({ description: "Save on success: lowercase-first JS name, ≤40 chars" })),
 	description: Type.Optional(Type.String({ description: "With save_as: what the block does" })),
 	timeout_ms: Type.Optional(
 		Type.Integer({
@@ -180,13 +181,18 @@ export function registerCodemode(
 			effect: { kind: "read" },
 			promptSnippet: renderPrompt("tools/codemode/snippet.md"),
 			description:
-				"JavaScript with async `fs.read|readJson|list|exists` (workspace), `await tools.<name>(args)` (full names, `ALL_TOOLS`), `print`, `json(r)` (unwrap MCP), `paged(name,args,max)` (follow `next`), `describe(name)`/`search(words)` (schemas), `blocks()`. For loops, fan-out, filtering; one call: use the tool; builds: `bash`.",
+				"JavaScript with async `fs.read|readJson|list|exists` (workspace), `await tools.<name>(args)` (full names, `ALL_TOOLS`), `print`, `json(r)` (unwrap MCP), `paged(name,args,max)` (follow `next`), `describe(name)`/`search(words)` (schemas), `blocks()`. For loops and filtering. Use `bash` for builds.",
 			parameters,
 			async execute(_id, params, signal, _onUpdate, ctx) {
 				const { code: body, timeout_ms, use, save_as, description: blockNote, input } = params;
 				const store = new CodemodBlocks(ctx.cwd);
-				const saveProblem = save_as === undefined ? undefined : checkBlockName(save_as);
-				if (saveProblem) return { content: [{ type: "text", text: saveProblem }], details: {}, isError: true };
+				// Reject invalid names and oversized saves before running a script that may change files.
+				let file: ReturnType<CodemodBlocks["render"]> | undefined;
+				try {
+					if (save_as !== undefined) file = store.render(save_as, body, blockNote ?? "");
+				} catch (error) {
+					return { content: [{ type: "text", text: errorMessage(error) }], details: {}, isError: true };
+				}
 				const defined = store.definitions(use ?? []);
 				if ("missing" in defined)
 					return {
@@ -254,18 +260,18 @@ export function registerCodemode(
 					signal,
 				);
 				let saveFailure: string | undefined;
-				if (outcome.ok && save_as) {
-					const file = store.render(save_as, body, blockNote ?? "");
+				if (outcome.ok && file) {
 					const written = await ctx.executeTool(
 						"file",
 						{ queries: [{ type: "write", path: file.path, content: file.content }], reason: "save a codemode block" },
 						{ signal },
 					);
 					if (written.isError)
-						saveFailure = written.result.content
-							.map((b) => (b.type === "text" ? b.text : ""))
-							.join(" ")
-							.trim();
+						saveFailure =
+							written.result.content
+								.map((b) => (b.type === "text" ? b.text : ""))
+								.join(" ")
+								.trim() || "file write failed";
 				}
 				const unread =
 					open.size > 0
@@ -284,7 +290,7 @@ export function registerCodemode(
 					? `${clipMiddle(whole, RESULT_CHARS - 200)}\n[the whole result, ${whole.length} characters: ${saved}]`
 					: clipMiddle(whole, RESULT_CHARS);
 				const details: CodemodeDetails = {
-					ok: outcome.ok,
+					ok: outcome.ok && saveFailure === undefined,
 					ms: outcome.ms,
 					startMs: outcome.startMs,
 					calls: outcome.calls,
@@ -293,7 +299,7 @@ export function registerCodemode(
 					...(saved ? { fullOutput: saved } : {}),
 				};
 				// A failed script is still a result: its details carry the origins its fence needs.
-				return { content: [{ type: "text", text }], details, ...(outcome.ok ? {} : { isError: true }) };
+				return { content: [{ type: "text", text }], details, ...(details.ok ? {} : { isError: true }) };
 			},
 			display: codemodeDisplay,
 			renderCall(args, theme, context) {

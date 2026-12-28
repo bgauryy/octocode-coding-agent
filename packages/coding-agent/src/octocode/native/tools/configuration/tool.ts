@@ -5,19 +5,19 @@ import { join } from "node:path";
 import { CONFIG_DIR_NAME, getAgentDir } from "../../../../config.ts";
 import {
 	type ConfigCatalog,
-	type ConfigEntry,
 	type ConfigOp,
 	type ConfigRefused,
+	type ConfigResult,
 	type ConfigScope,
 	type ConfigVerb,
 } from "../../../../configuration/index.ts";
+import { globalOnlyRefusal } from "../../../../configuration/adapters/settings.ts";
 import { kindOf } from "../../../../configuration/result.ts";
 import { appliesText, formatResult } from "../../../../configuration/command.ts";
 import { OWNED_SETTINGS, coerceSettingValue, findLeaf } from "../../../../configuration/settings-leaves.ts";
 import { redactValue } from "../../../../core/session-manager/codec.ts";
 import type { FeatureContext, FeatureSetup } from "../../../../core/features/index.ts";
 import { renderPrompt } from "../../../../core/prompt-template.ts";
-import { workspaceRoot } from "../../../../utils/git-repository.ts";
 import type { Permission } from "../../../permission/ask.ts";
 import { textResultDisplay } from "../../../render/display.ts";
 import { timedTool } from "../../../render/rows.ts";
@@ -40,35 +40,35 @@ interface ConfigurationParams {
 
 const parameters = Type.Object({
 	op: StringEnum(OPS),
-	id: Type.Optional(Type.String({ description: "settings key or kind:name; list: filter" })),
-	value: Type.Optional(
-		Type.Unknown({ description: "set/add: value matching the entry type; get the entry first to inspect its schema" }),
+	id: Type.Optional(
+		Type.String({ description: "Setting key or kind:name. Optional list filter, required otherwise." }),
 	),
+	value: Type.Optional(Type.Unknown({ description: "Required for set/add. Use get to inspect the type." })),
 	scope: Type.Optional(
 		StringEnum(["global", "workspace"], {
-			description: "Write destination; default global. workspace applies to this project.",
+			description: "Defaults to global. Workspace requires trust.",
 		}),
 	),
 });
 
 /** The settings file of a scope, for the approval text. */
 function fileOf(ctx: FeatureContext, id: string, scope: ConfigScope, detail: string | undefined): string {
-	if (id.includes(":") && !id.startsWith("toggles:")) return detail ?? "the entry owner's configuration file";
-	const root = workspaceRoot(ctx.cwd) ?? ctx.cwd;
-	return scope === "project" ? join(root, CONFIG_DIR_NAME, "settings.json") : join(getAgentDir(), "settings.json");
+	if (!["setting", "tool", "toggles"].includes(kindOf(id))) return detail ?? "the entry owner's configuration file";
+	// SettingsManager resolves project settings relative to the session directory, even inside a Git checkout.
+	return scope === "project" ? join(ctx.cwd, CONFIG_DIR_NAME, "settings.json") : join(getAgentDir(), "settings.json");
 }
 
-function redactConfigEntry(entry: ConfigEntry): ConfigEntry {
-	const scopes: Partial<Record<ConfigScope, unknown>> = {};
-	for (const [scope, value] of Object.entries(entry.scopes) as [ConfigScope, unknown][]) {
-		scopes[scope] = redactValue(value);
+/** Adapters echo values in messages. Keep both model text and structured tool details safe. */
+function writeResult(result: ConfigResult, extra: readonly string[] = []) {
+	const safe = redactValue(result);
+	safe.id = redactSecrets(safe.id);
+	if (safe.status === "applied") safe.message = redactSecrets(safe.message);
+	else {
+		safe.reason = redactSecrets(safe.reason);
+		if (safe.suggestions) safe.suggestions = safe.suggestions.map(redactSecrets);
 	}
-	return {
-		...entry,
-		value: redactValue(entry.value),
-		scopes,
-		...(entry.default !== undefined ? { default: redactValue(entry.default) } : {}),
-	};
+	const out = textResult([...formatResult(safe), ...extra.map(redactSecrets)].join("\n"), safe);
+	return safe.status === "applied" ? out : { ...out, isError: true };
 }
 
 function prevalidateOp(catalog: ConfigCatalog, op: ConfigOp, trusted: boolean): ConfigRefused | undefined {
@@ -91,6 +91,8 @@ function prevalidateOp(catalog: ConfigCatalog, op: ConfigOp, trusted: boolean): 
 		const owner = OWNED_SETTINGS[op.id] ?? OWNED_SETTINGS[op.id.split(".")[0]];
 		if (owner) return fail(`"${op.id}" is managed through ${owner}, not as a raw setting.`);
 		if (op.verb === "add" || op.verb === "remove") return fail(`Settings do not support ${op.verb}; use set or unset.`);
+		const globalOnly = globalOnlyRefusal(op.id, op.scope ?? "global");
+		if (globalOnly && op.verb !== "unset") return fail(globalOnly);
 		const leaf = findLeaf(op.id);
 		if (!leaf && op.verb !== "unset") return fail(`Unknown setting "${op.id}".`);
 		if (leaf && op.verb === "set") {
@@ -125,7 +127,11 @@ export function registerConfigurationTool(
 	const { permission } = options;
 	const catalogFor = options.catalogFor ?? ((ctx: FeatureContext) => sessionCatalog(api, ctx));
 	const audit = (what: string, note: string, allowed: boolean) =>
-		permission.noted([what], note, { allowed, via: allowed ? "reported" : "policy", tool: CONFIGURATION_TOOL_NAME });
+		permission.noted([redactSecrets(what)], redactSecrets(note), {
+			allowed,
+			via: allowed ? "reported" : "policy",
+			tool: CONFIGURATION_TOOL_NAME,
+		});
 
 	async function write(params: ConfigurationParams, ctx: FeatureContext, signal: AbortSignal | undefined) {
 		if (!params.id) throw new Error(`${params.op} needs id.`);
@@ -147,12 +153,12 @@ export function registerConfigurationTool(
 		const invalid = prevalidateOp(catalog, op, ctx.isProjectTrusted());
 		if (invalid) {
 			audit(what, `refused: ${invalid.reason}`, false);
-			return { ...textResult(formatResult(invalid).join("\n"), invalid), isError: true };
+			return writeResult(invalid);
 		}
 		const before = await catalog.get(op.id);
 		const approved = await ctx.ui.confirm(
-			approvalTitle(op),
-			approvalText(op, scope, before, fileOf(ctx, op.id, scope, before?.detail)),
+			redactSecrets(approvalTitle(op)),
+			redactSecrets(approvalText(op, scope, before, fileOf(ctx, op.id, scope, before?.detail))),
 			{ signal },
 		);
 		if (!approved) {
@@ -164,8 +170,7 @@ export function registerConfigurationTool(
 		audit(what, "the user approved", true);
 		const result = await catalog.apply(op);
 		const extra = await catalog.settle([result]);
-		const out = textResult([...formatResult(result), ...extra].join("\n"), result);
-		return result.status === "applied" ? out : { ...out, isError: true };
+		return writeResult(result, extra);
 	}
 
 	api.tools.register(
@@ -173,7 +178,7 @@ export function registerConfigurationTool(
 			name: CONFIGURATION_TOOL_NAME,
 			label: "Configuration",
 			promptSnippet: renderPrompt("tools/configuration/snippet.md"),
-			description: "Read or change settings and enabled tools, MCP servers, skills. Every change asks the user.",
+			description: "Inspect settings, tools, MCP servers and skills. Writes require user approval.",
 			parameters,
 			effect: { kind: "opaque" },
 			display(input) {
@@ -203,7 +208,9 @@ export function registerConfigurationTool(
 								? entry.value === false
 									? "off"
 									: "on"
-								: redactSecrets(JSON.stringify(redactValue(entry.value)) ?? "undefined");
+								: entry.value === undefined
+									? "undefined"
+									: redactSecrets(JSON.stringify(redactValue(entry.value)));
 						return redactSecrets(`${entry.id}\t${state}\t${entry.setBy}\t${appliesText(entry.appliesWhen)}`);
 					});
 					const more = entries.length > LIST_ROWS ? [`${entries.length - LIST_ROWS} more: narrow with id.`] : [];
@@ -213,7 +220,9 @@ export function registerConfigurationTool(
 					if (!params.id) throw new Error("get needs id.");
 					const entry = await catalogFor(ctx).get(params.id);
 					return textResult(
-						entry ? redactSecrets(JSON.stringify(redactConfigEntry(entry), null, 1)) : `No entry ${params.id}.`,
+						entry
+							? redactSecrets(JSON.stringify(redactValue(entry), null, 1))
+							: redactSecrets(`No entry ${params.id}.`),
 					);
 				}
 				return write(params, ctx, signal);

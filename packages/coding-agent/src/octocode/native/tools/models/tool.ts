@@ -61,10 +61,9 @@ export function registerModelsTool(
 				roleVariant: true,
 				label: "Models",
 				promptSnippet: renderPrompt("tools/models/snippet.md"),
-				description:
-					"List enabled models (size, context/output limits, cost, abilities), provider quota, health and spend. Use routes for task choices.",
+				description: "List models, limits, costs, abilities, provider health and quota. Use routes for tasks.",
 				parameters: Type.Object({
-					routes: Type.Optional(Type.Boolean({ description: "Add routes" })),
+					routes: Type.Optional(Type.Boolean({ description: "Show task routes. False hides them even with filters." })),
 					offset: Type.Optional(Type.Integer({ description: "Continue a large inventory at this zero-based row" })),
 					provider: Type.Optional(Type.String({ description: "Provider, or external vendor/runner ID" })),
 					size: Type.Optional(
@@ -72,7 +71,9 @@ export function registerModelsTool(
 					),
 					effort: Type.Optional(StringEnum(VALID_THINKING_LEVELS, { description: "Exact supported thinking level" })),
 					ability: Type.Optional(StringEnum(MODEL_ABILITIES, { description: "Ability" })),
-					query: Type.Optional(Type.String({ description: "Text in provider/id or route" })),
+					query: Type.Optional(
+						Type.String({ description: "Provider/id substring. Alone, also finds tier or profile names." }),
+					),
 					check: Type.Optional(
 						Type.Boolean({
 							description: "true: test credentials (may cost; main session only)",
@@ -114,7 +115,7 @@ export function registerModelsTool(
 					const taskModels = () => (eligible ??= all.filter(childCanUse).map(withOrigin));
 					const taskParent =
 						ctx.model && modelEnabled(ctx.modelRegistry, ctx.model) && childCanUse(ctx.model) ? ctx.model : undefined;
-					const routes = () =>
+					const routes = (nameFilter?: (name: string) => boolean) =>
 						describeRoutes(
 							taskModels(),
 							taskParent,
@@ -123,6 +124,7 @@ export function registerModelsTool(
 							undefined,
 							undefined,
 							registryBilling(ctx.modelRegistry),
+							nameFilter,
 						);
 					const childBlocker = (model: ModelRef) =>
 						sessionOnlyProvider(ctx.modelRegistry, model.provider)
@@ -138,7 +140,12 @@ export function registerModelsTool(
 									provider,
 									ability: params.ability,
 								});
-					if (filtered && shown.length === 0 && unconnected.length === 0 && outside.length === 0)
+					if (filtered && shown.length === 0 && unconnected.length === 0 && outside.length === 0) {
+						// A tier or profile need not occur in any model ID. Resolve it against the whole inventory.
+						if (query && params.routes !== false && !provider && !params.ability && !params.size && !params.effort) {
+							const found = routes((name) => name.toLowerCase().includes(query));
+							if (found) return textResult([sessionHeader(ctx), found].join("\n\n"));
+						}
 						return textResult(
 							[
 								sessionHeader(ctx),
@@ -146,6 +153,7 @@ export function registerModelsTool(
 								`No model matches the filters; ${all.length} without them.`,
 							].join("\n\n"),
 						);
+					}
 					if (params.check)
 						await checkProviders(ctx.modelRegistry, checkCandidates(shown, ctx.model), providerHealth, signal, ctx.cwd);
 					// After a check, so its results are the health it shows.
@@ -222,7 +230,7 @@ export function registerModelsTool(
 								...stated,
 								providerSummary(ctx.modelRegistry, all, catalog, shown, kinds),
 								`${shown.length} models match; too many to list. Set \`provider\` to list one provider's models or offset 0 to page through matches.`,
-								routes(),
+								...(params.routes !== false ? [routes()] : []),
 								...parentOnlyNote,
 								...outside,
 								source,
@@ -235,7 +243,7 @@ export function registerModelsTool(
 					const listing = describeModels(
 						taskModels(),
 						taskParent,
-						getProfiles(),
+						params.routes === false ? undefined : getProfiles(),
 						catalog,
 						undefined,
 						(model) => matches(model) && canRunTask(model, catalog),

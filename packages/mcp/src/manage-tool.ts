@@ -76,13 +76,9 @@ const MCP_RESTART_COOLDOWN_MS = 10_000;
 
 const ManageSchema = Type.Object({
 	intent: Type.Unsafe<Intent>({ type: "string", enum: [...INTENTS] }),
-	server: Type.Optional(
-		Type.String({
-			description: "Needed for server operations; omit for list or native tools.",
-		}),
-	),
-	tool: Type.Optional(Type.String({ description: "tools: name for schema" })),
-	uri: Type.Optional(Type.String({ description: "read: resource uri" })),
+	server: Type.Optional(Type.String({ description: "Required except for list or native tools" })),
+	tool: Type.Optional(Type.String({ description: "tools only. Name for full schema" })),
+	uri: Type.Optional(Type.String({ description: "read only. Exact resource URI" })),
 });
 
 /**
@@ -153,8 +149,8 @@ function readNative(
  */
 export function createMcpManageTool(operations: McpManageOperations): McpToolDefinition<typeof ManageSchema> {
 	const lastRestart = new Map<string, number>();
-	/** Servers whose instructions a one-tool read already carried, because the prompt does not hold them. */
-	const instructed = new Set<string>();
+	/** A connection can change its instructions without changing its name. */
+	const instructed = new Map<string, string>();
 	const find = (name: string | undefined): ManagedMcpServer => {
 		const servers = operations.servers();
 		const server = name ? servers.find((candidate) => candidate.name === name) : undefined;
@@ -170,10 +166,15 @@ export function createMcpManageTool(operations: McpManageOperations): McpToolDef
 		name: MCP_MANAGE_TOOL_NAME,
 		label: "MCP",
 		promptSnippet: "Inspect tool schemas and server status, load deferred tools, or read MCP resources",
-		description: `list: server status and errors. tools: tool list, or one tool's full schema when named (check it after invalid arguments). resources: resources and URI templates; read: a resource link, with its server and URI. restart: reconnect a failed server (cooldown ${MCP_RESTART_COOLDOWN_MS / 1000}s). stop: disconnect.`,
+		description: `Use list for server status, tools for schemas without execution. Omit server for native tools. Use resources to find URIs for read. restart reconnects (${MCP_RESTART_COOLDOWN_MS / 1000}s cooldown). stop disconnects this session.`,
 		parameters: ManageSchema,
 		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 			signal?.throwIfAborted();
+			if (params.tool !== undefined && params.intent !== "tools") throw new Error("tool requires intent tools.");
+			if (params.uri !== undefined && params.intent !== "read") throw new Error("uri requires intent read.");
+			for (const field of ["server", "tool", "uri"] as const) {
+				if (params[field] !== undefined && !params[field].trim()) throw new Error(`${field} cannot be blank.`);
+			}
 			const reply = (text: string, details: Record<string, unknown> = {}) => ({
 				content: [{ type: "text" as const, text }],
 				details: { intent: params.intent, ...details },
@@ -212,8 +213,9 @@ export function createMcpManageTool(operations: McpManageOperations): McpToolDef
 						const instructions = operations.instructionsInPrompt?.(server.name)
 							? undefined
 							: operations.instructions?.(server.name);
-						const first = instructions !== undefined && !instructed.has(server.name);
-						if (first) instructed.add(server.name);
+						const first = instructions !== undefined && instructed.get(server.name) !== instructions;
+						if (instructions === undefined) instructed.delete(server.name);
+						else if (first) instructed.set(server.name, instructions);
 						const schema = formatMcpTool(tool, true);
 						return reply(first ? `Instructions:\n${instructions}\n\nTool:\n${schema}` : schema, {
 							server: server.name,
@@ -263,6 +265,7 @@ export function createMcpManageTool(operations: McpManageOperations): McpToolDef
 					signal?.throwIfAborted();
 					const failure = await operations.restart(server.name, ctx);
 					if (failure) throw new Error(`Restarting MCP server "${server.name}" failed: ${failure}`);
+					instructed.delete(server.name);
 					return reply(`Restarted. ${describe(find(server.name))}`);
 				}
 				case "stop": {
@@ -270,6 +273,7 @@ export function createMcpManageTool(operations: McpManageOperations): McpToolDef
 					const failure = await operations.stop(server.name);
 					if (failure) throw new Error(failure);
 					lastRestart.delete(server.name);
+					instructed.delete(server.name);
 					return reply(`Stopped for this session. ${describe(find(server.name))}`);
 				}
 				default:

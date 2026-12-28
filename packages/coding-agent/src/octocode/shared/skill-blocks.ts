@@ -29,9 +29,17 @@ export function skillBlocksIn(text: string): Set<string> {
 export function* shownSkillBlocks(messages: readonly unknown[]): IterableIterator<RegExpMatchArray> {
 	for (const message of messages) {
 		if (!isRecord(message) || message.isError === true) continue;
+		// Other tools may quote markup. Only a first-use delivery carries a skill outside the skill tool.
+		if (message.role === "custom" && message.customType !== RESTORED_SKILLS_TYPE) continue;
 		if (!["user", "toolResult", "custom"].includes(String(message.role))) continue;
+		const carried = message.role === "toolResult" && message.toolName !== "skill" ? skillsOf(message) : undefined;
+		if (carried?.length === 0) continue;
 		const cut = isRecord(message.details) && Array.isArray(message.details.cut) ? message.details.cut : [];
-		for (const block of contentText(message.content).matchAll(SKILL_BLOCK)) if (!cut.includes(block[1])) yield block;
+		for (const block of contentText(message.content).matchAll(SKILL_BLOCK)) {
+			if (cut.includes(block[1])) continue;
+			if (carried && !carried.some(({ name, location }) => name === block[1] && location === block[2])) continue;
+			yield block;
+		}
 	}
 }
 

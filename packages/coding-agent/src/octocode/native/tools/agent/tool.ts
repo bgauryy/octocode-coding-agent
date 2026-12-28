@@ -72,6 +72,11 @@ function surfaceOf(tool: ToolDefinition): ToolDefinition {
 		: tool.parameters;
 	const core = CORE_FIELDS[tool.name];
 	const declared = declaredFields(full, runnerOnly || !core ? Object.keys(properties) : core);
+	// Strict providers reject numeric bounds. The host can still validate a positive cap before dispatch.
+	if (batches && properties.maxRequests) {
+		const checked = declared.validationParameters as { properties: Record<string, TSchema> };
+		checked.properties.maxRequests = { ...properties.maxRequests, minimum: 1 };
+	}
 	const runnerLine = batches && properties.runner !== undefined ? RUNNER_LINE : "";
 	const description = [`${tool.description}${runnerLine}`, declared.more].filter(Boolean).join(" ");
 	const base = {

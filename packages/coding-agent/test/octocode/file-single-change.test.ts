@@ -117,6 +117,7 @@ describe("file tool: query inputs", () => {
 		{ type: "delete", content: "surprise" },
 		{ type: "delete", fromAttachment: "a".repeat(64) },
 		{ type: "delete", edits: [{ oldText: "old", newText: "new" }] },
+		{ type: "delete", oldText: "old", newText: "new" },
 	])("refuses invalid operands before changing the file ($type)", async (query) => {
 		const cwd = tmp();
 		const target = path.join(cwd, "keep.txt");
@@ -130,6 +131,27 @@ describe("file tool: query inputs", () => {
 			call(tool, { reason: "Apply one operation", queries: [{ path: "keep.txt", ...query }] }, cwd),
 		).rejects.toThrow(/write takes|delete takes only/i);
 		expect(fs.readFileSync(target, "utf8")).toBe("original");
+	});
+
+	it.each([
+		{ type: "delete", path: "fixture.txt", edits: [{ oldText: "before", newText: "after" }] },
+		{ type: "delete", path: "fixture.txt", oldText: "before", newText: "after" },
+		{ type: "delete", path: "fixture.txt", line: 1 },
+		{ type: "delete", path: "fixture.txt", sourceSha256: "0".repeat(64) },
+		{ queries: [{ type: "delete", path: "fixture.txt", replaceAll: true }] },
+		{ queries: [{ type: "delete", path: "fixture.txt" }], content: "replacement" },
+		{ queries: [{ type: "delete", path: "fixture.txt" }], path: "other.txt" },
+		{ type: "write", path: "fixture.txt", content: "after", edits: [{ oldText: "before", newText: "after" }] },
+		{ queries: [{ type: "delete", path: "fixture.txt" }], edits: [{ oldText: "before", newText: "after" }] },
+	])("refuses conflicting flat edits before changing the file (%j)", async (change) => {
+		const cwd = tmp();
+		const tool = fileTool();
+		const target = "fixture.txt";
+		await call(tool, { type: "write", path: target, content: "before", reason: "Set up" }, cwd);
+		await expect(call(tool, { ...change, reason: "Contradictory operands" }, cwd)).rejects.toThrow(
+			/write takes|delete takes only|flat change/i,
+		);
+		expect(fs.readFileSync(path.join(cwd, target), "utf8")).toBe("before");
 	});
 
 	it.each(["queries", "flat"])("recovers a malformed %s edit through the edit tool", async (form) => {
@@ -202,13 +224,15 @@ describe("file tool: query inputs", () => {
 		const cwd = tmp();
 		const tool = fileTool();
 		const taught = /file takes either queries .* or patch .*not both/;
-		// An unknown change type and a missing path are left as sent. A change beside a patch is the patch's call: the
-		// change fields are not wrapped, so nothing is written, and an empty patch is an error.
+		// Refuse mixed forms before applying any patch. A standalone empty patch keeps its own diagnostic.
 		await expect(call(tool, { reason: "r", type: "copy", path: "a.txt" }, cwd)).rejects.toThrow(taught);
 		await expect(call(tool, { reason: "r", type: "write", content: "x" }, cwd)).rejects.toThrow(taught);
 		await expect(
 			call(tool, { reason: "r", type: "write", path: "a.txt", patch: "*** Begin Patch\n*** End Patch" }, cwd),
-		).rejects.toThrow(/Empty patch: it changes no file/);
+		).rejects.toThrow(/flat change fields/);
+		await expect(call(tool, { reason: "r", patch: "*** Begin Patch\n*** End Patch" }, cwd)).rejects.toThrow(
+			/Empty patch: it changes no file/,
+		);
 		expect(fs.existsSync(path.join(cwd, "a.txt"))).toBe(false);
 	});
 });

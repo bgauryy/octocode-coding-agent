@@ -118,3 +118,11 @@ describe("a backlogPlan call the schema refuses", () => {
 		expect(hint).toMatch(/items takes one entry per item/);
 	});
 });
+
+it("retains the full timeout warning before a first askUser call and keeps other prose deferred", () => {
+	const { thin: tool, full } = thin("askUser");
+	const { timeout, questions } = tool.parameters.properties;
+	expect(timeout.description).toBe(full.parameters.properties.timeout.description);
+	expect(timeout.description).toMatch(/routine/i);
+	expect(questions.items.properties.question.description).toBeUndefined();
+});

@@ -118,47 +118,47 @@ Narrow output, logs, JSON and git (not source) before reading: names and counts 
 Runners: count failures (vitest `×`, `N failed`), not lines. Name output caps before claiming absence.
 ```
 
-Schema: `{"type":"object","required":["command","reason"],"properties":{"reason":{"type":"string"},"type":{"type":"string","enum":["bash","powershell"],"description":"Default: configured shell"},"command":{"type":"string","description":"Command"},"timeout":{"type":"number","description":"Seconds before stop (max 3600; foreground waits <=600s, then backgrounds). Unset: never stopped"},"maxOutputTokens":{"type":"number","description":"Result token budget (~4 bytes each, min 100); never raises the byte budget; full output is saved"},"background":{"type":"boolean","description":"true: return at once"},"fresh":{"type":"boolean","description":"Background: restart a running identical job"},"wake":{"type":"boolean","description":"Background: false: only a failure wakes you"},"verify":{"type":"boolean","description":"Record verification of current edits"},"sandbox":{"type":"boolean","description":"false: run unsandboxed after a refusal; asks the user"},"item":{"type":"string","description":"Background: the item (B<n>) it serves"}}}`
+Schema: `{"type":"object","required":["command","reason"],"properties":{"reason":{"type":"string"},"type":{"type":"string","enum":["bash","powershell"],"description":"Default: configured shell"},"command":{"type":"string","description":"Command"},"timeout":{"type":"number","description":"Seconds before stop (max 3600; foreground waits <=600s, then backgrounds). Unset: never stopped"},"maxOutputTokens":{"type":"number","description":"Result token budget (~4 bytes each, min 100); never raises the byte budget; full output is saved"},"background":{"type":"boolean","description":"true: return at once"},"fresh":{"type":"boolean","description":"Background: start a separate copy"},"wake":{"type":"boolean","description":"Background: false wakes only on failure"},"verify":{"type":"boolean","description":"Record verification of current edits"},"sandbox":{"type":"boolean","description":"false: run unsandboxed after a refusal; asks the user"},"item":{"type":"string","description":"Background: the item (B<n>) it serves"}}}`
 
 ### file
 
 ```text
-One of `queries` or `patch`; exact replacements: `edit`. Queries continue after errors; a patch checks all changes first and stops on failure. /rewind restores.
+One of `queries` or `patch`. Read before overwrite. Queries continue on error. Patches precheck all, then stop on error. For replacements use `edit`.
 ```
 
-Schema: `{"type":"object","required":["reason"],"properties":{"reason":{"type":"string"},"queries":{"type":"array","items":{"type":"object","required":["type","path"],"properties":{"reason":{"type":"string","description":"Only if not the call's reason"},"type":{"type":"string","enum":["write","delete"],"description":"write: create/replace (read an existing file first); delete"},"path":{"type":"string","description":"File path"},"content":{"type":"string","description":"write: complete file content"},"fromAttachment":{"type":"string","description":"write: SHA-256 of team mail"}}}},"patch":{"type":"string","description":"Codex apply_patch text"},"mainGoal":{"type":"string","description":"Larger goal; kept in history"}}}`
+Schema: `{"type":"object","required":["reason"],"properties":{"reason":{"type":"string"},"queries":{"type":"array","items":{"type":"object","required":["type","path"],"properties":{"reason":{"type":"string","description":"Only if not the call's reason"},"type":{"type":"string","enum":["write","delete"],"description":"write: content or fromAttachment. delete: path only"},"path":{"type":"string","description":"File path"},"content":{"type":"string","description":"write: complete file content"},"fromAttachment":{"type":"string","description":"write: SHA-256 of team mail"}}}},"patch":{"type":"string","description":"Codex apply_patch text"},"mainGoal":{"type":"string","description":"Larger goal; kept in history"}}}`
 
 ### edit
 
 ```text
-Replace text in files you have inspected. A file's edits [{oldText,newText}] match the file before the call. Use unique oldText, replaceAll for every match, or line+sourceSha256 to disambiguate. Whole-file writes and patches: file. /rewind restores.
+Read first. Group edits by file against the original. Match unique oldText, use replaceAll or anchor a line. For patches use file.
 ```
 
-Schema: `{"type":"object","required":["queries","reason"],"properties":{"reason":{"type":"string"},"queries":{"type":"array","items":{"type":"object","required":["path","edits"],"properties":{"reason":{"type":"string","description":"Only if not the call's reason"},"path":{"type":"string","description":"File path"},"edits":{"type":"array","items":{"type":"object","required":["oldText","newText"],"properties":{"oldText":{"type":"string","description":"Exact; unique unless replaceAll; re-read after any edit"},"newText":{"type":"string"},"line":{"type":"integer","description":"1-based; oldText is that whole line; sourceSha256 from a full read or write"},"sourceSha256":{"type":"string"},"replaceAll":{"type":"boolean"}}},"description":"Non-overlapping"}}}},"mainGoal":{"type":"string","description":"Larger goal; kept in history"}}}`
+Schema: `{"type":"object","required":["queries","reason"],"properties":{"reason":{"type":"string"},"queries":{"type":"array","items":{"type":"object","required":["path","edits"],"properties":{"reason":{"type":"string","description":"Only if not the call's reason"},"path":{"type":"string","description":"File path"},"edits":{"type":"array","items":{"type":"object","required":["oldText","newText"],"properties":{"oldText":{"type":"string","description":"Exact text to replace"},"newText":{"type":"string"},"line":{"type":"integer","description":"Whole line of oldText, 1-based. Requires sourceSha256"},"sourceSha256":{"type":"string","description":"With line only. Digest from full read or write"},"replaceAll":{"type":"boolean","description":"Every match. Omit line and sourceSha256"}}},"description":"Non-overlapping"}}}},"mainGoal":{"type":"string","description":"Larger goal; kept in history"}}}`
 
 ### web
 
 ```text
-Give exactly one of url (fetch a public HTTP(S) page) or query (search); not for repository files. Returns text, JSON, images (PNG/JPEG/GIF/WebP, SVG as XML; large ones with the saved path) or the next URL of a cross-host redirect. JavaScript stays off.
+Use exactly one of url (public HTTP/S fetch) or query (search). Returns text, JSON, images or the next cross-host redirect URL. JavaScript stays off.
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"url":{"type":"string"},"query":{"type":"string"},"maxResults":{"type":"integer"},"maxChars":{"type":"integer"}},"required":["reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"url":{"type":"string"},"query":{"type":"string"},"maxResults":{"type":"integer","description":"query only, 1–20 hits, default 8"},"maxChars":{"type":"integer"}},"required":["reason"]}`
 
 ### mcp
 
 ```text
-list: server status and errors. tools: tool list, or one tool's full schema when named (check it after invalid arguments). resources: resources and URI templates; read: a resource link, with its server and URI. restart: reconnect a failed server (cooldown 10s). stop: disconnect.
+Use list for server status, tools for schemas without execution. Omit server for native tools. Use resources to find URIs for read. restart reconnects (10s cooldown). stop disconnects this session.
 ```
 
-Schema: `{"type":"object","required":["intent","reason"],"properties":{"reason":{"type":"string"},"intent":{"type":"string","enum":["list","tools","resources","read","restart","stop"]},"server":{"type":"string","description":"Needed for server operations; omit for list or native tools."},"tool":{"type":"string","description":"tools: name for schema"},"uri":{"type":"string","description":"read: resource uri"}}}`
+Schema: `{"type":"object","required":["intent","reason"],"properties":{"reason":{"type":"string"},"intent":{"type":"string","enum":["list","tools","resources","read","restart","stop"]},"server":{"type":"string","description":"Required except for list or native tools"},"tool":{"type":"string","description":"tools only. Name for full schema"},"uri":{"type":"string","description":"read only. Exact resource URI"}}}`
 
 ### notify
 
 ```text
-Timer or event notices (jobs/children wake unasked). set: after, every, cron. on: event + filter (agent.ended agent; item.state ref, state or items:[B12]; item.changed ref|epic|path, change; peer.landed ref, path, agent; path.unlocked path; machine.load perCoreBelow|perCoreAbove, for; check.result command, check). Batch: items:[entries]. list; off: id.
+Timer or event notices (jobs/children wake unasked). set: after, every, cron. on: event + filter (agent.ended agent; item.state ref, state or items:[B12]; item.changed ref|epic|path, change; peer.landed ref, path, agent; path.unlocked path; machine.load perCoreBelow|perCoreAbove, for; check.result command, check). Batch: items:[entries]. list; off: id or all.
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"op":{"type":"string","enum":["set","on","off","list"]},"note":{"type":"string"},"after":{"type":"number"},"every":{"type":"number"},"event":{"type":"string","enum":["agent.ended","item.state","item.changed","peer.landed","path.unlocked","machine.load","check.result"]},"filter":{"type":"object","properties":{"ref":{"type":"string"},"state":{"type":"string"},"path":{"type":"string"},"agent":{"type":"string"},"epic":{"type":"string"},"change":{"type":"string"},"command":{"type":"string"},"perCoreBelow":{"type":"number"},"perCoreAbove":{"type":"number"},"for":{"type":"integer"}},"additionalProperties":false},"check":{"type":"string"},"cron":{"type":"string"},"tz":{"type":"string"},"once":{"type":"boolean"},"maxRuns":{"type":"integer"},"deadline":{"type":"number"},"id":{"type":"integer"},"all":{"type":"boolean"},"items":{"type":"array"}},"required":["op","reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"op":{"type":"string","enum":["set","on","off","list"]},"note":{"type":"string"},"after":{"type":"number"},"every":{"type":"number","description":"set: repeat every N seconds (min 30); on: check interval (min 5)"},"event":{"type":"string","enum":["agent.ended","item.state","item.changed","peer.landed","path.unlocked","machine.load","check.result"]},"filter":{"type":"object","properties":{"ref":{"type":"string"},"state":{"type":"string"},"path":{"type":"string"},"agent":{"type":"string"},"epic":{"type":"string"},"change":{"type":"string"},"command":{"type":"string"},"perCoreBelow":{"type":"number"},"perCoreAbove":{"type":"number"},"for":{"type":"integer"}},"additionalProperties":false},"check":{"type":"string"},"cron":{"type":"string"},"tz":{"type":"string"},"once":{"type":"boolean"},"maxRuns":{"type":"integer"},"deadline":{"type":"number"},"id":{"type":"integer"},"all":{"type":"boolean"},"items":{"type":"array"}},"required":["op","reason"]}`
 
 ### coordinate
 
@@ -166,15 +166,15 @@ Schema: `{"type":"object","properties":{"reason":{"type":"string"},"op":{"type":
 List teammates and reserve files (blocks conflicting edits and parsed bash writes; script runs are refused while a peer holds a lock). Worktrees share a team (`· worktree <dir>`); locks, `changes`, scratch are per worktree. Also accepted: since, limit; a rejected call returns their schema.
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"action":{"type":"string","enum":["list","lock","unlock","changes"]},"paths":{"type":"array","items":{"type":"string"}}},"required":["action","reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"action":{"type":"string","enum":["list","lock","unlock","changes"]},"paths":{"type":"array","items":{"type":"string"},"description":"lock/unlock: files or \"dir/\"; changes: only under these"}},"required":["action","reason"]}`
 
 ### sendMessage
 
 ```text
-Queue questions or evidence to your parent or same-lead peers; runner mail waits. Also accepted: attach, forward, callback; a rejected call returns their schema.
+Send questions or evidence to your parent or same-lead peers. Runner mail waits. Also accepted: attach, forward, callback; a rejected call returns their schema.
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"to":{"type":"array","items":{"type":"string"},"description":"Agent id, role, \"parent\" (relays beyond) or \"all\", one or several; omit with replyTo"},"message":{"type":"string"},"replyRequired":{"type":"boolean","description":"true: wake recipients for an answer; else FYI"},"delivery":{"type":"string","enum":["next","wake"],"description":"wake (parent/child default): wake idle; next: next step"},"replyTo":{"type":"integer","description":"Message # answered; closes its ask"}},"required":["reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"to":{"type":"array","items":{"type":"string"},"description":"Agent ID, role, \"parent\" (relay) or \"all\". Omit with replyTo."},"message":{"type":"string","description":"Text to send. Optional with forward."},"replyRequired":{"type":"boolean","description":"true: wake recipients for an answer; else FYI"},"delivery":{"type":"string","enum":["next","wake"],"description":"wake (parent/child default): wake idle; next: next step"},"replyTo":{"type":"integer","description":"Message # answered; closes its ask"}},"required":["reason"]}`
 
 ### skill
 
@@ -185,6 +185,6 @@ Skills, as `path: description`:
 {{SKILLS_LIST}}
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"names":{"type":"array","items":{"type":"string"}}},"required":["names","reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"names":{"type":"array","items":{"type":"string"},"description":"Listed skill names or paths."}},"required":["names","reason"]}`
 
 ### {{MCP_TOOLS}}

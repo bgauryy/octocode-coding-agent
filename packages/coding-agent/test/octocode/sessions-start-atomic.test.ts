@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeSharedAgentDb, sessions } from "../../../db/src/api.ts";
 import { sharedAgentDb } from "../../src/storage/database.ts";
+import { registeredWorkspace } from "../../src/storage/workspace-database.ts";
 import { registerSessions } from "../../src/octocode/sessions/register.ts";
 import { SessionIndex } from "../../src/octocode/sessions/store.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
@@ -53,53 +54,59 @@ describe("session_start", () => {
 		expect(sessions.byId(sharedAgentDb().db, "atomic-1")).toMatchObject({ pid: process.pid });
 	});
 
-	it("binds the session after another process's lock frees, without blocking the event loop", async () => {
-		const fake = fakeHost();
-		registerSessions(fake.api, { commands: new Subcommands(), isSubagent: false, filesChanged: () => 0 });
-		const file = path.join(tmp(), "s.jsonl");
-		fs.writeFileSync(file, "{}\n");
-		const ctx = fakeCtx({ cwd: tmp(), hasUI: false });
-		Object.assign(ctx, {
-			sessionManager: {
-				getSessionId: () => "locked-1",
-				getSessionFile: () => file,
-				getSessionDir: () => path.dirname(file),
-				getSessionName: () => undefined,
-				getEntries: () => [],
-				getBranch: () => [],
-			},
-		});
-		setCurrentSession("locked-1");
-		const agent = sharedAgentDb();
-		const holder = spawn(
-			process.execPath,
-			[
-				"-e",
-				`const { DatabaseSync } = require("node:sqlite");
+	it.each(["registration", "file key"] as const)(
+		"binds the session after another process's lock frees during %s, without blocking the event loop",
+		async (stage) => {
+			const fake = fakeHost();
+			registerSessions(fake.api, { commands: new Subcommands(), isSubagent: false, filesChanged: () => 0 });
+			const file = path.join(tmp(), "s.jsonl");
+			fs.writeFileSync(file, "{}\n");
+			const ctx = fakeCtx({ cwd: tmp(), hasUI: false });
+			Object.assign(ctx, {
+				sessionManager: {
+					getSessionId: () => "locked-1",
+					getSessionFile: () => file,
+					getSessionDir: () => path.dirname(file),
+					getSessionName: () => undefined,
+					getEntries: () => [],
+					getBranch: () => [],
+				},
+			});
+			setCurrentSession("locked-1");
+			const agent = sharedAgentDb();
+			// A registered workspace can still need its first file key. Hold the lock specifically for that write.
+			if (stage === "file key") registeredWorkspace(ctx.cwd, agent);
+			const holder = spawn(
+				process.execPath,
+				[
+					"-e",
+					`const { DatabaseSync } = require("node:sqlite");
 				 const db = new DatabaseSync(${JSON.stringify(agent.file)});
 				 db.exec("PRAGMA journal_mode=WAL; BEGIN IMMEDIATE"); process.stdout.write("held\\n");
 				 setTimeout(() => db.exec("COMMIT"), 800);`,
-			],
-			{ stdio: ["ignore", "pipe", "inherit"] },
-		);
-		try {
-			await new Promise<void>((resolve) => holder.stdout.once("data", () => resolve()));
-			let longest = 0;
-			let last = performance.now();
-			const timer = setInterval(() => {
-				const now = performance.now();
-				longest = Math.max(longest, now - last);
-				last = now;
-			}, 10);
+				],
+				{ stdio: ["ignore", "pipe", "inherit"] },
+			);
 			try {
-				await fake.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+				await new Promise<void>((resolve) => holder.stdout.once("data", () => resolve()));
+				let longest = 0;
+				let last = performance.now();
+				const timer = setInterval(() => {
+					const now = performance.now();
+					longest = Math.max(longest, now - last);
+					last = now;
+				}, 10);
+				try {
+					await fake.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+				} finally {
+					clearInterval(timer);
+				}
+				expect(sessions.byId(agent.db, "locked-1")).toMatchObject({ pid: process.pid });
+				expect(longest).toBeGreaterThan(0);
+				expect(longest).toBeLessThan(400);
 			} finally {
-				clearInterval(timer);
+				if (holder.exitCode === null) holder.kill();
 			}
-			expect(sessions.byId(agent.db, "locked-1")).toMatchObject({ pid: process.pid });
-			expect(longest).toBeLessThan(400);
-		} finally {
-			if (holder.exitCode === null) holder.kill();
-		}
-	});
+		},
+	);
 });

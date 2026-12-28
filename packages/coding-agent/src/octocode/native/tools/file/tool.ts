@@ -71,7 +71,7 @@ export function registerFileTool(
 					label: "File",
 					promptSnippet: renderPrompt("tools/file/snippet.md"),
 					description:
-						"One of `queries` or `patch`; exact replacements: `edit`. Queries continue after errors; a patch checks all changes first and stops on failure. /rewind restores.",
+						"One of `queries` or `patch`. Read before overwrite. Queries continue on error. Patches precheck all, then stop on error. For replacements use `edit`.",
 					promptGuidelines: renderPrompt("tools/file/guidelines.md", { readOnly: readOnlyRole() })
 						.split("\n")
 						.filter(Boolean),

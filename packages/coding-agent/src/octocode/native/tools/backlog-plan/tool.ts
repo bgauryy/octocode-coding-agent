@@ -1,3 +1,4 @@
+import { AgentToolExecutionError } from "@octocodeai/octocode-agent-core";
 import { isItemType, ITEM_TYPES } from "@octocodeai/octocode-contracts/backlogs";
 import { visibleControls } from "@octocodeai/octocode-common/sanitize";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
@@ -123,21 +124,39 @@ export function registerBacklogPlanTool(
 						return written(await openBacklogWhenReady(ctx, options, signal), args, op, given, finished, signal);
 					});
 				} catch (error) {
-					if (error instanceof BatchAbortedError && (error.result.details.applied || error.result.details.uncertain)) {
-						// A view notification must not erase the durable partial-write receipt.
-						try {
-							options.changed?.(ctx);
-						} catch {
-							// The write receipt remains authoritative if its view observer fails.
-						}
-					}
+					if (error instanceof BatchAbortedError && (error.result.details.applied || error.result.details.uncertain))
+						refreshAfterAbort(ctx);
 					throw error;
 				}
 				// `done` takes the write queue itself, and runs hooks and checks, so it follows the adds.
 				const lines: string[] = [];
-				if (finishItem)
-					for (const { ref, completion } of finished)
-						lines.push(await finish(finishItem, ref, completion, ctx, signal));
+				if (finishItem) {
+					for (const [index, { ref, completion }] of finished.entries()) {
+						try {
+							signal?.throwIfAborted();
+							lines.push(await finishItem(ref, completion, ctx, signal));
+						} catch (error) {
+							if (!signal?.aborted && !(error instanceof Error && error.name === "AbortError")) {
+								lines.push(`${ref} was added but is not done; finish it with backlog op done: ${errorMessage(error)}`);
+								continue;
+							}
+							// Every add has committed. A completion interrupted in progress may also have committed.
+							const inspect = finished.slice(index).map((entry) => entry.ref);
+							const receipt = [
+								result.content[0]?.text,
+								...lines,
+								`Completion cancelled. Items were added. Check ${inspect.join(", ")} before retrying backlog done.`,
+							].join("\n");
+							const failure = new AgentToolExecutionError(receipt, {
+								...textResult(receipt, { status: "aborted", operation: "completion", inspect }),
+								isError: true,
+							});
+							failure.name = "AbortError";
+							refreshAfterAbort(ctx);
+							throw failure;
+						}
+					}
+				}
 				options.changed?.(ctx);
 				if (!lines.length) return result;
 				const text = [result.content[0]?.text ?? "", ...lines].join("\n");
@@ -147,12 +166,12 @@ export function registerBacklogPlanTool(
 		}),
 	);
 
-	/** Finishes an added item; a refusal leaves it to do and is told, since the add itself stands. */
-	async function finish(finishItem: FinishItem, ...[ref, ...rest]: Parameters<FinishItem>): Promise<string> {
+	/** A view notification must not erase the durable receipt for a cancelled write or completion. */
+	function refreshAfterAbort(ctx: FeatureContext): void {
 		try {
-			return await finishItem(ref, ...rest);
-		} catch (error) {
-			return `${ref} was added but is not done; finish it with backlog op done: ${errorMessage(error)}`;
+			options.changed?.(ctx);
+		} catch {
+			// The original interruption and its receipt take precedence.
 		}
 	}
 

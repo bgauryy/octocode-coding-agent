@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { jobs } from "../../../db/src/api.ts";
 import { registerBashTool } from "../../src/octocode/native/tools/bash/tool.ts";
 import { BashJobs } from "../../src/octocode/files/bash-jobs.ts";
@@ -61,6 +61,42 @@ describe.runIf(process.platform !== "win32")("background bash joins", () => {
 		const report = second.sent.find((entry) => String(entry.message.content).includes("bash-1"))!;
 		expect(String(report.message.content)).toContain("You joined this job");
 		second.bashJobs.stop("bash-1", "user");
+	});
+
+	it("never joins a Bash job for a PowerShell request with the same command", async () => {
+		const cwd = tmp();
+		const first = session("s-bash", cwd);
+		const second = session("s-powershell", cwd);
+		// Stop at the process boundary so this test needs no PowerShell installation.
+		const start = vi.spyOn(second.bashJobs, "start").mockRejectedValue(new Error("PowerShell start"));
+		try {
+			await first.run({ command: SLEEP, background: true });
+			await expect(second.run({ type: "powershell", command: SLEEP, background: true })).rejects.toThrow(
+				"PowerShell start",
+			);
+			expect(second.bashJobs.joined.size).toBe(0);
+		} finally {
+			start.mockRestore();
+			await first.bashJobs.stopAll("session end");
+		}
+	});
+
+	it.each([0, 3])("wake:false on a joined job only wakes on failure (exit %i)", async (exit) => {
+		const cwd = tmp();
+		const first = session("s-owner", cwd);
+		const second = session("s-join", cwd);
+		const command = `sleep 1; exit ${exit}`;
+		try {
+			await first.run({ command, background: true });
+			const joined = await second.run({ command, background: true, wake: false });
+			expect(joined.structuredContent).toMatchObject({ joined: true });
+			await until(() => second.sent.length > 0);
+			expect(second.sent[0].options.triggerTurn).toBe(exit !== 0);
+			expect(second.sent[0].message.details.quiet === true).toBe(exit === 0);
+			expect(text(joined)).not.toContain("its exit wakes you");
+		} finally {
+			await Promise.all([first.bashJobs.stopAll("session end"), second.bashJobs.stopAll("session end")]);
+		}
 	});
 
 	it("starts a new run with fresh: true, and never joins a finished job or a foreground call", async () => {

@@ -105,6 +105,29 @@ describe("skill tool", () => {
 		expect((await call("alpha")).content[0].text).toContain("BODY_alpha");
 	});
 
+	it("ignores quoted markup and requires a matching skill name and location", async () => {
+		const f = fixtures();
+		const { call, ctx } = setup(f.snapshot);
+		const location = path.join(f.alpha, "SKILL.md");
+		const projection = ctx.sessionManager as { buildSessionProjection: unknown };
+		for (const [toolName, name] of [
+			["web", "alpha"],
+			["skill", "alpine"],
+		]) {
+			const text = `<skill name="${name}" location="${location}">\nExample only\n</skill>`;
+			projection.buildSessionProjection = () => ({
+				entries: [
+					{
+						sourceEntry: { id: "e1" },
+						messages: [{ role: "toolResult", toolName, content: [{ type: "text", text }] }],
+					},
+				],
+				messages: [],
+			});
+			expect((await call("alpha")).content[0].text).toContain("BODY_alpha");
+		}
+	});
+
 	it("accepts the forms a user types: /skill:name, skill:name and another case", async () => {
 		const { call } = setup(fixtures().snapshot);
 		for (const name of ["/skill:alpha", "skill:alpha", "ALPHA", " alpha "])

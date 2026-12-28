@@ -424,6 +424,20 @@ describe("web tool", () => {
 		expect(await call([RESEARCH.search, RESEARCH.reader])).not.toContain("classify");
 	});
 
+	it("keeps the saved path when folding a long link list makes the preview fit", async () => {
+		vi.stubEnv("OCTOCODE_HOME", tmp());
+		const page = Array.from({ length: 100 }, (_, i) => `[Guide ${i}](https://example.com/${i})`).join("\n");
+		const base = await serve((_req, res) => {
+			res.writeHead(200, { "content-type": "text/plain" });
+			res.end(page);
+		});
+		const preview = text(await webTool().execute("id", { url: base + "/", maxChars: 1000 }));
+		expect(preview).toContain("[100 links omitted]");
+		const file = /is in (\S+):/.exec(preview)?.[1];
+		expect(file).toBeDefined();
+		expect(fs.readFileSync(file!, "utf8")).toBe(page);
+	});
+
 	it("returns 8 KB of a page by default, more with maxChars, and says how to get the rest", async () => {
 		vi.stubEnv("OCTOCODE_HOME", tmp());
 		const page = "x".repeat(80_000);

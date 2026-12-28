@@ -68,7 +68,7 @@ export function applyEdit(
 		// No abort check after the write: once it commits, the change is done and must be reported as done.
 		await ops.writeFile(file, bom + applyReplacementsToOriginal(text, replacements));
 		return {
-			message: `Successfully replaced ${edits.length} block(s) in ${display}.`,
+			message: `Successfully replaced ${replacements.length} block(s) in ${display}.`,
 			diff: generateDiffString(baseContent, newContent).diff,
 		};
 	});

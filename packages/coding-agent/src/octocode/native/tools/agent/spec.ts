@@ -26,7 +26,7 @@ export function agentToolSpec(
 		label: "Agent",
 		promptSnippet: renderPrompt("tools/agent/snippet.md"),
 		description:
-			"Delegate a self-contained task (fresh by default; fork copies chat). " +
+			"Delegate a task (fresh unless fork copies chat). " +
 			`Foreground returns the report (a handover id after ~15s); background returns id (report later). Limit: ${limits.maxSubagents} process (${limits.maxPoolSubagents} pooled); extras queue.`,
 		parameters: Type.Object({
 			skills: Type.Optional(
@@ -82,7 +82,7 @@ export function agentToolSpec(
 			// Checked against the profile's limit when the task is planned (`taskRequestLimit`); a resume keeps it.
 			maxRequests: Type.Optional(
 				Type.Integer({
-					description: `Soft request cap <= profile (default ${requests}; hard 1.5×)`,
+					description: `Positive soft cap ≤ profile (default ${requests}, hard 1.5×)`,
 				}),
 			),
 			resultSchema: Type.Optional(

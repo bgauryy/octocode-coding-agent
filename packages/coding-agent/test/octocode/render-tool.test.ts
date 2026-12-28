@@ -130,8 +130,38 @@ describe("render tool", () => {
 		await expect(run({ type: "form", title: "x", fields }, ctx)).rejects.toThrow(/repeated/);
 	});
 
+	it("rejects field IDs that would collide after clipping and never asks a partial form", async () => {
+		const { ctx, asked } = session(pickFirst);
+		const base = "a".repeat(128);
+		const fields = ["x", "y"].map((label) => ({ id: base + label, label }));
+		await expect(run({ type: "form", title: "x", fields }, ctx)).rejects.toThrow(/128/);
+		expect(asked).toHaveLength(0);
+		await run({ type: "form", title: "x", fields: [{ id: base, label: "Valid" }] }, ctx);
+		expect(asked[0][0].id).toBe(base);
+	});
+
 	it("is registered as a tool the main session owns", () => {
 		expect(render.name).toBe("render");
+	});
+
+	it("reports the two cell limits independently and counts only displayed rows", async () => {
+		const { ctx } = session(pickFirst);
+		const rows = [["header"], ...[40, 41, 160, 161].map((size) => ["x".repeat(size)])];
+		const result = await run({ type: "table", title: "Widths", rows }, ctx);
+		expect(result.details).toMatchObject({ clippedCells: 3, richClippedCells: 1 });
+		expect(result.content[0].text).toContain("1 cell clipped in the table");
+		expect(result.content[0].text).toContain("3 cells clipped in plain text");
+		const short = await run({ type: "table", title: "Plain only", rows: rows.slice(0, -1) }, ctx);
+		expect(short.content[0].text).toBe("Shown, 2 cells clipped in plain text.");
+		const overflow = await run(
+			{
+				type: "table",
+				title: "Tall",
+				rows: [...Array.from({ length: 51 }, () => ["x"]), ["z".repeat(180), "surplus"]],
+			},
+			ctx,
+		);
+		expect(overflow.details).toMatchObject({ columns: { shown: 1, total: 2 }, clippedCells: 0, richClippedCells: 0 });
 	});
 
 	it("emits a structured table block with numeric auto-align, 160-char cells, and plain text fallback", () => {

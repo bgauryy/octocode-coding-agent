@@ -6,7 +6,10 @@ import { isRecord } from "@octocodeai/octocode-contracts/guards";
  * its parameters as text inside `reason` (`<parameter name="type">edit`) gets them read back out of that text.
  */
 
-const CHANGE_FIELDS = ["type", "path", "edits", "content", "fromAttachment"] as const;
+const CHANGE_FIELDS = ["type", "path", "content", "fromAttachment", "edits"] as const;
+const EDIT_OPERANDS = ["oldText", "newText", "line", "sourceSha256", "replaceAll"] as const;
+/** Carry edit operands through normalization so a conflicting write or delete cannot discard them. */
+export const FLAT_CHANGE_FIELDS = [...CHANGE_FIELDS, ...EDIT_OPERANDS] as const;
 const FORMS =
 	"file takes either queries (an array, one object per change: {type, path, content}) or patch (a Codex apply_patch string), not both";
 const ECHO_STRING_LIMIT = 200;
@@ -70,20 +73,23 @@ const headOf = (args: Record<string, unknown>, reason: string | undefined): Head
 const editQueries = (queries: readonly unknown[]): Record<string, unknown>[] =>
 	queries.filter((query): query is Record<string, unknown> => isRecord(query) && query.type === "edit");
 
+const carriesEdits = (query: Record<string, unknown>): boolean =>
+	query.edits !== undefined || EDIT_OPERANDS.some((field) => query[field] !== undefined);
+
 /** The wire schema is flat for strict providers. Check operation-specific operands before hooks or file I/O. */
 function operandError(queries: readonly unknown[], head: Head): Error | undefined {
 	const replacements = editQueries(queries);
 	if (replacements.length) return editToolError(head, replacements);
 	for (const query of queries) {
 		if (!isRecord(query)) continue;
-		const { type, edits, content, fromAttachment } = query;
+		const { type, content, fromAttachment } = query;
+		const hasEdits = carriesEdits(query);
 		if (type === "write") {
-			if (edits !== undefined)
-				return new Error("A write takes no edits. Send content or fromAttachment. Nothing was changed.");
+			if (hasEdits) return new Error("A write takes no edits. Send content or fromAttachment. Nothing was changed.");
 			if ((content === undefined) === (fromAttachment === undefined))
 				return new Error("A write takes content or fromAttachment, one of them, not both. Nothing was changed.");
 		}
-		if (type === "delete" && (edits !== undefined || content !== undefined || fromAttachment !== undefined))
+		if (type === "delete" && (hasEdits || content !== undefined || fromAttachment !== undefined))
 			return new Error(
 				"A delete takes only the path and optional reason. Omit edits, content and fromAttachment. Nothing was changed.",
 			);
@@ -98,6 +104,13 @@ export function fileShapeError(args: Record<string, unknown>): Error | undefined
 		const { patch: _dropped, ...kept } = args;
 		return new Error(`${FORMS}. Send one. Corrected call:\n${echo(kept)}`);
 	}
+	if (
+		(args.queries !== undefined || args.patch !== undefined) &&
+		FLAT_CHANGE_FIELDS.some((field) => args[field] !== undefined)
+	)
+		return new Error(
+			"Do not mix flat change fields with queries or patch. Use the edit tool for replacements. Nothing was changed.",
+		);
 	if (Array.isArray(args.queries)) return operandError(args.queries, headOf(args, reason));
 	if (args.queries !== undefined || args.patch !== undefined) return undefined;
 	const written = reason !== undefined && reason.includes('<parameter name="');

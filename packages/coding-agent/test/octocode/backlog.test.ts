@@ -538,8 +538,12 @@ describe("backlog tool", () => {
 		]);
 		expect(sub.plan.defaultActive).toBe(false);
 		expect(parent.plan.defaultActive).toBe(true);
-		// The description is the same for every role (it leads the cached prefix); the limits are in the refusals below.
-		expect(sub.tool.description).toBe(parent.tool.description);
+		// Backlog follows the common cache boundary. A worker must not be directed to its parent's planning tool.
+		expect(parent.tool.description).toContain("backlogPlan");
+		expect(sub.tool.description).toBe("Read and update your item.");
+		const sibling = setup({ isSubagent: true, agentId: "general-2", parentSession: "parent-session" });
+		expect(sibling.tool.description).toBe(sub.tool.description);
+		expect(sibling.tool.parameters).toEqual(sub.tool.parameters);
 		expect(await sub.text({ op: "list" })).toBe("B1 [ongoing p2] delegated (coordinator)\nB2 [todo p2] unrelated");
 		expect(
 			await sub.text({

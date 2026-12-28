@@ -31,7 +31,7 @@ export function registerSkillTool(api: FeatureSetup, existing?: SkillCatalog): S
 			promptSnippet: renderPrompt("tools/skill/snippet.md"),
 			description: renderPrompt("tools/skill/description.md", { listing: "(no skills are enabled)" }),
 			parameters: Type.Object({
-				names: Type.Array(Type.String(), { description: "Names of listed skills to load." }),
+				names: Type.Array(Type.String(), { description: "Listed skill names or paths." }),
 			}),
 			prepareLoadout() {
 				const listing = catalog.listing();
@@ -44,8 +44,10 @@ export function registerSkillTool(api: FeatureSetup, existing?: SkillCatalog): S
 				const requests = requestedSkills(params);
 				if (requests.length === 0) throw new Error("skill needs the names of listed skills.");
 				// The model's context starts at the last compaction, so a skill held there is still readable; one before it is not.
-				const inContext = new Set(
-					[...shownSkillBlocks(contextMessages(ctx).map((entry) => entry.message))].map((block) => block[2]),
+				const inContext = new Map(
+					[...shownSkillBlocks(contextMessages(ctx).map((entry) => entry.message))].map(
+						([, name, location]) => [location, name] as const,
+					),
 				);
 				const batch = SkillBatch.run(
 					catalog,

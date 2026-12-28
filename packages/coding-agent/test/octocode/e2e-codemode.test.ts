@@ -57,16 +57,26 @@ describe.runIf(process.platform === "darwin")("codemode in a session", () => {
 		const second = await runScript(
 			session,
 			"print(JSON.stringify({ v: await double({ n: 21 }), list: await blocks() }))",
-			{ use: ["double"] },
+			{ use: ["double", "double"] },
 		);
 		expect(returned(second.text)).toEqual({ v: 42, list: [{ name: "double", description: "doubles n" }] });
 		const missing = await runScript(session, "return 1", { use: ["ghost"] });
 		expect(missing.isError).toBe(true);
 	});
 
+	it("refuses an oversized save before the script can run a nested call", async () => {
+		const session = await headless({ env: { OCTOCODE_PERMISSION: "full" } });
+		const body = 'await tools.bash({ command: "echo ran > oversized.txt" }); //' + "x".repeat(65536);
+		const result = await runScript(session, body, { save_as: "big" });
+		expect(result.isError).toBe(true);
+		expect(result.text).toContain("65536 bytes");
+		expect(fs.existsSync(path.join(session.cwd, "oversized.txt"))).toBe(false);
+	});
+
 	it("does not save a block when the permission mode refuses the write", async () => {
 		const session = await headless({ env: { OCTOCODE_PERMISSION: "manual" } });
 		const result = await runScript(session, "return 1", { save_as: "nope", description: "x" });
+		expect(result.isError).toBe(true);
 		expect(result.text).toContain("was not saved");
 		const check = await runScript(session, "print(JSON.stringify(await blocks()))");
 		expect(returned(check.text)).toEqual([]);

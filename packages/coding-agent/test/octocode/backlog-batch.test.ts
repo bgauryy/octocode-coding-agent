@@ -106,6 +106,13 @@ describe("backlog batch get", () => {
 		expect(out).not.toContain("second");
 	});
 
+	it("shows the get form and refuses a write batch used as a read", async () => {
+		const { tool, text } = await setup();
+		expect(tool.parameters.properties.items.description).toMatch(/writes only/i);
+		await expect(text({ op: "get", items: [{ id: "B1" }] })).rejects.toThrow(/get does not take items.*B1,B2/);
+		expect(await text({ op: "get", id: "B1,B2" })).toMatch(/first[\s\S]*second/);
+	});
+
 	it("takes ids as an array, one item or several", async () => {
 		const { text } = await setup();
 		const out = await text({ op: "get", ids: ["B1", "B99", "B3"] });

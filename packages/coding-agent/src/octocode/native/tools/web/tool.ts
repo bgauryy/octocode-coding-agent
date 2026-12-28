@@ -95,7 +95,8 @@ function savedPreview(text: string, max: number, hint: string): string {
 	};
 	const fitted = truncateHead(head, budget);
 	const kept = fitted.truncated ? fitted.content || cutText(head, budget.maxBytes) : head;
-	return capChars(text, kept.length, hint);
+	// Folding links can make the entire preview fit, but the links still live only in the saved copy.
+	return kept.length === text.length ? `${kept}\n[${hint}]` : capChars(text, kept.length, hint);
 }
 
 /** How to reach the rest of a page longer than `max` characters when it could not be saved to a file. */
@@ -191,7 +192,7 @@ export function registerWebTool(api: FeatureSetup, permission: Permission): void
 				label: "Web",
 				promptSnippet: renderPrompt("tools/web/snippet.md"),
 				description:
-					"Give exactly one of url (fetch a public HTTP(S) page) or query (search); not for repository files. Returns text, JSON, images (PNG/JPEG/GIF/WebP, SVG as XML; large ones with the saved path) or the next URL of a cross-host redirect. JavaScript stays off.",
+					"Use exactly one of url (public HTTP/S fetch) or query (search). Returns text, JSON, images or the next cross-host redirect URL. JavaScript stays off.",
 				// The snippet sends GitHub and package source to the declared search and read tools; without them the research policy
 				// routes those lookups here. These lines own only how to use a result (guidelines are static, so they cannot depend
 				// on the selected tools).
@@ -199,10 +200,10 @@ export function registerWebTool(api: FeatureSetup, permission: Permission): void
 				parameters: Type.Object({
 					url: Type.Optional(Type.String({ description: "Page to read" })),
 					query: Type.Optional(Type.String({ description: "Search text" })),
-					maxResults: Type.Optional(Type.Integer({ description: "Search results (default 8, max 20)" })),
+					maxResults: Type.Optional(Type.Integer({ description: "query only, 1–20 hits, default 8" })),
 					maxChars: Type.Optional(
 						Type.Integer({
-							description: `Fetch preview chars (default ${DEFAULT_FETCH_CHARS}, 1,000–${MAX_FETCH_CHARS.toLocaleString("en-US")}); the rest is saved to a file to read by line range`,
+							description: `url preview chars (default ${DEFAULT_FETCH_CHARS}, 1,000–${MAX_FETCH_CHARS.toLocaleString("en-US")}); the rest is saved to a file to read by line range`,
 						}),
 					),
 				}),

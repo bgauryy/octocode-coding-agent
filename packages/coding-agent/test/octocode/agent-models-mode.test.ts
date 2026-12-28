@@ -178,6 +178,30 @@ describe("models tool", () => {
 		expect(text).toContain('Pass one as `model` ("provider/id") when you start a task');
 	});
 
+	it("matches tier and profile names when query alone finds no model", async () => {
+		const { run, streamSimple } = mode(new Map([["researcher", { name: "researcher", model: "small" }]]));
+		const profile = await run({ query: "RESEAR" });
+		expect(profile).toContain("researcher: ");
+		expect(profile).not.toContain("Subagent purposes:");
+		expect(await run({ query: "small" })).toContain("small: ");
+		expect(await run({ query: "small", routes: false })).toContain("No model matches");
+		expect(await run({ query: "researcher", provider: "anthropic" })).toContain("No model matches");
+		expect(streamSimple).not.toHaveBeenCalled();
+	});
+
+	it("honors routes false for filtered listings and broad summaries", async () => {
+		const { run } = mode(new Map([["researcher", { name: "researcher", model: "small" }]]));
+		const models = Array.from({ length: 45 }, (_, i) => m("gateway", `mini-${i}`, 1, 2));
+		const listing = await run({ provider: "anthropic", routes: false });
+		const summary = await run({ query: "mini", routes: false }, models);
+		expect(listing).toContain("anthropic/claude-haiku");
+		expect(summary).toContain("45 models match");
+		for (const text of [listing, summary]) {
+			expect(text).not.toContain("Subagent purposes:");
+			expect(text).not.toContain("researcher: ");
+		}
+	});
+
 	it("filters the rows by provider, ability and query while the routes still cover every model", async () => {
 		const { run } = mode();
 		const byQuery = await run({ query: "opencode" });

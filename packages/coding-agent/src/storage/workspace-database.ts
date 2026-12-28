@@ -34,13 +34,13 @@ export function registeredWorkspace(
 
 const identityOf = ({ id, root, name, binding }: Registration): WorkspaceIdentity => ({ id, root, name, binding });
 
-/** The usual unchanged registration stays a read; only a contended metadata write waits asynchronously. */
-async function registerWhenReady(agent: AgentDb, workspace: Registration, signal?: AbortSignal): Promise<void> {
+/** Try idempotent metadata updates without a write lock on the read-only path. Only contention waits. */
+async function metadataWhenReady<T>(agent: AgentDb, update: () => T, signal?: AbortSignal): Promise<T> {
 	try {
-		withoutWaiting(agent.db, () => workspaces.register(agent.db, workspace));
+		return withoutWaiting(agent.db, update);
 	} catch (error) {
 		if (!isBusy(error)) throw error;
-		await transactionWhenReady(agent, () => workspaces.register(agent.db, workspace), signal);
+		return transactionWhenReady(agent, update, signal);
 	}
 }
 
@@ -87,10 +87,15 @@ export function sessionRowsOf(db: Db): Db {
 	return machines.get(db) ?? db;
 }
 
-/** The file holding `workspace`'s rows, opened from the machine file it is registered in (`machine`). */
-function fileOf(machine: AgentDb, workspace: Registration, env: NodeJS.ProcessEnv): AgentDb {
-	if (workspaceFilesDir(machine.file) === undefined) return machine;
-	const file = sharedWorkspaceFile(dbKey(machine, workspace), env, machine.file);
+/** Claiming the first file key can write even when registration was only a read. */
+function fileKey(machine: AgentDb, workspace: Registration): string | undefined {
+	return workspaceFilesDir(machine.file) === undefined ? undefined : dbKey(machine, workspace);
+}
+
+/** Open only after the machine's metadata transaction has released its write lock. */
+function fileOf(machine: AgentDb, key: string | undefined, env: NodeJS.ProcessEnv): AgentDb {
+	if (key === undefined) return machine;
+	const file = sharedWorkspaceFile(key, env, machine.file);
 	machines.set(file.db, machine.db);
 	return file;
 }
@@ -160,7 +165,7 @@ export function workspaceDb(source: string | WorkspaceIdentity, env: NodeJS.Proc
 	const machine = sharedAgentDb(env);
 	const workspace = registration(source);
 	workspaces.register(machine.db, workspace);
-	const agent = fileOf(machine, workspace, env);
+	const agent = fileOf(machine, fileKey(machine, workspace), env);
 	if (agent !== machine) workspaces.register(agent.db, workspace);
 	return { agent, workspace: identityOf(workspace) };
 }
@@ -176,8 +181,9 @@ export function openWorkspaceDb(
 ): WorkspaceDb {
 	const workspace = registration(source);
 	workspaces.register(machine.db, workspace);
-	if (workspaceFilesDir(machine.file) === undefined) return { agent: machine, workspace: identityOf(workspace) };
-	const agent = openWorkspaceFile(dbKey(machine, workspace), env, machine.file);
+	const key = fileKey(machine, workspace);
+	if (key === undefined) return { agent: machine, workspace: identityOf(workspace) };
+	const agent = openWorkspaceFile(key, env, machine.file);
 	machines.set(agent.db, machine.db);
 	try {
 		workspaces.register(agent.db, workspace);
@@ -197,9 +203,16 @@ export async function workspaceDbWhenReady(
 	signal?.throwIfAborted();
 	const machine = sharedAgentDb(env);
 	const workspace = registration(source);
-	await registerWhenReady(machine, workspace, signal);
-	const agent = fileOf(machine, workspace, env);
-	if (agent !== machine) await registerWhenReady(agent, workspace, signal);
+	const key = await metadataWhenReady(
+		machine,
+		() => {
+			workspaces.register(machine.db, workspace);
+			return fileKey(machine, workspace);
+		},
+		signal,
+	);
+	const agent = fileOf(machine, key, env);
+	if (agent !== machine) await metadataWhenReady(agent, () => workspaces.register(agent.db, workspace), signal);
 	return { agent, workspace: identityOf(workspace) };
 }
 
@@ -212,7 +225,7 @@ export function registeredWorkspaceDb(id: string, env: NodeJS.ProcessEnv = proce
 	const found = workspaces.byId(machine.db, id);
 	if (!found) return undefined;
 	const workspace: Registration = { ...identityOf({ ...found }), git: found.git };
-	const agent = fileOf(machine, workspace, env);
+	const agent = fileOf(machine, fileKey(machine, workspace), env);
 	if (agent !== machine) workspaces.register(agent.db, workspace);
 	return { agent, workspace: identityOf(workspace) };
 }

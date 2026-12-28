@@ -121,7 +121,7 @@ function registerCoordinateTool(
 						(canStop ? "join: set goal; leave: unregister; " : "") +
 						"lock: reserve; unlock: release (none: all); " +
 						(canStop
-							? "stop: kill child; merge: land branch (asks user); discard: drop child change (asks user); grant: add requests; "
+							? "stop: kill child; merge: id or branch; discard: id (both ask user); grant: add requests; "
 							: "") +
 						"changes: recent edits",
 				}),
@@ -155,7 +155,7 @@ function registerCoordinateTool(
 				const now = Date.now();
 				// Writes go through `patiently`: a database another process holds never stalls the screen while they wait.
 				if (params.action === "join") {
-					const goal = params.goal ? checkGoal(params.goal) : undefined;
+					const goal = params.goal === undefined ? undefined : checkGoal(params.goal);
 					await team.patiently(() => team.join(goal), signal);
 				} else if (params.action === "leave") {
 					await team.leave();
@@ -174,16 +174,18 @@ function registerCoordinateTool(
 					const refused = stopAgent(id?.trim() ?? "", team.id ?? "the coordinator");
 					if (refused) throw new Error(refused);
 					return textResult(`Stopping ${id}: its process tree is killed and its report arrives as a message.`);
-				} else if (params.action === "merge" && params.branch !== undefined) {
-					if (!mergeBranch) throw new Error("Only the session in the main checkout can merge a worktree's branch.");
-					const result = await mergeBranch(params.branch.trim(), ctx, signal);
-					if (!result.ok) throw new Error(result.text);
-					return textResult(result.text);
 				} else if (params.action === "merge") {
-					if (!mergeAgent) throw new Error("Only the agent that started a subagent can merge its work.");
-					const id = params.id?.trim();
-					if (!id) throw new Error("merge needs the id of an isolated subagent.");
-					const result = await mergeAgent(id, ctx, signal);
+					const target = (params.branch ?? params.id)?.trim();
+					if (!target || (params.branch !== undefined && params.id !== undefined))
+						throw new Error("merge needs exactly one target: a child id or a linked worktree branch.");
+					const merge = params.branch === undefined ? mergeAgent : mergeBranch;
+					if (!merge)
+						throw new Error(
+							params.branch === undefined
+								? "Only the agent that started a subagent can merge its work."
+								: "Only the session in the main checkout can merge a worktree's branch.",
+						);
+					const result = await merge(target, ctx, signal);
 					if (!result.ok) throw new Error(result.text);
 					return textResult(result.text);
 				} else if (params.action === "discard") {

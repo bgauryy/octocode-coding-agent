@@ -13,13 +13,23 @@ const MAX_BYTES = 64 * 1024;
 /** Names a block may not take: the script's own globals. */
 const RESERVED = new Set(["tools", "fs", "print", "console", "json", "paged", "describe", "search", "blocks", "input"]);
 
+// A block becomes a const binding inside a strict async function.
+const RESERVED_BINDINGS = new Set(
+	(
+		"arguments await break case catch class const continue debugger default delete do else enum eval export extends " +
+		"false finally for function if implements import in instanceof interface let new null package private protected " +
+		"public return static super switch this throw true try typeof var void while with yield"
+	).split(" "),
+);
+
 export interface BlockInfo {
 	name: string;
 	description: string;
 }
 
-export function checkBlockName(name: string): string | undefined {
+function checkBlockName(name: string): string | undefined {
 	if (!NAME.test(name)) return `a block name is a camelCase identifier of at most 40 characters, got "${name}"`;
+	if (RESERVED_BINDINGS.has(name)) return `"${name}" is reserved in JavaScript; pick another block name`;
 	if (RESERVED.has(name)) return `"${name}" is a script global; pick another block name`;
 	return undefined;
 }
@@ -57,7 +67,7 @@ export class CodemodBlocks {
 	/** The source that defines each named block as an async function of `input`, or the first name that is not saved. */
 	definitions(names: readonly string[]): { source: string } | { missing: string } {
 		const parts: string[] = [];
-		for (const name of names) {
+		for (const name of new Set(names)) {
 			const bad = checkBlockName(name);
 			const file = join(this.folder, `${name}.js`);
 			if (bad || !existsSync(file)) return { missing: name };

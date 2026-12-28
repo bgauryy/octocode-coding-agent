@@ -162,15 +162,20 @@ export interface TimerToolDetails {
 }
 
 export function timerTool(host: TimerHost): ToolDefinition<typeof parameters, TimerToolDetails> {
+	// Duplicate waits and cancellations acknowledge the request without changing a timer.
+	const unchanged = (text: string, details: TimerToolDetails = {}) => ({
+		...textResult(text, details),
+		unchanged: true,
+	});
+
 	/** One set, on or off: the checks each kind of wait needs, then its row; off cancels. */
 	async function write(called: Params, toolCallId: string, signal: AbortSignal | undefined, ctx: FeatureContext) {
 		signal?.throwIfAborted();
 		const sent = withNote(called);
 		const meant = sent.op === "off" ? undefined : normalizeNotify(sent, host.children?.() ?? []);
 		if (meant?.kind === "implicit")
-			return textResult(
+			return unchanged(
 				`You are already notified when ${meant.job} ends, with its exit and log: nothing was set. Keep working or end your turn.`,
-				{},
 			);
 		const params = (meant?.params ?? sent) as Params;
 		const { db } = host.db();
@@ -178,7 +183,8 @@ export function timerTool(host: TimerHost): ToolDefinition<typeof parameters, Ti
 		const now = host.now();
 		if (params.op === "off") {
 			const result = cancelTimers(db, session, now, params);
-			if (result.changed) host.changed(ctx);
+			if (!result.changed) return unchanged(result.text, result.details);
+			host.changed(ctx);
 			return textResult(result.text, result.details);
 		}
 		const listening = params.op === "on";
@@ -187,9 +193,8 @@ export function timerTool(host: TimerHost): ToolDefinition<typeof parameters, Ti
 				? polledJob(params.filter.command, host.jobs?.(ctx) ?? [], ctx.cwd)
 				: undefined;
 		if (polled)
-			return textResult(
+			return unchanged(
 				`You are already notified when ${polled.id} ends, with its exit and log: this is already covered, nothing was set. Keep working or end your turn.`,
-				{},
 			);
 		if (!listening && [params.event, params.filter, params.check].some((value) => value !== undefined))
 			throw new Error("event, filter and check belong to on; set wakes after or every seconds.");
@@ -274,7 +279,7 @@ export function timerTool(host: TimerHost): ToolDefinition<typeof parameters, Ti
 		label: "Notify",
 		promptSnippet: renderPrompt("tools/notify/snippet.md"),
 		description:
-			"Timer or event notices (jobs/children wake unasked). set: after, every, cron. on: event + filter (agent.ended agent; item.state ref, state or items:[B12]; item.changed ref|epic|path, change; peer.landed ref, path, agent; path.unlocked path; machine.load perCoreBelow|perCoreAbove, for; check.result command, check). Batch: items:[entries]. list; off: id.",
+			"Timer or event notices (jobs/children wake unasked). set: after, every, cron. on: event + filter (agent.ended agent; item.state ref, state or items:[B12]; item.changed ref|epic|path, change; peer.landed ref, path, agent; path.unlocked path; machine.load perCoreBelow|perCoreAbove, for; check.result command, check). Batch: items:[entries]. list; off: id or all.",
 		parameters,
 		validationParameters: validation,
 		// `list` runs beside other reads; `set`, `on`, and `off` serialize safely.
@@ -297,7 +302,10 @@ export function timerTool(host: TimerHost): ToolDefinition<typeof parameters, Ti
 				return textResult(text, { shown: rows.length });
 			}
 			const { items, op, reason, ...shared } = params;
-			if (items === undefined) return write(params, toolCallId, signal, ctx);
+			if (items === undefined) {
+				const { content, details } = await write(params, toolCallId, signal, ctx);
+				return { content, details };
+			}
 			if (Object.values(shared).some((value) => value !== undefined))
 				throw new Error("items carries each entry's fields: move the others into the entries.");
 			const batch = await batchEntries(

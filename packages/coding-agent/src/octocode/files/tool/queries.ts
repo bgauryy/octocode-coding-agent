@@ -6,19 +6,17 @@ import { mainGoalSchema, reasonSchema } from "../../shared/reason.ts";
 import { elisionMarkers } from "../../shared/util.ts";
 import { escapeRegExp } from "@octocodeai/octocode-common/regexp";
 import type { QueryOutcome } from "../outcome.ts";
-import { fileShapeError } from "../../tool-input/file-shape.ts";
+import { fileShapeError, FLAT_CHANGE_FIELDS } from "../../tool-input/file-shape.ts";
 
 /** The `file` tool's parameters and the text of its outcomes, shared with the `edit` tool. */
 
 /** One exact replacement: an `edit` tool query's `edits` item, also what a patch update becomes. */
 export const Edit = Type.Object({
-	oldText: Type.String({ description: "Exact; unique unless replaceAll; re-read after any edit" }),
+	oldText: Type.String({ description: "Exact text to replace" }),
 	newText: Type.String(),
-	line: Type.Optional(
-		Type.Integer({ description: "1-based; oldText is that whole line; sourceSha256 from a full read or write" }),
-	),
-	sourceSha256: Type.Optional(Type.String()),
-	replaceAll: Type.Optional(Type.Boolean()),
+	line: Type.Optional(Type.Integer({ description: "Whole line of oldText, 1-based. Requires sourceSha256" })),
+	sourceSha256: Type.Optional(Type.String({ description: "With line only. Digest from full read or write" })),
+	replaceAll: Type.Optional(Type.Boolean({ description: "Every match. Omit line and sourceSha256" })),
 });
 
 // One flat object, not a union per `type`: strict tool calling takes no object unions, and no size bounds. Which
@@ -26,7 +24,7 @@ export const Edit = Type.Object({
 const Query = Type.Object({
 	reason: Type.Optional(Type.String({ description: "Only if not the call's reason" })),
 	type: StringEnum(["write", "delete"] as const, {
-		description: "write: create/replace (read an existing file first); delete",
+		description: "write: content or fromAttachment. delete: path only",
 	}),
 	path: Type.String({ description: "File path" }),
 	content: Type.Optional(Type.String({ description: "write: complete file content" })),
@@ -68,11 +66,9 @@ export function prepareChangeArguments(sent: unknown): Static<typeof Params> {
 	return withQueryReasons(args) as Static<typeof Params>;
 }
 
-const FLAT_CHANGE_FIELDS = ["type", "path", "content", "fromAttachment"] as const;
-
 /**
  * One change sent at the root (`{type, path, content}`) is exactly one query: wrap it. Only a write or delete with a
- * path and no `queries` or `patch`; anything else keeps its refusal.
+ * path and no `queries` or `patch`. Keep conflicting edits inside the query for fileShapeError to reject.
  */
 function wrapFlatChange(args: Record<string, unknown>): Record<string, unknown> {
 	if (args.queries !== undefined || args.patch !== undefined) return args;

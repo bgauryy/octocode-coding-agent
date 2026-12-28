@@ -180,11 +180,15 @@ function thinProperty(schema: unknown, root: unknown, level: number): Schema {
 /** Keep the server's sentences that pair a sibling selector with a declared value, such as
  * `Only with view: matchOnly.` Some MCP servers express the restriction only in the field description.
  */
-function thinFields(entries: [string, unknown][], root: unknown, level: number): Schema {
+function thinFields(entries: [string, unknown][], root: unknown, level: number, describe?: readonly string[]): Schema {
 	const fields = Object.fromEntries(entries.map(([name, value]) => [name, thinProperty(value, root, level)]));
 	for (const [name, value] of entries) {
 		const source = resolveLocalRef(value, root);
 		if (!isSchema(source) || typeof source.description !== "string") continue;
+		if (describe?.includes(name)) {
+			fields[name].description = source.description;
+			continue;
+		}
 		const conditions = source.description.split(/(?<=[.!?])\s+/u).filter((sentence) => {
 			for (const [, selector, choice] of sentence.matchAll(
 				/([\p{L}\p{N}_-]+)["']?\s*[:=]\s*["']?([\p{L}\p{N}_-]+)/gu,
@@ -204,16 +208,19 @@ function thinFields(entries: [string, unknown][], root: unknown, level: number):
  * an array's item bounds), the top-level fields the schema requires, open otherwise. Without the top-level types,
  * models send arrays and objects as JSON strings; without the values and bounds they guess an operation name or send
  * one query too many. A field whose alternatives differ declares each type, and one whose type is unknown declares none;
- * neither is narrowed nor dropped. Nested objects name their fields as `thinProperty` says, unless `nested` is false (a
- * native tool, whose own description names its fields). This approximates the shape for the declaration only (never
+ * neither is narrowed nor dropped. Nested objects name their fields as `thinProperty` says, unless `nested` is false.
+ * `describe` keeps the full field guidance for selected top-level inputs. This approximates the shape for the declaration only (never
  * narrower than the schema), not JSON Schema validation: the host validates every call against the tool's own schema
  * (`validationParameters`) and the generated file carries the full shape.
  */
-export function thinParameters(inputSchema: unknown, { nested = true }: { nested?: boolean } = {}): TSchema {
+export function thinParameters(
+	inputSchema: unknown,
+	{ nested = true, describe }: { nested?: boolean; describe?: readonly string[] } = {},
+): TSchema {
 	// Past the last level `thinProperty` names, a field declares only its type.
 	const level = nested ? 0 : 2;
 	// Object.fromEntries defines own properties, so a field named `__proto__` or `constructor` keeps its own type.
-	const properties = thinFields(Object.entries(liftedProperties(inputSchema)), inputSchema, level);
+	const properties = thinFields(Object.entries(liftedProperties(inputSchema)), inputSchema, level, describe);
 	if (!Object.keys(properties).length) return THIN_PARAMETERS;
 	const required = [...requiredNames(inputSchema, inputSchema)].filter((key) => Object.hasOwn(properties, key));
 	const thin: TSchema = {

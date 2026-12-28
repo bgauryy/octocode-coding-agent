@@ -19,9 +19,17 @@ describe("saved codemod blocks", () => {
 		mkdirSync(dirname(file.path), { recursive: true });
 		writeFileSync(file.path, file.content);
 		expect(blocks.list()).toEqual([{ name: "countFiles", description: "adds one" }]);
-		const defined = blocks.definitions(["countFiles"]);
+		const defined = blocks.definitions(["countFiles", "countFiles"]);
+		expect("source" in defined && defined.source.match(/const countFiles/g)).toHaveLength(1);
 		expect(defined).toMatchObject({ source: expect.stringContaining("const countFiles = async (input) =>") });
 	});
+
+	it.each(["class", "await", "true", "return", "arguments"])(
+		"rejects invalid async bindings like %s before saving",
+		(name) => {
+			expect(() => store().render(name, "return 1", "")).toThrow(/reserved/);
+		},
+	);
 
 	it("refuses reserved, malformed and unsaved names", () => {
 		const blocks = store();

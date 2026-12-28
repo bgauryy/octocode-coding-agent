@@ -31,7 +31,7 @@ export function backlogSummary(op: unknown, details: BacklogToolDetails, text: s
 /**
  * What the model reads about `backlog`: the description says what it is, `op` owns the operations, the guidelines only
  * when to use it. The write rules (who may change what) live in `writes.ts`; the tool checks the shape of a call. A
- * child's `op` names only the ops it declares (get, note, step); the rest is the same for every role.
+ * child's `op` names only get, note and step. Only a coordinator can use backlogPlan.
  */
 export function backlogPrompt(subagent: boolean): {
 	promptSnippet: string;
@@ -41,7 +41,7 @@ export function backlogPrompt(subagent: boolean): {
 } {
 	return {
 		promptSnippet: renderPrompt("tools/backlog/snippet.md"),
-		description: "Item work; create/list: backlogPlan.",
+		description: subagent ? "Read and update your item." : "Get by id. Add/list in backlogPlan.",
 		ops: subagent ? "get: read; note: progress; step: finish a step" : "step/done: finish; close: unneeded",
 		promptGuidelines: renderPrompt("tools/backlog/guidelines.md", { subagent }).split("\n"),
 	};

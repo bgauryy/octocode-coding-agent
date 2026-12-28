@@ -105,7 +105,7 @@ function refusesReason(inputSchema: Record<string, unknown>): boolean {
 
 export function createMcpToolDefinition(options: McpToolDefinitionOptions): McpToolDefinition<TSchema, McpToolDetails> {
 	const { server, tool } = options;
-	const title = tool.title;
+	const title = tool.title?.trim();
 	const label = options.presentation?.label ?? `${server}/${tool.name}`;
 	const description = tool.description?.trim() || title || `MCP tool ${tool.name} from server ${server}`;
 	const inputSchema = toParameters(tool.inputSchema);
@@ -200,7 +200,8 @@ export function createMcpToolDefinition(options: McpToolDefinitionOptions): McpT
 		display: options.presentation?.display ?? createMcpToolRenderers(label, options.name).display,
 		// An aborted call settles through its client within the connection's own timeout: wait that long, not the loop's default.
 		abortGraceMs: options.timeoutMs,
-		execute(_toolCallId, params, signal, onUpdate, ctx) {
+		async execute(_toolCallId, params, signal, onUpdate, ctx) {
+			signal?.throwIfAborted();
 			const requested = (params ?? {}) as Record<string, unknown>;
 			const calls = hostCalls();
 			if (!calls) return callServer(requested, signal, onUpdate, ctx);
@@ -225,8 +226,11 @@ export function createMcpToolDefinition(options: McpToolDefinitionOptions): McpT
 		ctx: McpContext,
 	): Promise<AgentToolResult<McpToolDetails>> {
 		lastFailure = undefined;
+		signal?.throwIfAborted();
 		const client = await options.getClient(signal);
+		signal?.throwIfAborted();
 		const call = await prepare(requested, ctx);
+		signal?.throwIfAborted();
 		// While the call waits, the server may ask the user for input: the question is shown in this call's session.
 		const reply = await withCallContext(client, ctx, () =>
 			client.callTool(tool.name, call.args, {

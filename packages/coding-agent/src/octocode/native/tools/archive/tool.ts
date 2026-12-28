@@ -112,7 +112,7 @@ export function registerArchiveTool(api: FeatureSetup, options: { isSubagent?: b
 	const { errors: _errors, line: _line, since: _since, ...shared } = history.parameters.properties;
 	const fields = {
 		op: StringEnum(["list", "search", "get"] as const, {
-			description: "get: full record by id; list: newest",
+			description: "get: id or file. search: keywords or query. list: newest",
 		}),
 		id: Type.Optional(Type.String({ description: "Reference from list/search" })),
 		keywords: Type.Optional(Type.String({ description: "Rank by topic" })),
@@ -124,7 +124,7 @@ export function registerArchiveTool(api: FeatureSetup, options: { isSubagent?: b
 		agentId: Type.Optional(
 			Type.String({ description: subagent ? "Profile: agent name" : "Events/profile: agent name" }),
 		),
-		limit: Type.Optional(Type.Integer({ description: "Records/source: 1–50, default 10 (all, compactions: 5)" })),
+		limit: Type.Optional(Type.Integer({ description: "1–50 per source. Default 10, overview and compaction hits 5" })),
 		cursor: Type.Optional(Type.String({ description: "Returned cursor" })),
 	};
 	const main = Type.Object({
@@ -135,7 +135,7 @@ export function registerArchiveTool(api: FeatureSetup, options: { isSubagent?: b
 				description: "Collection; default all",
 			}),
 		),
-		request: Type.Optional(Type.Integer({ description: "Profile: request index with agentId" })),
+		request: Type.Optional(Type.Integer({ description: "Profile: zero-based request with agentId" })),
 		sessionId: Type.Optional(
 			Type.String({
 				description: "Session id (history also: current); profile defaults to current",
@@ -178,7 +178,9 @@ export function registerArchiveTool(api: FeatureSetup, options: { isSubagent?: b
 			async execute(callId, given, signal, onUpdate, ctx) {
 				signal?.throwIfAborted();
 				// SDK callers reach execute without prepareArguments.
-				const input = opShape(given) as typeof given & { page?: number; request?: number };
+				const args = opShape(given) as typeof given & { page?: number; request?: number };
+				const capped = args.limit !== undefined && args.limit > MAX_RECORDS ? `limit is capped at ${MAX_RECORDS}.` : "";
+				const input = capped ? { ...args, limit: MAX_RECORDS } : args;
 				const former = (input as Record<string, unknown>)[FORMER];
 				if (typeof former === "string")
 					throw new Error(`archive no longer reads or writes memories: call the memory tool with op "${former}".`);
@@ -188,8 +190,9 @@ export function registerArchiveTool(api: FeatureSetup, options: { isSubagent?: b
 				if (!input.reason?.trim()) throw new Error("archive needs reason (why history is needed, not the code).");
 				if (!archiveRead(input)) throw new Error("Unknown archive operation.");
 				if (subagent) {
-					const source = input.source === "events" || input.id?.startsWith("event:") ? "events" : undefined;
-					const diagnostic = input.errors ? "errors" : source ? `source ${source}` : undefined;
+					const source = input.id?.startsWith("event:") ? "events" : input.source;
+					const restricted = source === "events" || source === "terminal";
+					const diagnostic = input.errors ? "errors" : restricted ? `source ${source}` : undefined;
 					if (diagnostic)
 						throw new Error(`${diagnostic} is read by the main session only: ask your coordinator for it.`);
 				}
@@ -214,8 +217,6 @@ export function registerArchiveTool(api: FeatureSetup, options: { isSubagent?: b
 				const from = readArchiveCursor(input.cursor);
 				// A recorded call from before the cursor carried pages still names its page.
 				const page = from.page ?? Math.max(1, Math.floor(input.page ?? 1));
-				const capped =
-					input.limit !== undefined && input.limit > MAX_RECORDS ? `limit is capped at ${MAX_RECORDS}.` : "";
 				/** The result's text with the one line that continues it, when a part goes on. */
 				const finish = (pieces: string[], next: Parameters<typeof nextArchiveCursor>[0], details: object) => {
 					const nextCursor = nextArchiveCursor(next);

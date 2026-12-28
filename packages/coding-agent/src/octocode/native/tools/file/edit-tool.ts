@@ -25,7 +25,7 @@ export function registerEditTool(api: FeatureSetup, deps: ChangeDeps, lock: Excl
 					label: "Edit",
 					promptSnippet: renderPrompt("tools/edit/snippet.md"),
 					description:
-						"Replace text in files you have inspected. A file's edits [{oldText,newText}] match the file before the call. Use unique oldText, replaceAll for every match, or line+sourceSha256 to disambiguate. Whole-file writes and patches: file. /rewind restores.",
+						"Read first. Group edits by file against the original. Match unique oldText, use replaceAll or anchor a line. For patches use file.",
 					parameters: EditParams,
 					prepareArguments: prepareEditArguments,
 					// Exclusive in its batch, as `file`: a read or a check batched after an edit sees it.

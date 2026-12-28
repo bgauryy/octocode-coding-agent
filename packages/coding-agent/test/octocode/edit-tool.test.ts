@@ -47,6 +47,15 @@ describe("the edit tool", () => {
 		expect(fs.readFileSync(file, "utf8")).toBe("alpha\nbeta\ngamma\n");
 	});
 
+	it("counts every match in a replaceAll result", async () => {
+		const { file, call } = setup("one one two one");
+		const result = await call("edit", {
+			queries: [{ path: file, edits: [{ oldText: "one", newText: "three", replaceAll: true }] }],
+		});
+		expect(fs.readFileSync(file, "utf8")).toBe("three three two three");
+		expect(result.details.outcomes[0].message).toContain("replaced 3 block");
+	});
+
 	it("refuses an oldText that matches twice and leaves the file alone", async () => {
 		const { file, call } = setup("x\nx\n");
 		await expect(

@@ -4,13 +4,13 @@ import { visibleControls } from "@octocodeai/octocode-common/sanitize";
 import { contentText, textResult } from "./util.ts";
 
 /** What a tool entry returns: its content, and details a caller may read. */
-export type EntryResult = { content: unknown; details?: unknown };
+export type EntryResult = { content: unknown; details?: unknown; unchanged?: boolean };
 export type BatchResult = ReturnType<typeof textResult>;
-export type EntryOutcome = { ok: boolean; text: string };
+export type EntryOutcome = { ok: boolean; text: string; unchanged?: boolean };
 
 export interface BatchOutcome {
 	index: number;
-	status: "applied" | "refused" | "unknown";
+	status: "applied" | "refused" | "unknown" | "unchanged";
 	text: string;
 }
 
@@ -20,6 +20,7 @@ interface BatchAbortReceipt {
 	operation: string;
 	requested: number;
 	applied: number;
+	unchanged?: number;
 	refused: number;
 	uncertain: number;
 	notAttempted: number;
@@ -30,18 +31,20 @@ interface BatchAbortReceipt {
 export class BatchAbortedError extends AgentToolExecutionError<BatchAbortReceipt> {
 	constructor(operation: string, requested: number, outcomes: BatchOutcome[]) {
 		const count = (status: BatchOutcome["status"]) => outcomes.filter((row) => row.status === status).length;
+		const unchanged = count("unchanged");
 		const details: BatchAbortReceipt = {
 			status: "aborted",
 			operation,
 			requested,
 			outcomes,
 			applied: count("applied"),
+			...(unchanged && { unchanged }),
 			refused: count("refused"),
 			uncertain: count("unknown"),
 			notAttempted: requested - outcomes.length,
 		};
 		const text = [
-			`Cancelled ${operation} batch: ${details.applied} applied; ${details.refused} refused; ${details.uncertain} uncertain; ${details.notAttempted} not attempted.`,
+			`Cancelled ${operation} batch: ${details.applied} applied;${unchanged ? ` ${unchanged} unchanged;` : ""} ${details.refused} refused; ${details.uncertain} uncertain; ${details.notAttempted} not attempted.`,
 			...outcomes.map((row) => `${row.index + 1}. ${row.text}`),
 			"Earlier applied entries remain committed. Inspect the listed items before retrying; an uncertain entry may already have applied.",
 		].join("\n");
@@ -58,7 +61,8 @@ export async function attemptWrite(
 ): Promise<EntryOutcome> {
 	try {
 		signal?.throwIfAborted();
-		return { ok: true, text: contentText((await run()).content) };
+		const result = await run();
+		return { ok: true, text: contentText(result.content), ...(result.unchanged && { unchanged: true }) };
 	} catch (error) {
 		signal?.throwIfAborted();
 		return { ok: false, text: `${visibleControls(label)}: refused - ${errorMessage(error)}` };
@@ -93,7 +97,7 @@ export async function appendWrite(
 		if (!signal?.aborted || (!rows.length && !started)) throw error;
 		const outcomes: BatchOutcome[] = rows.map((row, index) => ({
 			index,
-			status: row.ok ? "applied" : "refused",
+			status: row.unchanged ? "unchanged" : row.ok ? "applied" : "refused",
 			text: row.text,
 		}));
 		if (started)
@@ -112,17 +116,20 @@ export function batchSummary(
 	rows: readonly EntryOutcome[],
 	condense?: (applied: string[]) => string,
 ): BatchResult {
-	const applied = rows.filter((row) => row.ok).length;
-	const failed = applied < rows.length ? `; ${rows.length - applied} refused` : "";
+	const changes = rows.filter((row) => row.ok && !row.unchanged);
+	const applied = changes.length;
+	const unchanged = rows.filter((row) => row.unchanged).length;
+	const refused = rows.length - applied - unchanged;
+	const counts = `${unchanged ? `; ${unchanged} unchanged` : ""}${refused ? `; ${refused} refused` : ""}`;
 	// `condense` turns the applied rows' texts into one tail after the count, so a long batch does not echo every entry.
 	const head =
 		condense && applied > 0
-			? `${verb} ${applied} of ${rows.length}: ${condense(rows.filter((row) => row.ok).map((row) => row.text))}${failed}.`
-			: `${verb} ${applied} of ${rows.length}${failed}.`;
+			? `${verb} ${applied} of ${rows.length}: ${condense(changes.map((row) => row.text))}${counts}.`
+			: `${verb} ${applied} of ${rows.length}${counts}.`;
 	// A refusal beside applied rows is a warning to the caller: the rest of the batch did change something.
 	const shown = (row: EntryOutcome) => (!row.ok && applied > 0 ? `Warning: ${row.text}` : row.text);
-	const text = [head, ...rows.filter((row) => !condense || !row.ok).map(shown)].join("\n");
-	if (rows.length > 0 && applied === 0) throw new Error(text);
+	const text = [head, ...rows.filter((row) => !condense || !row.ok || row.unchanged).map(shown)].join("\n");
+	if (refused > 0 && refused === rows.length) throw new Error(text);
 	return textResult(text);
 }
 

@@ -15,7 +15,7 @@ interface RpcResponse {
 
 /** One connection to a real MCP server, owned by the kit: ids, sessions and server requests are its own. */
 export interface Upstream {
-	request(method: string, params?: unknown): Promise<RpcResponse>;
+	request(method: string, params?: unknown, timeoutMs?: number): Promise<RpcResponse>;
 	notify(method: string, params?: unknown): Promise<void>;
 	close(): Promise<void>;
 }
@@ -86,14 +86,14 @@ function stdioUpstream(target: Extract<McpTarget, { command: string }>, timeoutM
 		}
 	});
 	return {
-		request(method, params) {
+		request(method, params, deadlineMs = timeoutMs) {
 			if (exited) return Promise.reject(exited);
 			const id = ++nextId;
 			return new Promise<RpcResponse>((resolve, reject) => {
 				const timer = setTimeout(() => {
 					pending.delete(id);
-					reject(new Error(`MCP server ${target.command}: ${method} timed out after ${timeoutMs} ms`));
-				}, timeoutMs);
+					reject(new Error(`MCP server ${target.command}: ${method} timed out after ${deadlineMs} ms`));
+				}, deadlineMs);
 				pending.set(id, {
 					resolve: (r) => {
 						clearTimeout(timer);
@@ -140,7 +140,7 @@ async function responseOf(r: Response, id: number): Promise<Message | undefined>
 function httpUpstream(target: Extract<McpTarget, { url: string }>, timeoutMs: number): Upstream {
 	let session: string | undefined;
 	let nextId = 0;
-	const post = (msg: Message): Promise<Response> =>
+	const post = (msg: Message, deadlineMs = timeoutMs): Promise<Response> =>
 		fetch(target.url, {
 			method: "POST",
 			headers: {
@@ -151,12 +151,12 @@ function httpUpstream(target: Extract<McpTarget, { url: string }>, timeoutMs: nu
 				...(session ? { "mcp-session-id": session } : {}),
 			},
 			body: JSON.stringify(msg),
-			signal: AbortSignal.timeout(timeoutMs),
+			signal: AbortSignal.timeout(deadlineMs),
 		});
 	return {
-		async request(method, params) {
+		async request(method, params, deadlineMs = timeoutMs) {
 			const id = ++nextId;
-			const r = await post({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) });
+			const r = await post({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) }, deadlineMs);
 			session = r.headers.get("mcp-session-id") ?? session;
 			const msg = await responseOf(r, id);
 			if (!msg) throw new Error(`MCP server ${target.url}: ${method} got HTTP ${r.status} with no response`);
@@ -184,15 +184,20 @@ export async function openUpstream(
 	timeoutMs: number,
 ): Promise<{ upstream: Upstream; init: Record<string, unknown> }> {
 	const upstream = "command" in target ? stdioUpstream(target, timeoutMs) : httpUpstream(target, timeoutMs);
-	const r = await upstream.request("initialize", {
-		protocolVersion: PROTOCOL,
-		capabilities: { roots: {} },
-		clientInfo: { name: "agentic-testkit", version: "0" },
-	});
-	if (r.error) {
+	try {
+		const r = await upstream.request("initialize", {
+			protocolVersion: PROTOCOL,
+			capabilities: { roots: {} },
+			clientInfo: { name: "agentic-testkit", version: "0" },
+		});
+		if (r.error) {
+			throw new Error(`MCP server rejected initialize: ${r.error.message}`);
+		}
+		await upstream.notify("notifications/initialized");
+		return { upstream, init: (r.result ?? {}) as Record<string, unknown> };
+	} catch (error) {
+		// The caller cannot close a transport that never finished connecting.
 		await upstream.close();
-		throw new Error(`MCP server rejected initialize: ${r.error.message}`);
+		throw error;
 	}
-	await upstream.notify("notifications/initialized");
-	return { upstream, init: (r.result ?? {}) as Record<string, unknown> };
 }

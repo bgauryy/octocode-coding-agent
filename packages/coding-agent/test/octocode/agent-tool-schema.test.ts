@@ -90,6 +90,17 @@ describe("the agent tools' schemas", () => {
 		).toThrow();
 	});
 
+	it("enforces positive request caps in validation without unsupported provider keywords", async () => {
+		const agent = (await session()).get("agent")!;
+		const cap = agent.parameters.properties.maxRequests;
+		expect(cap.description).toMatch(/positive/i);
+		expect(cap).not.toHaveProperty("minimum");
+		for (const maxRequests of [-1, 0, 1]) {
+			const args = { task: "Read", goal: "Review", reason: "review", maxRequests };
+			expect(Check(agent.validationParameters, args)).toBe(maxRequests === 1);
+		}
+	});
+
 	it("answers a rejected hidden field with its schema (single and tasks batch)", async () => {
 		const tools = await session();
 		const agent = tools.get("agent")!;

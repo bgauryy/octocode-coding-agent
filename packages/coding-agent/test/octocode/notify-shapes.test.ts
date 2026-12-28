@@ -96,6 +96,27 @@ describe("notify takes the shapes models send", () => {
 		}
 	});
 
+	it("reports covered and refused requests separately from new timers", async () => {
+		const t = setup([]);
+		try {
+			const covered = { event: "check.result", filter: { job: "bash-3" } };
+			const batch = async (items: object[]) =>
+				(await t.run({ op: "on", note: undefined, reason: "test", items })).content[0];
+			expect(await batch([covered, covered])).toMatchObject({
+				text: expect.stringContaining("Set 0 of 2; 2 unchanged."),
+			});
+			expect(await batch([covered, { after: 60, note: "wake" }, {}])).toMatchObject({
+				text: expect.stringContaining("Set 1 of 3; 1 unchanged; 1 refused."),
+			});
+			expect(t.active()).toBe(1);
+			const result = await t.run({ op: "off", note: undefined, items: [{ all: true }, { all: true }] });
+			expect(result.content[0]).toMatchObject({ text: expect.stringContaining("Cancelled 1 of 2; 1 unchanged.") });
+			expect(t.active()).toBe(0);
+		} finally {
+			t.close();
+		}
+	});
+
 	it("still refuses a set with no time, and a once that contradicts its time", async () => {
 		const t = setup([]);
 		try {

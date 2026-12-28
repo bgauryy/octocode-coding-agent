@@ -1,5 +1,6 @@
 import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
 import type { ToolDefinition } from "../../../core/features/index.ts";
+import { BatchAbortedError, type BatchOutcome } from "../../shared/batch.ts";
 
 type Result = Awaited<ReturnType<ToolDefinition["execute"]>>;
 type Fields = Record<string, unknown>;
@@ -12,23 +13,32 @@ export async function runMessageBatch(
 	entries: readonly Fields[],
 	defaults: Fields,
 	single: (fields: Fields) => Promise<Result>,
+	signal?: AbortSignal,
 ): Promise<Result> {
-	const lines: string[] = [];
+	const outcomes: BatchOutcome[] = [];
 	const batch: unknown[] = [];
 	let failed = 0;
 	for (const [index, entry] of entries.entries()) {
-		const prefix = entries.length > 1 ? `${index + 1}. ` : "";
+		if (signal?.aborted) {
+			if (outcomes.length) throw new BatchAbortedError("sendMessage", entries.length, outcomes);
+			signal.throwIfAborted();
+		}
 		try {
 			const result = await single({ ...defaults, ...entry });
 			const text = result.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join(" ");
-			lines.push(`${prefix}${text}`);
+			outcomes.push({ index, status: "applied", text });
 			batch.push(isRecord(result.details) ? result.details : {});
 		} catch (error) {
+			if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
+				outcomes.push({ index, status: "unknown", text: "Delivery interrupted. Check before resending." });
+				throw new BatchAbortedError("sendMessage", entries.length, outcomes);
+			}
 			failed++;
-			lines.push(`${prefix}error: ${errorMessage(error)}`);
+			outcomes.push({ index, status: "refused", text: `error: ${errorMessage(error)}` });
 			batch.push({ error: errorMessage(error) });
 		}
 	}
-	if (failed === entries.length) throw new Error(lines.join("\n"));
-	return { content: [{ type: "text", text: lines.join("\n") }], details: { batch } };
+	const text = outcomes.map((row) => (entries.length > 1 ? `${row.index + 1}. ${row.text}` : row.text)).join("\n");
+	if (failed === entries.length) throw new Error(text);
+	return { content: [{ type: "text", text }], details: { batch } };
 }

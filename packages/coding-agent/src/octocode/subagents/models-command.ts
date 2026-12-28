@@ -152,13 +152,13 @@ export function describeUnrunnable(
 
 /**
  * One line per available model, the parent's marked, cheapest first; each provider's credential status when known.
- * `shown` limits the rows; the purposes and profile routes still resolve over every available model, skipping a
+ * `shown` limits the rows. Omit profiles to hide routes, which resolve over every available model, skipping a
  * provider that `refused` its credential as a run's routing does (`planRun`).
  */
 export function describeModels(
 	available: readonly ModelRef[],
 	parent: ModelRef | undefined,
-	profiles: Map<string, AgentProfile>,
+	profiles: Map<string, AgentProfile> | undefined,
 	catalog: Catalog | undefined,
 	health: (provider: string) => ProviderStatus | undefined = () => undefined,
 	shown: (model: ModelRef) => boolean = () => true,
@@ -182,8 +182,7 @@ export function describeModels(
 				? ["", `${row.provider}:${describeHealth(health(row.provider))}`, row.line]
 				: [row.line],
 		),
-		"",
-		describeRoutes(available, parent, profiles, catalog, refused, configured, billing),
+		...(profiles ? ["", describeRoutes(available, parent, profiles, catalog, refused, configured, billing)] : []),
 	].join("\n");
 }
 

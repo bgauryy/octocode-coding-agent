@@ -43,7 +43,7 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-function fixture(changed = vi.fn(), fullRegistration = false) {
+function fixture(changed = vi.fn(), fullRegistration = false, finish?: (id: string) => Promise<string>) {
 	const env = {
 		...process.env,
 		HOME: path.join(root, "home"),
@@ -54,7 +54,7 @@ function fixture(changed = vi.fn(), fullRegistration = false) {
 	fs.mkdirSync(cwd);
 	const ctx = fakeCtx({ cwd, hasUI: fullRegistration });
 	const fake = fakeHost();
-	const options = { commands: new Subcommands(), isSubagent: false, env, changed };
+	const options = { commands: new Subcommands(), isSubagent: false, env, changed, finish };
 	if (fullRegistration) registerBacklog(fake.api, options);
 	else registerBacklogPlanTool(fake.api, options);
 	const store = openBacklog(ctx, options).store;
@@ -62,6 +62,36 @@ function fixture(changed = vi.fn(), fullRegistration = false) {
 	const tool = fake.tools.get("backlogPlan");
 	return { ctx, tool, store, agent, changed };
 }
+
+it("keeps committed adds and stops completing items on cancellation", async () => {
+	const controller = new AbortController();
+	const finish = vi.fn(async (ref: string) => {
+		if (ref === "B1") return "Completed B1";
+		controller.abort();
+		throw new Error("interrupted");
+	});
+	const changed = vi.fn(() => {
+		throw new Error("observer failed");
+	});
+	const { ctx, tool, store } = fixture(changed, false, finish);
+	const items = ["First", "Second", "Last"].map((title) => ({
+		title,
+		why: "record",
+		goal: title,
+		completion: { summary: "Implemented", files: [], verification: "Focused check passed" },
+	}));
+	await expect(tool.execute("id", { op: "add", items }, controller.signal, undefined, ctx)).rejects.toMatchObject({
+		name: "AbortError",
+		result: {
+			isError: true,
+			content: [{ type: "text", text: expect.stringMatching(/Added 3 of 3[\s\S]*Completed B1[\s\S]*B2, B3/) }],
+			details: { status: "aborted", inspect: ["B2", "B3"] },
+		},
+	});
+	expect(finish.mock.calls.map(([ref]) => ref)).toEqual(["B1", "B2"]);
+	expect(changed).toHaveBeenCalledOnce();
+	expect(store.list().total).toBe(3);
+});
 
 it.each(["sequential", "parallel"] as const)(
 	"keeps committed and refused entries in the actual %s loop after cancellation",

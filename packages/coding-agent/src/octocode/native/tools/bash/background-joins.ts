@@ -4,7 +4,7 @@ import { envFlag, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { sharedAgentDb } from "../../../../storage/database.ts";
 import type { BashJobs } from "../../../files/bash-jobs.ts";
-import { JobLedger } from "../../../files/bash-jobs/ledger.ts";
+import { JobLedger, type JobExecution } from "../../../files/bash-jobs/ledger.ts";
 import { JoinWatch, joinedDetails, joinedReport } from "../../../files/bash-jobs/joins.ts";
 import type { BashJob, JobExit } from "../../../files/bash-jobs/types.ts";
 import { followerFor } from "../../../team/database-followers.ts";
@@ -15,6 +15,8 @@ import { wakeGateOf } from "../../../wake/gate.ts";
 interface JoinRequest {
 	command: string;
 	cwd: string;
+	execution: JobExecution;
+	wake?: boolean | undefined;
 	/** Start a new run even if an identical one runs. */
 	fresh?: boolean | undefined;
 	/** A verification receipt belongs to the run it starts, so a call asking for one never joins. */
@@ -25,7 +27,7 @@ export interface BackgroundJoins {
 	/** The running identical job this start joins, with this session registered for its exit; undefined: start a new run. */
 	join(request: JoinRequest): JobRow | undefined;
 	/** Writes the row of a job that just started. */
-	record(job: BashJob, agent: string | undefined): Promise<void>;
+	record(job: BashJob, agent: string | undefined, execution: JobExecution): Promise<void>;
 	/** Ends the row of a job that exited; never rejects so a job exit never turns into an unhandled rejection. */
 	end(job: BashJob, exit: JobExit): Promise<void>;
 	stop(): void;
@@ -37,7 +39,7 @@ const joinedKey = (row: Pick<JobRow, "session_id" | "job">) => `${row.session_id
 const ends = new WeakMap<BashJobs, Map<string, () => void>>();
 
 /**
- * Background jobs as database rows and the joins they allow: an identical job (same workspace, folder and normalized
+ * Background jobs as database rows and the joins they allow: an identical job (same workspace, folder, shell settings and normalized
  * command) that runs with a live owner is joined instead of started again, and the joining session hears of its end like
  * a job of its own. A row never grants a signal over another session's process: `/jobs kill` acts on this session's jobs only.
  */
@@ -49,17 +51,20 @@ export function backgroundJoins(
 	warn: (text: string) => void,
 ): BackgroundJoins {
 	const ledger = new JobLedger(session);
+	const quiet = new Set<string>();
 	/** The file of the joined rows: the session's workspace's. */
 	let followed: string | undefined;
 	const watch = new JoinWatch(
 		ledger,
 		(row, how) => {
-			jobs.joined.delete(joinedKey(row));
+			const key = joinedKey(row);
+			jobs.joined.delete(key);
+			const quietSuccess = quiet.delete(key) && how === "ended" && row.state === "finished" && row.exit_code === 0;
 			// Resolves once the report is queued, so a run held on this job finds it when it continues.
-			const finish = ends.get(jobs)?.get(joinedKey(row));
-			ends.get(jobs)?.delete(joinedKey(row));
+			const finish = ends.get(jobs)?.get(key);
+			ends.get(jobs)?.delete(key);
 			if (closing()) return finish?.();
-			const wake = !envFlag(process.env, SUBAGENT_ENV);
+			const wake = !quietSuccess && !envFlag(process.env, SUBAGENT_ENV);
 			const exit = how === "owner gone" ? null : row.exit_code;
 			const sending = wakeGateOf(api).emit(
 				{
@@ -89,14 +94,17 @@ export function backgroundJoins(
 	return {
 		join(request) {
 			if (request.fresh || request.verify) return undefined;
-			const row = ledger.joinable(request.cwd, request.command);
+			const row = ledger.joinable(request.cwd, request.command, request.execution);
 			if (!row) return undefined;
 			// A job of this session reports to it already; another session's is watched until its row ends.
 			if (!(ledger.isOwn(row) && jobs.jobs.has(row.job))) {
 				followed ??= ledger.fileOf(row)?.file;
 				watch.watch(row);
 				const key = joinedKey(row);
+				// A repeat join can request a wake, but must not silence an earlier caller waiting for one.
+				if (request.wake !== false) quiet.delete(key);
 				if (!jobs.joined.has(key)) {
+					if (request.wake === false) quiet.add(key);
 					const done = new Promise<void>((resolve) => {
 						const map = ends.get(jobs) ?? new Map<string, () => void>();
 						map.set(key, resolve);
@@ -114,7 +122,7 @@ export function backgroundJoins(
 			}
 			return row;
 		},
-		record: (job, agent) => ledger.record(job, agent),
+		record: (job, agent, execution) => ledger.record(job, agent, execution),
 		end: (job, exit) =>
 			ledger.end(job, exit).then(
 				() => undefined,
@@ -124,6 +132,7 @@ export function backgroundJoins(
 			),
 		stop: () => {
 			watch.stop();
+			quiet.clear();
 			for (const finish of ends.get(jobs)?.values() ?? []) finish();
 			ends.delete(jobs);
 			jobs.joined.clear();

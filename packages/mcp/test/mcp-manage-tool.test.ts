@@ -167,6 +167,35 @@ describe("mcp tool", () => {
 });
 
 describe("mcp tool contract", () => {
+	it("delivers revised instructions on the first schema read after a same-name reconnect", async () => {
+		const { text, operations } = setup();
+		const instructions = vi.fn(() => "Old instructions");
+		Object.assign(operations, { instructions });
+		const read = () => text({ intent: "tools", server: "docs", tool: "read" });
+		expect(await read()).toContain("Old instructions");
+		expect(await read()).not.toContain("Old instructions");
+		instructions.mockReturnValue("New instructions");
+		expect(await read()).toContain("New instructions");
+		expect(await read()).not.toContain("New instructions");
+		await text({ intent: "restart", server: "docs" });
+		expect(await read()).toContain("New instructions");
+		Object.assign(operations, { instructionsInPrompt: () => true });
+		expect(await read()).not.toContain("New instructions");
+	});
+	it.each([
+		{ intent: "stop", server: "docs", tool: "read" },
+		{ intent: "restart", server: "docs", uri: "docs://help" },
+		{ intent: "list", server: "  " },
+		{ intent: "tools", server: "docs", tool: " " },
+		{ intent: "read", server: "docs", uri: " " },
+	])("refuses ambiguous or blank identifiers before side effects (%j)", async (params) => {
+		const { run, operations } = setup();
+		await expect(run(params)).rejects.toThrow(/requires intent|cannot be blank/);
+		expect(operations.stop).not.toHaveBeenCalled();
+		expect(operations.restart).not.toHaveBeenCalled();
+		expect(operations.tools).not.toHaveBeenCalled();
+	});
+
 	it("declares six intents, and names the field when a server is missing", async () => {
 		const { run, tool } = setup();
 		const properties = tool.parameters.properties as unknown as Record<

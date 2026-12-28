@@ -120,7 +120,7 @@ export function registerBacklogTool(
 	const parameters = Type.Object(
 		{
 			op: StringEnum(OPS, { description: ops }),
-			id: Type.Optional(Type.String({ description: "B12/T12; get: many" })),
+			id: Type.Optional(Type.String({ description: "B12/T12; get: B1,B2" })),
 			note: Type.Optional(Type.String({ description: "evidence" })),
 			...stepFields,
 			why: Type.Optional(Type.String({ description: "claim: if unset" })),
@@ -134,7 +134,7 @@ export function registerBacklogTool(
 				Type.Unsafe<Record<string, unknown>[]>({
 					type: "array",
 					items: { type: "object" },
-					description: "Batch entries",
+					description: "Writes only; one entry per item",
 				}),
 			),
 		},
@@ -191,7 +191,8 @@ export function registerBacklogTool(
 					throw new Error(
 						`Unknown backlog fields: ${unknown.join(", ")}: backlog takes ${DECLARED.join(", ")}; other fields change with backlogPlan op edit.`,
 					);
-				if (args.items !== undefined && op !== "get") {
+				if (args.items !== undefined) {
+					if (op === "get") throw new Error('get does not take items. Use id: "B1,B2" or ids: ["B1","B2"].');
 					const other = given.filter((key) => key !== "items");
 					if (other.length)
 						throw new Error(`items carries each entry's fields: move ${other.join(", ")} into the entries.`);

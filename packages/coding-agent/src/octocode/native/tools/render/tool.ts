@@ -1,3 +1,4 @@
+import { QUESTION_LIMITS } from "@octocodeai/octocode-contracts";
 import { StringEnum } from "@octocodeai/octocode-ai";
 import { Type } from "typebox";
 import type { FeatureSetup } from "../../../../core/features/index.ts";
@@ -9,7 +10,17 @@ import { toolHeader } from "../../../render/tool.ts";
 import { clip, plural } from "../../../shared/text.ts";
 import { textResult } from "../../../shared/util.ts";
 import { formatAnswers } from "../ask-user/tool.ts";
-import { type RenderParams, type TableShown, PROCEED_ID, displayOf, questionsOf, tableShown } from "./compile.ts";
+import {
+	type RenderParams,
+	type TableShown,
+	MAX_FIELDS,
+	MAX_ROWS,
+	MAX_COLUMNS,
+	PROCEED_ID,
+	displayOf,
+	questionsOf,
+	tableShown,
+} from "./compile.ts";
 
 const parameters = Type.Object({
 	type: StringEnum(["status", "table", "confirm", "form"], {
@@ -19,23 +30,23 @@ const parameters = Type.Object({
 	body: Type.Optional(Type.String({ description: "status text; confirm detail" })),
 	rows: Type.Optional(
 		Type.Array(Type.Array(Type.String()), {
-			description: "table; first is header",
+			description: `table: header + up to ${MAX_ROWS} rows, ${MAX_COLUMNS} columns`,
 		}),
 	),
 	fields: Type.Optional(
 		Type.Array(
 			Type.Object({
-				id: Type.String({ description: "Answer key" }),
+				id: Type.String({ description: `Unique, ≤${QUESTION_LIMITS.id} chars, excluding ${PROCEED_ID}` }),
 				label: Type.String({ description: "Question" }),
 				options: Type.Optional(Type.Array(Type.String(), { description: "2-8; none: free text" })),
 			}),
-			{ description: "form questions" },
+			{ description: `1–${MAX_FIELDS} form questions` },
 		),
 	),
 	permission: Type.Optional(Type.Boolean({ description: "true: ask to proceed; no reply is no" })),
 });
 
-/** What a status or table shows: a table the bounds cut says by how much, since the user never saw the rest. */
+/** Report the table bounds separately because only the host knows which format the user saw. */
 function shownResult(call: RenderParams) {
 	if (call.type !== "table") return textResult("Shown.");
 	const shown = tableShown(call.rows);
@@ -43,9 +54,12 @@ function shownResult(call: RenderParams) {
 		shown.rows.shown < shown.rows.total ? `${shown.rows.shown} of ${shown.rows.total} rows` : "",
 		shown.columns.shown < shown.columns.total ? `${shown.columns.shown} of ${shown.columns.total} columns` : "",
 	].filter(Boolean);
-	const clipped = shown.clippedCells > 0 ? `${plural(shown.clippedCells, "cell")} clipped` : "";
-	const parts = [cuts.length > 0 ? `cut to ${cuts.join(" and ")}` : "", clipped].filter(Boolean);
-	const text = parts.length === 0 ? "Shown." : `Shown, ${parts.join("; ")}: the user did not see the rest.`;
+	const parts = [
+		cuts.length > 0 ? `cut to ${cuts.join(" and ")}` : "",
+		shown.richClippedCells > 0 ? `${plural(shown.richClippedCells, "cell")} clipped in the table` : "",
+		shown.clippedCells > 0 ? `${plural(shown.clippedCells, "cell")} clipped in plain text` : "",
+	].filter(Boolean);
+	const text = parts.length === 0 ? "Shown." : `Shown, ${parts.join("; ")}.`;
 	return textResult<TableShown>(text, shown);
 }
 
@@ -63,7 +77,7 @@ export function registerRender(api: FeatureSetup, options: { isSubagent: boolean
 			roleVariant: true,
 			label: "Render",
 			promptSnippet: renderPrompt("tools/render/snippet.md"),
-			description: "Show a live status or table on screen; ask confirm/form (permission: true waits to proceed).",
+			description: "Show status or a table, ask for confirmation or collect a form.",
 			parameters,
 			async execute(_id, params, signal, _onUpdate, ctx) {
 				const call = params as RenderParams;

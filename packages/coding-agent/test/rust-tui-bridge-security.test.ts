@@ -197,6 +197,11 @@ setTimeout(() => process.exit(seen.length ? 3 : 0), 5000);
 			"lines.mjs",
 			`${PEER_HEAD}socket.write(JSON.stringify(hello) + "\\n");
 if (mode === "flood") {
+	// The host closes this socket mid-write when the line exceeds the limit.
+	socket.on("error", error => {
+		if (error.code !== "EPIPE" && error.code !== "ECONNRESET") throw error;
+		process.exit(0);
+	});
 	const piece = "x".repeat(1 << 20);
 	const flood = () => { while (socket.write(piece)) {} };
 	socket.on("drain", flood);

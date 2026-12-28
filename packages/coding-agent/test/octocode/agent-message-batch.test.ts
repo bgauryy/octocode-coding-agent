@@ -49,6 +49,46 @@ describe("sendMessage to a list of recipients", () => {
 		expect(lines[1]).toContain("kid-b");
 	});
 
+	it.each([false, true])(
+		"stops on cancellation and preserves delivered receipts (interrupted send: %s)",
+		async (inFlight) => {
+			const { send, tool } = sender();
+			const controller = new AbortController();
+			send.mockImplementationOnce(async () => {
+				if (!inFlight) controller.abort();
+				return { sent: ["kid-a"], id: 1 };
+			});
+			send.mockImplementationOnce(async () => {
+				controller.abort();
+				throw new Error("delivery interrupted");
+			});
+			const call = tool.execute(
+				"c",
+				{ to: ["kid-a", "kid-b", "kid-c"], message: "go" },
+				controller.signal,
+				undefined,
+				fakeCtx({ cwd: "/" }),
+			);
+			await expect(call).rejects.toMatchObject({
+				name: "AbortError",
+				result: {
+					isError: true,
+					details: {
+						operation: "sendMessage",
+						applied: 1,
+						refused: 0,
+						uncertain: inFlight ? 1 : 0,
+						notAttempted: inFlight ? 1 : 2,
+						outcomes: expect.arrayContaining([
+							expect.objectContaining({ status: "applied", text: "Sent #1 to kid-a." }),
+						]),
+					},
+				},
+			});
+			expect(send).toHaveBeenCalledTimes(inFlight ? 2 : 1);
+		},
+	);
+
 	it("reports a failed recipient on its line and still sends the rest", async () => {
 		const { run, send } = sender();
 		const result = await run({ to: ["nobody", "kid-a", "kid-b"], message: "hi" });

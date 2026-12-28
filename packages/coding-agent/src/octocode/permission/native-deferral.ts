@@ -38,10 +38,17 @@ import type { TSchema } from "typebox";
 import { envFlag, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
 import { RecentUseRecorder } from "@octocodeai/octocode-common/recent-use";
 import { USAGE_FILE_NAME, UsageRecorder, usageGroupOf } from "@octocodeai/octocode-common/usage-counts";
-import { deferredParameters, redeclaresInPlace, thinParameters } from "../../../../mcp/src/api.ts";
+import { deferredParameters, redeclaresInPlace } from "../../../../mcp/src/api.ts";
 import { getAgentDir } from "../../config.ts";
 import type { SetupPick, FeatureContext, FeatureSetup, ToolDefinition } from "../../core/features/index.ts";
-import { addsInPlace, type Forms, type OnDemandApi, onDemandForm, undeclared } from "./native-forms.ts";
+import {
+	addsInPlace,
+	type Forms,
+	type OnDemandApi,
+	onDemandForm,
+	thinNativeParameters,
+	undeclared,
+} from "./native-forms.ts";
 import { nativeLoads } from "./native-port.ts";
 import { type ExposureSettings, exposureSetting, nativeTiers, recentTools, useFile } from "./native-tiers.ts";
 
@@ -101,13 +108,6 @@ const leftOnDemand = (name: string, settings: ExposureSettings): boolean =>
 	!recentTools(process.env, settings).has(keyOf(name));
 
 /**
- * The thin parameters of a deferred native tool: each top-level field with its JSON type and the few values it
- * allows, the fields it requires (`reason` among them), and the field names of an object or an array's items
- * (`questions[].options`), so a first call has the shape without a refusal.
- */
-const thinNativeParameters = (parameters: TSchema): TSchema => thinParameters(parameters);
-
-/**
  * `tool` declared deferred: thin parameters, validation as before, and the schema it declares when direct in a refusal
  * (a tool may validate more loosely than it declares, to answer an old call shape in its own words).
  */
@@ -118,7 +118,7 @@ function deferred<P extends TSchema, D, S>(
 	return {
 		...tool,
 		// The schema a refusal prints (`tool.parameters`) is the one a compaction restores and finds in results.
-		parameters: deferredParameters(thinNativeParameters(tool.parameters), tool.parameters) as P,
+		parameters: deferredParameters(thinNativeParameters(tool.name, tool.parameters), tool.parameters) as P,
 		validationParameters: tool.validationParameters ?? tool.parameters,
 		validationHint: (failure) => {
 			// A call this declaration's schema rejected is demand for its full declaration (`usage-counts.ts`).

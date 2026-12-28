@@ -24,11 +24,17 @@ afterEach(async () => {
 	await Promise.all(servers.splice(0).map((server) => new Promise((resolve) => server.close(resolve))));
 });
 
-/** A local server (listening on every interface, so `localhost` reaches it over IPv4 or IPv6). */
+/** Bind the exact address we dial. On macOS a loopback listener can shadow a wildcard bind on the same port. */
 async function serve(handler: http.RequestListener): Promise<number> {
 	const server = http.createServer(handler);
 	servers.push(server);
-	await new Promise<void>((resolve) => server.listen(0, resolve));
+	await new Promise<void>((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(0, "127.0.0.1", () => {
+			server.off("error", reject);
+			resolve();
+		});
+	});
 	return (server.address() as AddressInfo).port;
 }
 
@@ -389,9 +395,9 @@ describe("web private-address guard", () => {
 		vi.restoreAllMocks();
 		// An approved private address is fetched for the first hop only: a redirect from it to a private address is still refused.
 		expect(await fetchUrl(`http://127.0.0.1:${port}/secret`, undefined, { private: true })).toBe("secret");
-		await expect(publicFetch(`http://localhost:${port}/hop`, {}, { firstHopPrivate: true })).rejects.toThrow(
-			`Blocked private or non-public address: 127.0.0.1:${port}`,
-		);
+		await expect(
+			publicFetch(`http://localhost:${port}/hop`, {}, { firstHopPrivate: true, firstHopAddresses: ["127.0.0.1"] }),
+		).rejects.toThrow(`Blocked private or non-public address: 127.0.0.1:${port}`);
 	});
 
 	it("caps a body at 5 MiB (readCapped) and reports that it cut it", async () => {

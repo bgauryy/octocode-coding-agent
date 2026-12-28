@@ -114,8 +114,9 @@ describe("recordMcp over stdio", () => {
 		await expect(rec.ready()).rejects.toThrow(/exited \(3\)/);
 	});
 
-	it("a call slower than timeoutMs is an upstream tool_error", async () => {
-		const { gw, rec } = await setup([{ text: "x" }], { timeoutMs: 200 });
+	it("a slow tool times out independently of stdio startup", async () => {
+		const { gw, rec } = await setup([{ text: "x" }], { toolTimeoutMs: 200 });
+		expect(rec.defs.some((tool) => tool.name === "slow")).toBe(true);
 		await expect(rec.client().callTool("slow", { ms: 1000 })).rejects.toThrow();
 		expect(gw.trace.of("tool_error")[0]).toMatchObject({ name: "slow", data: { reason: "upstream" } });
 		expect(rec.calls()[0].error).toMatch(/timed out after 200 ms/);

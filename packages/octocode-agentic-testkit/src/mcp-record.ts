@@ -18,6 +18,8 @@ export interface RecordMcpOptions {
 	guards?: readonly Guard[];
 	/** Per request to the real server (default 60000). */
 	timeoutMs?: number;
+	/** Deadline for tools/call only. Defaults to timeoutMs. Startup and discovery keep their own request deadline. */
+	toolTimeoutMs?: number;
 	/**
 	 * Test-only: the tools as agents see them, such as one description rewritten for an A/B run. The real server is
 	 * unchanged and still validates every call.
@@ -131,7 +133,7 @@ export function recordMcp(opts: RecordMcpOptions): RecordedMcp {
 		const t0 = performance.now();
 		let answer: Awaited<ReturnType<Upstream["request"]>>;
 		try {
-			answer = await upstream!.request("tools/call", rpc.params);
+			answer = await upstream!.request("tools/call", rpc.params, opts.toolTimeoutMs);
 		} catch (e) {
 			const message = e instanceof Error ? e.message : String(e);
 			const durationMs = performance.now() - t0;

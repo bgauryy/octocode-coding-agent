@@ -14,7 +14,7 @@ const BACKGROUND_OUTPUT = Type.Object({
 	job: Type.String({ description: "Job id, for `/jobs kill <id>`" }),
 	pid: Type.Number({ description: "Process group leader" }),
 	log: Type.String({ description: "Log file with the combined output" }),
-	joined: Type.Optional(Type.Boolean({ description: "true: an identical job already ran, so nothing was started" })),
+	joined: Type.Optional(Type.Boolean({ description: "true: joined an identical running job" })),
 	verification: Type.Optional(verificationSchema),
 });
 
@@ -57,12 +57,12 @@ export const bashParameters = Type.Object({
 	),
 	fresh: Type.Optional(
 		Type.Boolean({
-			description: "Background: restart a running identical job",
+			description: "Background: start a separate copy",
 		}),
 	),
 	wake: Type.Optional(
 		Type.Boolean({
-			description: "Background: false: only a failure wakes you",
+			description: "Background: false wakes only on failure",
 		}),
 	),
 	verify: Type.Optional(

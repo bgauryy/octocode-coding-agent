@@ -4,6 +4,7 @@ import { sha256 } from "@octocodeai/octocode-common/atomic-file";
 import { type AgentDb, type JobRow, jobs, transactionWhenReady } from "../../../../../db/src/api.ts";
 import { registeredWorkspaceDb, workspaceDb } from "../../../storage/workspace-database.ts";
 import { ownerAlive } from "../../shared/job-standing.ts";
+import type { ShellSettings } from "./shell.ts";
 import type { BashJob, JobExit } from "./types.ts";
 
 /**
@@ -30,9 +31,29 @@ function normalizeCommand(command: string): string {
 	return out;
 }
 
-/** What two background starts must share to be one run: the workspace, the folder and the normalized command. */
-const joinKey = (workspaceId: string, cwd: string, command: string): string =>
-	sha256(JSON.stringify([workspaceId, path.resolve(cwd), normalizeCommand(command)]));
+/** Settings that change the meaning or permissions of the command, never the foreground display settings. */
+export interface JobExecution extends Pick<ShellSettings, "type" | "shellPath" | "commandPrefix"> {
+	unsandboxed?: boolean;
+	unchecked?: boolean;
+}
+
+function joinKey(workspaceId: string, cwd: string, command: string, execution: JobExecution = {}): string {
+	// Bash whitespace normalization does not apply to PowerShell quoting or the body of a here-document.
+	const type = execution.type ?? "bash";
+	const script = type === "bash" && !command.includes("\n") ? normalizeCommand(command) : command;
+	return sha256(
+		JSON.stringify([
+			workspaceId,
+			path.resolve(cwd),
+			script,
+			type,
+			execution.shellPath,
+			execution.commandPrefix,
+			execution.unsandboxed ?? false,
+			execution.unchecked ?? false,
+		]),
+	);
+}
 
 /**
  * The background jobs of every session of this host as rows (`jobs` table), written when a job starts and ended. A row
@@ -51,7 +72,7 @@ export class JobLedger {
 	}
 
 	/** Records a job that just started, waiting asynchronously if another process holds the write lock. */
-	async record(job: BashJob, agent: string | undefined): Promise<void> {
+	async record(job: BashJob, agent: string | undefined, execution?: JobExecution): Promise<void> {
 		const { agent: db, workspace } = workspaceDb(job.cwd, this.env);
 		this.recorded.set(job.id, db);
 		await transactionWhenReady(db, () => {
@@ -63,7 +84,7 @@ export class JobLedger {
 				...(job.item ? { item: job.item } : {}),
 				command: job.command,
 				cwd: job.cwd,
-				key: joinKey(workspace.id, job.cwd, job.command),
+				key: joinKey(workspace.id, job.cwd, job.command, execution),
 				pid: job.pid,
 				host: os.hostname(),
 				log: job.log,
@@ -82,9 +103,11 @@ export class JobLedger {
 	}
 
 	/** The oldest running job with this workspace, folder and command whose owner is alive, if any. */
-	joinable(cwd: string, command: string): JobRow | undefined {
+	joinable(cwd: string, command: string, execution?: JobExecution): JobRow | undefined {
 		const { agent: db, workspace } = workspaceDb(cwd, this.env);
-		return jobs.runningByKey(db.db, workspace.id, joinKey(workspace.id, cwd, command)).find((row) => ownerAlive(row));
+		return jobs
+			.runningByKey(db.db, workspace.id, joinKey(workspace.id, cwd, command, execution))
+			.find((row) => ownerAlive(row));
 	}
 
 	/** The file holding `row`; undefined when its workspace is no longer registered. */

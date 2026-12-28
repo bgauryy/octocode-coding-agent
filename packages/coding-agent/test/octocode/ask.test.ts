@@ -250,6 +250,21 @@ describe("askUser tool", () => {
 		expect(four.content[0].text).toContain("(Not asked: 4 options past the first 4.)");
 	});
 
+	it.each(["choice", "multi"] as const)("requires usable options for explicit %s questions", async (type) => {
+		const ctx = fakeCtx({ cwd: ".", mode: "rpc" });
+		for (const options of [
+			undefined,
+			[],
+			[{ label: "Other", description: "write in" }],
+			[{ label: " ", description: "no label" }],
+		]) {
+			const questions = [{ type, question: "Choose?", options }];
+			await expect(tool.execute("c", { questions }, undefined, undefined, ctx)).rejects.toThrow(
+				/needs 2-4 distinct options/,
+			);
+		}
+	});
+
 	it("drops only a bare write-in option and refuses a lone option", async () => {
 		const ctx = () =>
 			fakeCtx({ cwd: ".", mode: "rpc", ui: { selects: ["2. Other tools only — why Other tools only"] } });

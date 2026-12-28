@@ -1,1 +1,1 @@
-Summarize older turns to free context when this reply ends; the task resumes from the summary, so end the reply after calling it.
+Queue a summary to free context. Once queued, end the reply with a one-line status. Work resumes from the summary.

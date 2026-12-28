@@ -66,7 +66,7 @@ const plan = (declared: Declared) =>
 	);
 
 /** This folder calls `backlogPlan`, as another session in it would. */
-function folderUsesWeb(): void {
+function recordPlanUse(): void {
 	new RecentUseRecorder(() => path.join(agentDir, "tool-use.json")).record(cwd, "native/backlogPlan");
 }
 
@@ -144,7 +144,7 @@ describe("deferred native tools across a session's starts", () => {
 		expect(plan(first)).toBeDefined();
 		expect(JSON.stringify(plan(first))).toContain("reason");
 
-		folderUsesWeb();
+		recordPlanUse();
 
 		await runtime.switchSession(file);
 		await rebind();
@@ -173,12 +173,17 @@ describe("deferred native tools across a session's starts", () => {
 	}, 120_000);
 
 	it("lets a pin or a setting other than recent decide, on a new session and on resume", async () => {
-		// Only the full form carries field notes; the deferred form keeps names and types.
-		const direct = (declared: Declared) => JSON.stringify(plan(declared)?.parameters).includes('"description"');
+		// Both forms document items for a first call. Only the full one describes op too.
+		const direct = (declared: Declared) => {
+			const parameters = plan(declared)?.parameters;
+			expect(parameters).toHaveProperty("properties.items.description", expect.any(String));
+			expect(parameters).toHaveProperty("properties.op");
+			return Boolean((parameters as { properties: { op: { description?: string } } }).properties.op.description);
+		};
+		recordPlanUse();
 		await runtime.newSession();
 		await rebind();
 		const recent = await ask();
-		// The folder called `backlogPlan` in the test above: declared in full.
 		expect(direct(recent)).toBe(true);
 		const file = runtime.session.sessionFile!;
 
@@ -198,7 +203,14 @@ describe("deferred native tools across a session's starts", () => {
 		// The pin still decides `backlogPlan`; the setting declares the other deferrable tools in full.
 		expect(direct(all)).toBe(false);
 		const tools = JSON.parse(all.tools) as Array<{ name: string; parameters: unknown }>;
-		for (const name of ["archive", "models"])
-			expect(JSON.stringify(tools.find((tool) => tool.name === name)?.parameters)).toContain('"description"');
+		// Check fields beyond the first-call hints (archive.limit and models.check).
+		for (const [name, field] of [
+			["archive", "cursor"],
+			["models", "routes"],
+		] as const)
+			expect(tools.find((tool) => tool.name === name)?.parameters).toHaveProperty(
+				`properties.${field}.description`,
+				expect.any(String),
+			);
 	}, 120_000);
 });

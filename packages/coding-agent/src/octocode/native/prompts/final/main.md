@@ -171,55 +171,55 @@ Narrow output, logs, JSON and git (not source) before reading: names and counts 
 Runners: count failures (vitest `×`, `N failed`), not lines. Name output caps before claiming absence.
 ```
 
-Schema: `{"type":"object","required":["command","reason"],"properties":{"reason":{"type":"string"},"type":{"type":"string","enum":["bash","powershell"],"description":"Default: configured shell"},"command":{"type":"string","description":"Command"},"timeout":{"type":"number","description":"Seconds before stop (max 3600; foreground waits <=600s, then backgrounds). Unset: never stopped"},"maxOutputTokens":{"type":"number","description":"Result token budget (~4 bytes each, min 100); never raises the byte budget; full output is saved"},"background":{"type":"boolean","description":"true: return at once"},"fresh":{"type":"boolean","description":"Background: restart a running identical job"},"wake":{"type":"boolean","description":"Background: false: only a failure wakes you"},"verify":{"type":"boolean","description":"Record verification of current edits"},"sandbox":{"type":"boolean","description":"false: run unsandboxed after a refusal; asks the user"},"item":{"type":"string","description":"Background: the item (B<n>) it serves"}}}`
+Schema: `{"type":"object","required":["command","reason"],"properties":{"reason":{"type":"string"},"type":{"type":"string","enum":["bash","powershell"],"description":"Default: configured shell"},"command":{"type":"string","description":"Command"},"timeout":{"type":"number","description":"Seconds before stop (max 3600; foreground waits <=600s, then backgrounds). Unset: never stopped"},"maxOutputTokens":{"type":"number","description":"Result token budget (~4 bytes each, min 100); never raises the byte budget; full output is saved"},"background":{"type":"boolean","description":"true: return at once"},"fresh":{"type":"boolean","description":"Background: start a separate copy"},"wake":{"type":"boolean","description":"Background: false wakes only on failure"},"verify":{"type":"boolean","description":"Record verification of current edits"},"sandbox":{"type":"boolean","description":"false: run unsandboxed after a refusal; asks the user"},"item":{"type":"string","description":"Background: the item (B<n>) it serves"}}}`
 
 ### file
 
 ```text
-One of `queries` or `patch`; exact replacements: `edit`. Queries continue after errors; a patch checks all changes first and stops on failure. /rewind restores.
+One of `queries` or `patch`. Read before overwrite. Queries continue on error. Patches precheck all, then stop on error. For replacements use `edit`.
 ```
 
-Schema: `{"type":"object","required":["reason"],"properties":{"reason":{"type":"string"},"queries":{"type":"array","items":{"type":"object","required":["type","path"],"properties":{"reason":{"type":"string","description":"Only if not the call's reason"},"type":{"type":"string","enum":["write","delete"],"description":"write: create/replace (read an existing file first); delete"},"path":{"type":"string","description":"File path"},"content":{"type":"string","description":"write: complete file content"},"fromAttachment":{"type":"string","description":"write: SHA-256 of team mail"}}}},"patch":{"type":"string","description":"Codex apply_patch text"},"mainGoal":{"type":"string","description":"Larger goal; kept in history"}}}`
+Schema: `{"type":"object","required":["reason"],"properties":{"reason":{"type":"string"},"queries":{"type":"array","items":{"type":"object","required":["type","path"],"properties":{"reason":{"type":"string","description":"Only if not the call's reason"},"type":{"type":"string","enum":["write","delete"],"description":"write: content or fromAttachment. delete: path only"},"path":{"type":"string","description":"File path"},"content":{"type":"string","description":"write: complete file content"},"fromAttachment":{"type":"string","description":"write: SHA-256 of team mail"}}}},"patch":{"type":"string","description":"Codex apply_patch text"},"mainGoal":{"type":"string","description":"Larger goal; kept in history"}}}`
 
 ### edit
 
 ```text
-Replace text in files you have inspected. A file's edits [{oldText,newText}] match the file before the call. Use unique oldText, replaceAll for every match, or line+sourceSha256 to disambiguate. Whole-file writes and patches: file. /rewind restores.
+Read first. Group edits by file against the original. Match unique oldText, use replaceAll or anchor a line. For patches use file.
 ```
 
-Schema: `{"type":"object","required":["queries","reason"],"properties":{"reason":{"type":"string"},"queries":{"type":"array","items":{"type":"object","required":["path","edits"],"properties":{"reason":{"type":"string","description":"Only if not the call's reason"},"path":{"type":"string","description":"File path"},"edits":{"type":"array","items":{"type":"object","required":["oldText","newText"],"properties":{"oldText":{"type":"string","description":"Exact; unique unless replaceAll; re-read after any edit"},"newText":{"type":"string"},"line":{"type":"integer","description":"1-based; oldText is that whole line; sourceSha256 from a full read or write"},"sourceSha256":{"type":"string"},"replaceAll":{"type":"boolean"}}},"description":"Non-overlapping"}}}},"mainGoal":{"type":"string","description":"Larger goal; kept in history"}}}`
+Schema: `{"type":"object","required":["queries","reason"],"properties":{"reason":{"type":"string"},"queries":{"type":"array","items":{"type":"object","required":["path","edits"],"properties":{"reason":{"type":"string","description":"Only if not the call's reason"},"path":{"type":"string","description":"File path"},"edits":{"type":"array","items":{"type":"object","required":["oldText","newText"],"properties":{"oldText":{"type":"string","description":"Exact text to replace"},"newText":{"type":"string"},"line":{"type":"integer","description":"Whole line of oldText, 1-based. Requires sourceSha256"},"sourceSha256":{"type":"string","description":"With line only. Digest from full read or write"},"replaceAll":{"type":"boolean","description":"Every match. Omit line and sourceSha256"}}},"description":"Non-overlapping"}}}},"mainGoal":{"type":"string","description":"Larger goal; kept in history"}}}`
 
 ### web
 
 ```text
-Give exactly one of url (fetch a public HTTP(S) page) or query (search); not for repository files. Returns text, JSON, images (PNG/JPEG/GIF/WebP, SVG as XML; large ones with the saved path) or the next URL of a cross-host redirect. JavaScript stays off.
+Use exactly one of url (public HTTP/S fetch) or query (search). Returns text, JSON, images or the next cross-host redirect URL. JavaScript stays off.
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"url":{"type":"string"},"query":{"type":"string"},"maxResults":{"type":"integer"},"maxChars":{"type":"integer"}},"required":["reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"url":{"type":"string"},"query":{"type":"string"},"maxResults":{"type":"integer","description":"query only, 1–20 hits, default 8"},"maxChars":{"type":"integer"}},"required":["reason"]}`
 
 ### mcp
 
 ```text
-list: server status and errors. tools: tool list, or one tool's full schema when named (check it after invalid arguments). resources: resources and URI templates; read: a resource link, with its server and URI. restart: reconnect a failed server (cooldown 10s). stop: disconnect.
+Use list for server status, tools for schemas without execution. Omit server for native tools. Use resources to find URIs for read. restart reconnects (10s cooldown). stop disconnects this session.
 ```
 
-Schema: `{"type":"object","required":["intent","reason"],"properties":{"reason":{"type":"string"},"intent":{"type":"string","enum":["list","tools","resources","read","restart","stop"]},"server":{"type":"string","description":"Needed for server operations; omit for list or native tools."},"tool":{"type":"string","description":"tools: name for schema"},"uri":{"type":"string","description":"read: resource uri"}}}`
+Schema: `{"type":"object","required":["intent","reason"],"properties":{"reason":{"type":"string"},"intent":{"type":"string","enum":["list","tools","resources","read","restart","stop"]},"server":{"type":"string","description":"Required except for list or native tools"},"tool":{"type":"string","description":"tools only. Name for full schema"},"uri":{"type":"string","description":"read only. Exact resource URI"}}}`
 
 ### notify
 
 ```text
-Timer or event notices (jobs/children wake unasked). set: after, every, cron. on: event + filter (agent.ended agent; item.state ref, state or items:[B12]; item.changed ref|epic|path, change; peer.landed ref, path, agent; path.unlocked path; machine.load perCoreBelow|perCoreAbove, for; check.result command, check). Batch: items:[entries]. list; off: id.
+Timer or event notices (jobs/children wake unasked). set: after, every, cron. on: event + filter (agent.ended agent; item.state ref, state or items:[B12]; item.changed ref|epic|path, change; peer.landed ref, path, agent; path.unlocked path; machine.load perCoreBelow|perCoreAbove, for; check.result command, check). Batch: items:[entries]. list; off: id or all.
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"op":{"type":"string","enum":["set","on","off","list"]},"note":{"type":"string"},"after":{"type":"number"},"every":{"type":"number"},"event":{"type":"string","enum":["agent.ended","item.state","item.changed","peer.landed","path.unlocked","machine.load","check.result"]},"filter":{"type":"object","properties":{"ref":{"type":"string"},"state":{"type":"string"},"path":{"type":"string"},"agent":{"type":"string"},"epic":{"type":"string"},"change":{"type":"string"},"command":{"type":"string"},"perCoreBelow":{"type":"number"},"perCoreAbove":{"type":"number"},"for":{"type":"integer"}},"additionalProperties":false},"check":{"type":"string"},"cron":{"type":"string"},"tz":{"type":"string"},"once":{"type":"boolean"},"maxRuns":{"type":"integer"},"deadline":{"type":"number"},"id":{"type":"integer"},"all":{"type":"boolean"},"items":{"type":"array"}},"required":["op","reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"op":{"type":"string","enum":["set","on","off","list"]},"note":{"type":"string"},"after":{"type":"number"},"every":{"type":"number","description":"set: repeat every N seconds (min 30); on: check interval (min 5)"},"event":{"type":"string","enum":["agent.ended","item.state","item.changed","peer.landed","path.unlocked","machine.load","check.result"]},"filter":{"type":"object","properties":{"ref":{"type":"string"},"state":{"type":"string"},"path":{"type":"string"},"agent":{"type":"string"},"epic":{"type":"string"},"change":{"type":"string"},"command":{"type":"string"},"perCoreBelow":{"type":"number"},"perCoreAbove":{"type":"number"},"for":{"type":"integer"}},"additionalProperties":false},"check":{"type":"string"},"cron":{"type":"string"},"tz":{"type":"string"},"once":{"type":"boolean"},"maxRuns":{"type":"integer"},"deadline":{"type":"number"},"id":{"type":"integer"},"all":{"type":"boolean"},"items":{"type":"array"}},"required":["op","reason"]}`
 
 ### backlog
 
 ```text
-Item work; create/list: backlogPlan.
+Get by id. Add/list in backlogPlan.
 ```
 
-Schema: `{"type":"object","required":["op","reason"],"properties":{"reason":{"type":"string"},"op":{"type":"string","enum":["get","claim","note","done","close","step"],"description":"step/done: finish; close: unneeded"},"id":{"type":"string","description":"B12/T12; get: many"},"note":{"type":"string","description":"evidence"},"stage":{"type":"string","enum":["start","done"],"description":"step: start or done"},"callback":{"type":"object","required":["phase","index"],"properties":{"phase":{"type":"string","enum":["before","after"]},"index":{"type":"integer"}},"additionalProperties":false,"description":"step: ack"},"why":{"type":"string","description":"claim: if unset"},"goal":{"type":"string","description":"claim: checkable"},"completion":{"type":"object","required":["summary","verification"],"properties":{"summary":{"type":"string"},"verification":{"type":"string"},"files":{"type":"array","items":{"type":"string"}},"receipt":{"type":"string"}},"additionalProperties":false,"description":"done: result"},"close":{"type":"object","required":["kind","text"],"properties":{"kind":{"type":"string","enum":["obsolete","duplicate","wont_do"]},"text":{"type":"string"},"of":{"type":"string"}},"additionalProperties":false,"description":"close: why"},"limit":{"type":"integer","description":"get: notes/page"},"offset":{"type":"integer","description":"get: page start"},"changes":{"type":"boolean","description":"get: changes"},"version":{"type":"integer","description":"seen version"},"items":{"type":"array","items":{"type":"object"},"description":"Batch entries"}},"additionalProperties":false}`
+Schema: `{"type":"object","required":["op","reason"],"properties":{"reason":{"type":"string"},"op":{"type":"string","enum":["get","claim","note","done","close","step"],"description":"step/done: finish; close: unneeded"},"id":{"type":"string","description":"B12/T12; get: B1,B2"},"note":{"type":"string","description":"evidence"},"stage":{"type":"string","enum":["start","done"],"description":"step: start or done"},"callback":{"type":"object","required":["phase","index"],"properties":{"phase":{"type":"string","enum":["before","after"]},"index":{"type":"integer"}},"additionalProperties":false,"description":"step: ack"},"why":{"type":"string","description":"claim: if unset"},"goal":{"type":"string","description":"claim: checkable"},"completion":{"type":"object","required":["summary","verification"],"properties":{"summary":{"type":"string"},"verification":{"type":"string"},"files":{"type":"array","items":{"type":"string"}},"receipt":{"type":"string"}},"additionalProperties":false,"description":"done: result"},"close":{"type":"object","required":["kind","text"],"properties":{"kind":{"type":"string","enum":["obsolete","duplicate","wont_do"]},"text":{"type":"string"},"of":{"type":"string"}},"additionalProperties":false,"description":"close: why"},"limit":{"type":"integer","description":"get: notes/page"},"offset":{"type":"integer","description":"get: page start"},"changes":{"type":"boolean","description":"get: changes"},"version":{"type":"integer","description":"seen version"},"items":{"type":"array","items":{"type":"object"},"description":"Writes only; one entry per item"}},"additionalProperties":false}`
 
 ### backlogPlan
 
@@ -227,15 +227,15 @@ Schema: `{"type":"object","required":["op","reason"],"properties":{"reason":{"ty
 add/edit use items: [{title, goal, why, parentId?, steps?}] or [{id, priority: "p0"-"p3"}]. list/stat filters (states, query, underEpic, touchingPaths, ofType) go top-level, never in items. Item work: backlog.
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"op":{"type":"string","enum":["add","edit","list","stat"]},"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"version":{"type":"integer"},"title":{"type":"string"},"goal":{"type":"string"},"why":{"type":"string"},"type":{"type":"string","enum":["epic","feature","bug","research"]},"parentId":{"anyOf":[{"type":"string"},{"type":"null"}]},"dependsOn":{"type":"array","items":{"type":"string"}},"paths":{"type":"array","items":{"type":"string"}},"evidence":{"type":"array","items":{"type":"string"}},"plan":{"type":"string"},"priority":{"type":"string","enum":["p0","p1","p2","p3"]},"tags":{"type":"array","items":{"type":"string"}},"from":{"type":"string"},"links":{"type":"array","items":{"type":"object","properties":{"relation":{"type":"string","enum":["related","derived_from","evidence","output"]},"target":{"type":"string"},"resource":{"type":"object"}},"additionalProperties":false,"required":["relation"]}},"state":{"type":"string","enum":["backlog","todo","ongoing"]},"note":{"type":"string"},"size":{"type":"string","enum":["quick","standard"]},"steps":{"type":"array","items":{"type":"object","properties":{"goal":{"type":"string"},"callbacks":{"type":"object"}},"additionalProperties":false,"required":["goal"]}},"completion":{"type":"object"}},"additionalProperties":false}},"states":{"type":"array","items":{"type":"string","enum":["backlog","todo","ongoing","done","closed"]}},"query":{"type":"string"},"ids":{"type":"array","items":{"type":"string"}},"ofType":{"type":"string","enum":["epic","feature","bug","research"]},"underEpic":{"type":"string"},"touchingPaths":{"type":"array","items":{"type":"string"}},"blocked":{"type":"boolean"},"sort":{"type":"string","enum":["board","updated","created"]},"limit":{"type":"integer"},"offset":{"type":"integer"}},"required":["op","reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"op":{"type":"string","enum":["add","edit","list","stat"]},"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"version":{"type":"integer"},"title":{"type":"string"},"goal":{"type":"string"},"why":{"type":"string"},"type":{"type":"string","enum":["epic","feature","bug","research"]},"parentId":{"anyOf":[{"type":"string"},{"type":"null"}]},"dependsOn":{"type":"array","items":{"type":"string"}},"paths":{"type":"array","items":{"type":"string"}},"evidence":{"type":"array","items":{"type":"string"}},"plan":{"type":"string"},"priority":{"type":"string","enum":["p0","p1","p2","p3"]},"tags":{"type":"array","items":{"type":"string"}},"from":{"type":"string"},"links":{"type":"array","items":{"type":"object","properties":{"relation":{"type":"string","enum":["related","derived_from","evidence","output"]},"target":{"type":"string"},"resource":{"type":"object"}},"additionalProperties":false,"required":["relation"]}},"state":{"type":"string","enum":["backlog","todo","ongoing"]},"note":{"type":"string"},"size":{"type":"string","enum":["quick","standard"]},"steps":{"type":"array","items":{"type":"object","properties":{"goal":{"type":"string"},"callbacks":{"type":"object"}},"additionalProperties":false,"required":["goal"]}},"completion":{"type":"object"}},"additionalProperties":false},"description":"applied one by one"},"states":{"type":"array","items":{"type":"string","enum":["backlog","todo","ongoing","done","closed"]}},"query":{"type":"string"},"ids":{"type":"array","items":{"type":"string"}},"ofType":{"type":"string","enum":["epic","feature","bug","research"]},"underEpic":{"type":"string"},"touchingPaths":{"type":"array","items":{"type":"string"}},"blocked":{"type":"boolean"},"sort":{"type":"string","enum":["board","updated","created"]},"limit":{"type":"integer"},"offset":{"type":"integer"}},"required":["op","reason"]}`
 
 ### memory
 
 ```text
-Saved notes (archive: past sessions). Search before planning, research or re-deciding. Update near-duplicates; global/pinned ask user. Batch set/delete: items [{title, body, kind?, scope?}] or [{id}].
+Search saved notes before planning or re-deciding. Use get for a full note, archive for past sessions. Subagents read only.
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"op":{"type":"string","enum":["search","get","list","set","delete"]},"id":{"type":"string"},"query":{"type":"string"},"keywords":{"type":"string"},"scope":{"type":"string","enum":["session","workspace","project","global","all"]},"title":{"type":"string"},"body":{"type":"string"},"sources":{"type":"array","items":{"type":"string"}},"kind":{"type":"string","enum":["preference","fact","decision","gotcha","procedure","reference"]},"pinned":{"type":"boolean"},"limit":{"type":"integer"},"cursor":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}},"items":{"type":"array"}},"required":["op","reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"op":{"type":"string","enum":["search","get","list","set","delete"],"description":"set adds by title, updates by id. Merge near-duplicates. delete needs id. Global/pinned ask user."},"id":{"type":"string"},"query":{"type":"string"},"keywords":{"type":"string"},"scope":{"type":"string","enum":["session","workspace","project","global","all"]},"title":{"type":"string"},"body":{"type":"string"},"sources":{"type":"array","items":{"type":"string"}},"kind":{"type":"string","enum":["preference","fact","decision","gotcha","procedure","reference"]},"pinned":{"type":"boolean"},"limit":{"type":"integer"},"cursor":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}},"items":{"type":"array","description":"Batch set [{title, body?, scope?}] or delete [{id}]. Share op and reason."}},"required":["op","reason"]}`
 
 ### askUser
 
@@ -243,15 +243,15 @@ Schema: `{"type":"object","properties":{"reason":{"type":"string"},"op":{"type":
 Ask for decisions, approvals or facts; answers arrive this turn. Up to 4 questions ({question, header?, options?, type?}); choices take 2-4 options ({label, description}), first ' (Recommended)', write-in automatic. Timeout: routine only.
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"forward":{"type":"number"},"timeout":{"type":"integer"},"questions":{"type":"array","items":{"type":"object","properties":{"question":{"type":"string"},"header":{"type":"string"},"options":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"description":{"type":"string"}},"required":["label","description"]}},"type":{"type":"string","enum":["text","choice","multi"]}},"required":["question"]}}},"required":["questions","reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"forward":{"type":"number"},"timeout":{"type":"integer","description":"Routine only, each recommends an option: 1–3600 s; omit to wait"},"questions":{"type":"array","items":{"type":"object","properties":{"question":{"type":"string"},"header":{"type":"string"},"options":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"description":{"type":"string"}},"required":["label","description"]}},"type":{"type":"string","enum":["text","choice","multi"]}},"required":["question"]}}},"required":["questions","reason"]}`
 
 ### agent
 
 ```text
-Delegate a self-contained task (fresh by default; fork copies chat). Foreground returns the report (a handover id after ~15s); background returns id (report later). Limit: 6 process (64 pooled); extras queue. Also accepted: skills, servers, after, resultSchema, hooks, cache, forkAt; a rejected call returns their schema.
+Delegate a task (fresh unless fork copies chat). Foreground returns the report (a handover id after ~15s); background returns id (report later). Limit: 6 process (64 pooled); extras queue. Also accepted: skills, servers, after, resultSchema, hooks, cache, forkAt; a rejected call returns their schema.
 ```
 
-Schema: `{"type":"object","required":["reason"],"properties":{"reason":{"type":"string"},"goal":{"type":"string","description":"Verb phrase, ~48 chars; required when new, unless item names one (its title)"},"task":{"type":"string","description":"Brief: goal, done proof, files, missing facts"},"item":{"type":"string","description":"Backlog item updated; claimed if free"},"resume":{"type":"string","description":"Resume finished/stopped id"},"profile":{"type":"string","description":"Profile (default: general)"},"model":{"type":"string","description":"provider/id, id, small|medium|large[:off|minimal|low|medium|high|xhigh|max] (default: profile/medium)"},"maxRequests":{"type":"integer","description":"Soft request cap <= profile (default 160; hard 1.5×)"},"background":{"type":"boolean"},"fork":{"type":"boolean","description":"true: copy current chat (costly)"},"isolate":{"type":"string","enum":["worktree","copy"],"description":"worktree: HEAD worktree (coordinate merge); copy: working tree"},"paths":{"type":"array","items":{"type":"string"},"description":"Paths reserved until report"},"tasks":{"type":"array","items":{"type":"object"},"description":"Several; each needs task, overrides top-level fields"}}}`
+Schema: `{"type":"object","required":["reason"],"properties":{"reason":{"type":"string"},"goal":{"type":"string","description":"Verb phrase, ~48 chars; required when new, unless item names one (its title)"},"task":{"type":"string","description":"Brief: goal, done proof, files, missing facts"},"item":{"type":"string","description":"Backlog item updated; claimed if free"},"resume":{"type":"string","description":"Resume finished/stopped id"},"profile":{"type":"string","description":"Profile (default: general)"},"model":{"type":"string","description":"provider/id, id, small|medium|large[:off|minimal|low|medium|high|xhigh|max] (default: profile/medium)"},"maxRequests":{"type":"integer","description":"Positive soft cap ≤ profile (default 160, hard 1.5×)"},"background":{"type":"boolean"},"fork":{"type":"boolean","description":"true: copy current chat (costly)"},"isolate":{"type":"string","enum":["worktree","copy"],"description":"worktree: HEAD worktree (coordinate merge); copy: working tree"},"paths":{"type":"array","items":{"type":"string"},"description":"Paths reserved until report"},"tasks":{"type":"array","items":{"type":"object"},"description":"Several; each needs task, overrides top-level fields"}}}`
 
 ### coordinate
 
@@ -259,31 +259,31 @@ Schema: `{"type":"object","required":["reason"],"properties":{"reason":{"type":"
 List teammates and reserve files (blocks conflicting edits and parsed bash writes; script runs are refused while a peer holds a lock). Worktrees share a team (`· worktree <dir>`); locks, `changes`, scratch are per worktree. Also accepted: branch, requests, goal, since, limit; a rejected call returns their schema.
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"action":{"type":"string","enum":["list","join","leave","lock","unlock","stop","merge","discard","grant","changes"]},"id":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}}},"required":["action","reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"action":{"type":"string","enum":["list","join","leave","lock","unlock","stop","merge","discard","grant","changes"]},"id":{"type":"string"},"paths":{"type":"array","items":{"type":"string"},"description":"lock/unlock: files or \"dir/\"; changes: only under these"}},"required":["action","reason"]}`
 
 ### sendMessage
 
 ```text
-Queue steering, questions or evidence to your parent, children or same-lead peers (roots reach each other). Resumes a finished non-isolated or lingering child (siblings via coordinator). Also accepted: attach, forward, callback; a rejected call returns their schema.
+Send questions, evidence or steering to teammates. Can resume a finished non-isolated or lingering child. Check partial delivery before retrying. Also accepted: attach, forward, callback; a rejected call returns their schema.
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"to":{"type":"array","items":{"type":"string"},"description":"Agent id, role, process name, \"parent\", \"all\" or \"coordinator\" (linked worktree -> main checkout); other teams via leads; omit with replyTo"},"message":{"type":"string"},"item":{"type":"string","description":"Backlog item for child `to` (claimed if free)"},"replyRequired":{"type":"boolean","description":"true: wake recipients for an answer; else FYI"},"delivery":{"type":"string","enum":["next","wake","interrupt"],"description":"wake (parent/child default): wake idle; next: next step; interrupt: stop step"},"replyTo":{"type":"integer","description":"Message # answered; closes its ask"}},"required":["reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"to":{"type":"array","items":{"type":"string"},"description":"Agent ID, role, process, \"parent\", \"all\" or \"coordinator\" (main checkout). Omit with replyTo."},"message":{"type":"string","description":"Text to send. Optional with forward."},"item":{"type":"string","description":"Backlog item for child `to` (claimed if free)"},"replyRequired":{"type":"boolean","description":"true: wake recipients for an answer; else FYI"},"delivery":{"type":"string","enum":["next","wake","interrupt"],"description":"wake (parent/child default): wake idle; next: next step; interrupt: stop step"},"replyTo":{"type":"integer","description":"Message # answered; closes its ask"}},"required":["reason"]}`
 
 ### compact
 
 ```text
-Summarize older turns to free context when this reply ends; the task resumes from the summary, so end the reply after calling it.
+Queue a summary to free context. Once queued, end the reply with a one-line status. Work resumes from the summary.
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"focus":{"type":"string"}},"required":["reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"focus":{"type":"string","description":"Next step, questions, files (≤16000 chars)"}},"required":["reason"]}`
 
 ### codemode
 
 ```text
-JavaScript with async `fs.read|readJson|list|exists` (workspace), `await tools.<name>(args)` (full names, `ALL_TOOLS`), `print`, `json(r)` (unwrap MCP), `paged(name,args,max)` (follow `next`), `describe(name)`/`search(words)` (schemas), `blocks()`. For loops, fan-out, filtering; one call: use the tool; builds: `bash`.
+JavaScript with async `fs.read|readJson|list|exists` (workspace), `await tools.<name>(args)` (full names, `ALL_TOOLS`), `print`, `json(r)` (unwrap MCP), `paged(name,args,max)` (follow `next`), `describe(name)`/`search(words)` (schemas), `blocks()`. For loops and filtering. Use `bash` for builds.
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"code":{"type":"string"},"input":{},"use":{"type":"array","items":{"type":"string"}},"save_as":{"type":"string"},"description":{"type":"string"},"timeout_ms":{"type":"integer"}},"required":["code","reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"code":{"type":"string"},"input":{},"use":{"type":"array","items":{"type":"string"}},"save_as":{"type":"string","description":"Save on success: lowercase-first JS name, ≤40 chars"},"description":{"type":"string"},"timeout_ms":{"type":"integer"}},"required":["code","reason"]}`
 
 ### skill
 
@@ -294,6 +294,6 @@ Skills, as `path: description`:
 {{SKILLS_LIST}}
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"names":{"type":"array","items":{"type":"string"}}},"required":["names","reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"names":{"type":"array","items":{"type":"string"},"description":"Listed skill names or paths."}},"required":["names","reason"]}`
 
 ### {{MCP_TOOLS}}

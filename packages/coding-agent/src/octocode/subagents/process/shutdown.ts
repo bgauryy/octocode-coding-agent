@@ -23,7 +23,7 @@ export class ChildShutdown {
 	}
 
 	private capture(): Promise<ProcessRow[]> {
-		return (this.snapshot ??= descendantRows(this.options.child.pid));
+		return (this.snapshot ??= descendantRows(this.options.child.pid, false, { retryUnavailable: true }));
 	}
 
 	async closeInput(): Promise<void> {

@@ -111,6 +111,30 @@ describe("agent identity on the team", () => {
 		]);
 	});
 
+	it("merges exactly one nonblank target and rejects ambiguous input before either callback", async () => {
+		const fake = fakeHost();
+		const team = new Team(fake.api, { OCTOCODE_AGENT_DB: path.join(tmp(), "team.sqlite") });
+		const calls: string[] = [];
+		const merge = (kind: string) => async (target: string) => {
+			calls.push(`${kind}:${target}`);
+			return { ok: true, text: "merged" };
+		};
+		registerCollab(fake.api, team, {
+			stopAgent: () => undefined,
+			mergeAgent: merge("child"),
+			mergeBranch: merge("branch"),
+		});
+		const ctx = fakeCtx({ cwd: dir() });
+		const tool = fake.tools.get("coordinate");
+		const run = (target: object) => tool.execute("merge", { action: "merge", ...target }, undefined, undefined, ctx);
+		for (const target of [{}, { id: " " }, { branch: "" }, { id: "kid", branch: "topic" }, { branch: "", id: "kid" }])
+			await expect(run(target)).rejects.toThrow(/exactly one target/);
+		expect(calls).toEqual([]);
+		await run({ id: " kid " });
+		await run({ branch: " topic " });
+		expect(calls).toEqual(["child:kid", "branch:topic"]);
+	});
+
 	it("refuses a blank coordinate join goal and accepts a long one whole", async () => {
 		const fake = fakeHost();
 		const team = new Team(fake.api, { OCTOCODE_AGENT_DB: path.join(tmp(), "team.sqlite") });
