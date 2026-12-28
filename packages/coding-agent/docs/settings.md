@@ -153,6 +153,7 @@ See [packages](packages.md), [skills](skills.md), [plugins](plugins.md) and [hoo
 | `quietStartup` | `boolean \| "header"` | `false` | When true, hide all startup output. When "header", keep only the startup header. |
 | `collapseChangelog` | boolean | `false` | Show the condensed changelog after update; use /changelog for the full changelog. |
 | `terminal` | object |  | Terminal rendering. See [Terminal images](configuration.md#terminal-images) and [Reduced motion](configuration.md#reduced-motion). |
+| `terminal.nextSteps` | boolean | `true` | Auto suggestions in trusted terminal chat. Off removes the suggestion tool. On allows one extra model request if a substantial reply lacks drafts. Global only. |
 | `terminal.showImages` | boolean | `true` | Show images when the terminal supports them. |
 | `terminal.imageWidthCells` | number | `60` | Preferred inline image width in terminal cells. |
 | `terminal.clearOnShrink` | boolean | `false` | Clear empty rows when content shrinks. |

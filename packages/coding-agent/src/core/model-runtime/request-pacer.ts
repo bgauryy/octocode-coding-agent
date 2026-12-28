@@ -40,8 +40,10 @@ export interface PaceOptions {
 	/** Names the provider in a wait report and a refusal. */
 	provider: string;
 	signal?: AbortSignal;
-	/** `background` (cache warming) is shed rather than delayed. */
+	/** Background requests preserve the last slot for interactive work. */
 	requestPriority?: RequestPriority;
+	/** Allow a background request to wait for spare local capacity. Off by default. */
+	backgroundWaitMs?: number;
 	/** The user set the limit, so a limit header does not replace it. */
 	explicit?: boolean;
 	/** The most a server-imposed block may make the request wait (default 60 s; 0: no limit). */
@@ -156,12 +158,17 @@ export class RequestPacer {
 						},
 					};
 				}
-				if (background) {
+				// Keep claiming at background priority after each wait. A single-slot burst can
+				// never spare capacity, and a server block always sheds background work.
+				if (
+					background &&
+					(claim.blocked || pace.burst === 1 || claim.retryAt - started > (options.backgroundWaitMs ?? 0))
+				) {
 					throw new ThroughputShedError(
 						`background request shed for ${options.provider}: ${limit} requests per minute leave no slot to spare.`,
 					);
 				}
-				if (maxWaitMs > 0 && claim.retryAt - started > maxWaitMs) {
+				if (!background && maxWaitMs > 0 && claim.retryAt - started > maxWaitMs) {
 					throw new Error(
 						`Rate limited: ${options.provider} asks for ${claim.retryAt - started}ms in total, longer than this request waits (${maxWaitMs}ms). The request was not sent.`,
 					);

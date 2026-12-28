@@ -1,1 +1,1 @@
-prompt cache is {{#if warm}}warm for {{left}}{{/if}}{{#if cold}}cold{{/if}}{{#if unknown}}unknown{{/if}}{{#if tokens}}, {{tokens}} tokens cached{{/if}}{{#if estimate}}; one follow-up input costs about {{warmCost}} warm, {{coldCost}} cold{{/if}}
+prompt cache is {{#if warm}}warm for {{left}}{{/if}}{{#if cold}}cold{{/if}}{{#if unknown}}unknown{{/if}}{{#if tokens}}, last prompt {{tokens}} tokens{{/if}}{{#if estimate}} · estimated cost for that input {{warmCost}} warm, {{coldCost}} cold{{/if}}

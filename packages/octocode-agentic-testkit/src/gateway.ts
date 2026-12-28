@@ -19,7 +19,7 @@ import { capReason, checkCaps, costOf, recordReply, type Caps } from "./policy.t
 import type { Reply } from "./reply.ts";
 import { responsesMessages, sendResponsesJson, sendResponsesSse } from "./responses.ts";
 import { StepFailure, type Responder, type Step } from "./script.ts";
-import { DEFAULT_CHARS_PER_TOKEN, simulateUsage } from "./simulated-usage.ts";
+import { DEFAULT_CHARS_PER_TOKEN, SimulatedCache } from "./simulated-usage.ts";
 import { harnessToolErrors } from "./tool-errors.ts";
 import { canonicalize, hashOf, mcpToolName, Trace, type CapturedRequest, type ChatMessage } from "./trace.ts";
 import type { Forward } from "./upstream.ts";
@@ -46,6 +46,10 @@ export interface GatewayOptions {
 	roots?: string[];
 	/** Estimate prompt-cache reads from the shared canonical prefix (default true). */
 	simulateCache?: boolean;
+	/** Scripted prefix lifetime from request arrival in milliseconds. Defaults to the run lifetime. */
+	cacheTtlMs?: number;
+	/** Clock for deterministic cache expiration tests. */
+	cacheClock?: () => number;
 	/**
 	 * Characters per token of scripted usage (default 4, the kit's usual estimate). Set the harness's own ratio for the
 	 * model it serves when a test depends on the harness's provider counts and its own estimates agreeing.
@@ -198,6 +202,8 @@ export async function startGateway(opts: GatewayOptions = {}): Promise<Gateway> 
 		opts.charsPerToken !== undefined && Number.isFinite(opts.charsPerToken) && opts.charsPerToken > 0
 			? opts.charsPerToken
 			: DEFAULT_CHARS_PER_TOKEN;
+	const prefixes = new SimulatedCache(opts.cacheTtlMs, opts.cacheClock);
+	const turns = new Map<string, number>();
 	const reportedErrors = new Set<string>();
 	let callSeq = 0;
 	const cassette = Cassette.open(opts.cassette, opts.forward?.baseUrl, {
@@ -274,7 +280,8 @@ export async function startGateway(opts: GatewayOptions = {}): Promise<Gateway> 
 		};
 		trace.requests.push(captured);
 		recordHarnessErrors(wire, body, who);
-		const turn = trace.requests.filter((r) => r.agent === agent).length - 1;
+		const turn = turns.get(agent) ?? 0;
+		turns.set(agent, turn + 1);
 
 		const fail = (e: { status: number; message?: string; retryAfterSeconds?: number }): void =>
 			wire === "gemini" ? sendGeminiError(res, e) : sendError(res, wire === "anthropic", e);
@@ -299,7 +306,7 @@ export async function startGateway(opts: GatewayOptions = {}): Promise<Gateway> 
 				reply = {
 					text: capped.text,
 					toolCalls: [],
-					usage: simulateUsage(trace, captured, body.tools, capped.text, charsPerToken),
+					usage: prefixes.start(captured, body.tools, charsPerToken).usage(capped.text),
 				};
 			} else {
 				const t0 = performance.now();
@@ -312,6 +319,7 @@ export async function startGateway(opts: GatewayOptions = {}): Promise<Gateway> 
 						},
 					});
 				} else {
+					const pending = prefixes.start(captured, body.tools, charsPerToken);
 					const responder: Responder = opts.responder ?? (() => ({ text: "ok" }));
 					const step: Step = await responder({ request: captured, trace, turn });
 					if ("error" in step) return fail(step.error);
@@ -326,9 +334,10 @@ export async function startGateway(opts: GatewayOptions = {}): Promise<Gateway> 
 					reply = {
 						text,
 						toolCalls,
-						usage: { ...simulateUsage(trace, captured, body.tools, text, charsPerToken), ...step.usage },
+						usage: { ...pending.usage(text), ...step.usage },
 						...(step.stop ? { stop: step.stop } : {}),
 					};
+					if (simulate) res.once("finish", pending.commit);
 				}
 				cassette?.record(cassetteKey!, reply, performance.now() - t0);
 			}

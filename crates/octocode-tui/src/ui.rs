@@ -27,6 +27,7 @@ pub mod list_row;
 pub mod markdown;
 pub mod mermaid;
 pub mod modals;
+mod next_steps;
 pub mod pointer;
 pub mod popup;
 pub mod queue;
@@ -70,6 +71,7 @@ pub struct ViewState {
     pub layers: layers::LayerStack,
     pub transcript: transcript::TranscriptState,
     pub editor: editor::EditorState,
+    next_steps: next_steps::View,
     /// What the transcript drew folded this frame.
     pub folds: editor::Folds,
     pub popup: popup::PopupState,
@@ -578,10 +580,21 @@ pub fn render_root(
         .unwrap_or(u16::MAX)
         .min(avail.saturating_sub(below_rows));
 
+    let suggestions = next_steps::rows(
+        &ctx,
+        view,
+        width,
+        avail.saturating_sub(above_rows + below_rows),
+    );
     let footer_area = take_bottom_keeping(&mut rest, footer_rows, min_main);
     let below_area = take_bottom_keeping(&mut rest, below_rows, min_main);
     let popup_area = take_bottom_keeping(&mut rest, popup_rows, min_main);
     let editor_area = take_bottom_keeping(&mut rest, editor_rows, min_main);
+    let suggestions_area = take_bottom_keeping(
+        &mut rest,
+        u16::try_from(suggestions.len()).unwrap_or(0),
+        min_main,
+    );
     let above_area = take_bottom_keeping(&mut rest, above_rows, min_main);
     let working_area = take_bottom_keeping(&mut rest, working_rows, min_main);
     let queue_area = take_bottom_keeping(&mut rest, queue_rows, min_main);
@@ -650,6 +663,9 @@ pub fn render_root(
         queue.render(&ctx, queue_area, buf, view);
     }
     working.render(&ctx, working_area, buf, view);
+    for (y, line) in (suggestions_area.y..suggestions_area.bottom()).zip(&suggestions) {
+        buf.set_line(suggestions_area.x, y, line, width);
+    }
     editor.render(&ctx, editor_area, buf, view);
     render_widget_rows(&below_owned, below_area, buf, view, theme);
     footer.render(&ctx, footer_area, buf, view);

@@ -392,14 +392,13 @@ Waiting-only updates do not pad an earlier report while a child has a pending ba
 
 ### Prompt cache state of an agent
 
-Continuing an agent is cheap while the provider still holds its cached conversation and costs a full rewrite once it does not. Every agent the session started has a cache state, shown by `coordinate` `list` and the `/agents` listing under "Agents you started and their prompt cache", and in the follow-up line of its report:
+Use `coordinate list` or `/agents` to see the estimated cache state for each agent. The listing shows running and lingering agents and up to ten recent resumable agents. It counts older and unavailable agents together.
 
-- **Lifecycle**: `running`, `lingering` (its follow-up window is open; the time left is shown), `finished, resumable` (a message resumes its saved conversation as a new run), or `finished, not resumable` (an isolated child or a vendor runner's child; start a new task instead).
-- **Cache state**: `warm for 3m30s` while the entry the last request wrote is expected to be alive, `cold` once it is not, `unknown` when the provider has never reported cache activity or the model's cache lifetime is not known. Warm lasts until 90% of the model's cache lifetime after the agent's last request, and only if that reply read or wrote cache tokens. A model switch, a changed cache key or a compaction after the last request makes it cold at once.
-- **Cached prefix**: the size of the last request's prompt, which a follow-up reads warm or rewrites cold.
-- **Cost**: the estimated input cost of one follow-up over that prefix warm (at the model's cache-read price) and cold (at its cache-write price, or its input price when it has none). The estimate is left out when the model has no price in the catalog; it covers input only and not what the follow-up asks for.
+- **Running** agents are still working. **Lingering** agents show how long they remain available for follow-up. A **finished, resumable** agent can continue from its saved conversation. Isolated children and vendor runners require a fresh task.
+- **Warm** means the last reply reported cache reads or writes and less than 90% of the expected lifetime has elapsed. A model change, a new cache key or compaction can make the estimate **cold** immediately. The state is **unknown** when the provider has never reported cache activity or the lifetime is unknown.
+- **Last prompt** gives the total input size. Only part of that prompt may have been cached. The two estimates price the same input at the cache-read rate and at the cache-write rate, using the regular input rate when there is no write rate. They exclude new input and output. Agents with missing prices omit the estimates.
 
-Read it as a choice: a warm agent is the cheap way to ask a follow-up about what it already read; a cold one costs about what a new agent that reads the same context would, so start fresh when the work is unrelated. The state is kept with the agent's saved conversation, so it is the same after a restart, and a resumed agent continues the same record. It is an estimate from what the provider reported; providers can evict a cache earlier than its lifetime.
+Cache facts stay with the saved conversation across restarts. Providers can evict entries early. Check the next request’s reported cache usage to confirm reuse.
 
 ## Chain agents
 

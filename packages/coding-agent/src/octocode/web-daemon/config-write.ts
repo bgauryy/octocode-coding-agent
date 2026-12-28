@@ -9,6 +9,7 @@ import type { ConfigSettingCommand } from "@octocodeai/octocode-contracts/config
 import { join } from "node:path";
 import type { ConfigAuditEntry } from "../../../../db/src/api.ts";
 import { closestIds } from "../../configuration/result.ts";
+import { writeSettingsKey } from "../../configuration/settings-write.ts";
 import { keepDefaultInScope } from "../../core/agent-session/model-default.ts";
 import { setProviderHiddenModels } from "../../core/provider-models.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
@@ -146,6 +147,14 @@ export async function writeConfigSetting(command: ConfigSettingCommand, options:
 			if (nextEnabled) await manager.saveEnabledModels(nextEnabled);
 		}
 		manager.setDefaultSelectionPair(scope, pair);
+	} else if (command.key === "terminal.nextSteps") {
+		if (workspace) throw new ConfigWriteError(400, "Auto suggestions are a global setting.");
+		await writeSettingsKey(
+			{ settings: manager, agentDir: options.agentDir, cwd: options.agentDir, projectTrusted: false },
+			"global",
+			command.key,
+			command.value ?? undefined,
+		);
 	} else if (command.key === "requestsPerMinute") {
 		manager.setRequestsPerMinute(command.value ?? undefined);
 	} else if (command.key === "defaultThinkingLevel") {

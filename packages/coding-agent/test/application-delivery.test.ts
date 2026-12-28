@@ -36,17 +36,17 @@ describe("application delivery ordering", () => {
 			const first = (await iterator.next()).value;
 			const browser = new ApplicationStream();
 			browser.accept(first);
-			const nested = () => {
+			const nested = (runId: string) => {
 				if (kind === "native") f.emit({ type: "agent_settled", aborted: true });
-				else f.service.publishDomain({ type: "run.settled", runId: "run", aborted: true });
+				else f.service.publishDomain({ type: "run.settled", runId, aborted: true });
 			};
 			if (kind === "event")
 				f.service.subscribe((event) => {
-					if (event.type === "run.started") nested();
+					if (event.type === "run.started") nested(event.runId);
 				});
 			else
 				f.service.subscribeState((snapshot) => {
-					if (snapshot.streaming) nested();
+					if (snapshot.streaming) nested(snapshot.runId!);
 				});
 			const states: boolean[] = [];
 			const events: string[] = [];
@@ -63,6 +63,26 @@ describe("application delivery ordering", () => {
 			expect((await resumed.next()).value.event.type).toBe("run.settled");
 		},
 	);
+	it("ignores a late settlement for another run in state, subscribers and replay", async () => {
+		const f = fixture();
+		const iterator = f.service.connect()[Symbol.asyncIterator]();
+		const view = new ApplicationStream();
+		view.accept((await iterator.next()).value);
+		const events: string[] = [];
+		f.service.subscribe((event) => events.push(event.type));
+		f.emit({ type: "agent_start" });
+		view.accept((await iterator.next()).value);
+		const running = f.service.getSnapshot();
+		expect(running.streaming).toBe(true);
+		f.service.publishDomain({ type: "run.settled", runId: "old", aborted: true });
+		expect(f.service.getSnapshot()).toEqual(running);
+		expect(events).toEqual(["run.started"]);
+		f.emit({ type: "agent_settled", aborted: false });
+		const settled = (await iterator.next()).value;
+		expect(settled.event).toMatchObject({ type: "run.settled", runId: running.runId, aborted: false });
+		expect(view.accept(settled)).toBe("applied");
+		expect(view.snapshot).toEqual(f.service.getSnapshot());
+	});
 	it("starts new subscriptions and connections after the committed event", async () => {
 		const f = fixture();
 		const state = vi.fn();
@@ -195,4 +215,24 @@ describe("application delivery ordering", () => {
 		f.emit({ type: "agent_start" });
 		expect(f.service.history().messages.map((message) => message.text)).toEqual(["replacement"]);
 	});
+});
+
+it.each([false, true])("drops delayed tool progress and repeated starts after a result (failed=%s)", (failed) => {
+	const f = fixture();
+	const key = { toolCallId: "done", toolName: "bash" };
+	const result = { content: [{ type: "text", text: "final" }] };
+	const events: ApplicationEvent[] = [];
+	f.service.subscribe((event) => events.push(event));
+	f.emit({ type: "tool_execution_start", ...key, args: { command: "test" } });
+	f.emit({ type: "tool_execution_end", ...key, result, isError: failed });
+	const before = f.service.getSnapshot().tools;
+	expect(before?.[0]).toMatchObject({ status: failed ? "failed" : "completed", text: "final" });
+	events.length = 0;
+	f.emit({ type: "tool_execution_update", ...key, partialResult: { content: [{ type: "text", text: "stale" }] } });
+	f.emit({ type: "tool_execution_start", ...key, args: {} });
+	f.service.publishDomain({ type: "tool.progress", ...key, text: "late domain update" });
+	expect(f.service.getSnapshot().tools).toEqual(before);
+	expect(events).toEqual([]);
+	f.emit({ type: "tool_execution_start", ...key, toolCallId: "other", args: {} });
+	expect(f.service.getSnapshot().tools?.at(-1)).toMatchObject({ toolCallId: "other", status: "running" });
 });

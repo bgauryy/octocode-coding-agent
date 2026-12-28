@@ -3,7 +3,9 @@ import { resultFallback } from "../../src/modes/rust-tui/host/components/tool-ex
 import type { ToolRenderContext } from "../../src/core/features/types.ts";
 import { resultBlock } from "../../src/octocode/render/tool.ts";
 import { colorToolOutput, outputLanguage } from "../../src/theme/output-style.ts";
-import { initTheme, theme } from "../../src/theme/theme.ts";
+import { setGlobalTheme } from "../../src/theme/theme-global.ts";
+import { loadTheme } from "../../src/theme/theme-loader.ts";
+import { theme } from "../../src/theme/theme.ts";
 
 const YAML = "name: octocode\nversion: 1\ntags:\n  - a";
 const stripped = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, "");
@@ -12,7 +14,7 @@ const options = { expanded: true, previewLines: 5 };
 const expandedContext = { expanded: true, isPartial: false, isError: false, state: {} } as unknown as ToolRenderContext;
 
 describe("output language of a result without a file", () => {
-	beforeAll(() => initTheme("octocode-dark", false));
+	beforeAll(() => setGlobalTheme(loadTheme("dark", "truecolor")));
 
 	it("detects key lines and JSON, and leaves prose flat", () => {
 		expect(outputLanguage(YAML)).toBe("yaml");

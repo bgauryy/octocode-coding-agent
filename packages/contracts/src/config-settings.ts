@@ -18,6 +18,7 @@ export const CONFIG_SETTING_KEYS = [
 	"defaultThinkingLevel",
 	"contextBudget",
 	"requestsPerMinute",
+	"terminal.nextSteps",
 	...CONFIG_SUBAGENT_MODEL_KEYS,
 ] as const;
 export const ConfigSettingKeySchema = StringEnum(CONFIG_SETTING_KEYS);
@@ -36,6 +37,15 @@ const Target = { scope: ConfigSettingScopeSchema, repoId: Type.Optional(Type.Str
 
 /** A single-field write, a per-model override, or a startup provider/model pair replaced or cleared atomically. */
 export const ConfigSettingCommandSchema = Type.Union([
+	Type.Object(
+		{
+			key: Type.Literal("terminal.nextSteps"),
+			value: Type.Union([Type.Boolean(), Type.Null()]),
+			...Target,
+			scope: Type.Literal("global"),
+		},
+		{ additionalProperties: false },
+	),
 	Type.Object(
 		{ key: ConfigTextSettingKeySchema, value: Type.Union([ValueSchema, Type.Null()]), ...Target },
 		{ additionalProperties: false },

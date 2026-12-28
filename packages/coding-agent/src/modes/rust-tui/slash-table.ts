@@ -208,7 +208,13 @@ const TABLE: Record<string, Row> = {
 	},
 	/** `/settings` (`/config`): the Local Web settings when it serves them, `--cli` the terminal list; words run here. */
 	settings: async (bridge, args) => {
-		const words = splitConfigWords(args);
+		let words = splitConfigWords(args);
+		if (words[0] === "auto-suggestions") {
+			const action = words[1];
+			if (words.length > 2 || (action !== undefined && action !== "on" && action !== "off"))
+				return { kind: "refused", message: "Usage: /config auto-suggestions [on|off]" };
+			words = [action === "on" ? "enable" : action === "off" ? "disable" : "get", "terminal.nextSteps"];
+		}
 		if (words.length === 0 && webSettingsAvailable(bridge))
 			return viaWeb(bridge, "settings", "settings", async () => {}, "use /settings --cli for the terminal list");
 		if (words.length === 0 || (words.length === 1 && words[0] === "--cli")) return open("settings");

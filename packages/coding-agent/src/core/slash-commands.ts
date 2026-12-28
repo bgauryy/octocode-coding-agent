@@ -108,8 +108,8 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{
 		name: "settings",
 		description: "View and change settings",
-		argumentHint: "[list|get|enable|disable|set|unset|add|remove] [--local]",
-		argumentValues: ["list", "get", "enable", "disable", "set", "unset", "add", "remove"],
+		argumentHint: "[auto-suggestions [on|off] | list|get|enable|disable|set|unset|add|remove] [--local]",
+		argumentValues: ["list", "get", "enable", "disable", "set", "unset", "add", "remove", "auto-suggestions"],
 	},
 	{
 		name: "model",

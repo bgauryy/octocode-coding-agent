@@ -105,12 +105,38 @@ export async function runBatch(
 	const allowed = new Set(
 		Object.keys(isRecord(tool.parameters) ? ((tool.parameters as { properties?: Fields }).properties ?? {}) : {}),
 	);
-	const latest = new Map<number, string>();
-	const announce = () =>
-		call.onUpdate?.({
-			content: [{ type: "text", text: [...latest].map(([index, text]) => `#${index + 1} ${text}`).join("\n") }],
-			details: { batch: [] },
+	// Keep the original task order. Synchronous bursts share one update, and a completed
+	// task cannot keep publishing stale progress while its siblings finish.
+	const latest: string[] = [];
+	const finished = new Set<number>();
+	let queued = false;
+	let publishError: { cause: unknown } | undefined;
+	const announce = (index: number, text: string) => {
+		if (publishError || !call.onUpdate || finished.has(index) || latest[index] === text) return;
+		latest[index] = text;
+		if (queued) return;
+		queued = true;
+		queueMicrotask(() => {
+			queued = false;
+			if (call.signal?.aborted || finished.size === tasks.length) return;
+			try {
+				call.onUpdate?.({
+					content: [
+						{
+							type: "text",
+							text: latest
+								.map((line, i) => `#${i + 1} ${line}`)
+								.filter(Boolean)
+								.join("\n"),
+						},
+					],
+					details: { batch: [] },
+				});
+			} catch (cause) {
+				publishError = { cause };
+			}
 		});
+	};
 	// Each entry's goal, its own or the batch default: a row names it whether the entry ran, was refused or crashed.
 	const goals = batchGoals(fields);
 	const runs = tasks.map(async (entry, index): Promise<Outcome> => {
@@ -139,14 +165,7 @@ export async function runBatch(
 			entryId,
 			input,
 			call.signal,
-			call.onUpdate
-				? (update) => {
-						const text = textOf(update);
-						if (latest.get(index) === text) return;
-						latest.set(index, text);
-						announce();
-					}
-				: undefined,
+			call.onUpdate ? (update) => announce(index, textOf(update)) : undefined,
 			call.ctx,
 		);
 		return {
@@ -158,11 +177,20 @@ export async function runBatch(
 			details: result.details,
 		};
 	});
-	const settled = await Promise.allSettled(runs);
-	const outcomes = settled.map((each, index): Outcome => {
-		if (each.status === "fulfilled") return each.value;
-		return { goal: goals[index] ?? "(no goal)", ok: false, text: errorMessage(each.reason) };
-	});
+	const outcomes = await Promise.all(
+		runs.map(async (run, index): Promise<Outcome> => {
+			let outcome: Outcome;
+			try {
+				outcome = await run;
+			} catch (error) {
+				outcome = { goal: goals[index] ?? "(no goal)", ok: false, text: errorMessage(error) };
+			}
+			announce(index, rowLabel(outcome));
+			finished.add(index);
+			return outcome;
+		}),
+	);
+	if (publishError) throw publishError.cause;
 	const text = outcomes
 		.map((each, index) => `#${index + 1} ${rowLabel(each)}: ${each.goal}\n${each.text}`)
 		.join("\n\n");

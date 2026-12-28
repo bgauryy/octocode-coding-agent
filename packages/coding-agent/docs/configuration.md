@@ -459,6 +459,26 @@ Tone marks (the retry line on the working row carries one, beside its state mark
 { "terminal": { "emojiMarks": false } }
 ```
 
+## Next steps in terminal chat
+
+After a successful answer, **Next** may offer three follow-ups above the empty input. Narrow terminals show one label and `+2`.
+
+1. Press **Right** twice to preview the second choice. Use **Left** and **Right** to compare the full prompts and reasons.
+2. When `2/3` appears, press **Space** to insert the prompt as one undoable edit. **Enter** alone leaves the preview open.
+3. Edit the draft and press **Enter** to send. The usual permission checks apply.
+
+**Esc** dismisses the suggestions. Typing or pasting starts your own message. Before selection, **Space** inserts a space. Unsent suggestions stay out of chat history.
+
+Suggestions are **on by default** for plain messages in trusted folders with tools enabled on Chat Completions (`openai-completions`) or Anthropic Messages (`anthropic-messages`). Open `/config` and toggle **Auto suggestions** in Settings. To stay in the terminal, run `/config --cli`, search for **Auto suggestions** in the global list and press Enter to toggle it. Use `/config auto-suggestions` to check the setting, `/config auto-suggestions off` to disable it or `/config auto-suggestions on` to enable it. Changes apply immediately in this terminal and persist globally. Off removes `suggest_next_steps` from subsequent model requests, clears the choices and cancels pending draft generation. Run `/config unset terminal.nextSteps` to restore the default. Project settings cannot override it.
+
+Octocode first looks for suggestions in the answer. If the model omits them and the completed answer has at least 120 characters, Octocode can make **one extra request** to the same model. The answer appears immediately. You can keep typing while the drafts load. Typing discards a late offer, but a request already sent can still cost tokens.
+
+The additional request uses only short excerpts of your question and the visible answer, with recognized secrets redacted. It has no tools or conversation history. Octocode records usage under `next_steps`. It stops waiting after 15 seconds and never retries. Both paths use tokens. The terminal hides suggestions for replies shorter than 12 characters even if the model supplies choices.
+
+**If the row is missing**, the model may have skipped suggestions or returned fewer than three valid choices. Send after the session is ready, leave the editor untouched and stay at the bottom of the chat. The longest preview must fit. Queued work, dialogs, ghost text or conflicting keybindings can also hide the row.
+
+Commands, web chat, subagents and headless runs (including print, pipes, JSON, RPC, ACP and `--no-input`) never request suggestions.
+
 ## Shell completion
 
 A line that starts with `!` (or `!!`) is a shell command. **Tab** opens completions from your own shell: subcommands, options with their descriptions, branches, paths, everything your `.zshrc` or `.bashrc` set up. While you type, **ghost text** shows the rest of a likely command; **Right** or **End** accepts it, **Alt+Right** (word right) accepts its next word.

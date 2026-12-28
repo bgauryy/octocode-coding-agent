@@ -394,6 +394,35 @@ describe("cache state from saved facts", () => {
 		expect(warm).toBe(savedCacheText(identity, find, 1_000_000 + MINUTE));
 	});
 
+	it("opens cache ledgers only for displayed children, even with a long history", () => {
+		const { folder, child } = folderOf();
+		writeCacheFacts({ dir: folder, id: "kid" }, facts());
+		const children = Array.from({ length: 200 }, (_, i) => ({ ...child, id: `worker-${i}` }));
+		const reads = vi.spyOn(fs, "readFileSync");
+		const stats = vi.spyOn(fs, "statSync");
+		try {
+			const text = agentCacheText(sourcesOf(children), 1_000_100);
+			expect(text).toContain("worker-190:");
+			expect(text).not.toContain("worker-189:");
+			expect(reads.mock.calls.filter(([file]) => String(file).endsWith("cache-ledger.json"))).toHaveLength(10);
+			expect(stats.mock.calls.filter(([file]) => file === child.transcript)).toHaveLength(10);
+		} finally {
+			stats.mockRestore();
+			reads.mockRestore();
+		}
+	});
+
+	it("describes the last prompt without claiming that uncached tokens are cached", () => {
+		const { folder, child } = folderOf();
+		writeCacheFacts({ dir: folder, id: "kid" }, facts({ cacheWriteTokens: 0, cacheReadTokens: 1000 }));
+		const sources = sourcesOf([child]);
+		for (const now of [1_000_100, 1_000_000 + 5 * MINUTE]) {
+			const text = agentCacheText(sources, now);
+			expect(text).toContain("last prompt");
+			expect(text).not.toContain("tokens cached");
+		}
+	});
+
 	it("rejects a malformed record", () => {
 		const { folder, child } = folderOf();
 		fs.writeFileSync(path.join(folder, "cache-ledger.json"), JSON.stringify({ provider: "faux", requests: "many" }));

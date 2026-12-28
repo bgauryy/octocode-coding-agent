@@ -29,6 +29,7 @@ import {
 	tmuxClientTerminalNames,
 	tmuxPaneAllowsPassthrough,
 } from "@octocodeai/octocode-tui";
+import { nextStepsEnabled } from "./next-steps.ts";
 import { VERSION } from "../../config.ts";
 import type { AgentSession } from "../../core/agent-session.ts";
 import type { KeybindingsManager } from "../../core/keybindings.ts";
@@ -234,6 +235,7 @@ export function hostMeta(input: MetaInput): TerminalHostMeta {
 	const multiplexer = multiplexerFacts();
 	return {
 		type: "host.meta",
+		...(nextStepsEnabled(session) && { nextSteps: true as const }),
 		protocol: TERMINAL_BRIDGE_PROTOCOL_VERSION,
 		version: VERSION,
 		cwd: input.cwd,

@@ -218,6 +218,28 @@ fn count_history_turns(messages: &[&MessageFact]) -> usize {
         })
 }
 
+/// An empty aborted reply disappears from the wire. The adapter must then put a retrying
+/// user before the pending system updates. Cache through the tool result (or latest retry)
+/// so both a normal continuation and a retry can reuse the same prefix. Ignore effort tags.
+fn history_anchor(messages: &[MessageFact], first: usize, end: usize) -> Option<usize> {
+    let tail = (first..end)
+        .rev()
+        .find(|&i| !messages[i].is_empty_system())?;
+    if messages[tail].role == Role::System
+        && let Some(body) = (first..tail)
+            .rev()
+            .find(|&i| messages[i].role != Role::System)
+        && messages[body].markable
+        && (first..=body)
+            .rev()
+            .find(|&i| messages[i].role != Role::User)
+            .is_some_and(|i| messages[i].role == Role::Tool)
+    {
+        return Some(body);
+    }
+    messages[tail].markable.then_some(tail)
+}
+
 /// Decides where the cache markers of one request go and with which lifetime.
 pub fn plan_cache(facts: &CacheFacts) -> Result<CachePlan, String> {
     let (instructions, history) = layered_controls(facts);
@@ -318,35 +340,32 @@ pub fn plan_cache(facts: &CacheFacts) -> Result<CachePlan, String> {
         (s.cached + usize::from(s.volatile)).saturating_sub(1)
     });
     let at = |index: usize| if index > 0 { index + shift } else { index };
-    let first_non_system = messages.iter().position(|m| m.role != Role::System);
-    let tail_index = messages.iter().rposition(|m| !m.is_empty_system());
-    let tail = match (first_non_system, tail_index) {
-        (Some(first), Some(tail)) if tail >= first => Some((first, tail)),
-        _ => None,
-    };
-    if let (Some(control), true, Some((first, tail))) = (history, plan.history > 0, tail)
-        && messages[tail].markable
+    if let (Some(control), true, Some(first)) = (
+        history,
+        plan.history > 0,
+        messages.iter().position(|m| m.role != Role::System),
+    ) && let Some(tail) = history_anchor(messages, first, messages.len())
     {
-        marks.push(Mark {
-            at: Target::Message { index: at(tail) },
-            control,
-        });
+        let mut mark = |index| {
+            marks.push(Mark {
+                at: Target::Message { index: at(index) },
+                control,
+            })
+        };
+        mark(tail);
         if plan.history > 1 {
-            let assistant = messages[first..tail]
-                .iter()
-                .rposition(|m| m.role == Role::Assistant);
-            if let Some(assistant) = assistant.map(|offset| first + offset) {
-                let previous = (first..assistant)
+            // On a retry there is no assistant between the previous anchor and the new user.
+            let end = if messages[tail].role == Role::User
+                && messages[tail + 1..].iter().any(|m| !m.is_empty_system())
+            {
+                Some(tail)
+            } else {
+                (first..tail)
                     .rev()
-                    .find(|i| !messages[*i].is_empty_system());
-                if let Some(previous) = previous.filter(|i| messages[*i].markable) {
-                    marks.push(Mark {
-                        at: Target::Message {
-                            index: at(previous),
-                        },
-                        control,
-                    });
-                }
+                    .find(|&i| messages[i].role == Role::Assistant)
+            };
+            if let Some(previous) = end.and_then(|i| history_anchor(messages, first, i)) {
+                mark(previous);
             }
         }
     }

@@ -2,10 +2,11 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { createMcpToolDefinition } from "../../../mcp/src/tool-definition.ts";
 import { installMcpRenderPort } from "../../src/octocode/mcp-host/render.ts";
 import { installMcpUiPort } from "../../src/octocode/mcp-host/ui.ts";
-import { initTheme, theme } from "../../src/theme/theme.ts";
+import { loadTheme } from "../../src/theme/theme-loader.ts";
+
+const theme = loadTheme("dark", "truecolor");
 
 beforeAll(() => {
-	initTheme("dark");
 	installMcpRenderPort();
 	installMcpUiPort();
 });
@@ -21,11 +22,11 @@ const tool = createMcpToolDefinition({
 });
 
 /** The row's result lines for `text`, collapsed or expanded. */
-function rows(text: string, expanded: boolean, isError = false): string[] {
+function rows(text: string, expanded: boolean, isError = false, palette = theme): string[] {
 	return tool.renderResult!(
 		{ content: [{ type: "text", text }], details: { server: "s", tool: "search" } },
 		{ expanded, isPartial: false },
-		theme,
+		palette,
 		{ isPartial: false, isError, showImages: false, lastComponent: undefined, expanded } as never,
 	).render(200);
 }
@@ -70,6 +71,15 @@ describe("MCP tool rows colour JSON results", () => {
 			const out = rows(text, true).join("\n");
 			expect(out).toContain(theme.fg("toolOutput", text));
 			expect(out).not.toContain(theme.fg("syntaxVariable", '"a"'));
+		}
+	});
+
+	it("preserves literal keys without any styling in monochrome", () => {
+		const palette = loadTheme("dark", "none");
+		for (const text of ['Result: {"a":1}', '{"a":1}']) {
+			const out = rows(text, false, false, palette).join("\n");
+			expect(out).toContain(text);
+			expect(out).not.toContain("\x1b[");
 		}
 	});
 

@@ -397,6 +397,13 @@ pub struct ModelStreamReply {
     /// The final assistant message, opaque: thinking signatures, images and provider metadata inside travel untouched.
     pub message: Value,
     pub normalized: NormalizedMessage,
+    /// Arguments isolated from the assistant stream, for this reply only.
+    #[serde(
+        default,
+        rename = "nextStepsRaw",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub next_steps_raw: Option<String>,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -512,6 +519,9 @@ pub struct TurnFinishRequest {
     pub turn: u32,
     /// The turn's tool calls, in order: the host holds the assistant message and the results the runtime announced.
     pub tool_call_ids: Vec<String>,
+    /// Validated optional drafts, separate from the messages and agent events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_steps: Option<Box<[crate::next_steps::NextStep; 3]>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

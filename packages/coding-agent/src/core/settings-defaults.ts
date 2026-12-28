@@ -98,6 +98,7 @@ export const SETTINGS_DEFAULTS = {
 	enableAnalytics: false,
 	enableSkillCommands: true,
 	terminal: {
+		nextSteps: true,
 		showImages: true,
 		imageWidthCells: 60,
 		clearOnShrink: false,

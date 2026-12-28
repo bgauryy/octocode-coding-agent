@@ -16,6 +16,7 @@ doctest = false
 [dependencies]
 octocode-core-ai = { path = "../octocode-core-ai" }
 octocode-core-contracts = { path = "../octocode-core-contracts" }
+octocode-core-session = { path = "../octocode-core-session" }
 octocode-core-tools = { path = "../octocode-core-tools" }
 futures-util = { workspace = true }
 ignore = { workspace = true }

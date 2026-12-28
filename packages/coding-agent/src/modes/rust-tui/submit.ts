@@ -142,6 +142,7 @@ const refusalOf = (bridge: Bridge, text: string, name: string, args: string): st
 	);
 
 export function submit(bridge: Bridge, state: SubmitState, frame: SubmitFrame): Promise<Outcome> {
+	bridge.nextSteps.clear();
 	return withInputOrigin("terminal", () => submitInOrder(bridge, state, frame));
 }
 
@@ -290,9 +291,21 @@ async function submitInOrder(bridge: Bridge, state: SubmitState, frame: SubmitFr
 	// line typed meanwhile finds the run and steers it. Slash lines are no prompts (`submitPrompt` leaves them alone).
 	const stop = text.startsWith("/") ? undefined : returnIfUnsent(bridge, state, text);
 	try {
-		await promptAccepted(bridge, text, { attachImagePaths: true }, stop);
+		const send = () => promptAccepted(bridge, text, { attachImagePaths: true }, stop);
+		if (
+			frame.nextSteps &&
+			frame.intent === "send" &&
+			!text.startsWith("/") &&
+			!state.starting &&
+			!bridge.closed &&
+			!bridge.pending.size &&
+			!state.queue.items().length
+		) {
+			await bridge.nextSteps.start(session, frame.id, text, send);
+		} else await send();
 	} catch (error) {
 		// Refused: no run starts, so there is nothing to watch.
+		bridge.nextSteps.clear();
 		stop?.();
 		throw error;
 	}

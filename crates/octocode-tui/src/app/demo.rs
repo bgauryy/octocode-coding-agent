@@ -404,6 +404,7 @@ mod tests {
             id,
             text: "/model".to_string(),
             intent: SubmitIntent::Send,
+            next_steps: false,
         })];
         round_trip(&mut store, model).await;
         assert!(

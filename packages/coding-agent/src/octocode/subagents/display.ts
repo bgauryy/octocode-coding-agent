@@ -14,7 +14,8 @@ import { contentText } from "../shared/util.ts";
 import { itemTitle, withItemTitlesIn } from "../render/item-titles.ts";
 import { presentAgentReport, taskReport } from "./presentation.ts";
 import { fullReportText } from "./report-full.ts";
-import { agentState, headerOverride } from "./render-state.ts";
+import { childCacheLabel } from "./cache-monitor.ts";
+import { agentState, headerOverride, runPhase } from "./render-state.ts";
 import type { ResultDetails, RunDetails } from "./run-types.ts";
 
 interface AgentArgs {
@@ -71,21 +72,24 @@ export function agentTaskDisplay(input: ToolDisplayInput<AgentArgs, RunDetails |
 		return { ...marked, outcome: { text: body, tone: "muted" } };
 	if (status === "running") {
 		const steps: ToolDisplayBlock[] = [
+			...(details.cache
+				? [
+						{
+							type: "text" as const,
+							text: `Last request cache: ${childCacheLabel(details.cache.latest)}`,
+							tone: "muted" as const,
+						},
+					]
+				: []),
 			...details.activity.slice(-3).map((line) => ({ type: "text" as const, text: line, tone: "muted" as const })),
 			...(details.thinking ? [{ type: "text" as const, text: `✻ ${details.thinking}…`, tone: "muted" as const }] : []),
 			...pathBlock(details.shot, "screenshot"),
 		];
-		const what = details.stopping
-			? "stopping… "
-			: details.waiting
-				? "waiting for your approval "
-				: details.compacting
-					? "compacting its context "
-					: "";
+		const what = runPhase(details);
 		return {
 			...marked,
 			outcome: {
-				text: what ? `${what}(${runStats(details)})` : runStats(details),
+				text: what ? `${what} (${runStats(details)})` : runStats(details),
 				...(details.stopping || details.waiting ? { tone: "warning" as const } : {}),
 			},
 			blocks: steps,

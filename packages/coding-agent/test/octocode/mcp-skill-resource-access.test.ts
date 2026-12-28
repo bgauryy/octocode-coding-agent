@@ -9,7 +9,7 @@ import {
 } from "@octocodeai/octocode-ai";
 import { afterEach, expect, it, vi } from "vitest";
 import { DefaultResourceLoader } from "../../src/core/resource-loader.ts";
-import { createTestSession } from "../helpers/session.ts";
+import { createTestSession, endTestSession } from "../helpers/session.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { SettingsManager } from "../../src/core/settings-manager.ts";
 import { currentToolRoles } from "../../../mcp/src/api.ts";
@@ -113,7 +113,7 @@ it.each(["native", "configured-default", "configured-explicit"] as const)(
 			]),
 		});
 		await resourceLoader.reload();
-		const { session } = await createTestSession({
+		const { session, services } = await createTestSession({
 			cwd,
 			agentDir,
 			resourceLoader,
@@ -188,11 +188,7 @@ it.each(["native", "configured-default", "configured-explicit"] as const)(
 				expect(blocked).not.toContain("UNRELATED_SECRET");
 			}
 		} finally {
-			await session.featureHost.emit({
-				type: "session_shutdown",
-				reason: "quit",
-			});
-			session.dispose();
+			await endTestSession(session, services);
 		}
 	},
 	60_000,

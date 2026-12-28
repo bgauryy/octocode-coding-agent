@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseArgs } from "../../src/cli/args.ts";
 import type { FeatureRegister } from "../../src/core/features/index.ts";
 import { DefaultResourceLoader } from "../../src/core/resource-loader.ts";
-import { createTestSession } from "../helpers/session.ts";
+import { createTestSession, endTestSession } from "../helpers/session.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { SettingsManager } from "../../src/core/settings-manager.ts";
 import { createMcpFeature } from "../../../mcp/src/index.ts";
@@ -169,7 +169,7 @@ describe("installed MCP and skills through the native SDK", () => {
 							}),
 						)
 					: parseArgs([]);
-			const { session } = await createTestSession({
+			const { session, services } = await createTestSession({
 				cwd,
 				agentDir,
 				resourceLoader,
@@ -306,8 +306,7 @@ describe("installed MCP and skills through the native SDK", () => {
 				expect(expanded).toContain("Use the companion");
 				expect(expanded).toContain("Use this skill explicitly.");
 			} finally {
-				await session.featureHost.emit({ type: "session_shutdown", reason: "quit" });
-				session.dispose();
+				await endTestSession(session, services);
 			}
 		},
 		60_000,

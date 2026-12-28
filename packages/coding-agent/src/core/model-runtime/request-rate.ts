@@ -1,7 +1,7 @@
 /**
  * The request-rate step of one chat request (`requests.ts`): it holds a physical request until its key's pace allows it
  * (`request-pacer.ts`). Every send counts: the first attempt, each transport retry, a rerun with a renewed key,
- * compaction summaries and cache-warming refreshes. A background refresh never waits and never takes the last slot: it
+ * compaction summaries and cache-warming refreshes. A cache refresh never waits and never takes the last slot: it
  * is shed instead, so it cannot delay the user's next request or land after the entry it refreshes expired. The key is
  * built by `rate-key.ts`: the provider, model and a stable account id (`oauth`, or a short key fingerprint; never a
  * token), or the models.json `rateGroup` in place of the model, and its budget is shared with every process of the machine, so a subagent splits its parent's limit. The
@@ -16,20 +16,17 @@ import {
 	parseRateLimitHint,
 	type RateLimitHint,
 	type ProviderRequestOptions,
-	type RequestPriority,
 } from "@octocodeai/octocode-ai";
 import type { ModelsJsonProvider } from "../model-config.ts";
-import { type PaceWait, RequestPacer } from "./request-pacer.ts";
+import { type PaceOptions, type PaceWait, RequestPacer } from "./request-pacer.ts";
 import { coolsDown } from "./provider-cooldown.ts";
 import { accountId, rateKey } from "./rate-key.ts";
 
 /** A request waiting for its key's pace: whose provider, and until when (ms since the epoch). */
 export type RequestRateWait = PaceWait;
 
-export interface RequestRateOptions {
+export interface RequestRateOptions extends Pick<PaceOptions, "requestPriority" | "backgroundWaitMs"> {
 	signal?: AbortSignal;
-	/** `background` (cache warming) is shed rather than delayed. */
-	requestPriority?: RequestPriority;
 	/** The most a server-imposed block may make the request wait (default 60 s; 0: no limit). */
 	maxRetryDelayMs?: number;
 	/** Hears when the request starts waiting for its pace, and `undefined` once that wait is over. */

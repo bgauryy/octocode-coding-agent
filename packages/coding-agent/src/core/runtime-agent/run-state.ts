@@ -12,6 +12,7 @@ import type {
 import { getDefaultStreamFn } from "@octocodeai/octocode-agent-core";
 import type { AssistantMessage, AssistantMessageEvent, ToolResultMessage } from "@octocodeai/octocode-ai";
 import type { HostReplyPayload } from "@octocodeai/octocode-contracts/host-ports";
+import type { NextStepsSlot } from "./next-steps.ts";
 import type { RuntimeRunSpec } from "./ports.ts";
 
 /** A call that passed preparation and waits for the runtime to execute it. */
@@ -121,6 +122,7 @@ export class RunState {
 	listenerFailure?: { error: unknown; acked?: true };
 	readonly streamFn: StreamFn;
 
+	nextSteps?: NextStepsSlot;
 	readonly spec: RuntimeRunSpec;
 	readonly prompts: AgentMessage[];
 	readonly signal: AbortSignal;

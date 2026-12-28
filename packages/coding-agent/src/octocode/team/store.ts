@@ -275,7 +275,12 @@ export class TeamStore {
 		this.agent.transaction(() => deliveries.markNotified(this.db, letters, now));
 	}
 
-	/** How many messages newer than `after` wait undelivered for `id` (the inbox index alone): the inbox reads them only when this is non-zero. */
+	/** Whether to load a batch for this recipient. */
+	hasWaiting(id: string, after: number): boolean {
+		return deliveries.hasWaiting(this.db, id, after);
+	}
+
+	/** How many messages newer than `after` wait undelivered for `id`. */
 	waiting(id: string, after = 0): number {
 		return deliveries.countWaiting(this.db, id, after);
 	}

@@ -278,6 +278,11 @@ function settingRows(manager: SettingsManager): ConfigSetting[] {
 	const global = manager.getGlobalSettings();
 	const project = manager.getProjectSettings();
 	return CONFIG_SETTING_KEYS.map((key) => {
+		if (key === "terminal.nextSteps") {
+			const value = global.terminal?.nextSteps;
+			const fallback = SETTINGS_DEFAULTS.terminal.nextSteps;
+			return { key, value: value ?? fallback, default: fallback, source: value === undefined ? "default" : "global" };
+		}
 		if (key === "requestsPerMinute") {
 			const fallback = { value: manager.getRequestsPerMinute(), default: SETTINGS_DEFAULTS.requestsPerMinute };
 			return { key, ...fallback, source: validLimit(global[key]) ? "global" : "default" };

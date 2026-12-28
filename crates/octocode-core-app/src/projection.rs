@@ -703,6 +703,15 @@ impl Projection {
         out.frame_metas.push(meta);
     }
 
+    // Keep completed rows terminal, including failed and stopped calls. Check raw progress
+    // before tool_data can replace the final output asset or its source for reprojection.
+    fn settled_tool(&self, event: &Value) -> bool {
+        let status = str_at(event, "toolCallId")
+            .and_then(|id| self.transcript.tools.get(id))
+            .and_then(|tool| str_at(tool, "status"));
+        matches!(status, Some("completed" | "failed"))
+    }
+
     /// `ApplicationService.publish`: the lifecycle fact, the tool row and the stream, then the listeners.
     fn publish(
         &mut self,
@@ -711,6 +720,13 @@ impl Projection {
         out: &mut Received,
         displays: &dyn ToolDisplays,
     ) -> Result<(), Unported> {
+        if matches!(
+            str_at(&event, "type"),
+            Some("tool.started" | "tool.progress")
+        ) && self.settled_tool(&event)
+        {
+            return Ok(());
+        }
         if self.silent {
             if matches!(
                 str_at(&event, "type"),
@@ -718,6 +734,13 @@ impl Projection {
             ) {
                 self.transcript.accept_tool(&event, displays)?;
             }
+            return Ok(());
+        }
+        // A delayed settlement must not stop a newer run in the snapshot, listeners or replay.
+        if str_at(&event, "type") == Some("run.settled")
+            && let Some(active) = self.state.run_id.as_deref()
+            && str_at(&event, "runId") != Some(active)
+        {
             return Ok(());
         }
         self.state.accept(&event);
@@ -763,6 +786,9 @@ impl Projection {
                 }
             }
             "tool_execution_start" | "tool_execution_update" | "tool_execution_end" => {
+                if kind != "tool_execution_end" && self.settled_tool(event) {
+                    return Ok(out);
+                }
                 let shown = self.transcript.tool(event, now, displays)?;
                 self.publish(shown, None, &mut out, displays)?;
             }

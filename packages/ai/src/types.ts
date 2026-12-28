@@ -198,12 +198,11 @@ export interface ProviderRequestOptions<TModel = Model<Api>> {
 }
 
 export interface StreamOptions extends ProviderRequestOptions {
+	/** @internal Private, request-scoped output sink supplied only by the interactive terminal runtime. */
+	nextSteps?: { receive(raw: string): void };
 	/** Per-request handoff from a streaming provider to the consuming runtime. Omitted for standalone calls. */
 	streamDelivery?: StreamDelivery;
-	/**
-	 * Optional callback invoked after an HTTP response is received and before
-	 * its body stream is consumed.
-	 */
+	/** Called after response headers arrive, before reading the body. */
 	onResponse?: (response: ProviderResponse, model: Model<Api>) => void | Promise<void>;
 	/**
 	 * Optional observer for each parsed provider stream event before Octocode normalization.

@@ -21,6 +21,8 @@ use crate::ui::interact::{Accepts, Target};
 mod ascii_surfaces;
 #[path = "tests/design_lint.rs"]
 mod design_lint;
+#[path = "tests/next_steps.rs"]
+mod next_steps;
 #[path = "tests/visual_capture.rs"]
 mod visual_capture;
 
@@ -80,6 +82,9 @@ impl Harness {
                 );
             })
             .unwrap();
+        if let Some(dismiss) = self.view.take_retired_next_steps() {
+            self.apply(vec![dismiss]);
+        }
         report
     }
 

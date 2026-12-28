@@ -60,7 +60,14 @@ pub fn apply(store: &mut Store, frame: HostFrame) -> Vec<Effect> {
     store.session.host_heard = Some(store.now);
     clear_decode_fault(store, &frame);
     match frame {
-        HostFrame::Snapshot(frame) => apply_snapshot(store, *frame),
+        HostFrame::Snapshot(frame) => {
+            store.next_steps = None;
+            apply_snapshot(store, *frame)
+        }
+        HostFrame::HostNextSteps(frame) => {
+            super::next_steps::receive(store, frame);
+            Vec::new()
+        }
         HostFrame::Event(frame) => apply_event_frame(store, *frame),
         HostFrame::Resumed(frame) => {
             let consistent = store.session.cursor.as_ref().is_some_and(|cursor| {
@@ -152,6 +159,12 @@ fn json_len(value: &Value) -> String {
 /// set: a kind already in it asks for no further resync (several bad kinds would otherwise ask in turn, forever),
 /// shows one fault notice, and the last good state stays.
 pub fn decode_failed(store: &mut Store, error: &DecodeError) -> Vec<Effect> {
+    // An optional private offer is never replayed. Resync cannot recover it,
+    // and a decoder error could echo its text into a notice or debug log.
+    if error.frame_type.as_deref() == Some("host.nextSteps") {
+        store.next_steps = None;
+        return Vec::new();
+    }
     let kind = error
         .frame_type
         .clone()
@@ -221,6 +234,7 @@ fn clear_decode_fault(store: &mut Store, frame: &HostFrame) {
         HostFrame::Response(_) => {
             faults.remove("response");
         }
+        HostFrame::HostNextSteps(_) => {}
         HostFrame::HostQueue(_) => {
             faults.remove("host.queue");
         }

@@ -7,6 +7,7 @@ const LIVE_SETTING_KEYS: ReadonlySet<string> = new Set([
 	"autocompleteMaxVisible",
 	"showHardwareCursor",
 	"terminal.clearOnShrink",
+	"terminal.nextSteps",
 	"terminal.reduceMotion",
 	"terminal.latencyFence",
 	"terminal.emojiMarks",

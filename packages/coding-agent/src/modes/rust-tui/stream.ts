@@ -5,17 +5,20 @@
  * resync and accepts nothing but a snapshot after it (a `resumed` would only ask for another resync).
  */
 
-import type { ApplicationConnection, ApplicationFrame } from "@octocodeai/octocode-contracts";
+import type { ApplicationConnection, ApplicationFrame, TerminalHostNextSteps } from "@octocodeai/octocode-contracts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { AgentSession } from "../../core/agent-session.ts";
 import { getApplicationPort } from "../../core/application/index.ts";
 import { isFatalHostError } from "../../core/boundary-recovery.ts";
+import { draftNextSteps } from "../../core/runtime-agent/draft-next-steps.ts";
 import { renderFrameMessages } from "./message-render.ts";
+import { TerminalNextSteps } from "./next-steps.ts";
 import { TransportClosedError } from "./transport.ts";
 
 interface StreamPorts {
 	/** Writes one frame to the client and resolves once the client has room for the next; throws once it has gone. */
 	write(frame: ApplicationFrame): Promise<void>;
+	offer?(frame: TerminalHostNextSteps): void;
 	session(): AgentSession;
 	/** Nothing more reaches the client. */
 	closed(): boolean;
@@ -26,6 +29,7 @@ interface StreamPorts {
 }
 
 export class ClientStream {
+	readonly nextSteps: TerminalNextSteps;
 	private connection: ApplicationConnection | undefined;
 	private generation = 0;
 	private readonly ports: StreamPorts;
@@ -33,6 +37,16 @@ export class ClientStream {
 
 	constructor(ports: StreamPorts) {
 		this.ports = ports;
+		this.nextSteps = new TerminalNextSteps(
+			ports.offer
+				? {
+						run: (work) => ports.run(work),
+						closed: () => ports.closed(),
+						offer: ports.offer,
+						draft: draftNextSteps,
+					}
+				: undefined,
+		);
 	}
 
 	/** The open connection; absent only while a rebind swaps it. */
@@ -67,7 +81,11 @@ export class ClientStream {
 								},
 							),
 						);
+						if (generation !== this.generation || this.ports.closed()) break;
+						const offer = this.nextSteps.forwarded(frame);
+						if (offer) this.ports.offer?.(offer);
 					} catch (error) {
+						this.nextSteps.clear();
 						if (error instanceof TransportClosedError || this.ports.closed() || isFatalHostError(error)) throw error;
 						if (!this.ports.fault) throw error;
 						this.ports.fault(error);
@@ -95,6 +113,7 @@ export class ClientStream {
 	}
 
 	close(): void {
+		this.nextSteps.clear();
 		this.generation++;
 		this.connection?.close();
 		this.connection = undefined;

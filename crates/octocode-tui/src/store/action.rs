@@ -150,6 +150,11 @@ pub enum Action {
     Disconnected { reason: String },
     /// Editor input (typing, movement, history, paste).
     Editor(EditorAction),
+    /// Change or dismiss the current preview, or accept its prompt into the editor.
+    NextStep {
+        submit_id: String,
+        choice: super::next_steps::Choice,
+    },
     /// Submit the editor's text.
     Submit(SubmitKind),
     /// Esc / Ctrl+C while work runs: stop the run (or compaction, retry, bash).

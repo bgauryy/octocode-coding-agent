@@ -340,3 +340,56 @@ describe("provider health", () => {
 		expect(health.refused("gateway", "allowed")).toBe(false);
 	});
 });
+
+it("does not start authentication when a provider check is already cancelled", async () => {
+	const controller = new AbortController();
+	controller.abort(new Error("stop now"));
+	const registry = {
+		getProvider: () => ({}) as never,
+		getProviderAuth: vi.fn(async () => undefined as never),
+		streamSimple: vi.fn(() => {
+			throw new Error("unexpected request");
+		}),
+	};
+	await expect(
+		checkProviders(registry, [model("a", "m", 1, 1)], new ProviderHealth(), controller.signal, WORKSPACE),
+	).rejects.toThrow("stop now");
+	expect(registry.getProviderAuth).not.toHaveBeenCalled();
+	expect(registry.streamSimple).not.toHaveBeenCalled();
+});
+
+it.each(["auth", "request"])("honors the check deadline even when %s ignores cancellation", async (phase) => {
+	vi.useFakeTimers();
+	const health = new ProviderHealth();
+	const pending = Promise.withResolvers<never>();
+	const registry = {
+		getProvider: () => (phase === "auth" ? ({} as never) : undefined),
+		getProviderAuth: () => pending.promise,
+		streamSimple: vi.fn(
+			() => ({ result: async () => (phase === "request" ? pending.promise : { stopReason: "stop" }) }) as never,
+		),
+	};
+	try {
+		let finished = false;
+		const work = checkProviders(
+			registry,
+			[[model("a", "m", 1, 1), model("a", "second", 1, 1)]],
+			health,
+			undefined,
+			WORKSPACE,
+		).then(() => {
+			finished = true;
+		});
+		await vi.advanceTimersByTimeAsync(20_001);
+		expect(registry.streamSimple).toHaveBeenCalledTimes(phase === "auth" ? 0 : 1);
+		expect(finished).toBe(true);
+		expect(health.get("a")).toMatchObject({ ok: false, detail: expect.stringContaining("no answer within 20 s") });
+		pending.resolve({ stopReason: "stop" } as never);
+		await work;
+		await vi.advanceTimersByTimeAsync(1);
+		expect(health.get("a")?.ok).toBe(false);
+	} finally {
+		pending.resolve(undefined as never);
+		vi.useRealTimers();
+	}
+});

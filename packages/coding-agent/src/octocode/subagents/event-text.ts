@@ -1,3 +1,4 @@
+import { modelWaitText, retryText } from "../../core/agent-session/model-wait.ts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
 import { thoughtGist } from "../render/thought.ts";
@@ -34,4 +35,24 @@ export function declaredTimeout(args: unknown): number | undefined {
 export function describeToolCall(name: unknown, args: unknown): string {
 	const hint = toolHint(args);
 	return `→ ${String(name)}${hint ? ` ${hint}` : ""}`;
+}
+
+/** Show only the wait kind and duration, never an upstream reason or an arbitrary provider string. */
+export function modelWaitLine(event: Record<string, unknown>, now: number): string {
+	const cooldown = event.cooldown;
+	if (
+		isRecord(cooldown) &&
+		typeof cooldown.until === "number" &&
+		Number.isFinite(cooldown.until) &&
+		cooldown.until > now
+	) {
+		const label =
+			typeof cooldown.attempt === "number"
+				? retryText(cooldown.attempt, typeof cooldown.maxAttempts === "number" ? cooldown.maxAttempts : 0)
+				: "provider rate limit";
+		return label + " · " + Math.ceil((cooldown.until - now) / 1000) + "s wait";
+	}
+	return typeof event.idleMs === "number" && Number.isFinite(event.idleMs) && event.idleMs > 0
+		? modelWaitText(event.idleMs)
+		: "";
 }

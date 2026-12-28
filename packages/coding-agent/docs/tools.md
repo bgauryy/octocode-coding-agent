@@ -2,7 +2,7 @@
 
 The agent's own tools: what each does, its key fields, when the model reaches for it and what gates it. Field names come from each tool's schema in `src/octocode/native/tools/` (and the modules those files import). MCP server tools (`mcp__<server>__<tool>`) are not native; see [MCP](mcp.md).
 
-Every native tool also takes a `reason`: one sentence on why the call is made. Calls never fail for a missing one. It is shown in permission dialogs and kept as a job's or child's purpose. For `archive` it states why history is needed, not the code.
+Give each native tool a `reason` in one sentence. It appears in permission dialogs and records the purpose of a job or child. For `archive`, explain why the history is needed. Some calls can derive a reason from individual queries. A missing required reason can fail argument validation.
 
 ```mermaid
 flowchart LR
@@ -14,13 +14,17 @@ flowchart LR
   A --> X[Extend]
   W --- bash
   W --- file
+  W --- edit
+  W --- codemode
   W --- web
   K --- backlog
   K --- backlogPlan
   K --- memory
   K --- archive
   K --- compact
-  C --- agent["agent: task; coordinate; sendMessage"]
+  C --- agent
+  C --- coordinate
+  C --- sendMessage
   C --- notify
   U --- askUser
   U --- render
@@ -37,25 +41,29 @@ flowchart LR
 | `bash`          | Work       | Runs shell commands; long ones become background jobs                | always declared                              |
 | `edit`          | Work       | Exact replacements in existing files                                 | always declared                              |
 | `file`          | Work       | Writes and deletes files; applies Codex patches                      | always declared                              |
-| `web`           | Work       | Searches the web or fetches one public URL                           | always declared                              |
+| `web`           | Work       | Searches the web or fetches one public URL                           | deferred                                     |
 | `codemode`      | Work       | Runs a JavaScript script that reads workspace files and calls tools  | deferred; main session, macOS and Linux      |
 | `backlog`       | Track      | Reads, claims, notes and finishes the item being worked              | always declared (child: when handed an item) |
 | `backlogPlan`   | Track      | Adds, edits, lists and counts items                                  | deferred; not declared in a child            |
 | `memory`        | Remember   | Saves and recalls short notes                                        | deferred; on demand in a child               |
 | `archive`       | Remember   | Reads earlier sessions, compaction summaries and diagnostics         | deferred, on demand                          |
 | `compact`       | Remember   | Queues a context summary                                             | main session only                            |
-| `agent`         | Coordinate | Starts children, reaches outside agents, messages and reserves files | always declared                              |
+| `agent`         | Coordinate | Delegates a task to a child or external runner                       | always declared                              |
+| `coordinate`    | Coordinate | Lists teammates, reserves files and merges isolated work             | deferred                                     |
+| `sendMessage`   | Coordinate | Sends steering, questions and reports to teammates                   | always declared                              |
 | `notify`        | Coordinate | Wakes the session at a time or when an event holds                   | deferred                                     |
-| `askUser`       | User       | Asks the user questions                                              | always declared                              |
+| `askUser`       | User       | Asks the user questions                                              | deferred                                     |
 | `render`        | User       | Shows a status or table; asks a confirm or form                      | deferred, on demand; main session only       |
 | `models`        | Inspect    | Lists enabled models, quota, health, spend and routes                | deferred, on demand                          |
 | `configuration` | Inspect    | Reads or changes settings, tools, MCP servers and skills             | deferred, on demand; no child                |
 | `mcp`           | Extend     | Inspects MCP and deferred native tools; manages servers              | built in                                     |
 | `skill`         | Extend     | Loads skills                                                         | declared when skills are enabled             |
 
-"Exposure" is how the tool reaches the model. With the default `mcpExposure: "usage"`, only the native core (`bash`, `file`, `edit`, `agent`, `backlog`, `sendMessage`) is always declared in full. The deferred tools (`archive`, `models`, `backlogPlan`, `configuration`, `memory`, `notify`, `codemode`, `askUser`, `compact`, `coordinate`, `skill`, `web`) show a thin declaration first; the full schema arrives when the tool is used. On a transport that can add tools after the cached prompt, `archive`, `models`, `configuration` and `render` are on demand instead: the prompt names them and the first call declares them. See [deferred and on-demand tools](#deferred-and-on-demand-tools).
+"Exposure" is how the tool reaches the model. With the default `mcpExposure: "usage"`, only the native core (`bash`, `file`, `edit`, `agent`, `backlog`, `sendMessage`, `mcp`) is always declared in full. The deferred tools (`archive`, `models`, `backlogPlan`, `configuration`, `memory`, `notify`, `codemode`, `askUser`, `compact`, `coordinate`, `render`, `skill`, `web`) show a thin declaration first; the full schema arrives when the tool is used. On a transport that can add tools after the cached prompt, `archive`, `models`, `configuration` and `render` are on demand instead: the prompt names them and the first call declares them. See [deferred and on-demand tools](#deferred-and-on-demand-tools).
 
 Names that are no longer tools (`read`, `write` and others) are listed under [removed tools](#removed-tools).
+
+In trusted terminal chat the provider may also see `suggest_next_steps`. It carries three optional drafts for the editor and has no executable handler. Use `/config auto-suggestions off` to omit it and disable the extra draft request. It never appears in headless requests.
 
 ## Tool selection and exposure
 
@@ -76,7 +84,7 @@ Tool descriptions own each tool's arguments. Rules that span tools:
 
 ### Deferred and on-demand tools
 
-Native tools are not MCP servers: ACP client MCP configuration exposes server tools to the session, not native tools to remote callers. Octocode MCP is the default server; [MCP](mcp.md) shows how to enable or disable it and the other servers, [MCP reference](mcp-reference.md) covers exposure, presentation (`mcpPresentation`) and assignment. Only the native core (`bash`, `file`, `edit`, `agent`, `backlog`, `sendMessage`) is always declared in full; `mcp`, the tool that loads the rest, is always listed. By default (`mcpExposure: "usage"`) an MCP tool, `archive`, `models`, `backlogPlan`, `configuration`, `memory`, `notify`, `codemode`, `askUser`, `compact`, `coordinate`, `render`, `skill` and `web` are deferred, however often sessions use them: the model gets the tool's whole description, its field names and types (an MCP tool also those of its objects and lists), the few values a field allows, list bounds and required fields; the full schema arrives when the tool is used (a rejected call returns it, the `mcp` tool reads a deferred tool's text, without `server` for native tools, and supporting models get the full declaration added after the first call or read).
+Native tools are not MCP servers: ACP client MCP configuration exposes server tools to the session, not native tools to remote callers. Octocode MCP is the default server; [MCP](mcp.md) shows how to enable or disable it and the other servers, [MCP reference](mcp-reference.md) covers exposure, presentation (`mcpPresentation`) and assignment. Only the native core (`bash`, `file`, `edit`, `agent`, `backlog`, `sendMessage`, `mcp`) is always declared in full; `mcp`, the tool that loads the rest, is always listed. By default (`mcpExposure: "usage"`) an MCP tool, `archive`, `models`, `backlogPlan`, `configuration`, `memory`, `notify`, `codemode`, `askUser`, `compact`, `coordinate`, `render`, `skill` and `web` are deferred, however often sessions use them: the model gets the tool's whole description, its field names and types (an MCP tool also those of its objects and lists), the few values a field allows, list bounds and required fields; the full schema arrives when the tool is used (a rejected call returns it, the `mcp` tool reads a deferred tool's text, without `server` for native tools, and supporting models get the full declaration added after the first call or read).
 
 Where the model can add a tool after the cached prompt (Anthropic and OpenAI models that support it), some tools are on demand instead: every FreeLlama tool, the native `archive`, `models`, `configuration` and `render` (and `memory` in a subagent). The prompt lists each by name and a one-sentence trigger, and its first call or a read with the `mcp` tool declares it from the next request on, without touching the cached prompt; elsewhere they stay deferred.
 

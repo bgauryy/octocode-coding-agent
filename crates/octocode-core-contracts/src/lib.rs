@@ -17,6 +17,7 @@ pub mod events;
 pub mod gate;
 pub mod host;
 pub mod messages;
+pub mod next_steps;
 pub mod rpc;
 pub mod session;
 pub mod status_widgets;

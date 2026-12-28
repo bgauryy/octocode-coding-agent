@@ -53,6 +53,12 @@ function workspaceStore(cwd: string): BacklogStore {
 	return new BacklogStore(() => agent, workspace.id);
 }
 
+// The previous tool call can still have a bookkeeping write in flight on this workspace.
+async function holdItem(cwd: string, ref: string, id: string) {
+	const store = workspaceStore(cwd);
+	await store.transactionWhenReady(() => store.update(ref, { state: "ongoing" }, { id }));
+}
+
 /** Record a session row, as the sessions feature does at session_start. */
 function session(id: string, pid: number | null, db: AgentDb = sharedAgentDb()): void {
 	db.db.prepare(`INSERT INTO sessions (id, pid) VALUES (?, ?)`).run(id, pid);
@@ -476,7 +482,7 @@ describe("backlog tool", () => {
 		await expect(t.call({ op: "close", close: { kind: "obsolete", text: "x" } })).rejects.toThrow(/needs an id/);
 		await t.text({ op: "add", items: [{ why: "Required work", title: "held", goal: "it works", state: "todo" }] });
 		session("other-session", process.ppid);
-		workspaceStore(t.cwd).update("B2", { state: "ongoing" }, { id: "other-session" });
+		await holdItem(t.cwd, "B2", "other-session");
 		await expect(t.call({ op: "close", id: "B2", close: { kind: "wont_do", text: "not worth it" } })).rejects.toThrow(
 			/ongoing for other-session/,
 		);
@@ -486,7 +492,7 @@ describe("backlog tool", () => {
 		const t = setup();
 		await t.text({ op: "add", items: [{ why: "Required work", title: "task", goal: "it works", state: "todo" }] });
 		session("other-session", process.ppid);
-		workspaceStore(t.cwd).update("B1", { state: "ongoing" }, { id: "other-session" });
+		await holdItem(t.cwd, "B1", "other-session");
 		await expect(t.call({ op: "claim", id: "B1" })).rejects.toThrow(/other-session/);
 	});
 
@@ -514,7 +520,7 @@ describe("backlog tool", () => {
 				},
 			],
 		});
-		workspaceStore(parent.cwd).update("B1", { state: "ongoing" }, { id: "parent-session" });
+		await holdItem(parent.cwd, "B1", "parent-session");
 		const sub = setup({ isSubagent: true, agentId: "general-1", parentSession: "parent-session" });
 		// A child declares only get, note and step: it never declares `backlogPlan` (its coordinator files follow-ups) and
 		// its other ops are still accepted, so the store's refusal names the coordinator.
@@ -615,7 +621,7 @@ describe("backlog tool", () => {
 			op: "add",
 			items: [{ why: "Parent reason", title: "delegated", goal: "parent goal", state: "todo" }],
 		});
-		workspaceStore(parent.cwd).update("B1", { state: "ongoing" }, { id: "parent-session" });
+		await holdItem(parent.cwd, "B1", "parent-session");
 		const sub = setup({ isSubagent: true, agentId: "general-1", parentSession: "parent-session" });
 		// The description says a claim needs why and goal, so a child that sends them is not refused.
 		const result = await sub.text({
@@ -742,7 +748,7 @@ describe("backlog tool", () => {
 		).rejects.toThrow(/No backlog item B9 to link from/);
 		expect(rendered(t.plan.renderCall({ op: "add", from: "B1" }, theme, {}))).toContain("from B1");
 
-		workspaceStore(t.cwd).update("B1", { state: "ongoing" }, { id: "parent-session" });
+		await holdItem(t.cwd, "B1", "parent-session");
 		const sub = setup({ isSubagent: true, agentId: "general-1", parentSession: "parent-session" });
 		expect(
 			await sub.text({
@@ -796,6 +802,17 @@ describe("backlog tool", () => {
 		expect(rendered(t.plan.renderCall({ op: "edit", id: "B1", state: "todo" }, theme, {}))).toBe(
 			"○ Backlog plan(edit B1 → todo)",
 		);
+		const batch = {
+			op: "edit",
+			state: "done",
+			items: [
+				{ id: "B1", state: "todo" },
+				{ id: "B2", state: "done" },
+			],
+		};
+		expect(rendered(t.plan.renderCall(batch, theme, {}))).toBe("○ Backlog plan(edit B1, B2)");
+		expect(t.tool.display({ args: { op: "update", id: "B1", state: "done" } }).summary).toBe("update B1 → done");
+		expect(t.plan.display({ args: batch }).summary).toBe("edit B1, B2");
 		const row = async (params: Record<string, unknown>) =>
 			rendered(
 				t[backlogToolName(params.op) === "backlog" ? "tool" : "plan"].renderResult(
@@ -1292,7 +1309,7 @@ describe("backlog fields: where, why, evidence, plan", () => {
 			op: "add",
 			items: [{ why: "Required work", title: "delegated", goal: "Done.", state: "todo" }],
 		});
-		workspaceStore(parent.cwd).update("B1", { state: "ongoing" }, { id: "parent-session" });
+		await holdItem(parent.cwd, "B1", "parent-session");
 		const sub = setup({ isSubagent: true, agentId: "general-1", parentSession: "parent-session" });
 		// The child's own tool has no descriptive field; `backlogPlan`, which it registers without declaring, has them.
 		expect(Object.keys(sub.tool.parameters.properties)).toEqual(

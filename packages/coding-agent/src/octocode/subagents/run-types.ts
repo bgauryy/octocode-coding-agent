@@ -65,6 +65,7 @@ export interface RunDetails {
 	held?: string;
 	/** The child waits for the user's answer to one of its dialogs (shown in this session). */
 	waiting?: boolean;
+	modelWait?: string;
 	/** The child compacts its context now. */
 	compacting?: boolean;
 	/** Its compactions so far; absent when none started. */

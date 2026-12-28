@@ -69,6 +69,8 @@ export class Delivery {
 	 * catches another process's write that landed during that pass.
 	 */
 	private passStamp: string | undefined;
+	/** A wake behind an unseen batch becomes eligible when this recipient goes idle, even without a write. */
+	private wasIdle = false;
 	/**
 	 * Work the stamp cannot show: a batch was handed over, refused or rejected (the inbox offers the rest, or the same batch,
 	 * on the next tick), or the database refused to record what the model saw. The next tick runs a full pass.
@@ -101,8 +103,12 @@ export class Delivery {
 		this.checkIn.begin();
 		try {
 			const stamp = db.stamp();
-			if (stepEnded || this.failedTicks > 0 || this.pending || stamp !== this.passStamp) this.pass(db, stamp);
+			const idle = this.host.ctx()?.isIdle() === true;
+			const checkWakes = idle && !this.wasIdle && this.inbox.awaitingContext;
+			if (stepEnded || checkWakes || this.failedTicks > 0 || this.pending || stamp !== this.passStamp)
+				this.pass(db, stamp);
 			else this.quiet(db, stamp);
+			this.wasIdle = idle;
 			this.failedTicks = 0;
 		} catch (error) {
 			// A locked or closed database is retried on the next tick; say so once if it lasts long enough for leases to lapse.
@@ -184,6 +190,7 @@ export class Delivery {
 		this.wakeHandedAt = undefined;
 		this.wakeReported = false;
 		this.pace.reset();
+		this.wasIdle = false;
 		this.passStamp = undefined;
 		this.pending = false;
 	}
@@ -198,6 +205,7 @@ export class Delivery {
 		const id = this.host.id();
 		if (!id || !db) return false;
 		let woke = false;
+		const offer = this.handoff(db, id);
 		db.quick(() => {
 			this.host.relays(db);
 			// Mail the inbox owes again (`retry`) is handed over first and may not wake: pass again for the waking mail behind it.
@@ -208,7 +216,7 @@ export class Delivery {
 					db,
 					id,
 					(batch, onRejected) => {
-						const handed = this.handOver(db, id, batch, onRejected);
+						const handed = offer(batch, onRejected);
 						if (handed === true && batch.some((message) => message.wake)) woke = true;
 						return handed;
 					},
@@ -225,7 +233,7 @@ export class Delivery {
 					id,
 					(batch, onRejected) => {
 						const wakingBatch = batch.map((message) => (message.wake ? message : { ...message, wake: true }));
-						const handed = this.handOver(db, id, wakingBatch, onRejected);
+						const handed = offer(wakingBatch, onRejected);
 						if (handed === true && wakingBatch.length > 0) {
 							progressed = true;
 							woke = true;
@@ -253,12 +261,7 @@ export class Delivery {
 		this.host.relays(db);
 		// An idle subagent without a UI has had its last turn: its mail waits, and becomes dead letters when it leaves.
 		if (!headlessIdle) {
-			this.inbox.deliver(
-				db,
-				id,
-				(batch, onRejected) => this.handOver(db, id, batch, onRejected),
-				ctx?.isIdle() ?? false,
-			);
+			this.inbox.deliver(db, id, this.handoff(db, id), ctx?.isIdle() ?? false);
 		}
 		this.checkWake();
 		const beat = beaten || this.host.heartbeat(db);
@@ -283,13 +286,13 @@ export class Delivery {
 	 * An idle agent whose batch is woken only by peers' messages waits while `WakePace` does not allow another peer-started turn:
 	 * refusing keeps the mail in the inbox, which offers it again on the next tick together with whatever arrived meanwhile.
 	 */
-	private handOver(db: TeamStore, me: string, batch: Message[], onRejected: () => void): Handoff {
+	private handOver(batch: Message[], onRejected: () => void, pacedWake: (message: Message) => boolean): Handoff {
 		// Handed or refused, the inbox has more to do on the next tick (the rest of a backlog, or this batch again).
 		this.pending = true;
 		const ctx = this.host.ctx();
 		const idle = ctx?.isIdle() === true;
 		const waking = batch.filter((message) => message.wake);
-		const paced = idle ? waking.filter((message) => this.paced(db, me, message)) : [];
+		const paced = idle ? waking.filter(pacedWake) : [];
 		const pacedSenders = [...new Set(paced.map((message) => message.from))];
 		if (paced.length > 0 && paced.length === waking.length && !this.pace.allows(pacedSenders)) return "paced";
 		// Octocode can refuse the handoff after accepting the call (no model, a turn it cannot start): that turn never ran.
@@ -311,24 +314,28 @@ export class Delivery {
 		return handed;
 	}
 
-	/**
-	 * Whether waking this agent is a peer's choice, and so paced: not the user's or an API client's message to this agent,
-	 * not its parent's message, not a direct child's blocking `replyRequired` question, not an interrupt, and not the
-	 * answer to a question this agent asked and still waits on.
-	 */
-	private paced(db: TeamStore, me: string, message: Message): boolean {
-		if (!message.wake || message.interrupt) return false;
-		if (outside(message.from)) return message.from === EXTERNAL_SENDER && broadcast(db, message.id);
-		if (message.from === this.host.parentId()) return false;
-		if (
-			message.replyRequired &&
-			(db.list().some((member) => member.id === message.from && member.parentId === me) ||
-				db.list(Date.now(), true).some((member) => member.id === message.from && member.parentId === me))
-		) {
-			return false;
-		}
-		if (message.replyTo === undefined) return true;
-		return !db.refs.answersQuestion(message.id, message.replyTo, message.from, me);
+	/** One synchronous pass can offer a batch and several urgent messages. Share its roster only for that pass. */
+	private handoff(db: TeamStore, me: string) {
+		let children: Set<string> | undefined;
+		const pacedWake = (message: Message): boolean => {
+			if (message.interrupt) return false;
+			if (outside(message.from)) return message.from === EXTERNAL_SENDER && broadcast(db, message.id);
+			if (message.from === this.host.parentId()) return false;
+			// A direct child's blocking question bypasses pacing, including a live child with a stale heartbeat.
+			if (message.replyRequired) {
+				if (!children) {
+					const now = Date.now();
+					children = new Set(
+						[...db.list(now), ...db.list(now, true)]
+							.filter((member) => member.parentId === me)
+							.map((member) => member.id),
+					);
+				}
+				if (children.has(message.from)) return false;
+			}
+			return message.replyTo === undefined || !db.refs.answersQuestion(message.id, message.replyTo, message.from, me);
+		};
+		return (batch: Message[], onRejected: () => void) => this.handOver(batch, onRejected, pacedWake);
 	}
 
 	/**

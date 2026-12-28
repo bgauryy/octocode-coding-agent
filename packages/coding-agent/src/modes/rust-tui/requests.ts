@@ -252,11 +252,12 @@ const QUEUE_INVOKE: ReadonlySet<string> = new Set(["holdQueuedInput", "releaseQu
 /**
  * Frames that decide by whether a run is going or by what is queued, and change it: a typed line and the queue list's
  * edits. Two of them answered at once would both see the state before either changed it (two lines typed back to back
- * would each start a prompt as if idle), so each waits for the one before. Stopping a run, dialog answers and
- * everything that only reads take no turn: Esc and an answer must get through while a typed line waits.
+ * would each start a prompt as if idle), so each waits for the one before. The picker sends a setting write and its refresh back
+ * to back. Keep both in order with submissions so the picker and the next request see the saved value.
+ * Esc and dialog answers must still get through while a typed line waits.
  */
 function takesTurn(frame: Request): boolean {
-	if (frame.type === "submit") return true;
+	if (frame.type === "submit" || frame.type === "settings.set" || frame.type === "settings.list") return true;
 	if (frame.type === "rpc") return QUEUE_RPC.has(frame.command.type);
 	return frame.type === "invoke" && QUEUE_INVOKE.has(frame.op);
 }

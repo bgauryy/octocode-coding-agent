@@ -200,37 +200,37 @@ function splittable(tokens: TokensList, source: string): boolean {
 	return !html;
 }
 
-/**
- * Large text is parsed and highlighted in a worker so the page stays responsive; the last finished render stays up
- * until the next one arrives, and a render the worker cannot give is made on this thread. Smaller text, and pages
- * without a worker, render in `MarkdownBlocks`.
- */
-function useOffThreadMarkdown(
-	source: string,
-	hooks: MarkdownHooks | undefined,
-	enabled: boolean,
-): ReactNode[] | undefined {
+/** Mount only for large messages. Unmounting releases the last formatted reply and cancels pending work. */
+function OffThreadMarkdown({ source, hooks }: { source: string; hooks: MarkdownHooks | undefined }) {
 	const key = useId();
-	const [nodes, setNodes] = useState<ReactNode[]>();
+	const [rendered, setRendered] = useState<{ source: string; hooks: MarkdownHooks | undefined; nodes: ReactNode[] }>();
 	useEffect(() => {
-		if (!enabled) return;
 		const { result, cancel } = sanitizeMarkdownOffThread(key, source);
 		let live = true;
 		result.then(
 			(fragment) => {
-				if (live) setNodes(toReact(fragment.childNodes, "", hooks));
+				if (live) setRendered({ source, hooks, nodes: toReact(fragment.childNodes, "", hooks) });
 			},
 			(error: unknown) => {
 				if (!live || error instanceof MarkdownCancelled) return;
-				setNodes(renderMarkdown(source, hooks));
+				setRendered({ source, hooks, nodes: renderMarkdown(source, hooks) });
 			},
 		);
 		return () => {
 			live = false;
 			cancel();
 		};
-	}, [key, source, hooks, enabled]);
-	return enabled ? (nodes ?? [source]) : undefined;
+	}, [key, source, hooks]);
+	// A replacement must not display the previous answer. Appended text stays visible as
+	// escaped React text until the worker returns the formatted version.
+	if (!rendered || rendered.hooks !== hooks || !source.startsWith(rendered.source)) return [source];
+	if (source === rendered.source) return rendered.nodes;
+	return [
+		...rendered.nodes,
+		<span key="pending-tail" style={{ whiteSpace: "pre-wrap" }}>
+			{source.slice(rendered.source.length)}
+		</span>,
+	];
 }
 
 /** One short line with no Markdown syntax reads the same either way, so it skips the source and copy controls. */
@@ -255,9 +255,8 @@ export const Markdown = memo(function Markdown({
 	const source = useMemo(() => (decorate ? decorate(text) : text), [text, decorate]);
 	const hooks = useMemo(() => (evidence ? { text: linkAnchors } : undefined), [evidence]);
 	const offload = shouldOffloadMarkdown(source);
-	const offloaded = useOffThreadMarkdown(source, hooks, offload);
 	const content = useMemo(() => (offload ? [] : blocks.render(source, hooks)), [blocks, source, hooks, offload]);
-	const shown = offloaded ?? content;
+	const shown = offload ? <OffThreadMarkdown source={source} hooks={hooks} /> : content;
 	if (isPlainLine(text))
 		return (
 			<div className="markdown-view">

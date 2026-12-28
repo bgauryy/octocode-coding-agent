@@ -9,6 +9,8 @@ import type { TeamStore } from "./store.ts";
 const INBOX_BATCH_BYTES = 32 * 1024;
 /** Late rows one tick looks for below the watermark; the rest are found on later ticks as these are handed over. */
 const LATE_WINDOW = 256;
+/** One page per tick, so a long queue of paced peers does not monopolize delivery. */
+const WAKE_PAGE = 16;
 
 /** The leading messages that fit the byte budget; the first always fits, so an oversized message travels alone. */
 function withinBudget(messages: Iterable<Message>): Message[] {
@@ -38,6 +40,8 @@ export class Inbox {
 	 */
 	private readonly retry = new Set<number>();
 	private urgentWake: number | undefined;
+	/** Last paced wake examined. This never advances the ordinary delivery watermark. */
+	private wakeCursor = 0;
 	private urgentInterrupt: number | undefined;
 	/** Seen by the model, not yet recorded (the database was busy): recorded on the next tick. */
 	private readonly seenIds = new Set<number>();
@@ -74,6 +78,7 @@ export class Inbox {
 		this.handed = 0;
 		this.unseen.clear();
 		this.retry.clear();
+		this.wakeCursor = 0;
 		this.urgentWake = undefined;
 		this.urgentInterrupt = undefined;
 		this.seenIds.clear();
@@ -110,13 +115,14 @@ export class Inbox {
 			if (this.offer(batch, send) === "paced") this.offerUrgent(db, id, send, idle, this.handed);
 			return;
 		}
-		if (db.waiting(id, this.handed) === 0) {
+		if (this.unseen.size > 0) return this.offerUrgent(db, id, send, idle, this.handed);
+		// A write for someone else should cost only an index probe. Never count the whole backlog here.
+		if (!db.hasWaiting(id, this.handed)) {
 			this.idleAt = state();
 			return;
 		}
-		if (this.unseen.size > 0) return this.offerUrgent(db, id, send, idle, this.handed);
 		const batch = withinBudget(db.pending(id, this.handed));
-		if (batch.length === 0) return; // Another process can remove the recipient between the two reads.
+		if (batch.length === 0) return; // A different process removed the recipient between the reads.
 		const before = this.handed;
 		this.handed = batch.at(-1)!.id;
 		const through = this.handed;
@@ -126,15 +132,21 @@ export class Inbox {
 
 	private offerUrgent(db: TeamStore, id: string, send: Send, idle: boolean, after: number): void {
 		if (this.urgentInterrupt !== undefined) return;
-		const candidates = db.pendingUrgentList
-			? db.pendingUrgentList(id, after, idle)
-			: [db.pendingUrgent(id, after, idle)].filter((each): each is Message => each !== undefined);
+		const cursor = idle ? Math.max(after, this.wakeCursor) : after;
+		this.wakeCursor = 0;
+		// On a continuation an older, newly forwarded interrupt can precede the cursor.
+		const interrupt = cursor > after ? db.pendingUrgent(id, after, false) : undefined;
+		const candidates = interrupt ? [interrupt] : db.pendingUrgentList(id, cursor, idle, WAKE_PAGE);
 		for (const urgent of candidates) {
 			if (this.unseen.has(urgent.id) || this.retry.has(urgent.id)) continue;
 			if (this.urgentWake !== undefined && !urgent.interrupt) continue;
 			if (urgent.interrupt) this.urgentInterrupt = urgent.id;
 			else this.urgentWake = urgent.id;
-			if (this.offer([urgent], send) === true) return;
+			const result = this.offer([urgent], send);
+			if (result === true) return;
+			if (result === "paced" && candidates.length === WAKE_PAGE && urgent === candidates.at(-1)) {
+				this.wakeCursor = urgent.id;
+			}
 		}
 	}
 

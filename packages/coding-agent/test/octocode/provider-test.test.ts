@@ -7,15 +7,6 @@ import { testAll, testProvider } from "../../src/octocode/subagents/provider-tes
 import { ProviderHealth } from "../../src/octocode/subagents/provider-health.ts";
 
 const answers = vi.hoisted(() => ({ error: undefined as string | undefined, calls: 0 }));
-vi.mock("../../src/octocode/subagents/provider-health.ts", async (original) => ({
-	...(await original<Record<string, unknown>>()),
-	checkProviders: vi.fn(
-		async (_registry: unknown, entries: readonly { provider: string }[][], health: ProviderHealth) => {
-			answers.calls++;
-			health.noteCheck(entries[0][0].provider, answers.error);
-		},
-	),
-}));
 vi.mock("../../src/core/model-registry.ts", () => ({
 	ModelRegistry: class {
 		private readonly runtime: { models: { provider: string; id: string }[] };
@@ -25,7 +16,13 @@ vi.mock("../../src/core/model-registry.ts", () => ({
 		getAvailable() {
 			return this.runtime.models;
 		}
-		streamSimple() {}
+		streamSimple() {
+			answers.calls++;
+			return {
+				result: async () =>
+					answers.error ? { stopReason: "error", errorMessage: answers.error } : { stopReason: "stop" },
+			};
+		}
 	},
 }));
 vi.mock("../../src/octocode/external/runner-status.ts", () => ({
@@ -123,6 +120,21 @@ describe("testProvider and testAll", () => {
 		expect(result.status).toBe("failed");
 		expect(result.message).toContain("401");
 		expect(result.message).not.toContain(SECRET);
+	});
+
+	it("limits the Test button to one request even on a model-specific refusal", async () => {
+		answers.error = "403 You do not have access to model restricted";
+		const result = await testProvider(
+			{
+				runtime: runtime(["restricted", "other", "third"]),
+				fetch: listing(["restricted", "other", "third"]),
+				health: new ProviderHealth(),
+			},
+			"mantle",
+			"Mantle",
+		);
+		expect(answers.calls).toBe(1);
+		expect(result.status).toBe("failed");
 	});
 
 	it("skips a provider whose models are all hidden", async () => {

@@ -113,6 +113,56 @@ describe("pacing one key", () => {
 	});
 });
 
+describe("opt-in background pacing", () => {
+	const background = {
+		provider: "p",
+		requestPriority: "background" as const,
+		backgroundWaitMs: 6_500,
+		maxRetryDelayMs: 1,
+	};
+	it("waits for a spare slot and lets foreground work overtake it", async () => {
+		const pacer = newPacer();
+		await at(pacer, "k", 20);
+		const pending = pacer.take("k", 20, background);
+		await advance(1_000);
+		expect(await at(pacer, "k", 20)).toBe(1_000);
+		await advance(5_000);
+		expect((await pending).waitedMs).toBe(6_000);
+		expect(await at(pacer, "k", 20)).toBe(6_000);
+	});
+	it("applies one budget across repeated claims instead of resetting it", async () => {
+		const pacer = newPacer();
+		await at(pacer, "k", 20);
+		await at(pacer, "k", 20);
+		const pending = expect(pacer.take("k", 20, background)).rejects.toMatchObject({ name: "ThroughputShedError" });
+		await advance(3_000);
+		expect(await at(pacer, "k", 20)).toBe(3_000);
+		await advance(3_000);
+		await pending;
+		expect(vi.getTimerCount()).toBe(0);
+	});
+	it("never waits on a server block or for a slot that cannot be spared", async () => {
+		const pacer = newPacer();
+		pacer.throttle("blocked", 2000);
+		await expect(pacer.take("blocked", 20, background)).rejects.toMatchObject({ name: "ThroughputShedError" });
+		await expect(pacer.take("single", 10, background)).rejects.toMatchObject({ name: "ThroughputShedError" });
+		expect(vi.getTimerCount()).toBe(0);
+	});
+	it("aborts a pending claim without consuming any capacity", async () => {
+		const pacer = newPacer();
+		await at(pacer, "k", 20);
+		const controller = new AbortController();
+		const pending = expect(pacer.take("k", 20, { ...background, signal: controller.signal })).rejects.toMatchObject({
+			name: "AbortError",
+		});
+		await advance(500);
+		controller.abort();
+		await pending;
+		expect(await at(pacer, "k", 20)).toBe(500);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+});
+
 describe("waiting", () => {
 	it("reports the wait through onCooldownWait and ends it", async () => {
 		const pacer = newPacer();

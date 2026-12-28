@@ -1,1 +1,2 @@
 {"type":"host_call","callId":"c-14","runId":"run-7f3a","port":"turn.finish","payload":{"turn":1,"toolCallIds":["toolu_a"]}}
+{"type":"host_call","callId":"c-22","runId":"run-7f3a","port":"turn.finish","payload":{"turn":2,"toolCallIds":[],"nextSteps":[{"label":"Show a parser","prompt":"Show a short Python parser.","reason":"CI can use the new output."},{"label":"Check privacy","prompt":"Review the output for path leaks.","reason":"CI logs are public."},{"label":"Draft notes","prompt":"Draft release notes.","reason":"Users need the new flag."}]}}

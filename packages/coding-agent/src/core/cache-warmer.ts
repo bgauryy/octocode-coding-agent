@@ -153,6 +153,7 @@ export class CacheWarmer {
 			...request.options,
 			// A later refresh has no streaming consumer and must never reuse its flow control.
 			streamDelivery: undefined,
+			nextSteps: undefined,
 			cacheRetention: resolveCacheRetention(request.options.cacheRetention, request.options.env),
 			instructionCacheRetention: resolveInstructionCacheRetention(request.options),
 		};

@@ -3,6 +3,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { fauxAssistantMessage } from "@octocodeai/octocode-ai";
 import { expect, it } from "vitest";
+import type { AgentSession } from "../../src/core/agent-session.ts";
 import { RustPoolExecutor } from "../../src/octocode/subagents/pool/rust-pool.ts";
 import type { ChildRun } from "../../src/octocode/subagents/process/run-phase.ts";
 import { buildAgentArgs, childSession, childSessionFile } from "../../src/octocode/subagents/process/session.ts";
@@ -20,7 +21,27 @@ it.runIf(hostRuns && process.env.OCTOCODE_E2E_SOAK === "1")(
 		const gc = runInNewContext("gc") as () => void;
 		const { faux, feature } = fauxModel();
 		const owners = new WeakMap<ChildRun, PreparedChild>();
-		const pool = new RustPoolExecutor({ runHostParent: (run) => hostParentOf(owners.get(run)!, feature) });
+		// A collected ChildRun alone does not prove the native stream released its session.
+		const sessions: WeakRef<AgentSession>[] = [];
+		const pool = new RustPoolExecutor({
+			runHostParent: (run) => {
+				const parent = hostParentOf(owners.get(run)!, feature);
+				return {
+					...parent,
+					headless: {
+						...parent.headless,
+						createRuntime: (options) => {
+							const create = parent.headless.createRuntime(options);
+							return async (input) => {
+								const result = await create(input);
+								sessions.push(new WeakRef(result.session));
+								return result;
+							};
+						},
+					},
+				};
+			},
+		});
 		const fixtures: PreparedChild[] = [];
 		const files = new Set<string>();
 		const refs: WeakRef<ChildRun>[] = [];
@@ -58,14 +79,18 @@ it.runIf(hostRuns && process.env.OCTOCODE_E2E_SOAK === "1")(
 				await nextTurn();
 				gc();
 				const live = refs.filter((ref) => ref.deref() !== undefined).length;
+				const liveSessions = sessions.filter((ref) => ref.deref() !== undefined).length;
 				const { rss, heapUsed } = process.memoryUsage();
 				console.info("Pool after collection", {
 					wave,
 					live,
+					liveSessions,
 					heapMiB: Math.round(heapUsed / 1048576),
 					rssMiB: Math.round(rss / 1048576),
 				});
 				expect(live).toBe(0);
+				expect(sessions).toHaveLength(refs.length);
+				expect(liveSessions).toBe(0);
 			}
 		} finally {
 			try {

@@ -148,6 +148,7 @@ fn every_host_fixture_line_decodes_to_a_known_frame() {
             "host.commands",
             "host.footer",
             "host.meta",
+            "host.nextSteps",
             "host.queue",
             "host.tick",
             "host.widgets",
@@ -637,11 +638,13 @@ fn rust_client_frames() -> Vec<ClientFrame> {
             id: id(1),
             text: "fix the login page".to_string(),
             intent: SubmitIntent::Send,
+            next_steps: true,
         },
         ClientFrame::Submit {
             id: id(2),
             text: String::new(),
             intent: SubmitIntent::FollowUp,
+            next_steps: false,
         },
     ];
     let command = |n: u32, body: CommandBody| ApplicationCommand {

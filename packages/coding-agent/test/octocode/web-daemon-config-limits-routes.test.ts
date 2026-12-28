@@ -39,6 +39,31 @@ const snapshotOf = (withCwd = false): Promise<ConfigSnapshot> =>
 	buildConfigSnapshot({ agentDir, cwd: withCwd ? cwd : undefined, keychain: null });
 const limit = (snapshot: ConfigSnapshot) => snapshot.settings.find((setting) => setting.key === "requestsPerMinute");
 
+it("changes only the global terminal Auto suggestions preference and preserves sibling settings", async () => {
+	const key = "terminal.nextSteps";
+	const get = async () => (await snapshotOf(true)).settings.find((setting) => setting.key === key);
+	fs.writeFileSync(globalFile(), JSON.stringify({ terminal: { showImages: false } }));
+	trustFolder(cwd);
+	fs.writeFileSync(path.join(cwd, ".octocode", "settings.json"), JSON.stringify({ terminal: { nextSteps: false } }));
+	expect(await get()).toEqual({ key, value: true, default: true, source: "default" });
+	expect(Value.Check(ConfigSettingCommandSchema, { key, scope: "workspace", value: true })).toBe(false);
+	expect(Value.Check(ConfigSettingCommandSchema, { key, scope: "global", value: "false" })).toBe(false);
+	for (const value of [false, true, null]) {
+		const command = { key, scope: "global", value } as const;
+		expect(Value.Check(ConfigSettingCommandSchema, command)).toBe(true);
+		await writeConfigSetting(command, { agentDir, cwd });
+		expect(await get()).toEqual({
+			key,
+			value: value ?? true,
+			default: true,
+			source: value === null ? "default" : "global",
+		});
+		expect(readJson(globalFile())).toEqual({
+			terminal: { showImages: false, ...(value === null ? {} : { nextSteps: value }) },
+		});
+	}
+});
+
 describe("requestsPerMinute on the web", () => {
 	it("shows the default as the effective value and saves, clears and zeroes it", async () => {
 		expect(limit(await snapshotOf())).toEqual({ key: "requestsPerMinute", value: 20, default: 20, source: "default" });

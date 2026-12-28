@@ -881,6 +881,11 @@ pub fn handle_key_at(
         }
     }
 
+    if let Some(outcome) = super::next_steps::handle_key(view, key, store) {
+        view.editor.burst.reset();
+        return outcome;
+    }
+
     // One read of ESC ESC is two presses in Node, but crossterm already folds those bytes into a
     // single Esc (see `app/input.rs`), so nothing here splits it. An Alt+Esc chord (kitty) is not an interrupt.
 

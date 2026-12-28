@@ -15,23 +15,16 @@ import {
 import { appendGrammarToolInputJsonDelta, type GrammarToolInputJsonBuffer } from "../constrained-sampling.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
-interface DeltaCall {
-	type?: string;
-	index?: number;
-	id?: string;
-	function?: { name?: string; arguments?: string };
-	custom?: { name?: string; input?: string };
-}
+import type { DeltaCall, CompletionDeltaChoice } from "./openai-wire-types.ts";
+import type { NextStepsStream } from "./next-steps.ts";
+
 interface Chunk {
 	openrouter_metadata?: unknown;
 	usage?: Parameters<typeof parseChunkUsage>[0];
-	choices?: {
-		finish_reason?: string | null;
-		usage?: Chunk["usage"];
-		delta?: Record<string, unknown> & { tool_calls?: DeltaCall[] };
-	}[];
+	choices?: (CompletionDeltaChoice & { usage?: Chunk["usage"] })[];
 }
 export interface CompletionsState extends StreamedReasoningDetails {
+	nextSteps?: NextStepsStream;
 	grammarToolInputProperties?: ReadonlyMap<string, string>;
 	error?: unknown;
 	terminal?: boolean;
@@ -66,16 +59,23 @@ export function normalizeCompletionsResponse(
 			maxEventIdleMs: resolveSemanticIdleTimeoutMs(resolveStreamIdleTimeoutMs(options.streamIdleTimeoutMs)),
 			url: response.url || model.baseUrl,
 		})) {
+			if (event.event === "error") state.nextSteps?.checkError(event.data);
 			throwOnSseErrorEvent(event);
 			if (event.data === "[DONE]") break;
 			let parsed: unknown;
 			try {
 				parsed = JSON.parse(event.data);
 			} catch (error) {
+				// A malformed event can contain private arguments even in the parser's own error text.
+				if (state.nextSteps) throw new Error("Could not parse OpenAI Completions SSE event", { cause: error });
 				throw new Error(
 					`Could not parse OpenAI Completions SSE event: ${errorMessage(error)}; data=${redactProviderText(event.data)}`,
 					{ cause: error },
 				);
+			}
+			if (state.nextSteps && parsed && typeof parsed === "object") {
+				state.nextSteps.filter((parsed as Chunk).choices);
+				if ("error" in parsed) state.nextSteps.checkError(event.data);
 			}
 			await options.onProviderStreamEvent?.(parsed, model);
 			if (!parsed || typeof parsed !== "object") continue;

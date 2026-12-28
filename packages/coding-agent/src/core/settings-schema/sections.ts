@@ -126,6 +126,13 @@ export const ToolExecutionSettingsSchema = Type.Object(
 );
 
 export const TerminalSettingsSchema = Type.Object({
+	nextSteps: Type.Optional(
+		Type.Boolean({
+			description:
+				"Auto suggestions in trusted terminal chat. Off removes the suggestion tool. On allows one extra model request if a substantial reply lacks drafts. Global only.",
+			default: SETTINGS_DEFAULTS.terminal.nextSteps,
+		}),
+	),
 	showImages: Type.Optional(
 		Type.Boolean({
 			description: "Show images when the terminal supports them.",

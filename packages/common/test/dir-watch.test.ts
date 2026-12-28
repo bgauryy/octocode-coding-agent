@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -45,6 +46,25 @@ const sent = (type: string) => requests.filter((request) => request.type === typ
 const nativeHandles = (): number => process.getActiveResourcesInfo().filter((name) => name === "FSEvent").length;
 
 describe("watchDirectory", () => {
+	it("delivers shared events and failures in each subscriber's own context", async () => {
+		const scope = new AsyncLocalStorage<string>();
+		const seen: string[] = [];
+		for (const name of ["parent", "worker"]) {
+			scope.run(name, () =>
+				watchDirectory(dir, () => seen.push("event " + scope.getStore()), {
+					onError: () => seen.push("error " + scope.getStore()),
+				}),
+			);
+		}
+		const id = requests.find((request) => request.type === "watch")!.id;
+		await dirWatchersArmed();
+		scope.run("unrelated", () => {
+			thread()!.emit("message", { type: "event", id, kind: "change", name: "task" });
+			thread()!.emit("message", { type: "error", id });
+		});
+		expect(seen).toEqual(["event parent", "event worker", "error parent", "error worker"]);
+	});
+
 	it("holds no native watcher on this thread however many are open", async () => {
 		const before = nativeHandles();
 		const stops = Array.from({ length: 12 }, (_, i) => {

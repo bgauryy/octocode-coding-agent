@@ -106,6 +106,8 @@ import { registerWake } from "./wake/register.ts";
 import { registerAsyncJobs } from "./jobs/register.ts";
 import { sendPeerNotice } from "./wake/senders.ts";
 import { registerEmptyReply } from "./empty-reply.ts";
+const mcpReadOnly = () => currentToolRoles().readOnly;
+
 /**
  * Native features compose guarded tools, subagents, collaboration and session policy. The MCP host owns its servers.
  * Cross-cutting runtime policy is composed here, in an order that reads top to bottom: the `tool_call` gate pipeline
@@ -124,7 +126,7 @@ export default function octocode(host: FeatureSetup): void {
 	installOctocodeDiscovery(); // Agents, hooks, plugins and MCP servers join configuration discovery.
 	const isSubagent = envFlag(process.env, SUBAGENT_ENV);
 	prepareAgentShells();
-	installPermissionPorts({ mcpReadOnly: () => currentToolRoles().readOnly });
+	installPermissionPorts({ mcpReadOnly });
 	// First, so every feature's api.session.sendMessage goes through it and its agent_settled handler runs before theirs.
 	Delivery.install(api);
 	const commands = new Subcommands();

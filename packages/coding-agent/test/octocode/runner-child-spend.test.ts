@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { installSpendCapture, type SpendCapture } from "../../src/core/spend-capture.ts";
+import { withChildRun, outsideChildRun } from "../../src/core/rust-core/child-run.ts";
+import { idleBinding } from "./run-host/harness.ts";
+import {
+	installSpendCapture,
+	stampSpendBilling,
+	noteAppendedSpend,
+	type SpendCapture,
+} from "../../src/core/spend-capture.ts";
 import { runRunnerChild } from "../../src/octocode/subagents/runner-child.ts";
 import type { RunnerReply, Runners } from "../../src/octocode/subagents/runner-port.ts";
 import { fakeCtx } from "./fake-host.ts";
@@ -76,4 +83,42 @@ describe("an external runner's turn records its spend once", () => {
 		expect(capture.spent[0]).toMatchObject({ provider: "codex", model: "codex", billing: "plan" });
 		expect(capture.spent[0].usage.cost.total).toBe(0);
 	});
+});
+
+it("keeps parent and sibling billing and receipts separate across nested dispatch and cleanup", async () => {
+	const a = idleBinding();
+	const b = idleBinding();
+	const seen: string[] = [];
+	const start = (name: string) =>
+		installSpendCapture({
+			billing: () => (name === "a" ? "plan" : "metered"),
+			appended: (entry) => seen.push(name + "/" + entry.billing),
+			spent: () => undefined,
+		});
+	const append = () => {
+		const entry = {} as Parameters<typeof stampSpendBilling>[0];
+		stampSpendBilling(entry);
+		noteAppendedSpend(entry, { persist: true, cwd: "." });
+	};
+	const parent = start("parent");
+	const closeA = withChildRun(a, () => start("a"));
+	const closeB = withChildRun(b, () => start("b"));
+	try {
+		await withChildRun(a, async () => {
+			await Promise.resolve();
+			append();
+			outsideChildRun(append);
+			withChildRun(b, append);
+		});
+		closeA();
+		withChildRun(a, append);
+		withChildRun(b, append);
+		closeB();
+		append();
+		expect(seen).toEqual(["a/plan", "parent/metered", "b/metered", "b/metered", "parent/metered"]);
+	} finally {
+		closeA();
+		closeB();
+		parent();
+	}
 });

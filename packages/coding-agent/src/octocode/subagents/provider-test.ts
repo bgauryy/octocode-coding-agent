@@ -65,7 +65,7 @@ export async function testProvider(
 	const [, served] = await Promise.all([
 		checkProviders(
 			requestOnly,
-			checkCandidates(available, host.model as never),
+			checkCandidates(available, host.model as never, 1),
 			health,
 			signal,
 			host.cwd ?? process.cwd(),

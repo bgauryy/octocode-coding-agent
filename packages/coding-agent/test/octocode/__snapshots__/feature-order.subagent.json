@@ -13,6 +13,7 @@
 			"registerStallRecorder@octocode/profiler/stalls.ts",
 			"registerActivity@octocode/ui/activity.ts",
 			"registerCompaction@octocode/compaction/register.ts",
+			"registerSkillFirstUse@octocode/skill/first-use.ts",
 			"registerUsageRecording@octocode/usage/record.ts"
 		],
 		"agent_settle_end": [
@@ -142,6 +143,7 @@
 			"registerCompaction@octocode/compaction/register.ts",
 			"registerDeferredSchemaRestore@octocode/compaction/deferred-schemas.ts",
 			"registerArchiveLifecycle@octocode/archive/lifecycle.ts",
+			"registerSkillFirstUse@octocode/skill/first-use.ts",
 			"registerUsageRecording@octocode/usage/record.ts"
 		],
 		"session_compact_failed": [

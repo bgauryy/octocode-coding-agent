@@ -666,6 +666,9 @@ impl Client {
             });
         }
         self.dispatch_requests();
+        if let Some(dismiss) = self.view.take_retired_next_steps() {
+            self.apply(vec![dismiss]);
+        }
         let transcript_pending = self.view.transcript.take_pending_actions();
         if !transcript_pending.is_empty() {
             drawn.changed = true;

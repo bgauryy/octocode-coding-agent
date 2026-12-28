@@ -1,4 +1,5 @@
-import { copyFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { lstatSync, mkdirSync, realpathSync, statSync, symlinkSync } from "node:fs";
+import { copyFile, opendir, rm } from "node:fs/promises";
 import path from "node:path";
 import { isWithin } from "@octocodeai/octocode-common/paths";
 import { EXCLUDE_WORKSPACE_STATE, git, gitQuiet } from "../../utils/git-run.ts";
@@ -29,12 +30,14 @@ interface Link {
  * input no longer. Time, not a count of calls, since a call on a busy disk takes many times longer.
  */
 const TURN_MS = 8;
-let turnStarted = 0;
-const breathe = async (): Promise<void> => {
-	if (performance.now() - turnStarted < TURN_MS) return;
-	await new Promise<void>((resolve) => setImmediate(resolve));
-	turnStarted = performance.now();
-};
+function turnBudget() {
+	let turnStarted = performance.now();
+	return async () => {
+		if (performance.now() - turnStarted < TURN_MS) return;
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		turnStarted = performance.now();
+	};
+}
 
 const present = (file: string): boolean => lstatSync(file, { throwIfNoEntry: false }) !== undefined;
 
@@ -48,16 +51,17 @@ const link = (target: string, at: string): void =>
  * (`.yarn-state.yml`, `.modules.yaml`, which `yarn run` reads) and is copied; another dot folder is a tool cache
  * (`.vite`, `.cache`) and left out. So an install or a cache in the worktree writes its own copy, never the source's.
  */
-async function mirror(from: string, to: string, links: Link[]): Promise<void> {
+async function mirror(from: string, to: string, links: Link[], breathe: () => Promise<void>): Promise<void> {
 	mkdirSync(to);
-	for (const entry of readdirSync(from, { withFileTypes: true })) {
+	// Yield during enumeration too. Reading a large .bin in one synchronous call can exhaust several turns.
+	for await (const entry of await opendir(from, { bufferSize: 128 })) {
 		await breathe();
 		const source = path.join(from, entry.name);
 		const target = path.join(to, entry.name);
 		if (entry.isSymbolicLink()) links.push({ from: source, to: target });
-		else if (entry.isDirectory() && mirrored(entry.name)) await mirror(source, target, links);
+		else if (entry.isDirectory() && mirrored(entry.name)) await mirror(source, target, links, breathe);
 		else if (!entry.name.startsWith(".")) link(source, target);
-		else if (entry.isFile()) copyFileSync(source, target);
+		else if (entry.isFile()) await copyFile(source, target);
 	}
 }
 
@@ -110,7 +114,9 @@ export async function linkDependencies(source: string, destination: string): Pro
 	const realDestination = realpathSync.native(destination);
 	const links: Link[] = [];
 	const made: string[] = [];
+	const breathe = turnBudget();
 	for (const folder of folders) {
+		await breathe();
 		const to = path.join(destination, folder);
 		const parent = path.dirname(to);
 		if (!statSync(parent, { throwIfNoEntry: false })?.isDirectory())
@@ -119,7 +125,7 @@ export async function linkDependencies(source: string, destination: string): Pro
 			result.skipped.push({ path: folder, reason: "outside the worktree" });
 		else if (present(to)) result.skipped.push({ path: folder, reason: "already exists" });
 		else {
-			await mirror(path.join(source, folder), to, links);
+			await mirror(path.join(source, folder), to, links, breathe);
 			made.push(folder);
 		}
 	}
@@ -143,7 +149,7 @@ export async function linkDependencies(source: string, destination: string): Pro
 	for (const folder of made) {
 		if (ignored.has(folder)) result.folders.push(folder);
 		else {
-			rmSync(path.join(destination, folder), { recursive: true, force: true });
+			await rm(path.join(destination, folder), { recursive: true, force: true });
 			result.skipped.push({
 				path: folder,
 				reason: "not ignored by Git in the worktree, so the result would commit it",

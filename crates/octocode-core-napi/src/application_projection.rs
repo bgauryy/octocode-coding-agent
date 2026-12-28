@@ -112,23 +112,29 @@ struct Pending {
     failure: Option<String>,
     /// The host was told there is something to drain and has not drained since.
     announced: bool,
+    // A native callback retains its JS closure (and the session that owns this projection).
+    // Closing the lane must drop that root even when the host keeps the final frames for draining.
+    ready: Option<ThreadsafeFunction<(), Unknown<'static>, (), napi::Status, false, true>>,
 }
 
 struct LaneBuffer {
     projection: Arc<Mutex<Projection>>,
     pending: Mutex<Pending>,
-    ready: ThreadsafeFunction<(), Unknown<'static>, (), napi::Status, false, true>,
 }
 
 impl LaneBuffer {
     fn pending(&self) -> MutexGuard<'_, Pending> {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
 
-    fn announce(&self, pending: &mut Pending) {
-        if !pending.announced {
-            pending.announced = true;
-            self.ready.call((), ThreadsafeFunctionCallMode::NonBlocking);
+impl Pending {
+    fn announce(&mut self) {
+        if !self.announced
+            && let Some(ready) = &self.ready
+        {
+            self.announced = true;
+            ready.call((), ThreadsafeFunctionCallMode::NonBlocking);
         }
     }
 }
@@ -158,14 +164,14 @@ impl DeltaLane for LaneBuffer {
                     .get_or_insert_with(|| format!("unported: {}", error.0));
             }
         }
-        self.announce(&mut pending);
+        pending.announce();
         true
     }
 
     fn flush(&self) {
         let mut pending = self.pending();
         if !pending.frames.is_empty() || !pending.events.is_empty() || pending.failure.is_some() {
-            self.announce(&mut pending);
+            pending.announce();
         }
     }
 }
@@ -230,8 +236,10 @@ impl ApplicationProjection {
             .build()?;
         let buffer = Arc::new(LaneBuffer {
             projection: Arc::clone(&self.inner),
-            pending: Mutex::default(),
-            ready,
+            pending: Mutex::new(Pending {
+                ready: Some(ready),
+                ..Pending::default()
+            }),
         });
         delta_lane::register(&id, buffer.clone());
         self.lane = Some((id, buffer));
@@ -241,8 +249,9 @@ impl ApplicationProjection {
     /// Closes the lane this projection opened; deltas it still holds stay readable with `drainLane`.
     #[napi]
     pub fn close_lane(&mut self) {
-        if let Some((id, _)) = &self.lane {
+        if let Some((id, lane)) = &self.lane {
             delta_lane::unregister(id);
+            lane.pending().ready = None;
         }
     }
 

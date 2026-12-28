@@ -498,7 +498,11 @@ pub fn find_autolinks(text: &str) -> Vec<Autolink> {
     let mut consumed = 0usize;
     let mut at = 0usize;
     while at < bytes.len() {
-        if let Some(link) = url_at(text, at) {
+        // Only ASCII scheme initials can start a URL. They and '@' are always
+        // UTF-8 boundaries, so the scan can skip other bytes without decoding.
+        if matches!(bytes[at], b'h' | b'H' | b'f' | b'F' | b'w' | b'm' | b'x')
+            && let Some(link) = url_at(text, at)
+        {
             at = link.range.end.max(at + 1);
             consumed = at;
             found.push(link);
@@ -522,9 +526,6 @@ pub fn find_autolinks(text: &str) -> Vec<Autolink> {
             }
         }
         at += 1;
-        while at < bytes.len() && !text.is_char_boundary(at) {
-            at += 1;
-        }
     }
     found
 }
@@ -748,6 +749,18 @@ mod tests {
             Some("https://x.dev/")
         );
         assert_eq!(code_span_url("let x = 1", "/w", None), None);
+    }
+
+    #[test]
+    fn multibyte_text_keeps_autolink_offsets_and_mixed_case_protocols() {
+        assert_eq!(
+            links("🦀猫HTTP://x.dev 日本語FtP://x.dev 🦀a@b.dev"),
+            [
+                pair("HTTP://x.dev", "HTTP://x.dev"),
+                pair("FtP://x.dev", "FtP://x.dev"),
+                pair("a@b.dev", "mailto:a@b.dev"),
+            ]
+        );
     }
 
     #[test]

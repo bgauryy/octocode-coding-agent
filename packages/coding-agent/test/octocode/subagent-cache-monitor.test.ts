@@ -130,3 +130,14 @@ describe("child cache monitoring and affinity", () => {
 		});
 	});
 });
+
+it("keeps the last measured cache receipt on an empty abort, including when the provider reports zero usage", () => {
+	const measured = noteChildCache(undefined, { usage: { input: 500, cacheRead: 3000 } });
+	const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+	expect(noteChildCache(measured, { stopReason: "aborted", usage })).toBe(measured);
+	expect(noteChildCache(measured, { stopReason: "error", usage })).toBe(measured);
+	expect(
+		noteChildCache(measured, { stopReason: "aborted", usage: { ...usage, input: 10, cacheRead: 120 } })?.latest
+			.cacheRead,
+	).toBe(120);
+});

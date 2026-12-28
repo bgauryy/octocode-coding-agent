@@ -11,6 +11,7 @@ import {
 	TerminalHostCommandsSchema,
 	TerminalHostFooterSchema,
 	TerminalHostMetaSchema,
+	TerminalHostNextStepsSchema,
 	TerminalHostQueueSchema,
 	TerminalHostTickSchema,
 	TerminalHostWidgetsSchema,
@@ -47,6 +48,7 @@ export {
 export const TerminalHostFrameSchema = Type.Union([
 	ApplicationFrameSchema,
 	TerminalHostMetaSchema,
+	TerminalHostNextStepsSchema,
 	TerminalHostFooterSchema,
 	TerminalHostCommandsSchema,
 	TerminalHostQueueSchema,

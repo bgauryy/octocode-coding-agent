@@ -16,7 +16,15 @@ import {
 	TurnPollRequest,
 } from "./host-turn-ports.ts";
 
-export { HostInputKindSchema, HostTurnsSchema, type HostInputKind, type HostTurns } from "./host-turn-ports.ts";
+export {
+	HostInputKindSchema,
+	HostTurnsSchema,
+	NextStepSchema,
+	NextStepsSchema,
+	type NextStep,
+	type HostInputKind,
+	type HostTurns,
+} from "./host-turn-ports.ts";
 
 /**
  * The one callback channel from the Rust runtime to the TypeScript host. Rust sends `host_call` (and `host_cancel`);
@@ -155,7 +163,15 @@ export const HostNormalizedMessageSchema = Type.Object(
 	closed,
 );
 export type HostNormalizedMessage = Static<typeof HostNormalizedMessageSchema>;
-const ModelStreamReply = Type.Object({ message: Json(), normalized: HostNormalizedMessageSchema }, closed);
+const ModelStreamReply = Type.Object(
+	{
+		message: Json(),
+		normalized: HostNormalizedMessageSchema,
+		/** Isolated arguments from a terminal submission. Rust validates them separately from the assistant message. */
+		nextStepsRaw: Type.Optional(Type.String()),
+	},
+	closed,
+);
 
 // ---------------------------------------------------------------------------------------------------------------
 // Host-backed runs: the host keeps the canonical messages, the runtime sequences the run (see host-turn-ports.ts)

@@ -25,6 +25,7 @@ const ABORT_REPLY_WAIT: Duration = if cfg!(test) {
 
 pub(crate) struct Streamed {
     pub normalized: NormalizedMessage,
+    pub next_steps_raw: Option<String>,
 }
 
 /// The reply a provider gives a request whose run was cancelled before it was sent, made without sending one.
@@ -33,6 +34,7 @@ pub(crate) async fn aborted_response(ctx: &Ctx<'_>) -> Flow<Streamed> {
     ctx.events.announce(message, false).await?;
     Ok(Streamed {
         normalized: aborted_normalized(),
+        next_steps_raw: None,
     })
 }
 
@@ -202,6 +204,7 @@ pub(crate) async fn stream_assistant(
                 ctx.events.announce(reply.message, started).await?;
                 return Ok(Streamed {
                     normalized: reply.normalized,
+                    next_steps_raw: reply.next_steps_raw,
                 });
             }
             CallEvent::Reply(Err(err)) => {
@@ -334,5 +337,6 @@ async fn cut_stream(ctx: &Ctx<'_>, partial: Option<Value>, started: bool) -> Flo
     ctx.events.announce(message, started).await?;
     Ok(Streamed {
         normalized: aborted_normalized(),
+        next_steps_raw: None,
     })
 }

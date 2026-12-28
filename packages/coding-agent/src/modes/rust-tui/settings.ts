@@ -72,13 +72,15 @@ function bounds(key: string, kind: SettingRow["kind"]): Partial<SettingRow> {
  * (`(unset)` when no file sets it); the client draws it read-only and names `/settings set` to change it.
  */
 function settingRow(entry: ConfigEntry, scope: ConfigScope): SettingRow | undefined {
+	// A project cannot enable model requests on the user's behalf.
+	if (entry.id === "terminal.nextSteps" && scope === "project") return undefined;
 	const { valueType } = entry;
 	// A scope shows what its own file holds, and the merged value where it holds nothing.
 	const value = scope in entry.scopes ? entry.scopes[scope] : entry.value;
 	const section = entry.kind === "setting" ? entry.id.split(".", 1)[0] : entry.kind;
 	const row = {
 		key: entry.id,
-		label: entry.label,
+		label: entry.id === "terminal.nextSteps" ? `Auto suggestions  ${entry.id}` : entry.label,
 		description: entry.description ?? "",
 		...(section && section !== entry.id ? { section } : {}),
 	};

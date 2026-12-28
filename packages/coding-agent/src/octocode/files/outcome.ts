@@ -1,5 +1,6 @@
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import { plural } from "@octocodeai/octocode-common/clip";
+import { DEFAULT_MAX_BYTES } from "../../core/tools/truncate.ts";
 import type { BashToolDetails } from "../../core/tools/index.ts";
 import { formatDuration } from "../../utils/duration.ts";
 import type { VerificationReceipt } from "./bash-jobs/types.ts";
@@ -37,15 +38,16 @@ function tailCut(text: string, keep: number): number {
 	return 0;
 }
 
-const VITEST_FILES = /^Test Files\s+(\d+)\s+passed\b(.*)$/;
-const VITEST_TESTS = /^Tests\s+(\d+)\s+passed\b(.*)$/;
+const VITEST_FILES = /^Test Files\s+(\d+)\s+passed\b/;
+const VITEST_TESTS = /^Tests\s+(\d+)\s+passed\b/;
 const CARGO_TEST = /^test result:\s+(ok|FAILED)\.\s+(\d+)\s+passed;\s+(\d+)\s+failed;\s+(\d+)\s+ignored\b/;
 const OXLINT_RESULT = /^Found (\d+) warnings? and (\d+) errors?\.$/;
 const OX_FINISHED = /^Finished in ([^\s]+) on (\d+) files?\b/;
 const JEST_SUITES = /^Test Suites:\s+(\d+)\s+passed,\s+(\d+)\s+total$/;
 const JEST_TESTS = /^Tests:\s+(\d+)\s+passed,\s+(\d+)\s+total$/;
 const PYTEST_OK = /^=*\s*(\d+)\s+passed(?:,\s*(\d+)\s+skipped)?\s+in\s+([\d.]+s)\s*=*$/;
-const HAS_FAILURE = /\b(?:failed|errors?)\b/i;
+// A successful shell pipeline may contain a failed check followed by a passing one.
+const REPORTED_FAILURE = /^(?:FAIL(?:ED)?\b|[×✗✖]\s)|\b[1-9]\d*\s+(?:failed|failures?|errors?)\b/i;
 
 /**
  * Extract a crisp 1-line passing summary badge from a successful (`exit 0`) test or check runner's output lines.
@@ -57,7 +59,6 @@ function passingCheckSummary(lines: readonly string[]): string | undefined {
 	let cargoCount = 0;
 	let cargoPassed = 0;
 	let cargoIgnored = 0;
-	let cargoFailed = false;
 	let oxlintClean = false;
 	let oxlintFailed = false;
 	let oxFinished: { duration: string; files: number } | undefined;
@@ -68,22 +69,21 @@ function passingCheckSummary(lines: readonly string[]): string | undefined {
 	for (const raw of lines) {
 		const line = raw.trim();
 		if (!line) continue;
+		if (REPORTED_FAILURE.test(line)) return undefined;
+		if (/^(?:Test Files|Tests)\s+.*\b(?:failed|errors?)\b/i.test(line)) return undefined;
 
 		const vf = VITEST_FILES.exec(line);
-		if (vf && !HAS_FAILURE.test(vf[2])) vitestFiles = Number(vf[1]);
+		if (vf) vitestFiles = Number(vf[1]);
 
 		const vt = VITEST_TESTS.exec(line);
-		if (vt && !HAS_FAILURE.test(vt[2])) vitestTests = Number(vt[1]);
+		if (vt) vitestTests = Number(vt[1]);
 
 		const cargo = CARGO_TEST.exec(line);
 		if (cargo) {
-			if (cargo[1] !== "ok" || Number(cargo[3]) > 0) {
-				cargoFailed = true;
-			} else {
-				cargoCount++;
-				cargoPassed += Number(cargo[2]);
-				cargoIgnored += Number(cargo[4]);
-			}
+			if (cargo[1] !== "ok" || Number(cargo[3]) > 0) return undefined;
+			cargoCount++;
+			cargoPassed += Number(cargo[2]);
+			cargoIgnored += Number(cargo[4]);
 		}
 
 		const oxlint = OXLINT_RESULT.exec(line);
@@ -111,7 +111,7 @@ function passingCheckSummary(lines: readonly string[]): string | undefined {
 	if (vitestTests !== undefined) return `✓ ${plural(vitestTests, "test")} passed`;
 	if (vitestFiles !== undefined) return `✓ ${plural(vitestFiles, "test file")} passed`;
 
-	if (cargoCount > 0 && !cargoFailed) {
+	if (cargoCount > 0) {
 		return cargoIgnored > 0 ? `✓ ${cargoPassed} passed (${cargoIgnored} ignored)` : `✓ ${cargoPassed} passed`;
 	}
 
@@ -174,9 +174,15 @@ export function bashOutcome(
 	const lines = headLines + body.length;
 	const count = total ?? lines;
 	const size = count === 0 ? "no output" : plural(count, "line");
+	// Use the same complete evidence in both views. Skip the scan while streaming or if the host cut output.
 	const passSummary =
-		!isError && !running && (!status || status === "exit 0") && (facts?.exitCode === undefined || facts.exitCode === 0)
-			? passingCheckSummary(body)
+		!isError &&
+		!running &&
+		facts?.exitCode === 0 &&
+		!facts.termination &&
+		!facts.truncation?.truncated &&
+		text.length <= DEFAULT_MAX_BYTES
+			? passingCheckSummary(cut === 0 ? body : sanitizeTerminalText(text).split("\n"))
 			: undefined;
 	return {
 		summary: running

@@ -331,11 +331,7 @@ describe("Anthropic session with every marker source", () => {
 		for (const payload of payloads) expect(JSON.stringify(payload)).not.toContain("cache_control");
 	});
 
-	// Known miss, pinned with `it.fails` so it runs and flags the change: the held update moves behind the retry, so the
-	// tool turn before it is read again (one turn per abort). Flushing held updates before a user message that follows a
-	// tool result keeps the prefix, but puts a system message before a user message (not yet verified against the live
-	// API) and changes model-visible order. When a fix lands, this fails: turn it into `it`.
-	it.fails("keeps the previous tail cached when an aborted reply is followed by a user message after a system update", async () => {
+	it("keeps the previous tail cached when an aborted reply is followed by a user message after a system update", async () => {
 		// Request N ends with tool results and a tool addition; the reply is aborted empty and the user writes again.
 		const base: Message[] = [
 			user("task"),
@@ -350,6 +346,38 @@ describe("Anthropic session with every marker source", () => {
 		expect(canonical(after, after.messages.slice(0, tail + 1))).toBe(
 			canonical(before, before.messages.slice(0, tail + 1)),
 		);
+		const tool = before.messages[tail];
+		expect(tool.content).toEqual(
+			expect.arrayContaining([expect.objectContaining({ type: "tool_result", cache_control: expect.any(Object) })]),
+		);
+		const normal = await capture(
+			opus,
+			transcript([...base, assistant(opus, [{ type: "text", text: "done" }]), user("next")]),
+			{ apiKey: API_KEY },
+		);
+		const repeated = await capture(opus, transcript([...base, empty, user("retry"), empty, user("again")]), {
+			apiKey: API_KEY,
+		});
+		for (const [previous, next] of [
+			[before, after],
+			[before, normal],
+			[after, repeated],
+		]) {
+			const anchor = lastMarkedMessage(previous);
+			expect(anchor).toBeGreaterThanOrEqual(tail);
+			expect(next.messages[anchor]).toEqual(previous.messages[anchor]);
+			expect(canonical(next, next.messages.slice(0, anchor + 1))).toBe(
+				canonical(previous, previous.messages.slice(0, anchor + 1)),
+			);
+			expect(markers(next).length).toBeLessThanOrEqual(4);
+			expect(
+				next.messages
+					.flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+					.filter((b) => b.type === "tool_addition"),
+			).toHaveLength(1);
+		}
+		expect(after.messages[tail + 1].role).toBe("user");
+		expect(after.messages[tail + 2].role).toBe("system");
 	});
 });
 

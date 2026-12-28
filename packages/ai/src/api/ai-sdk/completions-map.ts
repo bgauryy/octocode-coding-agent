@@ -15,6 +15,7 @@ import { appendAssistantMessageDiagnostic } from "../../utils/diagnostics.ts";
 import { resolveCacheRetention } from "../../utils/cache-policy.ts";
 import { getCompat } from "../openai-completions/compat.ts";
 import type { OpenAICompletionsOptions } from "../openai-completions/types.ts";
+import { NextStepsStream } from "./next-steps.ts";
 import type { CompletionsState } from "./completions.ts";
 import { completionsMessages } from "./completions-messages.ts";
 import { augmentCompletionsRequest } from "./completions-request.ts";
@@ -52,12 +53,10 @@ export function completionsMapping(
 			},
 		),
 	);
+	const declared = getDeclaredTools(context.messages);
 	const completionsState: CompletionsState = {
 		emptyToolInputs: new Set(),
-		grammarToolInputProperties: createGrammarToolInputProperties(
-			getDeclaredTools(context.messages),
-			compat.supportsOpenAIGrammarTools,
-		),
+		grammarToolInputProperties: createGrammarToolInputProperties(declared, compat.supportsOpenAIGrammarTools),
 	};
 	const onPart = (
 		part: TextStreamPart<ToolSet>,
@@ -99,6 +98,7 @@ export function completionsMapping(
 		// No raw chunks: `normalizeCompletionsResponse` already reads every SSE event (reasoning_details included), and a
 		// raw part per chunk doubles the parts the SDK's stream pipeline carries.
 		augmentRequest: (body: Record<string, unknown>) => {
+			if (options.nextSteps) completionsState.nextSteps = NextStepsStream.attach(body, options, declared);
 			completionsState.longCacheWrites = augmentCompletionsRequest(model, options, body, context);
 		},
 		providerOptions: { octocode: { reasoningEffort: options.reasoningEffort } },

@@ -12,11 +12,13 @@ import { imagesOf } from "./screenshots.ts";
 import { jobNotice } from "./report.ts";
 import { type Compactions, endCompaction } from "./event-compactions.ts";
 import { noteDeadlines } from "./event-deadlines.ts";
-import { declaredTimeout, describeToolCall, replySteps, assistantText } from "./event-text.ts";
+import type { ChildProgress } from "./child-progress.ts";
+export type { ChildProgress } from "./child-progress.ts";
+import { modelWaitLine, declaredTimeout, describeToolCall, replySteps, assistantText } from "./event-text.ts";
 import { noteWaits, type ReplyWait, type WorkWait } from "./pending-waits.ts";
 import { MODEL_EVENTS } from "./liveness.ts";
 import { type ChildNotices, NoticeLog, NOTICES_INLINE, NOTICES_INLINE_CHARS } from "./notices.ts";
-import { fallbackSwitch, ranModel, type RanModel, type UsageLimitRecord, usageLimitRecord } from "./event-ran.ts";
+import { fallbackSwitch, ranModel, usageLimitRecord } from "./event-ran.ts";
 import type { FallbackSwitch } from "../../core/agent-session/fallback-switch.ts";
 import { isChangeTool } from "../../core/tools/tool-names.ts";
 
@@ -36,47 +38,12 @@ export interface WatchdogLimits {
 	busyMs: number;
 }
 
-/** One step of a running child, for the parent's live row. */
-export interface ChildProgress {
-	/** A tool call it started (`→ bash ls`). */
-	activity?: string | undefined;
-	/** A step of its reasoning that is not a tool call: a thought's gist (`✻ …`) or its narration (`› …`) once a reply ends. */
-	step?: string | undefined;
-	/** The gist of the thinking it streams now; empty once that thinking ends. */
-	thinking?: string | undefined;
-	/** Its usage so far. */
-	usage: Usage;
-	/** The assistant reply that just ended (with its `provider`, `model` and `usage`): its model may have no pricing. */
-	reply?: Record<string, unknown>;
-	/** The model of that reply and, after a `retry.fallbackModels` switch to it, that switch. */
-	ran?: RanModel;
-	/** A usage limit ended its turn (its `USAGE_LIMIT_ENTRY`): the provider and when the limit resets. */
-	usageLimit?: UsageLimitRecord;
-	/** The latest screenshot a tool returned. */
-	image?: { data: string; mimeType: string };
-	/** A tool call the child could not run without the user's approval (it has no one to ask). */
-	denied?: boolean;
-	/** The child waits for the user's answer to a dialog (`true`), or that answer arrived (`false`). */
-	waiting?: boolean;
-	/** The child compacts its context now (`true`), or that compaction ended (`false`). */
-	compacting?: boolean;
-	/** Its compactions so far, sent when one ends. */
-	compactions?: Compactions;
-	/** Its warnings and errors so far, sent when a new one arrives. */
-	notices?: ChildNotices;
-	/** Model requests it has made so far (assistant replies, compaction summaries not counted); sent with each reply. */
-	requests?: number;
-	/** Its first model reply started (sent once per run), so the provider has written the prompt cache for its prefix. */
-	responding?: boolean;
-	/** It edited a file after its last passing `bash verify` run (`false` once a later run passed). */
-	editedAfterVerify?: boolean;
-}
-
 /**
  * What the events tell about a running child. The reducer (`reduceEvent`) updates it; the watchdog, `stop` and the exit
  * path of `runSubagent` read it, so the order of updates within one event is part of the behavior.
  */
 export interface ChildState {
+	modelWait?: string;
 	/** Between `agent_start` and `agent_settled`: only a running child has anything to abort. */
 	running: boolean;
 	/** `agent_settled` arrived: the child leaves on its own once its input is closed. */
@@ -286,6 +253,19 @@ export function reduceEvent(
 	const effects: ChildEffect[] = [];
 	const progress = (update: Omit<ChildProgress, "usage">) =>
 		effects.push({ kind: "progress", update: { ...update, usage: state.usage } });
+	// Keep provider waits out of the activity trail and the watchdog's proof of progress.
+	if (type === "model_wait") {
+		const line = modelWaitLine(event, now);
+		if (line !== (state.modelWait ?? "")) {
+			state.modelWait = line;
+			progress({ modelWait: line });
+		}
+		return effects;
+	}
+	if (state.modelWait && typeof type === "string" && (MODEL_EVENTS.has(type) || type === "agent_settled")) {
+		delete state.modelWait;
+		progress({ modelWait: "" });
+	}
 	if (type === "entry_appended") state.switched = fallbackSwitch(event.entry) ?? state.switched;
 	const usageLimit = type === "entry_appended" ? usageLimitRecord(event.entry) : undefined;
 	if (usageLimit) progress({ usageLimit });
@@ -319,7 +299,7 @@ export function reduceEvent(
 		state.running = false;
 		state.settledSeen = true;
 		// The run is over and the report is in: the child has nothing left to do, so the lifecycle tells it to leave.
-		return [{ kind: "settled", aborted: event.aborted === true }];
+		return [...effects, { kind: "settled", aborted: event.aborted === true }];
 	}
 	// A new turn or a streaming reply means the previous turn's tools are over, even one that never reported its end.
 	if (type === "turn_start" || type === "message_update") {

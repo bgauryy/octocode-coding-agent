@@ -1,26 +1,13 @@
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
-import { createRequire } from "node:module";
+import { resolveOctocodeCli } from "../../src/octocode/cli/resolve.ts";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
-/**
- * The native MCP and skill integration tests start the real Octocode MCP server, linked from the sibling `octocode`
- * checkout. When that build fails its own contract check, about 14 of them fail with timeouts that do not name the
- * cause. This probe starts the server once and, if it refuses to initialize, prints why before the run. It never
- * changes a test's outcome.
- */
+/** Probe the same launcher as the agent, even if package exports hide its manifest. */
 export default async function probeOctocodeMcp(): Promise<void> {
-	let entry: string;
-	try {
-		entry = join(
-			dirname(createRequire(import.meta.url).resolve("@octocodeai/octocode-mcp/package.json")),
-			"dist",
-			"index.js",
-		);
-	} catch {
-		return;
-	}
+	const entry = resolveOctocodeCli()?.bin;
+	if (!entry) return;
 	const home = mkdtempSync(join(tmpdir(), "octocode-mcp-preflight-"));
 	try {
 		const failure = await initializeFailure(entry, home);
@@ -32,7 +19,7 @@ export default async function probeOctocodeMcp(): Promise<void> {
 					`│ ${entry}`,
 					`│ ${failure.slice(0, 400)}`,
 					"│ The native MCP and skill integration tests that start this server will fail.",
-					"│ Fix: rebuild the sibling checkout (in ../octocode: `yarn contracts:regen`, then build native and octocode-mcp).",
+					"│ Check the installed @octocodeai/octocode-mcp launcher and its native binary.",
 					"└────────────────────────────────────────────────────────────────────────",
 					"",
 				].join("\n"),
@@ -46,14 +33,23 @@ export default async function probeOctocodeMcp(): Promise<void> {
 function initializeFailure(entry: string, home: string): Promise<string | undefined> {
 	return new Promise((resolve) => {
 		const child = spawn(process.execPath, [entry], {
-			env: { ...process.env, HOME: home },
+			cwd: home,
+			env: { ...process.env, HOME: home, WORKSPACE_ROOT: home },
 			stdio: ["pipe", "pipe", "pipe"],
 		});
 		let output = "";
+		let finished = false;
 		const done = (failure: string | undefined) => {
+			if (finished) return;
+			finished = true;
 			clearTimeout(timer);
-			child.kill();
-			resolve(failure);
+			if (child.exitCode !== null || child.signalCode !== null || !child.pid) return resolve(failure);
+			child.stdin.end();
+			const stop = setTimeout(() => child.kill("SIGKILL"), 2000);
+			child.once("exit", () => {
+				clearTimeout(stop);
+				resolve(failure);
+			});
 		};
 		const timer = setTimeout(() => done("no response to initialize within 20 s"), 20_000);
 		const read = (chunk: Buffer) => {
@@ -62,6 +58,7 @@ function initializeFailure(entry: string, home: string): Promise<string | undefi
 			else if (/initialization failed|Contract drift|Error:/i.test(output))
 				done(output.trim().split("\n")[0] ?? output);
 		};
+		child.stdin.on("error", (error) => done(error.message));
 		child.stdout.on("data", read);
 		child.stderr.on("data", read);
 		child.on("error", (error) => done(error.message));

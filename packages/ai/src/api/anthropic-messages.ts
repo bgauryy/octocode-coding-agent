@@ -5,7 +5,8 @@ import { failStreamTask } from "./lazy.ts";
 import { streamSdk } from "./ai-sdk/stream.ts";
 import { appendAssistantMessageDiagnostic } from "../utils/diagnostics.ts";
 import { hasStrictToolDowngrade } from "./anthropic-messages/strict-tool-downgrades.ts";
-import { anthropicStrictFetch } from "./ai-sdk/anthropic-request.ts";
+import { AnthropicNextSteps } from "./ai-sdk/anthropic-next-steps.ts";
+import { anthropicStrictFetch, type StrictFallback } from "./ai-sdk/anthropic-request.ts";
 import { copilotDynamicHeadersFor } from "./github-copilot-headers.ts";
 import { anthropicBetaHeader } from "./ai-sdk/anthropic-headers.ts";
 import { anthropicSdkInput } from "./ai-sdk/anthropic-input.ts";
@@ -35,7 +36,7 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (m
 			options,
 			hasStrictToolDowngrade(model, getCurrentTools(normalized.messages)),
 		);
-		const strict: { message?: string } = {};
+		const strict: StrictFallback = {};
 		const fetch = anthropicStrictFetch(model, normalized, options, strict, mapping.finalizeRequest);
 		const reportFallback = (output: AssistantMessage) => {
 			if (strict.message) {
@@ -55,6 +56,11 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (m
 			{ ...options, fetch },
 			{
 				...mapping,
+				augmentRequest(body) {
+					mapping.augmentRequest?.(body);
+					if (options.nextSteps)
+						strict.nextSteps = AnthropicNextSteps.attach(body, options, getCurrentTools(normalized.messages));
+				},
 				onPart(part, output, stream) {
 					reportFallback(output);
 					return mapping.onPart?.(part, output, stream) ?? false;
@@ -64,8 +70,10 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (m
 					mapping.finalizeOutput?.(output);
 				},
 			},
-		))
+		)) {
+			if (event.type === "done" && !options.signal?.aborted) strict.nextSteps?.publish(event.message, options);
 			events.push(event);
+		}
 		events.end();
 	};
 	run().catch((error: unknown) => failStreamTask(events, model, error, requestOptions.signal));
@@ -78,6 +86,7 @@ export const streamSimple: StreamFunction<"anthropic-messages", SimpleStreamOpti
 	const base = {
 		...buildBaseOptions(model, context, options, options?.apiKey),
 		toolChoice: options?.toolChoice,
+		...(options?.nextSteps && { nextSteps: options.nextSteps }),
 	} satisfies AnthropicOptions;
 	return stream(
 		model,

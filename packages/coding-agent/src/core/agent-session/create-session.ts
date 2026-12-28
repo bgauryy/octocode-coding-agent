@@ -202,6 +202,7 @@ export async function createSessionFromServices(
 			: undefined
 		: (tools ?? (options.noTools === "all" ? [] : undefined));
 	const excludedToolNames = options.excludeTools;
+	const optionsForbidNextSteps = !!(options.noTools || allowedToolNames || excludedToolNames?.length);
 	const isExcludedTool = excludedToolNames ? createToolNameMatcher(excludedToolNames) : undefined;
 	const initialActiveToolNames = (selectedToolNames ?? defaultToolNames).filter((name) => !isExcludedTool?.(name));
 
@@ -291,6 +292,8 @@ export async function createSessionFromServices(
 		convertToLlm: convertToLlmWithBlockImages,
 		streamFn: async (model, context, options) => {
 			const requestOptions = buildRequestOptions(model, options, context);
+			// Never widen an explicit tool restriction or transfer a parent editor to a worker.
+			if (requestOptions.nextSteps && (subagent || optionsForbidNextSteps)) delete requestOptions.nextSteps;
 			// Compaction and summaries use their own routing ids; only session requests
 			// replace the cache entry, so warming restarts from them. Keep warming while
 			// the current transcript still extends the request's prefix. Agent state may

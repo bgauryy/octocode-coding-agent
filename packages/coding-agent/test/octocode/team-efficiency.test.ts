@@ -40,6 +40,8 @@ describe("team delivery efficiency", () => {
 		const store = TeamStore.open(tmp(), path.join(tmp(), "team.sqlite"));
 		try {
 			store.save(member("recipient"));
+			const count = vi.spyOn(store, "waiting");
+			const probe = vi.spyOn(store, "hasWaiting");
 			const ids = Array.from(
 				{ length: 40 },
 				(_, i) => store.send("sender", ["recipient"], `${i}:` + "界".repeat(7900), { replyRequired: false }).id!,
@@ -52,6 +54,8 @@ describe("team delivery efficiency", () => {
 			};
 			for (let i = 0; i < 10; i++) inbox.deliver(store, "recipient", send);
 			expect(batches).toHaveLength(1);
+			expect(count).not.toHaveBeenCalled();
+			expect(probe).toHaveBeenCalledTimes(1);
 			expect(Buffer.byteLength(JSON.stringify(batches[0]))).toBeLessThanOrEqual(32 * 1024);
 			const interrupt = store.send("sender", ["recipient"], "stop current work", {
 				interrupt: true,
@@ -309,7 +313,12 @@ describe("team delivery efficiency", () => {
 			store.save(member("recipient"));
 			const inbox = new Inbox();
 			const send = vi.fn(() => true);
-			const queries = [vi.spyOn(store, "waiting"), vi.spyOn(store, "waitingThrough"), vi.spyOn(store, "pending")];
+			const queries = [
+				vi.spyOn(store, "hasWaiting"),
+				vi.spyOn(store, "waiting"),
+				vi.spyOn(store, "waitingThrough"),
+				vi.spyOn(store, "pending"),
+			];
 			const asked = () => queries.reduce((total, spy) => total + spy.mock.calls.length, 0);
 			inbox.deliver(store, "recipient", send);
 			expect(asked()).toBe(1);
@@ -336,7 +345,7 @@ describe("team delivery efficiency", () => {
 		}
 	});
 
-	it("tolerates a recipient departing between its waiting count and batch read", () => {
+	it("tolerates a recipient departing during a batch read", () => {
 		const store = TeamStore.open(tmp(), path.join(tmp(), "team.sqlite"));
 		try {
 			store.save(member("recipient"));

@@ -95,6 +95,10 @@ export function streamSdk(
 	const release = new AbortController();
 	const completions: CompletionsState = mapping?.completionsState ?? { emptyToolInputs: new Set() };
 	const signal = combineAbortSignals([options.signal, release.signal]);
+	// The SDK cancels its reader synchronously on abort. During a private call a hook can abort
+	// inside that same reader's pull, rejecting SDK promises without a consumer. Abort the HTTP
+	// stream and its SSE decoder directly and let the reader observe that failure once.
+	const directAbort = model.api === "openai-completions" && options.nextSteps !== undefined;
 	const run = async () => {
 		let finalized = false;
 		const finalizeOutput = () => {
@@ -119,7 +123,7 @@ export function streamSdk(
 					model,
 					network ? { ...options, fetch: network } : options,
 					input,
-					{ ...init, headers },
+					{ ...init, headers, ...(directAbort && { signal: signal.signal }) },
 					mapping?.augmentRequest,
 					mapping?.finalizeRequest,
 				);
@@ -153,7 +157,7 @@ export function streamSdk(
 						? undefined
 						: options.temperature,
 				maxRetries: 0,
-				abortSignal: signal.signal,
+				abortSignal: directAbort ? undefined : signal.signal,
 				headers: providerHeadersToRecord(
 					{
 						"User-Agent": getUserAgent(),
@@ -238,6 +242,7 @@ export function streamSdk(
 				throw streamError instanceof Error ? streamError : new Error(normalizeProviderError(streamError).message);
 			assertStreamCompleted(output, options.signal, "AI SDK");
 			finalizeOutput();
+			completions.nextSteps?.publish(output, options.apiKey);
 			stream.push({ type: "done", reason: output.stopReason, message: output });
 		} catch (caught) {
 			finalizeOutput();

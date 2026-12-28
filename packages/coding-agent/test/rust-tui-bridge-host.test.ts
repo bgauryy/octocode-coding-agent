@@ -131,6 +131,25 @@ async function finish(client: PeerClient, outcome: Promise<RustTuiOutcome>) {
 }
 
 describe("the bridge's host frames", () => {
+	it("orders the picker refresh after saving Auto suggestions without waiting for an acknowledgement", async () => {
+		const { client, outcome } = await start();
+		client.send(helloFrame());
+		await client.wait((frame) => frame.type === "snapshot");
+		const key = "terminal.nextSteps";
+		for (const value of [false, true]) {
+			const [saved, refreshed] = await Promise.all([
+				client.request({ type: "settings.set", key, value }),
+				client.request({ type: "settings.list" }),
+			]);
+			expect(saved).toMatchObject({ ok: true });
+			expect(refreshed).toMatchObject({
+				ok: true,
+				data: { settings: expect.arrayContaining([expect.objectContaining({ key, value })]) },
+			});
+		}
+		await finish(client, outcome);
+	}, 60_000);
+
 	it("sends the settings their owners resolve: extras, hover, input timeouts and mouse notices", async () => {
 		for (const name of ["TMUX", "STY", "ZELLIJ"]) vi.stubEnv(name, undefined);
 		vi.stubEnv("TERM", "xterm-256color");

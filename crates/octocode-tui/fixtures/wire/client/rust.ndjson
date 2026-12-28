@@ -1,7 +1,7 @@
 {"type":"hello","protocol":2,"client":"octocode-tui"}
 {"type":"hello","protocol":2,"client":"octocode-tui","terminal":{"appearance":"unknown"}}
 {"type":"hello","protocol":2,"client":"octocode-tui","terminal":{"appearance":"dark","colors":{"foreground":"#d0d0d0","background":"#1c1c1c","palette":["#000000","#010101","#020202","#030303","#040404","#050505","#060606","#070707","#080808","#090909","#0a0a0a","#0b0b0b","#0c0c0c","#0d0d0d","#0e0e0e","#0f0f0f"]}}}
-{"type":"submit","id":"tui-1","text":"fix the login page","intent":"send"}
+{"type":"submit","id":"tui-1","text":"fix the login page","intent":"send","nextSteps":true}
 {"type":"submit","id":"tui-2","text":"","intent":"followUp"}
 {"type":"app","id":"tui-3","command":{"id":"tui-3","sessionId":"session-1","action":"abort","runId":"run-1"}}
 {"type":"app","id":"tui-4","command":{"id":"tui-4","sessionId":"session-1","action":"setModel","provider":"openai","modelId":"gpt-x"}}

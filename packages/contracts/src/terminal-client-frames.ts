@@ -174,6 +174,8 @@ export const TerminalClientFrameSchema = Type.Union([
 	TerminalHelloSchema,
 	/** A typed line (a prompt, a `/` command or a `!` command); answered with a `TerminalSubmitOutcome`. */
 	frame("submit", {
+		/** Echo only after host.meta advertised support for this terminal. */
+		nextSteps: Type.Optional(Type.Literal(true)),
 		...id,
 		text: Type.String({ maxLength: 64000 }),
 		intent: StringEnum(["send", "followUp"] as const),

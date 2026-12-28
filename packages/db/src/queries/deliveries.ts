@@ -331,17 +331,17 @@ export function markNotified(
 	for (const letter of letters) for (const recipient of letter.recipients) mark.run(now, letter.id, recipient);
 }
 
+const WAITING =
+	"FROM deliveries WHERE recipient = ? AND message > ? AND delivered_at IS NULL AND dead_at IS NULL AND relay_to IS NULL";
+
+/** Stop at the first matching entry in the inbox index, without reading any message bodies. */
+export function hasWaiting(db: DatabaseSync, id: string, after: number): boolean {
+	return db.prepare(`SELECT 1 ${WAITING} LIMIT 1`).get(id, after) !== undefined;
+}
+
 /** How many messages after `after` wait undelivered for `id` (relay requests are for the parent process, not counted). */
 export function countWaiting(db: DatabaseSync, id: string, after: number): number {
-	return num(
-		(
-			db
-				.prepare(
-					"SELECT COUNT(*) AS n FROM deliveries WHERE recipient = ? AND message > ? AND delivered_at IS NULL AND dead_at IS NULL AND relay_to IS NULL",
-				)
-				.get(id, after) as Row
-		).n,
-	);
+	return num((db.prepare(`SELECT COUNT(*) AS n ${WAITING}`).get(id, after) as Row).n);
 }
 
 /**

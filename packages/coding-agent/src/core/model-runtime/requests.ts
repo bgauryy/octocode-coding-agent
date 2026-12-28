@@ -37,7 +37,6 @@ import {
 	normalizeContext,
 	type Provider,
 	type ProviderRequestOptions,
-	type RequestPriority,
 	type StreamOptions,
 } from "@octocodeai/octocode-ai";
 import { withCacheEndpoint } from "@octocodeai/octocode-ai/utils/cache-capabilities";
@@ -61,7 +60,7 @@ import { instructionCacheBoundaryOption } from "./instruction-boundary.ts";
 import type { ProviderLayers } from "./provider-layers.ts";
 import { quotaStep } from "./quota-request.ts";
 import { requestObserver } from "./request-observer.ts";
-import { type RequestRateHost, requestLimits, requestRateStep } from "./request-rate.ts";
+import { type RequestRateHost, type RequestRateOptions, requestLimits, requestRateStep } from "./request-rate.ts";
 import { throughputStep } from "./throughput-request.ts";
 import type { ModelRuntimeAuthOverrides } from "./types.ts";
 
@@ -72,15 +71,14 @@ type CacheOptions = ReturnType<typeof resolveConfiguredCache>["options"];
  * the request, after any virtual routing, in place of the runtime's own resolution; options the caller set must win
  * inside it.
  */
-export type RuntimeSimpleStreamOptions = ModelsSimpleStreamOptions & {
-	resolveCache?: (model: Model<Api>) => CacheOptions;
-	/** Names of the declared tools whose definition is `roleVariant`: the tool cache breakpoint sits before the first. */
-	roleVariantTools?: ReadonlySet<string>;
-	/** Hears when the request waits out its provider's rate-limit cool-down or throughput window. */
-	onCooldownWait?: CooldownRequestOptions["onCooldownWait"];
-	/** Admission priority; defaults to subagent in a child process and foreground elsewhere. */
-	requestPriority?: RequestPriority;
-};
+export type RuntimeSimpleStreamOptions = ModelsSimpleStreamOptions &
+	Pick<RequestRateOptions, "requestPriority" | "backgroundWaitMs"> & {
+		resolveCache?: (model: Model<Api>) => CacheOptions;
+		/** Names of the declared tools whose definition is `roleVariant`: the tool cache breakpoint sits before the first. */
+		roleVariantTools?: ReadonlySet<string>;
+		/** Hears when the request waits out its provider's rate-limit cool-down or throughput window. */
+		onCooldownWait?: CooldownRequestOptions["onCooldownWait"];
+	};
 
 /**
  * The cache options of one chat request, shared by every chat entry point so the same session settings send the same
@@ -295,6 +293,7 @@ export function streamSimpleChatModel(
 		roleVariantTools,
 		onCooldownWait: _onCooldownWait,
 		requestPriority: _requestPriority,
+		backgroundWaitMs: _backgroundWaitMs,
 		...requestOptions
 	} = options ?? {};
 	const cooldown = cooldownStep(model, options);

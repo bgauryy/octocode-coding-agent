@@ -1,7 +1,7 @@
 {"type":"hello","protocol":2,"client":"octocode-tui"}
 {"type":"hello","protocol":2,"client":"octocode-tui","terminal":{"appearance":"unknown"}}
 {"type":"hello","protocol":2,"client":"octocode-tui","terminal":{"appearance":"dark","colors":{"foreground":"#d0d0d0","background":"#1c1c1c","palette":["#000000","#111111","#222222","#333333","#444444","#555555","#666666","#777777","#888888","#999999","#aaaaaa","#bbbbbb","#cccccc","#dddddd","#eeeeee","#ffffff"]}}}
-{"type":"submit","id":"tui-1","text":"fix the login page","intent":"send"}
+{"type":"submit","nextSteps":true,"id":"tui-1","text":"fix the login page","intent":"send"}
 {"type":"submit","id":"tui-2","text":"then run lint","intent":"followUp"}
 {"type":"submit","id":"tui-3","text":"","intent":"send"}
 {"type":"app","id":"tui-4","command":{"id":"tui-4","sessionId":"session-1","action":"abort","runId":"run-1"}}

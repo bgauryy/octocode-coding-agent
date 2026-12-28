@@ -1,3 +1,4 @@
+import { runPhase } from "./render-state.ts";
 import { renderPrompt } from "../../core/prompt-template.ts";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -26,12 +27,6 @@ export type AgentUpdate = (update: {
 
 /** Trail lines a run keeps (tool calls, thoughts, narration); the collapsed row previews the last three. */
 const ACTIVITY_KEPT = 8;
-
-/** The row's line while a child waits for the user's answer to one of its dialogs. */
-const WAITING_TEXT = "waiting for your approval";
-
-/** The row's line while a child compacts its context. */
-const COMPACTING_TEXT = "compacting its context";
 
 /** A run's total usage so far (Octocode's `Usage`, kept up to date by the child's event stream), by its details. */
 const spent = new WeakMap<RunDetails, Usage>();
@@ -136,6 +131,7 @@ export function tracker(identity: Identity, details: RunDetails, find: ModelLook
 			usageLimit,
 			image,
 			denied,
+			modelWait,
 			waiting,
 			compacting,
 			compactions,
@@ -146,6 +142,10 @@ export function tracker(identity: Identity, details: RunDetails, find: ModelLook
 			if (editedAfterVerify !== undefined) {
 				if (editedAfterVerify) details.editedAfterVerify = true;
 				else delete details.editedAfterVerify;
+			}
+			if (modelWait !== undefined) {
+				if (modelWait) details.modelWait = modelWait;
+				else delete details.modelWait;
 			}
 			if (waiting !== undefined) {
 				if (waiting) details.waiting = true;
@@ -185,6 +185,7 @@ export function tracker(identity: Identity, details: RunDetails, find: ModelLook
 			// Tool ends (screenshots, denials), replies, waiting, compaction and notices show at once; the rest at most every interval.
 			const urgent =
 				[image, denied, reply, ran, notices, compactions].some(Boolean) ||
+				modelWait !== undefined ||
 				waiting !== undefined ||
 				compacting !== undefined ||
 				editedAfterVerify !== undefined;
@@ -192,11 +193,7 @@ export function tracker(identity: Identity, details: RunDetails, find: ModelLook
 				if (!onUpdate) return;
 				const text = {
 					type: "text" as const,
-					text: details.waiting
-						? WAITING_TEXT
-						: details.compacting
-							? COMPACTING_TEXT
-							: (details.activity.at(-1) ?? "working"),
+					text: runPhase(details) ?? details.activity.at(-1) ?? "working",
 				};
 				send(
 					{

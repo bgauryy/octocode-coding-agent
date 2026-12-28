@@ -119,6 +119,8 @@ pub enum ClientFrame {
         id: String,
         text: String,
         intent: SubmitIntent,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        next_steps: bool,
     },
     /// The person started answering `ui.request` dialog `id`: the host holds its countdown. No response.
     #[serde(rename = "ui.hold")]

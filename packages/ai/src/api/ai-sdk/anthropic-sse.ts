@@ -1,3 +1,4 @@
+import type { AnthropicNextSteps } from "./anthropic-next-steps.ts";
 import { parseJsonWithRepair } from "../../utils/json-parse.ts";
 
 const DELTA_PREFIX = '{"type":"content_block_delta","index":';
@@ -70,20 +71,40 @@ export function isCleanAnthropicDelta(data: string): boolean {
 	return true;
 }
 
-export function repairAnthropicSse(response: Response): Response {
+export function repairAnthropicSse(response: Response, steps?: AnthropicNextSteps): Response {
 	if (!response.ok || !response.body) return response;
 	let pending = "";
 	let stopped = false;
 	let outputTokens = 0;
 	/** Repairs the data of one event; `data` is its data lines joined with "\n", as the SSE spec reads them. */
-	const repair = (data: string, prefix: string, end: string, original: string | undefined): string => {
-		if (original !== undefined && isCleanAnthropicDelta(data)) return original;
+	const repair = (
+		data: string,
+		prefix: string,
+		end: string,
+		original: string | undefined,
+		errorEvent: boolean,
+	): string => {
+		if (!steps && original !== undefined && isCleanAnthropicDelta(data)) return original;
 		let parsed: Record<string, unknown>;
 		let repaired = false;
 		try {
 			parsed = JSON.parse(data);
 		} catch {
-			parsed = parseJsonWithRepair(data);
+			try {
+				parsed = parseJsonWithRepair(data);
+			} catch (error) {
+				// oxlint-disable-next-line eslint/preserve-caught-error -- SyntaxError can quote private input in its message.
+				if (steps && error instanceof SyntaxError) throw new Error("Could not parse Anthropic SSE event");
+				throw error;
+			}
+			repaired = true;
+		}
+		if (steps) {
+			// Some gateways signal an error only in the SSE header or the error field.
+			// Apply the same privacy check before transport can quote the original data.
+			if (parsed?.type !== "error" && (errorEvent || parsed?.error != null))
+				steps.visible({ type: "error", data: parsed });
+			if (!steps.visible(parsed)) return "";
 			repaired = true;
 		}
 		if (parsed.type === "message_stop") stopped = true;
@@ -110,7 +131,9 @@ export function repairAnthropicSse(response: Response): Response {
 		let first = -1;
 		let last = -1;
 		let dataCount = 0;
+		let errorEvent = false;
 		for (let i = 0; i < lines.length; i++) {
+			if (steps && lines[i].startsWith("event:")) errorEvent = lines[i].slice(6).trim() === "error";
 			if (lines[i].startsWith("data:")) {
 				if (first < 0) first = i;
 				last = i;
@@ -120,7 +143,8 @@ export function repairAnthropicSse(response: Response): Response {
 		if (first < 0) return lines.join("");
 		const head = dataOf(lines[first]);
 		if (dataCount === 1) {
-			const repaired = repair(head.text, head.prefix, head.end, lines[first]);
+			const repaired = repair(head.text, head.prefix, head.end, lines[first], errorEvent);
+			if (!repaired) return "";
 			if (repaired !== lines[first]) lines[first] = repaired;
 			return lines.join("");
 		}
@@ -128,7 +152,8 @@ export function repairAnthropicSse(response: Response): Response {
 		for (let i = first; i <= last; i++) {
 			if (lines[i].startsWith("data:")) parts.push(i === first ? head.text : dataOf(lines[i]).text);
 		}
-		const repaired = repair(parts.join("\n"), head.prefix, head.end, undefined);
+		const repaired = repair(parts.join("\n"), head.prefix, head.end, undefined, errorEvent);
+		if (!repaired) return "";
 		const out: string[] = [];
 		for (let i = 0; i < lines.length; i++) {
 			if (!lines[i].startsWith("data:")) out.push(lines[i]);

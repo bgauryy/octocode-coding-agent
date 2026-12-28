@@ -155,6 +155,8 @@ Everywhere else (`none`) the top-level tool list stays as declared until the nex
 
 ### System updates
 
+For Anthropic Messages, a system update after a tool result can move when you stop an empty reply and send another message. Octocode places the history marker on the tool result, then on the latest retry, so the prefix still matches when the update moves. The update remains in the request and falls outside that cache entry until the conversation continues.
+
 On models that accept mid-conversation system messages, later system-prompt changes are incremental conversation updates. Adapters without them (Bedrock, Google, models without `supportsMidConvoSystemMessages`) keep the leading prompt byte-identical and send each update as a marked user message just before the next assistant turn. The Mistral adapter avoids a user turn directly after a tool result (whether the hosted API accepts that order is unverified) while changed tools go out at once.
 
 | Update                                                                                                                                                                                               | Delivery                                                                                                                                                                                                                                                                                                           |

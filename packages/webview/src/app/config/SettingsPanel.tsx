@@ -1,11 +1,72 @@
 import type { ConfigSetting, ConfigSnapshot } from "@octocodeai/octocode-contracts/config";
-import { Badge } from "../ui/primitives.tsx";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
+import { useId, useState } from "react";
+import { Badge, Button } from "../ui/primitives.tsx";
 import { ModelOverridesEditor } from "./ModelOverridesEditor.tsx";
 import { RequestLimitEditor } from "./RequestLimitEditor.tsx";
 import { ContextBudgetEditor, ThinkingLevelEditor } from "./RuntimeSettingsEditors.tsx";
 import { SettingEditor, type SaveSetting } from "./SettingEditor.tsx";
 
 const SOURCE_LABELS = { global: "Global", workspace: "Workspace", default: "Default" } as const;
+
+function AutoSuggestionsRow({ setting, save }: { setting: ConfigSetting; save?: SaveSetting }) {
+	const id = useId();
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string>();
+	const enabled = typeof setting.value === "boolean" ? setting.value : setting.default === true;
+
+	async function apply(value: boolean | null) {
+		if (!save || busy) return;
+		setBusy(true);
+		setError(undefined);
+		try {
+			await save({ key: "terminal.nextSteps", scope: "global", value });
+		} catch (caught) {
+			setError(errorMessage(caught));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	return (
+		<li className="config-row">
+			<div className="config-row-head">
+				{save ? (
+					<label className="config-name" htmlFor={id}>
+						<input
+							id={id}
+							type="checkbox"
+							checked={enabled}
+							disabled={busy}
+							aria-busy={busy}
+							aria-describedby={`${id}-help`}
+							onChange={(event) => void apply(event.target.checked)}
+						/>{" "}
+						Auto suggestions
+					</label>
+				) : (
+					<span className="config-name">Auto suggestions</span>
+				)}
+				<Badge tone={enabled ? "success" : "neutral"}>{enabled ? "On" : "Off"}</Badge>
+				<span className="muted">{setting.source === "default" ? "Global default" : "Global override"}</span>
+				{save && setting.source === "global" && (
+					<Button size="sm" disabled={busy} onClick={() => void apply(null)}>
+						Restore default ({setting.default === true ? "on" : "off"})
+					</Button>
+				)}
+			</div>
+			<p id={`${id}-help`} className="muted config-methods">
+				Terminal only. Offer three follow-up drafts after an answer. This may use one extra model request. Turning it
+				off removes the suggestion tool.
+			</p>
+			{error && (
+				<p className="callout tone-danger" role="alert">
+					{error}
+				</p>
+			)}
+		</li>
+	);
+}
 
 function SettingRow({ setting }: { setting: ConfigSetting }) {
 	return (
@@ -61,9 +122,13 @@ export function SettingsPanel({
 				</p>
 			))}
 			<ul className="row-list" aria-label="Settings">
-				{visibleSettings.map((entry) => (
-					<SettingRow key={entry.key} setting={entry} />
-				))}
+				{visibleSettings.map((entry) =>
+					entry.key === "terminal.nextSteps" ? (
+						<AutoSuggestionsRow key={entry.key} setting={entry} save={save} />
+					) : (
+						<SettingRow key={entry.key} setting={entry} />
+					),
+				)}
 			</ul>
 			{save && (
 				<SettingEditor

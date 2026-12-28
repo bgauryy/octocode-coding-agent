@@ -45,6 +45,30 @@ function configure(trusted = true, defaultScope?: "global" | "project") {
 }
 
 describe("configuration on the terminal client's settings list", () => {
+	it("shows Auto suggestions globally, persists off and restores on", async () => {
+		const { ask, served } = configure();
+		const key = "terminal.nextSteps";
+		const row = async (scope: "global" | "project") => {
+			const listed = await ask({ type: "settings.list", scope });
+			expect(listed.ok).toBe(true);
+			return listed.ok && listed.data.settings.find((entry: { key: string }) => entry.key === key);
+		};
+		expect(await row("global")).toMatchObject({
+			label: expect.stringContaining("Auto suggestions"),
+			kind: "boolean",
+			value: true,
+		});
+		expect(await row("project")).toBeUndefined();
+		expect(await ask({ type: "settings.set", key, scope: "project", value: false })).toMatchObject({ ok: false });
+		for (const value of [false, true]) {
+			expect(await ask({ type: "settings.set", key, value })).toMatchObject({ ok: true });
+			expect(readJson(globalSettingsFile(sandbox))).toMatchObject({ terminal: { nextSteps: value } });
+			expect(await row("global")).toMatchObject({ value });
+		}
+		rig.hangUp();
+		await served;
+	});
+
 	it("lists the catalog's rows and writes the scope the client names", async () => {
 		const { ask, served } = configure();
 		const listed = await ask({ type: "settings.list" });

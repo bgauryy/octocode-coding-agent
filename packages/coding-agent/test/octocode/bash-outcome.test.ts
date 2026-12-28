@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createBashToolDefinition } from "../../src/core/tools/bash.ts";
-import { BashExecutionError } from "../../src/core/tools/bash/outcome.ts";
+import { truncateTail } from "../../src/core/tools/truncate.ts";
+import { BashExecutionError, truncationFacts } from "../../src/core/tools/bash/outcome.ts";
 import { foregroundFailure } from "../../src/octocode/files/bash/results.ts";
 import { bashOutcome } from "../../src/octocode/files/outcome.ts";
 import { renderBashResult } from "../../src/octocode/files/render.ts";
@@ -137,5 +138,36 @@ describe("Bash outcome facts", () => {
 		expect(collapsed).toContain("exit 1 · 4 lines");
 		expect(collapsed).not.toContain("✓");
 		expect(collapsed).toContain("AssertionError: expected 1 to be 2");
+	});
+});
+
+describe("verification badges", () => {
+	it.each([
+		"Test Files  1 failed | 2 passed (3)",
+		"Test Suites: 1 failed, 2 passed, 3 total",
+		"test result: FAILED. 4 passed; 2 failed; 0 ignored",
+		"Found 0 warnings and 1 error.",
+		"=== 1 failed, 5 passed in 2.20s ===",
+	])("does not claim a clean run when an earlier runner reports %s", (failure) => {
+		const output = [failure, "more output", "Tests  14 passed (14)"].join("\n");
+		for (const keep of [undefined, 1]) {
+			const result = bashOutcome(output, false, false, keep, { exitCode: 0, output });
+			expect(result.summary).not.toContain("✓");
+			expect(result.body).toContain("14 passed");
+		}
+	});
+	it("requires a recorded clean exit and a complete result for a check badge", () => {
+		const output = "Tests  14 passed (14)";
+		expect(bashOutcome(output, false).summary).not.toContain("✓");
+		expect(
+			bashOutcome(output, false, false, undefined, {
+				exitCode: 0,
+				output,
+				truncation: truncationFacts(truncateTail("hidden\n" + output, { maxLines: 1 })),
+			}).summary,
+		).not.toContain("✓");
+		expect(bashOutcome(output, false, false, undefined, { exitCode: 0, output }).summary).toContain(
+			"✓ 14 tests passed",
+		);
 	});
 });

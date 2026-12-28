@@ -1,3 +1,4 @@
+import { bindToCurrentContext, inRootContext } from "./async-context.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
@@ -22,7 +23,7 @@ interface Entry {
 	id: number;
 	key: string;
 	/** Each listener with its own error callback. */
-	listeners: Map<DirListener, (() => void) | undefined>;
+	listeners: Map<DirListener, { notify: DirListener; onError?: () => void }>;
 	closeTimer: ReturnType<typeof setTimeout> | undefined;
 }
 
@@ -69,7 +70,7 @@ function lose(entry: Entry): void {
 	entry.closeTimer = undefined;
 	if (entries.get(entry.key) === entry) entries.delete(entry.key);
 	byId.delete(entry.id);
-	const failed = [...entry.listeners.values()];
+	const failed = [...entry.listeners.values()].map((listener) => listener.onError);
 	entry.listeners.clear();
 	tell(failed);
 }
@@ -83,9 +84,9 @@ function deliver(report: DirWatchReport): void {
 	const entry = byId.get(report.id);
 	if (!entry) return;
 	if (report.type === "error") return lose(entry);
-	for (const listener of Array.from(entry.listeners.keys())) {
+	for (const { notify } of Array.from(entry.listeners.values())) {
 		try {
-			listener(report.kind, report.name);
+			notify(report.kind, report.name);
 		} catch {
 			// One listener's failure is not another's: the watcher keeps delivering.
 		}
@@ -105,7 +106,7 @@ function thread(): Thread {
 	};
 	if (customThread) started = customThread(deliver, gone);
 	else {
-		const child = new Worker(workerUrl(), { stdout: true, stderr: true });
+		const child = inRootContext(() => new Worker(workerUrl(), { stdout: true, stderr: true }));
 		child.on("message", deliver);
 		child.on("error", gone);
 		child.on("exit", gone);
@@ -168,11 +169,14 @@ export function watchDirectory(directory: string, listener: DirListener, options
 	if (!byId.has(entry.id)) throw new Error(`Cannot watch ${directory}`);
 	if (entry.closeTimer) clearTimeout(entry.closeTimer);
 	entry.closeTimer = undefined;
-	entry.listeners.set(listener, options.onError);
+	entry.listeners.set(listener, {
+		notify: bindToCurrentContext(listener),
+		onError: options.onError && bindToCurrentContext(options.onError),
+	});
 	return () => {
 		if (!entry.listeners.delete(listener) || entry.listeners.size > 0) return;
 		if (entries.get(key) !== entry) return;
-		entry.closeTimer = setTimeout(() => close(entry), DIR_WATCH_LINGER_MS);
+		entry.closeTimer = inRootContext(() => setTimeout(close, DIR_WATCH_LINGER_MS, entry));
 		entry.closeTimer.unref?.();
 		evictOldestIdle();
 	};

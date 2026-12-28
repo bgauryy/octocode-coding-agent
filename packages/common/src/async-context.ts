@@ -9,3 +9,6 @@ export function bindToCurrentContext<A extends unknown[], R>(fn: (...args: A) =>
 	const run = AsyncLocalStorage.snapshot();
 	return (...args) => run(fn, ...args);
 }
+
+/** Shared threads and timers start in the module's context, before any individual agent subscribes. */
+export const inRootContext = AsyncLocalStorage.snapshot();

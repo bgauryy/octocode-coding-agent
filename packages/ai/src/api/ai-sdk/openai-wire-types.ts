@@ -50,6 +50,18 @@ export type ChatCompletionToolChoiceOption =
 	| "required"
 	| { type: "function"; function: { name: string } }
 	| { type: "custom"; custom: { name: string } };
+export interface DeltaCall {
+	type?: string;
+	index?: number;
+	id?: string;
+	function?: { name?: string; arguments?: string };
+	custom?: { name?: string; input?: string };
+}
+export interface CompletionDeltaChoice {
+	index?: number;
+	finish_reason?: string | null;
+	delta?: Record<string, unknown> & { tool_calls?: DeltaCall[] };
+}
 export interface ChatCompletionCreateParamsStreaming {
 	model: string;
 	messages: ChatCompletionMessageParam[];

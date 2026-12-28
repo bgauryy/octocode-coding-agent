@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { EXTERNAL_SENDER, INTERNAL_MESSAGE_TYPE } from "../../src/octocode/shared/messages.ts";
 import { Delivery } from "../../src/octocode/team/delivery.ts";
 import type { Mail } from "../../src/octocode/team/mail.ts";
@@ -218,6 +218,70 @@ describe("an idle agent's peer-started turns", () => {
 		me.store.send(EXTERNAL_SENDER, ["me"], "you alone", wake);
 		me.tick();
 		expect(me.texts()).toEqual([["first"], ["everyone: status?", "you alone"]]);
+	});
+
+	it("finds a user wake beyond a full page of paced peers and keeps interrupts first", () => {
+		const me = agent();
+		me.store.send("peer", ["me"], "first", wake);
+		me.tick();
+		me.read();
+		const held = Array.from({ length: 52 }, (_, index) => `wait ${index}`);
+		for (const text of held) me.store.send("peer", ["me"], text, wake);
+		me.store.send("user", ["me"], "need input", wake);
+		me.tick();
+		me.store.send("user", ["me"], "stop", { ...wake, interrupt: true });
+		me.tick();
+		expect(me.texts()).toEqual([["first"], ["stop"]]);
+		me.read();
+		for (let i = 0; i < 3; i++) me.tick();
+		expect(me.texts()).toEqual([["first"], ["stop"], ["need input"]]);
+		me.read();
+		for (let i = 0; i < 2; i++) {
+			me.clock.now += WAKE_INTERVAL_MS;
+			me.tick();
+			me.read();
+		}
+		expect(me.texts().slice(3).flat()).toEqual(held);
+		expect(me.store.waiting("me")).toBe(0);
+	});
+
+	it("checks deferred wakes when a busy recipient becomes idle without a database write", () => {
+		const me = agent();
+		me.state.idle = false;
+		me.store.send("peer", ["me"], "FYI", { replyRequired: false });
+		me.tick();
+		me.store.send("user", ["me"], "please respond", wake);
+		me.tick();
+		expect(me.texts()).toEqual([["FYI"]]);
+		me.state.idle = true;
+		me.tick();
+		me.tick();
+		expect(me.texts()).toEqual([["FYI"], ["please respond"]]);
+		me.read();
+		expect(me.store.waiting("me")).toBe(0);
+	});
+
+	it("reuses the roster across a page of throttled questions", () => {
+		const me = agent();
+		me.store.send("peer", ["me"], "first", wake);
+		me.tick();
+		me.read();
+		for (let i = 0; i < 52; i++) me.store.send("peer", ["me"], `question ${i}`, { replyRequired: true });
+		me.store.send("user", ["me"], "reply", wake);
+		const lists = vi.spyOn(me.store, "list");
+		me.tick();
+		expect(lists.mock.calls.length).toBeLessThanOrEqual(2);
+		me.tick();
+		expect(me.texts()).toEqual([["first"], ["reply"]]);
+	});
+
+	it("does not rescan the membership for every question in a batch", () => {
+		const me = agent();
+		for (let i = 0; i < 32; i++) me.store.send("peer", ["me"], `question ${i}`, { replyRequired: true });
+		const lists = vi.spyOn(me.store, "list");
+		me.tick();
+		expect(me.handed[0]).toHaveLength(32);
+		expect(lists.mock.calls.length).toBeLessThanOrEqual(2);
 	});
 
 	it("lets an interrupt pass a full batch of paced peer messages, without duplicating either", () => {

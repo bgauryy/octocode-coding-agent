@@ -178,6 +178,8 @@ export class ApplicationStream {
 			case "tool.completed": {
 				const tools = next.tools ?? [];
 				const previous = tools.find((tool) => tool.toolCallId === event.toolCallId);
+				// Old hosts may replay a delayed update. Advance the cursor without restarting a finished call.
+				if (event.type !== "tool.completed" && previous && previous.status !== "running") break;
 				const hint = event.hint ?? previous?.hint;
 				// Older hosts omit order from tool events. Keep a call's previous position or infer one after
 				// the latest retained item; current hosts send the exact order even if older items were evicted.

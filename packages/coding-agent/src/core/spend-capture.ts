@@ -1,3 +1,4 @@
+import { currentChildRun } from "./rust-core/child-run.ts";
 import type { ProviderPlan, Usage } from "@octocodeai/octocode-ai";
 import type { SessionEntry } from "./session-manager/types.ts";
 
@@ -31,13 +32,18 @@ export interface SpendCapture {
 	spent(request: SpendRequest): void;
 }
 
-let active: SpendCapture | undefined;
+// Child runs share a process, but their billing registries and backlog actors belong to the run.
+// Keep the foreground capture for late receipts and let each child capture expire with its binding.
+const foreground = {};
+const captures = new WeakMap<object, SpendCapture>();
+const owner = () => currentChildRun() ?? foreground;
 
-/** Makes `capture` the process's; the returned function removes it unless another replaced it since. */
+/** Makes `capture` the current run's; the returned function removes it unless another replaced it since. */
 export function installSpendCapture(capture: SpendCapture): () => void {
-	active = capture;
+	const key = owner();
+	captures.set(key, capture);
 	return () => {
-		if (active === capture) active = undefined;
+		if (captures.get(key) === capture) captures.delete(key);
 	};
 }
 
@@ -46,17 +52,17 @@ export function installSpendCapture(capture: SpendCapture): () => void {
  * from there instead of judging it again from the credentials of their own day. Nothing without a capture.
  */
 export function stampSpendBilling(entry: SessionEntry): void {
-	if (!active || entry.billing !== undefined) return;
-	const billing = active.billing(entry);
+	if (entry.billing !== undefined) return;
+	const billing = captures.get(owner())?.billing(entry);
 	if (billing) entry.billing = billing;
 }
 
 /** Hands an appended entry of a saved session to the capture; an unsaved session's spend is not recorded. */
 export function noteAppendedSpend(entry: SessionEntry, session: { persist: boolean; cwd: string }): void {
-	if (active && session.persist && entry.billing !== undefined) active.appended(entry, session.cwd);
+	if (session.persist && entry.billing !== undefined) captures.get(owner())?.appended(entry, session.cwd);
 }
 
 /** Records `request` (`SpendCapture.spent`); nothing without a capture. */
 export function captureSpend(request: SpendRequest): void {
-	active?.spent(request);
+	captures.get(owner())?.spent(request);
 }

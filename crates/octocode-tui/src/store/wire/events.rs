@@ -54,6 +54,7 @@ pub(super) fn apply_event_frame(store: &mut Store, frame: EventFrame) -> Vec<Eff
 
 fn apply_event(store: &mut Store, event: ApplicationEvent) -> Result<Vec<Effect>, &'static str> {
     let mut effects = Vec::new();
+    super::super::next_steps::observe(store, &event);
     match event {
         ApplicationEvent::ApplicationError(error) => {
             let id = CellId::Error(error.id.clone());

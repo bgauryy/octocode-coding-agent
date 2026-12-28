@@ -20,6 +20,7 @@
 			"registerStallRecorder@octocode/profiler/stalls.ts",
 			"registerActivity@octocode/ui/activity.ts",
 			"registerCompaction@octocode/compaction/register.ts",
+			"registerSkillFirstUse@octocode/skill/first-use.ts",
 			"registerNotify@octocode/ui/notify.ts",
 			"registerUsageRecording@octocode/usage/record.ts",
 			"OctocodeApi.observe@octocode/api/bridge.ts"
@@ -208,6 +209,7 @@
 			"registerCompaction@octocode/compaction/register.ts",
 			"registerDeferredSchemaRestore@octocode/compaction/deferred-schemas.ts",
 			"registerArchiveLifecycle@octocode/archive/lifecycle.ts",
+			"registerSkillFirstUse@octocode/skill/first-use.ts",
 			"registerNoticeLines@octocode/ui/notice-lines.ts",
 			"registerUsageRecording@octocode/usage/record.ts",
 			"OctocodeApi.observe@octocode/api/bridge.ts"

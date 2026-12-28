@@ -1,3 +1,4 @@
+import { inRootContext } from "./async-context.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 /**
@@ -19,9 +20,6 @@ export interface ClockSubscription {
 
 /** A call this close before its due time counts as due: timers and the millisecond clock disagree by a tick or two. */
 const SLACK_MS = 2;
-
-/** The context the timer is created in: the process's, captured when this module loads, before any run scope exists. */
-const inRootContext = AsyncLocalStorage.snapshot();
 
 export interface ClockSubscriber<O extends ClockSubscription> {
 	options: O;

@@ -27,6 +27,9 @@ export function noteChildCache(
 	const cacheRead = finiteOrZero(reply.usage.cacheRead);
 	const cacheWrite = finiteOrZero(reply.usage.cacheWrite);
 	const promptTokens = finiteOrZero(reply.usage.input) + cacheRead + cacheWrite;
+	// Cancelled and failed streams often carry synthetic zero usage. They provide
+	// no cache evidence. Keep real partial receipts, including a measured miss.
+	if (promptTokens === 0 && (reply.stopReason === "aborted" || reply.stopReason === "error")) return previous;
 	const diagnostic = Array.isArray(reply.diagnostics)
 		? reply.diagnostics.find((item) => isRecord(item) && item.type === "cache_miss")
 		: undefined;

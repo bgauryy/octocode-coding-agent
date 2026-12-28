@@ -189,6 +189,76 @@ describe("ConfigView settings editing", () => {
 	});
 });
 
+describe("terminal auto suggestions", () => {
+	const key = "terminal.nextSteps";
+	function snapshot(value: boolean | null): ConfigSnapshot {
+		return {
+			...base,
+			workspace: { repo: "octo-repo", trusted: true },
+			settings: [
+				...base.settings,
+				{ key, value: value ?? true, default: true, source: value === null ? "default" : "global" },
+			],
+		};
+	}
+
+	it("toggles globally from a workspace and restores the host default", async () => {
+		const save = vi.fn(async (command: ConfigSettingCommand) => {
+			if (command.key !== key) throw new Error("Expected the terminal setting");
+			return snapshot(command.value);
+		});
+		render(<ConfigView repoId="r1" load={async () => snapshot(null)} save={save} />);
+		const toggle = await screen.findByRole("checkbox", { name: "Auto suggestions" });
+		expect(toggle).toBeChecked();
+		expect(toggle).toHaveAccessibleDescription(/Terminal only.*one extra model request.*removes the suggestion tool/);
+		expect(screen.getByText("Global default")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /Restore default/ })).toBeNull();
+		expect(save).not.toHaveBeenCalled();
+
+		await userEvent.click(toggle);
+		expect(save).toHaveBeenLastCalledWith({ key, scope: "global", repoId: "r1", value: false });
+		expect(toggle).not.toBeChecked();
+		expect(screen.getByText("Global override")).toBeInTheDocument();
+
+		await userEvent.click(toggle);
+		expect(save).toHaveBeenLastCalledWith({ key, scope: "global", repoId: "r1", value: true });
+		expect(toggle).toBeChecked();
+		await userEvent.click(screen.getByRole("button", { name: "Restore default (on)" }));
+		expect(save).toHaveBeenLastCalledWith({ key, scope: "global", repoId: "r1", value: null });
+		expect(screen.getByText("Global default")).toBeInTheDocument();
+		expect(toggle).toBeChecked();
+	});
+
+	it("keeps the host value on refusal and blocks competing changes while saving", async () => {
+		const pending = Promise.withResolvers<ConfigSnapshot>();
+		const save = vi.fn(() => pending.promise);
+		render(<ConfigView load={async () => snapshot(false)} save={save} />);
+		const toggle = await screen.findByRole("checkbox", { name: "Auto suggestions" });
+		await userEvent.click(toggle);
+		expect(save).toHaveBeenCalledWith({ key, scope: "global", value: true });
+		expect(toggle).toBeDisabled();
+		expect(screen.getByRole("button", { name: /Restore default/ })).toBeDisabled();
+		await act(async () => pending.reject(new Error("Cannot write global settings.")));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Cannot write global settings.");
+		expect(toggle).toBeEnabled();
+		expect(toggle).not.toBeChecked();
+	});
+
+	it("shows a read-only value and hides the row entirely on older hosts", async () => {
+		const save = vi.fn();
+		const view = render(<ConfigView load={async () => ({ ...snapshot(false), writable: false })} save={save} />);
+		const row = (await screen.findByText("Auto suggestions")).closest("li") as HTMLElement;
+		expect(within(row).getByText("Off")).toBeInTheDocument();
+		expect(within(row).queryByRole("checkbox")).toBeNull();
+		expect(within(row).queryByRole("button")).toBeNull();
+		view.unmount();
+		render(<ConfigView load={async () => base} save={save} />);
+		await screen.findByRole("heading", { name: "Settings" });
+		expect(screen.queryByText("Auto suggestions")).toBeNull();
+		expect(save).not.toHaveBeenCalled();
+	});
+});
+
 describe("setting save timing", () => {
 	it.each([
 		{ key: "defaultProvider", action: "Save" },

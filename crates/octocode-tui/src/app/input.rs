@@ -149,6 +149,7 @@ pub fn handle_event(
         }
         // The size itself applies when this frame is due (`Client::due_resize`).
         Event::Resize(..) => {
+            view.invalidate_next_steps_layout();
             outcome.redraw = Redraw::In(timing.resize.delay(now));
         }
         Event::FocusGained => {

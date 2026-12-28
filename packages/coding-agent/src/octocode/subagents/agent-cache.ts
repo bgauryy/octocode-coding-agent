@@ -43,7 +43,7 @@ export function cacheView(facts: RustCacheFacts | undefined, now: number, find?:
 	return { state, ...prices };
 }
 
-/** `prompt cache warm for 3m30s, 41k tokens cached; …`: one line of the view, for a report and for `coordinate`. */
+/** `prompt cache warm for 3m30s, last prompt 41k tokens …`: one line of the view, for a report and for `coordinate`. */
 function cacheText(view: CacheView | undefined): string {
 	const state = view?.state;
 	return renderPrompt("notices/subagents/cache-state.md", {
@@ -115,6 +115,11 @@ export interface AgentCacheRow {
 
 /** The agents this session started: running, lingering, and finished ones, each with its lifecycle and cache view at `now`. */
 export function agentCacheRows(sources: AgentCacheSources, now = Date.now()): AgentCacheRow[] {
+	return collectAgents(sources, now).rows;
+}
+
+/** A bounded listing counts hidden children without opening their transcripts or ledgers. */
+function collectAgents(sources: AgentCacheSources, now: number, limit?: number) {
 	const viewOf = (facts: RustCacheFacts | undefined) => cacheView(facts, now, sources.find);
 	const rows: AgentCacheRow[] = [];
 	const seen = new Set<string>();
@@ -127,19 +132,26 @@ export function agentCacheRows(sources: AgentCacheSources, now = Date.now()): Ag
 		seen.add(id);
 		rows.push({ id, lifecycle: "lingering", windowMs: until - now, view: viewOf(readCacheFactsIn(folder)) });
 	}
-	for (const child of sources.children()) {
-		if (seen.has(child.id) || !child.status || child.status === "background") continue;
+	// Deduplicate in session order before selecting the newest resumable children.
+	const children = sources.children().filter((child) => {
+		if (seen.has(child.id) || !child.status || child.status === "background") return false;
 		seen.add(child.id);
-		// A finished agent no message can continue is listed as such, with no cache to weigh.
-		if (!resumable(child) || !child.transcript) rows.push({ id: child.id, lifecycle: "gone" });
-		else
-			rows.push({
-				id: child.id,
-				lifecycle: "finished",
-				view: viewOf(readCacheFactsIn(path.dirname(child.transcript))),
-			});
+		return true;
+	});
+	const finished: AgentCacheRow[] = [];
+	for (const child of children.reverse()) {
+		if (limit !== undefined && finished.length >= limit) break;
+		if (!child.transcript || !resumable(child)) {
+			if (limit === undefined) finished.push({ id: child.id, lifecycle: "gone" });
+			continue;
+		}
+		finished.push({
+			id: child.id,
+			lifecycle: "finished",
+			view: viewOf(readCacheFactsIn(path.dirname(child.transcript))),
+		});
 	}
-	return rows;
+	return { rows: rows.concat(finished.reverse()), hidden: children.length - finished.length };
 }
 
 /**
@@ -147,30 +159,22 @@ export function agentCacheRows(sources: AgentCacheSources, now = Date.now()): Ag
  * its prompt cache state with the time left, the cached prefix and the cost of a follow-up. Empty when there is none.
  */
 export function agentCacheText(sources: AgentCacheSources, now = Date.now()): string {
-	const all = agentCacheRows(sources, now);
-	// A long session must not grow every reply: only the most recent resumable finished agents are listed, the rest counted.
-	const finished = all.filter((row) => row.lifecycle === "finished");
-	const hidden = new Set<AgentCacheRow>([
-		...all.filter((row) => row.lifecycle === "gone"),
-		...finished.slice(0, Math.max(0, finished.length - MAX_FINISHED_LISTED)),
-	]);
-	const rows = all
-		.filter((row) => !hidden.has(row))
-		.map((row) =>
-			renderPrompt("tools/coordinate/agent-cache.md", {
-				id: row.id,
-				running: row.lifecycle === "running",
-				lingering: row.lifecycle === "lingering",
-				finished: row.lifecycle === "finished",
-				window: formatSpan(row.windowMs ?? 0),
-				cache: cacheText(row.view),
-			}),
-		);
-	return rows.length || hidden.size
+	const { rows: visible, hidden } = collectAgents(sources, now, MAX_FINISHED_LISTED);
+	const rows = visible.map((row) =>
+		renderPrompt("tools/coordinate/agent-cache.md", {
+			id: row.id,
+			running: row.lifecycle === "running",
+			lingering: row.lifecycle === "lingering",
+			finished: row.lifecycle === "finished",
+			window: formatSpan(row.windowMs ?? 0),
+			cache: cacheText(row.view),
+		}),
+	);
+	return rows.length || hidden
 		? renderPrompt("tools/coordinate/agent-cache-list.md", {
 				rows: rows.join("\n"),
 				hasRows: rows.length > 0,
-				hidden: hidden.size,
+				hidden,
 			})
 		: "";
 }

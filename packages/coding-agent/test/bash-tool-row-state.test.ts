@@ -45,7 +45,7 @@ describe("core bash tool row outcome", () => {
 
 	test("marks a success with the done light and says its exit code; the time is in the header only", () => {
 		const { header, result, rawHeader } = row("[exit 0 · 1.2s · 1 line · 3 B]\nok", {
-			details: { exitCode: 0 },
+			details: { exitCode: 0, output: "ok" },
 			durationMs: 1_200,
 		});
 		expect(header).toBe("● Bash(make) · 1.2s");
@@ -57,7 +57,7 @@ describe("core bash tool row outcome", () => {
 	test("marks a failure with the failed light and shows its output in the error colour", () => {
 		const { header, result, raw, rawHeader } = row("[exit 1 · 0.4s · 1 line · 5 B]\nboom!", {
 			isError: true,
-			details: { exitCode: 1 },
+			details: { exitCode: 1, output: "boom!" },
 		});
 		// A settled row draws its state's light: ◐ means running only.
 		expect(header.startsWith("✗ Bash(make)")).toBe(true);
@@ -69,10 +69,17 @@ describe("core bash tool row outcome", () => {
 	test("marks an aborted run as stopped, not failed", () => {
 		const { header, result } = row("[aborted · 2s · no output]", {
 			isError: true,
-			details: { termination: "aborted" },
+			details: { termination: "aborted", output: "" },
 		});
 		expect(header.startsWith("⊘ Bash(make)")).toBe(true);
 		expect(result).toContain("⎿  aborted");
+	});
+
+	test("keeps shell output that resembles a status line when no separate output is available", () => {
+		const { result } = row("[exit 2 · 1s]\nreal output", { details: { exitCode: 0 } });
+		expect(result).toContain("exit 0 · 2 lines");
+		expect(result).toContain("[exit 2 · 1s]");
+		expect(result).toContain("real output");
 	});
 
 	test("builds the words from the details when the result has no status line", () => {

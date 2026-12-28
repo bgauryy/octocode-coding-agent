@@ -382,3 +382,17 @@ it("invalidates the old cursor when the host switches sessions", () => {
 	).toBe("resync");
 	expect(stream.cursor).toBeUndefined();
 });
+
+it.each([false, true])("advances replay without reopening a settled tool (failed=%s)", (failed) => {
+	const stream = new ApplicationStream();
+	stream.accept(frame(0, { type: "snapshot", snapshot }));
+	const tool = (sequence: number, type: string, data: Record<string, unknown> = {}) =>
+		stream.accept(frame(sequence, { type: "event", event: { type, toolCallId: "a", toolName: "bash", ...data } }));
+	tool(1, "tool.completed", { text: "final", failed });
+	const original = stream.snapshot?.tools;
+	expect(tool(2, "tool.progress", { text: "stale", content: [] })).toBe("applied");
+	expect(tool(3, "tool.started")).toBe("applied");
+	expect(stream.snapshot?.tools).toEqual(original);
+	expect(tool(4, "tool.started", { toolCallId: "next" })).toBe("applied");
+	expect(stream.snapshot?.tools?.at(-1)).toMatchObject({ toolCallId: "next", status: "running" });
+});

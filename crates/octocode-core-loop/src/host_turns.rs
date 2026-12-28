@@ -6,6 +6,7 @@
 mod early;
 mod events;
 mod messages;
+mod next_steps;
 mod schedule;
 mod stream;
 mod tool_batch;

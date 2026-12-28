@@ -23,6 +23,9 @@ pub struct HostMeta {
     /// Bridge protocol version (`WIRE.md`).
     #[serde(default)]
     pub protocol: u32,
+    /// A bound terminal may ask for optional next messages on plain sends.
+    #[serde(default)]
+    pub next_steps: bool,
     /// Octocode version (`VERSION` from `config.ts`).
     pub version: String,
     pub cwd: String,
@@ -1437,6 +1440,17 @@ pub struct HostWidgets {
 // The frame union
 // ---------------------------------------------------------------------------------------------------------------
 
+/// Transient, bound to a single terminal submission. Never a transcript event.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostNextSteps {
+    pub session_id: String,
+    pub submit_id: String,
+    pub run_id: String,
+    pub message_id: String,
+    pub steps: [octocode_core_contracts::next_steps::NextStep; 3],
+}
+
 tagged_union! {
     /// Every host -> client frame.
     #[derive(Debug, Clone, PartialEq)]
@@ -1451,6 +1465,7 @@ tagged_union! {
         "ui.request" => UiRequest(Box<UiRequestFrame>),
         "ui.dismiss" => UiDismiss(UiDismissFrame),
         "response" => Response(ResponseFrame),
+        "host.nextSteps" => HostNextSteps(Box<HostNextSteps>),
         "host.queue" => HostQueue(HostQueue),
         "host.tick" => HostTick(HostTick),
         "host.widgets" => HostWidgets(Box<HostWidgets>),

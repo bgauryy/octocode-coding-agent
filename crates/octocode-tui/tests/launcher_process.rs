@@ -204,6 +204,26 @@ if (mode === "hang") {
             panic!("the host never started");
         }
 
+        /// The alternate-screen switch and the first footer may arrive in a single PTY read.
+        fn wait_for_editor(&mut self) {
+            let ready = |bytes: &[u8]| {
+                if !contains(bytes, b"\x1b[?1049h") {
+                    return false;
+                }
+                // On a blank screen a cursor move can stand in for the space in "no model".
+                let size = |value| std::num::NonZeroU16::new(value).expect("nonzero PTY dimension");
+                let mut vt = vt100::Parser::new(size(40), size(120), 0);
+                vt.process(bytes);
+                let screen = vt.screen().contents();
+                screen.contains("no model") || screen.contains("/model")
+            };
+            let first = self.read_until(Duration::from_secs(15), ready);
+            assert!(
+                ready(&first),
+                "first frame missing editor/footer: {first:?}"
+            );
+        }
+
         /// Types into the client once its first frame is drawn (the screen switch is the sign).
         fn wait_drawn(&mut self) -> Vec<u8> {
             let drawn = self.read_until(Duration::from_secs(15), |bytes| {
@@ -470,14 +490,7 @@ socket.on("data", (chunk) => {{
         let _ = std::fs::remove_file(dir.join("out.frames"));
         let _ = std::fs::remove_file(dir.join("out"));
         let mut warm = spawn_pty(None, "warm");
-        warm.wait_drawn();
-        let warm_first = warm.read_until(Duration::from_secs(10), |bytes| {
-            contains(bytes, b"no model") || contains(bytes, b"/model")
-        });
-        assert!(
-            contains(&warm_first, b"no model") || contains(&warm_first, b"/model"),
-            "warm first frame did not render editor/footer"
-        );
+        warm.wait_for_editor();
         let warm_deadline = Instant::now() + Duration::from_secs(10);
         while !dir.join("out.pid").exists() && Instant::now() < warm_deadline {
             let _ = warm.read_until(Duration::from_millis(50), |_| false);
@@ -504,14 +517,7 @@ socket.on("data", (chunk) => {{
         let _ = std::fs::remove_file(dir.join("out.frames"));
         let _ = std::fs::remove_file(dir.join("out"));
         let mut run = spawn_pty(Some(("OCTOCODE_LAZY_NODE", "on-demand")), "ondemand");
-        run.wait_drawn();
-        let first_frame = run.read_until(Duration::from_secs(10), |bytes| {
-            contains(bytes, b"no model") || contains(bytes, b"/model")
-        });
-        assert!(
-            contains(&first_frame, b"no model") || contains(&first_frame, b"/model"),
-            "first frame did not render editor/footer"
-        );
+        run.wait_for_editor();
         run.read_until(Duration::from_millis(300), |_| false);
         assert!(
             !dir.join("out.pid").exists(),

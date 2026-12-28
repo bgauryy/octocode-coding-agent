@@ -35,6 +35,7 @@ export const streamSimple: StreamFunction<"openai-completions", SimpleStreamOpti
 	const base = {
 		...buildBaseOptions(model, context, options, options?.apiKey),
 		toolChoice: options?.toolChoice,
+		...(options?.nextSteps && { nextSteps: options.nextSteps }),
 	} satisfies OpenAICompletionsOptions;
 	return stream(model, context, {
 		...base,

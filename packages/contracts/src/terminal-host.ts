@@ -9,6 +9,7 @@ import {
 	TerminalColorModeSchema,
 } from "./terminal-shared.ts";
 import { u16, u32, u64 } from "./integer-bounds.ts";
+import { NextStepsSchema } from "./host-turn-ports.ts";
 import { WarningEntrySchema } from "./warnings.ts";
 
 /** The bridge's own host → client frames: who the host is, its settings, the footer, the commands and the queue. */
@@ -178,7 +179,18 @@ export const TerminalCapabilitiesSchema = Type.Object(
 	closed,
 );
 
+/** Private, one-shot editor choices. Application streams and history never carry this frame. */
+export const TerminalHostNextStepsSchema = frame("host.nextSteps", {
+	sessionId: Type.String({ minLength: 1 }),
+	submitId: Type.String({ minLength: 1 }),
+	runId: Type.String({ minLength: 1 }),
+	messageId: Type.String({ minLength: 1 }),
+	steps: NextStepsSchema,
+});
+export type TerminalHostNextSteps = Static<typeof TerminalHostNextStepsSchema>;
+
 export const TerminalHostMetaSchema = frame("host.meta", {
+	nextSteps: Type.Optional(Type.Literal(true)),
 	protocol: Type.Literal(TERMINAL_BRIDGE_PROTOCOL_VERSION),
 	version: Type.String(),
 	cwd: Type.String(),

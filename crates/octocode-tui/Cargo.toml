@@ -27,6 +27,7 @@ crossterm = { version = "0.29.0", features = ["bracketed-paste"] }
 ignore = { workspace = true }
 # Display text bounds shared with the application projection (`text`).
 octocode-core-app = { path = "../octocode-core-app" }
+octocode-core-contracts = { path = "../octocode-core-contracts" }
 # Image blocks: formats match APPLICATION_IMAGE_MIME_TYPES.
 image = { workspace = true, features = ["bmp"] }
 nucleo-matcher = "0.3"

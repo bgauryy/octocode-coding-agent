@@ -7,6 +7,7 @@ import {
 } from "@octocodeai/octocode-agent-core";
 import type { AgentRuntime, RuntimePortHandlers, RuntimeRunSpec } from "./ports.ts";
 import { buildRunSpec } from "./run-spec.ts";
+import { claimNextSteps } from "./next-steps.ts";
 import { RunState } from "./run-state.ts";
 import { deliverRuntimeEvent } from "./event-port.ts";
 import { toolExecute, toolPrepare } from "./tool-ports.ts";
@@ -55,6 +56,7 @@ export class RuntimeAgent extends Agent {
 			const spec = buildRunSpec(mode, options.initialKind ?? "initial", prompts, context, config);
 			const run = new RunState(spec, prompts, context, config, this.streamFunction, signal, emit);
 			try {
+				run.nextSteps = claimNextSteps(this, spec, prompts);
 				await this.runtime.run(spec, portHandlers(run), signal);
 			} catch (error) {
 				throw run.listenerFailure?.error ?? error;

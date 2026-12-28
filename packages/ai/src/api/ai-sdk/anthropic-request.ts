@@ -6,11 +6,13 @@ import { resolveToolLoadingMode } from "../../utils/tool-loading.ts";
 import { registerCredentialFetch } from "../anthropic-messages/federation.ts";
 import { rememberStrictToolDowngrade } from "../anthropic-messages/strict-tool-downgrades.ts";
 import { anthropicToolSchema } from "./anthropic-map.ts";
+import type { AnthropicNextSteps } from "./anthropic-next-steps.ts";
 import { repairAnthropicSse } from "./anthropic-sse.ts";
 import { prepareSdkRequest } from "./transport.ts";
 
 export interface StrictFallback {
 	message?: string;
+	nextSteps?: AnthropicNextSteps;
 }
 const LIMITS = [
 	"The compiled grammar is too large",
@@ -77,8 +79,9 @@ export function anthropicStrictFetch(
 	// Once this request relaxed its schema, every resend must use that same prepared body.
 	let relaxedBody: RequestInit["body"];
 	const wrapper: typeof globalThis.fetch = async (input, init) => {
-		if (relaxedBody !== undefined) return repairAnthropicSse(await fetch(input, { ...init, body: relaxedBody }));
-		const response = repairAnthropicSse(await fetch(input, init));
+		if (relaxedBody !== undefined)
+			return repairAnthropicSse(await fetch(input, { ...init, body: relaxedBody }), state.nextSteps);
+		const response = repairAnthropicSse(await fetch(input, init), state.nextSteps);
 		if (response.status !== 400 || options.signal?.aborted) return response;
 		const body = JSON.parse(init?.body as string) as Record<string, unknown>;
 		if (!relax(body)) return response;
@@ -101,7 +104,7 @@ export function anthropicStrictFetch(
 			finalizeRequest,
 		);
 		relaxedBody = prepared?.body;
-		return repairAnthropicSse(await fetch(input, prepared));
+		return repairAnthropicSse(await fetch(input, prepared), state.nextSteps);
 	};
 	registerCredentialFetch(wrapper, fetch);
 	return wrapper;

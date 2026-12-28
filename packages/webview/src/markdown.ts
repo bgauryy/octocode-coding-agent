@@ -100,62 +100,89 @@ export function shouldOffloadMarkdown(source: string): boolean {
 	);
 }
 
-interface Pending {
+interface Pending extends MarkdownWorkerRequest {
 	resolve: (value: ParsedMarkdown) => void;
 	reject: (reason: Error) => void;
 }
 
-/**
- * One worker and its requests. A `latest` request for a key replaces the earlier one for that key: the earlier one is
- * rejected as cancelled and its reply, should it arrive, is dropped.
- */
+/** A single parser works in order. Keep one latest request per view on the page so superseded
+ * messages never accumulate in the worker queue. A cancelled parse may still reply. */
 class MarkdownWorkerClient {
 	private nextId = 0;
-	private readonly pending = new Map<number, Pending>();
-	private readonly latest = new Map<string, number>();
+	private readonly pending = new Map<string, Pending>();
+	private active: { key: string; id: number; source: string; timer: ReturnType<typeof setTimeout> } | undefined;
+
 	private readonly worker: MarkdownWorkerLike;
 
 	constructor(worker: MarkdownWorkerLike) {
 		this.worker = worker;
 		worker.onmessage = ({ data }) => {
-			const entry = this.pending.get(data.id);
-			if (!entry) return; // cancelled or superseded: a stale render is dropped
-			this.pending.delete(data.id);
-			if ("error" in data) entry.reject(new Error(data.error));
-			else entry.resolve(data.parsed);
+			if (this.active?.id !== data.id) return;
+			const { source, timer } = this.active;
+			clearTimeout(timer);
+			this.active = undefined;
+			// Parsing depends only on source. Readers sanitize into independent DOM trees.
+			for (const [key, entry] of this.pending) {
+				if (entry.source !== source) continue;
+				this.pending.delete(key);
+				if ("error" in data) entry.reject(new Error(data.error));
+				else entry.resolve(data.parsed);
+			}
+			this.dispatch();
 		};
-		worker.onerror = () => {
-			broken = true;
-			this.dispose();
-			if (shared === this) shared = undefined;
-		};
+		worker.onerror = () => this.fail();
 	}
 
 	parse(key: string, source: string): { result: Promise<ParsedMarkdown>; cancel: () => void } {
-		const superseded = this.latest.get(key);
-		if (superseded !== undefined) this.cancelRequest(superseded);
 		const id = this.nextId++;
-		this.latest.set(key, id);
 		const result = new Promise<ParsedMarkdown>((resolve, reject) => {
-			this.pending.set(id, { resolve, reject });
+			this.pending.get(key)?.reject(new MarkdownCancelled());
+			// A busy view yields to other views that have been waiting for the worker.
+			if (this.active?.key === key) this.pending.delete(key);
+			this.pending.set(key, { id, source, resolve, reject });
 		});
-		this.worker.postMessage({ id, source });
-		return { result, cancel: () => this.cancelRequest(id) };
+		this.dispatch();
+		return {
+			result,
+			cancel: () => {
+				const entry = this.pending.get(key);
+				if (entry?.id !== id) return;
+				this.pending.delete(key);
+				entry.reject(new MarkdownCancelled());
+			},
+		};
 	}
 
-	private cancelRequest(id: number): void {
-		const entry = this.pending.get(id);
-		if (!entry) return;
-		this.pending.delete(id);
-		entry.reject(new MarkdownCancelled());
+	private dispatch(): void {
+		if (this.active) return;
+		const next = this.pending.entries().next();
+		if (next.done) return;
+		const [key, { id, source }] = next.value;
+		// A silent worker would otherwise block every other view indefinitely.
+		const timer = setTimeout(() => this.fail(), 15000);
+		this.active = { key, id, source, timer };
+		try {
+			this.worker.postMessage({ id, source });
+		} catch {
+			this.fail();
+		}
+	}
+
+	private fail(): void {
+		if (shared === this) {
+			broken = true;
+			shared = undefined;
+		}
+		this.dispose();
 	}
 
 	dispose(): void {
-		for (const [id, entry] of this.pending) {
-			this.pending.delete(id);
-			entry.reject(new Error("The Markdown worker stopped"));
-		}
-		this.latest.clear();
+		clearTimeout(this.active?.timer);
+		this.active = undefined;
+		for (const entry of this.pending.values()) entry.reject(new Error("The Markdown worker stopped"));
+		this.pending.clear();
+		this.worker.onmessage = null;
+		this.worker.onerror = null;
 		this.worker.terminate();
 	}
 }

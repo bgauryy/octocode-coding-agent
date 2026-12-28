@@ -22,6 +22,8 @@ import {
 	type ToolResultMessage,
 } from "@octocodeai/octocode-ai";
 import { type PortCallContext, normalizeAssistant } from "./ports.ts";
+import { clearNextSteps, fallbackAnswer, supportsNextSteps } from "./next-steps.ts";
+import { inputOrigin } from "../input-origin.ts";
 import type { RunState } from "./run-state.ts";
 
 type Begin = HostReplyPayload<"turn.begin">;
@@ -44,6 +46,7 @@ export async function turnPrepare(
 	run: RunState,
 	request: HostRequest<"turn.prepare">,
 ): Promise<HostReplyPayload<"turn.prepare">> {
+	clearNextSteps(run.nextSteps);
 	adoptPending(run, request.pendingInput, request.kind);
 	const polled = await stage(run, request.aborted === true, true);
 	return polled.length > 0 ? { messages: polled } : {};
@@ -56,6 +59,7 @@ export async function turnPrepare(
  */
 export async function turnBegin(run: RunState, request: HostRequest<"turn.begin">): Promise<Begin> {
 	const { config, signal } = run;
+	clearNextSteps(run.nextSteps);
 	const outbox: AgentMessage[] = [];
 	const collect = collector(run, outbox);
 	const finish = (stop: boolean): Begin => {
@@ -89,6 +93,8 @@ export async function turnBegin(run: RunState, request: HostRequest<"turn.begin"
 	}
 	run.staged = undefined;
 	run.inputSelected = staged.pending.length > 0 || run.firstTurnDrained;
+	// A new user input owns the rest of the run, including if it came from another client.
+	if (run.inputSelected) run.nextSteps = undefined;
 	run.firstTurnDrained = false;
 	const idle = request.first && committedPrompt && staged.pending.length === 0 && staged.prepared.length === 0;
 	if (!idle) {
@@ -229,7 +235,22 @@ export async function modelStream(
 	run.startRequest();
 	const toolChoice = run.requestUpdate?.toolChoice;
 	const delivery = maxPendingUpdates === undefined ? undefined : new StreamDelivery(maxPendingUpdates, signal);
-	const requestConfig = { ...run.config, ...(toolChoice && { toolChoice }), streamDelivery: delivery };
+	let nextStepsRaw: string | undefined;
+	const slot = run.nextSteps;
+	clearNextSteps(slot);
+	const offer = slot && slot.active() && inputOrigin() === "terminal" && supportsNextSteps(run.config.model.api);
+	const requestConfig = {
+		...run.config,
+		...(toolChoice && { toolChoice }),
+		streamDelivery: delivery,
+		...(offer && {
+			nextSteps: {
+				receive(raw: string) {
+					nextStepsRaw = raw;
+				},
+			},
+		}),
+	};
 	try {
 		const { response, result } = await openAssistantStream(run.context, requestConfig, signal, run.streamFn);
 		let started = false;
@@ -259,7 +280,12 @@ export async function modelStream(
 		}
 		const message: AssistantMessage = await result();
 		run.streamed = message;
-		return { message, normalized: normalizeAssistant(message) };
+		const normalized = normalizeAssistant(message);
+		if (offer && slot.active() && !signal.aborted) {
+			if (nextStepsRaw) return { message, normalized, nextStepsRaw };
+			if (nextStepsRaw === undefined) slot.fallbackAnswer = fallbackAnswer(normalized, requestConfig);
+		}
+		return { message, normalized };
 	} catch (error) {
 		dropped.abort();
 		throw error;
@@ -288,6 +314,21 @@ export async function turnFinish(
 	run.lastCompletedTurn = turn;
 	const abortedBefore = signal.aborted;
 	const decision = await config.finishTurn?.(turn, signal);
+	const slot = run.nextSteps;
+	if (slot) {
+		if (
+			!slot.active() ||
+			signal.aborted ||
+			decision?.action === "continue" ||
+			message.stopReason !== "stop" ||
+			toolResults.length
+		) {
+			clearNextSteps(slot);
+		} else if (request.nextSteps) {
+			slot.steps = request.nextSteps;
+			slot.fallbackAnswer = undefined;
+		}
+	}
 	if (message.stopReason === "error" || message.stopReason === "aborted") return { continue: false };
 
 	// A boundary can veto continuation after a completed tool batch. A run aborted earlier, during its tools,
@@ -314,11 +355,13 @@ export async function turnPoll(
 	const { config, signal } = run;
 	const steering = (await config.getSteeringMessages?.()) ?? [];
 	if (request.hasMore || steering.length > 0) {
+		clearNextSteps(run.nextSteps);
 		run.pending = { kind: "steer", messages: steering };
 		return steering.length ? { steering } : {};
 	}
 	const followUps = signal.aborted ? [] : ((await config.getFollowUpMessages?.()) ?? []);
 	if (followUps.length > 0) {
+		clearNextSteps(run.nextSteps);
 		run.pending = { kind: "followUp", messages: followUps };
 		return { followUps };
 	}

@@ -1,3 +1,4 @@
+import { inRootContext } from "../../../common/src/async-context.ts";
 import { Worker } from "node:worker_threads";
 import { enableAutoCheckpoint } from "../db.ts";
 import { sharedDatabase } from "../db-shared.ts";
@@ -154,7 +155,8 @@ export class DbWriter {
 		if (this.inline) return this.runInline(command);
 		if (this.waiting.size >= DB_WRITER_QUEUE_LIMIT)
 			return Promise.reject(new DbWriterBusyError("Database writer queue is full"));
-		const worker = this.start();
+		// A shared writer and its ports can outlive the session that first requested a write.
+		const worker = this.worker ?? inRootContext(() => this.start());
 		if (!worker) return this.runInline(command);
 		const request = { id: ++this.sequence, command };
 		return new Promise<DbWriterResult>((resolve, reject) => {
@@ -244,7 +246,6 @@ export class DbWriter {
 	}
 
 	private start(): Worker | undefined {
-		if (this.worker) return this.worker;
 		let worker: Worker;
 		try {
 			this.stopping = new Int32Array(new SharedArrayBuffer(4));

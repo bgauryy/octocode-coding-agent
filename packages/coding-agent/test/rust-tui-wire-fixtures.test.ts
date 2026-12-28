@@ -616,6 +616,7 @@ function hostFrames(application: { history: unknown; asset: unknown; payload: un
 	const frames: TerminalHostFrame[] = [
 		{
 			type: "host.meta",
+			nextSteps: true,
 			protocol: 2,
 			version: "1.3.0",
 			cwd: "/Users/me/work/app",
@@ -853,6 +854,22 @@ function hostFrames(application: { history: unknown; asset: unknown; payload: un
 			compacting: true,
 		},
 		{ type: "host.queue", items: [], compacting: false },
+		{
+			type: "host.nextSteps",
+			sessionId: "session-1",
+			submitId: "tui-1",
+			runId: "run-1",
+			messageId: "m-1",
+			steps: [
+				{ label: "Review privacy", prompt: "Review log fields for sensitive data.", reason: "CI logs are public." },
+				{ label: "Add examples", prompt: "Show a login example.", reason: "The form has new fields." },
+				{
+					label: "Test keyboard",
+					prompt: "Check the form's tab order.",
+					reason: "Keyboard users need predictable focus.",
+				},
+			],
+		},
 		{ type: "host.tick" },
 		{
 			type: "host.widgets",
@@ -1202,7 +1219,7 @@ const CLIENT_FRAMES: TerminalClientFrame[] = [
 			},
 		},
 	},
-	{ type: "submit", id: "tui-1", text: "fix the login page", intent: "send" },
+	{ type: "submit", nextSteps: true, id: "tui-1", text: "fix the login page", intent: "send" },
 	{ type: "submit", id: "tui-2", text: "then run lint", intent: "followUp" },
 	{ type: "submit", id: "tui-3", text: "", intent: "send" },
 	{ type: "app", id: "tui-4", command: { id: "tui-4", sessionId: "session-1", action: "abort", runId: "run-1" } },

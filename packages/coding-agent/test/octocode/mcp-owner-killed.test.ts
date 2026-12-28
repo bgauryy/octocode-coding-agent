@@ -2,7 +2,7 @@
 // outlive a SIGKILLed owner. Nothing in the owner runs after SIGKILL, so the servers have to end on stdin EOF.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { createRequire } from "node:module";
+import { resolveOctocodeCli } from "../../src/octocode/cli/resolve.ts";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -11,20 +11,6 @@ import { tmp } from "./helpers.ts";
 const pkg = path.resolve(import.meta.dirname, "../..");
 const transport = path.resolve(pkg, "../mcp/src/client/transports/stdio.ts");
 const resolver = pathToFileURL(path.join(pkg, "scripts", "source-resolver.ts")).href;
-
-/** The octocode-mcp launcher this checkout runs (the preset's `node <bin>` form), if it is built. */
-function serverEntry(): string | undefined {
-	try {
-		const manifest = createRequire(path.resolve(pkg, "../mcp/package.json")).resolve(
-			"@octocodeai/octocode-mcp/package.json",
-		);
-		const { bin } = JSON.parse(fs.readFileSync(manifest, "utf8")) as { bin: string | Record<string, string> };
-		const file = path.join(path.dirname(manifest), typeof bin === "string" ? bin : (Object.values(bin)[0] ?? ""));
-		return fs.existsSync(file) ? file : undefined;
-	} catch {
-		return undefined;
-	}
-}
 
 /** Whether any process of group `pgid` still runs (signal 0 to the group: ESRCH once every member is gone). */
 const groupAlive = (pgid: number): boolean => alive(-pgid);
@@ -59,7 +45,7 @@ afterEach(() => {
 	}
 });
 
-const entry = serverEntry();
+const entry = resolveOctocodeCli()?.bin;
 
 describe.skipIf(process.platform === "win32" || !entry)("a SIGKILLed owner of the research MCP server", () => {
 	it("leaves no server process behind", async () => {

@@ -1,13 +1,59 @@
-import { cacheForm, canonicalize, type CapturedRequest, type Trace, type Usage } from "./trace.ts";
+import { cacheForm, canonicalize, hashOf, type CapturedRequest, type Trace, type Usage } from "./trace.ts";
 
-/** Characters per token of scripted usage without the gateway's `charsPerToken`. */
 export const DEFAULT_CHARS_PER_TOKEN = 4;
 
-/**
- * Scripted usage: what a provider would count for a request the gateway answers itself, at `charsPerToken` over the
- * canonical request, with prompt-cache reads from the longest prefix an earlier request of the same agent, span and model
- * shared. Marked `estimated`.
- */
+/** One gateway owns its simulated cache. Index only completed prefixes, with no per-turn history scan.
+ * Receipts are estimates, never billed usage. A branch can continue any unexpired prefix. */
+export class SimulatedCache {
+	private readonly expires = new Map<string, number>();
+	private readonly ttlMs: number;
+	private readonly clock: () => number;
+	constructor(ttlMs = Infinity, clock: () => number = Date.now) {
+		this.ttlMs = ttlMs;
+		this.clock = clock;
+		if (!(ttlMs >= 0)) throw new Error("cacheTtlMs must be nonnegative");
+	}
+	start(req: CapturedRequest, rawTools: unknown, charsPerToken: number) {
+		const now = this.clock();
+		// Entries are ordered by commit time. Refreshes move to the end.
+		for (const [prefix, expiry] of this.expires) {
+			if (expiry > now) break;
+			this.expires.delete(prefix);
+		}
+		const tools = canonicalize(rawTools ?? [], { raw: true });
+		const route = (req.raw as { prompt_cache_key?: unknown } | undefined)?.prompt_cache_key;
+		let key = hashOf(JSON.stringify([req.agent, req.span, req.model, route, tools]));
+		let total = tools.length,
+			best = 0;
+		const prefixes: string[] = [];
+		for (const message of req.messages) {
+			const part = canonicalize(cacheForm(message), { raw: true });
+			total += part.length;
+			key = hashOf(key + part);
+			prefixes.push(key);
+			if ((this.expires.get(key) ?? -Infinity) > now) best = total;
+		}
+		const est = (chars: number) => Math.ceil(chars / charsPerToken);
+		return {
+			usage: (completion: string): Usage => ({
+				promptTokens: est(total),
+				cachedTokens: est(best),
+				completionTokens: est(completion.length),
+				estimated: true,
+			}),
+			commit: () => {
+				const expiry = this.clock() + this.ttlMs;
+				for (const prefix of prefixes) {
+					if ((this.expires.get(prefix) ?? -Infinity) >= expiry) continue;
+					this.expires.delete(prefix);
+					this.expires.set(prefix, expiry);
+				}
+			},
+		};
+	}
+}
+
+/** Offline replay of an already populated trace, without transport timing information. */
 export function simulateUsage(
 	trace: Trace,
 	req: CapturedRequest,
@@ -15,34 +61,10 @@ export function simulateUsage(
 	completion: string,
 	charsPerToken: number,
 ): Usage {
-	const est = (chars: number): number => Math.ceil(chars / charsPerToken);
-	// Unmasked, like a provider cache: a changing timestamp in the prefix is a cache miss.
-	const raw = { raw: true };
-	const toolsCanon = canonicalize(rawTools ?? [], raw);
-	const canon = req.messages.map((m) => canonicalize(cacheForm(m), raw));
-	const total = toolsCanon.length + canon.reduce((n, c) => n + c.length, 0);
-	let best = 0;
+	const cache = new SimulatedCache();
 	for (const prev of trace.requests) {
-		if (
-			prev === req ||
-			prev.index >= req.index ||
-			prev.agent !== req.agent ||
-			prev.span !== req.span ||
-			prev.model !== req.model
-		)
-			continue;
-		if (canonicalize((prev.raw as { tools?: unknown }).tools ?? [], raw) !== toolsCanon) continue;
-		let chars = 0;
-		for (let k = 0; k < prev.messages.length && k < canon.length; k++) {
-			if (canonicalize(cacheForm(prev.messages[k]), raw) !== canon[k]) break;
-			chars += canon[k].length;
-		}
-		best = Math.max(best, chars > 0 ? chars + toolsCanon.length : 0);
+		if (prev.index < req.index && prev.usage)
+			cache.start(prev, (prev.raw as { tools?: unknown })?.tools, charsPerToken).commit();
 	}
-	return {
-		promptTokens: est(total),
-		cachedTokens: est(best),
-		completionTokens: est(completion.length),
-		estimated: true,
-	};
+	return cache.start(req, rawTools, charsPerToken).usage(completion);
 }

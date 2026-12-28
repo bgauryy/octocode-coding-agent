@@ -16,6 +16,7 @@ pub mod editor;
 pub mod effect;
 pub mod extension;
 pub mod history;
+pub mod next_steps;
 pub mod overlay;
 pub mod queue;
 pub mod segments;
@@ -259,6 +260,7 @@ pub struct Store {
     pub session: SessionSlice,
     pub transcript: TranscriptSlice,
     pub editor: EditorSlice,
+    pub next_steps: Option<next_steps::Submission>,
     pub overlay: OverlaySlice,
     pub extension: ExtensionSlice,
     pub status: StatusSlice,
@@ -286,6 +288,7 @@ impl Store {
             session: SessionSlice::default(),
             transcript: TranscriptSlice::default(),
             editor: EditorSlice::default(),
+            next_steps: None,
             overlay: OverlaySlice::default(),
             extension: ExtensionSlice::default(),
             status: StatusSlice::default(),
@@ -357,6 +360,7 @@ impl Store {
                 }),
                 text,
                 intent,
+                next_steps: false,
             },
             Outgoing::Invoke { op, args } => ClientFrame::Invoke {
                 id: self.requests.issue(Purpose::Invoke(op)),
@@ -492,7 +496,21 @@ fn command_purpose(body: &CommandBody) -> Purpose {
 
 /// Applies one action.
 pub fn reduce(store: &mut Store, action: Action) -> Vec<Effect> {
+    if store.next_steps.is_some()
+        && matches!(
+            action,
+            Action::Interrupt
+                | Action::PasteClipboard(_)
+                | Action::OpenExternalEditor
+                | Action::Send(Outgoing::Submit { .. })
+                | Action::Editor(EditorAction::Paste(_))
+        )
+    {
+        store.next_steps = None;
+        store.bump_visual();
+    }
     let mut effects = reduce_action(store, action);
+    next_steps::invalidate_stale(store);
     extension::after_reduce(store, &mut effects);
     effects
 }
@@ -580,6 +598,7 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
             store.bump_visual();
             editor::reduce(store, action)
         }
+        Action::NextStep { submit_id, choice } => next_steps::reduce(store, &submit_id, choice),
         Action::Submit(kind) => {
             store.bump_visual();
             submit(store, kind)
@@ -896,8 +915,10 @@ fn send_submit(
         label: submit_label(&text),
         draft,
     });
+    let next_steps = next_steps::begin(store, &id, &text, kind);
     vec![Effect::Send(ClientFrame::Submit {
         id,
+        next_steps,
         text,
         intent: kind.intent(),
     })]

@@ -88,6 +88,8 @@ function target(call: Record<string, unknown>, limit?: number): string {
 	const items = Array.isArray(call.items) ? (call.items as unknown[]) : [];
 	const only = items.length === 1 && items[0] !== null && typeof items[0] === "object" ? items[0] : {};
 	const args: Record<string, unknown> = { ...call, ...only };
+	// Older sessions stored a single change at the top level. A batch has no single destination state.
+	const legacyChange = !Array.isArray(call.items) && (call.op === "update" || call.op === "edit" || call.op === "add");
 	const origin = args.from ?? args.derivedFrom;
 	const words = args.query ?? args.inTitle;
 	return [
@@ -95,7 +97,7 @@ function target(call: Record<string, unknown>, limit?: number): string {
 		args.id,
 		items.length > 1 ? entryNames(items) : "",
 
-		items.length === 1 && args.state ? `${GLYPH.arrow} ${shown(args.state, 20)}` : "",
+		(items.length === 1 || legacyChange) && args.state ? `${GLYPH.arrow} ${shown(args.state, 20)}` : "",
 		origin ? `from ${shown(origin, 20)}` : "",
 		args.title ? `"${shown(args.title, 80)}"` : "",
 		words ? `"${shown(words, 80)}"` : "",

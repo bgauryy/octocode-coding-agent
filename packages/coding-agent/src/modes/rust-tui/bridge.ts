@@ -60,6 +60,7 @@ export class Bridge {
 	readonly pickers: SessionPickers;
 	readonly queue: BridgeQueue;
 	readonly sent = new SentText();
+	readonly nextSteps: ClientStream["nextSteps"];
 	readonly dialogs: DialogPorts;
 	readonly faults: Error[] = [];
 	readonly recovery: BoundaryRecovery;
@@ -122,17 +123,18 @@ export class Bridge {
 		this.queue = new BridgeQueue(this);
 		this.stream = new ClientStream({
 			write: (frame) => this.write(frame),
+			offer: (frame) => !this.pending.size && !this.queue.items().length && this.send(frame),
 			session: () => this.session,
 			closed: () => this.closed,
 			run: (work) => this.run(work),
 			fault: (error) => this.fault(error),
 			resynced: () => this.queue.publish(),
 		});
+		this.nextSteps = this.stream.nextSteps;
 		// Clicks on drawn links reach the host (`open`): backlog ids are links.
 		setItemClicksIntercepted(true);
 		this.rebindBeat();
 	}
-
 	/** Warnings and errors shown so far: a command that adds one gets no next-step hint. */
 	problems = 0;
 	private readonly size = new ClientSize();
@@ -255,9 +257,9 @@ export class Bridge {
 		if (JSON.stringify(next) !== JSON.stringify(this.lastMeta)) this.publishMeta(next);
 	}
 
-	/** Sends `meta`; a theme that failed to load is said. */
 	private publishMeta(meta: TerminalHostMeta): void {
 		const themeMoved = JSON.stringify(meta.theme) !== JSON.stringify(this.lastMeta?.theme);
+		if (!meta.nextSteps) this.nextSteps.clear();
 		this.lastMeta = meta;
 		this.send(meta);
 		// The theme the client shows changed (its terminal's appearance or colours, a setting): the host's own follows.

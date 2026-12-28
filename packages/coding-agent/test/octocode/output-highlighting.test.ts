@@ -9,11 +9,14 @@ import { installMcpRenderPort } from "../../src/octocode/mcp-host/render.ts";
 import { renderBashResult } from "../../src/octocode/files/render.ts";
 import { withBuiltInRenderers } from "../../src/octocode/files/built-in-renderers.ts";
 import { renderDiff } from "../../src/theme/diff.ts";
-import { highlightCode, initTheme, theme } from "../../src/theme/theme.ts";
+import { setGlobalTheme } from "../../src/theme/theme-global.ts";
+import { loadTheme } from "../../src/theme/theme-loader.ts";
+import { highlightCode, theme } from "../../src/theme/theme.ts";
 import { resolveLanguage } from "../../src/utils/syntax-highlight.ts";
 
 beforeAll(() => {
-	initTheme("dark");
+	// Exercise actual ANSI spans even on a colorless CI terminal.
+	setGlobalTheme(loadTheme("dark", "truecolor"));
 	installMcpRenderPort();
 	installMcpUiPort();
 });

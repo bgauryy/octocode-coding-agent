@@ -90,7 +90,6 @@ async function capture(profile?: string): Promise<{ first: CapturedRequest; afte
 		if (!request.tools.includes("backlog")) return { text: "done" };
 		if (!profile || mainTurns++ > 0) return { text: "ok" };
 		const args: Record<string, string> = {
-			type: "task",
 			reason: "measure",
 			goal: "Measure",
 			task: "Reply done.",

@@ -17,6 +17,7 @@ import { captureSpend } from "../../core/spend-capture.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { redactSecrets, sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import { currentPrice, type ModelRef } from "./model.ts";
+import { untilAborted } from "@octocodeai/octocode-common/abort";
 import { deadline } from "@octocodeai/octocode-common/deadline";
 import { onCredentialChange } from "../../core/model-runtime/credential-operations.ts";
 import { defaultRefusalStore, type RefusalStore } from "./provider-refusals.ts";
@@ -92,6 +93,21 @@ export class ProviderHealth {
 	private readonly models = new Map<string, number>();
 	private readonly store: RefusalStore | undefined;
 	private loaded = false;
+	private readonly checking = new Map<string, AbortController>();
+
+	/** A replacement probe, credential change or newer run makes a pending check obsolete. */
+	beginCheck(provider: string) {
+		const check = new AbortController();
+		const prior = this.checking.get(provider);
+		this.checking.set(provider, check);
+		prior?.abort();
+		return {
+			signal: check.signal,
+			finish: () => {
+				if (this.checking.get(provider) === check) this.checking.delete(provider);
+			},
+		};
+	}
 
 	constructor(store?: RefusalStore) {
 		this.store = store;
@@ -108,6 +124,7 @@ export class ProviderHealth {
 	/** Records the news about a provider; a credential refusal is saved for the next start, other news forgets it. */
 	private record(provider: string, status: ProviderStatus): void {
 		this.load();
+		if (status.via === "run") this.checking.get(provider)?.abort();
 		this.status.set(provider, status);
 		const via = status.via === "list" ? undefined : status.via;
 		this.store?.save(
@@ -119,6 +136,7 @@ export class ProviderHealth {
 	/** The provider's credential changed (sign-in, sign-out, a new key): what was learned about the old one is void. */
 	credentialChanged(provider: string): void {
 		this.load();
+		this.checking.get(provider)?.abort();
 		this.status.delete(provider);
 		for (const ref of this.models.keys()) if (ref.startsWith(`${provider}/`)) this.models.delete(ref);
 		this.store?.save(provider, undefined);
@@ -239,10 +257,14 @@ export function checkCandidates(
 	const rank = (model: Model<Api>) =>
 		parent?.provider === model.provider && parent.id === model.id ? -1 : price(model);
 	const byProvider = new Map<string, Model<Api>[]>();
-	for (const model of available) byProvider.set(model.provider, [...(byProvider.get(model.provider) ?? []), model]);
+	for (const model of available) {
+		const group = byProvider.get(model.provider);
+		if (group) group.push(model);
+		else byProvider.set(model.provider, [model]);
+	}
 	// Unpriced models rank Infinity; compare rather than subtract so two of them do not yield NaN.
 	const order = (a: Model<Api>, b: Model<Api>) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0);
-	return [...byProvider.values()].map((models) => [...models].sort(order).slice(0, limit));
+	return [...byProvider.values()].map((models) => models.sort(order).slice(0, limit));
 }
 
 type CheckRegistry = Pick<ModelRegistry, "streamSimple"> &
@@ -259,13 +281,8 @@ const billingRefused = (detail: string): boolean => isUsageLimitError(detail) ||
 async function listAccepted(registry: CheckRegistry, providerId: string, signal: AbortSignal): Promise<boolean> {
 	const provider = registry.getProvider?.(providerId);
 	if (!provider || !registry.getProviderAuth) return false;
-	const aborted = new Promise<never>((_, reject) => {
-		if (signal.aborted) reject(signal.reason);
-		signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-	});
-	// The race below may settle first; a later abort must not surface as an unhandled rejection.
-	aborted.catch(() => {});
-	const resolved = await Promise.race([registry.getProviderAuth(providerId), aborted]);
+	const resolved = await registry.getProviderAuth(providerId);
+	signal.throwIfAborted();
 	if (!resolved) return false;
 	const listed = await checkCredentialByList(provider, resolved.auth, {
 		signal,
@@ -318,16 +335,21 @@ export async function checkProviders(
 	signal: AbortSignal | undefined,
 	cwd: string,
 ): Promise<void> {
+	signal?.throwIfAborted();
 	await Promise.all(
 		entries.map(async (entry) => {
 			const candidates: readonly Model<Api>[] = Array.isArray(entry) ? entry : [entry as Model<Api>];
 			const model = candidates[0];
 			if (!model) return;
-			const limit = deadline(CHECK_TIMEOUT_MS, signal);
+			const probe = health.beginCheck(model.provider);
+			const limit = deadline(CHECK_TIMEOUT_MS, signal ? AbortSignal.any([signal, probe.signal]) : probe.signal);
 			const bounded = limit.signal;
 			try {
-				const accepted = await listAccepted(registry, model.provider, bounded).catch(() => false);
-				if (signal?.aborted) return;
+				const accepted = await untilAborted(
+					listAccepted(registry, model.provider, bounded).catch(() => false),
+					bounded,
+				);
+				bounded.throwIfAborted();
 				if (accepted) {
 					const known = health.get(model.provider);
 					// A listed key may still lack credit: keep a run's billing refusal until a run succeeds.
@@ -337,15 +359,20 @@ export async function checkProviders(
 				}
 				let error: string | undefined;
 				for (const candidate of candidates) {
-					const refused = await tinyRequest(registry, candidate, bounded, cwd);
+					bounded.throwIfAborted();
+					const refused = await untilAborted(tinyRequest(registry, candidate, bounded, cwd), bounded);
 					error = refused && candidates.length > 1 ? `${candidate.id}: ${refused}` : refused;
-					if (!refused || credentialRefused(refused) || isRateLimitedText(refused) || bounded.aborted) break;
+					if (!refused || credentialRefused(refused) || isRateLimitedText(refused)) break;
 				}
-				if (signal?.aborted) return;
-				if (error && bounded.aborted) error = `no answer within ${CHECK_TIMEOUT_MS / 1000} s (${error})`;
+				bounded.throwIfAborted();
 				health.noteCheck(model.provider, error);
+			} catch (error) {
+				if (!bounded.aborted || error !== bounded.reason) throw error;
+				if (!probe.signal.aborted && !signal?.aborted)
+					health.noteCheck(model.provider, `no answer within ${CHECK_TIMEOUT_MS / 1000} s`);
 			} finally {
 				limit.clear();
+				probe.finish();
 			}
 		}),
 	);

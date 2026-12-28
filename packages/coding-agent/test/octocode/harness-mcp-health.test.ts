@@ -18,10 +18,13 @@ import {
 	skillPreviewLines,
 } from "../../src/octocode/harness/picker-preview.ts";
 import { itemDetailLines, itemRowLine } from "../../src/octocode/harness/picker-rows.ts";
-import { initTheme, theme } from "../../src/theme/theme.ts";
+import { loadTheme } from "../../src/theme/theme-loader.ts";
+import { initTheme } from "../../src/theme/theme.ts";
 import { stripAnsi } from "../../src/utils/ansi.ts";
 import { tmp } from "./helpers.ts";
 
+// Style assertions require distinct color codes even when the test runner has NO_COLOR.
+const theme = loadTheme("dark", "truecolor");
 beforeAll(() => initTheme("dark"));
 
 const server = (name: string, overrides: Partial<McpServerStatusWithError> = {}): McpServerStatusWithError => ({

@@ -33,6 +33,12 @@ const reply = (callId: string, payload: unknown) => ({ type: "host_reply", callI
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";
 const usage = { input: 1200, output: 85, cacheRead: 1000, cacheWrite: 0, totalTokens: 2285 };
 
+const nextSteps = [
+	{ label: "Show a parser", prompt: "Show a short Python parser.", reason: "CI can use the new output." },
+	{ label: "Check privacy", prompt: "Review the output for path leaks.", reason: "CI logs are public." },
+	{ label: "Draft notes", prompt: "Draft release notes.", reason: "Users need the new flag." },
+];
+
 /** file -> lines; the kind is the file's first segment, the port the second (`-` for `.`). */
 const FIXTURES: Record<string, unknown[]> = {
 	"call.echo": [call("c-1", "echo", { ping: [1, 2, 3] }), call("c-2", "echo", null)],
@@ -57,7 +63,10 @@ const FIXTURES: Record<string, unknown[]> = {
 		}),
 		call("c-13", "turn.begin", { turn: 2, first: false, pendingInput: [], aborted: true }),
 	],
-	"call.turn-finish": [call("c-14", "turn.finish", { turn: 1, toolCallIds: ["toolu_a"] })],
+	"call.turn-finish": [
+		call("c-14", "turn.finish", { turn: 1, toolCallIds: ["toolu_a"] }),
+		call("c-22", "turn.finish", { turn: 2, toolCallIds: [], nextSteps }),
+	],
 	"call.turn-prepare": [
 		call("c-19", "turn.prepare", { turn: 2, pendingInput: [] }),
 		call("c-20", "turn.prepare", {
@@ -133,6 +142,11 @@ const FIXTURES: Record<string, unknown[]> = {
 				stopReason: "toolUse",
 				usage: { ...usage, cost: 0.0123 },
 			},
+		}),
+		reply("c-21", {
+			message: { role: "assistant", content: [{ type: "text", text: "Done." }], stopReason: "stop" },
+			normalized: { text: "Done.", toolCalls: [], stopReason: "stop", usage },
+			nextStepsRaw: JSON.stringify({ steps: nextSteps }),
 		}),
 		reply("c-9", {
 			message: { role: "assistant", content: [], stopReason: "error" },
@@ -277,6 +291,18 @@ describe("host port parsers", () => {
 		expect(parseHostReplyPayload("model.stream", normalized(20000)).ok).toBe(true);
 		expect(parseHostReplyPayload("model.stream", normalized(1.5)).ok).toBe(false);
 		expect(parseHostReplyPayload("model.stream", normalized(-1)).ok).toBe(false);
+	});
+
+	it("accept only three complete next steps on turn.finish", () => {
+		const finish = (steps: unknown) =>
+			parseHostRuntimeFrame(call("c", "turn.finish", { turn: 1, toolCallIds: [], nextSteps: steps })).ok;
+		expect(finish(nextSteps)).toBe(true);
+		expect(finish(nextSteps.slice(1))).toBe(false);
+		expect(finish([...nextSteps, nextSteps[0]])).toBe(false);
+		expect(finish([{}, ...nextSteps.slice(1)])).toBe(false);
+		for (const invalid of [{ label: "x".repeat(41) }, { prompt: "" }, { reason: "x".repeat(141) }, { extra: true }]) {
+			expect(finish([{ ...nextSteps[0], ...invalid }, ...nextSteps.slice(1)])).toBe(false);
+		}
 	});
 
 	it("require a payload on a success reply and an error on a failure", () => {

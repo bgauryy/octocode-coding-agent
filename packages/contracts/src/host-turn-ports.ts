@@ -106,6 +106,18 @@ export const TurnBeginReply = Type.Object(
 	closed,
 );
 
+/** Optional private drafts for the terminal that submitted the prompt. Kept out of messages and events. */
+export const NextStepSchema = Type.Object(
+	{
+		label: Type.String({ minLength: 1, maxLength: 40 }),
+		prompt: Type.String({ minLength: 1, maxLength: 240 }),
+		reason: Type.String({ minLength: 1, maxLength: 140 }),
+	},
+	closed,
+);
+export const NextStepsSchema = Type.Array(NextStepSchema, { minItems: 3, maxItems: 3 });
+export type NextStep = Static<typeof NextStepSchema>;
+
 /**
  * Called after a turn's tool results are recorded (and after a turn cut by error or abort, with no results). The host
  * runs its turn-finish hook. `continue: false` ends the run after `turn_end`. `messages` are added to the next
@@ -118,7 +130,10 @@ export const TurnBeginReply = Type.Object(
  * on the run's `agent_end` event as `unreadSteering` and `unreadFollowUps` (host-shaped messages, present only when
  * there are some), so the host puts them back in its queues.
  */
-export const TurnFinishRequest = Type.Object({ turn: u32(1), toolCallIds: Type.Array(Type.String()) }, closed);
+export const TurnFinishRequest = Type.Object(
+	{ turn: u32(1), toolCallIds: Type.Array(Type.String()), nextSteps: Type.Optional(NextStepsSchema) },
+	closed,
+);
 export const TurnFinishReply = Type.Object(
 	{
 		continue: Type.Boolean(),

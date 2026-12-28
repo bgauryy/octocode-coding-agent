@@ -34,6 +34,8 @@ function fixture() {
 	return {
 		service,
 		start() {
+			session.isStreaming = true;
+			emit({ type: "agent_start" });
 			emit({ type: "message_start", message: partial });
 			partial.content.push({ type: "text", text: "" });
 			update({ type: "text_start", contentIndex: 0 });
@@ -45,6 +47,8 @@ function fixture() {
 		end() {
 			update({ type: "text_end", contentIndex: 0, content: partial.content[0].text });
 			emit({ type: "message_end", message: { ...partial, content: [{ ...partial.content[0] }] } });
+			session.isStreaming = false;
+			emit({ type: "agent_settled", aborted: false });
 		},
 	};
 }

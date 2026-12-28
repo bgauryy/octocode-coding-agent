@@ -9,6 +9,7 @@
 export const GLOBAL_ONLY_SETTINGS: readonly string[] = [
 	"sandbox",
 	"bash.inheritProviderKeys",
+	"terminal.nextSteps",
 	"security",
 	"retention",
 	"research.allowedPaths",

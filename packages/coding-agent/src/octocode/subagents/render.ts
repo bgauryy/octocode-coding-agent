@@ -15,7 +15,7 @@ import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
 import { noticeText } from "./notices.ts";
 import { shareRowModel, shareRowState, sharedRowModel, sharedRowState } from "../render/row-mark.ts";
 import { shareWorktree, sharedWorktree } from "./render-worktree.ts";
-import { agentState, headerOverride } from "./render-state.ts";
+import { agentState, headerOverride, runPhase } from "./render-state.ts";
 
 /**
  * How the `agent` tool and a background subagent's report message are drawn: `● Agent(goal · model) · 38s`, then live
@@ -268,13 +268,8 @@ export function renderAgentResult(
 			...(details.thinking ? [theme.italic(theme.fg("thinkingText", `✻ ${clip(details.thinking, 200)}…`))] : []),
 			...(shot ? [theme.fg("dim", `📷 ${linkPath(clip(shortPath(shot), 200), shot)}`)] : []),
 		];
-		const summary = details.stopping
-			? `stopping… (${runStats(details)})`
-			: details.waiting
-				? `waiting for your approval (${runStats(details)})`
-				: details.compacting
-					? `compacting its context (${runStats(details)})`
-					: runStats(details);
+		const phase = runPhase(details);
+		const summary = phase ? `${phase} (${runStats(details)})` : runStats(details);
 		return resultBlock(theme, context, {
 			summary,
 			summaryColor: details.stopping || details.waiting ? "warning" : details.compacting ? "accent" : "toolOutput",

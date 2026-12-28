@@ -120,6 +120,7 @@ describe("providers from configuration", () => {
 			{ key: "defaultThinkingLevel", source: "default" },
 			{ key: "contextBudget", value: 300_000, default: 300_000, source: "default" },
 			{ key: "requestsPerMinute", value: 20, default: 20, source: "default" },
+			{ key: "terminal.nextSteps", value: true, default: true, source: "default" },
 			{ key: "subagents.models.small", source: "default" },
 			{ key: "subagents.models.medium", source: "default" },
 			{ key: "subagents.models.large", source: "default" },

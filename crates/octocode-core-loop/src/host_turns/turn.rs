@@ -256,7 +256,10 @@ impl<'x, 'c> Run<'x, 'c> {
                         }
                     }
                 };
-                let Streamed { normalized } = streamed;
+                let Streamed {
+                    normalized,
+                    next_steps_raw,
+                } = streamed;
                 self.totals.requests += 1;
                 let usage = TokenUsage {
                     input: normalized.usage.input,
@@ -291,6 +294,7 @@ impl<'x, 'c> Run<'x, 'c> {
                             &TurnFinishRequest {
                                 turn,
                                 tool_call_ids: Vec::new(),
+                                next_steps: None,
                             },
                         )
                         .await?;
@@ -341,6 +345,10 @@ impl<'x, 'c> Run<'x, 'c> {
                         &TurnFinishRequest {
                             turn,
                             tool_call_ids: tool_call_ids.clone(),
+                            next_steps: next_steps_raw
+                                .as_deref()
+                                .filter(|_| !aborted_before)
+                                .and_then(|raw| super::next_steps::parse(raw, &normalized)),
                         },
                     )
                     .await?;

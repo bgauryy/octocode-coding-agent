@@ -1,8 +1,8 @@
-import { resetCapabilitiesCache, setCapabilities } from "@octocodeai/octocode-tui";
 import { beforeAll, describe, expect, it } from "vitest";
 import { generateDiffString } from "../src/core/tools/edit-diff.ts";
 import { renderDiff } from "../src/theme/diff.ts";
-import { initTheme } from "../src/theme/theme.ts";
+import { setGlobalTheme } from "../src/theme/theme-global.ts";
+import { loadTheme } from "../src/theme/theme-loader.ts";
 
 const plain = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, "");
 /** Background SGR sequences (`48;…`) in a line. */
@@ -13,7 +13,7 @@ const AFTER = "function greet(name, punct) {\n\treturn 'Hello ' + name + punct;\
 
 describe("renderDiff", () => {
 	describe("on a theme without tool backgrounds", () => {
-		beforeAll(() => initTheme("octocode-dark"));
+		beforeAll(() => setGlobalTheme(loadTheme("octocode-dark", "truecolor")));
 
 		it("keeps the text of every line", () => {
 			const { diff } = generateDiffString(BEFORE, AFTER);
@@ -64,23 +64,21 @@ describe("renderDiff", () => {
 	});
 
 	describe("without tints", () => {
+		it("retains the diff without foreground or background color in monochrome", () => {
+			setGlobalTheme(loadTheme("octocode-dark", "none"));
+			const { diff } = generateDiffString("let total = 0;\n", "let sum = 0;\n");
+			const rendered = renderDiff(diff);
+			expect(plain(rendered)).toEqual(diff);
+			expect(rendered).not.toMatch(/\x1b\[(?:[34]\d|9\d|10\d)(?:;|m)/);
+		});
 		it("bolds changed words in 16 colors: no backgrounds, no reverse video", () => {
-			setCapabilities({ images: null, trueColor: false, hyperlinks: false });
-			const previousTerm = process.env.TERM;
-			process.env.TERM = "xterm-16color";
-			try {
-				initTheme("octocode-dark");
-				const { diff } = generateDiffString("let total = 0;\n", "let sum = 0;\n");
-				const added = renderDiff(diff)
-					.split("\n")
-					.find((line) => plain(line).startsWith("+"))!;
-				expect(added).toContain("\x1b[1msum\x1b[22m");
-				expect(added).not.toMatch(/\x1b\[(?:4\d|48;[0-9;]+|7)m/);
-			} finally {
-				if (previousTerm === undefined) delete process.env.TERM;
-				else process.env.TERM = previousTerm;
-				resetCapabilitiesCache();
-			}
+			setGlobalTheme(loadTheme("octocode-dark", "16color"));
+			const { diff } = generateDiffString("let total = 0;\n", "let sum = 0;\n");
+			const added = renderDiff(diff)
+				.split("\n")
+				.find((line) => plain(line).startsWith("+"))!;
+			expect(added).toContain("\x1b[1msum\x1b[22m");
+			expect(added).not.toMatch(/\x1b\[(?:4\d|48;[0-9;]+|7)m/);
 		});
 	});
 
@@ -91,7 +89,7 @@ describe("renderDiff", () => {
 
 		for (const themeName of ["octocode-dark", "dark"]) {
 			it(`colours every line of a comment spanning removed lines (${themeName})`, () => {
-				initTheme(themeName);
+				setGlobalTheme(loadTheme(themeName, "truecolor"));
 				const { diff } = generateDiffString(OLD, NEW);
 				const removed = renderDiff(diff, { filePath: "a.ts" })
 					.split("\n")
@@ -112,7 +110,7 @@ describe("renderDiff", () => {
 		}
 
 		it("keeps word emphasis over highlighted text and dims syntax on context lines", () => {
-			initTheme("octocode-dark");
+			setGlobalTheme(loadTheme("octocode-dark", "truecolor"));
 			const { diff } = generateDiffString(
 				"const a = 1;\nconst b = 2;\nconst c = 3;\n",
 				"const a = 1;\nconst b = 5;\nconst c = 3;\n",
@@ -127,7 +125,7 @@ describe("renderDiff", () => {
 	});
 
 	describe("on a theme that draws tool backgrounds", () => {
-		beforeAll(() => initTheme("dark"));
+		beforeAll(() => setGlobalTheme(loadTheme("dark", "truecolor")));
 
 		it("keeps the foreground-only rendering", () => {
 			const { diff } = generateDiffString(BEFORE, AFTER);

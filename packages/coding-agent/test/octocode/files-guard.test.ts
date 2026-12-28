@@ -8,7 +8,7 @@ import { fakeCtx, fakeHost, fakePermission } from "./fake-host.ts";
 import { changeTool, tmp } from "./helpers.ts";
 
 /** A file whose read a compaction dropped (`restore([])`), with the file tool registered over the same guard. */
-function droppedRead(content = "alpha\nbeta\ngamma\n") {
+function droppedRead(content = "alpha\nbeta\ngamma\n", withCheckpoint = true) {
 	const cwd = fs.realpathSync(tmp());
 	const file = path.join(cwd, "notes.txt");
 	fs.writeFileSync(file, content);
@@ -19,12 +19,12 @@ function droppedRead(content = "alpha\nbeta\ngamma\n") {
 	checkpoints.open(tmp());
 	checkpoints.beginTurn();
 	const host = fakeHost();
-	registerFileTool(host.api, guard, fakePermission(), checkpoints);
+	registerFileTool(host.api, guard, fakePermission(), withCheckpoint ? checkpoints : undefined);
 	const tool = changeTool(host.tools);
 	const ctx = fakeCtx({ cwd });
 	const run = (query: Record<string, unknown>) =>
 		tool.execute("call", { queries: [{ path: file, reason: "test", ...query }] }, undefined, undefined, ctx);
-	return { file, guard, run };
+	return { file, guard, run, checkpoints };
 }
 
 describe("a read a compaction dropped", () => {
@@ -50,14 +50,28 @@ describe("a read a compaction dropped", () => {
 		expect(fs.readFileSync(file, "utf8")).toBe("x\nx\n");
 	});
 
-	it("still refuses a write and a delete until the file is read again", async () => {
+	it("refuses a whole-file write until the file is read again", async () => {
 		const { file, guard, run } = droppedRead();
-		for (const mode of ["write", "delete"] as const)
-			expect(guard.check(file, mode, "notes.txt")).toMatch(/no longer in your context/);
+		expect(guard.check(file, "write", "notes.txt")).toMatch(/no longer in your context/);
 		await expect(run({ type: "write", content: "new\n" })).rejects.toThrow(/no longer in your context/);
-		await expect(run({ type: "delete" })).rejects.toThrow(/no longer in your context/);
 		expect(fs.readFileSync(file, "utf8")).toBe("alpha\nbeta\ngamma\n");
 		guard.record(file);
 		expect(guard.check(file, "write", "notes.txt")).toBeUndefined();
+	});
+
+	it("refuses an unread delete when rewind cannot restore the file", async () => {
+		const { file, guard, run } = droppedRead(undefined, false);
+		expect(guard.inspect(file, "delete", "notes.txt")).toMatchObject({ unread: true });
+		await expect(run({ type: "delete" })).rejects.toThrow(/no longer in your context[\s\S]*\/rewind could not restore/);
+		expect(fs.readFileSync(file, "utf8")).toBe("alpha\nbeta\ngamma\n");
+	});
+
+	it("restores the full file when a fresh checkpoint covered its delete", async () => {
+		const { file, run, checkpoints } = droppedRead();
+		await run({ type: "delete" });
+		expect(fs.existsSync(file)).toBe(false);
+		const rewind = await checkpoints.rewind(checkpoints.turns());
+		expect(rewind.restored).toContain(file);
+		expect(fs.readFileSync(file, "utf8")).toBe("alpha\nbeta\ngamma\n");
 	});
 });
