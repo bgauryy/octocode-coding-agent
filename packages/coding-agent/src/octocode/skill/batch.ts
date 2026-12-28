@@ -1,6 +1,7 @@
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { SkillListing } from "../../core/skills/listing.ts";
 import { type CatalogSkill, closeNames, type SkillCatalog } from "./catalog.ts";
+import { recordSkillLoads } from "../shared/skill-usage.ts";
 import { loadSkill, type SkillDetails } from "./load.ts";
 
 /** Names listed when nothing is close to the requested one. */
@@ -130,6 +131,7 @@ export class SkillBatch {
 		try {
 			const { block, details } = loadSkill(entry, session.id, session.cwd);
 			this.loaded.push({ block, details });
+			recordSkillLoads(session.id, [entry.file]);
 		} catch (error) {
 			this.refused.push({
 				request,

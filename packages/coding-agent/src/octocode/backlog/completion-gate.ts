@@ -4,6 +4,14 @@ import type { Item } from "./item.ts";
 
 export type { CompletionInfo };
 
+/** Finishes item `id` as `backlog` op done does and returns that reply's text; throws the refusal when it is refused. */
+export type FinishItem = (
+	id: string,
+	completion: Record<string, unknown>,
+	ctx: FeatureContext,
+	signal?: AbortSignal,
+) => Promise<string>;
+
 /**
  * Asks the TaskCompleted hooks, before the write, whether the item may end. A returned reason refuses the write and is
  * shown to the agent; undefined lets it go ahead. Only the process that writes can ask: a write from another process or

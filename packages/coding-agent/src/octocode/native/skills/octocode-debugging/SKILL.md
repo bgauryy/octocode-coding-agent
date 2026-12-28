@@ -5,7 +5,7 @@ description: "Use for crashes, hangs, deadlocks, wrong values, or CPU, memory, G
 
 # Octocode Debugging
 
-Run the program, stop it where it goes wrong, and read the real values instead of guessing from source. Every command runs through `bash` and must finish on its own: debuggers run non-interactively with their commands as arguments and stdin closed (`</dev/null>`), or with a fixed, finite command stream piped into them; never leave an interactive prompt open. Read code and logs first; for a profiling request, establish the workload and baseline before recording.
+Run the program, stop it where it goes wrong, and read the real values instead of guessing from source. Every command runs through `bash` and must finish on its own: debuggers run non-interactively with their commands as arguments and stdin closed (`</dev/null`), or with a fixed, finite command stream piped into them; never leave an interactive prompt open. Read code and logs first; for a profiling request, establish the workload and baseline before recording.
 
 ## Reproduce first
 
@@ -20,10 +20,10 @@ For stepping and locals, build native code with debug information and no optimiz
 | C, C++, Rust, Swift | `lldb -b -o "b file.c:12" -o run -o "frame variable" -o bt -- ./prog`    | [native](references/native.md)                                                                                                                               |
 | Go                  | `dlv` when installed, or stack dumps with `SIGQUIT`                      | [native](references/native.md), [go](references/go.md)                                                                                                       |
 | Python              | `python3 -m pdb -c "b file.py:12" -c c -c "p x" -c q prog.py </dev/null` | [python](references/python.md)                                                                                                                               |
-| Node, TypeScript    | `node scripts/node-break.mjs --break file.ts:12 -- file.ts`              | [node](references/node.md)                                                                                                                                   |
+| Node, TypeScript    | `node <skill>/scripts/node-break.mjs --break file.ts:12 -- file.ts`      | [node](references/node.md)                                                                                                                                   |
 | Slow or memory      | The language's profiler, then a top-N summary                            | [profiling](references/profiling.md), [memory](references/memory.md), [rust](references/rust.md), [gpu](references/gpu.md), [host](references/host-usage.md) |
 
-`scripts/` is this skill's directory (`<skill>` in references; loading the skill reports it). Linux has `gdb -batch -ex ...` where macOS has `lldb -b -o ...`. Watchpoints, dumps and replay: [debugger techniques](references/debugger-techniques.md).
+`<skill>` is this skill's directory (loading the skill reports it). Linux has `gdb -batch -ex ...` where macOS has `lldb -b -o ...`. Watchpoints, dumps and replay: [debugger techniques](references/debugger-techniques.md).
 
 ## Wrong value or path
 

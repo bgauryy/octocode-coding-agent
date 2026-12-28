@@ -4,122 +4,25 @@
  * current turn's tool results are in.
  */
 
-import { QueuedMail } from "./queued-mail.ts";
-import { appendCustomBatch } from "./custom-receipt.ts";
 import type { AgentMessage } from "@octocodeai/octocode-agent-core";
-import type { TextContent, PromptAttachment } from "@octocodeai/octocode-ai/compat";
-import { assertAttachmentsSupported } from "@octocodeai/octocode-ai/utils/document-input";
-import { withoutSourceHeader } from "@octocodeai/octocode-common/text";
-import { adoptDeliveredOrigins, inputOrigin, type InputOrigin as ClientOrigin } from "../input-origin.ts";
-import type { CustomMessage } from "../messages.ts";
-import type { InputOrigin } from "../session-manager/types.ts";
-import type { SessionInternals } from "./host.ts";
-import type { PendingUserInput, QueuedInput, ReleasedQueuedInput } from "./types.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
+import { adoptDeliveredOrigins, type InputOrigin as ClientOrigin } from "../input-origin.ts";
+import type { CustomMessage } from "../messages.ts";
+import { appendCustomBatch } from "./custom-receipt.ts";
+import { UserInputRecords, type QueuedEntry } from "./input-records.ts";
+import { QueuedMail } from "./queued-mail.ts";
 import { recordRunWarning, type RunOutcome } from "./run-outcome.ts";
+import type { QueuedInput, ReleasedQueuedInput } from "./types.ts";
 
-interface QueuedEntry {
-	id: string;
-	mode: "steer" | "followUp";
-	text: string;
-	message: Extract<AgentMessage, { role: "user" }>;
-	/** The client the message was sent from: delivery runs the work it triggers under this origin. */
-	client: ClientOrigin;
-	/** Out of the agent's queue while the user edits it; the entry keeps its place here. */
-	held?: true;
-}
-
-export class SessionInputQueue {
-	// Selected batches retain metadata across clearQueue; removed queue objects are weakly held.
-	private readonly _pendingUserInputs = new WeakMap<AgentMessage, PendingUserInput>();
-	/** How messages entered: the queue they came through, else what their input metadata says (kept when it is deleted). */
-	private readonly _origins = new WeakMap<AgentMessage, InputOrigin>();
-	/** Messages in the agent's steering and follow-up queues, in queue order. Removed when delivery begins. */
-	private _queued: QueuedEntry[] = [];
-	private _nextQueuedId = 1;
+export class SessionInputQueue extends UserInputRecords {
+	private readonly mail = new QueuedMail();
 	/** Messages queued to be included with the next user prompt as context ("asides"). */
 	private _pendingNextTurnMessages: CustomMessage[] = [];
 	/** Context-only custom messages queued during a run, flushed once the current turn's tool results are in. */
 	private _pendingCustomMessages: CustomMessage[] = [];
 
-	/** Uncommitted input may return from the loop. Preserve its handle, client and pre-expansion content. */
-	private readonly _selected = new WeakMap<
-		AgentMessage,
-		{ entry: QueuedEntry; content: QueuedEntry["message"]["content"] }
-	>();
-	private readonly mail = new QueuedMail();
-
-	private readonly host: Pick<SessionInternals, "session" | "emit" | "refreshContext">;
-
-	constructor(host: Pick<SessionInternals, "session" | "emit" | "refreshContext">) {
-		this.host = host;
-	}
-
-	get steeringMessages(): readonly string[] {
-		return this._texts("steer");
-	}
-
-	get followUpMessages(): readonly string[] {
-		return this._texts("followUp");
-	}
-
-	/** Queued messages in delivery order: steering first, then follow-ups. */
-	get queuedInputs(): readonly QueuedInput[] {
-		return [...this._entries("steer"), ...this._entries("followUp")].map((entry) => ({
-			id: entry.id,
-			mode: entry.mode,
-			text: entry.text,
-			imageCount: Array.isArray(entry.message.content)
-				? entry.message.content.filter((part) => part.type === "image").length
-				: 0,
-			source: this._pendingUserInputs.get(entry.message)?.source ?? "interactive",
-			...(entry.held ? { held: true as const } : {}),
-		}));
-	}
-
-	private _entries(mode: "steer" | "followUp"): QueuedEntry[] {
-		return this._queued.filter((entry) => entry.mode === mode);
-	}
-
-	private _texts(mode: "steer" | "followUp"): string[] {
-		return this._entries(mode).map((entry) => entry.text);
-	}
-
 	get pendingCustomMessages(): readonly CustomMessage[] {
 		return this._pendingCustomMessages;
-	}
-
-	/** How a user message entered the agent, for its stored entry; undefined when nothing recorded it. */
-	originOf(message: AgentMessage): InputOrigin | undefined {
-		const queued = this._origins.get(message);
-		if (queued) return queued;
-		const input = this._pendingUserInputs.get(message);
-		if (!input) return undefined;
-		return input.origin ?? (input.source === "interactive" ? "typed" : "api");
-	}
-
-	/** The `user_input` metadata of a queued or starting message. */
-	getUserInput(message: AgentMessage): PendingUserInput | undefined {
-		return this._pendingUserInputs.get(message);
-	}
-
-	setUserInput(message: AgentMessage, input: PendingUserInput): void {
-		this._pendingUserInputs.set(message, input);
-	}
-
-	deleteUserInput(message: AgentMessage): void {
-		const origin = this.originOf(message);
-		if (origin) this._origins.set(message, origin);
-		this._pendingUserInputs.delete(message);
-		this._selected.delete(message);
-	}
-
-	private _emitQueueUpdate(): void {
-		this.host.emit({
-			type: "queue_update",
-			steering: this._texts("steer"),
-			followUp: this._texts("followUp"),
-		});
 	}
 
 	/** Delivery of `message` begins: it leaves the queue and can no longer be edited. Returns the client it was sent from. */
@@ -179,6 +82,7 @@ export class SessionInputQueue {
 		if (!text.trim()) {
 			return this.remove(id) ? "removed" : "missing";
 		}
+		this.save(this._queued, { entry, text });
 		this._setText(entry, text);
 		this._emitQueueUpdate();
 		return "replaced";
@@ -190,6 +94,7 @@ export class SessionInputQueue {
 		const attachments = parts.filter((part) => part.type !== "text");
 		message.content = [{ type: "text", text }, ...attachments];
 		entry.text = text;
+		entry.prompt = text;
 		const input = this._pendingUserInputs.get(message);
 		if (input) this._pendingUserInputs.set(message, { ...input, text, expandedPaths: undefined });
 	}
@@ -197,7 +102,9 @@ export class SessionInputQueue {
 	/** Take a message out of delivery while it is edited; undefined when delivery has begun or it is already held. */
 	hold(id: string): QueuedInput | undefined {
 		const entry = this._queued.find((candidate) => candidate.id === id);
-		if (!entry || entry.held || !this.host.session.agent.removeQueuedMessage(entry.message)) return undefined;
+		if (!entry || entry.held || !this.host.session.agent.hasQueuedMessage(entry.message)) return undefined;
+		this.save(this._queued.map((current) => (current === entry ? { ...entry, held: true } : current)));
+		this.host.session.agent.removeQueuedMessage(entry.message);
 		entry.held = true;
 		this._emitQueueUpdate();
 		return this.queuedInputs.find((candidate) => candidate.id === id);
@@ -210,18 +117,15 @@ export class SessionInputQueue {
 	release(id: string, text?: string): ReleasedQueuedInput {
 		const entry = this._queued.find((candidate) => candidate.id === id && candidate.held);
 		if (!entry) return { outcome: "missing" };
-		delete entry.held;
-		const drop = () => {
-			this._queued = this._queued.filter((candidate) => candidate !== entry);
+		const remove = text !== undefined && !text.trim();
+		const edit = text !== undefined && text !== entry.text ? { entry, text } : undefined;
+		if (remove || (!this.host.session.isStreaming && !this.host.session.isManualCompactionRunning)) {
+			const rest = this._queued.filter((current) => current !== entry);
+			this.save(rest);
+			this._queued = rest;
 			this._emitQueueUpdate();
-		};
-		if (text !== undefined && !text.trim()) {
-			drop();
-			return { outcome: "removed" };
-		}
-		if (text !== undefined && text !== entry.text) this._setText(entry, text);
-		if (!this.host.session.isStreaming) {
-			drop();
+			if (remove) return { outcome: "removed" };
+			if (edit) this._setText(entry, edit.text);
 			const parts = Array.isArray(entry.message.content) ? entry.message.content : [];
 			return {
 				outcome: "idle",
@@ -236,6 +140,12 @@ export class SessionInputQueue {
 		const next = this._queued.find(
 			(candidate, i) => i > from && candidate.mode === entry.mode && agent.hasQueuedMessage(candidate.message),
 		);
+		this.save(
+			this._queued.map((current) => (current === entry ? { ...entry, held: undefined } : current)),
+			edit,
+		);
+		delete entry.held;
+		if (edit) this._setText(entry, edit.text);
 		agent.placeQueuedMessage(entry.message, entry.mode, next?.message);
 		this._emitQueueUpdate();
 		return { outcome: "queued" };
@@ -246,10 +156,11 @@ export class SessionInputQueue {
 		const entry = this._queued.find((candidate) => candidate.id === id);
 		if (!entry || !this.host.session.agent.hasQueuedMessage(entry.message)) return false;
 		if (entry.mode === mode) return true;
+		const next = [...this._queued.filter((candidate) => candidate !== entry), { ...entry, mode }];
+		this.save(next);
 		this.host.session.agent.placeQueuedMessage(entry.message, mode);
-		entry.mode = mode;
 		this._origins.set(entry.message, mode === "steer" ? "steer" : "follow-up");
-		this._queued = [...this._queued.filter((candidate) => candidate !== entry), entry];
+		this._queued = next;
 		this._emitQueueUpdate();
 		return true;
 	}
@@ -259,8 +170,11 @@ export class SessionInputQueue {
 		const queued = this.queuedInputs.find((candidate) => candidate.id === id);
 		if (!queued) return undefined;
 		const entry = this._queued.find((candidate) => candidate.id === id);
-		if (!entry || !this.host.session.agent.removeQueuedMessage(entry.message)) return undefined;
-		this._queued = this._queued.filter((entry) => entry.id !== id);
+		if (!entry || !this.host.session.agent.hasQueuedMessage(entry.message)) return undefined;
+		const rest = this._queued.filter((current) => current !== entry);
+		this.save(rest);
+		this.host.session.agent.removeQueuedMessage(entry.message);
+		this._queued = rest;
 		this._emitQueueUpdate();
 		return queued;
 	}
@@ -273,44 +187,23 @@ export class SessionInputQueue {
 		const from = siblings.indexOf(entry);
 		const neighbour = siblings[direction === "up" ? from - 1 : from + 1];
 		if (!neighbour) return false;
-		if (!this.host.session.agent.swapQueuedMessages(entry.message, neighbour.message)) return false;
+		const agent = this.host.session.agent;
+		if (!agent.hasQueuedMessage(entry.message) || !agent.hasQueuedMessage(neighbour.message)) return false;
 		const a = this._queued.indexOf(entry);
 		const b = this._queued.indexOf(neighbour);
-		[this._queued[a], this._queued[b]] = [neighbour, entry];
+		const next = this._queued.slice();
+		[next[a], next[b]] = [neighbour, entry];
+		this.save(next);
+		agent.swapQueuedMessages(entry.message, neighbour.message);
+		this._queued = next;
 		this._emitQueueUpdate();
 		return true;
-	}
-
-	/** Queue an expanded steering or follow-up message. */
-	async queue(
-		mode: "steer" | "followUp",
-		text: string,
-		images?: PromptAttachment[],
-		input?: PendingUserInput,
-	): Promise<void> {
-		assertAttachmentsSupported(this.host.session.model, images ?? []);
-		const content: (TextContent | PromptAttachment)[] = [{ type: "text", text }];
-		if (images) {
-			content.push(...images);
-		}
-		const message: Extract<AgentMessage, { role: "user" }> = {
-			role: "user",
-			content,
-			timestamp: Date.now(),
-		};
-		if (input) this._pendingUserInputs.set(message, input);
-		this._origins.set(message, mode === "steer" ? "steer" : "follow-up");
-		// The queue shows and returns what the user typed, without the source header the model reads.
-		const id = `q${this._nextQueuedId++}`;
-		this._queued.push({ id, mode, text: withoutSourceHeader(text), message, client: inputOrigin() });
-		if (mode === "steer") this.host.session.agent.steer(message);
-		else this.host.session.agent.followUp(message);
-		this._emitQueueUpdate();
 	}
 
 	clear(): { steering: string[]; followUp: string[] } {
 		const steering = this._texts("steer");
 		const followUp = this._texts("followUp");
+		this.save([]);
 		this._queued = [];
 		this.host.session.agent.clearAllQueues();
 		this.mail.clear();

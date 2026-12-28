@@ -20,8 +20,7 @@ const aligned = (questions: readonly Question[], replies: readonly Reply[]): Rep
 
 /**
  * Ask `questions` of the person at `ctx`. With no UI every question is `unavailable`; an interrupted turn answers
- * `aborted` without showing anything. Otherwise the terminal draws a batch of text, choice and multi questions with its
- * tabbed dialog, and every other batch goes to `ctx.ui.ask` (the terminal's confirmations and permission cards, an RPC
+ * `aborted` without showing anything. Otherwise the batch goes to `ctx.ui.ask` (the terminal's cards, an RPC
  * client's, the workspace's); a host without one gets plain select, input and confirm dialogs (`degrade.ts`).
  * A batch whose questions carry `timeoutSeconds` takes their recommended options when it runs out unanswered.
  * The interaction runs inside `withDialog`, so it waits for any dialog already open, as every asker does. A host

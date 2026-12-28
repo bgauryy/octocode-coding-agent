@@ -30,6 +30,7 @@ struct Timing {
 pub struct ThinkingSpans {
     by_id: HashMap<String, Timing>,
     order: VecDeque<String>,
+    pub last_update: Option<Instant>,
 }
 
 impl ThinkingSpans {
@@ -73,13 +74,18 @@ impl ThinkingSpans {
     /// update). The reducer calls it for every message it receives, so a reply that streams off screen is still
     /// timed.
     pub fn observe_message(&mut self, message: &Message, now: Instant) {
+        if message.role == "assistant" && !message.complete {
+            self.last_update = Some(now);
+        }
         let Some(content) = &message.content else {
             return;
         };
         let streaming = message.status == Some(MessageStatus::Streaming) || !message.complete;
         let now_ms = clock_ms(now);
         for (index, block) in content.iter().enumerate() {
-            if let ContentBlock::Thinking(thought) = block {
+            if let ContentBlock::Thinking(thought) = block
+                && thought.redacted != Some(true)
+            {
                 let chars = block_chars(&thought.text, thought.full.as_ref());
                 self.observe(
                     &thought.id,
@@ -109,43 +115,53 @@ impl ThinkingSpans {
     pub fn clear(&mut self) {
         self.by_id.clear();
         self.order.clear();
+        self.last_update = None;
     }
 }
 
-/// The index (among runs with text) of the thinking run actively streaming inside `content` slices.
+/// Reconcile the display copy only. A closed run cannot keep a streaming
+/// status, even when the provider never produced a final message.
+pub fn finish_reply(
+    message: &mut Message,
+    aborted: bool,
+    outcome: Option<&crate::protocol::RunOutcome>,
+) {
+    use crate::protocol::RunOutcomeStatus;
+    message.complete = true;
+    if !matches!(message.status, None | Some(MessageStatus::Streaming)) {
+        return;
+    }
+    let state = outcome.map(|o| &o.status);
+    let (status, reason) = if aborted || state == Some(&RunOutcomeStatus::Aborted) {
+        (MessageStatus::Aborted, Some("aborted"))
+    } else if state == Some(&RunOutcomeStatus::Failed) {
+        message.error_message = message
+            .error_message
+            .take()
+            .or_else(|| outcome.and_then(|o| o.error_message.clone()));
+        (MessageStatus::Failed, Some("error"))
+    } else if state == Some(&RunOutcomeStatus::Truncated) {
+        (MessageStatus::Interrupted, Some("length"))
+    } else {
+        (MessageStatus::Interrupted, Some("interrupted"))
+    };
+    message.status = Some(status);
+    if message.stop_reason.is_none() {
+        message.stop_reason = reason.map(str::to_owned);
+    }
+}
+
+/// Only the actual last block can own live motion. A tool or a new
+/// (still empty) text block immediately ends the preceding preview.
 pub fn active_run_in(streaming: bool, content: &[ContentBlock]) -> Option<usize> {
-    if !streaming {
+    if !streaming
+        || !matches!(content.last(), Some(ContentBlock::Thinking(b)) if b.redacted != Some(true) && !b.text.trim().is_empty())
+    {
         return None;
     }
-    // The live end: the last block that is not a tool call (its own row) or blank text. A thinking run is active
-    // when nothing but those follows it, however many calls or blank texts came after it.
-    let live_end = content.iter().rposition(|block| match block {
-        ContentBlock::ToolCall(_) => false,
-        ContentBlock::Text(text) => !text.text.trim().is_empty(),
-        _ => true,
-    });
-    let mut runs = 0usize;
-    let mut index = 0;
-    while index < content.len() {
-        if !matches!(content[index], ContentBlock::Thinking(_)) {
-            index += 1;
-            continue;
-        }
-        let mut shown = false;
-        while let Some(ContentBlock::Thinking(thought)) = content.get(index) {
-            shown |= !thought.text.trim().is_empty();
-            index += 1;
-        }
-        let active = live_end.is_none_or(|end| end < index);
-        // A blank run is counted only while it is the live one: it draws its header and nothing else.
-        if shown || active {
-            if active {
-                return Some(runs);
-            }
-            runs += 1;
-        }
-    }
-    None
+    content.split(|b| !matches!(b,ContentBlock::Thinking(_)))
+        .filter(|group| group.iter().any(|b| matches!(b,ContentBlock::Thinking(t) if t.redacted != Some(true) && !t.text.trim().is_empty())))
+        .count().checked_sub(1)
 }
 
 /// The index (among runs with text) of the thinking run `message` is still streaming: the message streams and its
@@ -158,17 +174,9 @@ pub fn active_run(message: &Message) -> Option<usize> {
     active_run_in(streaming, content)
 }
 
-/// Whether `content` is actively streaming text now (last non-tool, non-blank block is `Text`).
+/// A tool call ends the writing phase even before the tool starts.
 pub fn writing_in(streaming: bool, content: &[ContentBlock]) -> bool {
-    if !streaming {
-        return false;
-    }
-    let live_end = content.iter().rev().find(|block| match block {
-        ContentBlock::ToolCall(_) => false,
-        ContentBlock::Text(text) => !text.text.trim().is_empty(),
-        _ => true,
-    });
-    matches!(live_end, Some(ContentBlock::Text(_)))
+    streaming && matches!(content.last(), Some(ContentBlock::Text(t)) if !t.text.trim().is_empty())
 }
 
 /// Whether `message` is streaming text now: it streams whole (not split around tool calls) and its live end, the last

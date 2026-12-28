@@ -58,7 +58,7 @@
 			// Platform commands and optional test prerequisites, not npm packages.
 			// `sqlite3` reads Cursor's chat databases in the `resume-external-harness` skill script and its test.
 			// `lldb` and `go` run the `octocode-debugging` skill's commands in its test, skipped where absent.
-			"ignoreBinaries": ["perl", "pwsh", "where", "trash", "uv", "sqlite3", "lldb", "go"],
+			"ignoreBinaries": ["perl", "pwsh", "where", "trash", "uv", "sqlite3", "lldb", "go", "cmux"],
 			// Bundler/worker inputs and shipped extensions are selected by path at runtime.
 			"entry": [
 				"src/index.ts",
@@ -67,6 +67,8 @@
 				"src/bun/cli.ts",
 				// Started by URL from `src/octocode/history/index/client.ts`.
 				"src/octocode/history/index/worker-entry.ts",
+				// Started by path from `src/octocode/cli/shim.ts`.
+				"src/octocode/cli/rm-guard.ts",
 				"src/octocode/api/cli.ts",
 				"scripts/generate-{schemas,references}.ts",
 				"scripts/generate-codex-hook-output-fixtures.mjs",
@@ -87,8 +89,6 @@
 		"packages/db": {
 			// The database writer's worker file is started by URL from source (`src/writer/client.ts`).
 			"entry": ["src/writer/worker-entry.ts"],
-			// Common sources are bundled into the same host and imported by relative source path.
-			"ignoreDependencies": ["@octocodeai/octocode-common"],
 		},
 		"packages/tui": {
 			// Linux clipboard integration tests use a system compiler and X11 clipboard tool.

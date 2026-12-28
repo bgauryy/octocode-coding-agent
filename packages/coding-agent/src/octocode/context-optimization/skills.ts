@@ -11,6 +11,8 @@
 import path from "node:path";
 import { getNativeSkillsDir } from "../../config.ts";
 import type { FeatureSetup } from "../../core/features/index.ts";
+import { setSkillCommandObserver } from "../../core/agent-session/prompt-expansion.ts";
+import { recordSkillLoads, recordSkillsListed } from "../shared/skill-usage.ts";
 import type { SkillCatalog } from "../skill/catalog.ts";
 import type { Skill } from "../../core/skills.ts";
 import { contextOptimizationDirs, inContextProject } from "../shared/home.ts";
@@ -44,11 +46,17 @@ async function record(dir: string, sources: readonly SkillSource[]): Promise<Ski
 	}
 }
 
+/** Routes core's `/skill:name` expansions to the skill usage counts: core exposes the observer slot, it never imports this folder. */
+export function observeSkillCommands(): void {
+	setSkillCommandObserver((sessionId, file) => recordSkillLoads(sessionId, [file]));
+}
+
 export function registerSkillDescriptions(
 	api: FeatureSetup,
 	catalog: SkillCatalog,
 	options: { isSubagent: boolean; agentDir?: () => string },
 ): void {
+	observeSkillCommands();
 	let frozen: { key: string; stores: SkillsStore[] } | undefined;
 	api.bus.on("session_start", async () => {
 		frozen = undefined;
@@ -62,6 +70,10 @@ export function registerSkillDescriptions(
 			description: skill.description.trim(),
 			file: skill.filePath,
 		}));
+		recordSkillsListed(
+			ctx.sessionManager.getSessionId(),
+			sources.map((source) => source.file),
+		);
 		const key = JSON.stringify([dirs, sources]);
 		if (frozen?.key !== key) {
 			const project = dirs.project;

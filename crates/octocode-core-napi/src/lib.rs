@@ -9,6 +9,7 @@ pub mod frame_info;
 pub mod fs_index;
 pub mod image_ops;
 pub mod proc_codec;
+pub mod rm_guard;
 pub mod secret_stream;
 pub mod session_io;
 pub mod sse_decoder;

@@ -1,11 +1,11 @@
 import { homedir } from "node:os";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { projectMcpConfigPath as projectMcpFile } from "@octocodeai/octocode-common/mcp-paths";
 import { hostIdentity, hostPaths, hostVendors } from "./host.ts";
 
 function usesDefaultAgentDir(agentDir: string): boolean {
-	return hostPaths().legacyConfigDirs(agentDir).length > 0 && resolve(agentDir) === resolve(hostPaths().octocodeHome());
+	return hostPaths().piConfigDirs(agentDir).length > 0 && resolve(agentDir) === resolve(hostPaths().octocodeHome());
 }
 
 /** The global `mcp.json` that MCP commands write. */
@@ -16,8 +16,15 @@ export function globalMcpConfigPath(agentDir: string): string {
 
 /** Global MCP files, lowest precedence first; explicit homes and SDK directories do not inherit defaults. */
 export function globalMcpConfigPaths(agentDir: string): string[] {
-	const legacy = hostPaths().legacyConfigDirs(agentDir);
-	return [...new Set([...legacy.reverse().map((dir) => join(dir, "mcp.json")), globalMcpConfigPath(agentDir)])];
+	const piDirs = hostPaths().piConfigDirs(agentDir);
+	return [
+		...new Set(
+			[...piDirs]
+				.reverse()
+				.map((dir) => join(dir, "mcp.json"))
+				.concat(globalMcpConfigPath(agentDir)),
+		),
+	];
 }
 
 /** The project `mcp.json` that MCP commands write. */
@@ -93,8 +100,8 @@ function vendorGlobalFiles(cwd: string): McpConfigFile[] {
  * so the two cannot differ. Project files need trust; the loader skips the files of vendors that are off.
  */
 export function mcpConfigFiles(agentDir: string, cwd: string): McpConfigFile[] {
-	const legacy = hostPaths().legacyConfigDirs(agentDir);
-	const pi = new Set(legacy.map((dir) => join(dir, "mcp.json")));
+	const piDirs = hostPaths().piConfigDirs(agentDir);
+	const pi = new Set(piDirs.map((dir) => join(dir, "mcp.json")));
 	const globals = globalMcpConfigPaths(agentDir).map((path) => file(path, "global", pi.has(path) ? "pi" : "octocode"));
 	const firstOwn = globals.findIndex((entry) => entry.vendor === "octocode");
 	const folder = resolve(cwd);
@@ -107,13 +114,21 @@ export function mcpConfigFiles(agentDir: string, cwd: string): McpConfigFile[] {
 		}
 	};
 	const projectDirs = real(root) === real(folder) ? [cwd] : [root, cwd];
-	const project = projectDirs.flatMap((dir) => [
-		...(legacy.length > 0 ? [file(join(dir, ".pi", "mcp.json"), "project", "pi")] : []),
-		file(join(dir, ".codex", "config.toml"), "project", "codex", "codex-toml"),
-		file(join(dir, ".cursor", "mcp.json"), "project", "cursor", "cursor-json"),
-		file(join(dir, ".mcp.json"), "project", "mcp-json"),
-		file(join(dir, ".agents", "mcp.json"), "project", "agents"),
-		file(projectMcpConfigPath(dir), "project", "octocode"),
-	]);
+	const project = projectDirs.flatMap((dir) => {
+		const piAgentFile = join(dir, ".pi", "agent", "mcp.json");
+		return [
+			...(piDirs.length > 0
+				? [
+						file(join(dir, ".pi", "mcp.json"), "project", "pi"),
+						...(existsSync(piAgentFile) ? [file(piAgentFile, "project", "pi")] : []),
+					]
+				: []),
+			file(join(dir, ".codex", "config.toml"), "project", "codex", "codex-toml"),
+			file(join(dir, ".cursor", "mcp.json"), "project", "cursor", "cursor-json"),
+			file(join(dir, ".mcp.json"), "project", "mcp-json"),
+			file(join(dir, ".agents", "mcp.json"), "project", "agents"),
+			file(projectMcpConfigPath(dir), "project", "octocode"),
+		];
+	});
 	return [...globals.slice(0, firstOwn), ...vendorGlobalFiles(cwd), ...globals.slice(firstOwn), ...project];
 }

@@ -440,7 +440,7 @@ describe("backlog tool", () => {
 		expect(() => store.add({ ...shipped, title: "idea", note: "context" })).toThrow(
 			/note only with state ongoing or done/,
 		);
-		// The tool's add plans: finishing is a `backlog` operation, named in the refusal.
+		// The tool's add finishes only an item that carries its whole completion.
 		await expect(
 			t.call({ op: "add", items: [{ why: "Required work", title: "shipped", goal: "it works", state: "done" }] }),
 		).rejects.toThrow("backlogPlan does not finish an item: use backlog with op done and its completion.");
@@ -450,9 +450,9 @@ describe("backlog tool", () => {
 		await expect(
 			t.call({
 				op: "add",
-				items: [{ why: "Required work", title: "idea", goal: "it works", completion: completed() }],
+				items: [{ why: "Required work", title: "idea", goal: "it works", completion: { summary: "did it" } }],
 			}),
-		).rejects.toThrow("backlogPlan does not take completion: use backlog with op done.");
+		).rejects.toThrow(/completion\.verification is missing/);
 		expect(workspaceStore(t.cwd).counts().items).toMatchObject({ backlog: 0, todo: 0, done: 0 });
 		expect(store.add({ ...shipped, state: "done", completion: completed(), note: "merged; tests pass" }).state).toBe(
 			"done",
@@ -523,6 +523,8 @@ describe("backlog tool", () => {
 			"op",
 			"id",
 			"note",
+			"stage",
+			"callback",
 			"limit",
 			"offset",
 			"changes",

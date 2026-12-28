@@ -99,8 +99,8 @@ export function installAgentInputPreparation(host: AgentHooksHost): void {
 			}));
 			if (verdict.block) {
 				// The gate made a final decision. A later failure must not put this input back without its gate.
+				inputs.discard(message);
 				commit.discard(message);
-				inputs.deleteUserInput(message);
 				blocked = true;
 				await commit(contexts, signal);
 			} else {

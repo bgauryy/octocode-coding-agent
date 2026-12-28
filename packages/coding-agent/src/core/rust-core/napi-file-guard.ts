@@ -36,7 +36,7 @@ export interface GuardInspection {
 	readonly lines?: readonly GuardLineRange[];
 	/** An edit only: the file changed since the read, so each oldText is checked against its content. */
 	readonly stale?: true;
-	/** An edit only, with `stale`: the file was never read. */
+	/** An edit (with `stale`) or a delete only: the context does not show the file. */
 	readonly unread?: true;
 	/** Who last changed the file, as a sentence with a leading space. */
 	readonly by?: string;

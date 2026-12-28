@@ -110,7 +110,7 @@ describe("feed shaping", () => {
 		expect(group.kind === "tools" && group.id).toBe(4);
 	});
 
-	it("runPhase picks the most recent running tool and treats an empty partial answer as thinking", () => {
+	it("runPhase picks the most recent running tool and treats an empty partial answer as pending", () => {
 		expect(
 			runPhase({
 				...application,
@@ -122,7 +122,7 @@ describe("feed shaping", () => {
 			}),
 		).toEqual({ kind: "tool", name: "bash" });
 		expect(runPhase({ ...application, messages: [{ id: "m", role: "assistant", text: "", complete: false }] })).toEqual(
-			{ kind: "thinking" },
+			{ kind: "working" },
 		);
 		expect(runPhase(undefined)).toEqual({ kind: "idle" });
 	});
@@ -190,7 +190,7 @@ describe("feed shaping", () => {
 			label: "Waiting for timer t1",
 		});
 		// A run that is active shows its own phase, whatever the host last said.
-		expect(runPhase({ ...application, phase: waiting })).toMatchObject({ kind: "thinking" });
+		expect(runPhase({ ...application, phase: waiting })).toMatchObject({ kind: "working" });
 	});
 
 	it("sessionBadge maps the phase to the shared run state, and is absent while idle", () => {

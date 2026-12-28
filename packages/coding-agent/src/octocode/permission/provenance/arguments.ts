@@ -1,14 +1,13 @@
-import path from "node:path";
 import { browserMcpUrls } from "@octocodeai/octocode-common/browser-mcp";
 import { isMcpToolName } from "@octocodeai/octocode-common/mcp-names";
 import { resolveToolPath } from "../../shared/home.ts";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
 import { isWithin } from "@octocodeai/octocode-common/paths";
-import { CONTEXT_FILE_CANDIDATES } from "../../../core/discovery/sources.ts";
-import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { toolEffect } from "../tool-effects.ts";
 import { runsLater } from "../file-access.ts";
 import { SHELL_TOOLS } from "../shell.ts";
+import { loadsAsInstructions, writesInstructions } from "./instruction-files.ts";
+import { leaves, str } from "./leaves.ts";
 import { isNetworkCommand } from "./network.ts";
 
 /** The sink name of text sent to another agent outside this process (`/agents external` prompts, `sendMessage` to another Octocode process): no tool call carries it. */
@@ -21,21 +20,6 @@ export const EXTERNAL_SEND = "external send";
  */
 const EXECUTABLE =
 	/\.(?:sh|bash|zsh|fish|ksh|ps1|psm1|bat|cmd|command)$|(?:^|\/)(?:bin|scripts)\/|(?:^|\/)(?:makefile|gnumakefile|justfile|\.envrc)$|(?:^|\/)\.github\/workflows\//i;
-
-/** Argument keys that are not an action: the model's own explanation of a call. */
-const NOT_ACTION = new Set(["reason", "reasoning", "oldText"]);
-
-export const str = (value: unknown): string | undefined =>
-	typeof value === "string" && value !== "" ? value : undefined;
-
-/** The string leaves of a tool's arguments, minus keys that explain rather than act. */
-export function leaves(value: unknown, out: string[] = []): string[] {
-	if (typeof value === "string") out.push(value);
-	else if (Array.isArray(value)) for (const item of value) leaves(item, out);
-	else if (isRecord(value))
-		for (const [key, item] of Object.entries(value)) if (!NOT_ACTION.has(key)) leaves(item, out);
-	return out;
-}
 
 /**
  * Arguments that act: shell commands, file paths, the content of files that run or configure later sessions (or lie
@@ -65,14 +49,23 @@ export function consequential(
 	return [];
 }
 
-const CONTEXT_FILE_NAMES = new Set(CONTEXT_FILE_CANDIDATES.map((name) => name.toLowerCase()));
+/** The reasons a provenance hit gives a call: outside text reached it, and it writes, or could write, that into an instruction file. */
+export const hitReasons = (
+	toolName: string,
+	input: Record<string, unknown>,
+	cwd: string,
+): Array<"provenance" | "instruction.write"> => [
+	"provenance",
+	...(writesInstructions(toolName, input, cwd) ? (["instruction.write"] as const) : []),
+];
 
-/** An instruction file the resource loader reads into every later session (`AGENTS.md` in any folder, any letter case). */
-const loadsAsInstructions = (file: string): boolean => CONTEXT_FILE_NAMES.has(path.basename(file).toLowerCase());
+/** What the prompt says of an `instruction.write`. */
+export const INSTRUCTION_WRITE_WHY =
+	"it writes that text into a file later sessions load as instructions (AGENTS.md, CLAUDE.md, SYSTEM.md), or could";
 
 /**
- * `target` is an ordinary workspace file: inside the repository, not run or loaded by later sessions (`runsLater`, and the
- * instruction files `CONTEXT_FILE_CANDIDATES` names), not executable.
+ * `target` is an ordinary workspace file: inside the repository, not run or loaded by later sessions (`runsLater`,
+ * `loadsAsInstructions`), not executable.
  */
 function storesData(target: string, cwd: string, workspaceRoot: (cwd: string) => string | undefined): boolean {
 	const workspace = workspaceRoot(cwd);

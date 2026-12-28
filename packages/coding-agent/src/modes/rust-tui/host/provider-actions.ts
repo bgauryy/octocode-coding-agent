@@ -1,6 +1,7 @@
 import { withTimeoutSignal } from "@octocodeai/octocode-common/abort";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { CredentialSynchronizationError } from "../../../core/model-runtime.ts";
+import { setProviderEnabled as switchProvider } from "../../../core/provider-enabled.ts";
 import { buildProviderSnapshot } from "../../../core/provider-view/snapshot.ts";
 import type { ProviderManagerHost } from "./provider-manager-host.ts";
 import { confirmAction, successNotice } from "./provider-ui.ts";
@@ -28,11 +29,8 @@ const modelCount = (host: Pick<ProviderManagerHost, "session">, id: string): num
 
 /** Turn a provider on or off in settings and the live runtime. Saved credentials are never touched. */
 export function setProviderEnabled(host: ProviderManagerHost, id: string, name: string, enabled: boolean): void {
-	const { settingsManager, modelRuntime } = host.session;
-	const others = settingsManager.getDisabledProviders().filter((entry) => entry !== id);
-	const disabled = enabled ? others : [...others, id];
-	settingsManager.setDisabledProviders(disabled);
-	modelRuntime.setDisabledProviders(disabled);
+	const { settingsManager } = host.session;
+	switchProvider(host.session, id, enabled);
 	host.updateAvailableProviderCount();
 	if (enabled) {
 		const count = modelCount(host, id);
@@ -69,7 +67,7 @@ export async function removeProviderCredential(
 	const authStatus = host.session.modelRuntime.getProviderAuthStatus(id);
 	const sessionOverride = authStatus.source === "runtime";
 	const what = sessionOverride ? "saved and session credentials" : "saved credential";
-	// A credential that lives in Pi's or a legacy auth file is signed out in Octocode only; that file is never edited.
+	// A credential that lives in Pi's auth file is signed out in Octocode only; that file is never edited.
 	const fileNote =
 		authStatus.source === "stored" && authStatus.label ? `${authStatus.label}; that file stays unchanged` : "";
 	const confirmed =

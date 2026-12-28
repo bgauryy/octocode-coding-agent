@@ -112,7 +112,7 @@ export function createProcessLifetime(options: { onFirstAcquire?: () => void } =
 			protectedRoots.add(path.resolve(root));
 		},
 		async shutdown(deadlineMs) {
-			const deadline = Date.now() + deadlineMs;
+			let deadline = Date.now() + deadlineMs;
 			const result: ShutdownResult = { timedOut: [], failed: [] };
 			for (const entry of [...entries].reverse()) {
 				if (!entry.graceful || !entries.has(entry)) continue;
@@ -126,7 +126,11 @@ export function createProcessLifetime(options: { onFirstAcquire?: () => void } =
 					timer = setTimeout(() => resolve("timeout"), left);
 				});
 				try {
-					if ((await Promise.race([entry.graceful(), expired])) === "timeout") result.timedOut.push(entry.name);
+					if ((await Promise.race([entry.graceful(), expired])) === "timeout") {
+						result.timedOut.push(entry.name);
+						// A timer may fire a millisecond before the clock reaches the deadline: it has passed all the same.
+						deadline = 0;
+					}
 				} catch (error) {
 					result.failed.push({ name: entry.name, error });
 				} finally {

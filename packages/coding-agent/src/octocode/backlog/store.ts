@@ -268,8 +268,12 @@ export class BacklogStore {
 	}
 
 	/** Clears owed QA on the reviewed version, preserving its completion author; false when the item changed. */
-	settleOwedReview(ref: string, version: number, note: string, actor: Actor): boolean {
-		return settleOwedReview(this.agentDb(), this.repo, this.now, ref, version, note, actor);
+	settleOwedReview(
+		reviewed: Pick<Item, "ref" | "title" | "goal" | "completions">,
+		note: string,
+		actor: Actor,
+	): boolean {
+		return settleOwedReview(this.agentDb(), this.repo, this.now, reviewed, note, actor);
 	}
 
 	/**

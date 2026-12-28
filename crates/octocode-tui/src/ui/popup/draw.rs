@@ -116,6 +116,8 @@ fn path_row(
     let prefix = row_prefix(selected);
     let prefix_width = str_width(&prefix);
     let shown = clip(&item.label, width.saturating_sub(prefix_width + 2).max(1));
+    let clipped = shown != item.label;
+    let shown_chars = shown.chars().count();
     let base = if selected {
         styles.selected
     } else if item.kind == ItemKind::Directory {
@@ -139,7 +141,8 @@ fn path_row(
     let mut run = String::new();
     let mut run_matched = false;
     for (offset, ch) in shown.chars().enumerate() {
-        let is_match = item.matches.contains(&offset);
+        let is_ellipsis = clipped && offset + 1 == shown_chars;
+        let is_match = !is_ellipsis && item.matches.contains(&offset);
         if is_match != run_matched && !run.is_empty() {
             spans.push(Span::styled(
                 std::mem::take(&mut run),
@@ -260,7 +263,10 @@ impl Popup {
         let theme = ctx.theme;
         let styles = RowStyles::new(theme);
         let max_vis = max_visible(ctx.store);
-        let hint = popup.prefix.starts_with('@').then(file_hint);
+        let hint = popup
+            .prefix
+            .starts_with('@')
+            .then(|| file_hint(popup.enter_runs_line(ctx.store)));
 
         let room_below = placement.below.height;
         let room_above = editor.y.saturating_sub(placement.above_limit);
@@ -304,7 +310,10 @@ impl Popup {
                 avail_usize.min(max_vis).max(1)
             };
             let (start, end) = window(popup.selected, popup.items.len(), item_cap);
-            let column = label_column(&popup.items[start..end], popup.prefix.starts_with('/'));
+            let column = label_column(
+                &popup.items[start..end],
+                matches!(popup.kind, Some(PopupKind::Command | PopupKind::Skill)),
+            );
             for index in start..end {
                 let item = &popup.items[index];
                 let selected = index == popup.selected;

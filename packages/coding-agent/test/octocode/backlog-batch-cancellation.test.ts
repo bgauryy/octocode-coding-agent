@@ -184,8 +184,9 @@ it("refreshes the actual composed backlog footer after an earlier entry committe
 				{
 					op: "add",
 					items: [
-						{ title: "First", why: "fixture", goal: "fixture" },
-						{ title: "Second", why: "fixture", goal: "fixture" },
+						// New items start in the backlog, which the footer does not count; a todo item shows.
+						{ title: "First", state: "todo", why: "fixture", goal: "fixture" },
+						{ title: "Second", state: "todo", why: "fixture", goal: "fixture" },
 					],
 				},
 				controller.signal,

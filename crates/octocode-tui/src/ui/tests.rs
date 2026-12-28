@@ -423,7 +423,8 @@ fn an_idle_screen_requests_no_frame_and_unfocused_decoration_slows() {
     assert!(!harness.store.app.focused);
     let unfocused = harness.draw().next_frame_in;
     assert!(
-        unfocused.is_some_and(|delay| delay > crate::theme::glyphs::SPINNER_INTERVAL && delay <= Duration::from_secs(1)),
+        unfocused.is_some_and(|delay| delay > crate::theme::glyphs::SPINNER_INTERVAL
+            && delay <= Duration::from_secs(1)),
         "{unfocused:?}"
     );
     // The run settles: nothing asks for a frame, focused or not.
@@ -625,6 +626,32 @@ fn row_of(harness: &Harness, needle: &str) -> Option<u16> {
             .collect::<String>()
             .contains(needle)
     })
+}
+
+/// One blank row parts the transcript from the rows pinned under it. It is the first row to go on a short terminal,
+/// and the transcript's last row stays on screen either way.
+#[test]
+fn a_blank_row_parts_the_transcript_from_the_editor_until_height_is_short() {
+    for inline in [false, true] {
+        for (height, blank) in [(24, true), (10, false), (6, false)] {
+            let mut harness = Harness::new(demo_store(), 80, height);
+            harness.view.inline = inline.then(super::inline::InlineView::default);
+            harness.draw();
+            let screen = harness.screen();
+            let rows: Vec<&str> = screen.lines().collect();
+            let editor = usize::from(row_of(&harness, "╭").expect(&screen));
+            let last = editor - 1 - usize::from(blank);
+            assert_eq!(
+                rows[editor - 1].trim().is_empty(),
+                blank,
+                "inline {inline}, {height} rows\n{screen}"
+            );
+            assert!(
+                rows[last].contains("+3 lines"),
+                "inline {inline}, {height} rows\n{screen}"
+            );
+        }
+    }
 }
 
 #[test]

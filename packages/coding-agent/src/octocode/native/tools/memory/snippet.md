@@ -1,1 +1,1 @@
-Search saved preferences and decisions before recalling them
+Search saved notes before planning, research or re-deciding

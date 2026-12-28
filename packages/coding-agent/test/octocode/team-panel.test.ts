@@ -624,6 +624,62 @@ describe("the structured agents widget (host.widgets)", () => {
 		expect(open?.rows.find((r) => r.id === "general-1a2b")?.sublines).toEqual(["audit the footer"]);
 	});
 
+	it("leads a job row with its reason, keeps the command after it, and shows the command of a job without one", () => {
+		const command = "cd /repo/packages/agent && npx vitest run";
+		const rows = buildStructuredWidget(
+			team(),
+			[
+				{ kind: "bash", id: "bash-5", title: "Run the agent suite", detail: command, startedAt: NOW },
+				{ kind: "bash", id: "bash-6", title: command, startedAt: NOW },
+			],
+			"me-0001",
+			[],
+			[],
+			NOW,
+		)?.rows;
+		expect(rows?.find((r) => r.name === "bash-5")?.detail).toBe(`Run the agent suite · ${command}`);
+		expect(rows?.find((r) => r.name === "bash-6")?.detail).toBe(command);
+	});
+
+	it("heads the agents only when the head says more than one agent's own row", () => {
+		const spent = (id: string, extra: Partial<Member> = {}) =>
+			member(id, { parentId: "me-0001", status: "working", input: 10_000, output: 5_000, cost: 0.48, ...extra });
+		const widget = (...children: Member[]) =>
+			buildStructuredWidget([member("me-0001"), ...children], [], "me-0001", [], [], NOW);
+		const one = widget(spent("giddy-lion"));
+		expect(one?.header).toBeUndefined();
+		// The totals the head would repeat.
+		expect(one?.rows[0]).toMatchObject({ name: "giddy-lion", tokens: 15_000, cost: 0.48 });
+		expect(one?.rows[0]?.prefix).toBeUndefined();
+
+		const two = widget(spent("giddy-lion"), spent("calm-otter"));
+		// The totals are a field of their own: the client sets them at the right edge, over the rows' own numbers.
+		expect(two?.header).toBe("Agents 2 active");
+		expect(two?.totals).toBe("30k tok · ≈$0.96");
+		// One level needs no tree lines; an agent under another agent keeps its branch.
+		expect(two?.rows.map((r) => r.prefix)).toEqual([undefined, undefined]);
+		const nested = widget(spent("giddy-lion"), spent("calm-otter", { parentId: "giddy-lion" }));
+		expect(nested?.rows.find((r) => r.name === "calm-otter")?.prefix).toBe("└─ ");
+		// A row has no word for a cost nobody can price: the head stays to say it.
+		expect(widget(spent("giddy-lion", { unpriced: true }))?.totals).toContain("n/a");
+	});
+
+	it("shows the latest message only while it still needs something", () => {
+		const footer = (state: Traffic["state"]) =>
+			buildStructuredWidget(
+				team(),
+				[],
+				"me-0001",
+				[{ id: 7, from: "me-0001", to: ["general-1a2b"], text: "Spec reviewed", at: NOW, state }],
+				[],
+				NOW,
+			)?.footer;
+		expect(footer("delivered")).toBeUndefined();
+		expect(footer("answered")).toBeUndefined();
+		for (const state of ["queued", "awaiting reply", "dead-lettered"] as const)
+			expect(footer(state)).toContain(`(${state}, `);
+	});
+
 	it("toggles an agent's detail when the client reports a click on its row, and stops listening on stop", () => {
 		const f = fakeHost();
 		const t = new Team(f.api, { OCTOCODE_AGENT_DB: path.join(tmp(), "none", "team.sqlite") });
@@ -658,6 +714,8 @@ describe("the structured agents widget (host.widgets)", () => {
 		// A change of work paints the structured widget.
 		view.setBackground([]);
 		view.setBackground(["bash-1"]);
+		// The rows name the subagents only: this session's own id, which others write to, stays in the footer.
+		expect(ctx.ui.statuses.get("octocode-team")).toContain("me-0001");
 		const row = () => sent.at(-1)?.rows.find((r) => r.id === "general-1a2b");
 		const line = row()?.lineIndex;
 		expect(row()).toMatchObject({ clickable: true });
@@ -744,9 +802,13 @@ describe("the structured agents widget (host.widgets)", () => {
 		};
 
 		const closed = buildStructuredWidget(held, [], "me-0001", traffic, [], NOW, new Set(), telemetry);
-		expect(closed?.header).toContain("1 active");
-		expect(closed?.header).toContain("Σ 15k tok · ≈$0.48");
-		expect(closed?.header).toContain("✉ 1 ask");
+		// One agent: its row carries the totals and the ask, so no head repeats them.
+		expect(closed?.header).toBeUndefined();
+		const pair = [...held, member("calm-otter", { parentId: "me-0001", status: "working" })];
+		const headed = buildStructuredWidget(pair, [], "me-0001", traffic, [], NOW, new Set(), telemetry);
+		expect(headed?.header).toContain("2 active");
+		expect(headed?.totals).toBe("15k tok · ≈$0.48");
+		expect(headed?.header).toContain("✉ 1 ask");
 		expect(closed?.footer).toContain(
 			'✉ #42 giddy-lion → me-0001 (awaiting reply, 4s ago): "May I also lock check.ts?"',
 		);

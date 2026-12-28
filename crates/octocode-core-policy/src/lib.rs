@@ -1,5 +1,4 @@
-//! Policy, `FileGuard`, the gate question API, `ProvenanceTracker`, and `SecretScrubber`
-//! for `octocode-core`.
+//! Policy, `FileGuard`, the gate question API and `SecretScrubber` for `octocode-core`.
 
 #![cfg_attr(
     not(test),
@@ -17,8 +16,8 @@ mod fold_name;
 pub mod gate_question;
 mod mcp_call;
 pub mod paths;
-pub mod provenance;
 pub mod read_only;
+pub mod rm_guard;
 pub mod scrubber;
 mod shell;
 pub use shell::api as shell_parse;

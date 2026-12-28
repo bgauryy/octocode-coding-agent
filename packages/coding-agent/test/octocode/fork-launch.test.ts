@@ -2,6 +2,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { checkTmuxKeyboardSetup } from "../../src/core/startup/tmux-check.ts";
+import * as cmux from "../../src/octocode/terminal-launch/cmux.ts";
 import { handleForkLaunchCommand, parseForkLaunch } from "../../src/octocode/terminal-launch/fork-launch.ts";
 import * as tmux from "../../src/octocode/terminal-launch/tmux.ts";
 
@@ -76,15 +78,53 @@ describe("/fork pane and /fork window", () => {
 		launch.mockClear();
 		await handleForkLaunchCommand(host(sessionFile), "window", {});
 		expect(launch).not.toHaveBeenCalled();
-		expect(messages).toEqual(["error:/fork pane and /fork window need Octocode to run inside tmux."]);
+		expect(messages).toEqual(["error:/fork pane and /fork window need Octocode to run inside tmux or cmux."]);
 	});
 
-	it("explains itself outside tmux without launching", async () => {
+	it("explains itself outside tmux and cmux without launching", async () => {
 		delete process.env.TMUX;
+		delete process.env.CMUX_WORKSPACE_ID;
 		const launch = vi.spyOn(tmux, "launchInTmux");
 		await handleForkLaunchCommand(host(sessionFile), "window");
 		expect(launch).not.toHaveBeenCalled();
-		expect(messages).toEqual(["error:/fork pane and /fork window need Octocode to run inside tmux."]);
+		expect(messages).toEqual(["error:/fork pane and /fork window need Octocode to run inside tmux or cmux."]);
+	});
+
+	it("opens `--fork` in a cmux split or workspace when CMUX_WORKSPACE_ID is set", async () => {
+		delete process.env.TMUX;
+		const env = {
+			CMUX_WORKSPACE_ID: "workspace:2",
+			CMUX_SURFACE_ID: "surface:4",
+			CMUX_SOCKET_PATH: "/tmp/cmux.sock",
+			OCTOCODE_HOME: "/cmux/home",
+		};
+		expect(
+			cmux.buildCmuxLaunchArgs(
+				{
+					placement: "pane",
+					direction: "down",
+					command: ["octocode", "--fork", "/tmp/s.jsonl"],
+					cwd: "/project",
+					env: { OCTOCODE_HOME: "/cmux/home" },
+				},
+				env,
+			),
+		).toEqual([
+			"--socket",
+			"/tmp/cmux.sock",
+			"new-split",
+			"down",
+			"--workspace",
+			"workspace:2",
+			"--surface",
+			"surface:4",
+			"--command",
+			"cd -- /project && env OCTOCODE_HOME=/cmux/home octocode --fork /tmp/s.jsonl",
+		]);
+		const launch = vi.spyOn(cmux, "launchInCmux").mockResolvedValue({ placement: "pane", id: "surface:7" });
+		await handleForkLaunchCommand(host(sessionFile), "pane down", env);
+		expect(launch).toHaveBeenCalledOnce();
+		expect(messages).toEqual(["status:Opened fork in cmux split surface:7"]);
 	});
 
 	it("shows usage for unknown arguments and does not fork a session with no file yet", async () => {
@@ -106,5 +146,24 @@ describe("/fork pane and /fork window", () => {
 		vi.spyOn(tmux, "launchInTmux").mockRejectedValue(new Error("tmux failed: no space for new pane"));
 		await handleForkLaunchCommand(host(sessionFile), "pane");
 		expect(messages).toEqual(["error:Could not open the fork in tmux: tmux failed: no space for new pane"]);
+	});
+});
+
+describe("checkTmuxKeyboardSetup", () => {
+	it("warns when extended-keys is off or extended-keys-format is not csi-u", async () => {
+		expect(await checkTmuxKeyboardSetup({}, async () => "off")).toBeUndefined();
+		expect(
+			await checkTmuxKeyboardSetup({ TMUX: "/tmp/x,1,0" }, async (name) =>
+				name === "extended-keys" ? "off" : "csi-u",
+			),
+		).toContain("extended-keys is off");
+		expect(
+			await checkTmuxKeyboardSetup({ TMUX: "/tmp/x,1,0" }, async (name) => (name === "extended-keys" ? "on" : "xterm")),
+		).toContain('extended-keys-format is "xterm"');
+		expect(
+			await checkTmuxKeyboardSetup({ TMUX: "/tmp/x,1,0" }, async (name) =>
+				name === "extended-keys" ? "always" : "csi-u",
+			),
+		).toBeUndefined();
 	});
 });

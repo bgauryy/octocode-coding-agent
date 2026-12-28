@@ -24,6 +24,10 @@ pub use crate::theme::{PALETTE_SIZE, TerminalColors};
 const KITTY_QUERY: &str = "\x1b[?u";
 /// DECRQM for synchronized output.
 const SYNC_QUERY: &str = "\x1b[?2026$p";
+/// Kitty graphics 1x1 RGB query (`a=q` neither stores nor draws the pixel).
+const KITTY_GRAPHICS_QUERY: &str = "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\";
+/// Cell size in pixels (`CSI 16 t` -> `CSI 6 ; height ; width t`).
+const CELL_SIZE_QUERY: &str = "\x1b[16t";
 /// Primary device attributes: the sentinel every terminal answers.
 const DA1: &str = "\x1b[c";
 
@@ -38,12 +42,25 @@ pub fn color_query() -> String {
 }
 
 /// The startup queries: the kitty flags (when kitty may be used), synchronized output, the colours, then DA1.
+#[cfg(test)]
 pub fn startup_query(kitty: bool) -> String {
+    startup_query_with_images(kitty, false, false)
+}
+
+/// The startup queries with optional Kitty graphics and cell-size probes before the colour batch + DA1 sentinel, so
+/// image capabilities resolve in the same single bounded round-trip without spawning a separate stdin reader thread.
+pub fn startup_query_with_images(kitty: bool, kitty_graphics: bool, cell_size: bool) -> String {
     let mut query = String::new();
     if kitty {
         query.push_str(KITTY_QUERY);
     }
     query.push_str(SYNC_QUERY);
+    if kitty_graphics {
+        query.push_str(KITTY_GRAPHICS_QUERY);
+    }
+    if cell_size {
+        query.push_str(CELL_SIZE_QUERY);
+    }
     query.push_str(&color_query());
     query
 }
@@ -55,6 +72,12 @@ pub struct Answers {
     pub kitty_flags: Option<u16>,
     /// The DECRPM answer for 2026: `Some(true)` when the mode is known.
     pub synchronized_output: Option<bool>,
+    /// Kitty graphics query (`Gi=31;OK`) succeeded.
+    pub kitty_graphics: bool,
+    /// DA1 reported sixel capability (`4`).
+    pub sixel: bool,
+    /// Cell pixel size `(width, height)` from `CSI 6 ; height ; width t`.
+    pub cell_size: Option<(u16, u16)>,
     pub foreground: Option<Rgb>,
     pub background: Option<Rgb>,
     palette: [Option<Rgb>; PALETTE_SIZE],
@@ -67,6 +90,8 @@ impl Answers {
     pub fn take(&mut self, reply: &Reply) -> bool {
         match reply {
             Reply::KittyFlags(flags) => self.kitty_flags = Some(*flags),
+            Reply::KittyGraphics => self.kitty_graphics = true,
+            Reply::CellSize { width, height } => self.cell_size = Some((*width, *height)),
             Reply::Mode { mode: 2026, state } => {
                 self.synchronized_output = Some(matches!(state, 1..=3));
             }
@@ -79,7 +104,10 @@ impl Answers {
                     }
                 }
             },
-            Reply::DeviceAttributes => self.complete = true,
+            Reply::DeviceAttributes { sixel } => {
+                self.sixel |= *sixel;
+                self.complete = true;
+            }
             Reply::Mode { .. } | Reply::Other => return false,
         }
         true
@@ -198,7 +226,28 @@ mod tests {
         let palette = answers.colors().palette;
         assert_eq!(palette.map(|palette| palette[3]), Some(Rgb(3, 0, 0)));
         assert!(!answers.complete);
-        answers.take(&Reply::DeviceAttributes);
+        answers.take(&Reply::DeviceAttributes { sixel: true });
+        assert!(answers.complete);
+        assert!(answers.sixel);
+    }
+
+    #[test]
+    fn image_queries_resolve_in_one_da1_batch() {
+        let query = startup_query_with_images(true, true, true);
+        assert!(query.contains("\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\"));
+        assert!(query.contains("\x1b[16t"));
+        assert!(query.ends_with("\x1b[c"));
+
+        let mut answers = Answers::default();
+        assert!(answers.take(&Reply::KittyGraphics));
+        assert!(answers.take(&Reply::CellSize {
+            width: 9,
+            height: 18
+        }));
+        assert!(answers.take(&Reply::DeviceAttributes { sixel: false }));
+        assert!(answers.kitty_graphics);
+        assert_eq!(answers.cell_size, Some((9, 18)));
+        assert!(!answers.sixel);
         assert!(answers.complete);
     }
 

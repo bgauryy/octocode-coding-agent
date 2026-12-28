@@ -8,19 +8,11 @@ import {
 	assertSecureTokenEndpoint,
 	exchangeAuthorization,
 	refreshAuthorization as sdkRefresh,
-	registerClient as sdkRegister,
-	resolveClientMetadata,
 	type AddClientAuthentication,
 } from "@modelcontextprotocol/client";
 import type { McpFetch } from "../auth-provider.ts";
 import { oauthError, oauthFetch, sdkOAuth } from "./sdk.ts";
-import type {
-	AuthorizationServerMetadata,
-	OAuthClientInformationFull,
-	OAuthClientInformationMixed,
-	OAuthClientMetadata,
-	OAuthTokens,
-} from "./types.ts";
+import type { AuthorizationServerMetadata, OAuthClientInformationMixed, OAuthTokens } from "./types.ts";
 
 export { startAuthorization, type AddClientAuthentication } from "@modelcontextprotocol/client";
 
@@ -39,27 +31,6 @@ export function secureEndpoint(value: string | URL): URL {
 	} catch (error) {
 		throw oauthError(error);
 	}
-}
-
-export function registerClient(
-	authorizationServerUrl: string | URL,
-	options: {
-		metadata?: AuthorizationServerMetadata;
-		clientMetadata: OAuthClientMetadata;
-		scope?: string;
-		fetch?: McpFetch;
-		signal?: AbortSignal;
-	},
-): Promise<OAuthClientInformationFull> {
-	return sdkOAuth(() =>
-		// oxlint-disable-next-line typescript/no-deprecated -- Dynamic Client Registration is deprecated in the protocol but still the only way to register with servers that have no pre-registered client
-		sdkRegister(authorizationServerUrl, {
-			metadata: options.metadata,
-			clientMetadata: resolveClientMetadata({ clientMetadata: options.clientMetadata, redirectUrl: undefined }),
-			scope: options.scope,
-			fetchFn: oauthFetch(options.fetch, options.signal),
-		}),
-	);
 }
 
 export function exchangeAuthorizationCode(

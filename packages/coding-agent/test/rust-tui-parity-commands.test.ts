@@ -270,49 +270,42 @@ describe("the agents panel on the Rust path", () => {
 		});
 		// The panel is bounded by a third of the terminal height: give it room for the detail beside the activity.
 		client.send({ type: "terminal.size", columns: 160, rows: 45 });
-		const widgetFrames = () =>
-			client.frames.flatMap((frame) =>
-				frame.type === "ui.request" &&
-				frame.request.method === "setWidget" &&
-				frame.request.widgetKey === "octocode-agents"
-					? [frame.request.widgetLines ?? []]
-					: [],
-			);
-		await vi.waitFor(() => expect(widgetFrames().length).toBeGreaterThan(0), { timeout: 30_000 });
-		const listed = widgetFrames().at(-1) ?? [];
-		const rowOf = (name: string) => listed.findIndex((line) => line.includes(name));
-		expect(rowOf("worker-aaaa")).toBeGreaterThan(-1);
-		expect(rowOf("checker-bbbb")).toBeGreaterThan(-1);
-		// Working and idle agents are drawn with different marks.
-		const mark = (name: string) => listed[rowOf(name)]?.replace(/\x1b\[[0-9;]*m/g, "").match(/[⏺○●◌·]/u)?.[0];
-		expect(mark("worker-aaaa")).toBeDefined();
-		expect(mark("worker-aaaa")).not.toBe(mark("checker-bbbb"));
+		// The client draws the rows itself, from the structured widget.
+		const row = (name: string) =>
+			client.frames
+				.flatMap((frame) => (frame.type === "host.widgets" && frame.agents ? [frame.agents] : []))
+				.at(-1)
+				?.rows.find((each) => each.name.includes(name));
+		await vi.waitFor(() => expect(row("worker-aaaa")).toBeDefined(), { timeout: 30_000 });
+		expect(row("worker-aaaa")).toMatchObject({ state: "running", clickable: true });
+		expect(row("checker-bbbb")).toBeDefined();
+		expect(row("checker-bbbb")?.state).not.toBe("running");
 
-		const shown = () => (widgetFrames().at(-1) ?? []).join("\n").replace(/\x1b\[[0-9;]*m/g, "");
-		expect(shown()).not.toContain("12 tool calls");
-		client.send({ type: "widget.click", key: "octocode-agents", line: rowOf("worker-aaaa") });
-		await vi.waitFor(() => expect(shown()).toContain("12 tool calls"), { timeout: 30_000 });
-		client.send({ type: "widget.click", key: "octocode-agents", line: rowOf("worker-aaaa") });
-		await vi.waitFor(() => expect(shown()).not.toContain("12 tool calls"), { timeout: 30_000 });
+		const toggle = () => {
+			const line = row("worker-aaaa")?.lineIndex;
+			if (line === undefined) throw new Error("the row cannot be clicked");
+			client.send({ type: "widget.click", key: "octocode-agents", line });
+		};
+		expect(row("worker-aaaa")?.sublines ?? []).toEqual([]);
+		toggle();
+		await vi.waitFor(() => expect(row("worker-aaaa")?.sublines?.join("\n")).toContain("12 tool calls"));
+		toggle();
+		await vi.waitFor(() => expect(row("worker-aaaa")?.sublines ?? []).toEqual([]));
 		await finish(client, outcome);
 	}, 30_000);
 
-	it("shows the phase line above the editor while the session waits", async () => {
+	it("tells the client the session waits, for the phase line it draws above the editor", async () => {
 		let store: SessionPhaseStore | undefined;
 		const { client, outcome } = await start((api) => {
 			registerPhaseLine(api);
 			store = sessionPhaseOf(api);
 		});
-		const phaseWidgets = () =>
+		const phases = () =>
 			client.frames.flatMap((frame) =>
-				frame.type === "ui.request" &&
-				frame.request.method === "setWidget" &&
-				frame.request.widgetKey === "octocode-phase"
-					? [frame.request.widgetLines]
-					: [],
+				frame.type === "event" && frame.event.type === "session.phase" ? [frame.event.phase] : [],
 			);
 		store?.setWork({ agents: 1, queued: 0, bash: 0, external: 0, timers: [] });
-		await vi.waitFor(() => expect(phaseWidgets().some((lines) => lines?.length)).toBe(true), { timeout: 30_000 });
+		await vi.waitFor(() => expect(phases()).toContainEqual(expect.objectContaining({ state: "waiting", agents: 1 })));
 		await finish(client, outcome);
 	}, 30_000);
 

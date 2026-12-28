@@ -8,7 +8,7 @@ import { sharedClock } from "@octocodeai/octocode-common/clock";
 import { sameSecret } from "@octocodeai/octocode-common/env";
 import { redactSecrets, registerSecretValue } from "@octocodeai/octocode-common/sanitize";
 import { redactValue } from "../../core/session-manager/codec.ts";
-import { livePageHeaderPolicy, renderBacklogHtml, WEB_PAGE_ASSETS } from "@octocodeai/octocode-webview";
+import { loadWebview } from "../../utils/webview.ts";
 import {
 	handleWebPrefsRequest,
 	serveServiceWorker,
@@ -57,6 +57,7 @@ export async function startWorkspaceWeb(
 	webPrefs: WebPrefsStore = settingsWebPrefs(),
 	sessionConfig?: SessionConfig,
 ): Promise<BacklogWeb> {
+	const { livePageHeaderPolicy, renderBacklogHtml, WEB_PAGE_ASSETS } = await loadWebview();
 	const token = randomBytes(32).toString("hex");
 	// The address carries it (`url`) for this process and its session's others; a browser gets a one-time code instead
 	// (`launch-code.ts`). Registered, every redacted copy of a notice that held it reads `[redacted]`.

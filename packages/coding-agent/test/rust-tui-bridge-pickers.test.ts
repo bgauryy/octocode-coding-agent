@@ -154,13 +154,14 @@ describe("renaming a session from the picker", () => {
 		const { env } = await setup();
 		const manager = env.runtime.session.sessionManager;
 		mkdirSync(join(manager.getCwd(), ".git"), { recursive: true });
-		const other = otherSession(manager, "hello there", "the login loop is fixed now");
-		await onDisk(other, "the login loop is fixed now");
+		// Search is fuzzy over the id and folder too, both random here: only letters neither can hold keep the match in the text.
+		const other = otherSession(manager, "hello there", "the größe loop is fixed now");
+		await onDisk(other, "the größe loop is fixed now");
 		const picker = new SessionPickers({} as never, () => manager);
 		await listed(picker, "p1", manager);
 		const id = other.getSessionId();
 		const search = async (query: string) => (await picker.list({ picker: "p1", scope: "current", query })).extras;
-		expect((await search("login loop"))?.[id]).toEqual({ worktree: "main", matchedTranscript: true });
+		expect((await search("größe loop"))?.[id]).toEqual({ worktree: "main", matchedTranscript: true });
 		// A query its first prompt matches is no transcript-only match.
 		expect((await search("hello"))?.[id]).toEqual({ worktree: "main" });
 		expect((await picker.list({ picker: "p1", scope: "current" })).extras?.[id]).toEqual({ worktree: "main" });

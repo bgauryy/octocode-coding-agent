@@ -125,6 +125,7 @@ export function registerCompaction(
 			requests.toolRegistered && api.tools.getActive().includes(COMPACT_TOOL),
 			latestCompaction(ctx.sessionManager)?.id,
 			contextBands(api.settings.get()),
+			api.tools.getActive().includes("backlogPlan"),
 		)?.catch((error: unknown) => {
 			if (ctx.hasUI) notify(ctx.ui, `The context usage notice failed (${errorMessage(error)}).`, "warning");
 		});

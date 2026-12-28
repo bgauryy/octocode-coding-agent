@@ -3,6 +3,7 @@ import { say } from "../../shared/commands.ts";
 import { STATUS } from "../../shared/status.ts";
 import { effectivePlugins } from "../../../core/extensibility/toggles.ts";
 import { loadHooks } from "../config.ts";
+import { getWarningRegistry } from "../../../core/application/warnings.ts";
 import { enforces, guardNotices } from "../../guard/registry.ts";
 import { emptyHooks } from "../config/parse.ts";
 import { hookContext } from "../context-message.ts";
@@ -121,7 +122,9 @@ export function registerSessionStartHooks(
 		// person who can open /security: a headless run lists the same with `octocode security check`.
 		if (!child && ctx.hasUI && event.reason === "startup")
 			for (const notice of guardNotices()) {
-				if (notice.warning) ctx.ui.notify(notice.text, notice.level, notice.warning);
+				// Warnings are already surfaced in the startup banner and /warnings via the registry;
+				// avoid emitting a duplicate transcript notice right below the banner.
+				if (notice.warning) getWarningRegistry().report(notice.warning);
 				else say(ctx, notice.text, notice.level);
 			}
 		pending = [];

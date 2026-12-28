@@ -10,7 +10,7 @@ import { GUARD_SCENARIOS, type GuardStep } from "./file-guard-scenarios.ts";
  * The file guard's decisions, replayed from one fixture through the TypeScript binding (`files/tool/guard.ts`) and in
  * Rust (`octocode-core-tools` `guard_parity`): each scenario's steps and what each asking step answered. The answers
  * were written by the guard TypeScript ran before the guard moved to Rust; they are the contract, so they are not
- * regenerated.
+ * regenerated. Only an intended contract change edits them: a delete of a file the context does not show is `unread`.
  */
 const FIXTURE = path.resolve(import.meta.dirname, "../../../../crates/octocode-core-tools/fixtures/file-guard.json");
 

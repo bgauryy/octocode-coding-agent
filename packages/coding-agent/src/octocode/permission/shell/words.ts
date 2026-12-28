@@ -118,7 +118,7 @@ export function shellScript(tokens: string[]): { script?: string; stdin: boolean
 		if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(token)) return { script: tokens[at + 1] ?? "", stdin: false };
 		if (/^-[a-zA-Z]*s/.test(token)) return { stdin: true };
 		// Option values and redirection targets (`-o pipefail`, `> log`, `<<< text`) are not a script file.
-		if (/^[-+][oO]$/.test(token) || /^\d*(?:<<<|<|>>?|&>)$/.test(token)) at++;
+		if (/^[-+][a-zA-Z]*[oO]$/.test(token) || /^\d*(?:<<<|<|>>?|&>)$/.test(token)) at++;
 		else if (!/^[-+]/.test(token) && !BODY.test(token) && !/^\d*[<>&]/.test(token)) return { stdin: false };
 	}
 	return { stdin: true };

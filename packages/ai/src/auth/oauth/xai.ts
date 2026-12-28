@@ -138,7 +138,8 @@ function credentialsFromTokenResponse(body: JsonObject, previousRefreshToken?: s
 		type: "oauth",
 		access,
 		refresh,
-		expires: Date.now() + expiresInSeconds * 1000 - REFRESH_SKEW_MS,
+		// A short lifetime bounds the margin, so the credential is not stored already expired.
+		expires: Date.now() + expiresInSeconds * 1000 - Math.min(REFRESH_SKEW_MS, expiresInSeconds * 100),
 	};
 }
 

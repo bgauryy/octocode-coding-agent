@@ -460,22 +460,13 @@ describe("octocode mcp", () => {
 		});
 
 		const oauth = await run(
-			[
-				"add",
-				"sentry",
-				"--url",
-				"https://mcp.sentry.dev/mcp",
-				"--oauth-client-id",
-				"octocode",
-				"--oauth-client-name",
-				"Claude Code",
-			],
+			["add", "sentry", "--url", "https://mcp.sentry.dev/mcp", "--oauth-client-id", "octocode"],
 			undefined,
 			agentDir,
 		);
 		expect(oauth.output).toContain("If it requires sign-in: octocode mcp login sentry");
 		expect(readConfig(join(agentDir, "mcp.json")).mcpServers).toMatchObject({
-			sentry: { url: "https://mcp.sentry.dev/mcp", oauth: { clientId: "octocode", clientName: "Claude Code" } },
+			sentry: { url: "https://mcp.sentry.dev/mcp", oauth: { clientId: "octocode" } },
 		});
 	});
 

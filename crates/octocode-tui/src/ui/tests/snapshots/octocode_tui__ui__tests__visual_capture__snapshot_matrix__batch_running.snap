@@ -1,5 +1,6 @@
 ---
 source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
+assertion_line: 60
 expression: text
 ---
 ||
@@ -7,9 +8,9 @@ expression: text
 |▀▌▐▀ █▄█ █▄▄  █  █▄█ █▄▄ █▄█ █▄▀ ██▄|
 |v1.3.0 beta · demo-model · report issues: github.com/bgauryy/octocodecode/issues|
 | ↑ Earlier entries not shown · scroll up or alt+pageup to load earlier|
-| ◐ Read & Search (1/2 calls)…|
-| ├─ ● Read(src/main.rs) · 42 lines|
-| └─ ◐ Search(ToolBatchGroup) · 0s|
+| ◐ Read & Search · 1/2 calls…|
+| ├─ ● Read src/main.rs                                                                     42 lines|
+| └─ ◐ Search ToolBatchGroup                                                                      0s|
 ||
 ||
 ||
@@ -22,5 +23,5 @@ expression: text
 |╭─── ◐ Searching ToolBatchGroup · 2 tools ─────────────────────────────────────────────────────────╮|
 |│                                                                                                  │|
 |╰──────────────────────────────────────────────────────────────────────────────────────────────────╯|
-| ~/…/crates/octocode-tui ⎇ main · workspace    ctx ▰▱▱▱▱▱▱▱ 12% · 8.9k tok · 33% cached    Σ ≈$0.42|
-| ◐ working · demo-model:medium · demo                      demo mode · /model · /resume · … /status|
+| ~/code/octocodecode/crates/octocode-tui ⎇ main · workspace · shift+tab  ctx 12% of 200k · Σ ≈$0.42|
+| demo-model:medium · demo                                         demo mode · 8.9k tok · 33% cached|

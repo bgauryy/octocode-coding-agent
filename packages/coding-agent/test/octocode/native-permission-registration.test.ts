@@ -28,7 +28,13 @@ it("user Bash calls carry explicit origin and independent opaque invocation IDs"
 	const typed = vi.fn();
 	const gate = userBashGate({
 		clientPermission: vi.fn(),
-		permission: { check: vi.fn(), refused: vi.fn(), typed, sourceDecision: () => undefined },
+		permission: {
+			check: vi.fn(),
+			refused: vi.fn(),
+			typed,
+			sourceDecision: () => undefined,
+			takeUncheckedDelete: () => false,
+		},
 		preToolUse,
 	});
 	const event = { type: "user_bash" as const, command: "printf hello", excludeFromContext: false, cwd: "/" };

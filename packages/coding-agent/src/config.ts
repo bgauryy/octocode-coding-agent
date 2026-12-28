@@ -78,7 +78,7 @@ export function getExamplesPath(): string {
 }
 
 /**
- * The native harness folder: `prompts/`, `tools/`, `hooks/`, `agents/` and `skills/`. `native/` next to the executable,
+ * The native harness folder: `prompts/`, `tools/`, `hooks/`, `agents/`, `skills/` and `prompt-templates/`. `native/` next to the executable,
  * or `octocode/native/` of `src/` and `dist/`.
  */
 export function getNativeDir(): string {
@@ -94,6 +94,11 @@ export function getSubagentsDir(): string {
 /** Skills this application ships itself, such as `octocode-context-optimization`. */
 export function getNativeSkillsDir(): string {
 	return join(getNativeDir(), "skills");
+}
+
+/** Prompt templates this application ships, such as `/verify-change`. */
+export function getNativePromptTemplatesDir(): string {
+	return join(getNativeDir(), "prompt-templates");
 }
 
 /**

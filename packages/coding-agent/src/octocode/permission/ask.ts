@@ -75,9 +75,8 @@ export class Permission {
 	#warned = false;
 	#answeredSourceAsks = new WeakSet<ToolInvocation>();
 	#unprojectedSourcePolicy?: (toolName: string) => SourceDecision;
-	unprojectedSourceDecision(toolName: string): SourceDecision | undefined {
-		return this.#unprojectedSourcePolicy?.(toolName);
-	}
+	unprojectedSourceDecision = (toolName: string): SourceDecision | undefined =>
+		this.#unprojectedSourcePolicy?.(toolName);
 	#sourcePolicy?: (invocation: ToolInvocation, cwd: string) => SourceDecision;
 	setSourcePolicy(
 		evaluate: (invocation: ToolInvocation, cwd: string) => SourceDecision,
@@ -100,9 +99,7 @@ export class Permission {
 		return this.#sourcePolicy !== undefined;
 	}
 	#resolver?: PermissionResolver;
-	setResolver(resolver: PermissionResolver): void {
-		this.#resolver = resolver;
-	}
+	setResolver = (resolver: PermissionResolver): void => void (this.#resolver = resolver);
 	#prepareUpdates?: PrepareUpdates;
 	setUpdateHandler(prepare: PrepareUpdates): void {
 		this.#prepareUpdates = prepare;
@@ -129,12 +126,7 @@ export class Permission {
 		const nonce = takeNonce(this.#env);
 		this.#nonce = options.isSubagent ? (nonce ?? "") : "";
 		this.#agent = () => options.agent?.() ?? (options.isSubagent ? "subagent" : "main");
-		this.#stderr =
-			options.stderr ??
-			((text) => {
-				process.stderr.write(text);
-				return undefined;
-			});
+		this.#stderr = options.stderr ?? ((text) => void process.stderr.write(text));
 		this.#snapshotMs = options.snapshotMs;
 		this.#spawnGrants = options.isSubagent ? parseGrants(this.#env) : new Set();
 		this.#trail = new PermissionTrail({
@@ -290,7 +282,13 @@ export class Permission {
 		this.#seenProfiles.add(key);
 	}
 
+	/** Whether the `rm` of the call that starts now runs unchecked (`cli/rm-guard.ts`): `bypass`, or an approved `shell.catastrophic` (spent by asking). */
+	takeUncheckedDelete(toolCallId: string): boolean {
+		return this.#trail.uncheckedDeletes.take(toolCallId) || this.mode === "bypass";
+	}
+
 	clearGrants(): void {
+		this.#trail.uncheckedDeletes.clear();
 		this.#grants.clear();
 		this.#denials.clear();
 		this.#kinds.clear();

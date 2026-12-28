@@ -7,10 +7,11 @@ import { isBedrockCandidate, preflightBedrockSelection } from "../bedrock-model-
 import { findExactModelReferenceMatch } from "../model-resolver.ts";
 import { didYouMean, findUnlistedModel } from "../model-resolver/suggestions.ts";
 import { refreshModelCatalogs } from "../model-catalog-refresh.ts";
+import { setProviderEnabled } from "../provider-enabled.ts";
 import { DEFAULT_MODEL } from "../session-ops/outcomes.ts";
 import { switchCacheNotice } from "../switch-cache-cost.ts";
 import { parseDefaultFlags } from "./default-flags.ts";
-import { clearThinkingDefault, savedThinkingLevel, selectThinkingLevel } from "./effort.ts";
+import { clearThinkingDefault, saveThinkingDefaultOnly, savedThinkingLevel, selectThinkingLevel } from "./effort.ts";
 import type { SlashPort } from "./port.ts";
 
 /**
@@ -70,6 +71,9 @@ export async function handleThinkingCommand(host: SlashPort, searchTerm?: string
 	const reset = /^(reset|auto)$/i.test(levelTerm);
 	if (reset && flags.persist) return clearThinkingDefault(host, flags);
 	const availableLevels = session.getAvailableThinkingLevels();
+	const noEffort = availableLevels.length === 0 || (availableLevels.length === 1 && availableLevels[0] === "off");
+	if (flags.persist && !flags.model && levelTerm && !reset && noEffort)
+		return saveThinkingDefaultOnly(host, levelTerm, flags);
 	if (availableLevels.length === 0) {
 		host.showStatus("This provider manages reasoning for this model. It exposes no selectable effort on this route.");
 		return;
@@ -106,23 +110,34 @@ export async function handleModelCommand(host: SlashPort, searchTerm?: string): 
 		return;
 	}
 
-	// `/model <id> --set-default [--local]`: switch this chat and save it as the global or project default.
-	const tokens = searchTerm.trim().split(/\s+/).filter(Boolean);
-	let setDefault = false;
-	let scope: "global" | "project" = "global";
-	const modelTokens: string[] = [];
-	for (const token of tokens) {
-		if (token === "--set-default" || token === "--default") setDefault = true;
-		else if (token === "--local" || token === "--project") scope = "project";
-		else modelTokens.push(token);
-	}
-	const modelTerm = modelTokens.join(" ");
+	// `/model [id] --set-default [--local]`: switch this chat (or keep the current model) and save it as the global or project default.
+	const flags = parseDefaultFlags(searchTerm);
+	const setDefault = flags.persist;
+	const scope = flags.scope;
+	const modelTerm = flags.rest.join(" ");
 	if (!modelTerm) {
-		void host.openModelPicker();
+		if (!setDefault) {
+			void host.openModelPicker();
+			return;
+		}
+		if (!host.session.model) {
+			host.showError("No model is selected to save as default.");
+			return;
+		}
+	}
+
+	// An untrusted folder cannot take a project default: refuse before anything switches the chat.
+	if (
+		setDefault &&
+		scope === "project" &&
+		host.settingsManager.isProjectTrusted &&
+		!host.settingsManager.isProjectTrusted()
+	) {
+		host.showError("This folder is not trusted: trust it with /trust before saving a project default.");
 		return;
 	}
 
-	let model = await host.findExactModelMatch(modelTerm);
+	let model = !modelTerm ? host.session.model : await host.findExactModelMatch(modelTerm);
 	if (!model) {
 		const unlisted = await confirmUnlistedModel(host, modelTerm);
 		if (unlisted === "declined") return;
@@ -131,6 +146,12 @@ export async function handleModelCommand(host: SlashPort, searchTerm?: string): 
 	if (model) {
 		const { session } = host;
 		try {
+			if (session.modelRuntime.isProviderDisabled(model.provider))
+				setProviderEnabled(
+					{ settingsManager: host.settingsManager, modelRuntime: session.modelRuntime },
+					model.provider,
+					true,
+				);
 			if (isBedrockCandidate(model)) {
 				host.showStatus(`Checking Bedrock access for ${model.id}…`);
 				const warning = await preflightBedrockSelection(session.modelRuntime, model);
@@ -175,12 +196,28 @@ export async function handleModelCommand(host: SlashPort, searchTerm?: string): 
 }
 
 export async function findExactModelMatch(host: SlashPort, searchTerm: string): Promise<Model<any> | undefined> {
-	const cachedModels =
-		host.session.scopedModels.length > 0
-			? host.session.scopedModels.map((scoped) => scoped.model)
-			: [...host.session.modelRuntime.getAvailableSnapshot()];
-	const cachedMatch = findExactModelReferenceMatch(searchTerm, cachedModels);
-	if (cachedMatch || host.session.scopedModels.length > 0) return cachedMatch;
+	const { scopedModels } = host.session;
+	const available = [...host.session.modelRuntime.getAvailableSnapshot()];
+	const { modelRuntime } = host.session;
+	const disabledOrDefined = modelRuntime
+		.getModels()
+		.filter(
+			(model) =>
+				modelRuntime.isProviderDisabled(model.provider) ||
+				modelRuntime.getProviderDefinitionFile(model.provider) !== undefined,
+		);
+	// A model outside `enabledModels` still answers an exact `/model <id>`: the scope narrows the picker, not the id.
+	const cachedMatch =
+		(scopedModels.length > 0
+			? findExactModelReferenceMatch(
+					searchTerm,
+					scopedModels.map((scoped) => scoped.model),
+				)
+			: undefined) ??
+		findExactModelReferenceMatch(searchTerm, available) ??
+		findExactModelReferenceMatch(searchTerm, disabledOrDefined);
+	// Words are a picker search, not a model reference: nothing to refresh the catalogs for.
+	if (cachedMatch || /\s/.test(searchTerm.trim())) return cachedMatch;
 
 	host.showStatus("Refreshing model catalogs…");
 	const controller = new AbortController();

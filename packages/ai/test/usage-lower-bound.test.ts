@@ -1,34 +1,11 @@
 import { completionsResponse } from "./completions-fetch-fixture.ts";
-import type { ResponseStreamEvent } from "../src/api/ai-sdk/openai-wire-types.ts";
 import { describe, expect, it } from "vitest";
 import { stream as streamAnthropic } from "../src/api/anthropic-messages.ts";
 import { getBuiltinModel } from "../src/providers/all.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
 import { stream as streamCompletions } from "../src/api/openai-completions.ts";
 import { stream as streamMistral } from "../src/api/mistral-conversations.ts";
-import { processResponsesStream } from "../src/api/openai-responses-shared/stream-processing.ts";
-import type { AssistantMessage, Model } from "../src/types.ts";
-import { AssistantMessageEventStream } from "../src/utils/event-stream.ts";
-
-function output(): AssistantMessage {
-	return {
-		role: "assistant",
-		content: [],
-		api: "anthropic-messages",
-		provider: "anthropic",
-		model: "mock",
-		usage: {
-			input: 0,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite: 0,
-			totalTokens: 0,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		},
-		stopReason: "stop",
-		timestamp: 0,
-	};
-}
+import type { Model } from "../src/types.ts";
 
 const pricing = { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 };
 
@@ -116,46 +93,6 @@ describe("usage of a dropped stream", () => {
 				}).result();
 			expect((await run(false)).usage.lowerBound).toBe(true);
 			const message = await run(true);
-			expect(message.usage.output).toBe(5);
-			expect(message.usage.lowerBound).toBeUndefined();
-		});
-	});
-
-	describe("Responses", () => {
-		const model = { id: "mock", provider: "openai", cost: pricing } as unknown as Model<"openai-responses">;
-		async function* events(...items: unknown[]): AsyncGenerator<ResponseStreamEvent> {
-			for (const item of items) yield item as ResponseStreamEvent;
-		}
-		const created = { type: "response.created", response: { id: "r1" } };
-
-		it("is a lower bound when the stream drops before the terminal event", async () => {
-			const message = output();
-			async function* dropped(): AsyncGenerator<ResponseStreamEvent> {
-				yield created as unknown as ResponseStreamEvent;
-				throw new Error("terminated");
-			}
-			await expect(
-				processResponsesStream(dropped(), message, new AssistantMessageEventStream(), model),
-			).rejects.toThrow("terminated");
-			expect(message.usage.lowerBound).toBe(true);
-		});
-
-		it("is complete after the terminal event", async () => {
-			const message = output();
-			await processResponsesStream(
-				events(created, {
-					type: "response.completed",
-					response: {
-						id: "r1",
-						status: "completed",
-						output: [],
-						usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
-					},
-				}),
-				message,
-				new AssistantMessageEventStream(),
-				model,
-			);
 			expect(message.usage.output).toBe(5);
 			expect(message.usage.lowerBound).toBeUndefined();
 		});

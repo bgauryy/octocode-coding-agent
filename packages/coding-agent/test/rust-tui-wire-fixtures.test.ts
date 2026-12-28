@@ -539,6 +539,7 @@ async function uiRequestFrames(): Promise<TerminalHostFrame[]> {
 							keys: { d: "delete" },
 						},
 						{ id: "r2", name: "read: **" },
+						{ id: "r3", name: "npm run dev", badge: "running", tone: "running" },
 					],
 				},
 				{ heading: "Denied", rows: [], empty: "No denied rules." },
@@ -856,7 +857,8 @@ function hostFrames(application: { history: unknown; asset: unknown; payload: un
 		{
 			type: "host.widgets",
 			agents: {
-				header: "◈ lead · 1 agent",
+				header: "Agents 1 active",
+				totals: "30k tok · ≈$0.96",
 				rows: [
 					{
 						id: "worker-1",
@@ -1312,7 +1314,7 @@ const SANITIZE_INPUTS = [
 	"emoji 👩‍💻 keeps its joiner, lone ‍ joiner goes",
 	"variation ❤️ ok, stray ️ selector",
 	"tags \u{e0041}\u{e0042} hidden",
-	"line separator and paragraph",
+	"line\u2028separator and\u2029paragraph",
 	"bell \u0007 and backspace \b and delete \u007f",
 	"kitty \u{10eeee} placeholder",
 	"中文 and ＡＢＣ wide",
@@ -1476,6 +1478,7 @@ describe("rust tui wire fixtures", () => {
 			[false, custom("octocode-backlog-line", { text: "B-12 done", ref: "B-12", change: "done" })],
 			[true, custom("octocode-notice-line", { text: "Lean prompt on", kind: "lean" })],
 			[true, custom("octocode-memory-pass", { text: "Memory saved 1 note", pass: "save", trigger: "turn" })],
+			[false, custom("octocode-memory-pass", { pass: "save", trigger: "turn" })],
 			[true, custom("octocode-compaction-note", { kind: "thrash-stop", reason: "Compaction stopped: no progress" })],
 			[false, custom("octocode-compaction-note", { kind: "downshift", reason: "Context reached the threshold" })],
 			[false, custom("octocode-wake", { events: [{ kind: "timer", label: "Timer fired" }] })],

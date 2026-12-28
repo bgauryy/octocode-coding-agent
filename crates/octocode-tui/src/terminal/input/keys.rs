@@ -13,10 +13,14 @@ use crate::theme::oklab::{Rgb, parse_osc_color};
 /// A terminal's answer to a query.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reply {
-    /// DA1 (`CSI ? … c`): every terminal answers it, after its answers to the queries sent before it.
-    DeviceAttributes,
+    /// DA1 (`CSI ? … c`): every terminal answers it, after its answers to the queries sent before it; `4` reports sixel.
+    DeviceAttributes { sixel: bool },
     /// Kitty keyboard flags in effect (`CSI ? flags u`).
     KittyFlags(u16),
+    /// Kitty graphics probe (`APC Gi=31;OK ST`).
+    KittyGraphics,
+    /// Cell pixel size (`CSI 6 ; height ; width t`).
+    CellSize { width: u16, height: u16 },
     /// DECRPM (`CSI ? mode ; state $ y`).
     Mode { mode: u16, state: u8 },
     /// OSC 10 (foreground), 11 (background) or 4 (palette entry) with the colour it reported.
@@ -50,6 +54,8 @@ pub struct KeyMode {
     pub kitty: bool,
     /// Windows Terminal (not over SSH): a raw BS is Ctrl+Backspace.
     pub windows_terminal: bool,
+    /// VS Code's terminal: `ESC CR` is what the usual Shift+Enter keybinding sends, whatever protocol is on.
+    pub vscode: bool,
 }
 
 const SHIFT: u32 = 1;
@@ -449,7 +455,9 @@ fn csi(payload: &str) -> Option<Parsed> {
     if let Some(query) = body.strip_prefix('?') {
         // Replies to `CSI ? …` queries.
         return Some(Parsed::Reply(match last {
-            'c' => Reply::DeviceAttributes,
+            'c' => Reply::DeviceAttributes {
+                sixel: query.split(';').any(|param| param == "4"),
+            },
             'u' => query.parse::<u16>().map_or(Reply::Other, Reply::KittyFlags),
             'y' => query
                 .strip_suffix('$')
@@ -458,6 +466,16 @@ fn csi(payload: &str) -> Option<Parsed> {
                 .map_or(Reply::Other, |(mode, state)| Reply::Mode { mode, state }),
             _ => Reply::Other,
         }));
+    }
+    if last == 't'
+        && let Some((height, width)) = body
+            .strip_prefix("6;")
+            .and_then(|rest| rest.split_once(';'))
+            .and_then(|(h, w)| Some((h.parse::<u16>().ok()?, w.parse::<u16>().ok()?)))
+        && width > 0
+        && height > 0
+    {
+        return Some(Parsed::Reply(Reply::CellSize { width, height }));
     }
     if body.starts_with('>') || last == 't' || last == 'n' {
         // Secondary DA, window reports, status reports.
@@ -533,7 +551,17 @@ pub fn parse(sequence: &str, mode: KeyMode) -> Option<Parsed> {
     if sequence.starts_with("\x1b]") {
         return Some(Parsed::Reply(osc_reply(sequence)));
     }
-    if sequence.starts_with("\x1bP") || sequence.starts_with("\x1b_") {
+    if let Some(apc) = sequence.strip_prefix("\x1b_") {
+        let body = apc
+            .strip_suffix("\x1b\\")
+            .or_else(|| apc.strip_suffix('\x07'))
+            .unwrap_or(apc);
+        if body == "Gi=31;OK" {
+            return Some(Parsed::Reply(Reply::KittyGraphics));
+        }
+        return Some(Parsed::Reply(Reply::Other));
+    }
+    if sequence.starts_with("\x1bP") {
         return Some(Parsed::Reply(Reply::Other));
     }
     if let Some(payload) = sequence.strip_prefix("\x1b[<") {
@@ -574,13 +602,13 @@ pub fn parse(sequence: &str, mode: KeyMode) -> Option<Parsed> {
 }
 
 /// `ESC x`: Alt plus a key. A letter stays a letter (`ESC b` is Alt+B, which the keymap binds beside Alt+Left for word
-/// motion, as the TypeScript bindings do); `ESC CR` is Shift+Enter under the kitty protocol.
+/// motion, as the TypeScript bindings do); `ESC CR` is Shift+Enter under the kitty protocol and in VS Code.
 fn alt_key(ch: char, mode: KeyMode) -> Option<Event> {
     let alt = KeyModifiers::ALT;
     Some(match ch {
         // Two Escape presses in one read (`splitDoubleEscape`) are handled by the decoder; this is Ctrl+Alt+[.
         '\x1b' => key(KeyCode::Char('['), KeyModifiers::CONTROL | alt),
-        '\r' if mode.kitty => key(KeyCode::Enter, KeyModifiers::SHIFT),
+        '\r' if mode.kitty || mode.vscode => key(KeyCode::Enter, KeyModifiers::SHIFT),
         '\r' => key(KeyCode::Enter, alt),
         '\x7f' | '\x08' => key(KeyCode::Backspace, alt),
         ' ' => key(KeyCode::Char(' '), alt),
@@ -713,7 +741,7 @@ mod tests {
         assert_eq!(one("\n"), k(KeyCode::Char('j'), KeyModifiers::CONTROL));
         let kitty = KeyMode {
             kitty: true,
-            windows_terminal: false,
+            ..KeyMode::default()
         };
         assert_eq!(one_in("\n", kitty), k(KeyCode::Enter, KeyModifiers::SHIFT));
         assert_eq!(
@@ -721,6 +749,15 @@ mod tests {
             k(KeyCode::Enter, KeyModifiers::SHIFT)
         );
         assert_eq!(one("\x1b\r"), k(KeyCode::Enter, alt));
+        let vscode = KeyMode {
+            vscode: true,
+            ..KeyMode::default()
+        };
+        assert_eq!(
+            one_in("\x1b\r", vscode),
+            k(KeyCode::Enter, KeyModifiers::SHIFT)
+        );
+        assert_eq!(one_in("\r", vscode), k(KeyCode::Enter, none));
         assert_eq!(one("\x03"), k(KeyCode::Char('c'), KeyModifiers::CONTROL));
         assert_eq!(one("\x1bb"), k(KeyCode::Char('b'), alt));
         assert_eq!(one("\x1bx"), k(KeyCode::Char('x'), alt));
@@ -736,8 +773,8 @@ mod tests {
         assert_eq!(one("\x1b[Z"), k(KeyCode::BackTab, KeyModifiers::SHIFT));
         assert_eq!(one("A"), k(KeyCode::Char('A'), KeyModifiers::SHIFT));
         let wt = KeyMode {
-            kitty: false,
             windows_terminal: true,
+            ..KeyMode::default()
         };
         assert_eq!(
             one_in("\x08", wt),
@@ -752,8 +789,23 @@ mod tests {
             Some(Parsed::Reply(reply)) => reply,
             other => panic!("{sequence:?} gave {other:?}"),
         };
-        assert_eq!(reply("\x1b[?62;22c"), Reply::DeviceAttributes);
+        assert_eq!(
+            reply("\x1b[?62;22c"),
+            Reply::DeviceAttributes { sixel: false }
+        );
+        assert_eq!(
+            reply("\x1b[?62;4;22c"),
+            Reply::DeviceAttributes { sixel: true }
+        );
         assert_eq!(reply("\x1b[?7u"), Reply::KittyFlags(7));
+        assert_eq!(reply("\x1b_Gi=31;OK\x1b\\"), Reply::KittyGraphics);
+        assert_eq!(
+            reply("\x1b[6;20;10t"),
+            Reply::CellSize {
+                width: 10,
+                height: 20
+            }
+        );
         assert_eq!(
             reply("\x1b[?2026;2$y"),
             Reply::Mode {

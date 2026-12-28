@@ -11,7 +11,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use serde::Deserialize;
 
-use crate::protocol::{Tone, UiState};
+use crate::protocol::display::rich::TreeNode;
 use crate::text::wrap::wrap_text;
 use crate::text::{str_width, truncate_line};
 use crate::theme::{Token, glyphs};
@@ -19,18 +19,6 @@ use crate::ui::component::Ctx;
 
 use crate::ui::design::tone_token;
 use crate::ui::widgets::guide;
-
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[serde(default)]
-pub struct TreeNode {
-    pub label: String,
-    pub detail: Option<String>,
-    pub state: Option<UiState>,
-    pub tone: Option<Tone>,
-    /// Hides the children (static form; the interactive form starts closed).
-    pub collapsed: bool,
-    pub children: Vec<Self>,
-}
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]
@@ -177,6 +165,7 @@ impl TreeBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::{Tone, UiState};
     use crate::store::Store;
     use crate::theme::Theme;
     use std::time::Instant;

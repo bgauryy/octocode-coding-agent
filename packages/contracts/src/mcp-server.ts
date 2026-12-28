@@ -97,9 +97,9 @@ interface McpStdioServerConfig extends McpServerConfigBase {
 	install?: McpInstallConfig;
 }
 
-/** OAuth client settings for servers that do not support dynamic client registration. */
+/** OAuth client settings for remote MCP servers. */
 export interface McpOAuthConfig {
-	/** Pre-registered client id. Without it, Octocode registers a client with the authorization server. */
+	/** Pre-registered client id. Alternatively, configure a Client ID Metadata Document. */
 	clientId?: string;
 	/** May reference environment variables (`${NAME}`) or commands (`!cmd`). */
 	clientSecret?: string;
@@ -117,17 +117,11 @@ export interface McpOAuthConfig {
 	/** Scopes to request, separated by spaces. Default: the scopes the server advertises. */
 	scope?: string;
 	/**
-	 * `client_name` sent with dynamic client registration, for servers that only accept known clients.
-	 * Default: the app name.
-	 */
-	clientName?: string;
-	/**
-	 * How the agent identifies itself without `clientId`. `dcr` (default): dynamic client registration. `cimd`:
-	 * a Client ID Metadata Document hosted at `OCTOCODE_MCP_CLIENT_METADATA_URL`, for authorization servers that
+	 * Use a Client ID Metadata Document hosted at `OCTOCODE_MCP_CLIENT_METADATA_URL`, for authorization servers that
 	 * allow the client by that URL. The server must support it for public clients, and the callback must use the
 	 * default path `/callback`.
 	 */
-	clientRegistration?: "dcr" | "cimd";
+	clientRegistration?: "cimd";
 	/**
 	 * Authorization server metadata document (RFC 8414 or OpenID Connect discovery) to use instead of
 	 * discovery through the server, for servers that advertise a wrong authorization server or none.

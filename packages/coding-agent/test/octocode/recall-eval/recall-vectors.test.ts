@@ -343,11 +343,14 @@ describe("embedding at write time and cancellation", () => {
 		useEmbedder({ model: "fake-concepts", embed: () => new Promise<never>(() => undefined) });
 		await backfillVectors(sides.B.cwd, { sources: RECORD_DOC_SOURCES });
 		const controller = new AbortController();
-		memoryStore(sides.B.cwd).set({
-			title: "A fresh note about retries",
-			body: "Retry the failing build twice.",
-			author: "user",
-		});
+		const store = memoryStore(sides.B.cwd);
+		await store.whenReady(() =>
+			store.set({
+				title: "A fresh note about retries",
+				body: "Retry the failing build twice.",
+				author: "user",
+			}),
+		);
 		const pending = backfillVectors(sides.B.cwd, { sources: RECORD_DOC_SOURCES, signal: controller.signal });
 		setTimeout(() => controller.abort(new Error("stopped")), 20);
 		await expect(pending).rejects.toThrow("stopped");

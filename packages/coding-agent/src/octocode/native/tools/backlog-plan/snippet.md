@@ -1,1 +1,1 @@
-Plan requests as items, file follow-ups; edit, list, count
+File work that must outlive this session, and follow-ups; edit, list, count

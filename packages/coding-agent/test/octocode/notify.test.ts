@@ -359,4 +359,9 @@ describe("registerNotify", () => {
 		await s.fake.fire("ui_prompt_start", { kind: "custom" }, s.ctx);
 		expect(s.notices.map((notice) => notice.message)).toEqual(["Which database?", "A question needs your answer"]);
 	});
+
+	it("routes native cmux sessions to osc777 even without TERM_PROGRAM=ghostty, unless inside tmux", () => {
+		expect(notifyMethod({ CMUX_WORKSPACE_ID: "workspace:1" })).toBe("osc777");
+		expect(notifyMethod({ TMUX: "/tmp/tmux-1/default,1,0", CMUX_WORKSPACE_ID: "workspace:1" })).toBe("bel");
+	});
 });

@@ -49,7 +49,7 @@ function wholeMinutes(ms: number, round: "down" | "up"): string {
 /**
  * The right-hand cell: a timer's time left, anything else its elapsed time. Empty when the row has no clock. `precise`
  * (the panel repaints once a second while a row runs) shows seconds; otherwise whole minutes, which stay true
- * until the next minute repaint (`nextMinuteDelay`).
+ * until the next minute repaint.
  */
 function clock(row: WorkRow, now: number, precise: boolean): string {
 	if (row.kind === "timer") {
@@ -59,25 +59,6 @@ function clock(row: WorkRow, now: number, precise: boolean): string {
 	}
 	if (row.startedAt === undefined) return "";
 	return precise ? formatDuration(Math.max(0, now - row.startedAt)) : wholeMinutes(now - row.startedAt, "down");
-}
-
-/** The instant a row's minute count turns over: its start, or for a timer its wake. */
-const phaseOf = (row: WorkRow) => (row.kind === "timer" ? row.dueAt : row.startedAt);
-
-/** Past a minute boundary by this much, so a clock that may fire a tick early still finds the new minute. */
-const BOUNDARY_PAD_MS = 50;
-
-/**
- * Milliseconds until the next whole-minute change of the oldest row with a clock, or undefined when no row has one.
- * One repaint per minute, on that row's boundary: the other rows' minutes turn over at their own phase, so they can
- * read up to a minute behind, never ahead (elapsed rounds down, time left up).
- */
-export function nextMinuteDelay(work: readonly WorkRow[], now: number): number | undefined {
-	const phases = work.flatMap((row) => (phaseOf(row) === undefined ? [] : [phaseOf(row)!]));
-	if (phases.length === 0) return undefined;
-	const oldest = Math.min(...phases);
-	const into = (((now - oldest) % MINUTE_MS) + MINUTE_MS) % MINUTE_MS;
-	return MINUTE_MS - into + BOUNDARY_PAD_MS;
 }
 
 /** The title and, while there is room, ` › detail` after it. The title gives way last. */

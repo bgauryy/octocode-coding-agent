@@ -273,6 +273,20 @@ describe.runIf(posix)("a subagent's own waits around its report (B744)", () => {
 		expect(listed).not.toMatch(/\bactive\b/i);
 	});
 
+	it("ends them too when the report opens with a lead-in paragraph before its outcome word", async () => {
+		vi.stubEnv(SUBAGENT_ENV, "1");
+		const session = await child();
+		open.push(session);
+		session.harness.setResponses([
+			setWait(1),
+			fauxAssistantMessage("Those patterns match nothing else.\n\ndone. The build is green."),
+			fauxAssistantMessage("done. A turn nobody reads."),
+		]);
+		await session.harness.session.prompt("build and report");
+		await afterClockTicks(2);
+		expect(session.harness.faux.state.callCount).toBe(2);
+	});
+
 	it("keeps a wait the child answers without a report: the run holds and the wake starts its next turn", async () => {
 		vi.stubEnv(SUBAGENT_ENV, "1");
 		const session = await child();

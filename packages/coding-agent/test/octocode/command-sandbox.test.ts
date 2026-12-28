@@ -152,7 +152,7 @@ describe("the sandbox adapter", () => {
 			srtSandbox().wrap({
 				shell: "/bin/sh",
 				shellArgs: ["-s"],
-				viaStdin: true,
+
 				command: "true",
 				cwd: tmp(),
 			}),

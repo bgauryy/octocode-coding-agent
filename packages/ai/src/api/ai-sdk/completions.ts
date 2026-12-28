@@ -2,6 +2,7 @@ import type { Model, StreamOptions } from "../../types.ts";
 import { iterateSseMessages, throwOnSseErrorEvent } from "../../utils/server-sent-events.ts";
 import { resolveSemanticIdleTimeoutMs, resolveStreamIdleTimeoutMs } from "./stream-idle.ts";
 import { redactProviderText } from "../../utils/error-body.ts";
+import type { parseResponsesUsage } from "../openai-responses-shared/response-result.ts";
 import type { parseChunkUsage } from "../openai-completions/usage.ts";
 
 import { getCompat } from "../openai-completions/compat.ts";
@@ -34,6 +35,7 @@ export interface CompletionsState extends StreamedReasoningDetails {
 	grammarToolInputProperties?: ReadonlyMap<string, string>;
 	error?: unknown;
 	terminal?: boolean;
+	failed?: { usage?: Parameters<typeof parseResponsesUsage>[0] };
 	streamStarted?: boolean;
 	blockedPrompt?: string;
 	usage?: Chunk["usage"];

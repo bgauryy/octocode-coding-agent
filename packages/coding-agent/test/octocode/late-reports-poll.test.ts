@@ -1,6 +1,10 @@
 import fs from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { pendingReportsDir, type Report, savePendingReport } from "../../src/octocode/subagents/handoff/pending.ts";
+import { SessionManager } from "../../src/core/session-manager.ts";
+import { AGENT_RESULT_TYPE } from "../../src/octocode/shared/messages.ts";
+import { ReportQueue } from "../../src/octocode/subagents/handoff.ts";
+import { fakeHost } from "./fake-host.ts";
 import { LateReports } from "../../src/octocode/subagents/late.ts";
 import { SUBAGENT_STOP_GRACE_MS } from "../../src/octocode/subagents/process/outcome.ts";
 
@@ -24,6 +28,7 @@ async function started() {
 	const runs = {
 		reports: {
 			pendingDir: undefined as string | undefined,
+			recorded: () => {},
 			add: (taken: Report) => {
 				added.push(taken);
 				return undefined;
@@ -38,6 +43,37 @@ async function started() {
 }
 
 describe("the late-report poll", () => {
+	it("refreshes stops recorded since startup before a stale success can wake a quiet batch", async () => {
+		const fake = fakeHost();
+		const session = SessionManager.inMemory();
+		const queue = new ReportQueue(fake.api);
+		queue.start(session);
+		const late = new LateReports({ reports: queue });
+		const sessionId = `late-poll-${process.pid}-${++sessions}`;
+		stops.push(() => {
+			late.stop();
+			queue.persist();
+		});
+		await late.start(sessionId);
+		session.appendCustomMessageEntry(AGENT_RESULT_TYPE, "Stopped", true, {
+			id: "worker",
+			runId: "first",
+			status: "stopped",
+			requested: true,
+			reportId: "original",
+		});
+		const dir = pendingReportsDir(sessionId);
+		const stale = report("worker");
+		stale.details.runId = "first";
+		stale.wake = true;
+		const saved = savePendingReport(dir, "worker", stale)!;
+		savePendingReport(dir, "quiet", report("quiet"));
+		await late.take();
+		queue.flush();
+		expect(fs.existsSync(saved + ".stale")).toBe(true);
+		expect(fake.sent).toMatchObject([{ message: { details: { id: "quiet" } }, options: { triggerTurn: false } }]);
+	});
+
 	it("takes one final snapshot when polling ends during a slow scan", async () => {
 		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
 		const { reports, dir, added } = await started();

@@ -16,6 +16,7 @@ import type { PermissionRequest } from "../request.ts";
 import { chipOf, publishChip } from "../chip-store.ts";
 import type { Snapshot } from "../snapshot.ts";
 import type { ActionEvent, Decided } from "./types.ts";
+import { UncheckedDeletes } from "./unchecked-deletes.ts";
 
 /** What painting the chip needs of a context: a command's, or a permission dialog's. */
 export type PaintContext = Pick<FeatureContext, "hasUI" | "ui"> & Partial<Pick<FeatureContext, "mode">>;
@@ -34,6 +35,8 @@ export class PermissionTrail {
 	readonly #agent: () => string;
 	readonly #stderr: (text: string) => void;
 	readonly #log: AuditLog;
+	/** The shell calls whose catastrophic ask was approved: their `rm` runs unchecked. */
+	readonly uncheckedDeletes = new UncheckedDeletes();
 	readonly #listeners = new Set<(event: ActionEvent) => void>();
 	/** The no-secret note was written. */
 	#unforwarded = false;
@@ -168,6 +171,7 @@ export class PermissionTrail {
 	}
 
 	decided(request: PermissionRequest, verdict: Decided, note?: string, snapshot?: Snapshot): Decided {
+		this.uncheckedDeletes.record(request, verdict);
 		const reasons = [...new Set(request.reasons)];
 		const action = request.action ?? "call";
 		this.record(

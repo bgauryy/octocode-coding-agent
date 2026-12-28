@@ -35,6 +35,7 @@ function fixture(options: { document?: OAuthClientMetadataDocument } = {}) {
 		serverUrl,
 		redirectUrl: "http://127.0.0.1/callback",
 		clientMetadata: { client_name: "test" },
+		clientId: options.document ? undefined : "client",
 		clientMetadataDocument: options.document ? () => options.document : undefined,
 		store,
 		onRedirect: (url) => {
@@ -77,7 +78,7 @@ function fixture(options: { document?: OAuthClientMetadataDocument } = {}) {
 }
 
 describe("official MCP OAuth SDK integration", () => {
-	it("registers, exchanges and refreshes with PKCE, issuer binding and compatible optional fields", async () => {
+	it("exchanges and refreshes with PKCE, issuer binding and compatible optional fields", async () => {
 		const { provider, store, urls, calls, grants, fetch } = fixture();
 		expect(await authorizeMcp(provider, { serverUrl, fetch })).toBe("REDIRECT");
 		const state = store.load()!;
@@ -86,9 +87,8 @@ describe("official MCP OAuth SDK integration", () => {
 		);
 		expect(urls[0].searchParams.get("code_challenge_method")).toBe("S256");
 		expect(urls[0].searchParams.get("scope")).toBe("repo");
-		expect(JSON.parse(String(calls.find(({ url }) => url.endsWith("/register"))!.init.body))).toMatchObject({
-			application_type: "native",
-		});
+		expect(calls.some(({ url }) => url.endsWith("/register"))).toBe(false);
+		expect(urls[0].searchParams.get("client_id")).toBe("client");
 		expect(await authorizeMcp(provider, { serverUrl, fetch, authorizationCode: "code", iss: origin })).toBe(
 			"AUTHORIZED",
 		);
@@ -122,7 +122,7 @@ describe("official MCP OAuth SDK integration", () => {
 		await authorizeMcp(provider, { serverUrl, fetch, authorizationCode: "code" });
 		expect(grants[0].get("redirect_uri")).toBe(document.redirectUrl);
 		expect(grants[0].get("client_id")).toBe(document.url);
-		expect(store.load()?.clientInformation).toBeUndefined();
+		expect(store.load()?.clientId).toBeUndefined();
 		expect(calls.some(({ url }) => url.endsWith("/register"))).toBe(false);
 	});
 

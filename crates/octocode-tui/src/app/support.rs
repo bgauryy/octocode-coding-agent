@@ -123,6 +123,7 @@ pub(super) fn key_mode(keyboard: Keyboard) -> KeyMode {
             && ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]
                 .iter()
                 .all(|name| std::env::var_os(name).is_none()),
+        vscode: std::env::var_os("TERM_PROGRAM").is_some_and(|program| program == "vscode"),
     }
 }
 
@@ -137,7 +138,7 @@ impl Answers {
     /// Takes one reply; the colours when this ended a colour query.
     pub(super) fn take(&mut self, reply: &Reply, now: Instant) -> Option<TerminalColors> {
         self.answers.take(reply);
-        if *reply == Reply::DeviceAttributes {
+        if matches!(reply, Reply::DeviceAttributes { .. }) {
             self.colors_until = None;
             return Some(self.answers.colors());
         }

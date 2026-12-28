@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { announceConfigChange } from "../../src/octocode/events/config-change.ts";
 import { captureToolInvocation } from "../../src/core/tools/tool-invocation.ts";
 import {
 	HOOK_CATALOG,
@@ -194,6 +195,13 @@ const TRIGGERS: Record<HookEvent, { child?: true; start?: true; raise(s: Session
 				{ path: "src/a.ts", actor: "outside", kind: "changed", relation: "held", held_path: "src/a.ts" },
 				s.ctx,
 			),
+	},
+	PermissionDenied: {
+		raise: (s) =>
+			s.hooks.permissionDenied({ toolName: "bash", toolCallId: "call-1", input: BASH.input, reason: "refused" }, s.ctx),
+	},
+	ConfigChange: {
+		raise: () => announceConfigChange({ source: "user_settings", file: "/home/u/.octocode/settings.json" }),
 	},
 	PreMessageSend: { raise: (s) => s.hooks.messageSend({ ...MESSAGE, direction: "outbound" }, s.ctx) },
 	PostMessageReceive: { raise: (s) => s.hooks.messageReceive({ ...MESSAGE, direction: "inbound" }, s.ctx) },

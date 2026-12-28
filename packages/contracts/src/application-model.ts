@@ -67,7 +67,7 @@ export type ApplicationModel = Static<typeof ApplicationModelSchema>;
  * What a model picker marks on a row: the startup default (`ApplicationStartupModel`), a model the catalog added
  * since this release (`models.dev`), or one the catalog lists as deprecated.
  */
-export const APPLICATION_MODEL_BADGES = ["default", "new", "deprecated"] as const;
+export const APPLICATION_MODEL_BADGES = ["default", "new", "deprecated", "off", "needs-key"] as const;
 export const ApplicationModelBadgeSchema = StringEnum(APPLICATION_MODEL_BADGES);
 export type ApplicationModelBadge = Static<typeof ApplicationModelBadgeSchema>;
 

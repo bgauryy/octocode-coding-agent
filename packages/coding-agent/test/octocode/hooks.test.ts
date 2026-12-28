@@ -2,6 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { configDiscovery, discoveryInput } from "../../src/core/discovery/service.ts";
+import { installOctocodeDiscovery } from "../../src/octocode/discovery/index.ts";
 import { hookFiles, loadHooks } from "../../src/octocode/hooks/config.ts";
 import { registerHarnessCommand } from "../../src/octocode/harness/command.ts";
 import { registerHooks } from "../../src/octocode/hooks/register.ts";
@@ -54,6 +56,30 @@ const context = (cwd: string, trusted = true) => ({
 const command = (text: string, matcher = "") => [{ matcher, hooks: [{ type: "command", command: text }] }];
 
 describe("hooks config", () => {
+	it.each([".octocode", ".pi"])(
+		"lists a project %s/hooks.json once when the folder is reached through a symlink",
+		(folder) => {
+			const real = fs.realpathSync(tmp("octocode-hooks-real-"));
+			fs.mkdirSync(path.join(real, ".git"));
+			fs.mkdirSync(path.join(real, folder));
+			fs.writeFileSync(path.join(real, folder, "hooks.json"), JSON.stringify({ hooks: {} }));
+			const link = path.join(fs.realpathSync(tmp("octocode-hooks-link-")), "via-link");
+			fs.symlinkSync(real, link, "dir");
+			installOctocodeDiscovery();
+			const home = tmp("octocode-hooks-h-");
+			const items = configDiscovery.discover(
+				"hook",
+				discoveryInput({ cwd: link, agentDir: home, home, projectTrusted: true, piRoots: [path.join(home, ".pi")] }),
+			);
+			const listed = items.filter(
+				(item) =>
+					fs.existsSync(item.provenance.path) &&
+					fs.realpathSync(item.provenance.path) === path.join(real, folder, "hooks.json"),
+			);
+			expect(listed).toHaveLength(1);
+		},
+	);
+
 	it("accepts the wildcard without a contradictory diagnostic", () => {
 		const errors: string[] = [];
 		const config = parseHooks({ hooks: { PreToolUse: command("true", "*") } }, "fixture", undefined, errors);

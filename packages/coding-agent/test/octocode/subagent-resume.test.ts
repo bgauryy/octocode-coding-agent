@@ -4,9 +4,11 @@ import { type CachePreferenceLayer, mergeCachePreferences } from "@octocodeai/oc
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type * as NativeConfig from "../../src/config.ts";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
+import { renderPrompt } from "../../src/core/prompt-template.ts";
 import { scratchRoot } from "../../src/octocode/subagents/handoff/scratch.ts";
 import { registerAgentTool } from "../../src/octocode/subagents/tool.ts";
 import { Team } from "../../src/octocode/team/session.ts";
+import { TeamStore } from "../../src/octocode/team/store.ts";
 import { fakeCtx, fakePermission, fakeHost, meteredBilling } from "./fake-host.ts";
 import { resetOctocodeEnv, tmp } from "./helpers.ts";
 
@@ -149,6 +151,58 @@ describe("resuming a subagent of this session by id", () => {
 		} finally {
 			await resumed.control.stopAll();
 			resumed.team.stop();
+		}
+	}, 30_000);
+
+	it("marks an unread report superseded on agent(resume) and steers an already-running child via inbox", async () => {
+		const cwd = tmp();
+		const entries: unknown[] = [];
+		const t = setup(cwd, entries);
+		try {
+			const rewrites: Array<{ details: object; content: string }> = [];
+			Object.assign(t.ctx, {
+				replaceQueuedMessage: (details: object, content: string) => {
+					rewrites.push({ details, content });
+					return true;
+				},
+			});
+			await t.f.emit("session_start", { reason: "startup" }, t.ctx);
+			const firstInput = { goal: "linger first", task: "linger first", background: true };
+			const first = await t.call(firstInput);
+			entries.push(...recorded(firstInput, first.details));
+			const id = first.details.id as string;
+			const { id: sessionId, dir } = first.details.session as { id: string; dir: string };
+			await t.control.settle();
+			expect(t.f.sent.some((entry) => entry.message.details?.id === id)).toBe(true);
+			fs.mkdirSync(dir, { recursive: true });
+			fs.writeFileSync(path.join(dir, `2026-01-01T00-00-00-000Z_${sessionId}.jsonl`), "{}\n");
+
+			await t.call({ task: "slow", resume: id, background: true });
+			expect(rewrites).toHaveLength(1);
+			expect(rewrites[0]?.content).toContain(renderPrompt("notices/subagents/superseded.md", { id }));
+
+			const store = TeamStore.open(cwd);
+			try {
+				const [parent] = store.list();
+				store.join({
+					...parent,
+					id,
+					role: "general",
+					goal: "linger first",
+					status: "working",
+					parentId: parent.id,
+				});
+			} finally {
+				store.close();
+			}
+			const steered = await t.call({ task: "inspect updated files on disk", resume: id, background: true });
+			expect(steered.isError).toBeUndefined();
+			expect(steered.content[0]?.text).toContain(
+				`${id} is already running in the background; sent your follow-up as message #`,
+			);
+		} finally {
+			await t.control.stopAll();
+			t.team.stop();
 		}
 	}, 30_000);
 });

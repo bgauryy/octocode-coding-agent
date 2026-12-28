@@ -4,6 +4,7 @@ import { calculateCost } from "../../models/model-helpers.ts";
 import { createUsage } from "../../utils/assistant-message.ts";
 import type { AssistantMessageEventStream } from "../../utils/event-stream.ts";
 import { parseStreamingJsonThrottled, parseToolCallArguments } from "../../utils/json-parse.ts";
+import { encodeTextSignatureV1 } from "../openai-responses-shared/text-signature.ts";
 
 type Block = TextContent | ThinkingContent | ToolCall;
 
@@ -38,11 +39,10 @@ function metadata(block: Block, value: ProviderMetadata | undefined): void {
 	const openai = value?.openai ?? value?.azure;
 	if (typeof openai?.itemId === "string") {
 		if (block.type === "text")
-			block.textSignature = JSON.stringify({
-				v: 1,
-				id: openai.itemId,
-				...(openai.phase === "commentary" || openai.phase === "final_answer" ? { phase: openai.phase } : {}),
-			});
+			block.textSignature = encodeTextSignatureV1(
+				openai.itemId,
+				openai.phase === "commentary" || openai.phase === "final_answer" ? openai.phase : undefined,
+			);
 		else if (block.type === "toolCall" && !block.id.includes("|")) block.id = `${block.id}|${openai.itemId}`;
 		else if (block.type === "thinking")
 			block.thinkingSignature = JSON.stringify({
@@ -158,12 +158,11 @@ export function sdkEventProcessor(
 						arguments: {},
 					});
 				if (entry.block.type !== "toolCall") throw new Error("Expected tool call");
-				Object.assign(
-					entry.block,
-					parseToolCallArguments(
-						entry.json || (typeof part.input === "string" ? part.input : JSON.stringify(part.input)),
-					),
-				);
+				// A Responses call is closed by its `output_item.done`, whose arguments are final; elsewhere the
+				// streamed text is the raw record (the SDK's input may be re-serialized).
+				const final = typeof part.input === "string" ? part.input : JSON.stringify(part.input);
+				const json = output.api.endsWith("responses") && typeof part.input === "string" ? final : entry.json || final;
+				Object.assign(entry.block, parseToolCallArguments(json));
 				metadata(entry.block, part.providerMetadata);
 				stream.push({ type: "toolcall_end", contentIndex: entry.index, toolCall: entry.block, partial: output });
 				break;

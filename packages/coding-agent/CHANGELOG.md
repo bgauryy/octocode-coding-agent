@@ -166,6 +166,12 @@ Entries are shown once by `octocode` after an update and on demand with `/change
 
 - Third-party dependencies use caret ranges and were updated to their newest same-major releases; the AI SDK family stays pinned to one matching set (an `@ai-sdk/openai` update dropped deferred tool declarations).
 
+### Memory
+
+- A prompt no longer adds saved notes, pinned or matching, and neither does reading or editing a file. Claiming a backlog item adds the notes about the files, folders and URLs it names or that share its specific words. `memory.recall` says where: `main` (default), `all` (also a subagent started with an item) or `off`.
+- `memory` search matches by meaning as well as words, takes files, folders and URLs in `paths`, and filters by `kind` and `pinned`.
+- A pinned note is listed first and keeps its line in MEMORY.md; it is no longer sent with each task. The setting `memory.subagentPinnedKind` is gone.
+
 ### More changes
 
 - A text or JSON run whose messages are all commands needs no provider: `octocode -p "/backlog"` (or `/realm`, `/archive`) prints its answer. A command whose model turn cannot start (`/plan add ...` with no model) exits `1`.

@@ -65,6 +65,7 @@ export async function customModelsFiles(
 		path,
 		load: project?.trusted === true && (origin === "Octocode" || piEnabled),
 	});
+	const firstPiProject = projectFiles.find((f) => f.origin === "Pi");
 	const lists: Entry[] = [
 		...projectFiles
 			.filter((f) => f.origin === "Octocode" && (f === projectFiles[0] || existsSync(f.path)))
@@ -80,7 +81,9 @@ export async function customModelsFiles(
 					},
 				]
 			: []),
-		...projectFiles.filter((f) => f.origin === "Pi").map((f) => projectEntry(f.path, f.origin)),
+		...projectFiles
+			.filter((f) => f.origin === "Pi" && (f === firstPiProject || existsSync(f.path)))
+			.map((f) => projectEntry(f.path, f.origin)),
 		...locations.piDirs.map((dir) => ({
 			origin: "Pi" as const,
 			scope: "global" as const,

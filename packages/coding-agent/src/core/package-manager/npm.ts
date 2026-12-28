@@ -64,7 +64,7 @@ export function getGitDependencyInstallArgs(host: PackageManagerHost): string[] 
 				"--ignore-scripts",
 			];
 		case "npm":
-			return ["install", "--omit=dev", "--legacy-peer-deps", "--ignore-scripts"];
+			return ["install", "--omit=dev", "--omit=peer", "--ignore-scripts"];
 		default:
 			return ["install", "--ignore-scripts"];
 	}
@@ -72,9 +72,7 @@ export function getGitDependencyInstallArgs(host: PackageManagerHost): string[] 
 
 export function getNpmInstallArgs(host: PackageManagerHost, specs: string[], installRoot: string): string[] {
 	const packageManagerName = getPackageManagerName(host);
-	// Disable peer dependency resolution for managed installs (npm's --legacy-peer-deps, and
-	// equivalent bun/pnpm settings) so package managers do not install or solve host-provided
-	// @octocodeai/octocode-* peers. Stale auto-installed host peers can otherwise block updates.
+	// Omit host-provided peers from disk while npm still validates their version constraints.
 	if (packageManagerName === "bun") {
 		return ["install", ...specs, "--cwd", installRoot, "--omit=peer", "--ignore-scripts"];
 	}
@@ -90,7 +88,7 @@ export function getNpmInstallArgs(host: PackageManagerHost, specs: string[], ins
 			"--ignore-scripts",
 		];
 	}
-	return ["install", ...specs, "--prefix", installRoot, "--legacy-peer-deps", "--ignore-scripts"];
+	return ["install", ...specs, "--prefix", installRoot, "--omit=peer", "--ignore-scripts"];
 }
 
 export async function installNpm(
@@ -116,7 +114,7 @@ export async function uninstallNpm(host: PackageManagerHost, source: NpmSource, 
 	}
 	const args = ["uninstall", source.name, "--prefix", installRoot];
 	if (packageManagerName !== "pnpm") {
-		args.push("--legacy-peer-deps");
+		args.push("--omit=peer");
 	}
 	await runNpmCommand(host, args);
 }

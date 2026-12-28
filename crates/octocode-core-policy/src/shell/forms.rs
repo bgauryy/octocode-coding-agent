@@ -33,6 +33,15 @@ pub(crate) fn operands_of(words: &[Word]) -> Vec<Word> {
     operands
 }
 
+/// A shell's option cluster whose last letter takes the next word: `-o pipefail`, `-euo pipefail`, `+O extglob`.
+static OPTION_NAME_FOLLOWS: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^[-+][a-zA-Z]*[oO]$"));
+
+/// Whether the word after `word` is the value of a shell's own option, not its script.
+pub(crate) fn takes_option_name(word: &str) -> bool {
+    OPTION_NAME_FOLLOWS.is_match(word)
+}
+
 static SCRIPT_FLAG: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^-[a-zA-Z]*c$"));
 
 /// The script after `-c` (also `-lc`, `-ec`), when it is a plain literal.
@@ -75,10 +84,14 @@ pub(crate) fn git_command(rest: &[Word]) -> (Word, Vec<Word>) {
 }
 
 static GIT_CONFIG_READS: LazyLock<Regex> = LazyLock::new(|| {
-    static_regex(r"^(?:-l|--list|--get(?:-all|-regexp|-urlmatch|-color(?:bool)?)?|--show-(?:origin|scope)|--name-only|--type=.*|-z|--null)$")
+    static_regex(
+        r"^(?:-l|--list|--get(?:-all|-regexp|-urlmatch|-color(?:bool)?)?|--show-(?:origin|scope)|--name-only|--type=.*|-z|--null)$",
+    )
 });
 static GIT_CONFIG_WRITE_FLAGS: LazyLock<Regex> = LazyLock::new(|| {
-    static_regex(r"^(?:--(?:unset|unset-all|add|replace-all|edit|remove-section|rename-section)|-e)$")
+    static_regex(
+        r"^(?:--(?:unset|unset-all|add|replace-all|edit|remove-section|rename-section)|-e)$",
+    )
 });
 
 fn re_matches(re: &LazyLock<Regex>, word: &Word) -> bool {
@@ -123,8 +136,7 @@ pub(crate) fn scripted_files(words: &[Word], script_option: &Regex) -> Vec<Word>
     }
 }
 
-static AWK_NAME: LazyLock<Regex> =
-    LazyLock::new(|| static_regex(r"awk$|^g?awk-[0-9.]+$|^mawk-"));
+static AWK_NAME: LazyLock<Regex> = LazyLock::new(|| static_regex(r"awk$|^g?awk-[0-9.]+$|^mawk-"));
 
 /// The words of an awk call, or `None` when `name` runs no awk.
 pub(crate) fn awk_words<'a>(name: &str, rest: &'a [Word]) -> Option<&'a [Word]> {
@@ -282,6 +294,7 @@ static NODE_CODE_FLAG: LazyLock<Regex> =
 pub(crate) fn touch_static_regexes() {
     let _ = (
         &*SCRIPT_FLAG,
+        &*OPTION_NAME_FOLLOWS,
         &*GIT_CONFIG_READS,
         &*GIT_CONFIG_WRITE_FLAGS,
         &*AWK_NAME,

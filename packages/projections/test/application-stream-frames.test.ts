@@ -166,3 +166,64 @@ describe("ApplicationStream event reducers", () => {
 		expect(stream.snapshot?.receipts).toEqual([{ id: "r", status: "failed", message: "no" }]);
 	});
 });
+
+it("retires an aborted reply without a final frame and ignores stale settlement", () => {
+	const stream = started({
+		...base,
+		streaming: true,
+		runId: "old",
+		messages: [{ ...base.messages[0], status: "streaming" }],
+	});
+	expect(stream.accept(event(1, { type: "run.settled", runId: "old", aborted: true }))).toBe("applied");
+	stream.accept(event(2, { type: "run.started", runId: "next" }));
+	stream.accept(event(3, { type: "run.settled", runId: "old", aborted: true }));
+	expect(stream.snapshot?.messages[0]).toMatchObject({ complete: true, status: "aborted", text: "Hello" });
+	expect(stream.snapshot?.runId).toBe("next");
+	stream.accept(
+		event(4, {
+			type: "message.completed",
+			message: { ...base.messages[0], text: "late", complete: true, status: "completed" },
+		}),
+	);
+	expect(stream.snapshot?.messages[0]).toMatchObject({ status: "aborted", text: "late" });
+});
+
+it("keeps earlier partials still after a reset and preserves an abort through a reconnect", () => {
+	const partial = { ...base.messages[0], status: "streaming" as const };
+	const stream = started({ ...base, streaming: true, runId: "r", messages: [partial] });
+	stream.accept(event(1, { type: "run.settled", runId: "r", aborted: true }));
+	const next = {
+		...base,
+		streaming: true,
+		runId: "new",
+		messages: [partial, { ...partial, id: "older" }, { ...partial, id: "live" }],
+	};
+	expect(stream.accept(frame(2, { type: "snapshot", snapshot: next }))).toBe("applied");
+	expect(stream.snapshot?.messages.map((m) => m.status)).toEqual(["aborted", "interrupted", "streaming"]);
+	expect(
+		stream.accept(frame(3, { type: "snapshot", snapshot: { ...base, messages: [{ ...partial, id: "other" }] } })),
+	).toBe("applied");
+	expect(stream.snapshot?.messages[0]).toMatchObject({ complete: true, status: "interrupted" });
+});
+
+it.each([
+	["failed", "failed", "error"],
+	["truncated", "interrupted", "length"],
+	["completed", "interrupted", undefined],
+])("retains the partial and records a %s outcome without a final message", (outcome, status, stopReason) => {
+	const stream = started({ ...base, streaming: true, runId: "r" });
+	expect(
+		stream.accept(
+			event(1, {
+				type: "run.settled",
+				runId: "r",
+				aborted: false,
+				outcome: { status: outcome, errorMessage: "provider failure" },
+			}),
+		),
+	).toBe("applied");
+	const message = stream.snapshot?.messages[0];
+	expect(message).toMatchObject({ complete: true, status, text: "Hello" });
+	expect(message?.stopReason).toBe(stopReason);
+	if (outcome === "failed") expect(message?.errorMessage).toBe("provider failure");
+});

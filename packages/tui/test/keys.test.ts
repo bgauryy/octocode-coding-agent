@@ -510,12 +510,12 @@ describe("matchesKey", () => {
 			assert.strictEqual(matchesKey("\x1bp", "up"), false);
 		});
 
-		it("should match rxvt modifier sequences", () => {
-			assert.strictEqual(matchesKey("\x1b[a", "shift+up"), true);
-			assert.strictEqual(matchesKey("\x1bOa", "ctrl+up"), true);
-			assert.strictEqual(matchesKey("\x1b[2$", "shift+insert"), true);
-			assert.strictEqual(matchesKey("\x1b[2^", "ctrl+insert"), true);
-			assert.strictEqual(matchesKey("\x1b[7$", "shift+home"), true);
+		it("rejects retired rxvt modifier sequences", () => {
+			assert.strictEqual(matchesKey("\x1b[a", "shift+up"), false);
+			assert.strictEqual(matchesKey("\x1bOa", "ctrl+up"), false);
+			assert.strictEqual(matchesKey("\x1b[2$", "shift+insert"), false);
+			assert.strictEqual(matchesKey("\x1b[2^", "ctrl+insert"), false);
+			assert.strictEqual(matchesKey("\x1b[7$", "shift+home"), false);
 		});
 	});
 });
@@ -632,12 +632,12 @@ describe("parseKey", () => {
 			assert.strictEqual(parseKey("\x1bOP"), "f1");
 			assert.strictEqual(parseKey("\x1b[24~"), "f12");
 			assert.strictEqual(parseKey("\x1b[E"), "clear");
-			assert.strictEqual(parseKey("\x1b[2^"), "ctrl+insert");
+			assert.strictEqual(parseKey("\x1b[2^"), undefined);
 			assert.strictEqual(parseKey("\x1bp"), "alt+up");
 		});
 
-		it("should parse double bracket pageUp", () => {
-			assert.strictEqual(parseKey("\x1b[[5~"), "pageUp");
+		it("ignores double bracket pageUp", () => {
+			assert.strictEqual(parseKey("\x1b[[5~"), undefined);
 		});
 	});
 });

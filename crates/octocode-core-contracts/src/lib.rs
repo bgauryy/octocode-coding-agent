@@ -33,7 +33,7 @@ mod tests {
     use crate::messages::{AgentMessage, ModelEndpointConfig, QueueDrainMode, TokenUsage};
     use crate::rpc::{
         CacheFacts, CacheStartConfig, LoopTexts, PoolCommand, PoolEvent, PrefixMove,
-        PrefixStaggerConfig, RunCapabilityLease, StartRunRequest,
+        PrefixStaggerConfig, StartRunRequest,
     };
     use crate::session::{CURRENT_SESSION_VERSION, SessionEntry, SessionHeader};
     use serde_json::json;
@@ -73,11 +73,7 @@ mod tests {
     -> Result<(), serde_json::Error> {
         let base = json!({
             "runId": "r-1",
-            "lease": {
-                "runId": "r-1", "agentId": "a", "cwd": "/tmp", "readOnly": true, "lean": false,
-                "hooks": "off", "permissionMode": "full", "permissionGrants": [],
-                "localResearchPreauthorized": true, "allowedScratchRoots": [], "allowedWriteRoots": []
-            },
+            "agentId": "a",
             "endpoint": { "model": "m", "provider": "p" },
             "hostModel": { "provider": "p", "id": "m", "api": "anthropic-messages" }
         });
@@ -104,11 +100,7 @@ mod tests {
     fn start_run_reads_the_host_model_extras() -> Result<(), serde_json::Error> {
         let mut start = json!({
             "runId": "r-1",
-            "lease": {
-                "runId": "r-1", "agentId": "a", "cwd": "/tmp", "readOnly": false, "lean": false,
-                "hooks": "off", "permissionMode": "full", "permissionGrants": [],
-                "localResearchPreauthorized": false, "allowedScratchRoots": [], "allowedWriteRoots": []
-            },
+            "agentId": "a",
             "endpoint": { "model": "m", "provider": "p" }
         });
         // The host's model is required: a request without it is refused, never run on a guessed api.
@@ -140,19 +132,7 @@ mod tests {
         let pool_cmd = PoolCommand::StartRun {
             run: Box::new(StartRunRequest {
                 run_id: "r-1".to_owned(),
-                lease: RunCapabilityLease {
-                    run_id: "r-1".to_owned(),
-                    agent_id: "researcher-01".to_owned(),
-                    cwd: "/tmp/repo".to_owned(),
-                    read_only: true,
-                    lean: false,
-                    hooks: "off".to_owned(),
-                    permission_mode: "full".to_owned(),
-                    permission_grants: vec![],
-                    local_research_preauthorized: true,
-                    allowed_scratch_roots: vec![],
-                    allowed_write_roots: vec![],
-                },
+                agent_id: "researcher-01".to_owned(),
                 endpoint: endpoint.clone(),
                 host_model: ModelRef {
                     provider: "anthropic".to_owned(),

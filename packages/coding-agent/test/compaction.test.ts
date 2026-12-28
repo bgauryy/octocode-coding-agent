@@ -336,6 +336,28 @@ describe("findCutPoint", () => {
 		}
 	});
 
+	it("does not split a finished turn when an entry without messages sits before the kept prompt", () => {
+		const finished = [
+			createMessageEntry(createUserMessage("Turn 1")),
+			createMessageEntry(createAssistantMessage("done 1")),
+			createMessageEntry(createUserMessage("Turn 2")),
+			createMessageEntry(createAssistantMessage("done 2")),
+		];
+		const silent = createThinkingLevelEntry("high");
+		const prompt = createMessageEntry(createUserMessage("x".repeat(8000)));
+		const entries: SessionEntry[] = [...finished, silent, prompt];
+
+		expect(findCutPoint(entries, 0, entries.length, 1000)).toEqual({
+			firstKeptEntryIndex: 4,
+			turnStartIndex: -1,
+			isSplitTurn: false,
+		});
+		const preparation = prepareCompaction(entries, { ...DEFAULT_COMPACTION_SETTINGS, keepRecentTokens: 1000 });
+		expect(preparation?.firstKeptEntryId).toBe(silent.id);
+		expect(preparation?.messagesToSummarize).toEqual(finished.map((entry) => entry.message));
+		expect(preparation?.turnPrefixMessages).toEqual([]);
+	});
+
 	it("should budget context-visible custom message entries", () => {
 		const entries: SessionEntry[] = [
 			createMessageEntry(createUserMessage("hi")),

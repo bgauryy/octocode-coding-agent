@@ -1,11 +1,13 @@
+import { raceWithAbortSignal } from "@octocodeai/octocode-common/abort";
 import { backlog as backlogQueries } from "../../../../db/src/api.ts";
 import type { FeatureContext } from "../../core/features/index.ts";
 import { harnessSource } from "../events/source.ts";
 import type { Backlog } from "./context.ts";
 import type { Item } from "./item.ts";
-import { qaItemContext } from "./qa-context.ts";
-import { applyReview, linkedPullRequest, type QaReviewer } from "./qa-gate.ts";
-import { qaVerification } from "./receipts.ts";
+import { dropTrees, readTrees } from "./qa-baseline.ts";
+import { applyReview, type QaReview, type QaReviewer } from "./qa-gate.ts";
+import { qaRequest } from "./qa-request.ts";
+import { reviewRunning } from "./review-marker.ts";
 import { oneWrite } from "./tool-support.ts";
 
 /** The topic a review owed because no reviewer could start is recorded under. */
@@ -31,67 +33,96 @@ export function recordUnavailable(backlog: Backlog, item: Item, cause: string, s
 	);
 }
 
+/** What a review found wrong with an item that is already done, for the session that ran it. */
+export interface QaFinding {
+	ref: string;
+	title: string;
+	verdict: string;
+	/** The verdict and its findings, as the item's note has them. */
+	note: string;
+	/** The item version the review judged. */
+	version: number;
+	/** Whether the note is on the item: false when the item changed during the review. */
+	recorded: boolean;
+}
+
+/** A settled owed review: the line a `done` reply shows, and its finding when it is not Ready. */
+interface SettledReview {
+	line: string;
+	finding?: QaFinding;
+}
+
+/**
+ * Records the outcome of a review on the done item it judged (`reviewed`, as it was read then) and drops the trees kept
+ * for it. An item reopened, redone, or given another title or goal meanwhile is left as it is: the finding then only
+ * reaches the session.
+ */
+export async function settleReview(
+	backlog: Backlog,
+	reviewed: Item,
+	outcome: Exclude<QaReview, { unavailable: string }>,
+	cwd: string,
+	prefix = "",
+	signal?: AbortSignal,
+): Promise<{ recorded: boolean; finding?: QaFinding }> {
+	const note = `${prefix}${applyReview(outcome)}`;
+	const recorded = await oneWrite(() =>
+		backlog.store.transactionWhenReady(() => backlog.store.settleOwedReview(reviewed, note, backlog.actor), signal),
+	);
+	if (recorded) await dropTrees(cwd, reviewed.ref);
+	if (!("verdict" in outcome) || outcome.verdict.verdict === "Ready") return { recorded };
+	const { ref, title, version } = reviewed;
+	return { recorded, finding: { ref, title, verdict: outcome.verdict.verdict, note, version, recorded } };
+}
+
 /**
  * Called when a reviewer has just started and answered: reviews the items whose review is owed, oldest first and one at a
- * time (at most `OWED_PER_START`). Any verdict records the review on the item and clears the debt; one that is not Ready leaves
- * its findings open in the note and never moves the item. Stops at the first review that cannot run. Returns the lines to show the caller, empty when
- * nothing was owed.
+ * time (at most `OWED_PER_START`), passing over those `skip` names and those a session reviews now. Any verdict records
+ * the review on the item and clears the debt; one that is not Ready leaves its findings open in the note and never moves
+ * the item. Stops at the first review that cannot run. Returns what to show the caller, empty when nothing was owed.
  */
 export async function reviewOwed(
 	backlog: Backlog,
 	review: QaReviewer,
 	ctx: FeatureContext,
-	skip: string,
+	skip: (ref: string) => boolean,
 	signal?: AbortSignal,
-): Promise<string[]> {
+): Promise<SettledReview[]> {
 	const owed = backlogQueries
 		.owedReviewSeqs(backlog.store.agent.db, backlog.store.repo)
-		.map((seq) => `B${seq}`)
-		.filter((ref) => ref !== skip);
-	const lines: string[] = [];
-	for (const ref of owed.slice(0, OWED_PER_START)) {
+		.flatMap((seq) => (skip(`B${seq}`) ? [] : (backlog.store.get(seq) ?? [])))
+		.filter((item) => !reviewRunning(item, Date.now()));
+	const settled: SettledReview[] = [];
+	for (const { ref } of owed.slice(0, OWED_PER_START)) {
 		signal?.throwIfAborted();
 		const item = backlog.store.get(ref);
-		if (!item || item.state !== "done" || item.closed || item.completions.at(-1)?.qa !== "owed") continue;
-		const completion = item.completions.at(-1)!;
-		const outcome = await review(
-			{
-				ref: item.ref,
-				title: item.title,
-				goal: item.goal,
-				summary: completion.summary,
-				verification: qaVerification(completion.verification, completion.receipt),
-				...(completion.receipt ? { receipt: completion.receipt } : {}),
-				files: completion.files.map((file) => file.path),
-				pullRequest: linkedPullRequest(item.links),
-				context: qaItemContext(backlog.store, item),
-			},
-			ctx,
-			signal,
-		);
-		if (!("verdict" in outcome)) {
-			const why = "unavailable" in outcome ? outcome.unavailable : outcome.skipped;
-			lines.push(`${owed.length - lines.length} owed review(s), from ${item.ref}, still wait: ${why}`);
-			return lines;
-		}
-		const note = `Owed review, now run. ${applyReview(outcome)}`;
-		const word = outcome.verdict.verdict;
-		// Any verdict settles the debt on the reviewed version; one that is not Ready leaves its findings open in the note.
-		const applied = await oneWrite(() =>
-			backlog.store.transactionWhenReady(
-				() => backlog.store.settleOwedReview(item.ref, item.version, note, backlog.actor),
-				signal,
-			),
-		);
-		if (!applied) {
-			lines.push(`${item.ref}: changed during owed QA; the verdict was not applied. Review the current item.`);
-		} else if (word === "Ready") {
-			lines.push(`${item.ref}: owed QA review ran, Ready`);
-		} else {
-			lines.push(`${item.ref}: owed QA review ran, ${word}: the findings are open in its note`);
+		const completion = item?.completions.at(-1);
+		if (!item || item.state !== "done" || item.closed || completion?.qa !== "owed") continue;
+		if (skip(ref) || reviewRunning(item, Date.now())) continue;
+		await backlog.store.startReview(item, signal);
+		let verdict: string | undefined;
+		try {
+			const request = qaRequest(backlog, item, completion, await readTrees(ctx.cwd, ref));
+			const outcome = await raceWithAbortSignal(review(request, ctx, signal), signal);
+			if (!("verdict" in outcome)) {
+				const why = "unavailable" in outcome ? outcome.unavailable : outcome.skipped;
+				settled.push({ line: `${owed.length - settled.length} owed review(s), from ${ref}, still wait: ${why}` });
+				return settled;
+			}
+			verdict = outcome.verdict.verdict;
+			const result = await settleReview(backlog, item, outcome, ctx.cwd, "Owed review, now run. ", signal);
+			settled.push({ line: owedLine(ref, verdict, result.recorded), finding: result.finding });
+		} finally {
+			await backlog.store.endReview(item, verdict);
 		}
 	}
 	if (owed.length > OWED_PER_START)
-		lines.push(`${owed.length - OWED_PER_START} more owed review(s) wait for the next reviewer start.`);
-	return lines;
+		settled.push({ line: `${owed.length - OWED_PER_START} more owed review(s) wait for the next reviewer start.` });
+	return settled;
+}
+
+function owedLine(ref: string, verdict: string, recorded: boolean): string {
+	if (!recorded) return `${ref}: changed during owed QA; the verdict was not applied. Review the current item.`;
+	if (verdict === "Ready") return `${ref}: owed QA review ran, Ready`;
+	return `${ref}: owed QA review ran, ${verdict}: the findings are open in its note`;
 }

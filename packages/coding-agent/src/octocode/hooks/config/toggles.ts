@@ -13,9 +13,13 @@ import { HOOK_EVENTS, type HookEvent } from "../catalog.ts";
 import type { HookConfig, HookHandler } from "../contracts.ts";
 import { hookIdentity } from "./calls.ts";
 
-/** The harness whose switch decides a handler: Claude Code or Codex for their own files; a plugin the user added is not. */
-const hookVendor = (hook: HookHandler): "claude" | "codex" | undefined =>
-	!hook.plugin && (hook.protocol === "claude" || hook.protocol === "codex") ? hook.protocol : undefined;
+/** The harness whose switch decides a handler: Claude Code, Codex, or Pi for their own files; a plugin the user added is not. */
+const hookVendor = (hook: HookHandler): "claude" | "codex" | "pi" | undefined => {
+	if (hook.plugin) return undefined;
+	if (hook.protocol === "claude" || hook.protocol === "codex") return hook.protocol;
+	if (/(?:^|[\\/])\.pi[\\/]/.test(hook.source)) return "pi";
+	return undefined;
+};
 
 /**
  * The toggle IDs that decide one handler, most specific first: the handler, its file, its host profile, then for a

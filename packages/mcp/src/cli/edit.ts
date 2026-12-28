@@ -51,7 +51,6 @@ export function parseMcpAddArgs(
 			"oauth-client-id": "value",
 			"oauth-client-secret": "value",
 			"oauth-callback-port": "value",
-			"oauth-client-name": "value",
 			exposure: "value",
 			description: "value",
 		},
@@ -71,14 +70,7 @@ export function parseMcpAddArgs(
 		return typeof found === "string" ? found : undefined;
 	};
 	const exposure = value("exposure");
-	const httpOnly = [
-		"header",
-		"bearer-token-env-var",
-		"oauth-client-id",
-		"oauth-client-secret",
-		"oauth-callback-port",
-		"oauth-client-name",
-	];
+	const httpOnly = ["header", "bearer-token-env-var", "oauth-client-id", "oauth-client-secret", "oauth-callback-port"];
 	const stdioOnly = ["env", "cwd"];
 	const misplaced = (url === undefined ? httpOnly : stdioOnly).find(
 		(option) => values.has(option) || lists.has(option),
@@ -99,7 +91,6 @@ export function parseMcpAddArgs(
 			...(value("oauth-client-id") === undefined ? {} : { clientId: value("oauth-client-id") }),
 			...(value("oauth-client-secret") === undefined ? {} : { clientSecret: value("oauth-client-secret") }),
 			...(port === undefined ? {} : { callbackPort: Number(port) }),
-			...(value("oauth-client-name") === undefined ? {} : { clientName: value("oauth-client-name") }),
 		};
 		config = {
 			url,

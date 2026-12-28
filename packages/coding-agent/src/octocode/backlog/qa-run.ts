@@ -1,19 +1,18 @@
 import type { FeatureContext } from "../../core/features/index.ts";
 import type { Backlog } from "./context.ts";
 import type { Item } from "./item.ts";
-import { qaItemContext } from "./qa-context.ts";
 import {
 	applyReview,
-	linkedPullRequest,
 	type QaCoverage,
 	qaCoverage,
 	type QaMode,
+	type QaRequest,
 	type QaReview,
 	type QaReviewer,
 } from "./qa-gate.ts";
-import { readBaseline } from "./qa-baseline.ts";
+import { type QaTrees, readBaseline } from "./qa-baseline.ts";
 import { recordUnavailable, reviewOwed } from "./qa-owed.ts";
-import { qaVerification } from "./receipts.ts";
+import { qaRequest } from "./qa-request.ts";
 import { completionInput } from "./tool-arguments.ts";
 
 /**
@@ -54,8 +53,11 @@ export async function reviewBeforeDone(
 	review: QaReviewer,
 	ctx: FeatureContext,
 	signal?: AbortSignal,
-	/** `started`: a review of this completion already under way (a batch starts them ahead); `reviewing` is told when one is awaited. */
-	options: { started?: Promise<QaReview | undefined>; reviewing?: () => void } = {},
+	/**
+	 * `started`: a review of this completion already under way (a batch starts them ahead); `reviewing` is told when one is
+	 * awaited; `rerunOwed` takes over the reviews owed from earlier, which otherwise run here, before `done` returns.
+	 */
+	options: { started?: Promise<QaReview | undefined>; reviewing?: () => void; rerunOwed?: () => void } = {},
 ): Promise<DoneReview> {
 	const coverage = qaDecision(item, completion, mode);
 	if (!coverage.review) return { reason: coverage.reason };
@@ -70,7 +72,11 @@ export async function reviewBeforeDone(
 		// A reviewer that cannot start owes the review: the event says so for hooks and the web view; `done` goes on.
 		if ("unavailable" in outcome) await recordUnavailable(backlog, item, outcome.unavailable, signal);
 		// A reviewer that just answered proves one can start: the reviews owed from earlier outages run now.
-		const reran = "verdict" in outcome ? await reviewOwed(backlog, review, ctx, item.ref, signal) : [];
+		const reran: string[] = [];
+		if ("verdict" in outcome && options.rerunOwed) options.rerunOwed();
+		else if ("verdict" in outcome)
+			for (const { line } of await reviewOwed(backlog, review, ctx, (ref) => ref === item.ref, signal))
+				reran.push(line);
 		const note = applyReview(outcome);
 		return { note: reran.length ? `${note}\n${reran.join("\n")}` : note };
 	} finally {
@@ -79,7 +85,7 @@ export async function reviewBeforeDone(
 }
 
 /** What the gate decides for this completion (`qaCoverage`): a review, or the reason none runs. */
-function qaDecision(item: Item, completion: unknown, mode: QaMode): QaCoverage {
+export function qaDecision(item: Item, completion: unknown, mode: QaMode): QaCoverage {
 	if (completion === undefined) return { review: false, reason: "QA: not required (no completion)" };
 	const given = completionInput(completion);
 	return qaCoverage(
@@ -91,13 +97,11 @@ function qaDecision(item: Item, completion: unknown, mode: QaMode): QaCoverage {
 	);
 }
 
-/**
- * The completion as the holder gave it, when the gate covers this item's review;
- * undefined when it does not (a batch starts no review ahead for it).
- */
-export function coveredCompletion(item: Item, completion: unknown, mode: QaMode) {
-	if (!qaDecision(item, completion, mode).review) return undefined;
-	return completionInput(completion);
+/** The request for the review of `completion` as the holder gave it, its cited receipt resolved to facts. */
+export function completionRequest(backlog: Backlog, item: Item, completion: unknown, trees: QaTrees): QaRequest {
+	const { receipt: cited, ...given } = completionInput(completion);
+	const receipt = cited === undefined ? undefined : backlog.receipts?.(cited);
+	return qaRequest(backlog, item, { ...given, ...(receipt ? { receipt } : {}) }, trees);
 }
 
 /** Runs the review of a covered completion (undefined when the mode does not cover it); the item is not touched. */
@@ -110,24 +114,7 @@ export async function requestReview(
 	ctx: FeatureContext,
 	signal?: AbortSignal,
 ): Promise<QaReview | undefined> {
-	const given = coveredCompletion(item, completion, mode);
-	if (!given) return undefined;
-	const receipt = given.receipt === undefined ? undefined : backlog.receipts?.(given.receipt);
+	if (!qaDecision(item, completion, mode).review) return undefined;
 	const baseline = await readBaseline(ctx.cwd, item.ref);
-	return review(
-		{
-			ref: item.ref,
-			title: item.title,
-			goal: item.goal,
-			summary: given.summary,
-			verification: qaVerification(given.verification, receipt),
-			...(receipt ? { receipt } : {}),
-			files: given.files.map((file) => file.path),
-			pullRequest: linkedPullRequest(item.links),
-			context: qaItemContext(backlog.store, item),
-			...(baseline ? { baseline } : {}),
-		},
-		ctx,
-		signal,
-	);
+	return review(completionRequest(backlog, item, completion, baseline ? { baseline } : {}), ctx, signal);
 }

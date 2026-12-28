@@ -38,4 +38,4 @@ Run the test runner's file directly from `node_modules`, not through `npx` or a 
 
 - `node --stack-trace-limit=50` lengthens stack traces; `--enable-source-maps` maps built files back to sources.
 - `node --trace-uncaught` prints where an uncaught non-error value was thrown; `--trace-warnings` does the same for warnings, and `--unhandled-rejections=strict` turns a silent rejection into a crash.
-- A hang with an idle CPU is usually a promise that never settles or an open handle: `--timeout` shows where the main thread waits, and `process.getActiveResourcesInfo()` lists what keeps the process alive.
+- A hang with an idle CPU is usually a promise that never settles or an open handle: `node-break.mjs --timeout 10` shows where the main thread waits, and `process.getActiveResourcesInfo()` lists what keeps the process alive.

@@ -24,11 +24,16 @@ interface Link {
 	to: string;
 }
 
-/** Synchronous calls between two turns of the event loop: a large install holds the screen and input no longer. */
-const STEPS_PER_TURN = 200;
-let steps = 0;
+/**
+ * The longest run of synchronous calls between two turns of the event loop, in ms: a large install holds the screen and
+ * input no longer. Time, not a count of calls, since a call on a busy disk takes many times longer.
+ */
+const TURN_MS = 8;
+let turnStarted = 0;
 const breathe = async (): Promise<void> => {
-	if (++steps % STEPS_PER_TURN === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+	if (performance.now() - turnStarted < TURN_MS) return;
+	await new Promise<void>((resolve) => setImmediate(resolve));
+	turnStarted = performance.now();
 };
 
 const present = (file: string): boolean => lstatSync(file, { throwIfNoEntry: false }) !== undefined;

@@ -30,6 +30,6 @@ describe("workspace output contracts", () => {
 			],
 		});
 		store.getState().setFilter("attention");
-		expect(selectEvents(store.getState()).map((event) => event.id)).toEqual([2, 1]);
+		expect(selectEvents(store.getState()).map((event) => event.id)).toEqual([1, 2]);
 	});
 });

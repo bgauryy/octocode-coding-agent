@@ -299,10 +299,7 @@ mod tests {
         let paint = Paint {
             theme: &theme,
             screen_reader: false,
-            animate: false,
-            focused: true,
             wall_ms: 1_000.0,
-            done_since_ms: None,
         };
         let statuses: [StatusEntry; 0] = [];
         let lines = build(&paint, view, Some("main"), &statuses, width);
@@ -432,10 +429,7 @@ mod tests {
         let paint = Paint {
             theme: &theme,
             screen_reader: false,
-            animate: false,
-            focused: true,
             wall_ms: 1_000.0,
-            done_since_ms: None,
         };
         let statuses = [StatusEntry {
             key: "worktree".to_string(),

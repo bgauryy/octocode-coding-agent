@@ -1,14 +1,11 @@
 import { agentMessageDisplay } from "../../src/octocode/subagents/display.ts";
 import { animationClock } from "@octocodeai/octocode-tui";
 import { afterEach, describe, expect, it } from "vitest";
-import { KeybindingsManager } from "../../src/core/keybindings.ts";
-import { showAskDialog } from "./ask-dialog-helper.ts";
-import { tabMark } from "../../src/octocode/ask/dialog/marks.ts";
 import { registerAskUser } from "../../src/octocode/native/tools/ask-user/tool.ts";
 import { agentState } from "../../src/octocode/subagents/render-state.ts";
 import { renderAgentCall, renderAgentResult } from "../../src/octocode/subagents/render.ts";
 import type { RunDetails } from "../../src/octocode/subagents/run-types.ts";
-import { fakeCtx, fakeHost } from "./fake-host.ts";
+import { fakeHost } from "./fake-host.ts";
 
 /** Colours show as tags, so a mark's colour role is visible: `<warning>◐`. */
 const tagged = {
@@ -62,54 +59,6 @@ describe("waiting on you: the ask tool", () => {
 	});
 });
 
-describe("waiting on you: the question dialog tabs", () => {
-	const questions = [
-		{ question: "Which scope?", header: "Scope", options: [{ label: "Small" }, { label: "Large" }] },
-		{ question: "Which extras?", header: "Extras", options: [{ label: "Docs" }] },
-	];
-	const tui = { requestRender: () => undefined, terminal: { rows: 40, columns: 100 } };
-
-	it("marks an unanswered tab ⏺ and an answered one ✓, and never moves", async () => {
-		animationClock.setReducedMotion(false);
-		const frames: string[] = [];
-		const running: boolean[] = [];
-		const ctx = fakeCtx({
-			cwd: process.cwd(),
-			ui: {
-				custom: (factory: (...args: unknown[]) => any) =>
-					new Promise((resolve) => {
-						const dialog = factory(tui, tagged, new KeybindingsManager(), resolve);
-						frames.push(dialog.render(80).join("\n"));
-						running.push(animationClock.isRunning());
-						dialog.handleInput("\r"); // Scope: Small
-						frames.push(dialog.render(80).join("\n"));
-						dialog.handleInput("\r"); // Extras: Docs → Submit tab
-						frames.push(dialog.render(80).join("\n"));
-						running.push(animationClock.isRunning());
-						dialog.dispose();
-						resolve([]);
-					}),
-			},
-		});
-		await showAskDialog(ctx, questions);
-		expect(frames[0]).toContain("<warning>◇<text> Scope");
-		expect(frames[1]).toContain("<success>✓");
-		expect(frames[1]).toContain("<warning>◇<text> Extras");
-		expect(frames[2]).not.toContain("◇");
-		expect(frames[2]).not.toMatch(/[■□]/);
-		// The tab mark holds still: the dialog never holds the clock.
-		expect(running).toEqual([false, false]);
-	});
-
-	it("draws the same still marks with motion on or reduced", () => {
-		for (const reduced of [false, true]) {
-			animationClock.setReducedMotion(reduced);
-			expect(tabMark(tagged, false)).toBe("<warning>◇");
-			expect(tabMark(tagged, true)).toBe("<success>✓");
-		}
-	});
-});
-
 describe("agent rows", () => {
 	const details = (extra: Partial<RunDetails> = {}): RunDetails => ({
 		id: "general-0001",
@@ -150,7 +99,7 @@ describe("agent rows", () => {
 			tagged,
 			working,
 		);
-		expect(call(working)).toContain("<accent>◐");
+		expect(call(working)).toContain("<running>◐");
 		const asking = row({ isPartial: true, executionStarted: true });
 		renderAgentResult(
 			{ content, details: details({ status: "running", waiting: true }) },

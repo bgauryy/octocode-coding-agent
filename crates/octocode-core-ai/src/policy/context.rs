@@ -352,6 +352,9 @@ pub fn plan_cut(facts: &CutFacts) -> Result<CutPlan, String> {
         cut += 1;
     }
 
+    // Judged before the boundary moves back over entries without messages: those start no turn, and a finished turn
+    // before them is not split.
+    let starts_turn = entries[cut].is_turn_start();
     while cut > 0 {
         let previous = &entries[cut - 1];
         if previous.compaction || previous.messages > 0 {
@@ -359,7 +362,6 @@ pub fn plan_cut(facts: &CutFacts) -> Result<CutPlan, String> {
         }
         cut -= 1;
     }
-    let starts_turn = entries[cut].is_turn_start();
     let turn_start = if starts_turn {
         -1
     } else {

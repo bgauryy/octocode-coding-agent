@@ -20,7 +20,7 @@ export type { PeerBindSession, PeerLease, PeerLeaseOptions } from "./peer-lease-
 export const PEER_APPLICATION_ID = 1329678147;
 /** The `user_version` the package creates, and the package release that creates it (a contract test follows both). */
 export const PEER_SCHEMA_VERSION = 1;
-export const PEER_PACKAGE_VERSION = "0.1.0";
+export const PEER_PACKAGE_VERSION = "0.2.0";
 export const PEER_AUTOBIND_ENV = "OCTOCODE_PEER_AUTOBIND";
 const PEER_SESSION_TTL_MS = 300_000;
 const PEER_BIND_RENEW_MS = 60_000;

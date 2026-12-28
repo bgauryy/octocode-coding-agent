@@ -1018,7 +1018,7 @@
       "items": {
         "type": "string"
       },
-      "description": "Provider ids turned off in /providers. Their models leave the model selector, cycling and subagent routing; saved credentials stay. Global only."
+      "description": "Provider ids turned off in /providers. Their models leave cycling and subagent routing; the model selector marks them off, and picking one turns the provider on; saved credentials stay. Global only."
     },
     "hiddenModels": {
       "type": "object",
@@ -1740,7 +1740,7 @@
               "const": "all"
             }
           ],
-          "description": "Before each prompt, add pinned and word-matched notes from the notes database: \"off\" never, \"main\" in the main session only, \"all\" in subagents too. OCTOCODE_MEMORY_AUTO=0 turns it off for the process.",
+          "description": "When a backlog item is claimed, add the saved notes that match it to the reply: \"off\" never, \"main\" in the main session only, \"all\" also when a subagent starts with an item. A prompt never adds notes; the memory tool searches them. OCTOCODE_MEMORY_AUTO=0 turns it off for the process.",
           "default": "main"
         },
         "reflection": {
@@ -1750,43 +1750,13 @@
         },
         "embeddings": {
           "type": "boolean",
-          "description": "Recall by meaning as well as words: a small local model embeds history, notes and backlog items in the background, and archive searches add the nearest ones. The runtime ships with Octocode and the model (34 MB) downloads once in the background; offline, unsupported or off, recall uses words only.",
+          "description": "Recall by meaning as well as words: a small local model embeds history, notes and backlog items in the background, and archive and memory searches add the nearest ones. The runtime ships with Octocode and the model (34 MB) downloads once in the background; offline, unsupported or off, recall uses words only.",
           "default": true
         },
         "embeddingModel": {
           "type": "string",
           "description": "The Hugging Face feature-extraction model that embeds text for recall; it needs an int8 ONNX file at `onnx/model_quantized.onnx`. Its query and passage prefixes and pooling follow its model family. `/memory embeddings models` lists the recommended ones. Vectors of another model are ignored, so a change re-embeds in the background.",
           "default": "Snowflake/snowflake-arctic-embed-s"
-        },
-        "subagentPinnedKind": {
-          "anyOf": [
-            {
-              "type": "string",
-              "const": "preference"
-            },
-            {
-              "type": "string",
-              "const": "fact"
-            },
-            {
-              "type": "string",
-              "const": "decision"
-            },
-            {
-              "type": "string",
-              "const": "gotcha"
-            },
-            {
-              "type": "string",
-              "const": "procedure"
-            },
-            {
-              "type": "string",
-              "const": "reference"
-            }
-          ],
-          "description": "The one kind of pinned note a subagent's recall includes (with recall \"all\"); pinned notes of other kinds stay out of its prompt. The main session always gets every pinned kind.",
-          "default": "preference"
         }
       },
       "additionalProperties": false
@@ -1852,7 +1822,7 @@
               "const": "off"
             }
           ],
-          "description": "Which items a small reviewer model checks before `backlog done` completes them. `important`: p0 and p1 features and bugs. `all`: every item except epics. `off`: none. A reviewer that finds a defect returns the item to ongoing, or to the backlog when evidence is missing, with its findings noted; without a priced small model the item completes with a note. Each review costs a small-model run.",
+          "description": "Which items a small reviewer model checks when `backlog done` completes them. `important`: p0 and p1 features and bugs. `all`: every item except epics. `off`: none. The review never blocks the completion: it runs in the background, except for p0 items and print or JSON runs, where `done` waits for it. Findings are noted on the item and told to the agent; without a priced small model the review stays owed. Each review costs a small-model run.",
           "default": "important"
         },
         "compactOnDone": {

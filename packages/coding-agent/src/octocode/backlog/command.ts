@@ -40,7 +40,7 @@ export function backlogCommand(api: FeatureSetup, deps: CommandDeps): Subcommand
 	const doHtml = async (ctx: CommandContext, backlog: Backlog): Promise<void> => {
 		let file: string;
 		try {
-			file = exportBacklogHtml(backlog, ctx.cwd);
+			file = await exportBacklogHtml(backlog, ctx.cwd);
 		} catch (error) {
 			return say(ctx, `HTML export failed: ${errorMessage(error)}`, "error");
 		}

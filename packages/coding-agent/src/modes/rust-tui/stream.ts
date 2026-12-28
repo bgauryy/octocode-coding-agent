@@ -6,6 +6,7 @@
  */
 
 import type { ApplicationConnection, ApplicationFrame } from "@octocodeai/octocode-contracts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { AgentSession } from "../../core/agent-session.ts";
 import { getApplicationPort } from "../../core/application/index.ts";
 import { isFatalHostError } from "../../core/boundary-recovery.ts";
@@ -28,6 +29,7 @@ export class ClientStream {
 	private connection: ApplicationConnection | undefined;
 	private generation = 0;
 	private readonly ports: StreamPorts;
+	private readonly reportedRendererErrors = new Set<string>();
 
 	constructor(ports: StreamPorts) {
 		this.ports = ports;
@@ -52,7 +54,19 @@ export class ClientStream {
 				for await (const frame of connection) {
 					if (generation !== this.generation || this.ports.closed()) break;
 					try {
-						await this.ports.write(renderFrameMessages(frame, (type) => session.featureHost.getMessageRenderer(type)));
+						await this.ports.write(
+							renderFrameMessages(
+								frame,
+								(type) => session.featureHost.getMessageRenderer(type),
+								(customType, error) => {
+									if (this.reportedRendererErrors.has(customType)) return;
+									this.reportedRendererErrors.add(customType);
+									this.ports.fault?.(
+										new Error(`Custom message renderer "${customType}" failed: ${errorMessage(error)}`),
+									);
+								},
+							),
+						);
 					} catch (error) {
 						if (error instanceof TransportClosedError || this.ports.closed() || isFatalHostError(error)) throw error;
 						if (!this.ports.fault) throw error;

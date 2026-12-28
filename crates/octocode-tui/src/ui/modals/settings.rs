@@ -437,11 +437,10 @@ impl PickSource for SettingsSource {
         // Tab: the other settings file, listed as it holds its rows (`handleInput`). The search and the row stay.
         if store.keymap.is(cmd::TAB, key) {
             self.scope = self.scope.other();
-            return Some(vec![Action::Send(match self.scope {
-                Scope::Global => Outgoing::SettingsList,
-                Scope::Project => Outgoing::SettingsListAt {
-                    scope: self.scope.as_str().to_string(),
-                },
+            // The other file's rows replace the shown ones only when they arrive, so none are toggled under
+            // the wrong header.
+            return Some(vec![Action::Overlay(OverlayAction::FetchSettings {
+                project: matches!(self.scope, Scope::Project),
             })]);
         }
         // Space changes the row only when nothing is typed; with a query it is part of the search.
@@ -883,8 +882,8 @@ mod tests {
         );
         assert_eq!(
             actions(layer.handle_key(&key(KeyCode::Tab), &store)),
-            vec![Action::Send(Outgoing::SettingsListAt {
-                scope: "project".into()
+            vec![Action::Overlay(OverlayAction::FetchSettings {
+                project: true
             })]
         );
         assert!(
@@ -908,7 +907,9 @@ mod tests {
         );
         assert_eq!(
             actions(layer.handle_key(&key(KeyCode::Tab), &store)),
-            vec![Action::Send(Outgoing::SettingsList)]
+            vec![Action::Overlay(OverlayAction::FetchSettings {
+                project: false
+            })]
         );
     }
 

@@ -6,7 +6,7 @@ import type { ApplicationConnection, ApplicationFrame, ApplicationPort } from "@
 import { loadSqlite } from "../../../db/src/sqlite.ts";
 import { workspaces } from "../../../db/src/api.ts";
 import { peerDbPath, peerRegistryDir } from "../../src/octocode/shared/home.ts";
-import { PEER_APPLICATION_ID, PeerLeases } from "../../src/octocode/team/peer-leases.ts";
+import { PEER_APPLICATION_ID, PEER_SCHEMA_VERSION, PeerLeases } from "../../src/octocode/team/peer-leases.ts";
 import { PEER_REGISTRY_VERSION } from "../../src/octocode/team/peer-registry.ts";
 import { Team } from "../../src/octocode/team/session.ts";
 import { TeamStore } from "../../src/octocode/team/store.ts";
@@ -45,7 +45,7 @@ describe("PeerLeases v7 schema, worktree scope, and per-DB bind tracking", () =>
 		const db = new DatabaseSync(dbFile);
 		db.exec(`
 			PRAGMA application_id = ${PEER_APPLICATION_ID};
-			PRAGMA user_version = 7;
+			PRAGMA user_version = ${PEER_SCHEMA_VERSION};
 			CREATE TABLE workspaces (workspace TEXT PRIMARY KEY, coordinationScope TEXT NOT NULL);
 			CREATE TABLE sessions (
 				id TEXT PRIMARY KEY,
@@ -121,7 +121,7 @@ describe("PeerLeases v7 schema, worktree scope, and per-DB bind tracking", () =>
 			const db = new DatabaseSync(file);
 			db.exec(`
 				PRAGMA application_id = ${PEER_APPLICATION_ID};
-				PRAGMA user_version = 7;
+				PRAGMA user_version = ${PEER_SCHEMA_VERSION};
 				CREATE TABLE workspaces (workspace TEXT PRIMARY KEY, coordinationScope TEXT NOT NULL);
 				CREATE TABLE sessions (
 					id TEXT PRIMARY KEY, workspace TEXT NOT NULL, name TEXT NOT NULL,

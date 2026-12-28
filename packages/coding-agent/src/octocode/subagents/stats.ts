@@ -103,7 +103,7 @@ const costOf = (run: Run): number =>
  */
 function outcomeOf(details: Record<string, unknown>): { outcome: StatsOutcome; named: boolean; trailing: boolean } {
 	const word = REPORT_STATUSES.find((status) => status === details.outcome);
-	const trailing = Boolean(word) && details.outcomeSource === "last";
+	const trailing = Boolean(word) && (details.outcomeSource === "last" || details.outcomeSource === "lead-in");
 	if (word) return { outcome: word, named: !trailing && details.outcomeSource !== "asked", trailing };
 	return { outcome: details.status === "failed" ? "failed" : "unknown", named: false, trailing: false };
 }

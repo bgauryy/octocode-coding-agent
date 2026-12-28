@@ -22,6 +22,10 @@ describe("turn line", () => {
 		expect(turnLineText({ ms: 52_000, tools: 7, agents: 3, cost: 4.123, cache: 61 })).toBe(
 			"✻ Worked 52s · 7 tools · 3 agents · ≈$4.12 · cache 61%",
 		);
+		expect(turnLineText({ ms: 52_000, tools: 7, cache: 79 })).toBe("✻ Worked 52s · 7 tools · cache 79%");
+		expect(turnLineText({ ms: 52_000, tools: 7, cache: 80 })).toBe("✻ Worked 52s · 7 tools");
+		expect(turnLineText({ state: "done", ms: 5_000, open: ["B1"] })).toBe("● Done 5s · 1 item still open");
+		expect(turnLineText({ state: "done", ms: 5_000, open: ["B1", "B2", 3] })).toBe("● Done 5s · 2 items still open");
 		expect(turnLineText({ ms: 5_000, tools: 0, agents: 1, cost: 0.004 })).toBe("✻ Worked 5s · 1 agent · ≈$<0.01");
 		expect(turnLineText({ ms: 5_000, tools: 2, agents: 0, cost: 0, cache: 0, unpriced: true })).toBe(
 			"✻ Worked 5s · 2 tools",

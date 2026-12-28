@@ -20,8 +20,8 @@ export class LateReports {
 	private taking: Promise<void> | undefined;
 	private generation = 0;
 
-	private readonly runs: AgentRuns;
-	constructor(runs: AgentRuns) {
+	private readonly runs: Pick<AgentRuns, "reports">;
+	constructor(runs: Pick<AgentRuns, "reports">) {
 		this.runs = runs;
 	}
 
@@ -53,6 +53,8 @@ export class LateReports {
 				await releasePendingReports(reports);
 				return;
 			}
+			// A stop may have been recorded since startup, even while the claims were being read.
+			if (reports.length) this.runs.reports.recorded();
 			for (const report of reports) this.runs.reports.add(report);
 		});
 		const settled = next

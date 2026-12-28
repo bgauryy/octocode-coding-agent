@@ -4,7 +4,8 @@ import { harnessSource, sourcedText } from "../events/source.ts";
 import { contentText } from "../shared/util.ts";
 import { type AnchorCheckBudget, extractQueryPathTokens, formatAnchorTags, newAnchorCheckBudget } from "./anchors.ts";
 import { isCandidate } from "./file/candidate-tags.ts";
-import { NOTE_CHARS, pinnedBudget, totalBudget } from "./limits.ts";
+import { NOTE_CHARS, totalBudget } from "./limits.ts";
+import { linkedNotes } from "./note-search.ts";
 import { quotedLine } from "./quoted-line.ts";
 import {
 	clearsFloor,
@@ -12,24 +13,20 @@ import {
 	MAX_QUERY_TERMS,
 	memoryLabel,
 	MIN_CONTENT_TERMS,
-	rareStems,
 	stem,
+	rareStems,
 	terms,
 } from "./query.ts";
-import {
-	type Memory,
-	type MemoryKind,
-	type MemoryStore,
-	memoryGetCall,
-	memoryTags,
-	type ScopeFilter,
-} from "./store.ts";
+import { type Memory, type MemoryStore, memoryGetCall, memoryTags, type ScopeFilter } from "./store.ts";
+import { isUrl } from "./urls.ts";
 import { asRecord, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { BranchIndex, type BranchSource } from "../shared/branch-index.ts";
 
 export const MEMORY_MESSAGE_TYPE = "octocode-memory";
-/** The `memory` tool's name, whose save results count as shown memories (`savedResult`). */
+/** The `memory` tool's name, whose save/get results count as shown memories (`savedResult`). */
 export const MEMORY_TOOL_NAME = "memory";
+/** Tool-result `details` key carrying the memories added to a backlog claim's reply. */
+export const RECALLED_TOOL_DETAILS = "recalledMemories";
 export const MEMORY_HEADER = renderPrompt("notices/memory-header.md", { again: false });
 /** The message text an injection is sent as: under the memory source's header. */
 export const memoryMessageText = (content: string): string => sourcedText(content, harnessSource("memory"));
@@ -41,11 +38,12 @@ const opensWhole = (text: string): boolean =>
 /** The header of a later injection, while one with the whole caveat is still in context (`headerInContext`). */
 export const MEMORY_HEADER_AGAIN = renderPrompt("notices/memory-header.md", { again: true });
 
-/** Characters of pinned memory lines per injection, and of the whole injected message (header and notes included), for a window of the floor size; `selectInjection` grows both with its `contextWindow`. */
-export const PINNED_BUDGET = pinnedBudget();
+/** Characters of the whole injected message (header included), for a window of the floor size; `selectInjection` grows it with its `contextWindow`. */
 export const TOTAL_BUDGET = totalBudget();
-/** Unseen pinned memories read per injection: more than the shortest lines that fit `PINNED_BUDGET`. */
-const PINNED_WINDOW = 50;
+/** Notes taken because of a file, folder or URL the subject names, so a broad folder leaves room for the notes its words find. */
+const PLACED_K = 3;
+/** Notes read per kind of place before the seen and hidden ones are skipped. */
+const PLACED_WINDOW = 50;
 /** Hits fetched per wanted one: the relevance filter drops some, so irrelevant top hits must not crowd out relevant lower ones. */
 const SEARCH_WINDOW = 3;
 /** A hit scoring below this share of the best hit is noise. */
@@ -61,10 +59,6 @@ export interface Injection {
 	titles: string[];
 	/** Each injected memory's scope, in `ids` order, for the recall notice. */
 	scopes: string[];
-	/** The searched notes came from the active item's goal, because the prompt named nothing. */
-	fromGoal?: true;
-	/** At least one search hit was sent in addition to any pins or session notes. */
-	matched?: true;
 	/** The session notes the message carries (`lead`). */
 	sessionNotes?: Array<{ id: number; version: number }>;
 }
@@ -141,7 +135,7 @@ function foldInjection(fold: InjectionFold, entry: unknown): void {
 		id: typeof entry.id === "string" ? entry.id : undefined,
 		content,
 		intact: true,
-		...(!saved && typeof details.recallKey === "string" ? { recallKey: details.recallKey } : {}),
+		...(typeof details.recallKey === "string" ? { recallKey: details.recallKey } : {}),
 		whole: !saved && opensWhole(content),
 		ids: list.flatMap((id, index): Array<[number, number | undefined]> =>
 			typeof id === "number" ? [[id, typeof updated[index] === "number" ? updated[index] : undefined]] : [],
@@ -156,9 +150,14 @@ function foldInjection(fold: InjectionFold, entry: unknown): void {
 function savedResult(entry: Record<string, unknown>): Record<string, unknown> | undefined {
 	if (entry.type !== "message") return undefined;
 	const message = asRecord(entry.message);
-	if (message.role !== "toolResult" || message.toolName !== MEMORY_TOOL_NAME || message.isError === true)
-		return undefined;
-	return Array.isArray(asRecord(message.details).updated) ? message : undefined;
+	if (message.role !== "toolResult" || message.isError === true) return undefined;
+	const details = asRecord(message.details);
+	if (message.toolName === MEMORY_TOOL_NAME && Array.isArray(details.updated)) return message;
+	const recalled = asRecord(details[RECALLED_TOOL_DETAILS]);
+	if (Array.isArray(recalled.ids) && Array.isArray(recalled.updated)) {
+		return { ...message, details: recalled };
+	}
+	return undefined;
 }
 
 /** The injections a compaction has not summarized away, oldest first. */
@@ -197,53 +196,54 @@ export function unchangedIds(
 	return new Set([...injected].flatMap(([id, at]) => (at === undefined || current.get(id) === at ? [id] : [])));
 }
 
-/** The content of the latest `octocode-memory` message in `entries`, for `/memory last`. */
-export function lastInjection(entries: readonly unknown[]): string | undefined {
-	for (let index = entries.length - 1; index >= 0; index--) {
-		const entry = entries[index];
-		if (isRecord(entry) && entry.type === "custom_message" && entry.customType === MEMORY_MESSAGE_TYPE)
-			return typeof entry.content === "string" ? entry.content : undefined;
+/** The latest notes added to the model's context in `entries`, by a claim's reply or an `octocode-memory` message, for `/memory last`. */
+export function lastInjection(entries: readonly unknown[]): { content: string; ids: number[] } | undefined {
+	for (const entry of entries.toReversed()) {
+		if (!isRecord(entry)) continue;
+		if (entry.type === "custom_message" && entry.customType === MEMORY_MESSAGE_TYPE)
+			return { content: contentText(entry.content), ids: noteIds(entry.details) };
+		const message = asRecord(entry.message);
+		const recalled = asRecord(message.details)[RECALLED_TOOL_DETAILS];
+		if (entry.type !== "message" || !isRecord(recalled)) continue;
+		const text = contentText(message.content);
+		const start = text.lastIndexOf(memoryMessageText("").trimEnd());
+		return { content: start < 0 ? text : text.slice(start), ids: noteIds(recalled) };
 	}
 	return undefined;
 }
 
-/** The memory ids of the injection `lastInjection` shows (empty when it recorded none). */
-export function lastInjectionIds(entries: readonly unknown[]): number[] {
-	for (let index = entries.length - 1; index >= 0; index--) {
-		const entry = entries[index];
-		if (isRecord(entry) && entry.type === "custom_message" && entry.customType === MEMORY_MESSAGE_TYPE) {
-			const ids = isRecord(entry.details) ? entry.details.ids : undefined;
-			return Array.isArray(ids) ? ids.filter((id): id is number => typeof id === "number") : [];
-		}
-	}
-	return [];
+function noteIds(details: unknown): number[] {
+	const { ids } = asRecord(details);
+	return Array.isArray(ids) ? ids.filter((id): id is number => typeof id === "number") : [];
 }
 
 /**
- * What to inject before a prompt: pinned memories (up to `pinnedBudget` chars; skipped with `pinned: false`, only
- * those of `pinnedKind` when it is set), then the top `topK` BM25 hits for the prompt's words of 3+ letters that clear the absolute floor (`clearsFloor`) and score at least
- * `RELATIVE_THRESHOLD` of the best such hit, the whole message (header and held-back note too) within `totalBudget`,
- * skipping `seen` ids. An empty `query` injects pinned memories only. Undefined when nothing
- * new qualifies. The first line is the caveat, whole unless `headerInContext` says an earlier injection still shows it.
+ * The notes to add when work on a subject starts: up to `PLACED_K` for the `places` it names, then `topK` BM25 hits
+ * shared by `query` and the `also` texts, each searched alone. A hit clears the absolute floor (`clearsFloor`) for its
+ * text's words of 3+ letters and scores at least `RELATIVE_THRESHOLD` of that text's best hit. `seen` ids are skipped
+ * and the whole message (header too) stays within `totalBudget`. Undefined when nothing new qualifies. The first line is
+ * the caveat, whole unless `headerInContext` says an earlier injection still shows it.
+ *
+ * Meaning is not used here: the nearest note to any text scores about as high as a fitting one, so unasked recall needs
+ * a shared word, file or URL. `memory search` (`note-search.ts`) adds meaning, where the agent judges the hits.
  */
 export function selectInjection(
 	store: MemoryStore,
 	options: {
 		query: string;
+		/** More texts about the same subject (an item's goal beside its title). */
+		also?: readonly string[];
+		/** Files, folders and URLs the subject names. */
+		places?: readonly string[];
 		scope: ScopeFilter;
 		seen: ReadonlySet<number>;
 		topK: number;
-		pinned?: boolean;
-		/** Only pinned memories of this kind are injected as pins and counted as held back; hits are not narrowed. */
-		pinnedKind?: MemoryKind;
 		/** The whole caveat is already in context (`headerInContext`): open with the short header. */
 		headerInContext?: boolean;
 		/** Session notes the model cannot see (`session-notes-inject.ts`): their lines come first, outside `TOTAL_BUDGET`, and the message is sent even when no memory qualifies. */
 		lead?: { lines: string[]; notes: Array<{ id: number; version: number }> };
 		now?: number;
-		/** The active item's goal: searched in place of a prompt with no content terms (a bare `continue`), never beside one. */
-		goal?: string;
-		/** The model's context window in tokens: the budgets grow with it (`limits.ts`); the line cut does not. */
+		/** The model's context window in tokens: the budget grows with it (`limits.ts`); the line cut does not. */
 		contextWindow?: number;
 		/** Workspace root for verifying file anchors on injected memories. */
 		cwd?: string;
@@ -257,103 +257,95 @@ export function selectInjection(
 	const updated: number[] = [];
 	const titles: string[] = [];
 	const scopes: string[] = [];
-	const pinnedMax = pinnedBudget(options.contextWindow);
 	const totalMax = totalBudget(options.contextWindow);
 	const lineMax = NOTE_CHARS;
 	const header = options.headerInContext === true ? MEMORY_HEADER_AGAIN : MEMORY_HEADER;
-	// The whole message counts toward `TOTAL_BUDGET`: the header, each line and its newline, and the held-back note.
+	// The whole message counts toward `TOTAL_BUDGET`: the header, and each line with its newline.
 	let used = header.length;
-	let pinnedUsed = 0;
-	const take = (memory: Memory, pinned: boolean, preloadedSources?: readonly string[]): boolean => {
-		if (options.seen.has(memory.id) || ids.includes(memory.id)) return false;
-		const anchors = preloadedSources ?? memory.sources ?? store.sourcesOf(memory);
+	/** A queued lesson candidate is checkpoint detail waiting for a pass, not a saved note (`file/candidate-tags.ts`). */
+	const take = (memory: Memory): boolean => {
+		if (options.seen.has(memory.id) || ids.includes(memory.id) || isCandidate(memory)) return false;
+		const anchors = memory.sources ?? store.sourcesOf(memory);
 		const line = injectedLine(memory, now, lineMax, anchors, rootCwd, anchorBudget);
 		if (used + line.length + 1 > totalMax) return false;
-		if (pinned && pinnedUsed + line.length + 1 > pinnedMax) return false;
 		lines.push(line);
 		ids.push(memory.id);
 		updated.push(memory.updatedAt);
 		titles.push(memory.title);
 		scopes.push(memory.scope);
 		used += line.length + 1;
-		if (pinned) pinnedUsed += line.length + 1;
 		return true;
 	};
-	// Pinned memories that do not fit wait for a later prompt; the model is told how many instead of meeting silence. Seen
-	// ones are left out of the listing, so each prompt reaches the next ones, and the count covers every one held back.
-	const exclude = new Set(options.seen);
-	let heldBack = 0;
-	if (options.pinned !== false) {
-		const unseen = {
-			pinnedOnly: true,
-			exclude: options.seen,
-			...(options.pinnedKind ? { kind: options.pinnedKind } : {}),
-		};
-		const pinnedList = store.list(options.scope, PINNED_WINDOW, unseen);
-		const pinnedSources =
-			typeof store.sourcesByMemories === "function" ? store.sourcesByMemories(pinnedList) : new Map<number, string[]>();
-		for (const memory of pinnedList) {
-			exclude.add(memory.id);
-			take(memory, true, pinnedSources.get(memory.id) ?? []);
+	/** Takes at most `limit` of `notes`, in order. */
+	const takeUpTo = (notes: Iterable<Memory>, limit: number): void => {
+		let added = 0;
+		for (const memory of notes) {
+			if (added >= limit) return;
+			if (take(memory)) added++;
 		}
-		heldBack = store.count(options.scope, unseen) - ids.length;
-	}
-	const note =
-		heldBack > 0 ? [renderPrompt("notices/memory-held-back.md", { count: heldBack, several: heldBack !== 1 })] : [];
-	for (const line of note) used += line.length + 1;
-	let rare = new Set<string>();
-	const contentOf = (text: string): string[] => {
-		const words = terms(text, MAX_QUERY_TERMS, MIN_TERM_LENGTH);
-		if (words.length === 0 || typeof store.documentFrequencies !== "function") return words;
-		const frequency = store.documentFrequencies(words, options.scope);
-		rare = rareStems(words, frequency);
-		return contentWords(words, frequency, store.count(options.scope));
 	};
-	let content = contentOf(options.query);
-	// An explicit path identifies a subject even when every word in it is short or common.
-	const fromGoal = content.length === 0 && !extractQueryPathTokens(options.query).length && !!options.goal;
-	const subject = fromGoal ? options.goal! : options.query;
-	if (fromGoal) content = contentOf(subject);
-	const specific = content.length >= MIN_CONTENT_TERMS;
-	const pathTokens = extractQueryPathTokens(subject);
-	const stems = new Set(content.map(stem));
-	const found =
-		specific || pathTokens.length > 0
-			? store.search(
-					specific ? content.join(" ") : "",
-					options.scope,
-					options.topK * SEARCH_WINDOW,
-					exclude,
-					now,
-					subject,
-				)
-			: [];
-	// A queued lesson candidate is checkpoint detail waiting for a pass, not a saved note (`file/candidate-tags.ts`).
-	const hits = found.filter(
-		(hit) =>
-			!isCandidate(hit) &&
-			// Even pins beyond PINNED_WINDOW cannot re-enter as hits and bypass their budget.
-			!(options.pinned !== false && hit.pinned && (!options.pinnedKind || hit.kind === options.pinnedKind)) &&
-			(hit.anchorMatched || (specific && clearsFloor(hit, stems, rare))),
-	);
-	const best = hits[0]?.score ?? 0;
-	let added = 0;
-	for (const hit of hits) {
-		if (added >= options.topK || hit.score < best * RELATIVE_THRESHOLD) break;
-		if (take(hit, false)) added++;
-	}
+	takeUpTo(placedNotes(store, options.places ?? [], options.scope, options.seen, now), PLACED_K);
+	const texts = [options.query, ...(options.also ?? [])].filter((text) => text.trim() !== "");
+	const share = Math.ceil(options.topK / Math.max(1, texts.length));
+	for (const text of texts)
+		takeUpTo(matchingNotes(store, text, share, { ...options, isTitle: text === options.query }, now), share);
 	const lead = options.lead ?? { lines: [], notes: [] };
 	if (ids.length === 0 && lead.lines.length === 0) return undefined;
 	return {
-		content: [header, ...lead.lines, ...lines, ...note].join("\n"),
+		content: [header, ...lead.lines, ...lines].join("\n"),
 		ids,
 		updated,
 		titles,
 		scopes,
-		...(added > 0 ? { matched: true as const } : {}),
-		...(fromGoal && added > 0 ? { fromGoal: true as const } : {}),
 		...(options.lead ? { sessionNotes: lead.notes } : {}),
 	};
+}
+
+/** The unseen notes about the files, folders and URLs in `places`: linked URLs first, then files, then files below a folder. */
+function placedNotes(
+	store: MemoryStore,
+	places: readonly string[],
+	scope: ScopeFilter,
+	seen: ReadonlySet<number>,
+	now: number,
+): Memory[] {
+	if (places.length === 0) return [];
+	const files = places.filter((place) => !isUrl(place));
+	const named = files.length > 0 ? store.search("", scope, PLACED_WINDOW, seen, now, files.join(" ")) : [];
+	return [
+		...linkedNotes(store, places.filter(isUrl), scope, PLACED_WINDOW),
+		...named.filter((hit) => hit.anchorMatched),
+		...store.belowFolders(files, scope, PLACED_WINDOW),
+	].filter((note) => !seen.has(note.id));
+}
+
+/** The unseen notes that match `text` by its content words or by a file it names, best first, without the noise far below the best. */
+function matchingNotes(
+	store: MemoryStore,
+	text: string,
+	wanted: number,
+	options: { scope: ScopeFilter; seen: ReadonlySet<number>; isTitle: boolean },
+	now: number,
+): Memory[] {
+	const { scope, seen, isTitle } = options;
+	const words = terms(text, MAX_QUERY_TERMS, MIN_TERM_LENGTH);
+	// Only a title's: a goal names many things in passing.
+	let rare = new Set<string>();
+	let content = words;
+	if (words.length > 0 && typeof store.documentFrequencies === "function") {
+		const frequency = store.documentFrequencies(words, scope);
+		content = contentWords(words, frequency, store.count(scope));
+		if (isTitle) rare = rareStems(content, frequency);
+	}
+	const specific = content.length >= MIN_CONTENT_TERMS;
+	// An explicit path identifies a subject even when every word in it is short or common.
+	if (!specific && extractQueryPathTokens(text).length === 0) return [];
+	const stems = new Set(content.map(stem));
+	const hits = store
+		.search(specific ? content.join(" ") : "", scope, wanted * SEARCH_WINDOW, seen, now, text)
+		.filter((hit) => hit.anchorMatched || (specific && clearsFloor(hit, stems, rare)));
+	const best = hits[0]?.score ?? 0;
+	return hits.filter((hit) => hit.score >= best * RELATIVE_THRESHOLD);
 }
 
 /**

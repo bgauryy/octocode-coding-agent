@@ -145,11 +145,16 @@ type FileQuery = {
 	content?: string;
 };
 
-const target = (query: FileQuery | undefined) =>
-	`${query?.type ?? "…"} ${query?.path ?? ""}${query?.movePath ? ` → ${query.movePath}` : ""}`;
-const describe = (query: FileQuery | undefined) => `${target(query)}${querySize(query)}`;
+/** `write a.ts`, `edit a.ts → b.ts`; under the title `Edit` an edit is its path alone. */
+const target = (query: FileQuery | undefined, title: string) => {
+	const verb = title === "Edit" && query?.type === "edit" ? "" : `${query?.type ?? "…"} `;
+	return `${verb}${query?.path ?? ""}${query?.movePath ? ` → ${query.movePath}` : ""}`;
+};
 
-/** `File(edit a.ts) · 2 edits` / per-file `+a -r` and the unified diff; failed changes listed with their message. */
+/**
+ * `File(edit a.ts) · 2 edits`, `Edit(a.ts) · 2 edits` / per-file `+a -r` and the unified diff; failed changes listed with
+ * their message.
+ */
 export function fileDisplay({
 	toolName,
 	args,
@@ -160,14 +165,15 @@ export function fileDisplay({
 	const locations = queries.flatMap((query) => (query.path ? [{ path: query.movePath ?? query.path }] : []));
 	// As `renderFileCall` draws one change, its size is meta, not summary.
 	const size = querySize(queries[0]).replace(/^ · /, "");
+	const title = toolName === "edit" ? "Edit" : "File";
 	const head: ToolDisplay = {
-		title: toolName === "edit" ? "Edit" : "File",
+		title,
 		...(queries.length === 1
-			? { summary: target(queries[0]), ...(size ? { meta: [size] } : {}) }
+			? { summary: target(queries[0], title), ...(size ? { meta: [size] } : {}) }
 			: queries.length > 1
 				? { summary: `${queries.length} changes` }
 				: {}),
-		...(queries.length > 1 ? { subjects: queries.map(describe) } : {}),
+		...(queries.length > 1 ? { subjects: queries.map((query) => `${target(query, title)}${querySize(query)}`) } : {}),
 		kind: "edit",
 		...(locations.length ? { locations } : {}),
 		blocks: [],

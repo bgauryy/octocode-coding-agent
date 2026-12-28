@@ -73,7 +73,7 @@ describe.runIf(hostRuns)("the one limit of hosted runs", () => {
 		const { faux, feature } = fauxModel();
 		const children: Array<{ prepared: PreparedChild; run: ChildRun }> = [];
 		for (let n = 0; n < 30; n++) {
-			const one = await prepareChild("lean", "lean");
+			const one = await prepareChild("lean", "lean", undefined, { id: `child-example-${n}` });
 			prepared.push(one);
 			children.push({ prepared: one, run: childRunOf(one) });
 		}

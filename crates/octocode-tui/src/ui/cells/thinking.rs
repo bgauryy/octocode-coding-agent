@@ -6,7 +6,7 @@
 //! `assistant-message.ts` L297-355, `reasoning-label.ts`.
 //!
 //! Visibility: the host's `hideThinkingBlock` flipped by Ctrl+T (`transcript.thinking_hidden`), overridden for a run
-//! the user clicked (`thinkingVisibilityOverrides`, keyed by message and run index, cleared by Ctrl+T as
+//! the user clicked (`thinkingVisibilityOverrides`, keyed by message and first visible block, cleared by Ctrl+T as
 //! `setHideThinkingBlock` clears its overrides): a message with two runs toggles one run at a time.
 
 use crate::ui::design::Stress as _;
@@ -40,8 +40,11 @@ pub fn finished_label(interrupted: bool, ms: Option<f64>) -> String {
     }
 }
 
-/// `app.thinking.toggle` hint of a hidden run.
+/// `app.thinking.toggle` hint of a hidden run; empty where the `▸` its row starts with says it all.
 pub fn reveal_hint(ctx: &Ctx<'_>) -> String {
+    if crate::ui::cells::notice::folds_are_marked(ctx) {
+        return String::new();
+    }
     expand_hint(ctx, "expand", cmd::THINKING_TOGGLE)
 }
 
@@ -65,7 +68,7 @@ fn tail(text: &str, max: usize) -> &str {
 
 /// What a run needs to draw. A run with no text draws nothing, so the caller skips it.
 pub struct Run<'a> {
-    /// The run's index among the message's shown runs (those with text), from 0: its click target and override key.
+    /// The run's index among the message's shown runs (those with text), from 0: its click target.
     pub index: usize,
     /// Block ids of the run (timing keys).
     pub ids: &'a [&'a str],
@@ -81,24 +84,47 @@ pub struct Run<'a> {
 
 /// How thinking run `run` of this cell shows: its own click choice, else the host's `hideThinkingBlock` as Ctrl+T
 /// flipped it, else automatic (an `active` run previews its last rows, a finished run folds to its header).
-pub fn view(cell: &Cell, run: usize, ctx: &Ctx<'_>) -> ThinkingView {
+fn view(cell: &Cell, run: usize, active: bool, ctx: &Ctx<'_>) -> ThinkingView {
     ctx.store.transcript.thinking_run_view(
         &cell.id,
         run,
         ctx.store.session.meta.settings.hide_thinking_block,
+        active,
     )
 }
 
 /// Whether the run folds to its header.
 #[cfg(test)]
 pub fn hidden(cell: &Cell, run: usize, ctx: &Ctx<'_>) -> bool {
-    view(cell, run, ctx) == ThinkingView::Hidden
+    view(cell, run, false, ctx) == ThinkingView::Hidden
+}
+
+/// A stale stream can keep its text but cannot request a perpetual shimmer.
+fn fresh(ctx: &Ctx<'_>) -> bool {
+    let session = &ctx.store.session;
+    !session.resyncing
+        && session.awaiting.is_none()
+        && !matches!(session.link, crate::store::Link::Disconnected(_))
+        && !matches!(
+            session.status,
+            crate::protocol::SessionStatus::Stalled
+                | crate::protocol::SessionStatus::Retrying
+                | crate::protocol::SessionStatus::Compacting
+        )
+        && ctx
+            .store
+            .transcript
+            .thinking_spans
+            .last_update
+            .is_none_or(|at| ctx.now.saturating_duration_since(at) < Duration::from_millis(250))
 }
 
 /// Whether the active run's `Thinking…` label shimmers: motion allowed (no reduced motion, no screen reader) and a
 /// terminal whose colours blend. Otherwise the label holds still in `thinkingText`, which reads the same.
 pub fn shimmers(ctx: &Ctx<'_>) -> bool {
-    crate::ui::accessibility::motion_allowed(ctx) && effects::shimmer_blends(ctx.theme.mode)
+    fresh(ctx)
+        && crate::ui::accessibility::motion_allowed(ctx)
+        && effects::shimmer_blends(ctx.theme.mode)
 }
 
 /// The shimmer's `(tick, next change)` while an active run shows: it steps every `SHIMMER_FRAME` on the shared clock,
@@ -128,7 +154,9 @@ pub fn shimmer_animation(ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
 /// Whether the live header spins its glyph instead of shimmering: motion is allowed on a terminal whose colours do
 /// not blend (16 colours or none), where the sweep would not show.
 pub fn spins(ctx: &Ctx<'_>) -> bool {
-    crate::ui::accessibility::motion_allowed(ctx) && !effects::shimmer_blends(ctx.theme.mode)
+    fresh(ctx)
+        && crate::ui::accessibility::motion_allowed(ctx)
+        && !effects::shimmer_blends(ctx.theme.mode)
 }
 
 /// The header's label spans: the active `Thinking…` with a light sweeping across it (see [`shimmers`]), else one
@@ -252,7 +280,7 @@ pub fn animated_header(
         interrupted: false,
         has_visible_after: false,
     };
-    let hidden = view(cell, index, ctx) == ThinkingView::Hidden;
+    let hidden = view(cell, index, true, ctx) == ThinkingView::Hidden;
     let (mut lines, _) = header_lines(&run, hidden, ctx, width);
     (lines.len() == 1).then(|| lines.remove(0))
 }
@@ -268,7 +296,7 @@ pub fn layout_cached(
 ) -> CellLayout {
     let theme = ctx.theme;
     let pad = crate::ui::design::output_pad(ctx, width);
-    let view = view(cell, run.index, ctx);
+    let view = view(cell, run.index, run.active, ctx);
     let hidden = view == ThinkingView::Hidden;
     let (header, glyph) = header_lines(run, hidden, ctx, width);
     let mut layout = CellLayout::from_lines(header);
@@ -279,7 +307,37 @@ pub fn layout_cached(
     let glyph_chrome =
         pad.saturating_add(u16::try_from(crate::text::str_width(glyph) + 1).unwrap_or(2));
     layout.set_chrome(0, glyph_chrome);
-    if !hidden {
+    if view == ThinkingView::Preview {
+        // Work backwards by whole grapheme, then wrap only the bounded tail.
+        use unicode_segmentation::UnicodeSegmentation;
+        let mut units = 0;
+        let mut start = run.text.len();
+        for (index, grapheme) in run.text.grapheme_indices(true).rev() {
+            units += grapheme.encode_utf16().count();
+            if units > 600 {
+                break;
+            }
+            start = index;
+        }
+        let body = sanitize(&run.text[start..]);
+        let style = theme
+            .style(Token::ThinkingText)
+            .emphasize(crate::ui::design::Emphasis::Italic);
+        let options = WrapOptions::indent(spaces(pad));
+        let mut preview = Vec::with_capacity(3);
+        for line in body.lines().rev().filter(|line| !line.trim().is_empty()) {
+            let wrapped = wrap_line(
+                &Line::styled(line, style),
+                width.saturating_sub(pad).max(1),
+                &options,
+            );
+            preview.extend(wrapped.into_iter().rev().take(3 - preview.len()));
+            if preview.len() == 3 {
+                break;
+            }
+        }
+        layout.lines.extend(preview.into_iter().rev());
+    } else if !hidden {
         let italic = theme
             .style(Token::ThinkingText)
             .emphasize(crate::ui::design::Emphasis::Italic);
@@ -409,10 +467,7 @@ mod tests {
             super::layout(&cell, &run(&["t-hide"], "secret"), ctx, 60)
         });
         assert_eq!(hidden_layout.lines.len(), 1);
-        assert_eq!(
-            rows(&hidden_layout)[0],
-            " ▸ ∴ Thought (ctrl+t or click to expand)"
-        );
+        assert_eq!(rows(&hidden_layout)[0], " ▸ ∴ Thought");
         // A click on this message's run shows it again.
         reduce(
             &mut store,
@@ -435,7 +490,10 @@ mod tests {
         assert!(with_ctx(&store, |ctx| hidden(&cell, 0, ctx)));
         // Ctrl+T shows thinking even when the saved setting hides it.
         store.transcript.thinking_hidden = true;
-        assert!(!with_ctx(&store, |ctx| hidden(&cell, 0, ctx)));
+        assert_eq!(
+            with_ctx(&store, |ctx| view(&cell, 0, true, ctx)),
+            ThinkingView::Preview
+        );
     }
 
     #[test]
@@ -501,17 +559,18 @@ mod tests {
     }
 
     #[test]
-    fn a_streaming_run_folds_to_its_header_like_a_finished_one() {
+    fn live_preview_shows_only_three_wrapped_rows_then_folds() {
         let store = Store::new();
         let cell = cell(message("m", "assistant", ""));
         let text = "**Comparing Agent Functionality**\n\nOne\n\ntwo\n\nthree\n\nfour";
         let mut active = run(&["t-prev"], text);
         active.active = true;
         let live = with_ctx(&store, |ctx| layout(&cell, &active, ctx, 80));
-        // One header row, no body, whatever the run's length.
-        assert_eq!(live.lines.len(), 1, "{:?}", rows(&live));
+        assert_eq!(live.lines.len(), 4, "{:?}", rows(&live));
+        assert!(rows(&live).last().unwrap().contains("four"));
+        assert!(!rows(&live).iter().any(|line| line.contains("Comparing")));
         assert!(
-            rows_of_header(&live).starts_with(" ▸ ∴ Thinking…"),
+            rows_of_header(&live).starts_with(" ▾ ∴ Thinking…"),
             "{:?}",
             rows(&live)
         );
@@ -521,7 +580,7 @@ mod tests {
             .filter(|region| matches!(region.target, Target::ThinkingToggle(..)))
             .count();
         assert_eq!(toggles, live.lines.len());
-        // The same text finished folds the same way.
+        // When finished the same text folds to its header.
         let done = with_ctx(&store, |ctx| {
             layout(&cell, &run(&["t-prev"], text), ctx, 80)
         });
@@ -534,15 +593,16 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_t_expands_a_finished_run_when_the_setting_hides() {
+    fn ctrl_t_restores_automatic_previews_without_expanding_history() {
         let mut store = Store::new();
         store.session.meta.settings.hide_thinking_block = true;
         store.transcript.thinking_hidden = true;
         let cell = cell(message("m", "assistant", ""));
-        let shown = with_ctx(&store, |ctx| {
-            layout(&cell, &run(&["t-full"], "body"), ctx, 40)
-        });
-        assert!(rows(&shown).iter().any(|row| row.contains("body")));
+        assert!(with_ctx(&store, |ctx| hidden(&cell, 0, ctx)));
+        assert_eq!(
+            with_ctx(&store, |ctx| view(&cell, 0, true, ctx)),
+            ThinkingView::Preview
+        );
     }
 
     #[test]
@@ -564,7 +624,7 @@ mod tests {
         let mut active = run(&["t-act"], "pondering");
         active.active = true;
         let layout_active = with_ctx(&store, |ctx| layout(&cell, &active, ctx, 40));
-        assert!(rows(&layout_active)[0].starts_with(" ▸ ∴ Thinking…"));
+        assert!(rows(&layout_active)[0].starts_with(" ▾ ∴ Thinking…"));
         let mut stopped = run(&["t-stop"], "pondering");
         stopped.interrupted = true;
         let layout_stopped = with_ctx(&store, |ctx| layout(&cell, &stopped, ctx, 40));
@@ -591,6 +651,8 @@ mod tests {
     fn a_hidden_header_wraps_inside_a_narrow_row() {
         let mut store = Store::new();
         store.transcript.thinking_hidden = true;
+        // Without the mouse the header names its key, which a narrow row has to wrap.
+        store.app.mouse_capture = false;
         let cell = cell(message("m", "assistant", ""));
         let layout = with_ctx(&store, |ctx| layout(&cell, &run(&["t-nar"], "x"), ctx, 16));
         let rows = rows(&layout);
@@ -665,11 +727,11 @@ mod tests {
                     .any(|span| span.content.trim() != "" && span.style.fg != still.fg)
             });
         let (text, spans) = lit.expect("a lit frame");
-        assert!(text.starts_with(" ▸ ∴ Thinking…"), "{text}");
+        assert!(text.starts_with(" ▾ ∴ Thinking…"), "{text}");
         assert!(spans.len() > 2, "{spans:?}");
         // Reduced motion: one still run.
         let (text, spans) = header(240.0, true);
-        assert!(text.starts_with(" ▸ ∴ Thinking…"), "{text}");
+        assert!(text.starts_with(" ▾ ∴ Thinking…"), "{text}");
         // The dim expand hint is its own span; the label itself holds still.
         assert!(spans.iter().all(|span| span.style.fg == still.fg
             || span.content.trim().is_empty()

@@ -378,8 +378,7 @@ impl Component for SessionLayer {
             }
             if self.awaiting
                 && text.starts_with("loading")
-                && let Some(loader) =
-                    crate::ui::design::brand_loader_span(ctx, glyphs::Family::Braille)
+                && let Some(loader) = crate::ui::design::loader_span(ctx, glyphs::Family::Braille)
             {
                 spans.push(loader);
             }
@@ -612,7 +611,7 @@ impl Component for SessionLayer {
 
     fn next_frame_in(&self, ctx: &Ctx<'_>, _view: &ViewState) -> Option<std::time::Duration> {
         let busy = self.awaiting || matches!(self.mode, Mode::Deleting(_) | Mode::Renaming(_));
-        busy.then(|| crate::ui::design::brand_loader_frame_in(ctx, glyphs::Family::Braille))
+        busy.then(|| crate::ui::design::loader_frame_in(ctx, glyphs::Family::Braille))
             .flatten()
     }
 }

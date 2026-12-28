@@ -41,6 +41,7 @@ export function appendMessage(
 	state: SessionState,
 	message: Message | CustomMessage | BashExecutionMessage,
 	origin?: InputOrigin,
+	receipt?: EntryReceipt,
 ): string {
 	let storedMessage = message;
 	if (message.role === "assistant" && message.requestTrace) {
@@ -50,15 +51,13 @@ export function appendMessage(
 	}
 	const entry: SessionMessageEntry = {
 		type: "message",
-		id: generateId(state.byId),
+		id: receipt?.entryId ?? generateId(state.byId),
 		parentId: state.leafId,
 		timestamp: new Date().toISOString(),
 		message: storedMessage,
 		...(origin ? { origin } : {}),
 	};
-	appendEntry(state, entry);
-	if (!state.persist) state.codec.observe(entry);
-	return entry.id;
+	return appendWithReceipt(state, entry, receipt);
 }
 
 export function appendThinkingLevelChange(state: SessionState, thinkingLevel: string): string {
@@ -194,6 +193,14 @@ export function appendCustomMessageEntry<T = unknown>(
 		parentId: state.leafId,
 		timestamp: entryTimestamp(timestamp),
 	};
+	return appendWithReceipt(state, entry, receipt);
+}
+
+function appendWithReceipt(
+	state: SessionState,
+	entry: SessionMessageEntry | CustomMessageEntry,
+	receipt?: EntryReceipt,
+): string {
 	if (receipt) {
 		const existing = state.byId.get(receipt.entryId);
 		if (existing) {
@@ -203,7 +210,10 @@ export function appendCustomMessageEntry<T = unknown>(
 		if (state.persist) trackEntry(entry, receipt);
 	}
 	appendEntry(state, entry);
-	if (receipt && !state.persist) receipt.recorded();
+	if (!state.persist) {
+		if (entry.type === "message") state.codec.observe(entry);
+		receipt?.recorded();
+	}
 	return entry.id;
 }
 

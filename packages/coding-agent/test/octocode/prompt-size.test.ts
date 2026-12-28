@@ -307,7 +307,7 @@ describe("prompt size", () => {
 		expect(size.perTool.coordinate).toBeGreaterThan(0);
 		expect(size.perTool.sendMessage).toBeGreaterThan(0);
 		// A child's only entity field is its optimistic version guard; no completion or entity mutations.
-		expect(size.backlogEntities).toBe(78);
+		expect(size.backlogEntities).toBe(58);
 		expect(
 			size.total - size.backlogEntities,
 			`specialist without new entity fields measured ${size.total - size.backlogEntities} (policy ${size.prompt})`,

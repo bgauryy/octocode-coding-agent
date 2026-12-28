@@ -264,6 +264,7 @@
 			"octocode@octocode/index.ts",
 			"registerFileTool@octocode/native/tools/file/tool.ts",
 			"registerTaskEvents@octocode/backlog/task-events.ts",
+			"registerMemory@octocode/memory/register.ts",
 			"registerBreakAttribution@octocode/team/break-attribution.ts",
 			"registerReadDigest@octocode/team/read-digest.ts",
 			"registerConfinedNote@octocode/team/node-confine.ts",

@@ -1,6 +1,6 @@
 ---
 name: octocode-subagents
-description: "Use to plan child work with retries, checkpoints or rollback, or design and evaluate agents."
+description: "Use to run, brief, merge or recover child agents, plan their waves, or design and evaluate agents."
 metadata:
   audience: coordinator
 ---
@@ -32,9 +32,37 @@ rendered page, desktop window, open review, long rote work → matching profile
 - Add a child only for a distinct capability, evidence lane, parallel part or independent check; more agents, messages or summaries are not progress.
 - Related tasks (same files, context or evidence) share one child, since a fresh child re-pays the briefing and the reading: one brief with an ordered list and a check per task; `resume` the finished child for a follow-up. Split only for parallel work on free files, another profile or model, or an independent check.
 - Delegate independent parts by default; keep only tightly coupled edits local. A long brief is fine when it carries the exact facts. Never delegate understanding, synthesis or final judgment, nor just-in-case tasks. Keep doing and checking apart: a risky change, plan or claim gets a checker that did not make it, briefed with the artifact and pass criteria, not the author's reasoning.
+- **Pair (`implementer` → `reviewer`)** for a checkable change whose defect the tests may miss; skip it for mechanical edits, and use `large` for sensitive work. Pick a cheap/fast distinct model for the reviewer (checking `models` prices so `small` is not dearer than `medium`, and avoiding the implementer's own model), and start it fresh (or queued via `after: ["agent:<impl>"]`) with the requirement, diff range and check receipt—never the author's prose. `Changes required`: `resume` the implementer with the saved findings `path#section`, then re-review; at most 2 repairs. Same or disputed finding twice: stop, run the deciding check yourself, and settle or escalate to `large`. Mark `done` after `Ready` (since the `done` QA gate records open findings without blocking).
 - Bulk untrusted content (web pages, unfamiliar repositories, external messages) can steer an agent with write or shell tools: a read-only child extracts only the fields you name.
 - Ask the user your open questions before starting children. Children cannot start agents: you own the graph.
 - This skill grants no permission to spawn agents, contact peers or change external systems; use only the host's authorized capabilities. When delegation is unavailable or adds nothing, do the work yourself and disclose any missing independent check; one agent may carry several duties, but say when a check is not independent.
+
+## Adaptive MapReduce
+
+The delegation policy holds the mode choice and the four steps. Details it leaves out:
+
+- **Decompose:** a sub-task that needs another's output is merged with it or runs in a later wave; reassess the split when a pass exposes a hidden dependency. Fix the `key` vocabulary with the schema, so results group without rewording. Sub-tasks that edit files become backlog items (next section); read-only passes need none.
+- **Map:** put all sub-tasks in one `agent` call. Schema for research, review and comparison passes:
+
+  ```json
+  {
+  	"type": "array",
+  	"items": {
+  		"type": "object",
+  		"properties": {
+  			"key": { "type": "string", "description": "category from the brief" },
+  			"result": { "type": "string", "description": "one distilled insight" },
+  			"evidence": { "type": "string", "description": "path:line, URL or command" }
+  		},
+  		"required": ["key", "result", "evidence"],
+  		"additionalProperties": false
+  	}
+  }
+  ```
+
+  An empty array means searched and found nothing: keep its scope in the coverage. A failed, partial or invalid pass is a gap: retry it with a changed brief or report it, never read it as "nothing found".
+
+- **Shuffle:** merged duplicates keep every distinct `evidence` ref; drop rows without evidence. Use code for large sets.
 
 ## Plan and run in waves
 
@@ -48,6 +76,7 @@ rendered page, desktop window, open review, long rote work → matching profile
 
 - **Zero-context contract:** Fresh children only see your brief—pass exact identifiers (full file paths, symbol names, branch/env constraints, active exclusions like `ignore vendor/`, held files), never relative conversational references ("the other file"). Scope each task to one bounded question/Definition of Done with a pass/fail check and `resultSchema` when structured output helps. Name siblings and what each owns.
 - **Anti-sycophancy framing:** For rubber-duck, trade-off or falsification checks, present neutral constraints and competing options (`Option A vs. Option B`) or raw invariants rather than justifying your preferred plan.
+- **File-first handoffs:** Write briefs, specs, reviews or evidence >30 lines to `.octocode/agent/<topic>/<name>.md` (indicating `Saving to <path>` when user-facing) and pass a short digest (outcome, key constraints/checks, open questions) plus `path#section` instead of pasting long prose across agent turns.
 - Check its profile has the tools the brief needs (backlog, shell, MCP). Ask for answers with claim (`observed` / `derived` / `assumed`), anchor, check and status per item, not raw dumps. Copy required user rules and memories; only pinned preferences inherit.
 - Model and thinking: the cheapest that meet the Definition of Done, routed by the delegation section's model rule; check `models` for connected providers and prices before a costly route.
 - `background` when the child may need your decisions; `hooks: decisions` when user hooks may deny or ask; `cache: long` when it will idle. Leave a running child's files alone until its report.

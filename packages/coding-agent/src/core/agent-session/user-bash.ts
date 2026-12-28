@@ -4,7 +4,7 @@
  */
 
 import type { BashResult } from "../bash-executor.ts";
-import type { FeatureHost } from "../features/index.ts";
+import type { FeatureHost, UserBashEvent } from "../features/index.ts";
 import type { BashOperations } from "../tools/bash.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
@@ -33,7 +33,7 @@ export interface UserBashHost {
 	executeBash(
 		command: string,
 		onChunk?: (chunk: string) => void,
-		options?: { excludeFromContext?: boolean; id?: string; operations?: BashOperations },
+		options?: { excludeFromContext?: boolean; id?: string; operations?: BashOperations; env?: NodeJS.ProcessEnv },
 	): Promise<BashResult>;
 	recordBashResult(command: string, result: BashResult, options?: { excludeFromContext?: boolean }): void;
 }
@@ -48,14 +48,10 @@ export async function runUserBash(
 	options: UserBashOptions = {},
 ): Promise<BashResult> {
 	const excludeFromContext = options.excludeFromContext ?? false;
+	const event: UserBashEvent = { type: "user_bash", command, excludeFromContext, cwd: host.sessionManager.getCwd() };
 	let hook;
 	try {
-		hook = await host.featureHost.emitUserBash({
-			type: "user_bash",
-			command,
-			excludeFromContext,
-			cwd: host.sessionManager.getCwd(),
-		});
+		hook = await host.featureHost.emitUserBash(event);
 	} catch (error) {
 		throw new UserBashHookError(error);
 	}
@@ -68,5 +64,6 @@ export async function runUserBash(
 		excludeFromContext,
 		...(options.id === undefined ? {} : { id: options.id }),
 		...(hook?.operations ? { operations: hook.operations } : {}),
+		...(event.env ? { env: event.env } : {}),
 	});
 }

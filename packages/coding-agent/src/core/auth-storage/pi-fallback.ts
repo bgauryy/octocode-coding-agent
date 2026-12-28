@@ -1,3 +1,4 @@
+import { getFileRevision } from "@octocodeai/octocode-common/paths";
 import { watchFileChanges } from "@octocodeai/octocode-common/watch-file";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -38,6 +39,8 @@ export class PiFallbackCredentialStore implements CredentialStore {
 	private readonly options: FallbackCredentialOptions;
 	/** The fallback file each provider's credential was last read from; a provider served by Octocode's file has none. */
 	private readonly origins = new Map<string, string>();
+	/** Cached read-only fallback snapshots keyed by path, reused while file revision is unchanged. */
+	private readonly piFiles = new Map<string, { revision: string | undefined; storage: ReadOnlyAuthStorage }>();
 
 	constructor(
 		primary: AuthStorage | ReadOnlyAuthStorage,
@@ -55,10 +58,15 @@ export class PiFallbackCredentialStore implements CredentialStore {
 
 	/**
 	 * A fallback file read leniently: a bad entry or file is skipped. The user sees why at startup
-	 * (`checkAuthFileSafety`), so the problem needs no second report here.
+	 * (`checkAuthFileSafety`), so the problem needs no second report here. Reused while the file's revision is unchanged.
 	 */
 	private file(path: string): ReadOnlyAuthStorage {
-		return new ReadOnlyAuthStorage(path, { onProblem: () => {} });
+		const cached = this.piFiles.get(path);
+		const revision = getFileRevision(path);
+		if (cached && cached.revision === revision) return cached.storage;
+		const storage = new ReadOnlyAuthStorage(path, { onProblem: () => {} });
+		this.piFiles.set(path, { revision, storage });
+		return storage;
 	}
 
 	/** Watch the enabled read-only fallbacks as well as the writable credential store. */

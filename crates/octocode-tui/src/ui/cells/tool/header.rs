@@ -290,14 +290,14 @@ pub(super) fn header_spans(
     summary_style: Style,
     width: usize,
 ) -> (Vec<Span<'static>>, Option<(usize, String)>) {
-    let right_width = right
+    let beside = right
         .as_ref()
-        .map_or(0, |span| str_width(&span.content) as i64);
-    let room = width as i64 - spans_width(&left) as i64 - right_width;
+        .map_or(width, |span| design::beside(&span.content, width));
+    let room = beside as i64 - spans_width(&left) as i64;
     let summary_width = if summary.is_empty() {
         0
     } else {
-        str_width(summary) as i64 + 2
+        str_width(summary) as i64 + 1
     };
     let meta_width = meta
         .as_ref()
@@ -307,12 +307,8 @@ pub(super) fn header_spans(
         || (summary_width > room && beside_meta >= ((room * 2) / 3).max(6));
     let summary_room = summary_width.min(if keep_meta { beside_meta } else { room });
     let unit = (!summary.is_empty() && summary_room >= summary_width.min(6)).then(|| {
-        let text = truncate(summary, usize::try_from(summary_room - 2).unwrap_or(0)).into_owned();
-        vec![
-            Span::styled("(", summary_style),
-            Span::styled(text, summary_style),
-            Span::styled(")", summary_style),
-        ]
+        let text = cut_arguments(summary, usize::try_from(summary_room - 1).unwrap_or(0));
+        vec![Span::raw(" "), Span::styled(text, summary_style)]
     });
     let unit_width = unit.as_deref().map_or(0, |unit| spans_width(unit) as i64);
     let drawn = unit
@@ -326,8 +322,31 @@ pub(super) fn header_spans(
     {
         spans.push(meta);
     }
-    spans.extend(right);
+    if let Some(right) = right {
+        spans = design::right_column(spans, right, width);
+    }
     (spans, drawn)
+}
+
+/// The arguments cut to `width` cells. A lone path keeps its end, where the file name is; anything else its start.
+fn cut_arguments(summary: &str, width: usize) -> String {
+    let path = summary.contains('/') && !summary.contains(char::is_whitespace);
+    let ellipsis = glyphs::set().ellipsis;
+    if !path || str_width(summary) <= width || width <= str_width(ellipsis) {
+        return truncate(summary, width).into_owned();
+    }
+    let mut room = width - str_width(ellipsis);
+    let mut start = summary.len();
+    for (at, part) in
+        unicode_segmentation::UnicodeSegmentation::grapheme_indices(summary, true).rev()
+    {
+        let Some(left) = room.checked_sub(str_width(part)) else {
+            break;
+        };
+        room = left;
+        start = at;
+    }
+    format!("{ellipsis}{}", &summary[start..])
 }
 
 /// `linkIn`: the first of the display's locations the drawn summary names whole, as a click target on the header row.
@@ -385,7 +404,7 @@ pub(super) fn header_parts(
     let theme = ctx.theme;
     let header = header_content(tool, open);
     let state = shown_state(tool, ctx);
-    // One leading mark per card: the state light. The title already names the kind (`Agent(…)`), so a second kind
+    // One leading mark per card: the state light. The title already names the kind (`Agent …`), so a second kind
     // glyph beside the light would only compete with it.
     let left = vec![
         light_span(tool, &state, ctx),
@@ -400,12 +419,25 @@ pub(super) fn header_parts(
     });
     let mut times = time_parts(tool, ctx);
     times.extend(outcome.map(str::to_string));
-    let right = (!times.is_empty()).then(|| {
-        Span::styled(
-            format!("{}{}", glyphs::set().sep, times.join(glyphs::set().sep)),
-            theme.style(Token::Dim),
-        )
-    });
+    let right = (!times.is_empty())
+        .then(|| Span::styled(times.join(glyphs::set().sep), theme.style(Token::Dim)));
+    // A screen reader would read the padding of a right column: there the times follow the words.
+    if ctx.screen_reader
+        && let Some(mut right) = right
+    {
+        right.content = format!("{}{}", glyphs::set().sep, right.content).into();
+        let room = width.saturating_sub(str_width(&right.content));
+        let (mut spans, drawn) = header_spans(
+            left,
+            &header.summary,
+            meta,
+            None,
+            theme.style(Token::Muted),
+            room,
+        );
+        spans.push(right);
+        return (spans, drawn);
+    }
     header_spans(
         left,
         &header.summary,

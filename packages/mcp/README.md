@@ -123,7 +123,7 @@ await connected;
 
 Inject `McpOAuthStateStore` into `McpOAuthProvider` for durable credentials. The package does not open a browser or choose where credentials are stored.
 
-OAuth discovery, registration, PKCE and token exchanges use the official MCP SDK. Host policy retains configured metadata overrides, cancellation, credential storage and scope-consent decisions. The historical SDK attribution and license remain under `LICENSES/`.
+OAuth discovery, PKCE and token exchanges use the official MCP SDK. Sign-in requires a pre-registered `oauth.clientId` or a Client ID Metadata Document (`oauth.clientRegistration` set to `"cimd"`). Host policy retains configured metadata overrides, cancellation, credential storage and scope-consent decisions. The historical SDK attribution and license remain under `LICENSES/`.
 
 An MCP transport owns framing and I/O. It delivers individual JSON-RPC messages to `McpClient`; the client owns request correlation, initialization, timeouts, cancellation, server requests, and protocol-level helpers.
 
@@ -143,7 +143,7 @@ An MCP transport owns framing and I/O. It delivers individual JSON-RPC messages 
 - paginated `resources/list` and `resources/templates/list`, and `resources/read`, when the server declares `resources`
 - paginated `prompts/list` and `prompts/get`, when the server declares `prompts`
 - OAuth protected-resource and authorization-server discovery
-- PKCE authorization code flow, dynamic client registration, token refresh (one refresh shared by concurrent 401s), and step-up authorization for `insufficient_scope`
+- PKCE authorization code flow, configured client IDs or Client ID Metadata Documents, token refresh (one refresh shared by concurrent 401s), and step-up authorization for `insufficient_scope`
 
 The stateless `2026-07-28` protocol is not implemented. Batch JSON-RPC messages, server implementation, resource subscriptions, sampling, annotations, and tasks are outside this client's supported surface. Elicitation is answered by the host workspace, not this client: it declares the `elicitation` capability and registers the `elicitation/create` handler (form mode only). The coding-agent host's [MCP reference](../coding-agent/docs/mcp.md#host-and-protocol-support) describes its exposed features and conformance limits.
 

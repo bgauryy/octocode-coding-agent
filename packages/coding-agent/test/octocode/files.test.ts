@@ -88,12 +88,13 @@ describe("file tool", () => {
 		expect(guard.check(file, "write", "a.txt")).toBeUndefined();
 		expect(guard.check(file, "edit", "a.txt")).toMatch(/does not exist/);
 		fs.writeFileSync(file, "one");
-		// An edit of an unread file is left to its anchors (run.ts re-checks each oldText); a write and a delete need the read.
+		// An unread file: run.ts holds an edit to its anchors and a delete to its checkpoint; a write needs the read.
 		expect(guard.check(file, "edit", "a.txt")).toBeUndefined();
-		for (const mode of ["write", "delete"] as const)
-			expect(guard.check(file, mode, "a.txt")).toMatch(
-				/already exists and was not read in this session\. Read it first with `mcp__research__read_file`\. A plain `cat` or `sed -n` print in bash also counts\./,
-			);
+		expect(guard.inspect(file, "delete", "a.txt")).toMatchObject({ unread: true });
+		expect(guard.check(file, "delete", "a.txt")).toBeUndefined();
+		expect(guard.check(file, "write", "a.txt")).toMatch(
+			/already exists and was not read in this session\. Read it first with `mcp__research__read_file`\. A plain `cat` or `sed -n` print in bash also counts\./,
+		);
 		guard.record(file);
 		expect(guard.check(file, "write", "a.txt")).toBeUndefined();
 		expect(guard.check(file, "edit", "a.txt")).toBeUndefined();
@@ -128,10 +129,10 @@ describe("file tool", () => {
 		expect(guard.check(file, "delete", "a.txt")).toMatch(/changed on disk/);
 		expect(guard.inspect(file, "edit", "a.txt")).toMatchObject({ stale: true });
 		guard.restore([]);
-		// After compaction the old read is out of context: a write or delete needs a new read, even unchanged; an edit is
-		// decided by the exact match of its oldText, as for a file never read.
+		// After compaction the old read is out of context: a write needs a new read, even unchanged; an edit and a delete
+		// are decided as for a file never read.
 		expect(guard.check(file, "write", "a.txt")).toMatch(/Read it again/);
-		expect(guard.check(file, "delete", "a.txt")).toMatch(/Read it again/);
+		expect(guard.inspect(file, "delete", "a.txt")).toMatchObject({ unread: true });
 		expect(guard.inspect(file, "edit", "a.txt")).toMatchObject({ stale: true, unread: true });
 		guard.record(file);
 		expect(guard.check(file, "edit", "a.txt")).toBeUndefined();
@@ -155,7 +156,7 @@ describe("file tool", () => {
 		expect(guard.check(changed, "write", "changed.txt")).toMatch(/changed on disk/);
 		expect(guard.inspect(changed, "edit", "changed.txt")).toMatchObject({ stale: true });
 		expect(guard.check(gone, "write", "gone.txt")).toMatch(/no longer in your context/);
-		expect(guard.check(gone, "delete", "gone.txt")).toMatch(/no longer in your context/);
+		expect(guard.inspect(gone, "delete", "gone.txt")).toMatchObject({ unread: true });
 		expect(guard.inspect(gone, "edit", "gone.txt")).toMatchObject({ stale: true, unread: true });
 		guard.record(changed);
 		expect(guard.check(changed, "edit", "changed.txt")).toBeUndefined();

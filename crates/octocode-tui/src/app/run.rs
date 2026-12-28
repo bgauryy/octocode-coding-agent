@@ -9,8 +9,9 @@ pub const ACTION_CAPACITY: usize = 4096;
 /// Bounded capacity for terminal input chunks; applies PTY backpressure without OOM.
 pub const INPUT_CAPACITY: usize = 1024;
 
-/// Local FIFO overflow queue paired with `action_tx`/`action_rx` so loop-generated actions (e.g. post-`$EDITOR`
-/// `Resize` + `ExternalEditorDone`) never block the UI thread and never jump ahead of queued `action_rx` items.
+/// Actions taken off `action_rx` ahead of loop-generated ones (e.g. post-`$EDITOR` `Resize` + `ExternalEditorDone`), so
+/// those never block the UI thread and never jump ahead of queued host actions. Everything here is older than
+/// everything still in `action_rx`.
 #[derive(Default)]
 struct ActionQueue {
     overflow: VecDeque<Action>,
@@ -21,21 +22,8 @@ impl ActionQueue {
         self.overflow.is_empty()
     }
 
-    /// Enqueues `action` in strict FIFO order without blocking: tries `tx` only while `overflow` is empty,
-    /// otherwise appends to `overflow` so it drains strictly after all earlier `action_rx` and `overflow` items.
-    fn push(&mut self, tx: &mpsc::Sender<Action>, action: Action) {
-        if self.overflow.is_empty() {
-            if let Err(mpsc::error::TrySendError::Full(action)) = tx.try_send(action) {
-                self.overflow.push_back(action);
-            }
-        } else {
-            self.overflow.push_back(action);
-        }
-    }
-
-    /// Drains up to `max_batch` actions into `out` in strict FIFO order: `self.overflow` holds older items
-    /// drained before a full-channel or foreground handoff, so `overflow` always drains first (moving any newly
-    /// arrived `rx` items behind `overflow`).
+    /// Drains up to `max_batch` actions into `out` in strict FIFO order: `overflow` first, with any newly arrived `rx`
+    /// items moved behind it.
     fn drain_fifo(
         &mut self,
         rx: &mut mpsc::Receiver<Action>,
@@ -62,28 +50,16 @@ impl ActionQueue {
         }
     }
 
-    /// Drains every currently queued action from `rx` into `self.overflow` (in FIFO order) before appending
-    /// `trailing` actions (e.g. post-`$EDITOR` `Resize` + `ExternalEditorDone`) so nothing jumps ahead.
+    /// Moves every action queued in `rx` behind `overflow`, then appends `trailing`, so nothing jumps ahead.
     fn drain_rx_then_push(
         &mut self,
         rx: &mut mpsc::Receiver<Action>,
-        tx: &mpsc::Sender<Action>,
         trailing: impl IntoIterator<Item = Action>,
     ) {
-        let mut drained = Vec::new();
         while let Ok(action) = rx.try_recv() {
-            drained.push(action);
+            self.overflow.push_back(action);
         }
-        if !drained.is_empty() {
-            // Preserve existing FIFO order: earlier `rx` items came before any existing `overflow` items.
-            let mut next = VecDeque::with_capacity(drained.len() + self.overflow.len());
-            next.extend(drained);
-            next.append(&mut self.overflow);
-            self.overflow = next;
-        }
-        for action in trailing {
-            self.push(tx, action);
-        }
+        self.overflow.extend(trailing);
     }
 }
 
@@ -197,12 +173,15 @@ pub async fn run(args: Args) -> Result<i32> {
     // Every byte for the terminal goes through the output queue, so a terminal that stops reading never blocks this
     // loop; it asks for a full repaint when it drained after dropping frames.
     let (recover_tx, mut recover_rx) = mpsc::channel::<()>(1);
+    // The answers of `tmux list-clients`, asked on a focus-in (kitty images after a tmux re-attach).
+    let (clients_tx, mut clients_rx) = mpsc::channel::<Option<Vec<String>>>(1);
+    let mut client_watch = super::tmux_clients::ClientWatch::default();
     let output = Output::install(recover_tx)?;
     let color_mode = crate::terminal::configure_colors();
     let caps = Caps::detect();
     // Regular mode leaves the mouse to the terminal.
     let mouse = store.app.mouse_capture && !args.inline;
-    let (mut guard, startup) = TerminalGuard::enter(caps, mouse, args.inline)?;
+    let (mut guard, startup) = TerminalGuard::enter(caps, mouse, args.inline, args.images)?;
     let mut client = Client::new(store, color_mode, read_theme_file(&args));
     if args.initial_theme_name.is_some() {
         client
@@ -219,12 +198,12 @@ pub async fn run(args: Args) -> Result<i32> {
         let size = guard.drawn_size();
         inline::Inline::new(size.width, size.height)
     });
-    // The image probe reads the terminal's replies: after the alt screen, before the input reader starts. Regular mode
-    // draws images as text. Skip querying when the terminal did not answer our DA1 startup probe so `from_query_stdio`
-    // cannot hang for two seconds or leave an orphaned stdin reader thread that steals the first keystrokes.
+    // Image capabilities (Kitty graphics, sixel DA1, cell size) were queried alongside colours in `TerminalGuard::enter`
+    // (`probe::ask`), avoiding `Picker::from_query_stdio`'s 2,000 ms DSR timeout and orphaned stdin reader thread.
     client.view.images.picker = ui::rich::image::probe(
-        args.images && !args.inline && startup.answers.complete,
+        args.images && !args.inline,
         caps.multiplexer,
+        &startup.answers,
     );
     let colors = startup.answers.colors();
     client.set_terminal_colors(colors);
@@ -257,6 +236,19 @@ pub async fn run(args: Args) -> Result<i32> {
         startup_actions.push(Action::Notice {
             level: NoticeLevel::Warning,
             text: "No host: start through Octocode or pass --demo".to_string(),
+        });
+    }
+    if has_lazy_host
+        && !args.demo
+        && !args.pre_session
+        && !args.open_settings
+        && !client.store.session.meta.cwd.is_empty()
+    {
+        // Build the `@` workspace file index right from startup so typing `@` as the first
+        // character has files ready without waiting on the lazy host's `host.meta` round-trip.
+        client.store.session.files_status.start();
+        client.effects.push(Effect::IndexFiles {
+            root: std::path::PathBuf::from(&client.store.session.meta.cwd),
         });
     }
     if args.open_settings {
@@ -307,6 +299,7 @@ pub async fn run(args: Args) -> Result<i32> {
                             client.store.debug.record("startup.nodeSpawned", || {
                                 vec![("ms", crate::debug_log::since_start_ms().to_string())]
                             });
+                            client.store.debug.flush();
                             client.apply(vec![Action::Connected]);
                             // Flush the initial `ClientHello` first, then send the triggering frame below.
                             let mut connect_failed = false;
@@ -349,7 +342,8 @@ pub async fn run(args: Args) -> Result<i32> {
                     let terminal = &client.store.session.meta.terminal;
                     let route = crate::clipboard::route(terminal.multiplexer_facts.as_ref());
                     if let Err(error) = copier.copy(text, route) {
-                        action_queue.push(&action_tx, Action::Copied(Err(error)));
+                        action_queue
+                            .drain_rx_then_push(&mut action_rx, [Action::Copied(Err(error))]);
                     }
                 }
                 Effect::SetTitle(title) => client.decor.set_title(&title),
@@ -393,7 +387,6 @@ pub async fn run(args: Args) -> Result<i32> {
                     client.decor.invalidate();
                     action_queue.drain_rx_then_push(
                         &mut action_rx,
-                        &action_tx,
                         [
                             Action::Resize { cols, rows },
                             Action::ExternalEditorDone(result),
@@ -423,7 +416,7 @@ pub async fn run(args: Args) -> Result<i32> {
                             text: format!("Could not open: {error}"),
                         });
                     }
-                    action_queue.drain_rx_then_push(&mut action_rx, &action_tx, trailing);
+                    action_queue.drain_rx_then_push(&mut action_rx, trailing);
                     frame_driver.schedule_frame();
                 }
                 Effect::Suspend => {
@@ -433,20 +426,17 @@ pub async fn run(args: Args) -> Result<i32> {
                     frame_driver.clear_resize();
                     erase_inline(inline.as_mut());
                     guard.release();
-                    let _ = crate::terminal::suspend::stop_self();
+                    // Only a real stop is followed by the SIGCONT this flag skips.
+                    resumed_from_suspend = crate::terminal::suspend::stop_self().is_ok();
                     guard.resume()?;
                     let (cols, rows) = crate::terminal::measure();
                     if let Some(inline) = inline.as_mut() {
                         inline.set_size(cols, rows);
                     }
-                    resumed_from_suspend = true;
                     reader.resume();
                     client.decor.invalidate();
-                    action_queue.drain_rx_then_push(
-                        &mut action_rx,
-                        &action_tx,
-                        [Action::Resize { cols, rows }],
-                    );
+                    action_queue
+                        .drain_rx_then_push(&mut action_rx, [Action::Resize { cols, rows }]);
                     frame_driver.schedule_frame();
                 }
                 Effect::Send(_) => {
@@ -459,6 +449,9 @@ pub async fn run(args: Args) -> Result<i32> {
                 }
                 Effect::IndexFiles { .. } | Effect::PasteClipboard(_) => {}
             }
+        }
+        if let Some(sequence) = client.view.images.set_tmux(tmux_passthrough(&client.store)) {
+            client.writes.push(sequence);
         }
         for bytes in std::mem::take(&mut client.writes) {
             let _ = crate::terminal::write_raw(&bytes);
@@ -543,11 +536,8 @@ pub async fn run(args: Args) -> Result<i32> {
                     }
                     reader.resume();
                     client.decor.invalidate();
-                    action_queue.drain_rx_then_push(
-                        &mut action_rx,
-                        &action_tx,
-                        [Action::Resize { cols, rows }],
-                    );
+                    action_queue
+                        .drain_rx_then_push(&mut action_rx, [Action::Resize { cols, rows }]);
                     frame_driver.schedule_frame();
                 }
             }
@@ -559,6 +549,19 @@ pub async fn run(args: Args) -> Result<i32> {
             } => {
                 let (cols, rows) = crate::terminal::measure();
                 inputs.push(Input::Event(Event::Resize(cols, rows)));
+            }
+            Some(clients) = clients_rx.recv() => {
+                if client_watch.finish(clients) {
+                    // tmux redraws the placeholder cells for a client that attached later, but the uploads behind
+                    // them went to the clients of that time: build every image again and send it again.
+                    if let Some(sequence) = client.view.images.reupload(tmux_passthrough(&client.store)) {
+                        client.writes.push(sequence);
+                    }
+                    if inline.is_none() {
+                        guard.mark_desynced();
+                    }
+                    frame_driver.schedule_frame();
+                }
             }
             Some(()) = recover_rx.recv() => {
                 // Frames were dropped while the terminal did not read: resync inside CSI 2026 on the next frame.
@@ -629,16 +632,21 @@ pub async fn run(args: Args) -> Result<i32> {
         guard.pasting = decoder.pasting();
         let batch = client.batch(actions, terminal_events, now);
         #[cfg(unix)]
-        if runner.host.is_none()
-            && lazy_host.is_some()
-            && client.store.editor.text().trim_start().starts_with('/')
-        {
-            // Pre-warm the lazy host as soon as the user starts typing a `/` command so the full
-            // slash catalog, skills, and model list load while they type `/model`!
-            client.effects.extend(crate::store::wire::request_resync(
-                &mut client.store,
-                "slash_prewarm",
-            ));
+        if runner.host.is_none() && lazy_host.is_some() {
+            let draft = client.store.editor.text();
+            let needs_catalog = draft.trim_start().starts_with('/')
+                || draft
+                    .split_whitespace()
+                    .skip(1)
+                    .any(|word| word.starts_with('/') && !word[1..].contains('/'));
+            if needs_catalog {
+                // Pre-warm the lazy host as soon as the user types a leading `/command` or inline
+                // `/skill` so the full slash catalog, skills, and model list load while they type.
+                client.effects.extend(crate::store::wire::request_resync(
+                    &mut client.store,
+                    "slash_prewarm",
+                ));
+            }
         }
         if let Some(saver) = draft_autosaver.as_mut() {
             saver.note_editor_with(
@@ -655,6 +663,15 @@ pub async fn run(args: Args) -> Result<i32> {
             // back through the decoder, and the host hears only a changed appearance.
             let query = answers.ask_colors(now);
             let _ = crate::terminal::write_raw(&query);
+            if tmux_passthrough(&client.store)
+                && client.view.images.uses_kitty()
+                && client_watch.begin()
+            {
+                let answer = clients_tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let _ = answer.try_send(super::tmux_clients::list_clients());
+                });
+            }
         }
         if batch.stream {
             frame_driver.schedule_stream();
@@ -731,6 +748,18 @@ pub async fn run(args: Args) -> Result<i32> {
                         vec![("ms", crate::debug_log::since_start_ms().to_string())]
                     });
                     client.store.debug.flush();
+                    // Load the real model, catalog, and session snapshot in the background right after frame 0 paints,
+                    // unless `OCTOCODE_LAZY_NODE=on-demand` explicitly holds the host until a service action.
+                    #[cfg(unix)]
+                    if runner.host.is_none()
+                        && lazy_host.is_some()
+                        && std::env::var("OCTOCODE_LAZY_NODE").ok().as_deref() != Some("on-demand")
+                    {
+                        client.effects.extend(crate::store::wire::request_resync(
+                            &mut client.store,
+                            "startup",
+                        ));
+                    }
                 }
                 frame_driver.drawn();
                 client.request_after_draw(&mut frame_driver, &drawn, now);
@@ -793,19 +822,15 @@ mod tests {
         let mut queue = ActionQueue::default();
         // Fill channel to capacity with 4 ordered notices.
         for i in 0..4 {
-            queue.push(
-                &tx,
-                Action::Notice {
-                    level: NoticeLevel::Info,
-                    text: format!("host-{i}"),
-                },
-            );
+            tx.try_send(Action::Notice {
+                level: NoticeLevel::Info,
+                text: format!("host-{i}"),
+            })
+            .expect("first 4 fit in bounded channel");
         }
-        assert!(queue.is_empty(), "first 4 fit in bounded channel");
         // Channel is now full: simulate post-$EDITOR handoff with Resize + ExternalEditorDone.
         queue.drain_rx_then_push(
             &mut rx,
-            &tx,
             [
                 Action::Resize {
                     cols: 100,
@@ -819,9 +844,11 @@ mod tests {
             level: NoticeLevel::Info,
             text: "host-4".into(),
         });
+        // A second handoff before the first drained: `host-4` is newer than everything already waiting.
+        queue.drain_rx_then_push(&mut rx, [Action::Resize { cols: 90, rows: 30 }]);
         // Drain in small batches and assert strict FIFO order (`host-4` must never jump ahead of `host-0..editor`).
         let mut drained = Vec::new();
-        while drained.len() < 7 {
+        while drained.len() < 8 {
             let before = drained.len();
             queue.drain_fifo(&mut rx, &mut drained, before + 2);
             assert!(drained.len() > before, "must make progress");
@@ -845,6 +872,7 @@ mod tests {
                 "resize:100x40",
                 "editor:edited text",
                 "host-4",
+                "resize:90x30",
             ]
         );
     }

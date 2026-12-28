@@ -443,8 +443,10 @@ impl EditorSlice {
         let width = self.view_width();
         let at_recall = self.history.at_recall(self.buffer.cursor());
         let first = self.buffer.on_first_row(width);
+        let single_line = !self.buffer.text().contains('\n') && self.buffer.on_last_row(width);
         let at_line_start = self.buffer.line_and_column().1 == 0;
-        if at_recall || (first && (self.is_empty() || self.history.is_browsing() || at_line_start))
+        if (at_recall && (first || single_line))
+            || (first && (self.is_empty() || self.history.is_browsing() || at_line_start))
         {
             self.browse(true);
         } else if first {

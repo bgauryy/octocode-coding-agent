@@ -35,6 +35,7 @@ function start(
 		items: new Map(),
 		slots: new Slots(),
 		limits: swarmLimits(options.env ?? {}),
+		changed: () => {},
 	} as unknown as AgentRuns;
 	const ctx = {
 		cwd: tmp("task-options-"),

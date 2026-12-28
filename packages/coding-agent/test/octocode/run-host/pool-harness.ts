@@ -79,13 +79,20 @@ export function poolFor(
 export async function pooledChild(
 	role: string | undefined,
 	options: {
+		/** The child's id; children run together in one pool need distinct ones. */
+		id?: string;
 		identity?: Partial<PreparedChild["identity"]>;
 		relayHost?: NonNullable<Parameters<typeof childRunOf>[1]>["relayHost"];
 		/** Features the run host's session loads next to the faux provider. */
 		features?: FeatureRegister[];
 	} = {},
 ): Promise<PooledChild> {
-	const prepared = await prepareChild(role ?? "general", role);
+	const prepared = await prepareChild(
+		role ?? "general",
+		role,
+		undefined,
+		options.id === undefined ? {} : { id: options.id },
+	);
 	return poolFor(prepared, childRunOf(prepared, options), undefined, options.features);
 }
 

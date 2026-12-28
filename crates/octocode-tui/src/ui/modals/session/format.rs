@@ -167,6 +167,6 @@ pub(super) fn activity_badge(activity: &str) -> (&'static str, String, Token) {
         state => state,
     };
     let glyph = glyphs::light(&state);
-    let token = crate::ui::design::state_token(&state);
+    let token = crate::theme::effects::state_token(&state);
     (glyph, format!("{glyph} {word}"), token)
 }

@@ -32,6 +32,18 @@ describe("a user bash command", () => {
 		expect(session.executeBash).toHaveBeenCalledWith("ls", undefined, { excludeFromContext: false, operations });
 	});
 
+	it("passes on the variables a handler adds for the local run", async () => {
+		const session = host(async (event) => {
+			event.env = { ADDED: "1" };
+			return undefined;
+		});
+		await runUserBash(session, "ls");
+		expect(session.executeBash).toHaveBeenCalledWith("ls", undefined, {
+			excludeFromContext: false,
+			env: { ADDED: "1" },
+		});
+	});
+
 	it("records and returns a handler's own result without running anything", async () => {
 		const result = { output: "remote", exitCode: 0, cancelled: false, truncated: false };
 		const session = host(async () => ({ result }));

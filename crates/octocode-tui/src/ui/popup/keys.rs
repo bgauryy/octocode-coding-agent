@@ -21,9 +21,11 @@ impl PopupState {
         }
         let after = text.get(cursor..)?;
         let quoted_prefix = self.prefix.starts_with('"') || self.prefix.starts_with("@\"");
-        let trailing_quote = item.value.ends_with('"');
+        let trailing_quote = item.value.ends_with(['"', '\'']);
+        // A `!` line's row is a plain path: it replaces the `@` and its quotes.
+        let plain_path = self.prefix.starts_with('@') && !item.value.starts_with('@');
         // The quote the value closes replaces the one already after the cursor.
-        let end = if quoted_prefix && trailing_quote && after.starts_with('"') {
+        let end = if quoted_prefix && (trailing_quote || plain_path) && after.starts_with('"') {
             cursor + 1
         } else {
             cursor
@@ -37,6 +39,12 @@ impl PopupState {
             // `@` files get a trailing space; arguments and plain paths insert the value alone.
             _ if self.prefix.starts_with('@') => (format!("{} ", item.value), 0),
             _ => (item.value.clone(), 0),
+        };
+        // Avoid leaving a double space when completing `@file` or `/command` right before existing space.
+        let end = if end == cursor && insert.ends_with(' ') && after.starts_with(' ') {
+            cursor + 1
+        } else {
+            end
         };
         let cursor_after = (back > 0).then(|| start + insert.len() - back);
         Some(Edit {
@@ -74,10 +82,10 @@ pub fn click_index(view: &mut ViewState, index: usize, store: &Store) -> Vec<Act
         let name = item.value.as_str();
         let takes_args = name != "model"
             && (name == "help"
-                || store.session.commands.iter().any(|entry| {
-                    entry.name == name
-                        && (entry.argument_kind.as_deref() == Some("path")
-                            || !entry.argument_values.is_empty())
+                || find_command(&store.session.commands, name).is_some_and(|entry| {
+                    entry.argument_kind.as_deref() == Some("path")
+                        || !entry.argument_values.is_empty()
+                        || requires_argument(entry)
                 }));
         if !takes_args {
             view.popup.selected = index;
@@ -129,10 +137,18 @@ fn plain_chars(key: &KeyEvent) -> Option<char> {
     }
 }
 
-/// The draft starts with `!` and the cursor is on its first line: the host's shell completion applies.
+/// A `!` draft with the cursor on its first line: the host's shell completion applies.
 fn is_shell_line(store: &Store) -> bool {
     let (text, cursor) = text_and_cursor(store);
-    text.trim_start().starts_with('!') && !text[..cursor].contains('\n')
+    is_shell_draft(store) && !text[..cursor].contains('\n')
+}
+
+/// `path` as the shell reads it: quoted when it must be, with a leading `~/` left outside so it still expands.
+pub(super) fn shell_path(path: &str) -> String {
+    match path.strip_prefix("~/") {
+        Some(rest) if !rest.is_empty() => format!("~/{}", quote_if_needed(rest)),
+        _ => quote_if_needed(path),
+    }
 }
 
 /// Tab with no list: a command list inside a slash command, else a forced file list (one match inserts at once).
@@ -154,6 +170,7 @@ fn tab_completion(view: &mut ViewState, store: &Store) -> KeyOutcome {
                 Mode::Open,
                 &store.session.commands,
                 !store.session.models.is_empty(),
+                is_shell_draft(store),
             ),
             false,
         )
@@ -169,6 +186,7 @@ fn tab_completion(view: &mut ViewState, store: &Store) -> KeyOutcome {
                 Mode::Force,
                 &store.session.commands,
                 !store.session.models.is_empty(),
+                is_shell_draft(store),
             ),
             true,
         )
@@ -216,7 +234,7 @@ fn is_cjk(ch: char) -> bool {
 /// `refreshAutocompleteAfterDelete` for character deletes); `detect` then decides whether the text asks for one.
 pub(super) fn arms(key: &KeyEvent, store: &Store) -> bool {
     if let Some(ch) = plain_chars(key) {
-        return matches!(ch, '/' | '@' | '#' | '.' | '-' | '_')
+        return matches!(ch, '/' | '@' | '#' | '.' | '-' | '_' | ':' | '~' | '"')
             || ch.is_ascii_alphanumeric()
             || is_cjk(ch);
     }
@@ -244,13 +262,13 @@ fn is_ctrl(key: &KeyEvent, ch: char) -> bool {
 /// Popup keys: Tab with no list, and the list's keys while it is open.
 pub fn handle_key(view: &mut ViewState, key: &KeyEvent, store: &Store) -> KeyOutcome {
     view.popup.sync(store);
-    if key.kind == KeyEventKind::Release {
+    if key.kind == KeyEventKind::Release || matches!(key.code, KeyCode::Modifier(_)) {
         return KeyOutcome::Pass;
     }
     // The change this key makes is typed (not a paste), and may open a closed list.
     view.popup.keyed = true;
     view.popup.armed = arms(key, store);
-    if plain_chars(key).is_some_and(|ch| matches!(ch, '@' | '#')) {
+    if plain_chars(key).is_some_and(|ch| matches!(ch, '@' | '#' | '/')) {
         // A new trigger character reopens a list the user closed with Esc.
         view.popup.dismissed = None;
     }
@@ -274,6 +292,7 @@ pub fn handle_key(view: &mut ViewState, key: &KeyEvent, store: &Store) -> KeyOut
         }
         popup.close();
         popup.armed = false;
+        popup.slash_waiting = false;
         return KeyOutcome::consumed();
     }
     if is_ctrl(key, 'p') || is_ctrl(key, 'n') {
@@ -324,6 +343,10 @@ pub fn handle_key(view: &mut ViewState, key: &KeyEvent, store: &Store) -> KeyOut
 pub(super) fn confirm(view: &mut ViewState, store: &Store) -> KeyOutcome {
     let popup = &mut view.popup;
     popup.armed = false;
+    if popup.enter_runs_line(store) {
+        popup.close();
+        return KeyOutcome::Pass;
+    }
     let Some(item) = popup.items.get(popup.selected).cloned() else {
         // An `@` list still indexing has nothing to insert; Enter must not send the half-typed prompt.
         return if popup.indexing {
@@ -337,6 +360,14 @@ pub(super) fn confirm(view: &mut ViewState, store: &Store) -> KeyOutcome {
         let selected = popup.selected;
         return KeyOutcome::Consumed(accept_index(view, selected, store));
     }
+    // A command that requires an argument (`<path>`, `<interval> <prompt>`) inserts `/cmd ` and continues
+    // into its argument completion instead of submitting bare into a missing-argument refusal.
+    if popup.kind == Some(PopupKind::Command)
+        && find_command(&store.session.commands, &item.value).is_some_and(requires_argument)
+    {
+        let selected = popup.selected;
+        return KeyOutcome::Consumed(accept_index(view, selected, store));
+    }
     let (text, cursor) = text_and_cursor(store);
     // When `/model ` was Tab-completed and the user immediately presses Enter without typing or
     // navigating an inline argument, submit bare `/model` so the ModelPicker modal opens instead
@@ -344,6 +375,7 @@ pub(super) fn confirm(view: &mut ViewState, store: &Store) -> KeyOutcome {
     if popup.kind == Some(PopupKind::Argument)
         && popup.prefix.is_empty()
         && popup.selected == 0
+        && !popup.navigated
         && text.trim() == "/model"
     {
         popup.close();
@@ -365,8 +397,7 @@ pub(super) fn confirm(view: &mut ViewState, store: &Store) -> KeyOutcome {
     inserted.push_str(&text[edit.end.min(text.len())..]);
     let exact = command_argument && inserted.trim_end() == text.trim_end();
     let runs =
-        ((at_input_start || command_argument) && popup.prefix.starts_with('/') && !mid_input_skill)
-            || exact;
+        (at_input_start && popup.kind == Some(PopupKind::Command) && !mid_input_skill) || exact;
     popup.close();
     popup.dismissed = None;
     let mut actions = edit.actions();

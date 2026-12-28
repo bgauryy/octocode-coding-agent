@@ -28,10 +28,54 @@ use super::picker::{
     Entry, PickSource, Select, hint, inner_width, key_text, move_hint, plain, stamp_of,
 };
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum ConfirmMode {
+    #[default]
+    Switch,
+    GlobalDefault,
+    ProjectDefault,
+}
+
+impl ConfirmMode {
+    fn step(self, forward: bool) -> Self {
+        match (self, forward) {
+            (Self::Switch, true) | (Self::ProjectDefault, false) => Self::GlobalDefault,
+            (Self::GlobalDefault, true) | (Self::Switch, false) => Self::ProjectDefault,
+            (Self::ProjectDefault, true) | (Self::GlobalDefault, false) => Self::Switch,
+        }
+    }
+
+    fn header_label(self) -> &'static str {
+        match self {
+            Self::Switch => "switch chat",
+            Self::GlobalDefault => "set default (global)",
+            Self::ProjectDefault => "set project default",
+        }
+    }
+
+    fn hint_label(self) -> &'static str {
+        match self {
+            Self::Switch => "switch",
+            Self::GlobalDefault => "set default",
+            Self::ProjectDefault => "project default",
+        }
+    }
+
+    fn persist_and_scope(self) -> (bool, Option<String>) {
+        match self {
+            Self::Switch => (false, None),
+            Self::GlobalDefault => (true, None),
+            Self::ProjectDefault => (true, Some("project".to_string())),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct ModelSource {
     /// The provider shown, switched with `←`/`→`; `None` shows every provider.
     provider: Option<String>,
+    /// What `Enter` performs, cycled with `Tab`/`Shift+Tab` so users can switch or set default without modifier chords.
+    mode: ConfirmMode,
     reset: bool,
     area_width: Cell<u16>,
 }
@@ -136,12 +180,14 @@ fn meta_spans(ctx: &Ctx<'_>, model: &ModelOption) -> Vec<Span<'static>> {
     spans
 }
 
-/// The badges after a model's id (`modelRow`): ` · default` (accent), ` · new` (success), ` · deprecated` (muted).
+/// The badges after a model's id (`modelRow`): ` · default` (accent), ` · new` (success), ` · off` / ` · deprecated` (muted), ` · needs key` (warning).
 fn badge_spans(ctx: &Ctx<'_>, model: &ModelOption) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
     for (badge, word, token) in [
         (ModelBadge::StartupDefault, "default", Token::Accent),
         (ModelBadge::New, "new", Token::Success),
+        (ModelBadge::Off, "off", Token::Muted),
+        (ModelBadge::NeedsKey, "needs key", Token::Warning),
         (ModelBadge::Deprecated, "deprecated", Token::Muted),
     ] {
         if model.badges.contains(&badge) {
@@ -289,12 +335,15 @@ impl PickSource for ModelSource {
                 Span::styled(shown, ctx.theme.style(Token::Accent)),
                 Span::styled(
                     format!(
-                        "  {}/{} switch",
+                        "  {}/{} switch  ",
                         crate::theme::glyphs::set().arrow_left,
                         crate::theme::glyphs::set().arrow_right
                     ),
                     ctx.theme.style(Token::Muted),
                 ),
+                Span::styled("Enter: ", ctx.theme.style(Token::Muted)),
+                Span::styled(self.mode.header_label(), ctx.theme.style(Token::Accent)),
+                Span::styled("  tab mode", ctx.theme.style(Token::Muted)),
             ]),
         ]
     }
@@ -391,8 +440,10 @@ impl PickSource for ModelSource {
             } else {
                 room_without_meta
             };
-            // A state never rests on colour alone: a deprecated id is dimmed and its badge says so.
-            let id_token = if model.badges.contains(&ModelBadge::Deprecated) {
+            // A state never rests on colour alone: a deprecated or disabled id is dimmed and its badge says so.
+            let id_token = if model.badges.contains(&ModelBadge::Deprecated)
+                || model.badges.contains(&ModelBadge::Off)
+            {
                 Token::Dim
             } else {
                 Token::Text
@@ -465,6 +516,8 @@ impl PickSource for ModelSource {
                 is_default(model),
                 model.badges.contains(&ModelBadge::New),
                 model.badges.contains(&ModelBadge::Deprecated),
+                model.badges.contains(&ModelBadge::Off),
+                model.badges.contains(&ModelBadge::NeedsKey),
                 model.context_window,
                 model.reasoning,
                 model.billing.as_str(),
@@ -484,6 +537,7 @@ impl PickSource for ModelSource {
             stamp_of([startup]),
             u64::from(loading),
             u64::from(cols),
+            self.mode as u64,
         ]))
     }
 
@@ -505,11 +559,12 @@ impl PickSource for ModelSource {
         let Some(model) = store.session.models.get(id) else {
             return Vec::new();
         };
+        let (persist, scope) = self.mode.persist_and_scope();
         vec![Action::Send(Outgoing::App(CommandBody::SetModel {
             provider: model.provider.clone(),
             model_id: model.id.clone(),
-            persist: false,
-            scope: None,
+            persist,
+            scope,
         }))]
     }
 
@@ -520,6 +575,12 @@ impl PickSource for ModelSource {
         current: Option<usize>,
         _query: &str,
     ) -> Option<Vec<Action>> {
+        if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
+            if key.kind != KeyEventKind::Release {
+                self.mode = self.mode.step(key.code == KeyCode::Tab);
+            }
+            return Some(Vec::new());
+        }
         let macos_opt_s = matches!(key.code, KeyCode::Char(ch) if ch as u32 == 0x00DF)
             && (key.modifiers.is_empty() || key.modifiers == KeyModifiers::ALT);
         let project =
@@ -644,7 +705,11 @@ impl PickSource for ModelSource {
         // `pickerHints` without the details key (not offered here).
         vec![
             move_hint(store, 1),
-            hint(key_text(store, cmd::SELECT_CONFIRM), "switch", 1),
+            hint(
+                key_text(store, cmd::SELECT_CONFIRM),
+                self.mode.hint_label(),
+                1,
+            ),
             hint(key_text(store, cmd::MODELS_SAVE), "set default", 2),
             hint(project_key, "project default", 3),
             cancel,
@@ -1186,8 +1251,59 @@ mod tests {
             .entries(&ctx, "Anthropic/")
             .expect("entries");
         assert!(!entries.is_empty());
-        assert!(entries
-            .iter()
-            .all(|entry| store.session.models[entry.id].provider == "anthropic"));
+        assert!(
+            entries
+                .iter()
+                .all(|entry| store.session.models[entry.id].provider == "anthropic")
+        );
+    }
+
+    #[test]
+    fn tab_cycles_enter_between_switch_global_default_and_project_default() {
+        let store = store();
+        let mut layer = layer(&store);
+
+        assert_eq!(
+            layer.handle_key(&key(KeyCode::Tab), &store),
+            KeyOutcome::Consumed(Vec::new())
+        );
+        let (rows, _) = draw(&layer, &store, 100, 14);
+        assert!(screen(&rows).contains("set default (global)"));
+        let KeyOutcome::Consumed(actions) = layer.handle_key(&key(KeyCode::Enter), &store) else {
+            panic!("not consumed");
+        };
+        assert_eq!(
+            actions,
+            vec![
+                Action::Send(Outgoing::App(CommandBody::SetModel {
+                    provider: "anthropic".into(),
+                    model_id: "claude-opus".into(),
+                    persist: true,
+                    scope: None,
+                })),
+                Action::Overlay(OverlayAction::Close(2)),
+            ]
+        );
+
+        let mut layer = self::layer(&store);
+        let _ = layer.handle_key(&key(KeyCode::Tab), &store);
+        let _ = layer.handle_key(&key(KeyCode::Tab), &store);
+        let (rows, _) = draw(&layer, &store, 100, 14);
+        assert!(screen(&rows).contains("set project default"));
+        let KeyOutcome::Consumed(actions) = layer.handle_key(&key(KeyCode::Enter), &store) else {
+            panic!("not consumed");
+        };
+        assert_eq!(
+            actions,
+            vec![
+                Action::Send(Outgoing::App(CommandBody::SetModel {
+                    provider: "anthropic".into(),
+                    model_id: "claude-opus".into(),
+                    persist: true,
+                    scope: Some("project".into()),
+                })),
+                Action::Overlay(OverlayAction::Close(2)),
+            ]
+        );
     }
 }

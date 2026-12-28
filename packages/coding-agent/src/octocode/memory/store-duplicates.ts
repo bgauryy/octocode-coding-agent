@@ -1,5 +1,6 @@
 import { isCandidate } from "./file/candidate-tags.ts";
-import { jaccard, normalizeTitle, terms } from "./query.ts";
+import { MemoryError } from "./errors.ts";
+import { jaccard, memoryLabel, normalizeTitle, terms } from "./query.ts";
 import type { Memory, MemoryInput } from "./record.ts";
 
 /** Token overlap (title + keywords + body) at which a new memory counts as a duplicate of an existing one. */
@@ -13,13 +14,25 @@ const MIN_KEYWORD_LENGTH = 3;
 export const clearedByUser = (input: Pick<MemoryInput, "keywords"> & { author: string }): boolean =>
 	input.author === "user" && input.keywords !== undefined;
 /** The words a duplicate is judged on: every word but stopwords, so `phase 1` and `phase 2` stay apart. */
-export const identityTerms = (text: string): string[] => terms(text, Number.POSITIVE_INFINITY, 1);
+const identityTerms = (text: string): string[] => terms(text, Number.POSITIVE_INFINITY, 1);
 
-/** Whether `memory` repeats a note with the `normalized` title or the `words`. A queued lesson candidate is no saved note: a save never yields to one. */
-export const isDuplicate = (memory: Memory, normalized: string, words: readonly string[]): boolean =>
-	!isCandidate(memory) &&
-	((normalized !== "" && normalizeTitle(memory.title) === normalized) ||
-		jaccard(words, identityTerms(`${memory.title} ${memory.keywords} ${memory.body}`)) >= DUPLICATE_JACCARD);
+/** The first of `memories` that repeats a note with this `title` or `text`. A queued lesson candidate is no saved note: a save never yields to one. */
+export function duplicateIn(memories: readonly Memory[], title: string, text: string): Memory | undefined {
+	const normalized = normalizeTitle(title);
+	const words = identityTerms(text);
+	return memories.find(
+		(memory) =>
+			!isCandidate(memory) &&
+			((normalized !== "" && normalizeTitle(memory.title) === normalized) ||
+				jaccard(words, identityTerms(`${memory.title} ${memory.keywords} ${memory.body}`)) >= DUPLICATE_JACCARD),
+	);
+}
+
+/** The refusal of a save that repeats `memory` (`where`: in another scope); `advice` says what to do, given its label. */
+export function repeats(memory: Memory, advice: (label: string) => string, where = ""): MemoryError {
+	const label = memoryLabel(memory.id);
+	return new MemoryError(`Similar memory ${label} exists${where}: "${memory.title}". ${advice(label)}`);
+}
 
 /** The `MAX_KEYWORDS` words of the note that fewest notes contain (`frequencyOf` counts them); ties keep the text's order, title first. */
 export function pickKeywords(

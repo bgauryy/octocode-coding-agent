@@ -99,7 +99,7 @@ The lead agent’s `models` tool accepts the same `size` filter. Combine it with
 
 ### Save a startup default
 
-In `/model` (or **Ctrl+L**), highlight a model: **Enter** switches this chat, **Ctrl+S** (“set default”) switches it and saves its provider and model together as the global startup default, and **Opt+S** on macOS / **Alt+S** on Linux & Windows (“project default”) saves it as the startup default for this project. You can also run `/model --set-default <provider>/<id>` directly from the prompt. In `/models` (scoped shortcut list), `d` saves the highlighted model as the default for new chats.
+In `/model` (or **Ctrl+L**), highlight a model: **Enter** switches this chat (**Tab** cycles **Enter** between switching this chat, saving the global startup default, and saving this project's default), **Ctrl+S** (“set default”) switches it and saves its provider and model together as the global startup default, and **Opt+S** on macOS / **Alt+S** on Linux & Windows (“project default”) saves it as the startup default for this project. You can also run `/model --set-default <provider>/<id>` directly from the prompt. In `/models`, **Enter** opens actions to switch this chat or set the global/project startup default (`u` switches immediately, `d`/`D` save the global/project default, and `t` turns a model off or on). Models of a provider you turned off are listed as **off**: picking one turns its provider on. Models of your own `models.json` provider that has no key yet are marked too, and need the key first.
 
 To start new chats with a provider and follow its preferred model, open `/providers`, select the provider, and choose **Set as default provider for new chats**. This clears a previously pinned global model; when that model belongs to another provider, the status line names the replaced `provider/model`. If that provider has no preferred model, Octocode uses its built-in default or an available model from its catalog. Web Settings offers the same global controls in the provider’s model settings.
 
@@ -109,7 +109,7 @@ Saving a global default preserves existing global shortcut ordering. Workspace/r
 
 | Surface                    | Select for the current chat/run                  | Save a startup default                                                                                     |
 | -------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| Terminal picker            | Enter, or `/model <provider>/<id>`               | Ctrl+S (global) or Opt+S / Alt+S (project) in `/model`, or `/model --set-default <provider>/<id>` |
+| Terminal picker            | Enter, or `/model <provider>/<id>`               | Ctrl+S (global) or Opt+S / Alt+S (project) in `/model`, or `/model --set-default <provider>/<id>`          |
 | CLI                        | `octocode --model <provider>/<id>`               | `octocode configuration set defaultProvider <provider>` and `octocode configuration set defaultModel <id>` |
 | Configuration/web settings | Changing defaults keeps the current chat's model | Set global defaults or trusted workspace defaults; new sessions use them                                   |
 | RPC                        | `set_model`                                      | No persistence option; use configuration separately                                                        |
@@ -179,7 +179,7 @@ The file is written atomically with private permissions (owner read and write on
 
 ## Use a Pi models file
 
-Leave your existing `~/.pi/agent/models.json` in place. Octocode reads custom providers automatically with the default home and Pi source enabled. It leaves inherited files unchanged. You can also use the same JSON in a trusted workspace at `.octocode/agent/models.json`. See [provider folders](configuration.md#provider-folders) for precedence.
+Leave your existing `~/.pi/agent/models.json` in place. Octocode reads custom providers automatically with the default home and Pi source enabled. It leaves inherited files unchanged. You can also use the same JSON in a trusted workspace at `.octocode/models.json`. See [provider folders](configuration.md#provider-folders) for precedence.
 
 Run `octocode --list-models` to check the source, then open `/model` and press **Ctrl+S** to save a default. Use `/providers` for subscription sign-in. A provider's account determines which models a subscription can use. If a Pi file redirects an official provider, give the gateway its own provider ID and credentials or set the official host in `/providers`. Inherited credential commands are skipped.
 
@@ -202,11 +202,12 @@ Use the global `models.json` when an endpoint speaks an API Octocode supports.
 }
 ```
 
-The dummy key makes the model available; Ollama ignores it. `apiKey` and header values accept `$NAME` or `${NAME}` (environment), a literal, or a leading `!command` (run at request time, not cached); `$$` and `$!` give a literal `$` and `!`. Opening `/model` reloads the file.
+The dummy key makes the model available; Ollama ignores it. `apiKey` and header values accept `$NAME` or `${NAME}` (environment), a literal, or a leading `!command` (run at request time, not cached); `$$` and `$!` give a literal `$` and `!`. In Pi's own `models.json` files a bare name such as `MY_API_KEY` also reads that variable when it is set, as Pi does. Opening `/model` reloads the file.
 
 | Goal                                              | Use                                                                                                                                                                                                                                                                                           |
 | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Add a model to a custom provider                  | A `models` entry on your own provider id (a known vendor id starts from that model)                                                                                                                                                                                                           |
+| Add a model to an official provider               | `models` on the official id, without `baseUrl`, `api` or `headers`: it runs on the provider's own endpoint with your existing sign-in                                                                                                                                                         |
 | Tune or throttle an official provider             | `modelOverrides` and `defaults` on the official id, limited to `compat`, `contextWindow`, `maxTokens`, `inputLimits` and `cost`; `requestsPerMinute` and `tokensPerMinute` at provider level and in `modelOverrides` (unknown model ids are ignored); any other field refuses the whole entry |
 | Use another host for an official provider         | `/providers`, then the provider, then sign in: the optional host is saved with the key. For a fully custom host, use the **Custom OpenAI-compatible host** template                                                                                                                           |
 | Make a gateway behave like the provider it fronts | `profile` on the provider (`anthropic` for a Claude gateway: Anthropic cache markers and the 1h tier); `compat` still wins over it                                                                                                                                                            |

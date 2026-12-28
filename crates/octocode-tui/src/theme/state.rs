@@ -55,7 +55,7 @@ const fn row(
 /// Rows in `index` order: pending (and unknown), running, waiting, done, failed, stopped.
 const TABLE: [StateSpec; 6] = [
     row("○", "o", "○", "o", Token::Dim, Motion::None),
-    row("◐", "*", "◐", "*", Token::Accent, Motion::Step),
+    row("◐", "*", "◐", "*", Token::Running, Motion::Step),
     row("◇", "?", "◇", "?", Token::Warning, Motion::None),
     row("●", "+", "✓", "+", Token::Success, Motion::Settle),
     row("✗", "x", "✗", "x", Token::Error, Motion::Flare),
@@ -151,19 +151,14 @@ mod tests {
         };
         for state in &states {
             let row = spec(state);
-            // Token consistency across state::spec, effects::state_token, design::state_token, and light_style.
+            // Token consistency across state::spec, effects::state_token and light_style.
             assert_eq!(state_token(state), row.token, "{state:?}");
-            assert_eq!(
-                crate::ui::design::state_token(state),
-                row.token,
-                "{state:?}"
-            );
             assert_eq!(
                 light_style(&theme, state, settled_opts),
                 theme.style(row.token),
                 "light_style mismatch for {state:?}"
             );
-            // Glyph consistency across state::spec, GlyphSet (Unicode + ASCII), effects::light_glyph, and design::item_mark.
+            // Glyph consistency across state::spec, GlyphSet (Unicode + ASCII) and effects::light_glyph.
             let unicode = glyphs::set();
             assert_eq!(unicode.light(state), row.light, "{state:?}");
             assert_eq!(unicode.state(state), row.outcome, "{state:?}");
@@ -181,13 +176,6 @@ mod tests {
                 light_glyph(state, settled_opts),
                 row.light,
                 "reduced-motion light_glyph mismatch for {state:?}"
-            );
-            let mark = crate::ui::design::item_mark(&theme, state);
-            assert_eq!(mark.content.trim_end(), unicode.state(state), "{state:?}");
-            assert_eq!(
-                mark.style,
-                theme.style(row.token),
-                "item_mark style mismatch for {state:?}"
             );
         }
     }

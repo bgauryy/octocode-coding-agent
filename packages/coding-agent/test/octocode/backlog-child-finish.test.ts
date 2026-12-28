@@ -7,6 +7,7 @@ import { closeSharedAgentDb } from "../../../db/src/api.ts";
 import { renderPrompt } from "../../src/core/prompt-template.ts";
 import { registerBacklog } from "../../src/octocode/backlog/index.ts";
 import type { QaReviewer } from "../../src/octocode/backlog/qa-gate.ts";
+import { childBacklogParameters } from "../../src/octocode/backlog/tool-schema.ts";
 import { BacklogStore } from "../../src/octocode/backlog/store.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
 import { registeredWorkspace, workspaceDb } from "../../src/storage/workspace-database.ts";
@@ -97,16 +98,25 @@ describe("the backlog guideline", () => {
 		expect(child).toMatch(/`step`/);
 	});
 
-	it.each([false, true])("keeps one work guideline and appends the ordered task protocol (child %s)", (subagent) => {
-		const prompt = renderPrompt("tools/backlog/guidelines.md", { subagent });
-		const lines = prompt.trim().split("\n").filter(Boolean);
+	// The guideline lines are capped (backlog.test.ts): the main session reads the work line and the callback line, a
+	// child reads one line and gets the callback rule on its `callback` field.
+	it("keeps one work guideline and appends the ordered task protocol (main session)", () => {
+		const lines = renderPrompt("tools/backlog/guidelines.md", { subagent: false }).trim().split("\n").filter(Boolean);
 		expect(lines).toHaveLength(2);
 		const [work, callbacks] = lines;
-		expect(work).toContain(subagent ? "your coordinator marks it done" : "load octocode-backlog");
-		expect(callbacks).toMatch(
-			/stage start.*callback \{phase,index\}.*note evidence.*task version.*stage done.*after prompts/,
-		);
-		expect(callbacks).toContain("Get a task by T id to recover its next prompt");
-		expect(callbacks).toContain("unfinished callbacks block the item's completion");
+		expect(work).toContain("load octocode-backlog");
+		expect(callbacks).toMatch(/stage start\/done.*callback \{phase,index\}.*note evidence.*version/);
+		expect(callbacks).toContain("get T<n> recovers the next prompt");
+		expect(callbacks).toContain("unfinished callbacks block completion");
+	});
+
+	it("gives a child one guideline and the callback protocol on its callback field", () => {
+		const lines = renderPrompt("tools/backlog/guidelines.md", { subagent: true }).trim().split("\n").filter(Boolean);
+		expect(lines).toHaveLength(1);
+		expect(lines[0]).toContain("your coordinator marks it done");
+		const { description } = childBacklogParameters("ops").properties.callback as { description?: string };
+		expect(description).toMatch(/\{phase,index\}.*note \+ version/);
+		expect(description).toContain("get T<n> recovers the next prompt");
+		expect(description).toContain("unfinished callbacks block completion");
 	});
 });

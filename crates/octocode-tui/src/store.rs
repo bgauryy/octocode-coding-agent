@@ -55,6 +55,8 @@ pub struct Draft {
 pub enum Purpose {
     /// An application command (`action` name).
     App(&'static str),
+    /// An interrupt awaiting a response, scoped to the run the user saw.
+    Abort(String),
     /// An RPC command (`type` name).
     Rpc(&'static str),
     /// A `submit` line (WIRE.md 5.1): `label` names it in notices; `draft` is the editor text to restore on refusal.
@@ -68,7 +70,9 @@ pub enum Purpose {
     SessionsRename,
     History,
     AssetRead(String),
-    SettingsList,
+    SettingsList {
+        project: bool,
+    },
     SettingsSet,
     ThemesList,
     ThemeSet,
@@ -81,6 +85,7 @@ impl Purpose {
     pub fn label(&self) -> String {
         match self {
             Self::App(action) => (*action).to_string(),
+            Self::Abort(_) => "abort".to_string(),
             Self::Rpc(kind) => (*kind).to_string(),
             Self::Submit { label, .. } => label.clone(),
             Self::Invoke(op) => format!("{op:?}"),
@@ -89,7 +94,7 @@ impl Purpose {
             }
             Self::History => "history".to_string(),
             Self::AssetRead(_) => "read".to_string(),
-            Self::SettingsList | Self::SettingsSet => "settings".to_string(),
+            Self::SettingsList { .. } | Self::SettingsSet => "settings".to_string(),
             Self::ThemesList | Self::ThemeSet => "theme".to_string(),
             Self::Open => "open".to_string(),
             Self::PermissionCycle => "permissions".to_string(),
@@ -327,7 +332,7 @@ impl Store {
                 if self.status.optimistic_status.is_some() {
                     self.bump_visual();
                 }
-                let id = self.requests.issue(Purpose::App(command_name(&body)));
+                let id = self.requests.issue(command_purpose(&body));
                 ClientFrame::App {
                     id: id.clone(),
                     command: ApplicationCommand {
@@ -412,11 +417,15 @@ impl Store {
                 }
             }
             Outgoing::SettingsList => ClientFrame::SettingsList {
-                id: self.requests.issue(Purpose::SettingsList),
+                id: self
+                    .requests
+                    .issue(Purpose::SettingsList { project: false }),
                 scope: None,
             },
             Outgoing::SettingsListAt { scope } => ClientFrame::SettingsList {
-                id: self.requests.issue(Purpose::SettingsList),
+                id: self.requests.issue(Purpose::SettingsList {
+                    project: scope == "project",
+                }),
                 scope: Some(scope),
             },
             Outgoing::SettingsSet { key, value } => ClientFrame::SettingsSet {
@@ -473,11 +482,11 @@ fn terminal_size(store: &Store) -> Option<ClientFrame> {
     })
 }
 
-fn command_name(body: &CommandBody) -> &'static str {
+fn command_purpose(body: &CommandBody) -> Purpose {
     match body {
-        CommandBody::Abort { .. } => "abort",
-        CommandBody::SetModel { .. } => "setModel",
-        CommandBody::SetThinking { .. } => "setThinking",
+        CommandBody::Abort { run_id } => Purpose::Abort(run_id.clone()),
+        CommandBody::SetModel { .. } => Purpose::App("setModel"),
+        CommandBody::SetThinking { .. } => Purpose::App("setThinking"),
     }
 }
 
@@ -992,6 +1001,15 @@ pub fn copy_last_reply(store: &mut Store, confirm: CopyConfirm) -> Vec<Effect> {
 /// agent's start), which the session's own Stop ends (`stopActiveWork`).
 fn interrupt(store: &mut Store) -> Vec<Effect> {
     if let Some(run_id) = store.session.run_id.clone() {
+        // Key repeats can arrive before the host acknowledges the first stop.
+        if store
+            .requests
+            .pending
+            .values()
+            .any(|request| matches!(request, Purpose::Abort(id) if id == &run_id))
+        {
+            return Vec::new();
+        }
         return store
             .send(Outgoing::App(CommandBody::Abort { run_id }))
             .into_iter()

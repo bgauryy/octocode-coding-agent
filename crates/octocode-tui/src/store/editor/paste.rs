@@ -270,10 +270,11 @@ pub fn is_dropped_control(ch: char) -> bool {
     matches!(ch, '\u{0}'..='\u{9}' | '\u{b}'..='\u{1f}' | '\u{7f}'..='\u{9f}')
 }
 
-/// A pasted path (`/`, `~`, `.`) after a word character gets a space in front; a word character is JavaScript's
-/// ASCII `\w`.
+/// A pasted path (`/`, `~`, `.`, also in quotes) after a word character gets a space in front; a word character is
+/// JavaScript's ASCII `\w`. The host finds an image only in a path set apart from the word before it.
 pub fn needs_leading_space(cleaned: &str, char_before_cursor: Option<char>) -> bool {
-    cleaned.starts_with(['/', '~', '.'])
+    let path = cleaned.strip_prefix(['\'', '"']).unwrap_or(cleaned);
+    path.starts_with(['/', '~', '.'])
         && char_before_cursor.is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
@@ -521,6 +522,11 @@ mod tests {
         assert!(!needs_leading_space("usr", Some('d')));
         assert!(needs_leading_space("./a", Some('_')));
         assert!(!needs_leading_space("/usr/bin", Some('é')));
+        // Terminals quote a dropped file whose name has spaces.
+        assert!(needs_leading_space("'/a b.png'", Some('0')));
+        assert!(needs_leading_space("\"~/a b.png\"", Some('d')));
+        assert!(!needs_leading_space("'/a b.png'", Some('@')));
+        assert!(!needs_leading_space("'word'", Some('d')));
     }
 
     #[test]

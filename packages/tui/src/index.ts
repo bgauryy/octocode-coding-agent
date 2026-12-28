@@ -160,6 +160,7 @@ export { oklabToOkhslLightness, rgbToOklabLightness } from "@octocodeai/octocode
 // Terminal multiplexer detection and tmux queries
 export {
 	detectMultiplexer,
+	hasCmuxSession,
 	hasTmuxSession,
 	type MultiplexerId,
 	paneTarget,

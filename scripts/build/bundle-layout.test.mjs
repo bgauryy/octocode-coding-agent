@@ -8,6 +8,7 @@ import {
 	BUNDLE_CODE_FILES,
 	FAST_COMMANDS,
 	HANDOVER,
+	LAZY_CHUNKS,
 	MIN_NODE,
 	launcherSource,
 	workerForeignModules,
@@ -118,6 +119,7 @@ test("launchers stay small and every fast command's file is a listed code file",
 	assert.ok(Buffer.byteLength(launcherSource("runCli", FAST_COMMANDS, true)) <= 1024);
 	assert.ok(BUNDLE_CODE_FILES.has(HANDOVER.file));
 	for (const { file } of FAST_COMMANDS) assert.ok(BUNDLE_CODE_FILES.has(file), file);
+	for (const file of LAZY_CHUNKS) assert.ok(BUNDLE_CODE_FILES.has(file), file);
 });
 
 test("a worker may not bundle provider SDKs or the terminal UI", () => {

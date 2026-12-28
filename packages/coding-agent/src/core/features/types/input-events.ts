@@ -38,6 +38,8 @@ export interface UserBashEvent {
 	excludeFromContext: boolean;
 	/** Current working directory */
 	cwd: string;
+	/** Variables a handler sets for this command when it runs here, over the shell's own. */
+	env?: NodeJS.ProcessEnv;
 }
 
 // Input Events

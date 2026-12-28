@@ -16,8 +16,6 @@ import type { AgentRuntime, RuntimePortHandlers, RuntimePortName, RuntimeRunSpec
 export interface RustRuntimeOptions {
 	/** The runtime the runs start in; the process's own (`processRuntime`) when absent. */
 	runtime?: SharedRuntime;
-	/** The working directory the runtime reports for the run (`lease.cwd`); the process's when absent. */
-	cwd?: string;
 	/**
 	 * The concurrency lane of the runs: `main` (default) is the interactive session's own, outside the limit; `subagent`
 	 * runs count against the runtime's limit (`subagents.maxPool`).
@@ -62,7 +60,6 @@ export function createRustRuntime(options: RustRuntimeOptions = {}): AgentRuntim
 			if (!bound) release ??= runtime.acquire();
 			const extras = bound?.start();
 			return runOnRuntime(runtime, spec, handlers, signal, {
-				cwd: options.cwd ?? spec.cwd,
 				lane: extras?.lane ?? options.lane ?? "main",
 				extras,
 				bound,
@@ -78,29 +75,16 @@ export function createRustRuntime(options: RustRuntimeOptions = {}): AgentRuntim
 
 /** How a run starts besides what its spec says. */
 interface RunStart {
-	cwd: string;
 	lane: "main" | "subagent";
 	extras: RuntimeStartExtras | undefined;
 	bound: ChildRunBinding | undefined;
 }
 
-function startRequest(runId: string, spec: RuntimeRunSpec, { cwd, lane, extras }: RunStart): object {
+function startRequest(runId: string, spec: RuntimeRunSpec, { lane, extras }: RunStart): object {
 	return {
 		runId,
 		...(lane === "main" ? { lane } : {}),
-		lease: {
-			runId,
-			agentId: extras?.agentId ?? "main",
-			cwd,
-			readOnly: false,
-			lean: false,
-			hooks: "off",
-			permissionMode: "full",
-			permissionGrants: [],
-			localResearchPreauthorized: false,
-			allowedScratchRoots: [],
-			allowedWriteRoots: [],
-		},
+		agentId: extras?.agentId ?? "main",
 		// The host sends every model request, so the endpoint only names the model and its cache settings.
 		endpoint: {
 			model: spec.model.id,

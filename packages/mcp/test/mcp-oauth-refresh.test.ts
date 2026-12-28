@@ -33,7 +33,7 @@ describe("MCP OAuth refresh", () => {
 			const provider = createMcpAuthProvider({
 				serverUrl: server.url,
 				store,
-				settings: () => ({}),
+				settings: () => ({ clientId: "client-1" }),
 				onChallenge: () => {},
 			});
 			return { store, provider };
@@ -41,7 +41,7 @@ describe("MCP OAuth refresh", () => {
 		await signInMcpServer({
 			serverUrl: server.url,
 			store: process().store,
-			settings: {},
+			settings: { clientId: "client-1" },
 			prompt: {
 				showAuthorizationUrl: (url) => void fetch(url),
 				promptForRedirectUrl: (signal) =>
@@ -92,13 +92,16 @@ describe("MCP OAuth refresh", () => {
 });
 
 describe("MCP OAuth sign-in", () => {
-	async function signIn(options: { iss?: string }, settings: (serverUrl: string) => McpOAuthSettings = () => ({})) {
+	async function signIn(
+		options: { iss?: string },
+		settings: (serverUrl: string) => McpOAuthSettings = () => ({ clientId: "client-1" }),
+	) {
 		const server = await startOAuthMcpServer(options);
 		try {
 			await signInMcpServer({
 				serverUrl: server.url,
 				store: new McpOAuthCredentialStore(new InMemoryAuthStorageBackend()).forServer("test", server.url),
-				settings: settings(server.url),
+				settings: { clientId: "client-1", ...settings(server.url) },
 				prompt: {
 					showAuthorizationUrl: (url) => void fetch(url),
 					promptForRedirectUrl: (signal) =>
@@ -123,7 +126,7 @@ describe("MCP OAuth sign-in", () => {
 				signInMcpServer({
 					serverUrl: server.url,
 					store,
-					settings: {},
+					settings: { clientId: "client-1" },
 					challenge,
 					prompt: {
 						showAuthorizationUrl: (url) => {
@@ -180,11 +183,11 @@ describe("MCP OAuth client ID metadata documents", () => {
 		return { server, store, signIn };
 	}
 
-	it("registers dynamically by default, even when the server supports documents", async () => {
+	it("requires an explicit client and never registers dynamically", async () => {
 		const { server, signIn } = await startServer({ cimd: true, issParameter: true });
-		await signIn({});
-		expect(server.registrations).toHaveLength(1);
-		expect(server.authorizations[0].get("client_id")).toBe("client-1");
+		await expect(signIn({})).rejects.toThrow(/oauth.clientId/);
+		expect(server.registrations).toEqual([]);
+		expect(server.authorizations).toEqual([]);
 	});
 
 	it("uses the configured document when authorization responses name their issuer", async () => {
@@ -199,7 +202,7 @@ describe("MCP OAuth client ID metadata documents", () => {
 		expect(server.tokenRequests[0].get("client_id")).toBe("https://client.example/oauth/client.json");
 		expect(server.tokenRequests[0].get("redirect_uri")).toBe(redirect.href);
 		// The document is not stored, so signing in again refreshes the tokens instead of discarding them.
-		expect((await store.load())?.clientInformation).toBeUndefined();
+		expect((await store.load())?.clientId).toBeUndefined();
 		await signIn(cimd);
 		expect(server.authorizations).toHaveLength(1);
 		expect(server.tokenRequests[1].get("grant_type")).toBe("refresh_token");
@@ -221,15 +224,15 @@ describe("MCP OAuth client ID metadata documents", () => {
 
 	it("replaces a registered client when switching to the document", async () => {
 		const { server, store, signIn } = await startServer({ cimd: true, issParameter: true });
-		await signIn({});
-		expect((await store.load())?.clientInformation?.client_id).toBe("client-1");
+		await signIn({ clientId: "client-1" });
+		expect((await store.load())?.clientId).toBe("client-1");
 		await signIn(cimd);
 		// The registered client's tokens are not refreshed with another client.
 		expect(server.authorizations.map((authorization) => authorization.get("client_id"))).toEqual([
 			"client-1",
 			"https://client.example/oauth/client.json",
 		]);
-		expect((await store.load())?.clientInformation).toBeUndefined();
+		expect((await store.load())?.clientId).toBeUndefined();
 	});
 
 	it("accepts the authorization response only on the server-specific redirect URI", async () => {

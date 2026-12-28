@@ -44,8 +44,34 @@ describe("weak-tier warning in the routes listing", () => {
 		expect(text).toContain("subagents.models.small runs p/flash at off, not medium (asked by profile researcher)");
 		expect(text).toContain("has no reasoning");
 		expect(text).toContain("set `reasoning: true` for it in models.json");
-		expect(text).toContain("remove the `:off` suffix");
+		// Removing :off cannot make a model without reasoning think.
+		expect(text).not.toContain("remove the `:off` suffix");
 		expect(text).toContain("choose another model");
+	});
+
+	it("suggests removing the :off suffix only for a model that reasons", () => {
+		const reasoner = { ...thinker, id: "reasoner", reasoning: true, thinkingLevelMap: { medium: null } } as ModelRef;
+		const text = listing([big, reasoner], "p/reasoner:off");
+		if (text.includes("Weak routes")) expect(text).toContain("remove the `:off` suffix");
+	});
+
+	it("gives one sentence for a route asked several levels", () => {
+		const high = { name: "writer", description: "Writes", model: "small:high" } as AgentProfile;
+		const text = describeModels(
+			[big, flash],
+			big,
+			new Map([
+				["researcher", researcher],
+				["writer", high],
+			]),
+			undefined,
+			() => undefined,
+			() => true,
+			none,
+			{ small: "p/flash:off" },
+		);
+		expect(text.match(/subagents\.models\.small runs p\/flash/g)).toHaveLength(1);
+		expect(text).toContain("at off, not medium or high (asked by profile researcher, profile writer)");
 	});
 
 	it("warns for an unsuffixed setting on a model with no reasoning", () => {
@@ -133,7 +159,7 @@ describe("weak-tier notice watch", () => {
 			{
 				origin: "subagents.models.small",
 				model: "p/flash",
-				asked: "medium",
+				asked: ["medium"],
 				applied: "off",
 				askedBy: ["researcher"],
 				why: "has no reasoning",

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import ignore from "ignore";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { canonicalizePath } from "@octocodeai/octocode-common/paths";
 import { parseFrontmatter } from "../../utils/frontmatter.ts";
 import { addIgnoreRules, type IgnoreMatcher, toPosixPath } from "../../utils/ignore.ts";
 import { claudeConfigDir } from "../../utils/host-config.ts";
@@ -160,7 +161,12 @@ export function loadSkillsFromDirInternal(
 				continue;
 			}
 
-			const result = loadSkillFromFile(fullPath, source, protocol);
+			const result = loadSkillFromFile(
+				fullPath,
+				source,
+				protocol,
+				entry.isSymbolicLink() ? undefined : join(canonicalDir, entry.name),
+			);
 			if (result.skill) {
 				skills.push(result.skill);
 			}
@@ -211,7 +217,12 @@ export function loadSkillsFromDirInternal(
 				continue;
 			}
 
-			const result = loadSkillFromFile(fullPath, source, protocol);
+			const result = loadSkillFromFile(
+				fullPath,
+				source,
+				protocol,
+				entry.isSymbolicLink() ? undefined : join(canonicalDir, entry.name),
+			);
 			if (result.skill) {
 				skills.push(result.skill);
 			}
@@ -233,6 +244,7 @@ export function loadSkillFromFile(
 	filePath: string,
 	source: string,
 	declaredProtocol?: LoadSkillsFromDirOptions["protocol"],
+	knownCanonicalPath?: string,
 ): { skill: Skill | null; diagnostics: ResourceDiagnostic[] } {
 	let protocol = declaredProtocol;
 	const diagnostics: ResourceDiagnostic[] = [];
@@ -250,7 +262,7 @@ export function loadSkillFromFile(
 	let rawContent: string;
 	let canonicalPath: string;
 	try {
-		canonicalPath = realpathSync(filePath);
+		canonicalPath = knownCanonicalPath ?? canonicalizePath(filePath);
 		rawContent = readFileSync(canonicalPath, "utf-8");
 	} catch (error) {
 		const message = error instanceof Error ? error.message : "failed to read skill file";

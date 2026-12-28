@@ -26,7 +26,7 @@ describe("MCP tool renderers", () => {
 			const call = resolve("mcp__my_docs__search")?.renderCall?.({ query: "octocode" }, theme, {
 				expanded: false,
 			} as unknown as ToolRenderContext);
-			expect(stripAnsi(call?.render(100).join("\n") ?? "")).toContain("○ search(query=octocode) · my_docs");
+			expect(stripAnsi(call?.render(100).join("\n") ?? "")).toContain("○ search(octocode) · my_docs");
 			expect(resolve("not_mcp")).toBeUndefined();
 			// Registered tools keep their own renderers.
 			expect(resolve("read")?.renderCall).toBe(harness.session.getToolDefinition("read")?.renderCall);
@@ -65,7 +65,7 @@ describe("MCP tool renderers", () => {
 			const session = JSON.parse(Buffer.from(data, "base64").toString("utf8"));
 			const callHtml = stripAnsi(session.renderedTools?.["call-1"]?.callHtml ?? "");
 			expect(callHtml).toContain('<strong class="td-title">search</strong>');
-			expect(callHtml).toContain("query=octocode");
+			expect(callHtml.replace(/<[^>]*>/g, "")).toContain("search(octocode) · my_docs");
 			expect(callHtml).toContain(" · my_docs</span>");
 		} finally {
 			harness.cleanup();

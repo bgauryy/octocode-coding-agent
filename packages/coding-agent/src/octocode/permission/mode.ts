@@ -27,10 +27,12 @@ export const actionWhy = (action: ActionClass): string => MATRIX[action].why;
  * Reasons tighten a call. They are not action classes and never a session grant. A provenance hit and a profile that
  * declares permissions ask in manual and workspace; full runs them and records the reason (a provenance hit on a
  * destructive or exfiltrating call still asks: `PROVENANCE_ASKS_IN_FULL`); so does a read of Octocode's credential store
- * (`credential.read`). A hook's ask, a source policy's ask, an agent's save of a global or pinned memory, and a read of
- * another tool's credential store (`credential.vendor`, which comes with `credential.read`) ask in every mode but
- * bypass: a hook or a rule that asks is a request for a person's yes, and those tokens are another program's sign-in. A reason forces
- * one ask on the call's effect. It does not replace that effect, and a session grant of the effect does not answer it.
+ * (`credential.read`). A hook's ask, a source policy's ask, an agent's save of a global or pinned memory, outside text
+ * written into an instruction file (`instruction.write`, which comes with `provenance`), and a read of another tool's
+ * credential store (`credential.vendor`, which comes with `credential.read`) ask in every mode but bypass: a hook or a
+ * rule that asks is a request for a person's yes, later sessions follow an instruction file, and those tokens are
+ * another program's sign-in. A reason forces one ask on the call's effect. It does not replace that effect, and a
+ * session grant of the effect does not answer it.
  */
 export const ASK_REASONS = [
 	"hook.ask",
@@ -39,6 +41,7 @@ export const ASK_REASONS = [
 	"source.ask",
 	"shell.target",
 	"memory.wide",
+	"instruction.write",
 	"credential.read",
 	"credential.vendor",
 	"reservation.runner",
@@ -49,6 +52,7 @@ const REASON_RULES: Record<AskReason, [Rule, Rule, Rule]> = {
 	"shell.target": ["ask", "ask", "allow"],
 	"source.ask": ["ask", "ask", "ask"],
 	"memory.wide": ["ask", "ask", "ask"],
+	"instruction.write": ["ask", "ask", "ask"],
 	"credential.read": ["ask", "ask", "allow"],
 	"credential.vendor": ["ask", "ask", "ask"],
 	"hook.ask": ["ask", "ask", "ask"],
@@ -94,9 +98,9 @@ export function decide(mode: PermissionMode, action: ActionClass): Rule {
 /** How `action` reads in a message ("the shell command"). */
 export const actionNoun = (action: ActionClass): string => MATRIX[action].noun;
 
-/** The least permissive mode that runs `action` without asking. */
-export const modeAllowing = (action: ActionClass): PermissionMode | undefined =>
-	PERMISSION_MODES.find((mode) => decide(mode, action) === "allow");
+/** The least permissive mode that runs a call of all these classes without asking. */
+export const modeAllowing = (actions: readonly ActionClass[]): PermissionMode | undefined =>
+	PERMISSION_MODES.find((mode) => actions.every((action) => decide(mode, action) === "allow"));
 
 /** Asks that a session grant may never answer: their content differs every time, or the hint says it destroys data. */
 export const UNGRANTABLE: ReadonlySet<ActionClass> = new Set(

@@ -10,6 +10,10 @@ import type { Dispatch, HookSession } from "./types.ts";
 
 import { blockOnFailure, type EventPolicy } from "./event-policy.ts";
 import { isChangeTool } from "../../../core/tools/tool-names.ts";
+import { replacedResultDetails } from "../../permission/result-origin.ts";
+
+/** What a result shows when a hook replaced it with an empty string. */
+const EMPTY_REPLACEMENT = "[a PostToolUse hook replaced this result with empty output]";
 
 /** A PostToolUse hook that fails blocks only with `onFailure: "block"`. */
 export const postToolUsePolicy: EventPolicy = { settle: blockOnFailure };
@@ -41,6 +45,8 @@ export function registerPostToolUseHook(
 		const feedback: string[] = [];
 		let replaceResult = false;
 		let rejectNested = false;
+		let replacement: string | undefined;
+		let severalTargets = false;
 		for (const protocol of ["octocode", "claude", "codex"] as const) {
 			if (event.isError && protocol !== "claude" && !(protocol === "codex" && exitedNonZero)) continue;
 			// Codex's patch observer only follows a fully successful patch, not a partially applied native batch.
@@ -101,22 +107,44 @@ export function registerPostToolUseHook(
 					ifFilter(event.toolName, event.input, ctx.cwd, codexFile ? undefined : index),
 				);
 				feedback.push(...[verdict.block, verdict.context].filter((text): text is string => Boolean(text)));
+				if (verdict.updatedToolOutput !== undefined) {
+					// One text cannot stand for the results of several targets: the original is kept, and the hook is told so.
+					if (calls.length === 1) replacement = verdict.updatedToolOutput;
+					else if (!severalTargets) {
+						severalTargets = true;
+						feedback.push(
+							`updatedToolOutput ignored: this call has ${calls.length} targets and a result cannot be replaced per target; the original result is kept.`,
+						);
+					}
+				}
 				replaceResult ||= verdict.replaceResult === true;
 				rejectNested ||= verdict.rejectNested === true;
 			}
 		}
-		return feedback.length > 0
-			? {
-					content: [
-						...(replaceResult ? [] : event.content),
-						{
-							type: "text" as const,
-							text: `\n[${event.isError ? "PostToolUseFailure/PostToolUse" : "PostToolUse"} hook] ${capContext(feedback.join("\n\n"))}`,
-						},
-					],
-					...(replaceResult ? { details: null } : {}),
-					...(rejectNested && event.parentToolCallId ? { isError: true } : {}),
-				}
-			: undefined;
+		if (feedback.length === 0 && replacement === undefined) return undefined;
+		return {
+			content: [
+				...(replacement === undefined
+					? replaceResult
+						? []
+						: event.content
+					: [{ type: "text" as const, text: replacement || EMPTY_REPLACEMENT }]),
+				...(feedback.length > 0
+					? [
+							{
+								type: "text" as const,
+								text: `\n[${event.isError ? "PostToolUseFailure/PostToolUse" : "PostToolUse"} hook] ${capContext(feedback.join("\n\n"))}`,
+							},
+						]
+					: []),
+			],
+			// The details describe the original output (its text, its saved file): only where an outside text came from is kept.
+			...(replacement !== undefined
+				? { details: replacedResultDetails(event.toolName, event.input, event.details, replacement) }
+				: replaceResult
+					? { details: null }
+					: {}),
+			...(rejectNested && event.parentToolCallId ? { isError: true } : {}),
+		};
 	});
 }

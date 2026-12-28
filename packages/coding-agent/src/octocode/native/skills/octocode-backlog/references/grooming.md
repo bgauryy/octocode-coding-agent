@@ -1,6 +1,6 @@
 # Groom the backlog
 
-Bring the requested scope up to date with the code, live sessions and the user's decisions: every `backlog` item for proposed-item triage, every open item for a full groom. Never query the shared database directly.
+Bring the requested scope up to date with the code, live sessions and the user's decisions: every `backlog` item for proposed-item triage, every open item for a full groom.
 
 ## 1. Snapshot
 

@@ -120,7 +120,7 @@ export async function applySweep(
 			if (candidate.session && candidate.kind === "session-folder" && !transcripts.has(candidate.session)) {
 				const id = candidate.session;
 				const file = owners.get(id)?.file ?? plannedMirrors.get(id);
-				if (file != null && !(await confirmedMissing(file)))
+				if (file != null && !(await confirmedMissing(file, plan.childRoots)))
 					skipSession(id, "transcript absence could not be confirmed");
 			}
 			const reason = await changedSincePlan(candidate);
@@ -193,7 +193,7 @@ export async function applySweep(
 	for (const refusal of removal.refused) result.skipped.push({ path: `session ${refusal.id}`, reason: refusal.reason });
 	for (const failure of removal.failed) result.failed.push({ path: failure.path, error: failure.error });
 
-	for (const id of await uncertainFiles(owners, plannedMirrors, plan.orphans))
+	for (const id of await uncertainFiles(owners, plannedMirrors, plan.orphans, plan.childRoots))
 		skipSession(id, "transcript absence could not be confirmed");
 	checkMirrors(plan.orphans);
 	const rest = plan.forgets

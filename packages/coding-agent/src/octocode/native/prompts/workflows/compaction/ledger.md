@@ -12,7 +12,7 @@ Octocode carries these bullets of the earlier summary and writes them back under
 </carried-decisions>
 {{/if}}
 
-Do not restate them, in their words or yours: a restated rule is not added again. Under "{{constraintsHeading}}" write only the standing rules the new messages add, one bullet each without an id, and `- Lifted [C<n>]: <reason>` for a carried rule the user withdrew or that applied only to work now finished. Under "{{decisionsHeading}}" write only new decisions, and `- Superseded [D<n>]: <reason>` for a carried decision a later one replaced. To change a carried bullet, lift it and write the new version. A rule you do not lift stays. Shape (placeholders, not content):
+Do not restate them, in their words or yours, though the format asks for what is in force: a restated rule is not added again. Under "{{constraintsHeading}}" write only the standing rules the new messages add, one bullet each without an id, and `- Lifted [C<n>]: <reason>` for a carried rule the user withdrew or that applied only to work now finished. Under "{{decisionsHeading}}" write only new decisions, and `- Superseded [D<n>]: <reason>` for a carried decision a later one replaced. To change a carried bullet, lift it and write the new version. A rule you do not lift stays. Shape (placeholders, not content):
 
 ```text
 - Lifted [C<n>]: <reason>

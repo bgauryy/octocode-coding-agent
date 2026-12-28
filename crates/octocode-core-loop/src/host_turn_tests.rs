@@ -785,26 +785,19 @@ async fn the_pool_runs_a_host_backed_start_request_and_a_steer_command_reaches_i
     assert_eq!(pending(&begins[1]), ["one more thing"]);
 }
 
-/// A host-backed start request with the faux model and one tool.
+/// A host-backed start request with the faux model and one tool (`_cwd`: the directory the caller keeps alive for it).
 pub(crate) fn host_start_request(
     run_id: &str,
-    cwd: &str,
+    _cwd: &str,
     turns: HostTurns,
 ) -> octocode_core_contracts::rpc::StartRunRequest {
     use octocode_core_contracts::host::ModelRef;
     use octocode_core_contracts::messages::ModelEndpointConfig;
-    use octocode_core_contracts::rpc::{RunCapabilityLease, StartRunRequest};
+    use octocode_core_contracts::rpc::StartRunRequest;
     use std::collections::BTreeMap;
     StartRunRequest {
         run_id: run_id.to_owned(),
-        lease: RunCapabilityLease {
-            run_id: run_id.to_owned(),
-            agent_id: "main".to_owned(),
-            cwd: cwd.to_owned(),
-            permission_mode: "full".to_owned(),
-            hooks: "off".to_owned(),
-            ..RunCapabilityLease::default()
-        },
+        agent_id: "main".to_owned(),
         endpoint: ModelEndpointConfig {
             model: "model-x".to_owned(),
             provider: "faux".to_owned(),

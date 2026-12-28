@@ -94,6 +94,7 @@ describe("PreToolUse rewritten-input gate bypasses", () => {
 					return { rewritten: true as const };
 				},
 				hasPreToolUse: () => true,
+				permissionDenied: () => undefined,
 			},
 			sourcePolicy: { refresh: async () => undefined },
 			activity: { checking: () => undefined },
@@ -271,6 +272,7 @@ describe("PreToolUse rewritten-input gate bypasses", () => {
 					return { rewritten: true as const };
 				},
 				hasPreToolUse: () => true,
+				permissionDenied: () => undefined,
 			},
 			sourcePolicy: { refresh: async () => undefined },
 			activity: { checking: () => undefined },

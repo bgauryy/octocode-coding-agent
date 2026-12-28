@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ownStartAsync } from "./own-start.ts";
+import { processAlive } from "./process-identity.ts";
 import { processStartAsync } from "./process-start.ts";
 
 /**
@@ -66,15 +67,6 @@ function parse(text: string): ProcessGroupRecord | undefined {
 	}
 }
 
-function alive(pid: number): boolean {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === "EPERM";
-	}
-}
-
 function groupAlive(pid: number): boolean {
 	try {
 		process.kill(-pid, 0);
@@ -86,10 +78,10 @@ function groupAlive(pid: number): boolean {
 
 /** Whether `pid` is the process that recorded `started`: "same", "other" (gone or reused) or "unknown" (cannot tell). */
 async function sameProcess(pid: number, started: string | undefined): Promise<"same" | "other" | "unknown"> {
-	if (!alive(pid)) return "other";
+	if (!processAlive(pid)) return "other";
 	if (!started) return "unknown";
 	const now = await processStartAsync(pid);
-	if (!now) return alive(pid) ? "unknown" : "other";
+	if (!now) return processAlive(pid) ? "unknown" : "other";
 	return now.zombie || now.started !== started ? "other" : "same";
 }
 

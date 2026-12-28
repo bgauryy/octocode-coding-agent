@@ -4,6 +4,7 @@ import { USER_NOTICE_CHANNEL, type UserNotice } from "../../shared/user-notice.t
 import { asRecord, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { stringOrEmpty } from "../../shared/util.ts";
 import { type EventPolicy, gatePolicy } from "./event-policy.ts";
+import { backgroundObserver } from "./background-observer.ts";
 import type { Dispatch, HooksView, ReportFailure } from "./types.ts";
 
 /** A PreMessageSend hook that gave no answer: the send goes ahead unless the hook is `failClosed`. */
@@ -186,43 +187,19 @@ const isUserNotice = (value: unknown): value is UserNotice =>
  */
 export function notificationHook(
 	api: FeatureSetup,
-	{ dispatch, reportFailure }: { dispatch: Dispatch; reportFailure: ReportFailure },
+	runner: { dispatch: Dispatch; reportFailure: ReportFailure },
 ): HooksView["notification"] {
-	let controller = new AbortController();
-	let closed = false;
-	let context: FeatureContext | undefined;
-	const active = new Set<Promise<void>>();
-	const stop = async () => {
-		closed = true;
-		controller.abort();
-		await Promise.allSettled(active);
-	};
-	api.bus.on("session_shutdown", async () => {
-		context = undefined;
-		await stop();
-	});
-	api.bus.on("session_start", async (_event, ctx) => {
-		await stop();
-		controller = new AbortController();
-		closed = false;
-		context = ctx;
-	});
+	const observer = backgroundObserver(api, runner);
 	const notification: HooksView["notification"] = (notice, ctx) => {
-		if (closed) return;
 		const input = {
 			message: notice.message,
 			...(notice.title ? { title: notice.title } : {}),
 			notification_type: notice.type,
 		};
-		const task = dispatch(ctx, "Notification", [notice.type], () => input, controller.signal)
-			.then(
-				() => undefined,
-				(error: unknown) => reportFailure(ctx, "Notification", error),
-			)
-			.finally(() => active.delete(task));
-		active.add(task);
+		void observer.start(ctx, "Notification", [notice.type], () => input);
 	};
 	api.channels.on(USER_NOTICE_CHANNEL, (value) => {
+		const context = observer.context();
 		if (context && isUserNotice(value)) notification(value, context);
 	});
 	return notification;

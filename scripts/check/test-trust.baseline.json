@@ -201,7 +201,6 @@
 		"packages/tui/test/latency-fence.test.ts": 2,
 		"packages/tui/test/mouse-click-reliability.test.ts": 1,
 		"packages/tui/test/resize-debounce.test.ts": 4,
-		"packages/tui/test/terminal-image-tmux-reupload.test.ts": 1,
 		"packages/tui/test/tui-alt-screen.test.ts": 2,
 		"packages/tui/test/tui-focus-fence-input.test.ts": 3,
 		"packages/tui/test/wheel-scroll.test.ts": 1,

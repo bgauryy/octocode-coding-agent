@@ -226,13 +226,12 @@ fn a_tool_call_without_a_result_shows_its_running_row() {
 }
 
 #[test]
-fn blank_reasoning_keeps_only_the_spacer_the_terminal_draws() {
-    // A blank thinking block still counts, so one spacer row stays.
+fn blank_reasoning_does_not_leave_an_empty_row() {
     let blank = message_cell(json!({
         "id": "m", "role": "assistant", "text": "", "complete": true,
         "content": [{ "type": "thinking", "id": "t", "text": "" }]
     }));
-    assert_eq!(rows(&lay(&blank, 60)), vec![String::new()]);
+    assert!(rows(&lay(&blank, 60)).is_empty());
 }
 
 /// The origin the host sends with each sample kind (the event loop's header, parsed once on the TS side).

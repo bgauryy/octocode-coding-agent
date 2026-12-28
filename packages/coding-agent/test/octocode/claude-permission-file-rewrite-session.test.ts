@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { retryWhileBusy } from "../../../db/src/sqlite.ts";
 import { TeamStore } from "../../src/octocode/team/store.ts";
 import { fixture } from "./permission-session-fixture.ts";
 import { approveFixtureHooks } from "./guard-helpers.ts";
@@ -357,28 +358,34 @@ it("cancelling a later indexed permission hook commits none of the selected batc
 it("a later candidate reserved in the real team store prevents all batch effects", async () => {
 	const f = await fixture("claude");
 	const store = TeamStore.open(f.cwd);
+	// The other owner's writes compete with the session's own, which come from a worker thread.
+	const asOwner = <T>(write: () => T): T => retryWhileBusy(5_000, write);
 	try {
 		const first = path.join(f.cwd, "first.txt"),
 			second = path.join(f.cwd, "second.txt"),
 			target = path.join(f.cwd, "reserved.txt");
 		expect(
-			store.join({
-				id: "acceptance-other-owner",
-				role: "worker",
-				pid: process.pid,
-				status: "idle",
-				joinedAt: Date.now(),
-				updatedAt: Date.now(),
-				toolCalls: 0,
-				input: 0,
-				cacheRead: 0,
-				output: 0,
-				cost: 0,
-				unpriced: false,
-			}),
+			asOwner(() =>
+				store.join({
+					id: "acceptance-other-owner",
+					role: "worker",
+					pid: process.pid,
+					status: "idle",
+					joinedAt: Date.now(),
+					updatedAt: Date.now(),
+					toolCalls: 0,
+					input: 0,
+					cacheRead: 0,
+					output: 0,
+					cost: 0,
+					unpriced: false,
+				}),
+			),
 		).toBe(true);
 		expect(
-			store.lock("acceptance-other-owner", [{ path: target, kind: "file", reason: "Acceptance reservation" }]).ok,
+			asOwner(() =>
+				store.lock("acceptance-other-owner", [{ path: target, kind: "file", reason: "Acceptance reservation" }]),
+			).ok,
 		).toBe(true);
 		indexedHook(f, {
 			"second.txt": decision({ file_path: target, content: "REWRITTEN" }),
@@ -394,7 +401,7 @@ it("a later candidate reserved in the real team store prevents all batch effects
 			/reserv|locked|acceptance-other-owner/i,
 		);
 	} finally {
-		store.remove("acceptance-other-owner");
+		asOwner(() => store.remove("acceptance-other-owner"));
 		store.close();
 		await f.close();
 	}

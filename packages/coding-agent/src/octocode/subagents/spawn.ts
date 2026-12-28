@@ -33,7 +33,6 @@ import {
 	queuedText,
 	queueRun,
 	startedText,
-	startHeld,
 } from "./spawn-chain.ts";
 import { itemHint } from "./item-hint.ts";
 import { holdItem, refuseLeanItem, refuseSecondChild as refuseSecond } from "./second-child.ts";
@@ -42,9 +41,10 @@ import type { SpawnEnv } from "./spawn-env.ts";
 import { runnerOf, runnerPlan } from "./runner-task.ts";
 import { foregroundHandOver } from "./foreground-handover.ts";
 import { reportInFlight, runForeground, startBackground } from "./run-execution.ts";
+import { resumeUnfinished } from "./resume-running.ts";
 import type { RunDetails } from "./run-types.ts";
 import { refuseOverLimit } from "./spawn-limits.ts";
-import { childCacheGroup, taskSkillPlan, taskSkillText } from "./task-skills.ts";
+import { childCacheGroup, recordInlinedSkills, taskSkillPlan, taskSkillText } from "./task-skills.ts";
 import { childTaskInput, taskReferences } from "./task-text.ts";
 import { withItems } from "./task-items.ts";
 import { resolveTaskServers } from "./task-servers.ts";
@@ -75,8 +75,8 @@ export async function spawnAgent(
 	if (tooDeep) throw new Error(tooDeep);
 	if (params.isolate) refuseLinkedIsolation(ctx.cwd);
 	const resultContract = params.resultSchema === undefined ? undefined : admitResultSchema(params.resultSchema);
-	const startedHeld = params.resume ? startHeld(runs, params.resume) : undefined;
-	if (startedHeld) return startedHeld;
+	const unfinished = await resumeUnfinished(runs, params, launchSignal);
+	if (unfinished) return unfinished;
 	const resumed = params.resume ? await resumeChild(ctx, params.resume, runs) : undefined;
 	if (resumed && params.isolate) throw new Error("resume continues a child in this tree; isolate does not apply.");
 	const forked = forkedContext(params, ctx.sessionManager);
@@ -180,8 +180,7 @@ export async function spawnAgent(
 	const run = claimed;
 	const queued = !slot.held;
 	const isolation = new Isolation(run.identity.id, linked?.ref, resumed?.worktree);
-	/** A queued run's worktree warning, which came too late for the start result. */
-	let lateNote = "";
+	let lateNote = ""; // a queued run's worktree warning, which came too late for the start result
 	/** The run's place in the queue of children waiting for prerequisites. */
 	let queuedChild: QueuedRun | undefined;
 	let detailsRef: RunDetails | undefined;
@@ -241,6 +240,7 @@ export async function spawnAgent(
 			const archive = parentArchive();
 			const told = resumeText(resumed, params.task);
 			const skillText = told.prefix || !namedSkills ? "" : taskSkillText(namedSkills, skillPlan.inline);
+			recordInlinedSkills(run.identity, skillPlan, { all: skillResources, named: namedSkills }, Boolean(told.prefix));
 			const parts = { referenced, browserMode: run.profile?.headless, skillText, resultContract };
 			const brief = `${mail ? "" : told.prefix}${childTaskInput(told.text, parts)}`;
 			const briefFile = runner ? undefined : saveBrief(run.identity.scratch, brief);
@@ -302,6 +302,7 @@ export async function spawnAgent(
 						});
 				return env.record(run, details, session, tracking.withScreenshots(work));
 			};
+			if (resumed) runs.reports.supersede(run.identity.id); // it runs again: its unread reports are out of date
 			return {
 				staggered: staggeredLaunch(
 					prefix,

@@ -1,11 +1,13 @@
 //! `RichBlock::Image` and the image state: protocol picker, probe, asset requests and the encoded-thumbnail cache.
 //!
 //! Decisions:
-//! - Probe with `Picker::from_query_stdio` after entering the alt screen and before the input reader starts
-//!   (`app.rs` calls `probe` there). With images off, or inside tmux or screen, no `Picker` is made at startup at
-//!   all: making one (even `Picker::halfblocks()`) runs `tmux set -p allow-passthrough on` under tmux, which changes
-//!   the user's pane. A picker is then made only when a thumbnail is actually built. The probe records the protocol
-//!   and font size so layouts stay pure.
+//! - Image protocol and cell pixel size are queried in the single bounded `probe::ask` startup batch (ended by DA1,
+//!   100 ms max, zero background threads), then turned into a `Picker` in `probe` with `TIOCGWINSZ` and `TERM_PROGRAM`
+//!   fallbacks (`Picker::from_query_stdio` is never called because it blocks 2,000 ms and leaks a stdin reader thread
+//!   when a terminal answers DA1 without DSR `CSI 5 n`). With images off, or inside tmux or screen, no `Picker` is made
+//!   at startup at all: making one runs `tmux set -p allow-passthrough on` under tmux, which changes the user's pane.
+//!   A picker is then made only when a thumbnail is actually built. The probe records the protocol and font size so
+//!   layouts stay pure.
 //! - Inline images are drawn only when the host says so (`host.meta.terminal.images`) and the protocol is kitty or
 //!   iTerm2 (TS parity), or sixel when the host names it. Halfblocks never draw inline; the TS fallback line
 //!   ` [Image attachment: name, N bytes]` (dim, sanitized, one column of padding, wrapped) is shown instead, and
@@ -38,7 +40,9 @@ use ratatui::layout::{Rect, Size};
 use ratatui::widgets::Widget;
 use ratatui_image::picker::{Capability, Picker, ProtocolType};
 use ratatui_image::protocol::Protocol;
+use ratatui_image::protocol::iterm2::Iterm2;
 use ratatui_image::protocol::kitty::Kitty;
+use ratatui_image::protocol::sixel::Sixel;
 use ratatui_image::sliced::{SlicedImage, SlicedProtocol};
 use ratatui_image::{FilterType, FontSize, Resize};
 use serde::Deserialize;
@@ -504,10 +508,10 @@ fn encoded_bytes(protocol: &SlicedProtocol, fallback: usize) -> usize {
     }
 }
 
-fn build(data: &str, picker: &Picker, size: Size) -> Result<Built, String> {
+fn build(data: &str, picker: &Picker, size: Size, tmux: bool) -> Result<Built, String> {
     let bytes = base64_decode(data).ok_or_else(|| "invalid base64".to_string())?;
     let decoded = decode_limited(&bytes, DECODE_MAX_BYTES)?;
-    let font = picker.font_size();
+    let font = font_size();
     // Scale (up as well as down, as the TS image does) with a smooth filter: the default nearest filter aliases
     // screenshots badly.
     let resize = Resize::Scale(Some(FilterType::Triangle));
@@ -523,7 +527,7 @@ fn build(data: &str, picker: &Picker, size: Size) -> Result<Built, String> {
         let compress = picker
             .capabilities()
             .contains(&Capability::KittyCompression);
-        let kitty = Kitty::new(resized, actual_size, kitty_id, false, compress)
+        let kitty = Kitty::new(resized, actual_size, kitty_id, tmux, compress)
             .map_err(|error| error.to_string())?;
         return Ok(Built {
             protocol: SlicedProtocol::Kitty(kitty),
@@ -535,8 +539,29 @@ fn build(data: &str, picker: &Picker, size: Size) -> Result<Built, String> {
         * usize::from(font.width)
         * usize::from(size.height)
         * usize::from(font.height);
-    let protocol = SlicedProtocol::new_with_resize(picker, decoded, size, resize)
-        .map_err(|error| error.to_string())?;
+    // Encode raster rows using the cell size measured by our single, bounded probe.
+    // A second stdio probe here would compete with the input reader.
+    let protocol = match picker.protocol_type() {
+        protocol @ (ProtocolType::Iterm2 | ProtocolType::Sixel) => {
+            let actual = resize.size_for(&decoded, font, size);
+            let image = resize.resize(&decoded, font, actual, None);
+            let height = u32::from(font.height);
+            let row = Size::new(actual.width, 1);
+            let mut rows = Vec::with_capacity(usize::from(actual.height));
+            for y in (0..image.height()).step_by(height as usize) {
+                let slice = image.crop_imm(0, y, image.width(), height.min(image.height() - y));
+                let encoded = if protocol == ProtocolType::Sixel {
+                    Sixel::new(slice, row, tmux).map(Protocol::Sixel)
+                } else {
+                    Iterm2::new(slice, row, tmux).map(Protocol::ITerm2)
+                };
+                rows.push(encoded.map_err(|error| error.to_string())?);
+            }
+            SlicedProtocol::Sliced(rows)
+        }
+        _ => SlicedProtocol::new_with_resize(picker, decoded, size, resize)
+            .map_err(|error| error.to_string())?,
+    };
     let measured = encoded_bytes(&protocol, pixels * 4);
     Ok(Built {
         protocol,
@@ -603,9 +628,29 @@ pub struct ImageState {
     pending_deletes: Vec<u32>,
     defer_overlays: bool,
     deferred: Vec<DeferredRaster>,
+    /// Kitty uploads go through tmux's passthrough (the host's multiplexer facts).
+    tmux: bool,
 }
 
 impl ImageState {
+    /// Whether kitty uploads built from now on are wrapped for tmux's passthrough. Thumbnails already built keep the
+    /// form they were built in: a change drops them, so they upload again in the new form.
+    pub fn set_tmux(&mut self, tmux: bool) -> Option<String> {
+        if self.tmux == tmux {
+            return None;
+        }
+        let sequence = self.reset(self.tmux);
+        self.tmux = tmux;
+        sequence
+    }
+
+    /// Builds and uploads every image again (a tmux client attached after the uploads went out): the thumbnails are
+    /// dropped, so the next draw builds them anew, and each upload is sent with its first cell. Returns the kitty
+    /// delete sequence of the old ones.
+    pub fn reupload(&mut self, tmux_passthrough: bool) -> Option<String> {
+        self.reset(tmux_passthrough)
+    }
+
     /// The probed protocol, if any.
     pub fn protocol(&self) -> Option<ProtocolType> {
         self.picker.as_ref().map(Picker::protocol_type)
@@ -844,6 +889,7 @@ impl ImageState {
         if picker.protocol_type() != protocol {
             picker.set_protocol_type(protocol);
         }
+        let tmux = self.tmux;
         let data = Arc::clone(&payload.data);
         let finished = Arc::clone(&self.finished);
         let worker_key = key.clone();
@@ -851,7 +897,7 @@ impl ImageState {
             .name(WORKER_THREAD.to_string())
             .spawn(move || {
                 let _permit = permit;
-                let result = guard_panics(|| build(&data, &picker, size));
+                let result = guard_panics(|| build(&data, &picker, size, tmux));
                 if let Ok(mut guard) = finished.lock() {
                     guard.push((worker_key, result));
                 }
@@ -876,21 +922,109 @@ impl ImageState {
     }
 }
 
-/// Picks the image protocol. Must run after entering the alt screen and before the input reader starts.
-/// Makes no picker (and so runs nothing) when images are off or inside tmux or screen: the picker would change the
-/// pane's `allow-passthrough`. Records the protocol and font size for layout.
-pub fn probe(allowed: bool, in_multiplexer: bool) -> Option<Picker> {
+/// Picks the image protocol from the startup `probe::ask` answers, `TIOCGWINSZ` pixel dimensions, and `TERM_PROGRAM`
+/// hints without blocking on stdio or spawning a reader thread.
+/// Makes no picker when images are off or inside tmux or screen: the picker would change the pane's
+/// `allow-passthrough`. Records the protocol and font size for layout.
+pub fn probe(
+    allowed: bool,
+    in_multiplexer: bool,
+    answers: &crate::terminal::probe::Answers,
+) -> Option<Picker> {
     if !allowed || in_multiplexer {
         return None;
     }
-    let picker = Picker::from_query_stdio().ok()?;
+    let (picker, font) = build_picker(
+        answers,
+        query_winsize_font(),
+        env_blacklists_kitty_and_sixel(),
+        iterm2_from_env(),
+    );
     PROBED.store(protocol_code(picker.protocol_type()), Ordering::Relaxed);
-    let font = picker.font_size();
     FONT.store(
         (u32::from(font.width) << 16) | u32::from(font.height),
         Ordering::Relaxed,
     );
     Some(picker)
+}
+
+fn build_picker(
+    answers: &crate::terminal::probe::Answers,
+    winsize_font: Option<(u16, u16)>,
+    blacklist_kitty_and_sixel: bool,
+    iterm2_env: Option<ProtocolType>,
+) -> (Picker, FontSize) {
+    let mut picker = Picker::halfblocks();
+    let Some((w, h)) = answers
+        .cell_size
+        .or(winsize_font)
+        .filter(|(w, h)| *w > 0 && *h > 0)
+    else {
+        let font = picker.font_size();
+        return (picker, font);
+    };
+    let capability_proto = if blacklist_kitty_and_sixel {
+        None
+    } else if answers.kitty_graphics {
+        Some(ProtocolType::Kitty)
+    } else if answers.sixel {
+        Some(ProtocolType::Sixel)
+    } else {
+        None
+    };
+    let protocol_type = capability_proto
+        .or(iterm2_env)
+        .unwrap_or(ProtocolType::Halfblocks);
+    picker.set_protocol_type(protocol_type);
+    (picker, FontSize::new(w, h))
+}
+
+fn env_blacklists_kitty_and_sixel() -> bool {
+    std::env::var_os("WEZTERM_EXECUTABLE").is_some_and(|s| !s.is_empty())
+        || std::env::var_os("KONSOLE_VERSION").is_some_and(|s| !s.is_empty())
+}
+
+fn iterm2_from_env() -> Option<ProtocolType> {
+    if std::env::var("TERM_PROGRAM").is_ok_and(|tp| {
+        [
+            "iTerm",
+            "WezTerm",
+            "mintty",
+            "vscode",
+            "Tabby",
+            "Hyper",
+            "rio",
+            "Bobcat",
+            "WarpTerminal",
+        ]
+        .iter()
+        .any(|hint| tp.contains(hint))
+    }) {
+        return Some(ProtocolType::Iterm2);
+    }
+    if std::env::var("LC_TERMINAL").is_ok_and(|lc| lc.contains("iTerm")) {
+        return Some(ProtocolType::Iterm2);
+    }
+    None
+}
+
+#[cfg(unix)]
+fn query_winsize_font() -> Option<(u16, u16)> {
+    // SAFETY: `winsize` is plain integers, for which all zeros is a valid value.
+    let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
+    // SAFETY: `TIOCGWINSZ` writes one `winsize` through the pointer, and `ws` outlives the call.
+    let rc = unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut ws) };
+    if rc != 0 || ws.ws_xpixel == 0 || ws.ws_ypixel == 0 || ws.ws_col == 0 || ws.ws_row == 0 {
+        return None;
+    }
+    let w = ws.ws_xpixel / ws.ws_col;
+    let h = ws.ws_ypixel / ws.ws_row;
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+#[cfg(not(unix))]
+fn query_winsize_font() -> Option<(u16, u16)> {
+    None
 }
 
 #[cfg(test)]
@@ -1060,9 +1194,10 @@ mod tests {
 
     #[test]
     fn probing_with_images_off_or_in_a_multiplexer_makes_no_picker() {
-        assert!(probe(false, false).is_none());
-        assert!(probe(true, true).is_none());
-        assert!(probe(false, true).is_none());
+        let answers = crate::terminal::probe::Answers::default();
+        assert!(probe(false, false, &answers).is_none());
+        assert!(probe(true, true, &answers).is_none());
+        assert!(probe(false, true, &answers).is_none());
     }
 
     #[test]
@@ -1257,6 +1392,52 @@ mod tests {
         let mut buf = Buffer::empty(area);
         image.render(&ctx, area, 0, &mut buf, &mut view);
         assert_eq!(view.next_frame, None);
+    }
+
+    /// Every symbol of the buffer that carries an upload (`\x1b_G…` raw, or inside a tmux envelope).
+    fn uploads(buf: &Buffer) -> Vec<String> {
+        buf.content()
+            .iter()
+            .map(|cell| cell.symbol().to_string())
+            .filter(|symbol| symbol.contains("_G"))
+            .collect()
+    }
+
+    #[test]
+    fn inside_tmux_the_upload_goes_through_the_passthrough_envelope() {
+        let store = store_with(Some("kitty"), true, "img-t", 400, 300);
+        let theme = Theme::default();
+        let ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
+        let mut view = kitty_view();
+        assert_eq!(view.images.set_tmux(true), None, "nothing was drawn yet");
+        let image = block("img-t");
+        let rows = image.height(&ctx, 40);
+        let area = Rect::new(0, 0, 40, rows);
+        let buf = render_until_drawn(&image, &ctx, area, 0, &mut view);
+        let sent = uploads(&buf);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(sent[0].contains("\x1bPtmux;"), "{:?}", sent[0]);
+    }
+
+    #[test]
+    fn a_repaint_does_not_upload_again_but_a_reupload_does() {
+        let store = store_with(Some("kitty"), true, "img-r", 400, 300);
+        let theme = Theme::default();
+        let ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
+        let mut view = kitty_view();
+        let image = block("img-r");
+        let rows = image.height(&ctx, 40);
+        let area = Rect::new(0, 0, 40, rows);
+        let first = render_until_drawn(&image, &ctx, area, 0, &mut view);
+        assert_eq!(uploads(&first).len(), 1);
+        // A full repaint redraws every cell, and the upload stays with the first one only.
+        let mut again = Buffer::empty(area);
+        image.render(&ctx, area, 0, &mut again, &mut view);
+        assert!(uploads(&again).is_empty(), "{:?}", uploads(&again));
+        // After a re-attach the pictures are built and sent again.
+        assert!(view.images.reupload(true).is_some());
+        let third = render_until_drawn(&image, &ctx, area, 0, &mut view);
+        assert_eq!(uploads(&third).len(), 1);
     }
 
     #[test]
@@ -1584,5 +1765,32 @@ mod tests {
             state.take_repaint(),
             "edge true -> false must request repaint"
         );
+    }
+
+    #[test]
+    fn build_picker_selects_protocol_and_falls_back_without_font_size() {
+        let mut kitty = crate::terminal::probe::Answers::default();
+        kitty.kitty_graphics = true;
+        kitty.cell_size = Some((9, 18));
+        let (picker, font) = build_picker(&kitty, None, false, Some(ProtocolType::Iterm2));
+        assert_eq!(picker.protocol_type(), ProtocolType::Kitty);
+        assert_eq!((font.width, font.height), (9, 18));
+
+        // WezTerm/Konsole blacklist ignores Kitty/Sixel and uses the iTerm2 env fallback.
+        let (wezterm, _) = build_picker(&kitty, None, true, Some(ProtocolType::Iterm2));
+        assert_eq!(wezterm.protocol_type(), ProtocolType::Iterm2);
+
+        // Sixel wins over env hint when Kitty is absent.
+        let mut sixel = crate::terminal::probe::Answers::default();
+        sixel.sixel = true;
+        let (s, font) = build_picker(&sixel, Some((8, 16)), false, Some(ProtocolType::Iterm2));
+        assert_eq!(s.protocol_type(), ProtocolType::Sixel);
+        assert_eq!((font.width, font.height), (8, 16));
+
+        // Without pixel font dimensions from either 16t or TIOCGWINSZ, Halfblocks is used.
+        let mut no_font_answers = crate::terminal::probe::Answers::default();
+        no_font_answers.kitty_graphics = true;
+        let (no_font, _) = build_picker(&no_font_answers, None, false, Some(ProtocolType::Iterm2));
+        assert_eq!(no_font.protocol_type(), ProtocolType::Halfblocks);
     }
 }

@@ -1,6 +1,6 @@
 /**
  * Startup checks for an auth.json that exposes API keys: readable by other users, or inside a git work tree where a
- * commit could publish it. A fallback auth.json (the legacy `~/.octocode` folders' or Pi's) is also checked for what
+ * commit could publish it. A fallback auth.json (Pi's) is also checked for what
  * Octocode skips in it.
  */
 

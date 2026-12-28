@@ -6,6 +6,8 @@ export const ACTION_CLASSES = [
 	"file.outside",
 	"shell",
 	"shell.destructive",
+	"shell.catastrophic",
+	"shell.publish",
 	"shell.unsandboxed",
 	"web",
 	"browser",
@@ -65,6 +67,17 @@ export const MATRIX: Record<
 		rules: ["ask", "ask", "allow"],
 		noun: "the destructive shell command",
 		why: "the command matches a common destructive pattern (wipes data, formats a disk, powers off); the check flags common cases and is not a security boundary",
+	},
+	// Joins `shell.destructive`: the action, the card and the restore point stay that class's.
+	"shell.catastrophic": {
+		rules: ["ask", "ask", "ask"],
+		noun: "a command that wipes a protected folder or a disk",
+		why: "the command wipes /, your home folder, your keys, a system folder, the workspace root or a disk, and most of that cannot be restored",
+	},
+	"shell.publish": {
+		rules: ["ask", "ask", "allow"],
+		noun: "publishing, or starting something that outlives the session",
+		why: "the command publishes, changes GitHub, adds a git remote or schedules something that keeps running after the session",
 	},
 	"shell.unsandboxed": {
 		rules: ["ask", "ask", "ask"],

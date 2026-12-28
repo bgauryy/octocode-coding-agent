@@ -296,12 +296,18 @@ fn summary_lines(theme: &Theme, summary: &Summary, fit: usize) -> Vec<Line<'stat
     } else {
         format!("{}/warnings", set.sep)
     };
+    // The collapsed rows name only the entries with a fix: the count says how many it leaves out.
+    let unlisted = match summary.total - summary.rows.len() {
+        0 => String::new(),
+        more => format!(" ({more} not shown)"),
+    };
     let mut lines = vec![truncate_line(
         &Line::from(vec![
             Span::styled(
                 format!("{} {} {noun}", set.warning, summary.total),
                 theme.style(header_token),
             ),
+            Span::styled(unlisted, dim),
             Span::styled(suffix, dim),
         ]),
         fit,
@@ -1168,7 +1174,7 @@ mod tests {
         assert_eq!(rows.len(), 8, "{rows:#?}");
         assert!(rows[3].starts_with("v1.3.0"), "{rows:#?}");
         assert_eq!(
-            rows[5], "▲ 3 warnings · /warnings · ctrl+o details",
+            rows[5], "▲ 3 warnings (1 not shown) · /warnings · ctrl+o details",
             "{rows:#?}"
         );
         // errors first, a single mark when the title brings its own, and the fix command after the title
@@ -1263,7 +1269,7 @@ mod tests {
             .push(entry("warning", "plain", None, 2.0));
         assert_eq!(
             rows_of(&store, 120)[4],
-            "▲ 2 warnings · /warnings · ctrl+o details"
+            "▲ 2 warnings (1 not shown) · /warnings · ctrl+o details"
         );
         store.transcript.expand_all = true;
         let rows = rows_of(&store, 120);
@@ -1343,10 +1349,7 @@ mod tests {
         store.session.meta.version = String::new();
         let mut view = ViewState::new();
         let identity = row(&draw(&store, &mut view, 120, Instant::now()), 2);
-        assert!(
-            identity.starts_with("~/code/app · report"),
-            "{identity:?}"
-        );
+        assert!(identity.starts_with("~/code/app · report"), "{identity:?}");
     }
 
     #[test]

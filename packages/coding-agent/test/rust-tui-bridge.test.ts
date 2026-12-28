@@ -169,7 +169,7 @@ describe("the Rust terminal UI bridge", () => {
 		// Built-ins run their slash-table row; none reaches the model.
 		const before = env.recorded.inputs.length;
 		expect(await client.request({ type: "submit", text: "/rename Bridge test", intent: "send" })).toMatchObject({
-			data: { kind: "ran", command: "rename", message: "Session name set: Bridge test" },
+			data: { kind: "ran", command: "rename", message: "Session name set: Bridge test\n/resume  find it again later" },
 		});
 		await client.wait((frame) => frame.type === "host.meta" && frame.sessionName === "Bridge test", 0);
 		expect(await client.request({ type: "submit", text: "/help compact", intent: "send" })).toMatchObject({
@@ -323,7 +323,11 @@ describe("the Rust terminal UI bridge", () => {
 
 		const since = client.frames.length;
 		expect(await client.request({ type: "submit", text: "/new", intent: "send" })).toMatchObject({
-			data: { kind: "ran", command: "new", message: "New session started" },
+			data: {
+				kind: "ran",
+				command: "new",
+				message: "New session started\n/resume  reopen an earlier session",
+			},
 		});
 		const second = env.runtime.session.sessionId;
 		expect(second).not.toBe(first);
@@ -478,7 +482,8 @@ describe("the bridge's answers to typed commands", () => {
 			data: {
 				kind: "ran",
 				command: "new",
-				message: 'New session started · the previous one had no messages, so "kept-name" was not saved',
+				message:
+					'New session started · the previous one had no messages, so "kept-name" was not saved\n/resume  reopen an earlier session',
 			},
 		});
 
@@ -754,4 +759,25 @@ describe("the bridge's answers to typed commands", () => {
 		// The name's parts and the plain-word triggers; a trigger with a space points nowhere.
 		expect(row?.triggers).toEqual(["octocode", "debugging", "crash", "hang"]);
 	});
+
+	it("refuses bare ! or !! on first Enter so shell-mode typos do not prompt the model", async () => {
+		const { env, client, outcome } = await start();
+		client.send(helloFrame());
+		await client.wait((frame) => frame.type === "snapshot");
+
+		const firstBang = await client.request({ type: "submit", text: "!", intent: "send" });
+		expect(firstBang).toMatchObject({
+			ok: true,
+			data: { kind: "refused", message: expect.stringContaining("No shell command after !.") },
+		});
+		const firstDoubleBang = await client.request({ type: "submit", text: "!!   ", intent: "send" });
+		expect(firstDoubleBang).toMatchObject({
+			ok: true,
+			data: { kind: "refused", message: expect.stringContaining("No shell command after !!.") },
+		});
+		expect(env.recorded.inputs).toEqual([]);
+
+		client.exit(0);
+		await outcome;
+	}, 60_000);
 });

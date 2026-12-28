@@ -66,7 +66,11 @@ pub fn render(cx: &Cx<'_>, table: &Table, width: u16, base: Style) -> Vec<Row> {
     }
 
     let min_total: usize = min_words.iter().sum();
-    if min_total as isize > for_cells && columns > 1 && available > space::INDENT {
+    if !body.is_empty()
+        && min_total as isize > for_cells
+        && columns > 1
+        && available > space::INDENT
+    {
         return stacked(cx, &header, &body, width, base);
     }
     if for_cells < columns as isize {

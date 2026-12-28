@@ -1,5 +1,5 @@
 import type { AgentState } from "@octocodeai/octocode-agent-core";
-import { OCTOCODE_FAVICON_DATA_URI } from "@octocodeai/octocode-webview";
+import { OCTOCODE_FAVICON_DATA_URI } from "@octocodeai/octocode-webview/favicon.generated";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { APP_NAME, getExportTemplateDir } from "../../config.ts";
@@ -7,6 +7,7 @@ import { getResolvedThemeColors, getThemeExportColors } from "../../theme/theme.
 import { normalizePath, resolvePath } from "@octocodeai/octocode-common/paths";
 import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
 import { redactValue, redactSessionEntry } from "../session-manager/codec.ts";
+import { visibleToolResult } from "../visible-tool-result.ts";
 import { compactionSummaryDisplay } from "../messages.ts";
 import type { ToolDefinition } from "../features/types.ts";
 import type { SessionEntry } from "../session-manager.ts";
@@ -144,6 +145,13 @@ interface SessionData {
 	renderedTools?: Record<string, RenderedToolHtml>;
 }
 
+/** Filter before both custom rendering and embedding the session in the page. */
+function visibleEntry(entry: SessionEntry): SessionEntry {
+	if (entry.type !== "message" || entry.message.role !== "toolResult") return entry;
+	const message = visibleToolResult(entry.message);
+	return { ...entry, message: message as unknown as typeof entry.message };
+}
+
 /**
  * A compaction entry carries the summary written for the model (tags, Recovery instructions). The page shows the
  * summary as the terminal does, so the host sends it already read; `summary` stays as the record.
@@ -268,7 +276,7 @@ export async function exportSessionToHtml(
 		throw new Error("Nothing to export yet - start a conversation first");
 	}
 
-	const entries = sm.getEntries();
+	const entries = sm.getEntries().map(visibleEntry);
 
 	// Pre-render custom tools if a tool renderer is provided
 	let renderedTools: Record<string, RenderedToolHtml> | undefined;
@@ -317,7 +325,7 @@ export async function exportFromFile(inputPath: string, options?: ExportOptions 
 
 	const sessionData: SessionData = {
 		header: sm.getHeader(),
-		entries: sm.getEntries(),
+		entries: sm.getEntries().map(visibleEntry),
 		leafId: sm.getLeafId(),
 		systemPrompt: undefined,
 		tools: undefined,

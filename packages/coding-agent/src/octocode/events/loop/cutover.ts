@@ -15,6 +15,8 @@ const PERSISTENCE: Readonly<Partial<Record<Topic, "live" | "durable" | "once">>>
 	"time.due": "once",
 	"check.result": "durable",
 	"item.peer": "once",
+	// A finding is told once; the verdict itself is on the item.
+	"qa.findings": "once",
 	// R10: a background hook's feedback that restarts a session (live: the hook's own process is the only record).
 	"hook.feedback": "live",
 	// RM2: a callback ticket's result (a ticket settles once, so its key never repeats).

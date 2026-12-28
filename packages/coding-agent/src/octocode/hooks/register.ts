@@ -22,6 +22,8 @@ import { registerMonitorHooks } from "./register/monitor.ts";
 import { notificationHook, registerMessageHooks } from "./register/messages.ts";
 import { pathChangedHook } from "./register/path-changed.ts";
 import { registerPostToolUseHook } from "./register/post-tool-use.ts";
+import { registerConfigChangeHook } from "./register/config-change.ts";
+import { permissionDeniedHook } from "./register/permission-denied.ts";
 import { permissionRequestHook } from "./register/permission-request.ts";
 import { preToolUseGate } from "./register/pre-tool-use.ts";
 import { plural } from "../shared/text.ts";
@@ -165,6 +167,7 @@ export function registerHooks(api: FeatureSetup, options: HooksOptions = {}): Ho
 		fileInputCommitted: () => {},
 		notification: () => undefined,
 		pathChanged: async () => undefined,
+		permissionDenied: () => undefined,
 		messageSend: async () => undefined,
 		messageReceive: async () => undefined,
 		taskCompleted: async () => undefined,
@@ -236,6 +239,8 @@ export function registerHooks(api: FeatureSetup, options: HooksOptions = {}): Ho
 	view.preToolUse = preToolUseGate(api, runner.dispatch, session, patches, projectEdit);
 	view.notification = notificationHook(api, runner);
 	view.pathChanged = pathChangedHook(api, runner);
+	view.permissionDenied = permissionDeniedHook(api, runner);
+	registerConfigChangeHook(api, runner);
 	registerPostToolUseHook(api, runner.dispatch, session, patches);
 	registerPreCompactHook(api, runner.dispatch);
 	if (!child) registerInterruptHook(api, session, runner.dispatch, metadata, clock);

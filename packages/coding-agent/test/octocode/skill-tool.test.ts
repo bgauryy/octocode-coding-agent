@@ -136,7 +136,8 @@ describe("skill tool", () => {
 		} finally {
 			spy.mockRestore();
 		}
-		expect(reads).toEqual([path.join(f.alpha, "SKILL.md")]);
+		// The load count (`tool-usage.json`) is the application's own file, not a path the model chose.
+		expect(reads.filter((file) => path.basename(file) !== "tool-usage.json")).toEqual([path.join(f.alpha, "SKILL.md")]);
 	});
 
 	it("refuses a skill the user reserved with disable-model-invocation, and does not list it", async () => {

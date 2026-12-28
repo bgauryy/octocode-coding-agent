@@ -98,7 +98,7 @@ export const HOOK_CATALOG = {
 	},
 	PostToolUse: {
 		behavior:
-			"Native/Claude append feedback; Codex can replace results. Successful file queries are handled individually.",
+			"Native/Claude append feedback; Codex can replace results; Claude can replace a one-target result with `updatedToolOutput`. Successful file queries are handled individually.",
 		profiles: { octocode: native, claude: claude(GATE), codex: codex(CODEX_TOOL, { contextLimit: true }) },
 	},
 	PostToolUseFailure: {
@@ -214,6 +214,16 @@ export const HOOK_CATALOG = {
 			"Background observer: a path the session reserved or holds through an item, or one beside or imported by it, changed under another agent, the user or another process; cannot block.",
 		profiles: { octocode: native },
 	},
+	PermissionDenied: {
+		behavior:
+			"Observes a tool call the permission system refused, once per refusal: the matcher is the tool name; the input carries `tool_name`, `tool_input`, `tool_use_id` and the `reason`. Runs in the background; it cannot allow the call, ask for a retry or change the refusal.",
+		profiles: { octocode: native, claude: claude(OBSERVER) },
+	},
+	ConfigChange: {
+		behavior:
+			"Observes a settings file this session just saved, after the write succeeded: the matcher is the `source` (`user_settings` or `project_settings`); the input carries `source` and `file_path`, never a value. Runs in the background; it cannot block or delay the change, and a settings change made while a ConfigChange hook runs fires no further ConfigChange hook.",
+		profiles: { octocode: native, claude: claude(OBSERVER) },
+	},
 	PreMessageSend: {
 		behavior: "Octocode message gate; can deny or ask before sending.",
 		gate: true,
@@ -236,11 +246,9 @@ export const UPSTREAM_ONLY_EVENTS: Record<Exclude<HookProtocol, "octocode">, rea
 	claude: [
 		"Setup",
 		"UserPromptExpansion",
-		"PermissionDenied",
 		"MessageDisplay",
 		"TeammateIdle",
 		"InstructionsLoaded",
-		"ConfigChange",
 		"CwdChanged",
 		"DirectoryAdded",
 		"FileChanged",

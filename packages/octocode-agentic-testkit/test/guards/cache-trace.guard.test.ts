@@ -338,8 +338,10 @@ async function scenario(transport: Transport, compat?: Record<string, unknown>):
 	const proxy = await gatedProxy();
 	let docsUrl = "";
 	let compactorRequests = 0;
-	// The agent's clock jumps one day when T1 ends (see clock.mjs), so T2's prompt carries a new `Date:`.
+	// The agent's clock crosses midnight when T1 ends (see clock.mjs), so T2's prompt carries a new `Date:`.
 	const flag = join(mkdtempSync(join(tmpdir(), "testkit-clock-")), "rollover");
+	const tomorrow = new Date();
+	tomorrow.setHours(24, 0, 0, 0);
 	const rollOver = (): { text: string } => {
 		writeFileSync(flag, "");
 		return { text: "T1 done" };
@@ -391,6 +393,7 @@ async function scenario(transport: Transport, compat?: Record<string, unknown>):
 			env: {
 				OCTOCODE_HOME: home.home,
 				TESTKIT_ROLLOVER_FLAG: flag,
+				TESTKIT_MIDNIGHT: String(tomorrow.getTime()),
 				NODE_OPTIONS: `--import=${fileURLToPath(new URL("./clock.mjs", import.meta.url))}`,
 			},
 			timeoutMs: 120_000,
@@ -443,8 +446,7 @@ async function scenario(transport: Transport, compat?: Record<string, unknown>):
 		return p.turn === "T2" && p.replies === 0;
 	});
 	expect(rollover, "a request follows the date rollover").toBeGreaterThan(0);
-	// The clock moved one day: T2's prompt carries only the environment section, as a message after the history.
-	const tomorrow = new Date(Date.now() + 86_400_000);
+	// The clock crossed midnight: T2's prompt carries only the environment section, as a message after the history.
 	const day = [tomorrow.getFullYear(), tomorrow.getMonth() + 1, tomorrow.getDate()]
 		.map((n, i) => String(n).padStart(i ? 2 : 4, "0"))
 		.join("-");

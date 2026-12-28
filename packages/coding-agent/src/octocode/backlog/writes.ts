@@ -9,6 +9,7 @@ import {
 	auditActor,
 	type Item,
 	BacklogError,
+	noItemText,
 	cleanList,
 	cleanTags,
 	clampPriority,
@@ -218,7 +219,7 @@ export function updateItem(
 	return agentDb.withActor(auditActor(actor), () =>
 		agentDb.transaction(() => {
 			const item = getItem(agentDb.db, repo, ref);
-			if (!item) throw new BacklogError(`No backlog item ${ref}.`);
+			if (!item) throw new BacklogError(noItemText(ref));
 			if (input.completion) {
 				const previous = item.completions.find((c) => c.operationKey === input.completion!.operationKey);
 				if (previous) {
@@ -364,13 +365,7 @@ export function updateItem(
 				evidence: (evidence?.text ?? item.evidence).join("\n"),
 				plan: input.plan === undefined ? item.plan : storedText(input.plan),
 				state: stored,
-				closed: closed
-					? JSON.stringify(closed)
-					: state === "done"
-						? item.closed
-							? JSON.stringify(item.closed)
-							: null
-						: null,
+				closed: closed ? JSON.stringify(closed) : state === "done" && item.closed ? JSON.stringify(item.closed) : null,
 				priority: input.priority === undefined ? item.priority : clampPriority(input.priority),
 				tags: input.tags === undefined ? item.tags.join(" ") : cleanTags(input.tags).join(" "),
 				assignee: assignee ?? null,

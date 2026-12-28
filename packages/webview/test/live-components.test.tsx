@@ -95,7 +95,7 @@ describe("run indicator", () => {
 
 	it("summarizes thinking time on the answer", () => {
 		render(<ThoughtFor ms={12_400} />);
-		expect(screen.getByText("Thought for 12s")).toBeInTheDocument();
+		expect(screen.getByText("First response in 12s")).toBeInTheDocument();
 	});
 });
 

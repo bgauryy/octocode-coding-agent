@@ -83,6 +83,8 @@ function sleep(ms: number): Promise<void> {
 async function createRuntimeHost(options: {
 	withAuth: boolean;
 	responseDelayMs: number;
+	/** Holds the reply open until it settles, before `responseDelayMs`. */
+	replyAfter?: Promise<void>;
 	model?: Model<any>;
 	featuresResult?: LoadedFeatures;
 }): Promise<{
@@ -108,9 +110,8 @@ async function createRuntimeHost(options: {
 			const stream = createAssistantMessageEventStream();
 			queueMicrotask(() => {
 				stream.push({ type: "start", partial: createAssistantMessage("") });
-				setTimeout(() => {
-					stream.push({ type: "done", reason: "stop", message: createAssistantMessage("done") });
-				}, options.responseDelayMs);
+				const finish = () => stream.push({ type: "done", reason: "stop", message: createAssistantMessage("done") });
+				void (options.replyAfter ?? Promise.resolve()).then(() => setTimeout(finish, options.responseDelayMs));
 			});
 			return stream;
 		},
@@ -425,12 +426,23 @@ describe("RPC prompt response semantics", () => {
 	});
 
 	it("returns and clears queued steering and follow-up messages", async () => {
-		const { lineHandler, cleanup } = await startRpcMode({ withAuth: true, responseDelayMs: 500 });
+		const reply = Promise.withResolvers<void>();
+		const { lineHandler, cleanup } = await startRpcMode({
+			withAuth: true,
+			responseDelayMs: 0,
+			replyAfter: reply.promise,
+		});
+		const started = (role: string) =>
+			parseOutputLines(rpcIo.outputLines).filter(
+				(record) => record.type === "message_start" && (record.message as { role: string }).role === role,
+			);
 
 		try {
 			lineHandler(JSON.stringify({ id: "clear-start", type: "prompt", message: "Start" }));
+			// The model is replying: a message queued now waits for the reply's end.
 			await vi.waitFor(() => {
 				expect(getPromptResponses(rpcIo.outputLines, "clear-start")).toHaveLength(1);
+				expect(started("assistant")).toHaveLength(1);
 			});
 
 			lineHandler(
@@ -473,9 +485,14 @@ describe("RPC prompt response semantics", () => {
 				});
 			});
 
-			await sleep(600);
+			reply.resolve();
+			await vi.waitFor(() => {
+				expect(parseOutputLines(rpcIo.outputLines).some((record) => record.type === "agent_settled")).toBe(true);
+			});
 			expect(parseOutputLines(rpcIo.outputLines).filter((record) => record.type === "agent_start")).toHaveLength(1);
+			expect(started("user"), "no cleared message was sent").toHaveLength(1);
 		} finally {
+			reply.resolve();
 			await cleanup();
 		}
 	});

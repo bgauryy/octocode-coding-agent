@@ -810,10 +810,7 @@ mod tests {
         // Two spacers: the transcript's and the collapsible's.
         assert_eq!(rows[0], "");
         assert_eq!(rows[1], "");
-        assert_eq!(
-            rows[2],
-            " • [compaction] 120k tokens → 8k-token summary (ctrl+o or click to expand)"
-        );
+        assert_eq!(rows[2], " • [compaction] 120k tokens → 8k-token summary ▸");
         assert_eq!(rows[3], " archive: segment 3 · .octocode/archive");
         assert_eq!(rows.len(), 4, "{rows:?}");
     }
@@ -841,12 +838,13 @@ mod tests {
 
     #[test]
     fn narrow_head_moves_the_hint_to_its_own_row() {
-        let store = Store::new();
+        // Without the mouse the hint is words, which a narrow head has no room for.
+        let mut store = Store::new();
+        store.app.mouse_capture = false;
         let cell = compaction_cell();
-        let rows = rows(&lay(&cell, &store, 52));
+        let rows = rows(&lay(&cell, &store, 46));
         assert!(
-            rows.iter()
-                .any(|row| row.trim() == "(ctrl+o or click to expand)"),
+            rows.iter().any(|row| row.trim() == "(ctrl+o to expand)"),
             "{rows:?}"
         );
         for row in &rows {
@@ -924,7 +922,7 @@ mod tests {
         let rows = rows(&layout);
         assert!(rows[1].starts_with(" [skill] deploy · 2 lines"), "{rows:?}");
         assert!(rows[1].contains(".skills/deploy/SKILL.md"));
-        assert!(rows[1].ends_with("(ctrl+o or click to expand)"));
+        assert!(rows[1].ends_with(" ▸"));
         let mut open = cell;
         open.toggled = true;
         let rows_open = self::rows(&with_ctx(&store, |ctx| {
@@ -962,13 +960,13 @@ mod tests {
         assert_eq!(closed[0], "");
         assert_eq!(
             closed[1],
-            " \u{2717} Bash(bash-1: yarn build) \u{b7} background"
+            " \u{2717} Bash bash-1: yarn build \u{b7} background"
         );
         assert_eq!(closed[2], "   \u{21b3} Check the build after the refactor");
-        assert!(closed[3].starts_with("   \u{23bf}  failed with exit code 1 after 1m01s"));
+        assert!(closed[3].starts_with("   \u{23bf} failed with exit code 1 after 1m01s"));
         let open = drawn("bash-job", true, 60);
         assert!(
-            open.contains(&"      error TS2322: nope".to_string()),
+            open.contains(&"     error TS2322: nope".to_string()),
             "{open:?}"
         );
         assert!(
@@ -982,17 +980,17 @@ mod tests {
         let task = drawn("task", true, 60);
         assert_eq!(
             task[1],
-            " \u{25cf} web__fetch(task-1: fetch the docs) \u{b7} background"
+            " \u{25cf} web__fetch task-1: fetch the docs \u{b7} background"
         );
-        assert_eq!(task[2], "   \u{23bf}  finished after 3s");
-        assert_eq!(task[4], "      second line");
+        assert_eq!(task[2], "   \u{23bf} finished after 3s");
+        assert_eq!(task[4], "     second line");
         let timer = drawn("timer", true, 60);
         assert_eq!(
             timer[1],
-            " \u{25cf} \u{23f0} Notify(7: ci is green \u{b7} done)"
+            " \u{25cf} \u{23f0} Notify 7: ci is green \u{b7} done"
         );
-        assert_eq!(timer[2], "   \u{23bf}  check the PR now");
-        assert_eq!(timer[3], "      exit 0: all passed");
+        assert_eq!(timer[2], "   \u{23bf} check the PR now");
+        assert_eq!(timer[3], "     exit 0: all passed");
     }
 
     #[test]
@@ -1000,7 +998,7 @@ mod tests {
         let closed = drawn("agent-report", false, 80);
         assert_eq!(
             closed[1],
-            " \u{25cf} Agent(general-0001 \u{b7} fix login flow) \u{b7} background \u{b7} 3s"
+            " \u{25cf} Agent general-0001 \u{b7} fix login flow \u{b7} background \u{b7} 3s"
         );
         assert!(!closed.join("\n").contains("Fix login"));
         let open = drawn("agent-report", true, 80).join("\n");
@@ -1014,14 +1012,14 @@ mod tests {
     fn stop_hook_external_and_resume_cards_draw_their_text_blocks() {
         let stop = drawn("stop-hook", false, 60);
         assert_eq!(stop[1], " \u{25cf} \u{2691} Stop hook \u{b7} continuing");
-        assert_eq!(stop[2], "   \u{23bf}  run the tests before you stop");
+        assert_eq!(stop[2], "   \u{23bf} run the tests before you stop");
         let external = drawn("external", true, 60);
-        assert_eq!(external[1], " \u{25cf} \u{2709} external(says it is cli)");
-        assert_eq!(external[2], "   \u{23bf}  vscode \u{b7} pid 42");
-        assert!(external.contains(&"      second line".to_string()));
+        assert_eq!(external[1], " \u{25cf} \u{2709} external says it is cli");
+        assert_eq!(external[2], "   \u{23bf} vscode \u{b7} pid 42");
+        assert!(external.contains(&"     second line".to_string()));
         let closed = drawn("resume", false, 60);
         assert!(
-            closed.iter().any(|row| row.contains("ctrl+o")),
+            closed.iter().any(|row| row.ends_with(" lines ▸")),
             "{closed:?}"
         );
         assert!(!closed.iter().any(|row| row.contains("next: tests")));
@@ -1031,7 +1029,7 @@ mod tests {
             resume[1],
             " \u{25cf} \u{21bb} [resume] Resuming the session"
         );
-        assert_eq!(resume[3], "      next: tests");
+        assert_eq!(resume[3], "     next: tests");
     }
 
     #[test]
@@ -1080,11 +1078,7 @@ mod tests {
                 "{body}"
             );
             assert_eq!(body.contains("five"), expanded, "{body}");
-            assert_eq!(
-                body.contains("ctrl+o") && body.contains("expand"),
-                !expanded,
-                "{body}"
-            );
+            assert_eq!(body.matches('▸').count(), usize::from(!expanded), "{body}");
             if !expanded {
                 assert!(body.contains("+11 lines"), "{body}");
             }

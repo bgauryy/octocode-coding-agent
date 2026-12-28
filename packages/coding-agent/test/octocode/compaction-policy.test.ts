@@ -36,6 +36,7 @@ describe("turn_end", () => {
 			registerProvider: vi.fn(),
 			getSettings: () => ({}),
 			getThinkingLevel: () => "off",
+			getActiveTools: () => [],
 			sendMessage,
 		}) as unknown as FeatureSetup;
 		const guard = { restore: vi.fn(), forget: vi.fn() };
@@ -122,6 +123,7 @@ describe("turn_end", () => {
 			registerProvider: vi.fn(),
 			getSettings: () => ({}),
 			getThinkingLevel: () => "off",
+			getActiveTools: () => [],
 		}) as unknown as FeatureSetup;
 		registerCompaction(api, { restore: vi.fn(), forget: vi.fn() } as unknown as FileGuard);
 		const decide = handlers.get("cache_warming_decision")!;
@@ -188,6 +190,7 @@ describe("context edits", () => {
 			registerProvider: vi.fn(),
 			getSettings: () => ({}),
 			getThinkingLevel: () => "off",
+			getActiveTools: () => [],
 		}) as unknown as FeatureSetup;
 		registerCompaction(api, { restore: vi.fn(), forget: vi.fn() } as unknown as FileGuard);
 		const model = {

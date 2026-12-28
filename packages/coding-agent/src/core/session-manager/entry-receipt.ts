@@ -35,6 +35,14 @@ export function needsTranscript(entries: readonly FileEntry[]): boolean {
 
 function verifyReceipt(entry: SessionEntry, existing: SessionEntry): void {
 	if (
+		entry.type === "message" &&
+		existing.type === "message" &&
+		entry.message.role === "user" &&
+		existing.message.role === "user" &&
+		isDeepStrictEqual(entry.message.content, existing.message.content)
+	)
+		return;
+	if (
 		entry.type !== "custom_message" ||
 		existing.type !== "custom_message" ||
 		entry.customType !== existing.customType ||

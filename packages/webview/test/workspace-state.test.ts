@@ -19,7 +19,7 @@ describe("workspace browser state", () => {
 		expect(store.getState().displayedEvents).toBe(frozen);
 		expect(store.getState().snapshot?.events).toHaveLength(2);
 		store.getState().setPaused(false);
-		expect(selectEvents(store.getState()).map((event) => event.type)).toEqual(["tool.result", "tool.start"]);
+		expect(selectEvents(store.getState()).map((event) => event.type)).toEqual(["tool.start", "tool.result"]);
 	});
 	it("preserves event identity for the same reference and equal content but publishes changed content", () => {
 		const store = createWorkspaceStore();
@@ -50,7 +50,7 @@ describe("workspace browser state", () => {
 		const store = createWorkspaceStore();
 		store.getState().setFilter("results");
 		store.getState().accept(snapshot(["tool.start", "tool.result", "agent.result", "message"]));
-		expect(selectEvents(store.getState()).map((event) => event.type)).toEqual(["agent.result", "tool.result"]);
+		expect(selectEvents(store.getState()).map((event) => event.type)).toEqual(["tool.result", "agent.result"]);
 		expect(createWorkspaceStore().getState().snapshot).toBeNull();
 	});
 	it("keeps identical event snapshots stable and clears drafts when the session changes", () => {
@@ -67,4 +67,15 @@ describe("workspace browser state", () => {
 		expect(store.getState().drafts).toEqual({});
 		expect(store.getState().requests).toEqual({});
 	});
+});
+
+it("keeps the streaming reply last when a long conversation grows in place", () => {
+	const store = createWorkspaceStore();
+	const initial = snapshot(Array(30).fill("message"));
+	store.getState().accept(initial);
+	const events = [...initial.events.slice(0, -1), { ...initial.events[29], text: "Checking config" }];
+	store.getState().accept({ ...initial, events });
+	const feed = selectEvents(store.getState());
+	expect(feed[0].id).toBe(0);
+	expect(feed.at(-1)).toMatchObject({ id: 29, text: "Checking config" });
 });

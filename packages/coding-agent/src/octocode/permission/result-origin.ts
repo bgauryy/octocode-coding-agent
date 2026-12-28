@@ -15,6 +15,17 @@ export interface ResultOriginOptions {
 }
 
 /**
+ * The details of an outside result whose text a hook replaced with `text`: only what `untrustedResultOrigin` reads, so
+ * the replacement stays outside text and nothing of the original output is kept. Null for a trusted result.
+ */
+export function replacedResultDetails(toolName: string, input: unknown, details: unknown, text: string) {
+	if (untrustedResultOrigin(toolName, input, details) === undefined || !isRecord(details)) return null;
+	if (toolName === "mcp") return { intent: details.intent, server: details.server, uri: details.uri };
+	if (toolName === "codemode") return { untrusted: details.untrusted };
+	return SHELL_TOOLS.has(toolName) ? { output: text } : null;
+}
+
+/**
  * Whether the result of `toolName`, called with `input`, is text written by someone outside the user's workspace, and
  * where it came from: the label a fence header or a provenance source names. Undefined for a trusted result.
  *

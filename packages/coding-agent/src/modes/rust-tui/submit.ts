@@ -16,6 +16,7 @@ import { REFUSAL_SEND_HINT, slashRefusal } from "./host/slash-refusal.ts";
 import { formatKeyText } from "../../theme/hints.ts";
 import type { Bridge } from "./bridge.ts";
 import { commandList } from "./commands.ts";
+import { featureNextStep, withNextStep } from "./next-step.ts";
 import { type BridgeQueue, promptAccepted } from "./queue.ts";
 import { uiRequest } from "./session-ui.ts";
 import { runBuiltin } from "./slash-table.ts";
@@ -86,6 +87,7 @@ export function startupEnded(bridge: Bridge, state: SubmitState): void {
 	state.starting = false;
 	const id = state.startupLine;
 	state.startupLine = undefined;
+	if (!bridge.closed && id !== undefined) bridge.status("");
 	// A client that has gone takes nothing more: what it typed is not sent for it.
 	if (bridge.closed || id === undefined || !state.queue.items().some((item) => item.id === id && !item.held)) return;
 	state.queue.release(id);
@@ -164,8 +166,20 @@ async function submitInOrder(bridge: Bridge, state: SubmitState, frame: SubmitFr
 	}
 
 	const parsed = text.startsWith("/") ? parseSlashCommand(text) : undefined;
-	if (parsed) {
-		const refusal = refusalOf(bridge, text, parsed.name, parsed.args);
+	if (text.startsWith("/")) {
+		const refusal = parsed
+			? refusalOf(bridge, text, parsed.name, parsed.args)
+			: (() => {
+					const firstWord = text.slice(1).trim().split(/\s+/, 1)[0];
+					const spacedCommand = firstWord ? parseSlashCommand(`/${firstWord}`) : undefined;
+					const isKnownSpaced =
+						spacedCommand !== undefined &&
+						(getBuiltinCommand(spacedCommand.name) !== undefined ||
+							commandList(bridge.session, true).some((cmd) => cmd.name === spacedCommand.name));
+					return isKnownSpaced
+						? `Did you mean /${spacedCommand.name}? (Remove the space after /.)`
+						: "No command after /. Type /help to list commands.";
+				})();
 		if (refusal) {
 			if (state.refused !== text) {
 				state.refused = text;
@@ -186,22 +200,37 @@ async function submitInOrder(bridge: Bridge, state: SubmitState, frame: SubmitFr
 			return { kind: "sent" };
 		}
 		state.refused = undefined;
-		const builtin = getBuiltinCommand(parsed.name);
-		if (builtin) {
-			try {
-				return await runBuiltin(bridge, builtin.name, parsed.args, text);
-			} catch (error) {
-				return { kind: "refused", message: errorMessage(error) };
+		if (parsed) {
+			const builtin = getBuiltinCommand(parsed.name);
+			if (builtin) {
+				try {
+					return await withNextStep(bridge, builtin.name, parsed.args, () =>
+						runBuiltin(bridge, builtin.name, parsed.args, text),
+					);
+				} catch (error) {
+					return { kind: "refused", message: errorMessage(error) };
+				}
 			}
+			// The registry lists in the terminal; the feature command of the same name opens the web page instead.
+			if (parsed.name === "warnings") return warnings(parsed.args);
 		}
-		// The registry lists in the terminal; the feature command of the same name opens the web page instead.
-		if (parsed.name === "warnings") return warnings(parsed.args);
-	} else state.refused = undefined;
+	} else if (!text.startsWith("!")) state.refused = undefined;
 
 	if (text.startsWith("!")) {
-		const excludeFromContext = text.startsWith("!!");
-		const command = (excludeFromContext ? text.slice(2) : text.slice(1)).trim();
-		if (command) {
+		const prefix = text.startsWith("!!") ? "!!" : "!";
+		const excludeFromContext = prefix === "!!";
+		const command = text.slice(prefix.length).trim();
+		if (!command) {
+			if (state.refused !== text) {
+				state.refused = text;
+				return {
+					kind: "refused",
+					message: `No shell command after ${prefix}. ${REFUSAL_SEND_HINT}`,
+				};
+			}
+			state.refused = undefined;
+		} else {
+			state.refused = undefined;
 			if (session.isBashRunning) return { kind: "refused", message: SUBMIT.bashRunning };
 			// Its output arrives on the stream; the editor clears at once.
 			bridge.run(async () => {
@@ -221,19 +250,26 @@ async function submitInOrder(bridge: Bridge, state: SubmitState, frame: SubmitFr
 	if (session.isCompacting) {
 		// A feature command runs at once; other input waits for compaction to end.
 		if (commandLine) {
-			await promptAccepted(bridge, text, { attachImagePaths: true });
+			await promptAccepted(bridge, text, { attachImagePaths: true }, undefined, featureNextStep(bridge, text));
 			return { kind: "ran", command: parsed?.name ?? text };
 		}
-		state.queue.hold(text, mode);
+		// The session owns input during a turn or manual compaction, including crash recovery.
+		// Branch summaries still need the bridge to hold lines until navigation finishes.
+		if (session.isStreaming || session.isManualCompactionRunning)
+			await promptAccepted(bridge, text, { attachImagePaths: true, streamingBehavior: mode });
+		else state.queue.hold(text, mode);
 		return { kind: "held" };
 	}
 
 	if (session.isStreaming) {
 		// A command line runs at once on this path, never as steering text.
-		await promptAccepted(bridge, text, {
-			attachImagePaths: true,
-			streamingBehavior: mode,
-		});
+		await promptAccepted(
+			bridge,
+			text,
+			{ attachImagePaths: true, streamingBehavior: mode },
+			undefined,
+			featureNextStep(bridge, text),
+		);
 		return commandLine ? { kind: "ran", command: parsed?.name ?? text } : { kind: "queued", mode };
 	}
 
@@ -242,7 +278,7 @@ async function submitInOrder(bridge: Bridge, state: SubmitState, frame: SubmitFr
 		// once; a failure before it is accepted becomes a notice.
 		bridge.run(async () => {
 			try {
-				await promptAccepted(bridge, text, { attachImagePaths: true });
+				await promptAccepted(bridge, text, { attachImagePaths: true }, undefined, featureNextStep(bridge, text));
 			} catch (error) {
 				bridge.notice(errorMessage(error), "error");
 			}

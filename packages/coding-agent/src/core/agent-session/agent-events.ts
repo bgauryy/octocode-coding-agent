@@ -94,6 +94,7 @@ export async function handleAgentEvent(host: AgentEventsHost, event: AgentEvent,
 			entryId = session.sessionManager.appendMessage(
 				event.message,
 				event.message.role === "user" ? host.inputs.originOf(event.message) : undefined,
+				event.message.role === "user" ? host.inputs.receiptFor(event.message) : undefined,
 			);
 		}
 		if (entryId) host.boundaries.recordEntryId(event.message, entryId);

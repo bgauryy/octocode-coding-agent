@@ -9,7 +9,7 @@ import { providerSourceGate } from "./provider-sources/gate.ts";
 import { jsonErrorLocation, stripJsonComments } from "@octocodeai/octocode-common/json";
 import { normalizePath } from "@octocodeai/octocode-common/paths";
 import { stripBom } from "@octocodeai/octocode-common/text";
-import { errorMessage } from "@octocodeai/octocode-contracts/guards";
+import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { modelsJsonWarnings } from "./model-config/warnings.ts";
 import { baseUrlCredentialErrors, deepFreeze, usesSecretCommand } from "./model-config/provider-checks.ts";
 import { officialEntryProblem } from "./model-config/builtin-guard.ts";
@@ -17,8 +17,14 @@ import { ModelsDiagnostics, type ModelsProject, untrustedProjectModelsWarning } 
 import { applyEnvKeyConsent } from "./model-config/env-key-consent.ts";
 import { mergeProviderScopes, type ScopedDefinition } from "./model-config/scope-merge.ts";
 
-import { FIELD_NAMES, modelsConfigValidator, type ModelsJsonProvider } from "./model-config/schema.ts";
-import { normalizeProviders } from "./model-config/normalize.ts";
+import {
+	FIELD_NAMES,
+	modelsConfigValidator,
+	providerConfigValidator,
+	type ModelsJsonProvider,
+} from "./model-config/schema.ts";
+import { expandPiKeyNames, normalizeProviders } from "./model-config/normalize.ts";
+import { salvageProvidersFromMalformedJson } from "./model-config/salvage.ts";
 export {
 	ModelsConfigSchema,
 	ModelsJsonSchemas,
@@ -163,17 +169,55 @@ export class ModelConfig {
 			return new ModelConfig(new Map(), `Failed to load models.json: ${errorMessage(error)}\n\nFile: ${path}`);
 		}
 
+		const stripped = stripJsonComments(stripBom(content));
 		let parsed: unknown;
+		let salvagedParseError: string | undefined;
 		try {
-			parsed = JSON.parse(stripJsonComments(stripBom(content)));
+			parsed = JSON.parse(stripped);
 		} catch (error) {
-			return new ModelConfig(new Map(), `Failed to parse models.json: ${jsonErrorLocation(error)}\n\nFile: ${path}`);
+			const parseMsg = `Failed to parse models.json: ${jsonErrorLocation(error)}\n\nFile: ${path}`;
+			const salvaged = salvageProvidersFromMalformedJson(stripped);
+			if (!salvaged) return new ModelConfig(new Map(), parseMsg);
+			parsed = { providers: salvaged };
+			salvagedParseError = parseMsg;
 		}
 
 		const problem = normalizeProviders(parsed);
 		if (problem) return new ModelConfig(new Map(), `Invalid models.json schema: ${problem}\n\nFile: ${path}`);
+		if (options?.fallback) expandPiKeyNames(parsed);
 		const validateModelsConfig = modelsConfigValidator();
-		if (!validateModelsConfig.Check(parsed)) {
+		let candidateProviders: Record<string, ModelsJsonProvider>;
+		const schemaRefusals: string[] = [];
+		if (validateModelsConfig.Check(parsed)) {
+			candidateProviders = parsed.providers;
+		} else if (
+			isRecord(parsed) &&
+			isRecord(parsed.providers) &&
+			Object.keys(parsed).every((key) => FIELD_NAMES.root.includes(key))
+		) {
+			const validateProvider = providerConfigValidator();
+			candidateProviders = {};
+			for (const [providerId, candidate] of Object.entries(parsed.providers)) {
+				if (validateProvider.Check(candidate)) {
+					candidateProviders[providerId] = candidate;
+				} else {
+					const providerErrors =
+						validateProvider
+							.Errors(candidate)
+							.map((error) => `  - providers.${providerId}.${formatValidationPath(error)}: ${error.message}`)
+							.join("\n") || "Unknown schema error";
+					schemaRefusals.push(`Invalid models.json schema:\n${providerErrors}\n\nFile: ${path}`);
+				}
+			}
+			if (Object.keys(candidateProviders).length === 0) {
+				const errors =
+					validateModelsConfig
+						.Errors(parsed)
+						.map((error) => `  - ${formatValidationPath(error)}: ${error.message}`)
+						.join("\n") || "Unknown schema error";
+				return new ModelConfig(new Map(), `Invalid models.json schema:\n${errors}\n\nFile: ${path}`);
+			}
+		} else {
 			const errors =
 				validateModelsConfig
 					.Errors(parsed)
@@ -182,7 +226,7 @@ export class ModelConfig {
 			return new ModelConfig(new Map(), `Invalid models.json schema:\n${errors}\n\nFile: ${path}`);
 		}
 
-		const credentialErrors = baseUrlCredentialErrors(parsed.providers);
+		const credentialErrors = baseUrlCredentialErrors(candidateProviders);
 		if (credentialErrors.length > 0) {
 			return new ModelConfig(
 				new Map(),
@@ -191,8 +235,8 @@ export class ModelConfig {
 		}
 
 		const providers = new Map<string, ModelsJsonProvider>();
-		const refusals: string[] = [];
-		for (const [providerId, provider] of Object.entries(parsed.providers)) {
+		const refusals: string[] = [...(salvagedParseError ? [salvagedParseError] : []), ...schemaRefusals];
+		for (const [providerId, provider] of Object.entries(candidateProviders)) {
 			const problem =
 				options?.fallback && usesSecretCommand(provider)
 					? `Skipped provider "${providerId}" in ${path}: configure its secret command directly in Octocode.`
@@ -233,9 +277,9 @@ export class ModelConfig {
 		return messages.length > 0 ? messages.join("\n\n") : undefined;
 	}
 
-	/** Whether a file could not be read or parsed at all; refused entries leave the rest of their file loaded. */
+	/** Whether no providers could be read because a file failed to parse; valid sibling files or providers still load. */
 	isUnreadable(): boolean {
-		return this.error !== undefined;
+		return this.error !== undefined && this.providers.size === 0;
 	}
 
 	/**

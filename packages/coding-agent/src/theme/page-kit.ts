@@ -10,7 +10,7 @@ import { keyText, type RankedHint } from "./theme-tui-helpers.ts";
 // ── Status badge ────────────────────────────────────────────────────────────────────────────────────────────────
 
 export type BadgeState = "ready" | "attention" | "broken" | "off";
-export type BadgeTone = "accent" | "success" | "warning" | "error" | "muted";
+export type BadgeTone = "accent" | "running" | "success" | "warning" | "error" | "muted";
 
 export interface Badge {
 	glyph: string;
@@ -47,7 +47,7 @@ const ACTIVITY_STATE: Record<ActivityBadgeTone, { state: UiState; word: string }
 };
 
 /**
- * The badge of an activity: `⏺ working`, `◐ needs you`, `⊗ failed`, `○ idle`; glyph and tone are the light's
+ * The badge of an activity: `◐ working`, `◇ needs you`, `✗ failed`, `○ idle`; glyph and tone are the light's
  * (`lightOf`). `word` replaces the default word. Throws on an activity it does not know.
  */
 export function activityBadge(tone: ActivityBadgeTone, word?: string): Badge {
@@ -56,7 +56,7 @@ export function activityBadge(tone: ActivityBadgeTone, word?: string): Badge {
 	const { glyph, color } = lightOf(entry.state, { now: 0 });
 	const shown = word ?? entry.word;
 	const badgeTone: BadgeTone =
-		color === "accent" || color === "success" || color === "warning" || color === "error" ? color : "muted";
+		color === "running" || color === "success" || color === "warning" || color === "error" ? color : "muted";
 	return { glyph, word: shown, tone: badgeTone, text: `${glyph} ${shown}` };
 }
 

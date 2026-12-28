@@ -144,3 +144,10 @@ export const priorityName = (priority: number): Priority => PRIORITIES[priority]
 export function clampPriority(priority: number | undefined): number {
 	return priority === undefined || !Number.isInteger(priority) ? 2 : Math.min(3, Math.max(0, priority));
 }
+
+/** `No backlog item <ref>.`, with a hint when the ref looks like an agent name (`humble-tuna`) rather than a `B<n>`. */
+export function noItemText(ref: string): string {
+	return /^[a-z]+-[a-z]+$/.test(ref.trim())
+		? `No backlog item ${ref} (looks like an agent name — use coordinate list or sendMessage, or pass B<n>).`
+		: `No backlog item ${ref}.`;
+}

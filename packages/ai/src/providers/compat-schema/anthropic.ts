@@ -16,7 +16,7 @@ export const AnthropicMessagesCompatSchema = Type.Object(
 		supportsEagerToolInputStreaming: Type.Optional(
 			Type.Boolean({
 				description:
-					"Whether the provider accepts per-tool eager_input_streaming. When false, the Anthropic provider omits tools[].eager_input_streaming and sends the legacy fine-grained-tool-streaming-2025-05-14 beta header for tool-enabled requests.",
+					"Whether the provider accepts per-tool eager_input_streaming. When false, the Anthropic provider omits tools[].eager_input_streaming.",
 				default: true,
 			}),
 		),

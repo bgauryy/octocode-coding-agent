@@ -1,3 +1,4 @@
+import { panelCtx } from "./panel-host.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -392,7 +393,7 @@ describe("team tools on a fake Octocode", () => {
 		// The renderer returns display data the Rust TUI draws (cards: message-cards.test.ts); here, its wiring and content.
 		const cards = renderer(message, { expanded: false }, theme);
 		expect(cards).toHaveLength(1);
-		expect(cards[0].title).toMatch(/^✉ \S+ reviewer-1a2b\(reviewer\) → \S+\(main\)(?: \[worktree [^\]]+\])?$/);
+		expect(cards[0].title).toMatch(/^✉ \S+ reviewer-1a2b\(reviewer\) → \S+\(main\)(?: \[(?:main|worktree [^\]]+)\])?$/);
 		expect(cards[0].title).not.toContain("audit auth token refresh");
 		expect(cards[0].meta).toEqual(expect.arrayContaining(["#133", "request"]));
 		expect(cards[0].blocks).toEqual([{ type: "text", text: "first\nsecond" }]);
@@ -576,6 +577,7 @@ describe("AgentsView", () => {
 	const peer = (id: string, status: "working" | "idle" = "working", parentId: string | null = "me-0001") =>
 		({
 			id,
+			role: "general",
 			status,
 			...(parentId ? { parentId } : {}),
 			joinedAt: now - 5_000,
@@ -610,44 +612,29 @@ describe("AgentsView", () => {
 				{ id: 4, from: "main-9999", to: ["researcher-8888"], text: "theirs", at: now, state: "delivered" },
 			] as never[];
 			const view = new AgentsView(fakeTeam(() => ({ members, traffic }), "me-0001"));
-			const ctx = fakeCtx({ cwd: tmp() });
+			const ctx = panelCtx({ cwd: tmp() });
 			view.start(ctx);
-			const factory = ctx.ui.widgets.get("octocode-agents") as (
-				tui: unknown,
-				theme: unknown,
-			) => { render(width: number): string[]; invalidate(): void };
-			expect(factory).toBeTypeOf("function");
-			const requestRender = vi.fn();
-			const widget = factory({ requestRender }, theme);
-			widget.invalidate();
-			const lines = widget.render(120).join("\n");
-			// No summary line: each agent's mark says its state (◐ working, ○ idle: ◐ means running only).
-			// The head row is status, name, goal and the right-aligned time; the current tool is on the ⎿ row below it; an idle agent reads `idle`.
-			expect(lines).toMatch(/\n ├ ◐ reviewer-1a2b · review the parser +5s\n/);
-			expect(lines).toMatch(/\n └ ○ tester-3c4d   · review the parser +idle$/);
-			expect(lines).not.toContain("1 working · 1 idle");
+			expect(ctx.row("reviewer-1a2b")?.state).toBe("running");
+			expect(ctx.row("tester-3c4d")?.state).toBe("pending");
+			ctx.clickAgent("tester-3c4d");
+			const lines = JSON.stringify(ctx.widget());
 			// Only traffic between subagents: this session's own messages are already in its transcript.
 			expect(lines).toContain("#3");
 			expect(lines).not.toContain("#2");
 			expect(lines).not.toContain("main-9999");
 			expect(lines).not.toContain("researcher-8888");
 			expect(lines).not.toContain("#4");
-			// The widget counts the agents; the root row names this session, so the footer leaves both out while the widget shows.
-			expect(ctx.ui.statuses.get("octocode-team")).toBeUndefined();
+			expect(ctx.ui.statuses.get("octocode-team")).toContain("me-0001");
+			const count = ctx.patches.length;
 			vi.advanceTimersByTime(1_000);
-			expect(requestRender).toHaveBeenCalled();
-
-			// Both subagents leave: each keeps a final neutral `left` row for ten seconds, then the widget goes.
+			expect(ctx.patches.length).toBeGreaterThan(count);
+			// Both subagents leave: each keeps a final row with its duration, then the widget goes.
 			members = [peer("me-0001", "working", null), ...otherSession];
 			vi.advanceTimersByTime(1_000);
 			expect(ctx.ui.widgets.has("octocode-agents")).toBe(true);
-			const done = widget.render(120).join("\n");
-			// No summary line: each row turns idle (○) and says `left` on its own ⎿ line.
-			expect(done).toMatch(/\n ├ ○ reviewer-1a2b · review the parser +\d+s\n │   ⎿ left\n/);
-			expect(done).toMatch(/\n └ ○ tester-3c4d   · review the parser +\d+s\n     ⎿ left$/);
-			expect(done).not.toContain("2 left");
-			expect(done).not.toContain("working");
-			expect(ctx.ui.statuses.get("octocode-team")).toBeUndefined();
+			expect(ctx.widget()?.rows.map((row) => row.id)).toEqual(["reviewer-1a2b", "tester-3c4d"]);
+			expect(ctx.widget()?.header).toBe("Agents 2 done");
+			expect(ctx.row("reviewer-1a2b")?.durationMs).toBe(7_000);
 			// Finished rows stay FINISHED_MS (30 s) so their outcome can be read.
 			vi.advanceTimersByTime(31_000);
 			expect(ctx.ui.widgets.has("octocode-agents")).toBe(false);
@@ -658,7 +645,8 @@ describe("AgentsView", () => {
 				{ ...(peer("reviewer-1a2b", "idle") as object), updatedAt: Date.now() } as never,
 			];
 			vi.advanceTimersByTime(1_000);
-			expect(ctx.ui.widgets.has("octocode-agents")).toBe(true);
+			// This session's heartbeat is stale, but the returning worker is live.
+			expect(ctx.row("reviewer-1a2b")?.state).toBe("pending");
 			view.stop(ctx);
 			expect(ctx.ui.widgets.has("octocode-agents")).toBe(false);
 		} finally {
@@ -672,7 +660,7 @@ describe("AgentsView", () => {
 			const silent = { ...(peer("reviewer-1a2b") as object), updatedAt: now - 16_000 } as never;
 			let members = [peer("me-0001", "working", null), silent];
 			const view = new AgentsView(fakeTeam(() => ({ members, traffic: [] }), "me-0001"));
-			const ctx = fakeCtx({ cwd: tmp() });
+			const ctx = panelCtx({ cwd: tmp() });
 			view.start(ctx);
 			expect(ctx.ui.widgets.has("octocode-agents")).toBe(false);
 			members = [
@@ -700,7 +688,7 @@ describe("AgentsView", () => {
 				retrying: true,
 			};
 			const agents = new AgentsView(fakeTeam(() => view, "me-0001"));
-			const ctx = fakeCtx({ cwd: tmp() });
+			const ctx = panelCtx({ cwd: tmp() });
 			agents.start(ctx);
 			expect(ctx.ui.statuses.get("octocode-team")).toBe("team retrying");
 			// One locked read is not news: the messages list says nothing until the second failed tick.
@@ -713,7 +701,7 @@ describe("AgentsView", () => {
 			]);
 			view = { members: [peer("me-0001", "working", null), peer("reviewer-1a2b")], traffic: [] };
 			vi.advanceTimersByTime(1_000);
-			expect(ctx.ui.statuses.get("octocode-team")).toBeUndefined();
+			expect(ctx.ui.statuses.get("octocode-team")).toContain("me-0001");
 			expect(ctx.ui.notes.at(-1)).toEqual({ message: "Team database reachable again.", type: "info" });
 			expect(ctx.ui.widgets.has("octocode-agents")).toBe(true);
 			agents.stop(ctx);
@@ -724,7 +712,7 @@ describe("AgentsView", () => {
 	});
 
 	it("reports an unusable team database in the status line and survives read failures", () => {
-		const ctx = fakeCtx({ cwd: tmp() });
+		const ctx = panelCtx({ cwd: tmp() });
 		const view = new AgentsView(
 			fakeTeam(() => ({ members: [], traffic: [], error: "Team database schema v9 is newer\nupgrade" })),
 		);

@@ -48,7 +48,7 @@ export function readDirectoryEntries(dir: string, root: string, skipNodeModules 
 }
 
 /** Whether the ignore rules exclude `entry`; directories are matched with a trailing slash. */
-export function isIgnored(ig: IgnoreMatcher, entry: DirectoryEntry): boolean {
+function isIgnored(ig: IgnoreMatcher, entry: DirectoryEntry): boolean {
 	return ig.ignores(entry.isDir ? `${entry.relPath}/` : entry.relPath);
 }
 
@@ -132,11 +132,11 @@ export function collectSkillEntries(
 }
 
 /**
- * `.octocode/skills` of the directories above `startDir` up to its repository root, nearest first. The working
- * directory's own folder is the project skills folder. Outside a repository there are none, so a home `.octocode`
- * is never read as a project.
+ * `<configDirName>/skills` and `<configDirName>/agent/skills` of the directories above `startDir` up to its repository
+ * root, nearest first. The working directory's own folder is the project skills folder. Outside a repository there are
+ * none, so a home `.octocode` or `.pi` is never read as a project.
  */
-export function collectAncestorProjectSkillDirs(startDir: string): string[] {
+export function collectAncestorProjectSkillDirs(startDir: string, configDirName = CONFIG_DIR_NAME): string[] {
 	const resolvedStartDir = resolve(startDir);
 	const gitRepoRoot = gitMarkerDir(resolvedStartDir);
 	const skillDirs: string[] = [];
@@ -146,7 +146,7 @@ export function collectAncestorProjectSkillDirs(startDir: string): string[] {
 		const parent = dirname(dir);
 		if (parent === dir) break;
 		dir = parent;
-		skillDirs.push(join(dir, CONFIG_DIR_NAME, "skills"));
+		skillDirs.push(join(dir, configDirName, "skills"), join(dir, configDirName, "agent", "skills"));
 	}
 	return skillDirs;
 }

@@ -62,7 +62,7 @@ export interface AskView {
  * How a custom dialog is answered by a remote client (see `SessionUI.custom`): by one choice or text, or, when it
  * carries `questions`, by one reply per question (a batch or a multi-select).
  */
-export type RemoteAnswer<T> = RemoteChoice<T> | RemoteQuestions;
+type RemoteAnswer<T> = RemoteChoice<T> | RemoteQuestions;
 
 /** A dialog of typed questions: the client draws them and answers with `replies`, checked against them. */
 interface RemoteQuestions {

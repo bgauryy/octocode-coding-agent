@@ -110,7 +110,11 @@ function loadThemeFromFile(
 	}
 }
 
-export function dedupePrompts(prompts: PromptTemplate[]): {
+/** The first template of each name. A later one is reported, except a shipped one (`isBuiltin`): replacing it is a choice. */
+export function dedupePrompts(
+	prompts: PromptTemplate[],
+	isBuiltin: (filePath: string) => boolean,
+): {
 	prompts: PromptTemplate[];
 	diagnostics: ResourceDiagnostic[];
 } {
@@ -120,6 +124,7 @@ export function dedupePrompts(prompts: PromptTemplate[]): {
 	for (const prompt of prompts) {
 		const existing = seen.get(prompt.name);
 		if (existing) {
+			if (isBuiltin(prompt.filePath)) continue;
 			diagnostics.push({
 				type: "collision",
 				message: `name "/${prompt.name}" collision`,

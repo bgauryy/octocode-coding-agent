@@ -180,7 +180,7 @@ async function page(ctx: CommandContext): Promise<boolean> {
 				["Approve all"],
 			);
 			if (!confirmed) continue;
-			const { lines, approved: count } = approveAll(reviews, parseKinds(undefined), "page");
+			const { lines, approved: count } = await approveAll(reviews, parseKinds(undefined), "page");
 			say(ctx, lines.join("\n"));
 			if (count > 0) {
 				changed = true;
@@ -193,7 +193,7 @@ async function page(ctx: CommandContext): Promise<boolean> {
 		if (!review) continue;
 		const verb = await reviewPage(ctx, review);
 		if (!verb) continue;
-		say(ctx, decideOne(review, verb, "page"));
+		say(ctx, await decideOne(review, verb, "page"));
 		const nowChanged = (verb === "approve") !== (review.word === "approved");
 		changed ||= nowChanged;
 		if (nowChanged) {
@@ -208,7 +208,7 @@ async function page(ctx: CommandContext): Promise<boolean> {
 }
 
 /** Runs one text verb; returns whether a decision changed what loads. */
-function runVerb(ctx: CommandContext, sub: string, words: string[]): boolean {
+async function runVerb(ctx: CommandContext, sub: string, words: string[]): Promise<boolean> {
 	const reviews = refreshed(knownReviews());
 	if (sub === "list" || sub === "check" || sub === "scan") {
 		say(ctx, sub === "list" ? listText(reviews, enforced, words.join(" ") || undefined) : checkTable(reviews));
@@ -216,7 +216,11 @@ function runVerb(ctx: CommandContext, sub: string, words: string[]): boolean {
 	}
 	if (sub === "approve" && words[0] === "--all") {
 		const kindAt = words.indexOf("--kind");
-		const { lines, approved } = approveAll(reviews, parseKinds(kindAt >= 0 ? words[kindAt + 1] : undefined), "command");
+		const { lines, approved } = await approveAll(
+			reviews,
+			parseKinds(kindAt >= 0 ? words[kindAt + 1] : undefined),
+			"command",
+		);
 		say(ctx, lines.join("\n"));
 		return approved > 0;
 	}
@@ -227,7 +231,7 @@ function runVerb(ctx: CommandContext, sub: string, words: string[]): boolean {
 		say(ctx, renderReport(review));
 		return false;
 	}
-	say(ctx, decideOne(review, sub as "approve" | "deny" | "forget", "command"));
+	say(ctx, await decideOne(review, sub as "approve" | "deny" | "forget", "command"));
 	return true;
 }
 
@@ -253,7 +257,7 @@ export function registerSecurityCommand(commands: Subcommands): void {
 			let changed: boolean;
 			try {
 				if (sub === "" && !cli && ctx.hasUI && drawsPages(ctx)) changed = await page(ctx);
-				else changed = runVerb(ctx, sub || "list", words);
+				else changed = await runVerb(ctx, sub || "list", words);
 			} catch (error) {
 				if (!(error instanceof SecurityCommandError)) throw error;
 				return say(ctx, error.message, "warning");

@@ -247,7 +247,7 @@ describe("MCP config", () => {
 					remote: { url: "https://a.example/mcp", oauth: { callbackUrl: "https://example.com/callback" } },
 					both: { url: "https://a.example/mcp", oauth: { callbackUrl: "http://127.0.0.1:1/cb", callbackPort: 2 } },
 					scope: { url: "https://a.example/mcp", oauth: { scope: ["a"] } },
-					named: { url: "https://a.example/mcp", oauth: { clientName: "Claude Code" } },
+					named: { url: "https://a.example/mcp", oauth: { clientId: "test" } },
 					unnamed: { url: "https://a.example/mcp", oauth: { clientName: " " } },
 					metadata: { url: "https://a.example/mcp", oauth: { authServerMetadataUrl: "https://idp.example/m" } },
 					plainMetadata: {
@@ -259,7 +259,7 @@ describe("MCP config", () => {
 						url: "https://a.example/mcp",
 						oauth: { clientRegistration: "cimd", callbackUrl: "http://localhost/callback" },
 					},
-					badRegistration: { url: "https://a.example/mcp", oauth: { clientRegistration: "auto" } },
+					badRegistration: { url: "https://a.example/mcp", oauth: { clientRegistration: "dcr" } },
 					cimdClient: { url: "https://a.example/mcp", oauth: { clientRegistration: "cimd", clientId: "x" } },
 					cimdPath: {
 						url: "https://a.example/mcp",
@@ -275,9 +275,9 @@ describe("MCP config", () => {
 			expect.stringContaining('server "remote": oauth.callbackUrl must be an http URI on localhost'),
 			expect.stringContaining('server "both": oauth.callbackUrl and oauth.callbackPort name different ports'),
 			expect.stringContaining('server "scope": oauth.scope must be a string'),
-			expect.stringContaining('server "unnamed": oauth.clientName must be a non-empty string'),
+			expect.stringContaining('server "unnamed": oauth.clientName is unsupported'),
 			expect.stringContaining('server "plainMetadata": oauth.authServerMetadataUrl must be an https URL'),
-			expect.stringContaining('server "badRegistration": oauth.clientRegistration must be "dcr" or "cimd"'),
+			expect.stringContaining('server "badRegistration": oauth.clientRegistration must be "cimd"'),
 			expect.stringContaining('server "cimdClient": oauth.clientRegistration "cimd" cannot be combined'),
 			expect.stringContaining('server "cimdPath": oauth.clientRegistration "cimd" requires oauth.callbackUrl'),
 		]);

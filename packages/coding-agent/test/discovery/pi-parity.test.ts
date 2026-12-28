@@ -154,31 +154,18 @@ describe("Pi keybindings", () => {
 });
 
 describe("Pi code is not loaded", () => {
-	it("reports a Pi hook as not loaded, never runs it and ignores a Pi extensions folder", async () => {
+	it("ignores Pi hook and extension code without reading or running it", async () => {
 		const marker = join(sandbox.home, "executed");
 		const code = `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "ran"); export default function () {}`;
 		write(join(sandbox.piAgentDir, "extensions", "ext.ts"), code);
-		const hook = write(join(sandbox.piAgentDir, "hooks", "hook.ts"), code);
+		write(join(sandbox.piAgentDir, "hooks", "hook.ts"), code);
 		write(join(sandbox.cwd, ".pi", "extensions", "project.ts"), code);
 		const untrusted = createLoader(sandbox, false);
 		await untrusted.reload();
-		const warnings = (loader: typeof untrusted) => loader.getFeatures().warnings ?? [];
-		expect(
-			warnings(untrusted)
-				.map((warning) => warning.path)
-				.sort(byText),
-		).toEqual([hook]);
+		expect(untrusted.getFeatures().warnings ?? []).toEqual([]);
 		const trusted = createLoader(sandbox, true);
 		await trusted.reload();
-		expect(
-			warnings(trusted)
-				.map((warning) => warning.path)
-				.sort(byText),
-		).toEqual([hook]);
-		for (const warning of warnings(trusted)) {
-			expect(warning.warning).toContain("Pi hook, not loaded");
-			expect(warning.warning).toContain("hooks.json");
-		}
+		expect(trusted.getFeatures().warnings ?? []).toEqual([]);
 		expect(trusted.getFeatures().features).toEqual([]);
 		expect(existsSync(marker)).toBe(false);
 	});

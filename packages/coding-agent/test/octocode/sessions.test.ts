@@ -783,7 +783,7 @@ describe("/resume", () => {
 		sessions.setActivity(agent.db, "other", process.pid, "waiting");
 		const ctx = Object.assign(current.ctx, { hasUI: false });
 		await current.commands.get("resume")!.handler("", ctx);
-		expect(ctx.ui.notes.at(-1)!.message).toMatch(/◐ Old task · needs you · feat\/x · 2h ago/);
+		expect(ctx.ui.notes.at(-1)!.message).toMatch(/◇ Old task · needs you · feat\/x · 2h ago/);
 		const calls = stubPicker(current.ctx, async () => undefined);
 		await current.commands.get("resume")!.handler("", Object.assign(current.ctx, { hasUI: true }));
 		expect(calls[0].options.extras!(["other"]).get("other")).toMatchObject({ live: true, activity: "waiting" });

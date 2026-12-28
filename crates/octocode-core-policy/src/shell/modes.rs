@@ -2,13 +2,15 @@
 //! about them. The places are the ones the source policy reports (with its verdicts and its broad Bash allowance) and the
 //! ones the command's parse finds: a write to Octocode's state or a curated memory file is refused in every mode; a write
 //! outside the workspace, or to a file that runs in a later session, adds `file.outside`; a read the source policy reports
-//! outside the workspace adds `read.outside`; a target no check can place adds the `shell.target` reason. Of the classes
-//! found, the ones that ask in the mode join the dialog.
+//! outside the workspace adds `read.outside`; a target no check can place adds the `shell.target` reason. What the
+//! command itself does can add `shell.catastrophic` (`destructive.rs`) and `shell.publish` (`publish.rs`). Of the
+//! classes found, the ones that ask in the mode join the dialog.
 
 use super::classify::{Rule, mode_rule};
-use super::destructive::catastrophic;
+use super::destructive::danger_of;
 use super::environment::with_environment;
 use super::mutation::{home_spelling, shell_mutation};
+use super::publish::publishes;
 use super::stores::{
     changes_only_workspace, memory_file_refusal, runs_later, state_folder_refusal,
 };
@@ -77,11 +79,9 @@ fn unfollowable(command: &str) -> bool {
     false
 }
 
-static CD_STATEMENT: LazyLock<Regex> = LazyLock::new(|| {
-    static_regex(r#"^\s*cd\s+([^\s$*?\[\\~'"<>-][^\s$*?\[\\'"<>]*)\s*$"#)
-});
-static SPLIT_WORDS: LazyLock<Regex> =
-    LazyLock::new(|| static_regex(r#"[\s;&|()<>=`'"]+"#));
+static CD_STATEMENT: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r#"^\s*cd\s+([^\s$*?\[\\~'"<>-][^\s$*?\[\\'"<>]*)\s*$"#));
+static SPLIT_WORDS: LazyLock<Regex> = LazyLock::new(|| static_regex(r#"[\s;&|()<>=`'"]+"#));
 static STATEMENTS: LazyLock<Regex> = LazyLock::new(|| static_regex(r"&&|;|\n"));
 
 fn split_words(text: &str) -> Vec<String> {
@@ -442,12 +442,14 @@ fn targets_found(
 pub(crate) fn shell_mode(tool: &str, input: &Value, facts: &ShellModeFacts) -> ShellMode {
     let command = input.get("command").and_then(Value::as_str).unwrap_or("");
     let home = Path::new(&facts.home);
-    let destructive = catastrophic(
+    let danger = danger_of(
         command,
-        &facts.cwd,
+        Some(&facts.cwd),
         &facts.home,
         facts.own_worktree.as_deref(),
+        facts.workspace.as_deref(),
     );
+    let destructive = danger.is_some();
     let unsandboxed = input.get("sandbox") == Some(&Value::Bool(false)) && facts.command_sandbox;
     let action = if unsandboxed {
         "shell.unsandboxed"
@@ -463,7 +465,17 @@ pub(crate) fn shell_mode(tool: &str, input: &Value, facts: &ShellModeFacts) -> S
     };
     let found = targets_found(tool, input, command, facts, home);
     let refusal = found.refusal;
-    for class in found.classes {
+    let own = [
+        (
+            danger.is_some_and(|danger| danger.catastrophic),
+            "shell.catastrophic",
+        ),
+        (publishes(command), "shell.publish"),
+    ];
+    let own = own
+        .into_iter()
+        .filter_map(|(is, class)| is.then_some(class));
+    for class in own.chain(found.classes) {
         if !detail.classes.iter().any(|each| each == class) {
             detail.classes.push(class.to_owned());
         }
@@ -708,12 +720,45 @@ mod tests {
     fn a_destructive_command_asks_in_workspace_only_when_it_reaches_a_protected_place() {
         let (_dir, root) = layout();
         assert!(!judged(&root, "workspace", "rm -rf ./dist").asks);
-        assert!(!judged(&root, "workspace", "find . -delete").asks);
+        assert!(!judged(&root, "workspace", "find src -delete").asks);
+        assert!(judged(&root, "workspace", "find . -delete").asks);
         assert!(judged(&root, "workspace", "rm -rf /").asks);
         assert_eq!(
             judged(&root, "workspace", "git reset --hard").detail.action,
             "shell.destructive"
         );
+    }
+
+    #[test]
+    fn a_catastrophic_command_keeps_the_destructive_action_and_asks_in_every_mode_but_bypass() {
+        let (_dir, root) = layout();
+        for command in ["rm -rf ~", "rm -rf .", "find . -delete"] {
+            for mode in ["manual", "workspace", "full"] {
+                let found = judged(&root, mode, command);
+                assert_eq!(found.detail.action, "shell.destructive");
+                assert!(found.asks, "{mode}: {command}");
+                assert!(
+                    found.detail.asks.contains(&"shell.catastrophic".to_owned()),
+                    "{mode}: {command}"
+                );
+            }
+            let bypass = judged(&root, "bypass", command);
+            assert!(!bypass.asks && bypass.detail.asks.is_empty(), "{command}");
+        }
+        for command in ["rm -rf dist", "git reset --hard", "chmod -R u+w ."] {
+            assert!(!judged(&root, "full", command).asks, "{command}");
+        }
+    }
+
+    #[test]
+    fn publishing_asks_in_workspace_and_runs_in_full() {
+        let (_dir, root) = layout();
+        let found = judged(&root, "workspace", "npm publish");
+        assert_eq!(found.detail.action, "shell");
+        assert_eq!(found.detail.asks, vec!["shell.publish".to_owned()]);
+        assert!(found.asks);
+        assert!(!judged(&root, "full", "npm publish").asks);
+        assert!(!judged(&root, "workspace", "npm publish --dry-run").asks);
     }
 
     /// One call the TypeScript check answered before the decision moved (`fixtures/shell-targets.json`): the question the

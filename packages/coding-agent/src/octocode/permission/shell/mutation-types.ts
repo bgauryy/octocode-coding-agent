@@ -30,6 +30,8 @@ export interface ShellMutation {
 	uncertain: boolean;
 	/** The first reason for `uncertain` other than a `cd`: what the caller must change (`> $FILE`, a `$VAR` operand, a script the parse cannot read). */
 	uncertainBecause?: string;
+	/** Targets the command writes to without spelling the file (`"$F"`, `"$DIR/x.log"`, `a.{md,txt}`), as written. When the parse cannot tell which of a command's words is the target, all its unresolved words. */
+	unplacedWrites?: string[];
 	/** `uncertain` because a relative path follows a `cd` the parse could not follow (a variable, `-`, `||`, a loop): the command can be written with absolute paths or without the `cd`. */
 	afterDirectoryChange?: true;
 	/** A relative write was also kept at the starting directory, because the `cd` before it is joined by `;` (or a newline) and may have failed; `&&` would settle it. */

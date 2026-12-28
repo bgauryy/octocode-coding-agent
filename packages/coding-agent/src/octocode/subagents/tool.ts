@@ -21,7 +21,7 @@ import { RunningBudgets } from "./budget.ts";
 import { type AgentRuns, maxPoolSubagents, type Run, Slots, type SwarmLimits, swarmLimits } from "./claim.ts";
 import { agentsCommand, stopBackground } from "./command.ts";
 import { defaultSubagentRouter } from "./executor.ts";
-import { ReadReports, scratchRoot, sweepScratch } from "./handoff/scratch.ts";
+import { ReadReports } from "./handoff/scratch.ts";
 import { ReportQueue } from "./handoff.ts";
 import { heldReports, ReportGroups } from "./report-groups.ts";
 import { LateReports } from "./late.ts";
@@ -42,7 +42,7 @@ import type { RelayHost } from "./relay.ts";
 import { renderAgentCall, renderAgentResult } from "./render.ts";
 import { registerIdleItems } from "./idle-items.ts";
 import { sendGraphNotice } from "../wake/senders.ts";
-import { startNotices } from "./start-notices.ts";
+import { createStartupHousekeeping } from "./start-notices.ts";
 import { agentToolSpec } from "../native/tools/agent/spec.ts";
 import type { Runners } from "./runner-port.ts";
 import { FORK_NOTE_TYPE, forkNote, resumedChildren } from "./children.ts";
@@ -274,7 +274,9 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 		watch.sync();
 		await late.take();
 	});
+	const housekeeping = createStartupHousekeeping();
 	api.bus.on("session_shutdown", async (event, ctx) => {
+		housekeeping.stop();
 		cancelLaunches();
 		late.stop();
 		stopStalls();
@@ -318,13 +320,8 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 			if (gone.note) await tell(gone.note);
 			panel.restoreFinished(gone.rows);
 		}
-		const root = scratchRoot(ctx.cwd);
-		setImmediate(() => void sweepScratch(root));
-		void startNotices(event, ctx)
-			.then((notes) => {
-				for (const note of notes) if (ctx.hasUI) notify(ctx.ui, note.text, note.level);
-			})
-			.catch(() => undefined);
+		const sessionAtStart = runs.session;
+		housekeeping.start(event, ctx, () => runs.session === sessionAtStart);
 	});
 	const spawnEnv: SpawnEnv = {
 		api,

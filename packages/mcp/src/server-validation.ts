@@ -38,13 +38,12 @@ export function validateOAuth(value: unknown): string | undefined {
 		}
 	}
 	if (value.scope !== undefined && typeof value.scope !== "string") return "oauth.scope must be a string";
-	if (value.clientName !== undefined && (typeof value.clientName !== "string" || !value.clientName.trim())) {
-		return "oauth.clientName must be a non-empty string";
-	}
-	if (value.clientRegistration !== undefined && value.clientRegistration !== "dcr") {
-		if (value.clientRegistration !== "cimd") return 'oauth.clientRegistration must be "dcr" or "cimd"';
-		if (value.clientId !== undefined || value.clientName !== undefined) {
-			return 'oauth.clientRegistration "cimd" cannot be combined with oauth.clientId or oauth.clientName';
+	if (value.clientName !== undefined)
+		return "oauth.clientName is unsupported. Configure oauth.clientId or a Client ID Metadata Document.";
+	if (value.clientRegistration !== undefined) {
+		if (value.clientRegistration !== "cimd") return 'oauth.clientRegistration must be "cimd"';
+		if (value.clientId !== undefined) {
+			return 'oauth.clientRegistration "cimd" cannot be combined with oauth.clientId';
 		}
 		const callback = typeof value.callbackUrl === "string" ? new URL(value.callbackUrl) : undefined;
 		if (callback && (callback.hostname === "[::1]" || callback.pathname !== "/callback")) {

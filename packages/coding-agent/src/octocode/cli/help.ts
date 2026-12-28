@@ -1,6 +1,6 @@
 import type { AutocompleteItem } from "@octocodeai/octocode-tui";
 import { getShellEnv } from "../../utils/shell.ts";
-import { spawnProcessSync } from "@octocodeai/octocode-common/child-process";
+import { spawnProcess, spawnProcessSync } from "@octocodeai/octocode-common/child-process";
 import { clipText } from "@octocodeai/octocode-common/clip";
 import { cliRuntime, resolveOctocodeCli } from "./resolve.ts";
 
@@ -40,6 +40,83 @@ export function parseCliHelp(help: string): CliHelp {
 }
 
 const helps = new Map<string, CliHelp>();
+let warming: Promise<boolean> | undefined;
+
+/**
+ * Warms the root `octocode --help` cache asynchronously off the main thread, so TUI startup (`Bridge.greet`)
+ * never blocks on a synchronous child process spawn. Resolves `true` when new command completions were cached.
+ */
+export function warmCliHelp(signal?: AbortSignal): Promise<boolean> {
+	if (helps.has("")) return Promise.resolve(false);
+	if (warming) return warming;
+	const cli = resolveOctocodeCli();
+	if (!cli) return Promise.resolve(false);
+	const promise = new Promise<boolean>((resolve) => {
+		let stdout = "";
+		let settled = false;
+		const finish = (ok: boolean) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", onAbort);
+			if (warming === promise) warming = undefined;
+			resolve(ok);
+		};
+		let child: ReturnType<typeof spawnProcess>;
+		try {
+			child = spawnProcess(cliRuntime(), [cli.bin, "--help"], {
+				stdio: ["ignore", "pipe", "ignore"],
+				env: getShellEnv(),
+				windowsHide: true,
+			});
+		} catch {
+			finish(false);
+			return;
+		}
+		const onAbort = () => {
+			try {
+				child.kill();
+			} catch {
+				// Child already exited.
+			}
+			finish(false);
+		};
+		if (signal?.aborted) {
+			onAbort();
+			return;
+		}
+		signal?.addEventListener("abort", onAbort, { once: true });
+		const timer = setTimeout(() => {
+			try {
+				child.kill();
+			} catch {
+				// Child already exited.
+			}
+			if (!helps.has("")) helps.set("", { commands: [], options: [] });
+			finish(false);
+		}, 5000);
+		timer.unref();
+		child.stdout?.setEncoding("utf8");
+		child.stdout?.on("data", (chunk: string) => {
+			stdout += chunk;
+		});
+		child.once("error", () => {
+			if (!helps.has("")) helps.set("", { commands: [], options: [] });
+			finish(false);
+		});
+		child.once("close", () => {
+			if (signal?.aborted) {
+				finish(false);
+				return;
+			}
+			const parsed = parseCliHelp(stdout);
+			helps.set("", parsed);
+			finish(parsed.commands.length > 0);
+		});
+	});
+	warming = promise;
+	return promise;
+}
 
 /**
  * `octocode <path> --help`, run synchronously with a short timeout (completion is synchronous): its exit status and
@@ -104,4 +181,16 @@ export function completeCliArgs(prefix: string): AutocompleteItem[] | null {
 		.filter(([name]) => name.startsWith(partial))
 		.map(([name, description]) => ({ value: `${head}${name}`, label: name, ...(description ? { description } : {}) }));
 	return items.length > 0 ? items : null;
+}
+
+/**
+ * Like `completeCliArgs`, but never blocks the event loop on a cold empty-prefix probe (as `Bridge.greet` runs for
+ * every registered slash command at startup): returns `null` immediately and warms the help cache in the background.
+ */
+export function completeCliArgsNonBlocking(prefix: string): AutocompleteItem[] | null {
+	if (prefix === "" && !helps.has("")) {
+		void warmCliHelp();
+		return null;
+	}
+	return completeCliArgs(prefix);
 }

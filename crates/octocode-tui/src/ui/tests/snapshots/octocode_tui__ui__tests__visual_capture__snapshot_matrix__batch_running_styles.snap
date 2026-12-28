@@ -1,5 +1,6 @@
 ---
 source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
+assertion_line: 61
 expression: style_runs(&harness)
 ---
  1   0..1   fg=#8b5cf6 bg=- BOLD
@@ -54,42 +55,39 @@ expression: style_runs(&harness)
  3  11..41  fg=#a7b0bc bg=- NONE
  3  42..80  fg=#a5b4fc bg=- NONE
  4   0..70  fg=#8b949e bg=- NONE
- 5   1..2   fg=#c084fc bg=- NONE
- 5  17..29  fg=#8b949e bg=- NONE
+ 5   1..2   fg=#7dd3fc bg=- NONE
+ 5  16..29  fg=#8b949e bg=- NONE
  6   0..4   fg=#8b949e bg=- NONE
  6   4..5   fg=#56d364 bg=- NONE
- 6   6..10  fg=#c084fc bg=- BOLD
- 6  10..23  fg=#a7b0bc bg=- NONE
- 6  23..34  fg=#8b949e bg=- NONE
+ 6   6..10  fg=- bg=- BOLD
+ 6  11..22  fg=#a7b0bc bg=- NONE
+ 6  91..99  fg=#8b949e bg=- NONE
  7   0..4   fg=#8b949e bg=- NONE
- 7   4..5   fg=#c084fc bg=- NONE
- 7   6..12  fg=#c084fc bg=- BOLD
- 7  12..28  fg=#a7b0bc bg=- NONE
- 7  28..33  fg=#8b949e bg=- NONE
-17   0..5   fg=#a5b4fc bg=- NONE
-17   5..6   fg=#c084fc bg=- NONE
+ 7   4..5   fg=#7dd3fc bg=- NONE
+ 7   6..12  fg=- bg=- BOLD
+ 7  13..27  fg=#a7b0bc bg=- NONE
+ 7  97..99  fg=#8b949e bg=- NONE
+17   0..5   fg=#8b949e bg=- NONE
+17   5..6   fg=#7dd3fc bg=- NONE
 17   7..41  fg=#a7b0bc bg=- NONE
-17  41..100 fg=#a5b4fc bg=- NONE
-18   0..1   fg=#a5b4fc bg=- NONE
+17  41..100 fg=#8b949e bg=- NONE
+18   0..1   fg=#8b949e bg=- NONE
 18   2..3   fg=- bg=- REVERSED
-18  99..100 fg=#a5b4fc bg=- NONE
-19   0..100 fg=#a5b4fc bg=- NONE
-20  25..31  fg=#a7b0bc bg=- NONE
-20  31..34  fg=#8b949e bg=- NONE
-20  34..43  fg=#a7b0bc bg=- NONE
-20  47..50  fg=#a7b0bc bg=- NONE
-20  51..59  fg=#56d364 bg=- NONE
-20  60..63  fg=#56d364 bg=- NONE
-20  63..66  fg=#8b949e bg=- NONE
-20  66..74  fg=#a7b0bc bg=- NONE
-20  74..77  fg=#8b949e bg=- NONE
-20  77..87  fg=#a7b0bc bg=- NONE
+18  99..100 fg=#8b949e bg=- NONE
+19   0..100 fg=#8b949e bg=- NONE
+20  41..47  fg=#a7b0bc bg=- NONE
+20  47..50  fg=#8b949e bg=- NONE
+20  50..59  fg=#a7b0bc bg=- NONE
+20  59..71  fg=#8b949e bg=- NONE
+20  73..76  fg=#a7b0bc bg=- NONE
+20  77..80  fg=#a7b0bc bg=- NONE
+20  81..91  fg=#8b949e bg=- NONE
 20  91..99  fg=#a7b0bc bg=- NONE
-21   1..2   fg=#c084fc bg=- NONE
-21   3..10  fg=#a7b0bc bg=- NONE
-21  10..13  fg=#8b949e bg=- NONE
-21  13..30  fg=#c084fc bg=- NONE
-21  30..33  fg=#8b949e bg=- NONE
-21  33..37  fg=#a7b0bc bg=- NONE
-21  59..68  fg=#c084fc bg=- NONE
-21  68..99  fg=#8b949e bg=- NONE
+21   1..11  fg=#a7b0bc bg=- NONE
+21  11..18  fg=#a5b4fc bg=- NONE
+21  18..25  fg=#8b949e bg=- NONE
+21  66..75  fg=#c084fc bg=- NONE
+21  75..78  fg=#8b949e bg=- NONE
+21  78..86  fg=#a7b0bc bg=- NONE
+21  86..89  fg=#8b949e bg=- NONE
+21  89..99  fg=#a7b0bc bg=- NONE

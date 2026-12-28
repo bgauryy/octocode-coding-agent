@@ -99,7 +99,7 @@ fn area_lines(ctx: &Ctx<'_>, width: u16) -> Vec<Line<'static>> {
     let theme = ctx.theme;
     let mut lines = vec![Line::default()];
     lines.push(padded(
-        vec![Span::styled(summary, theme.style(Token::Accent))],
+        vec![Span::styled(summary, theme.style(Token::Muted))],
         width,
     ));
     for (index, preview) in view.previews().take(PREVIEWS).enumerate() {
@@ -127,7 +127,14 @@ fn area_lines(ctx: &Ctx<'_>, width: u16) -> Vec<Line<'static>> {
     hints.extend([
         (glyphs::set().arrow_up.to_string(), "manage"),
         (key_text(store, cmd::MESSAGE_DEQUEUE), "restores last"),
-        (key_text(store, cmd::INTERRUPT), "restores all"),
+        (
+            key_text(store, cmd::INTERRUPT),
+            if store.session.streaming {
+                "stops & restores"
+            } else {
+                "restores all"
+            },
+        ),
     ]);
     let mut spans = vec![Span::styled(
         format!("{} ", glyphs::set().reason),

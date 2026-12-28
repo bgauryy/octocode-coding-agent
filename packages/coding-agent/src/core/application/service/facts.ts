@@ -92,8 +92,14 @@ export class SessionFacts {
 		if (event && event.type !== "agent_settled") return;
 		const startup = session.settingsManager ? startupModel(session.settingsManager) : undefined;
 		const key = {
-			models: session.modelRuntime?.getAvailableSnapshot() ?? [],
-			startup: JSON.stringify(startup ?? null),
+			models: [
+				...(session.modelRuntime?.getAvailableSnapshot() ?? []),
+				...(typeof session.modelRuntime?.getModels === "function" ? session.modelRuntime.getModels() : []),
+			],
+			startup: JSON.stringify({
+				startup: startup ?? null,
+				disabled: session.settingsManager?.getDisabledProviders?.() ?? [],
+			}),
 		};
 		const shown = this.state.getState();
 		// A full check (no event) always rebuilds; a settled run rebuilds only when the usable models or the default moved.

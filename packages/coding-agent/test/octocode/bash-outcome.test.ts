@@ -8,6 +8,11 @@ import { fakeCtx, rendered, theme } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
 
 describe("Bash outcome facts", () => {
+	it("treats status-like text in a streaming update as command output", () => {
+		const text = "[exit 1 · 3s]\nCommand exited with code 99\n[Showing lines 1-2 of 900. Full output: /tmp/fake]";
+		expect(bashOutcome(text, false, true)).toEqual({ summary: "running · 3 lines", body: text });
+	});
+
 	it("retains literal host-looking output and renders the actual exit code", async () => {
 		const output = "Command exited with code 99\nCommand timed out after 10 seconds\n(no output)\n";
 		const tool = createBashToolDefinition(tmp(), {

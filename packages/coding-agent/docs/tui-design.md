@@ -8,7 +8,8 @@ A theme assigns colors to roles. A surface picks the role that matches its meani
 
 | Role                                            | Use it for                                                               | Applies to                                            |
 | ----------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------- |
-| `accent`                                        | Selection, the cursor, the user-message bar, running work, panel titles  | Pickers, the prompt echo, titles of full-width views  |
+| `accent`                                        | Selection, the cursor, the user-message bar, panel titles                | Pickers, the prompt echo, titles of full-width views  |
+| `running`                                       | Work in progress: running lights, spinners, the active plan step         | Tool rows, plan, agents, working line                 |
 | `text`                                          | Default body text                                                        | Everything not listed here                            |
 | `muted`                                         | Secondary text: messages about an empty list, labels, `off` badges       | Lists, details, hints' verbs                          |
 | `dim`                                           | Weakest text: separators, key names, fold hints, pending marks, ellipses | Footer separators, hint lines, collapsed-row hints    |
@@ -17,7 +18,7 @@ A theme assigns colors to roles. A surface picks the role that matches its meani
 | `toolPendingBg`, `toolSuccessBg`, `toolErrorBg` | The band behind a tool row, by outcome                                   | Tool rows (a theme without these paints no band)      |
 | `toolTitle`, `toolOutput`, `toolReason`         | A tool's title, its result text, the line saying why it was called       | Tool rows; `toolReason` inherits `muted` when omitted |
 | `userMessageBg`/`Text`, `customMessage*`        | Messages you typed and messages injected by hooks                        | Transcript messages                                   |
-| `thinkingText`, `thinkingOff` … `thinkingMax`   | Thinking blocks; the editor border for each thinking level               | Transcript, prompt                                    |
+| `thinkingText`, `thinkingOff` … `thinkingMax`   | Thinking blocks; the effort beside the model's name                      | Transcript, footer                                    |
 | `selectedBg`, `searchMatch*`, `scrollbar*`      | The selected row, transcript search hits, the fullscreen scrollbar       | Fullscreen mode, pickers                              |
 | `md*`, `toolDiff*`, `syntax*`                   | Markdown, diffs and code colors                                          | Rendered replies, diffs, code blocks                  |
 | `bashMode`                                      | The prompt border while you type a `!` shell line                        | Prompt                                                |
@@ -30,14 +31,14 @@ A state never rests on color alone: every state has a glyph, and badges and warn
 
 Six states cover tools, agents, questions and runs. Each has one outcome mark and one color role; these mark an outcome inside a row (`✓ question → answer`, `✗ file: error`). A row's own state is its [state light](#the-state-light).
 
-| State     | Mark | Color role | Meaning                                  |
-| --------- | ---- | ---------- | ---------------------------------------- |
-| `pending` | `○`  | `dim`      | Queued, not started                      |
-| `running` | `⏺`  | `accent`   | In progress; a full dot, never a spinner |
-| `waiting` | `◇`  | `warning`  | Needs you; the mark holds still          |
-| `done`    | `✓`  | `success`  | Finished; the mark glows briefly         |
-| `failed`  | `✗`  | `error`    | Ended with an error                      |
-| `stopped` | `◼`  | `error`    | Interrupted or cancelled                 |
+| State     | Mark | Color role | Meaning                          |
+| --------- | ---- | ---------- | -------------------------------- |
+| `pending` | `○`  | `dim`      | Queued, not started              |
+| `running` | `◐`  | `running`  | In progress                      |
+| `waiting` | `◇`  | `warning`  | Needs you; the mark holds still  |
+| `done`    | `✓`  | `success`  | Finished; the mark glows briefly |
+| `failed`  | `✗`  | `error`    | Ended with an error              |
+| `stopped` | `◼`  | `error`    | Interrupted or cancelled         |
 
 Motion applies in this order:
 
@@ -54,7 +55,7 @@ A still screen writes nothing: marks that no longer move stop requesting repaint
 
 ### One running idiom
 
-Running work looks one way: the braille spinner (one cell, walking the brand ramp from `brandStart` through `brandMid` to `brandEnd`, or `accent` when the theme has no concrete colours) on the main working line, and a shimmer on its label when the working line has its own row (not when it sits in the editor border). Nothing else on screen spins: tool rows, agent rows and thinking blocks are still, and the waiting line draws the spinner only while it stands in for the working line. Every spinner reads its frame from the one animation clock, a new frame every 200 ms, so the terminal tab's and the working line's never drift apart.
+Running work looks one way: the braille spinner (one cell, in `running`) on the main working line, and a shimmer on its label when the working line has its own row (not when it sits in the editor border). Nothing else on screen spins: tool rows, agent rows and thinking blocks are still, and the waiting line draws the spinner only while it stands in for the working line. Every spinner reads its frame from the one animation clock, a new frame every 200 ms, so the terminal tab's and the working line's never drift apart.
 
 - The working spinner stays hidden for its first 200 ms, so a short run never flashes one; its cell stays blank so the label does not shift when it appears.
 - Every shimmer shares one epoch (the animation clock's time), so labels sweep in step. A band runs from the terminal's default foreground dimmed toward its background at rest up to the full foreground at its center; with 16 colors, where there is nothing to mix, the band is bold on dim text. With no color, a shimmer is plain text.
@@ -74,7 +75,7 @@ Use one style per meaning and never stack bold, italic and underline on one run 
 
 ### Motion gating
 
-Decoration (the spinner, shimmer, glow) is still, and the spinner is a full `⏺`, when any of these holds: `terminal.reduceMotion` is `true`; it is `"auto"` and stdout is not a terminal, `CI` is set (anything but empty, `0` or `false`), or `OCTOCODE_REDUCE_MOTION`, `REDUCE_MOTION` or `NO_MOTION` is `1` or `true`. An explicit `false` keeps motion on. Piped output therefore never collects spinner frames.
+Decoration (the spinner, shimmer, glow) is still, and the spinner is a half circle `◐`, when any of these holds: `terminal.reduceMotion` is `true`; it is `"auto"` and stdout is not a terminal, `CI` is set (anything but empty, `0` or `false`), or `OCTOCODE_REDUCE_MOTION`, `REDUCE_MOTION` or `NO_MOTION` is `1` or `true`. An explicit `false` keeps motion on. Piped output therefore never collects spinner frames.
 
 ### Contrast
 
@@ -82,18 +83,18 @@ Every theme meets WCAG contrast against the backgrounds its text can land on (bl
 
 ### The state light
 
-Every transcript tool row (bash, file, MCP, Agent cards and background reports), the agents panel and `/agents`, the footer's agent and work rows, and the `+N more` counts draw one light in place of the outcome marks above. A light is one still cell, a circle whose shape is the state, so it reads without color; it never moves.
+Every transcript tool row (bash, file, MCP, Agent cards and background reports), the agents panel and `/agents`, the footer's agent and work rows, and the `+N more` counts draw one light in place of the outcome marks above. A light is one cell whose shape is the state, so it reads without color; only the running one moves, and it holds still with reduced motion.
 
-| State                    | Light | Light color | Reads as                                 |
-| ------------------------ | ----- | ----------- | ---------------------------------------- |
-| `running`                | `⏺`   | `success`   | Full: working; its green steps up a ramp |
-| `waiting`                | `◐`   | `warning`   | Half: needs you                          |
-| `done`                   | `◉`   | `success`   | Ringed dot: finished                     |
-| `failed`                 | `⊗`   | `error`     | Crossed: ended in error                  |
-| `stopped`                | `⊘`   | `error`     | Barred: interrupted                      |
-| `pending` (idle, queued) | `○`   | `dim`       | Empty: nothing runs                      |
+| State                    | Light | Light color | Reads as                      |
+| ------------------------ | ----- | ----------- | ----------------------------- |
+| `running`                | `◐`   | `running`   | Half: working; the half turns |
+| `waiting`                | `◇`   | `warning`   | Diamond: needs you            |
+| `done`                   | `●`   | `success`   | Full: finished                |
+| `failed`                 | `✗`   | `error`     | Cross: ended in error         |
+| `stopped`                | `⊘`   | `muted`     | Barred: interrupted           |
+| `pending` (idle, queued) | `○`   | `dim`       | Empty: nothing runs           |
 
-Each state has this one glyph, with and without color (`NO_COLOR` drops only the color); no two states share one. Green means alive or done: a running light steps along a brighter-green ramp, a finished one rests in settled green. An idle agent or session is the `pending` state: nothing runs until it gets work. The `+N more` row counts hidden agents with the same lights. In `/web` a running mark is an arc turning on a faint ring, and a full dot under reduced motion.
+Each state has this one glyph, with and without color (`NO_COLOR` drops only the color); no two states share one. Running work has a color of its own, apart from selection (`accent`) and from finished work (`success`). An idle agent or session is the `pending` state: nothing runs until it gets work. The `+N more` row counts hidden agents with the same lights. In `/web` a running mark is an arc turning on a faint ring, and a full dot under reduced motion.
 
 ### Activity light
 
@@ -101,12 +102,12 @@ The session's light answers one question, what is it doing, with four tones. The
 
 | Tone    | State     | Light      | Without color | Word beside it                                                                 | When                                                                                                            |
 | ------- | --------- | ---------- | ------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| Working | `running` | green `⏺`  | `⏺`           | `working`, `compacting`, `retrying`, `not answering`, `background`, `resuming` | A run, compaction, a retry wait, a model that went quiet, background work or a report about to wake the session |
-| Waiting | `waiting` | yellow `◐` | `◐`           | `needs you`                                                                    | A dialog or question waits for you                                                                              |
-| Error   | `failed`  | red `⊗`    | `⊗`           | `failed`, `stopped`                                                            | The job failed, or stopped with work left open                                                                  |
+| Working | `running` | blue `◐`   | `◐`           | `working`, `compacting`, `retrying`, `not answering`, `background`, `resuming` | A run, compaction, a retry wait, a model that went quiet, background work or a report about to wake the session |
+| Waiting | `waiting` | yellow `◇` | `◇`           | `needs you`                                                                    | A dialog or question waits for you                                                                              |
+| Error   | `failed`  | red `✗`    | `✗`           | `failed`, `stopped`                                                            | The job failed, or stopped with work left open                                                                  |
 | Idle    | `pending` | dim `○`    | `○`           | `idle`, `done`, `scheduled`                                                    | Nothing runs: the job is done, or only a timer will wake it                                                     |
 
-In the terminal these places draw the light still, so working is a full green `⏺` beside its word, never a spinner frame held still (`/web` turns its running mark); the list badges read `⏺ working`, `◐ needs you`, `⊗ failed`, `○ idle`, the glyphs of the state light. A pending timer alone is idle: nothing is working until it fires. In the footer the light leads line 2, before `model:effort`, with its word (`◐ needs you · model:effort`); an idle session shows the light alone, and on a narrow terminal the word goes before the session name while the light stays. The word is quiet except `needs you` in `warning` and `failed` or `stopped` in `error`, so the light is never the only cue. The `/web` session list writes the light's word capitalized (**Working**, **Needs you**, **Compacting**, **Failed**, **Stopped**, **Idle** and the rest), the words `octocode remote list` prints.
+In the terminal these places draw the light still, so working is a half circle `◐` beside its word, never a spinner frame held still (`/web` turns its running mark); the list badges read `◐ working`, `◇ needs you`, `✗ failed`, `○ idle`, the glyphs of the state light. A pending timer alone is idle: nothing is working until it fires. In the footer the light leads line 2 only when the session needs you or failed, with its word before `model:effort` (`◇ needs you · model:effort`): `needs you` in `warning`, `failed` or `stopped` in `error`, so the light is never the only cue. While it works, the editor's upper border says so. The `/web` session list writes the light's word capitalized (**Working**, **Needs you**, **Compacting**, **Failed**, **Stopped**, **Idle** and the rest), the words `octocode remote list` prints.
 
 ### Page badges
 
@@ -130,7 +131,6 @@ A mark has one meaning. Reuse the mark that already means what you need; do not 
 | `●`       | Presence: a live session or connected server       | Never as a state                                          |
 | `✉`       | A message between agents                           | Team panel                                                |
 | `⚠`       | A warning                                          | Notices and badges                                        |
-| `✻`       | The end-of-job summary line                        | Once, when the whole job ends                             |
 | `▸` / `▾` | Collapsed / expanded block                         | Foldable blocks such as reasoning                         |
 | `›`       | The selected row's cursor, followed by a space     | Every list; unselected rows get two spaces                |
 | `⎿`       | Gutter that leads a result under its call          | First line of a result only; wrapped lines align under it |
@@ -159,6 +159,8 @@ Spinners use braille frames by default; a locale that is not UTF-8 gets the ASCI
 | Key-hint lines indent one column                                                                                                       | Selectors, dialogs, pages    |
 | The line shown for an empty list indents two columns                                                                                   | Lists, session picker        |
 | A full-width view sits between two `border` rules: bold `accent` title, body, then one blank row and a dim footer line when it has one | Manager views such as `/mcp` |
+
+One blank row parts the transcript from the rows pinned under it. A short terminal gives that row to the transcript. There a plan also folds to one line with its progress and the current step, so that the transcript keeps at least four rows where the height allows it.
 
 Very narrow terminals reduce panel padding so text and click targets stay aligned.
 

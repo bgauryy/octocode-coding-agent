@@ -39,8 +39,8 @@ const OCTOCODE = {
 	$defs: { query: ITEM },
 };
 
-// The server owns its input (by design): nothing is added, moved, converted or parsed, and a call its schema
-// rejects fails instead of being repaired. The one field dropped is a top-level string `reason` that a closed schema
+// The server owns its input (by design): nothing is added, moved or converted, and a call its schema rejects fails
+// instead of being repaired, except that a list or object sent as a JSON string is parsed. The one field dropped is a top-level string `reason` that a closed schema
 // neither declares nor accepts, carried over from native tools.
 describe("MCP tool arguments", () => {
 	it("prepares only by dropping a leaked top-level reason and opts out of validator coercion", () => {
@@ -119,11 +119,16 @@ describe("MCP tool arguments", () => {
 			{ queries: [{ path: "a" }], reason: "copied from a native tool" },
 			{ queries: [{ path: "a", reason: "r" }] },
 			{ queries: [{ path: "a", responseChars: 4000 }] },
-			{ queries: '[{"path":"a"}]' },
 			{ queries: [{ path: "a" }], responseChars: "4000" },
 		]) {
 			expect(() => validate(tool, args)).toThrow(/mcp__octocode__localFetch/);
 		}
+	});
+
+	it("parses a list sent as a JSON string, and only when the result fits the schema", () => {
+		const tool = define(OCTOCODE);
+		expect(validate(tool, { queries: '[{"path":"a"}]' })).toEqual({ queries: [{ path: "a" }] });
+		expect(() => validate(tool, { queries: '[{"path":1}]' })).toThrow(/mcp__octocode__localFetch/);
 	});
 });
 

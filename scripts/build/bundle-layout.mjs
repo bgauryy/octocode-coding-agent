@@ -25,12 +25,22 @@ export const FAST_COMMANDS = [
  */
 export const HANDOVER = { file: "native-handover.js", entry: join("cli", "native-handover.ts"), run: "handOver" };
 
-/** The code files beside the launchers: the bundle, its workers (each its own file by design) and the fast commands. */
+/**
+ * Large optional modules split out of `octocode.js` into sidecar chunks loaded only on first use:
+ * - `webview.js`: the `/web` UI assets and HTML renderers (`@octocodeai/octocode-webview`, ~1.7 MiB)
+ * - `mermaid.js`: the locally bundled Mermaid script (~5.6 MiB, loaded only when `/web` opens a diagram doc)
+ * - `highlight-all.js`: the full 190+ highlight.js language pack (~1.1 MiB, loaded only for uncommon code fences)
+ */
+export const LAZY_CHUNKS = ["webview.js", "mermaid.js", "highlight-all.js"];
+
+/** The code files beside the launchers: the bundle, its workers, its lazy sidecars and the fast commands. */
 export const BUNDLE_CODE_FILES = new Set([
 	"octocode.js",
 	"db-writer-worker.js",
 	"archive-index-worker.js",
 	"dir-watch-worker.js",
+	"rm-guard.js",
+	...LAZY_CHUNKS,
 	...FAST_COMMANDS.map(({ file }) => file),
 	HANDOVER.file,
 ]);

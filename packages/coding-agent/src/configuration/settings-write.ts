@@ -1,4 +1,7 @@
 import { stripBom } from "@octocodeai/octocode-common/text";
+import { join } from "node:path";
+import { CONFIG_DIR_NAME } from "../config.ts";
+import { announceConfigChange } from "../octocode/events/config-change.ts";
 import type { Settings } from "../core/settings-schema.ts";
 import type { ConfigContext } from "./types.ts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
@@ -71,5 +74,10 @@ export async function updateSettingsKey(
 				delete chain[depth - 1][parts[depth - 1]];
 		}
 		return JSON.stringify(parsed, null, 2);
+	});
+	// After the write and the reload succeeded; the notice names the file, never the value.
+	announceConfigChange({
+		source: scope === "project" ? "project_settings" : "user_settings",
+		file: scope === "project" ? join(ctx.cwd, CONFIG_DIR_NAME, "settings.json") : join(ctx.agentDir, "settings.json"),
 	});
 }

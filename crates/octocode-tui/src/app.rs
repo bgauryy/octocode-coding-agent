@@ -50,6 +50,7 @@ use input::{Redraw, coalesce, handle_event};
 mod client;
 mod run;
 mod support;
+mod tmux_clients;
 pub use client::*;
 pub use run::*;
 pub use support::*;

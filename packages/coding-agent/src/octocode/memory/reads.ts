@@ -1,19 +1,54 @@
 import { HISTORY_BYTES, matchTexts } from "../history/search.ts";
 import { formatAnchorTags, newAnchorCheckBudget } from "./anchors.ts";
 import { storeUnavailable } from "./errors.ts";
+import { rankNotes, type RankedNote } from "./note-search.ts";
 import { parseMemoryId } from "./query.ts";
 import { compileQuery, searchable } from "./safe-pattern.ts";
-import { describeMemory, type Memory, type MemoryStore, memoryToolLine, noMemory, type ScopeFilter } from "./store.ts";
+import {
+	describeMemory,
+	type Memory,
+	type MemoryKind,
+	type MemoryStore,
+	memoryToolLine,
+	noMemory,
+	type ScopeFilter,
+} from "./store.ts";
 
 /** The `memory` tool's reads: `get`, `list` and `search` over one store, with one cursor. */
 
-interface MemoryReadParams {
-	op: "search" | "list";
+/** What a filtered read asks for; every given part must hold. */
+interface NoteFilter {
+	/** A regular expression over a note's full text. */
 	query?: string;
 	keywords?: string;
+	/** Files, folders or URLs. */
+	paths?: string[];
 	scope?: ScopeFilter;
+	kind?: MemoryKind;
+	/** Only pinned notes. */
+	pinned?: boolean;
 	limit?: number;
+}
+
+interface MemoryReadParams extends NoteFilter {
+	op: "search" | "list";
 	cursor?: string;
+}
+
+/** Whether a note has the kind and pin the read asks for. */
+const hasTraits = (note: Memory, wanted: Pick<NoteFilter, "kind" | "pinned">): boolean =>
+	(wanted.kind === undefined || note.kind === wanted.kind) && (!wanted.pinned || note.pinned);
+
+/** The notes the read's words and places find, best first; undefined when it names none, so every note is a candidate. */
+async function ranking(
+	store: MemoryStore,
+	params: NoteFilter,
+	signal?: AbortSignal,
+): Promise<RankedNote[] | undefined> {
+	const { keywords, paths = [], scope = "all" } = params;
+	if (!keywords?.trim() && !paths.some((place) => place.trim())) return undefined;
+	const notes = await rankNotes(store, { ...(keywords ? { keywords } : {}), paths, scope }, signal);
+	return notes.filter(({ memory }) => hasTraits(memory, params));
 }
 
 /** Where a read stopped: the last row it consumed in list order, or with `offset` the count of ranked rows consumed. */
@@ -70,12 +105,45 @@ export async function getMemory(store: MemoryStore, id: string, cwd?: string): P
 	return describeMemory(memory, Date.now(), store.sourcesOf(memory), store.cwd ?? cwd);
 }
 
-/**
- * Lists or searches the memories of `scope`. `keywords` rank through the store's full-text index (word overlap when it
- * has none); `query` is a case-insensitive regular expression tested against every memory of the scope, not one page:
- * rows are read in list order (pinned first, then newest) until `limit` match, the rows end or the scan budget is
- * spent, and the cursor continues after the last row read. Neither counts a match as used: only `get` and injection do.
- */
+/** Full memories matching `paths`, `keywords`, and/or `query` (ranked with file-anchored notes first), counted as used. */
+export async function getMemoriesByFilter(
+	store: MemoryStore,
+	params: NoteFilter,
+	signal?: AbortSignal,
+	cwd?: string,
+): Promise<{ text: string; hits: number; ids: number[]; updated: number[] }> {
+	const scope = params.scope ?? "all";
+	const limit = Math.min(20, Math.max(1, Math.floor(params.limit ?? 5)));
+	const filter = params.query?.trim() ? compileQuery(params.query.trim()) : undefined;
+	const ranked = await ranking(store, params, signal);
+	const candidates: Memory[] = ranked
+		? ranked.map((note) => note.memory)
+		: store.list(scope, 200, {
+				...(params.kind ? { kind: params.kind } : {}),
+				...(params.pinned ? { pinnedOnly: true } : {}),
+			});
+	const sourcesMap =
+		typeof store.sourcesByMemories === "function" ? store.sourcesByMemories(candidates) : new Map<number, string[]>();
+	const texts = candidates.map((row) => describeMemory(row, undefined, row.sources ?? sourcesMap.get(row.id) ?? []));
+	const tested = filter ? texts.map(searchable) : texts;
+	const matched = filter ? await matchTexts(tested, filter, signal) : undefined;
+	const top = candidates.filter((_, i) => !matched || matched.has(i)).slice(0, limit);
+	const ids = top.map((memory) => memory.id);
+	const updated = top.map((memory) => memory.updatedAt);
+	if (ids.length > 0) await markUsedQuietly(store, ids);
+	const rootCwd = store.cwd ?? cwd;
+	const now = Date.now();
+	const rendered = top.map((memory) =>
+		describeMemory(memory, now, memory.sources ?? sourcesMap.get(memory.id) ?? [], rootCwd),
+	);
+	return {
+		text:
+			rendered.length > 0 ? `memories: ${rendered.length} loaded\n\n${rendered.join("\n\n")}` : "memories: 0 matches",
+		hits: rendered.length,
+		ids,
+		updated,
+	};
+}
 export async function readMemories(
 	store: MemoryStore,
 	params: MemoryReadParams,
@@ -86,21 +154,18 @@ export async function readMemories(
 	const scope = params.scope ?? "all";
 	const limit = Math.min(50, Math.max(1, Math.floor(params.limit ?? 10)));
 	const filter = params.query?.trim() ? compileQuery(params.query.trim()) : undefined;
-	const words = params.keywords?.trim() ? params.keywords.toLowerCase().split(/\s+/).filter(Boolean) : [];
-	const found: Array<{ memory: Memory; score?: number }> = [];
+	const found: Memory[] = [];
 	let at = start;
 	let scanned = 0;
 	let bytes = 0;
 	let more = false;
-	// The full-text index answers the first ranked page, or says (undefined) that this database has none.
-	let ranked = words.length > 0;
+	const ranked = await ranking(store, params, signal);
+	const similar = new Set(ranked?.flatMap((note) => (note.similar ? [note.memory.id] : [])));
 	for (let done = false; !done;) {
 		signal?.throwIfAborted();
 		const offset = at?.offset ?? 0;
-		const hits = ranked ? store.searchPage(params.keywords!, scope, offset, CHUNK + 1) : undefined;
-		if (ranked && !hits) ranked = false;
-		const rows: Array<Memory & { score?: number }> =
-			hits ??
+		const rows: Memory[] =
+			ranked?.slice(offset, offset + CHUNK + 1).map((note) => note.memory) ??
 			store.scan(
 				scope,
 				{
@@ -133,12 +198,8 @@ export async function readMemories(
 				updated: row.updatedAt,
 				...(ranked ? { offset: offset + i + 1 } : {}),
 			};
-			// Without the index, a keyword search keeps the rows that hold a word, scored by how many.
-			const lower = !ranked && words.length > 0 ? `${row.title} ${row.keywords} ${row.body}`.toLowerCase() : undefined;
-			const overlap = lower === undefined ? undefined : words.filter((word) => lower.includes(word)).length;
-			if ((matched && !matched.has(i)) || overlap === 0) continue;
-			const score = row.score ?? overlap;
-			found.push({ memory: row, ...(score === undefined ? {} : { score }) });
+			if ((matched && !matched.has(i)) || !hasTraits(row, params)) continue;
+			found.push(row);
 			if (found.length === limit) {
 				more = i < rows.length - 1;
 				done = true;
@@ -146,18 +207,15 @@ export async function readMemories(
 			}
 		}
 	}
-	if (words.length > 0) found.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || b.memory.id - a.memory.id);
 	const rootCwd = store.cwd ?? cwd;
 	const hitSources =
-		typeof store.sourcesByMemories === "function"
-			? store.sourcesByMemories(found.map((hit) => hit.memory))
-			: new Map<number, string[]>();
+		typeof store.sourcesByMemories === "function" ? store.sourcesByMemories(found) : new Map<number, string[]>();
 	const budget = newAnchorCheckBudget();
-	const lines = found.map((hit) => {
-		const anchors = hit.memory.sources ?? hitSources.get(hit.memory.id) ?? [];
+	const lines = found.map((note) => {
+		const anchors = note.sources ?? hitSources.get(note.id) ?? [];
 		const tags = formatAnchorTags(anchors, rootCwd, budget);
-		const summary = memoryToolLine(hit.memory, PREVIEW_CHARS);
-		return `M${hit.memory.id}\n${tags ? `${summary} ${tags}` : summary}`;
+		const marks = [tags, similar.has(note.id) ? "[similar meaning]" : ""].filter(Boolean);
+		return `M${note.id}\n${[memoryToolLine(note, PREVIEW_CHARS), ...marks].join(" ")}`;
 	});
 	const cursor = more && at ? Buffer.from(JSON.stringify(at)).toString("base64url") : undefined;
 	return {

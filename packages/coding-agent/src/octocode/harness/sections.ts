@@ -7,16 +7,18 @@ export const HARNESS_SECTIONS = {
 	},
 	skills: {
 		title: "Skills",
-		empty: "No skills found. Add a SKILL.md under .agents/skills/ or enable a source in Sources.",
+		empty:
+			"No skills found. Add a SKILL.md under .octocode/skills/, .pi/skills/, or .agents/skills/ (workspace or ~/.octocode, ~/.pi) or enable a source in Sources.",
 	},
 	mcp: {
 		title: "MCPs",
 		empty:
-			"No MCP servers configured. Add one with /mcp add (soon: an Add action in this list); /mcp shows connections.",
+			"No MCP servers configured. Add one in .octocode/mcp.json or .pi/mcp.json (workspace or global), or with /mcp add; /mcp shows connections.",
 	},
 	hooks: {
 		title: "Hooks",
-		empty: "No hooks found. Add a hook file such as .octocode/hooks.json; /harness hooks shows what is loaded.",
+		empty:
+			"No hooks found. Add hooks.json under .octocode/ or .pi/ (workspace or global); /harness hooks shows what is loaded.",
 	},
 	sources: {
 		title: "Sources",

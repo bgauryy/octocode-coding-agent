@@ -20,8 +20,15 @@ const OFFICIAL_RATE_FIELDS: readonly string[] = [
 	"rateGroup",
 	"tokensPerMinute",
 ];
-/** The provider-level fields an official entry may carry. */
-const OFFICIAL_PROVIDER_FIELDS: readonly string[] = ["modelOverrides", "defaults", "profile", ...OFFICIAL_RATE_FIELDS];
+/** The provider-level fields an official entry may carry (including `models` when no model overrides endpoint/headers). */
+const OFFICIAL_PROVIDER_FIELDS: readonly string[] = [
+	"models",
+	"modelOverrides",
+	"defaults",
+	"profile",
+	...OFFICIAL_RATE_FIELDS,
+];
+const OFFICIAL_MODEL_ENDPOINT_FIELDS = ["baseUrl", "api", "headers"] as const;
 /** A `modelOverrides` entry's allowed fields: tuning and throttle. */
 const OFFICIAL_OVERRIDE_FIELDS: readonly string[] = [...OFFICIAL_TUNING_FIELDS, ...OFFICIAL_RATE_FIELDS];
 
@@ -29,14 +36,22 @@ const officialIds: ReadonlySet<string> = new Set(getBuiltinProviders());
 
 /**
  * What is wrong with an entry that carries an official provider's id, or undefined when it only tunes models
- * (`modelOverrides` with allowed fields). Any other field refuses the whole entry, its allowed overrides included: a host
- * or key says the entry meant another endpoint, whose prices and limits must not land on the official one. Names the
- * file and id, never a value.
+ * (`modelOverrides` with allowed fields) or adds catalog models without endpoint/header overrides. Any host, api, key or
+ * headers field refuses the whole entry, its allowed overrides included: a host or key says the entry meant another
+ * endpoint, whose prices and limits must not land on the official one. Names the file and id, never a value.
  */
 export function officialEntryProblem(providerId: string, entry: unknown, file: string): string | undefined {
 	if (!officialIds.has(providerId)) return undefined;
 	const fields = isRecord(entry) ? Object.keys(entry) : [];
 	const extraProviderFields = fields.filter((field) => !OFFICIAL_PROVIDER_FIELDS.includes(field));
+	const models = isRecord(entry) && Array.isArray(entry.models) ? entry.models : [];
+	const extraCatalogFields = models.flatMap((model, idx) => {
+		if (!isRecord(model)) return [];
+		const label = typeof model.id === "string" && model.id ? model.id : String(idx);
+		return OFFICIAL_MODEL_ENDPOINT_FIELDS.filter((field) => Object.hasOwn(model, field)).map(
+			(field) => `models.${label}.${field}`,
+		);
+	});
 	const defaults = isRecord(entry) && isRecord(entry.defaults) ? entry.defaults : {};
 	const extraDefaultFields = Object.keys(defaults)
 		.filter((field) => !OFFICIAL_TUNING_FIELDS.includes(field))
@@ -49,9 +64,16 @@ export function officialEntryProblem(providerId: string, entry: unknown, file: s
 					.map((field) => `modelOverrides.${modelId}.${field}`)
 			: [],
 	);
-	if (extraProviderFields.length === 0 && extraModelFields.length === 0 && extraDefaultFields.length === 0)
+	if (
+		extraProviderFields.length === 0 &&
+		extraCatalogFields.length === 0 &&
+		extraModelFields.length === 0 &&
+		extraDefaultFields.length === 0
+	)
 		return undefined;
-	const blocked = [...extraProviderFields, ...extraDefaultFields, ...extraModelFields].join(", ");
+	const blocked = [...extraProviderFields, ...extraCatalogFields, ...extraDefaultFields, ...extraModelFields].join(
+		", ",
+	);
 	return (
 		`providers.${providerId} in ${file}: "${providerId}" is an official provider, and models.json defines custom providers only, ` +
 		`so this entry was not loaded, its tuning included (blocked: ${blocked}; the other providers in the file still load). ` +

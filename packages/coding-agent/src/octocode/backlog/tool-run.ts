@@ -4,7 +4,7 @@ import { storedText } from "@octocodeai/octocode-common/sanitize";
 import { textResult } from "../shared/util.ts";
 import type { Backlog } from "./context.ts";
 import { itemHead, itemLine, writtenLine } from "./format.ts";
-import { BacklogError } from "./item.ts";
+import { BacklogError, type Item } from "./item.ts";
 import { refuseUnchecked } from "./merge-gate.ts";
 import { extractTextFileAnchors, mergeAnchors, normalizeWorkspaceFileAnchor } from "../shared/anchors.ts";
 import { endedNotice } from "./graph-notice.ts";
@@ -13,6 +13,7 @@ import { epicCompletion, splitIds } from "./tool-arguments.ts";
 import { getResult } from "./tool-get.ts";
 import { withEvidence } from "./receipts.ts";
 import { staleConflict } from "./stale-audit.ts";
+import { resolveStaleWrite, type StaleKind } from "./stale-write.ts";
 import { entities, keyed, replayText } from "./tool-support.ts";
 
 /**
@@ -49,6 +50,8 @@ interface RunOptions {
 	queued?: (ref: string) => ReadonlySet<string>;
 	/** A done's isolated-change refs that git found merged before this write (`checkMerged`); any other is refused. */
 	merged?: readonly string[];
+	/** An edit that also adds steps: a stale version must not have moved what the steps hang on. */
+	steps?: boolean;
 }
 
 /** The descriptive fields a call sets, only those it names. */
@@ -182,11 +185,23 @@ export function runBacklog(backlog: Backlog, args: RunParams, options: RunOption
 	const reopened = params.state !== undefined && params.state !== "done" && before?.state === "done";
 	const key = params.completion?.operationKey;
 	const replayed = key === undefined ? undefined : before?.completions.find((c) => c.operationKey === key);
+	const repeat = repeated(backlog, before, params, word);
+	if (repeat) return repeat;
+	const stale =
+		before &&
+		resolveStaleWrite(
+			backlog,
+			before,
+			params.version,
+			staleKind(params, word, fields),
+			staleWrites(fields, params, options),
+		);
 	const item = updated(
 		store,
 		params.id,
 		{
 			...entities(params),
+			...(stale ? { version: stale.version } : {}),
 			...(params.title !== undefined ? { title: params.title } : {}),
 			...(params.goal !== undefined ? { goal: params.goal } : {}),
 			...text(params),
@@ -227,5 +242,70 @@ export function runBacklog(backlog: Backlog, args: RunParams, options: RunOption
 	const flagged = review.length ? `\nNeeds review (done): ${review.join(", ")}.` : "";
 	const graph = subagent ? "" : endedNotice(backlog, item, before, options.queued); // a child's report carries it instead
 	// The caller named the item: the head and the version a later write's `version` needs are enough.
-	return textResult(`Updated ${itemHead(item)} v${item.version}${note}${flagged}${graph}`, { item });
+	const warning = stale ? `\n${stale.warning(item)}` : "";
+	return textResult(`Updated ${itemHead(item)} v${item.version}${note}${flagged}${graph}${warning}`, { item });
+}
+
+/** The kind of write a call is, as far as a stale `version` cares; undefined when the store's own check decides. */
+function staleKind(params: RunParams, word: string, fields: Record<string, unknown>): StaleKind | undefined {
+	if (params.op !== "update") return undefined;
+	if (word === "edit") return "edit";
+	if (params.close !== undefined) return "close";
+	if (params.state === "done") return "done";
+	if (params.state === "ongoing") return "claim";
+	const plain =
+		params.state === undefined &&
+		params.completion === undefined &&
+		Object.values(fields).every((v) => v === undefined);
+	return plain && params.note !== undefined ? "note" : undefined;
+}
+
+/** The fields an edit writes, for the stale check. */
+function staleWrites(fields: Record<string, unknown>, params: RunParams, options: RunOptions): string[] {
+	return [
+		...Object.keys(fields).filter((key) => fields[key] !== undefined),
+		...(params.state !== undefined ? ["state"] : []),
+		...(options.steps ? ["steps"] : []),
+	];
+}
+
+/** A claim or close the item already carries: answered without a write, so a retry does not bump its version. */
+function repeated(
+	backlog: Backlog,
+	item: Item | undefined,
+	params: RunParams,
+	word: string,
+): ReturnType<typeof textResult> | undefined {
+	if (!item || params.op !== "update" || params.note !== undefined) return undefined;
+	const { actor } = backlog;
+	if (actor.owners && actor.item !== item.ref) return undefined;
+	const version = params.version;
+	if (version !== undefined && (version > item.version || version < 1)) return undefined;
+	const head = `Updated ${itemHead(item)} v${item.version}`;
+	if (
+		word === "claim" &&
+		item.state === "ongoing" &&
+		item.assignee === actor.id &&
+		params.goal === undefined &&
+		params.why === undefined
+	)
+		return textResult(`${head}\nWarning: ${item.ref} is already ongoing for you (v${item.version}); nothing changed.`, {
+			item,
+		});
+	const wanted = params.close;
+	const closed = item.closed;
+	if (
+		!actor.owners &&
+		wanted &&
+		closed &&
+		closed.kind === wanted.kind &&
+		(wanted.kind !== "duplicate" || closed.of?.toUpperCase() === wanted.of?.trim().toUpperCase())
+	)
+		return textResult(
+			`${head}\nWarning: ${item.ref} is already closed (${closed.kind}) at v${item.version}; nothing changed.`,
+			{
+				item,
+			},
+		);
+	return undefined;
 }

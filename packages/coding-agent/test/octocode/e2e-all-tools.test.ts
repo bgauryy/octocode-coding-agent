@@ -381,7 +381,7 @@ const NATIVE: Record<string, { ok: Case[]; fail: Case[] }> = {
 		],
 		fail: [
 			answers(call("memory", { op: "get", id: "M999" }), "No memory M999"),
-			answers(call("memory", { op: "search" }), "Memory search needs query, keywords or paths."),
+			answers(call("memory", { op: "search" }), "Memory search needs query, keywords, paths, kind or pinned."),
 		],
 	},
 	askUser: {
@@ -1147,7 +1147,8 @@ const freePort = async (): Promise<number> => {
 	return port;
 };
 
-const waitFor = (file: string) => `until [ -f ${JSON.stringify(file)} ]; do sleep 0.1; done`;
+const waitFor = (file: string) =>
+	`for i in {1..200}; do [ -f ${JSON.stringify(file)} ] && break; sleep 0.1; done; [ -f ${JSON.stringify(file)} ] || exit 1`;
 
 const chromeOn = (port: number): string[] =>
 	execFileSync("ps", ["-axww", "-o", "pid=,command="], { encoding: "utf8" })
@@ -1183,6 +1184,7 @@ describe.skipIf(process.env.OCTOCODE_E2E_CHROME !== "1")(
 
 		it("opens it, reads the DOM, takes a screenshot and closes it", async (context) => {
 			const box = repository();
+			box.env.OCTOCODE_MCP_BROWSER = "1";
 			const port = await freePort();
 			const connection = { port };
 			const requested = path.join(box.root, "page-requested");
@@ -1285,6 +1287,7 @@ describe.skipIf(process.env.OCTOCODE_E2E_CHROME !== "1")(
 
 		it("a page cannot reach a private address the agent did not open, and a Chrome left open stops with the session", async (context) => {
 			const box = repository();
+			box.env.OCTOCODE_MCP_BROWSER = "1";
 			const port = await freePort();
 			const connection = { port };
 			let secretHits = 0;

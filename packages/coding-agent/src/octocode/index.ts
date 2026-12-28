@@ -6,13 +6,11 @@ import { registerHarnessCommand } from "./harness/command.ts";
 import { registerPlanning } from "./plan/register.ts";
 import { withNativePermissionOwners } from "./permission/native-tools.ts";
 import { registerDeferredSchemaRestore } from "./compaction/deferred-schemas.ts";
-import { AGENT_GOAL_ENV } from "./team/store/env.ts";
 import { FileGuard } from "./files/tool/guard.ts";
 import type { FileReplacementOwner } from "./files/tool/queries.ts";
 import { attachmentContent, attachmentTexts } from "./team/attachment-source.ts";
-import { setShellPathEntries } from "../utils/shell.ts";
 import { registerOctocodeCli } from "./cli/command.ts";
-import { octocodeShimDir } from "./cli/shim.ts";
+import { prepareAgentShells, warnUncheckedDeletes } from "./cli/agent-shell.ts";
 import type { FeatureSetup } from "../core/features/index.ts";
 import { currentToolRoles } from "../../../mcp/src/api.ts";
 import { agentSurface } from "./native/tools/agent/tool.ts";
@@ -54,7 +52,7 @@ import { registerMemory } from "./memory/register.ts";
 import { Permission } from "./permission/ask.ts";
 import { registerPermissionCommand } from "./permission/command.ts";
 import { createProvenance } from "./permission/provenance.ts";
-import { recordChildReports, startPermissionState } from "./permission/provenance/reports.ts";
+import { recordChildReports, startPermissionState, stopPermissionState } from "./permission/provenance/reports.ts";
 import { installPermissionPorts } from "./permission/ports.ts";
 import { stopConfirmation } from "./permission/stop-confirm.ts";
 import { registerProcesses } from "./processes/register.ts";
@@ -107,27 +105,25 @@ import { collaborationPorts, registerExternalApi, registerTeamSessions } from ".
 import { registerWake } from "./wake/register.ts";
 import { registerAsyncJobs } from "./jobs/register.ts";
 import { sendPeerNotice } from "./wake/senders.ts";
+import { registerEmptyReply } from "./empty-reply.ts";
 /**
  * Native features compose guarded tools, subagents, collaboration and session policy. The MCP host owns its servers.
  * Cross-cutting runtime policy is composed here, in an order that reads top to bottom: the `tool_call` gate pipeline
- * (invariants, hooks, then the permission mode; every refusal it makes and every call is audited), the hold that keeps a
+ * (invariants, hooks, then the permission mode; every refusal and every call is audited), the hold that keeps a
  * headless run open for its background work, and the confirmation before a session switch or fork stops that work.
- * Domains supply the pieces (a gate, a `settle()`, a count): the loop guard's refusal is the pipeline's `loop` step. The
- * only other `tool_call` handler, `turn.ts`'s, observes `agent` calls and never decides. Octocode runs an event's
- * handlers in registration order, so a feature registers where its handlers belong, and a feature composed further down
- * is reached from earlier callbacks through `later` (none of them runs during composition). Two more events have domain
- * handlers whose order matters:
- * - `session_before_fork`: the leave confirmation here runs before the checkpoint file-restore offer
- *   (`files/checkpoint-command`), because it is registered before `registerCheckpoints`.
- * - `agent_before_settle`: the Stop hook continuation (`hooks/register`) and the too-large retry
- *   (`compaction/register`) are registered before the headless hold at the end of this function, so a continued or
- *   retried run is decided before the hold waits for background work.
+ * Domains supply the pieces (a gate, a `settle()`, a count); `turn.ts`'s `tool_call` handler observes `agent` calls and
+ * never decides. Handlers run in registration order, so a feature registers where its handlers belong, and a feature
+ * composed further down is reached from earlier callbacks through `later` (none runs during composition). Two more
+ * events have domain handlers whose order matters:
+ * - `session_before_fork`: the leave confirmation runs before the checkpoint restore offer (`files/checkpoint-command`).
+ * - `agent_before_settle`: the Stop hook continuation (`hooks/register`), the too-large retry (`compaction/register`)
+ *   and the empty-reply retry (`empty-reply.ts`, after the Stop hook) come before the headless hold at the end.
  */
 export default function octocode(host: FeatureSetup): void {
 	const api = withNativePermissionOwners(host);
 	installOctocodeDiscovery(); // Agents, hooks, plugins and MCP servers join configuration discovery.
 	const isSubagent = envFlag(process.env, SUBAGENT_ENV);
-	setShellPathEntries(() => [octocodeShimDir()].filter((dir) => dir !== undefined)); // `octocode` and `octocode-cli` in agent shells.
+	prepareAgentShells();
 	installPermissionPorts({ mcpReadOnly: () => currentToolRoles().readOnly });
 	// First, so every feature's api.session.sendMessage goes through it and its agent_settled handler runs before theirs.
 	Delivery.install(api);
@@ -137,7 +133,7 @@ export default function octocode(host: FeatureSetup): void {
 	const guard = new FileGuard();
 	const team = new Team(api);
 	let profiles = new Map<string, AgentProfile>();
-	/** Why each profile file was refused at load (`loadSessionProfiles`), by profile name: the `agent` tool names it for an unknown profile. */
+	/** Why each profile file was refused at load, by profile name: the `agent` tool names it for an unknown profile. */
 	let refused = new Map<string, string>();
 	registerReaderRole(api, guard);
 	// One permission state per session: the mode, its grants, and the provenance tripwire's index.
@@ -151,9 +147,10 @@ export default function octocode(host: FeatureSetup): void {
 	api.bus.on("session_start", async (event, ctx) => {
 		// Before anything writes output: spilled results, bash logs and checkpoints go to this session's folder.
 		setCurrentSession(ctx.sessionManager.getSessionId(), ctx.cwd, ctx.sessionManager);
-		startPermissionState(permission, provenance, ctx, event.reason);
+		startPermissionState(permission, provenance, ctx, event.reason, isSubagent);
 		applyBashEnvironmentSetting();
 		applySessionSandbox(permission, ctx);
+		if (!isSubagent) warnUncheckedDeletes(ctx);
 	});
 	const localReads = registerReadReceipts(api);
 	// After the receipts: it reads the files they credit.
@@ -170,7 +167,9 @@ export default function octocode(host: FeatureSetup): void {
 	};
 	registerFileTool(api, guard, permission, checkpoints, fileHooks, attachmentContent);
 	// Octocode's bash with a foreground deadline and background jobs.
-	const jobs = registerBashTool(api, commands, undefined, undefined, jobLinks);
+	const jobs = registerBashTool(api, commands, undefined, undefined, jobLinks, (id) =>
+		permission.takeUncheckedDelete(id),
+	);
 	// `octocode-agent-<role>-<id>` process title, periodic memory samples, and `/processes`.
 	const jobPids = () => [...jobs.jobs.values()].map((job) => job.pid);
 	registerProcesses(api, { commands, isSubagent, jobPids, apiInstances: runningApiInstances });
@@ -201,7 +200,6 @@ export default function octocode(host: FeatureSetup): void {
 		commands,
 		isSubagent,
 		permission,
-		goal: process.env[AGENT_GOAL_ENV],
 		small: { call: callSmallModel, label: smallModelLabel },
 		editLog: () => team.editLog(),
 	});
@@ -330,6 +328,8 @@ export default function octocode(host: FeatureSetup): void {
 		),
 		isSubagent,
 	);
+	// After the Stop hook and compaction retry (a continuation they asked for wins), before the headless hold.
+	registerEmptyReply(api, { isSubagent });
 	registerDeferredSchemaRestore(api);
 	if (isSubagent) registerChildSession(api);
 	registerArchiveCommand(commands);
@@ -390,7 +390,7 @@ export default function octocode(host: FeatureSetup): void {
 		api: externalApi,
 		commands,
 	});
-	api.bus.on("session_shutdown", async () => closeArchive());
+	api.bus.on("session_shutdown", async () => (stopPermissionState(permission), closeArchive()));
 	// With `sandbox.mode` off nothing else stops the sandbox that codemode and opted-in processes started.
 	api.bus.on("session_shutdown", closeOptInSandboxes);
 	// Register each native command once, after every feature has supplied its handler.

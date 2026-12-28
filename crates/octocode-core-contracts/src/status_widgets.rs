@@ -70,6 +70,8 @@ pub struct AgentRow {
 pub struct AgentsWidget {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub header: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub totals: Option<String>,
     pub rows: Vec<AgentRow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub more: Option<u32>,
@@ -100,7 +102,8 @@ mod tests {
 
         let wire = json!({
             "agents": {
-                "header": "coordinator · 2 agents",
+                "header": "Agents 2 active",
+                "totals": "30k tok",
                 "rows": [
                     {
                         "id": "wily-hare",
@@ -139,6 +142,7 @@ mod tests {
         assert_eq!(agents.rows[0].started_at, Some(1_700_000_000_000.0));
         assert_eq!(agents.rows[1].state, AgentRowState::Done);
         assert_eq!(agents.more, Some(2));
+        assert_eq!(agents.totals.as_deref(), Some("30k tok"));
 
         let delivery = decoded.delivery.as_ref().expect("delivery present");
         assert_eq!(delivery.items.len(), 1);

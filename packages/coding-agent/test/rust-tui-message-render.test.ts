@@ -57,7 +57,17 @@ describe("custom messages for the Rust client", () => {
 		const boom = () => {
 			throw new Error("boom");
 		};
-		expect(messageOf(renderFrameMessages(frame(custom("known", "x")), () => boom as never)).cards).toBeUndefined();
+		const errors: Array<{ type: string; message: string }> = [];
+		expect(
+			messageOf(
+				renderFrameMessages(
+					frame(custom("known", "x")),
+					() => boom as never,
+					(type, err) => errors.push({ type, message: (err as Error).message }),
+				),
+			).cards,
+		).toBeUndefined();
+		expect(errors).toEqual([{ type: "known", message: "boom" }]);
 		const empty = () => [];
 		expect(messageOf(renderFrameMessages(frame(custom("known", "x")), () => empty as never)).cards).toBeUndefined();
 	});

@@ -8,7 +8,7 @@ use super::arithmetic::hidden_arithmetic;
 use super::ast::{Ast, misread_herestring, parse_bash, static_word, translated_string};
 use super::awk::awk_effect;
 use super::environment::{env_lookup_swap, non_data_export, program_swap, setting_risk_as_written};
-use super::forms::{RunInput, Word, awk_words, run_input};
+use super::forms::{RunInput, Word, awk_words, run_input, takes_option_name};
 use super::git_programs::git_program;
 use super::loops::unroll_loops;
 use super::readers::{computed_option, input_may_write, reads, splits};
@@ -626,10 +626,7 @@ impl Walk<'_> {
                     operands.extend(args[at + 1..].iter().cloned());
                     break;
                 }
-                if word
-                    .as_deref()
-                    .is_some_and(|w| matches!(w, "-o" | "-O" | "+o" | "+O"))
-                {
+                if word.as_deref().is_some_and(takes_option_name) {
                     at += 1;
                 }
                 if word.as_deref().is_none_or(|w| !w.starts_with('-')) {

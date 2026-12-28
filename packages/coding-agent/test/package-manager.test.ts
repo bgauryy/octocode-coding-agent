@@ -486,27 +486,35 @@ Content`,
 			"PM_SCRIPT_npm",
 			"PM_SCRIPT_pnpm",
 			"PM_SCRIPT_mise",
-			"PM_DELAY_npm",
-			"PM_GIT_DELAY_FETCH",
+			"PM_MEET",
 		];
 		let savedEnv: Record<string, string | undefined>;
 		let binDir: string;
 		let remotes: string;
 		let logFile: string;
 
+		// A process whose subcommand is in PM_MEET stays until a second one of its kind has started: calls that run in
+		// parallel overlap however slowly the machine starts them, and serial ones never do.
+		const MEET = (name: string) => `
+if ((process.env.PM_MEET || "").split(",").includes(args[0])) {
+	const nap = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+	const started = () => fs.readFileSync(process.env.PM_FAKE_LOG, "utf8").split("\\n").filter(Boolean).map((line) => JSON.parse(line))
+		.filter((call) => call.tool === ${JSON.stringify(name)} && call.args[0] === args[0]).length;
+	while (started() < 2 && Date.now() - start < 10000) nap();
+	nap();
+}`;
 		const FAKE_TOOL = (name: string) => `#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2);
+const start = Date.now();
 fs.appendFileSync(process.env.PM_FAKE_LOG, JSON.stringify({ tool: ${JSON.stringify(name)}, args, cwd: process.cwd() }) + "\\n");
 if ((process.env.PM_FAIL || "").split(",").includes(${JSON.stringify(name)})) {
 	console.error("simulated ${name} failure");
 	process.exit(1);
 }
-const start = Date.now();
 const code = process.env["PM_SCRIPT_" + ${JSON.stringify(name)}];
 if (code) new Function("args", "fs", "require", code)(args, fs, require);
-const delay = Number(process.env["PM_DELAY_" + ${JSON.stringify(name)}] || 0);
-if (delay) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
+${MEET(name)}
 fs.appendFileSync(process.env.PM_FAKE_LOG + ".spans", JSON.stringify({ tool: ${JSON.stringify(name)}, args, start, end: Date.now() }) + "\\n");
 if (${JSON.stringify(name)} === "mise") {
 	const version = args.find((arg) => arg.startsWith("node@"));
@@ -519,13 +527,13 @@ if (${JSON.stringify(name)} === "mise") {
 const fs = require("node:fs");
 const { spawnSync } = require("node:child_process");
 const args = process.argv.slice(2);
+const start = Date.now();
 fs.appendFileSync(process.env.PM_FAKE_LOG, JSON.stringify({ tool: "git", args, cwd: process.cwd() }) + "\\n");
 if (process.env.PM_GIT_FAIL_BEFORE === args[0]) {
 	console.error("simulated git " + args[0] + " failure");
 	process.exit(1);
 }
-const start = Date.now();
-if (args[0] === "fetch" && process.env.PM_GIT_DELAY_FETCH) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.PM_GIT_DELAY_FETCH));
+${MEET("git")}
 const result = spawnSync(process.env.PM_REAL_GIT, args, { stdio: "inherit" });
 fs.appendFileSync(process.env.PM_FAKE_LOG + ".spans", JSON.stringify({ tool: "git", args, start, end: Date.now() }) + "\\n");
 if (process.env.PM_GIT_FAIL_AFTER === args[0]) {
@@ -582,7 +590,7 @@ process.exit(result.status ?? 1);
 			mkdirSync(dirname(target), { recursive: true });
 			git(tempDir, "clone", "-q", remote, target);
 		}
-		const NPM_GIT_INSTALL = ["install", "--omit=dev", "--legacy-peer-deps", "--ignore-scripts"];
+		const NPM_GIT_INSTALL = ["install", "--omit=dev", "--omit=peer", "--ignore-scripts"];
 		const PNPM_GIT_INSTALL = [
 			"install",
 			"--prod",
@@ -607,14 +615,7 @@ process.exit(result.status ?? 1);
 			process.env.PM_REAL_GIT = REAL_GIT;
 			process.env.PM_ROOT_node_20 = join(tempDir, "node20", "lib", "node_modules");
 			process.env.PM_ROOT_node_22 = join(tempDir, "node22", "lib", "node_modules");
-			for (const key of [
-				"PM_FAIL",
-				"PM_SCRIPT_npm",
-				"PM_SCRIPT_pnpm",
-				"PM_SCRIPT_mise",
-				"PM_DELAY_npm",
-				"PM_GIT_DELAY_FETCH",
-			])
+			for (const key of ["PM_FAIL", "PM_SCRIPT_npm", "PM_SCRIPT_pnpm", "PM_SCRIPT_mise", "PM_MEET"])
 				delete process.env[key];
 			delete process.env.PM_GIT_FAIL_BEFORE;
 			delete process.env.PM_GIT_FAIL_AFTER;
@@ -648,7 +649,7 @@ process.exit(result.status ?? 1);
 						"@scope/pkg",
 						"--prefix",
 						join(agentDir, "npm"),
-						"--legacy-peer-deps",
+						"--omit=peer",
 						"--ignore-scripts",
 					],
 				],
@@ -662,7 +663,7 @@ process.exit(result.status ?? 1);
 			await packageManager.remove("npm:@scope/pkg");
 
 			expect(calls().map(({ tool, args }) => [tool, args])).toEqual([
-				["npm", ["uninstall", "@scope/pkg", "--prefix", join(agentDir, "npm"), "--legacy-peer-deps"]],
+				["npm", ["uninstall", "@scope/pkg", "--prefix", join(agentDir, "npm"), "--omit=peer"]],
 			]);
 		});
 
@@ -721,7 +722,7 @@ process.exit(result.status ?? 1);
 			managerWith();
 
 			await expect(packageManager.install("git:github.com/user/repo")).rejects.toThrow(
-				"npm install --omit=dev --legacy-peer-deps --ignore-scripts failed with code 1",
+				"npm install --omit=dev --omit=peer --ignore-scripts failed with code 1",
 			);
 
 			expect(existsSync(gitDir())).toBe(false);
@@ -947,7 +948,7 @@ if (args[0] === "view") {
 				{ tool: "npm", args: viewArgs("example@^1.0.0"), cwd: realpathSync(tempDir) },
 				{
 					tool: "npm",
-					args: ["install", "example@^1.0.0", "--prefix", root, "--legacy-peer-deps", "--ignore-scripts"],
+					args: ["install", "example@^1.0.0", "--prefix", root, "--omit=peer", "--ignore-scripts"],
 					cwd: realpathSync(process.cwd()),
 				},
 			]);
@@ -1032,8 +1033,7 @@ if (args[0] === "view") {
 					"project-current": '"1.0.0"',
 				}),
 			);
-			process.env.PM_DELAY_npm = "150";
-			process.env.PM_GIT_DELAY_FETCH = "250";
+			process.env.PM_MEET = "install,fetch";
 
 			await pm.update();
 
@@ -1056,18 +1056,10 @@ if (args[0] === "view") {
 					"project-missing@latest",
 					"--prefix",
 					projectRoot,
-					"--legacy-peer-deps",
+					"--omit=peer",
 					"--ignore-scripts",
 				],
-				[
-					"install",
-					"user-old@latest",
-					"user-unknown@latest",
-					"--prefix",
-					userRoot,
-					"--legacy-peer-deps",
-					"--ignore-scripts",
-				],
+				["install", "user-old@latest", "user-unknown@latest", "--prefix", userRoot, "--omit=peer", "--ignore-scripts"],
 			]);
 			// Each configured git checkout, the pinned one included, was refreshed once.
 			const fetched = calls("git")
@@ -1088,7 +1080,7 @@ if (args[0] === "view") {
 			await packageManager.resolve();
 
 			expect(calls("npm").map((entry) => entry.args)).toEqual([
-				["install", "example@2.0.0", "--prefix", root, "--legacy-peer-deps", "--ignore-scripts"],
+				["install", "example@2.0.0", "--prefix", root, "--omit=peer", "--ignore-scripts"],
 			]);
 		});
 

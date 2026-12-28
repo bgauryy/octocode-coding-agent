@@ -2356,6 +2356,53 @@ fn esc_stops_a_run_that_has_no_id_yet() {
     assert!(reduce(&mut store, Action::Interrupt).is_empty());
 }
 
+#[test]
+fn repeated_interrupts_are_scoped_to_the_pending_run() {
+    let (mut store, _) = store_with(vec![
+        snapshot(json!([]), json!([])),
+        event(1, json!({"type":"run.started","runId":"r1"})),
+    ]);
+    let first = reduce(&mut store, Action::Interrupt);
+    let Some(ClientFrame::App { id, .. }) = sent(&first).first().copied() else {
+        panic!("{first:?}");
+    };
+    assert!(sent(&reduce(&mut store, Action::Interrupt)).is_empty());
+    reduce(
+        &mut store,
+        event(
+            2,
+            json!({"type":"run.settled","runId":"r1","aborted":false}),
+        ),
+    );
+    reduce(
+        &mut store,
+        event(3, json!({"type":"run.started","runId":"r2"})),
+    );
+    let next = reduce(&mut store, Action::Interrupt);
+    let Some(ClientFrame::App {
+        id: second,
+        command,
+    }) = sent(&next).first().copied()
+    else {
+        panic!("{next:?}");
+    };
+    assert!(matches!(&command.body, CommandBody::Abort { run_id } if run_id == "r2"));
+    reduce(
+        &mut store,
+        host(json!({"type":"response","id":id,"ok":false,"error":"Run changed"})),
+    );
+    assert!(store.transcript.cells().iter().all(|cell|
+        !matches!(&cell.body, CellBody::Notice(notice) if notice.text.contains("Run changed"))));
+    assert!(sent(&reduce(&mut store, Action::Interrupt)).is_empty());
+    reduce(
+        &mut store,
+        host(json!({"type":"response","id":second,"ok":false,"error":"Permission denied"})),
+    );
+    assert!(store.transcript.cells().iter().any(|cell|
+        matches!(&cell.body, CellBody::Notice(notice) if notice.text.contains("Permission denied"))));
+    assert_eq!(sent(&reduce(&mut store, Action::Interrupt)).len(), 1);
+}
+
 /// widgets keep the order they were first set in (Node's `Map`): setting one again replaces it in place, and
 /// one cleared and set again goes last.
 #[test]
@@ -2816,7 +2863,9 @@ fn a_refresh_needs_a_folder_and_a_first_index() {
 }
 
 fn thinking_hidden(store: &Store, id: &CellId, run: usize, host_hidden: bool) -> bool {
-    store.transcript.thinking_run_view(id, run, host_hidden)
+    store
+        .transcript
+        .thinking_run_view(id, run, host_hidden, false)
         == crate::store::transcript::ThinkingView::Hidden
 }
 
@@ -3499,4 +3548,108 @@ fn the_settings_start_ends_when_its_list_closes() {
     assert!(!store.app.quit, "the theme picker closing leaves the list");
     reduce(&mut store, Action::Overlay(OverlayAction::CloseTop));
     assert!(store.app.quit);
+}
+
+#[test]
+fn live_rendering_settles_only_the_aborted_assistant_including_segments() {
+    let (mut store, _) = store_with(vec![
+        snapshot(json!([]), json!([])),
+        event(1, json!({"type":"run.started","runId":"r"})),
+        event(
+            2,
+            json!({"type":"message.started","message":{"id":"shell","role":"bashExecution","complete":false,"status":"streaming","text":"running"}}),
+        ),
+        event(
+            3,
+            json!({"type":"message.started","message":{"id":"m","role":"assistant","complete":false,"status":"streaming","text":"Checking","content":[
+        {"id":"c","type":"toolCall","toolCallId":"t","name":"read","arguments":{}},
+        {"id":"b","type":"thinking","text":"Checking"}]}}),
+        ),
+        event(4, json!({"type":"run.settled","runId":"r","aborted":true})),
+        event(5, json!({"type":"run.started","runId":"next"})),
+    ]);
+    for id in ["m", "m#after:t"] {
+        let msg = store
+            .transcript
+            .get(&CellId::Message(id.into()))
+            .unwrap()
+            .message()
+            .unwrap();
+        assert!(msg.complete);
+        assert_eq!(msg.status, Some(crate::protocol::MessageStatus::Aborted));
+        assert_eq!(msg.stop_reason.as_deref(), Some("aborted"));
+    }
+    assert!(
+        !store
+            .transcript
+            .get(&CellId::Message("shell".into()))
+            .unwrap()
+            .message()
+            .unwrap()
+            .complete
+    );
+    reduce(
+        &mut store,
+        event(6, json!({"type":"run.settled","runId":"r","aborted":true})),
+    );
+    assert_eq!(store.session.run_id.as_deref(), Some("next"));
+    reduce(
+        &mut store,
+        event(
+            7,
+            json!({"type":"message.completed","message":{"id":"m","role":"assistant","complete":true,"status":"completed","text":"late"}}),
+        ),
+    );
+    let msg = store
+        .transcript
+        .get(&CellId::Message("m".into()))
+        .unwrap()
+        .message()
+        .unwrap();
+    assert_eq!(msg.status, Some(crate::protocol::MessageStatus::Aborted));
+    assert_eq!(msg.text, "late");
+}
+
+#[test]
+fn live_rendering_preserves_toggles_by_block_and_keeps_cancelled_history_still() {
+    let partial = json!({"id":"m","role":"assistant","complete":false,"status":"streaming","text":"Checking","content":[
+        {"id":"first","type":"thinking","text":""},
+        {"id":"answer","type":"text","text":"Text"},
+        {"id":"second","type":"thinking","text":"Checking"}]});
+    let (mut store, _) = store_with(vec![
+        snapshot(json!([]), json!([])),
+        event(1, json!({"type":"run.started","runId":"r"})),
+        event(2, json!({"type":"message.started","message":partial})),
+    ]);
+    let id = CellId::Message("m".into());
+    reduce(
+        &mut store,
+        Action::Transcript(super::transcript::TranscriptAction::ToggleThinkingRun {
+            id: id.clone(),
+            run: 0,
+        }),
+    );
+    assert_eq!(store.transcript.thinking_run_explicit(&id, 0), Some(true));
+    let mut blocks = partial["content"].clone();
+    blocks[0]["text"] = json!("Earlier");
+    reduce(
+        &mut store,
+        event(
+            3,
+            json!({"type":"message.delta","messageId":"m","text":"Earlier Text Checking","delta":"","content":blocks}),
+        ),
+    );
+    assert_eq!(store.transcript.thinking_run_explicit(&id, 0), None);
+    assert_eq!(store.transcript.thinking_run_explicit(&id, 1), Some(true));
+    reduce(
+        &mut store,
+        event(4, json!({"type":"run.settled","runId":"r","aborted":true})),
+    );
+    reduce(&mut store, snapshot(json!([partial]), json!([])));
+    let restored = store.transcript.get(&id).unwrap().message().unwrap();
+    assert!(restored.complete);
+    assert_eq!(
+        restored.status,
+        Some(crate::protocol::MessageStatus::Aborted)
+    );
 }

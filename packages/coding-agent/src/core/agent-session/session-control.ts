@@ -126,8 +126,10 @@ export abstract class AgentSessionControl extends AgentSessionState {
 	 * this call. Other reasons leave the queues to whoever stops the run (a peer's held mail, a compaction, a replacement).
 	 */
 	async abort(reason: AbortReason = "interrupted"): Promise<void> {
-		if (reason === "interrupted" && (this._c.inputs.pendingMessageCount > 0 || this.agent.hasQueuedMessages()))
-			this._c.inputs.clear();
+		if (reason === "interrupted") {
+			if (this._c.inputs.pendingMessageCount > 0 || this.agent.hasQueuedMessages()) this._c.inputs.clear();
+			this._c.inputs.interrupt();
+		}
 		abortSessionDispatches(this);
 		await this._c.runLoop.abort(reason);
 	}

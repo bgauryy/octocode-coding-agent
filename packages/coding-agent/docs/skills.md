@@ -190,9 +190,11 @@ A stored rewrite of a description replaces the original in the agent's list. Eac
 
 | Command                                                              | Action                                                                  |
 | -------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `octocode context list [--json]`                                     | Each recorded skill, `optimized` or `source`, with sizes                |
+| `octocode context list [--json]`                                     | Each recorded skill, `optimized` or `source`, with sizes and loads      |
 | `octocode context check --overrides <file>`                          | Validate rewrites: known skill, one paragraph, at most 1,024 characters |
 | `octocode context apply --overrides <file> [--optimized-by <model>]` | Store each rewrite, in the project's record first                       |
+
+`list` ends each skill's line with its loads over the last 30 days: sessions that loaded it through the `skill` tool, a first-use delivery, a child's inlined skills or `/skill:name` (`3 loads`). A skill is marked `unused` once at least 20 sessions listed it and none loaded it; fewer sessions say nothing. `--json` adds `loads`, `listed` and `unused` to each skill. The counts sit in `tool-usage.json` in the agent directory, next to the tool counts, and nothing is added to any prompt.
 
 The overrides file is `{ "skills": { "<name>": "<description>" } }`. Ask the agent to optimize skill descriptions, or run `/skill:octocode-context-optimization`. Records live in the agent directory (`context-optimization/skills.json`, shared; project skills under `context-optimization/projects/<repo>-<hash>/`), never in the repository; a session reads the project's record first.
 

@@ -8,6 +8,9 @@ import { ApiClient } from "../../src/octocode/api/client.ts";
 import { apiDir, listInstances } from "../../src/octocode/api/registry.ts";
 import type { Sandbox } from "./e2e-real-process-harness.ts";
 
+/** Longer than the editor holds a burst of typed characters open as one paste. */
+const PASTE_GUARD_MS = 100;
+
 /**
  * The real interactive CLI in a real terminal: the source CLI (the invocation the other real-process suites use) on the
  * sandbox's scripted model and isolated `HOME`, in a private tmux server. Nothing is faked but the model and the
@@ -472,7 +475,12 @@ export async function startRealTerminal(box: Sandbox, options: TerminalOptions =
 		raw,
 		screen,
 		keys: (...keys) => void tmux("send-keys", "-t", "cli", ...keys),
-		type: (text) => void tmux("send-keys", "-t", "cli", "-l", text),
+		type: (text) => {
+			tmux("send-keys", "-t", "cli", "-l", text);
+			// tmux types faster than a person, which the editor takes for a paste: an Enter within 40 ms of it would be a
+			// newline (`PasteBurst::HOLD` in `store/editor/paste.rs`). No screen change marks the end of that window.
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, PASTE_GUARD_MS);
+		},
 		until: (pattern, what = String(pattern), ms = SUITE_TIMEOUT_MS) => {
 			const matches =
 				typeof pattern === "function"
@@ -547,11 +555,21 @@ export interface SessionLine {
 	message?: { role?: string; content?: unknown; stopReason?: string };
 }
 
+/** The entries of `dir`; none once it is gone, since the app removes temporary folders while a test polls. */
+function entriesOf(dir: string): fs.Dirent[] {
+	try {
+		return fs.readdirSync(dir, { withFileTypes: true });
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw error;
+	}
+}
+
 /** Every session JSONL file under the sandbox, with its lines parsed (a half-written last line is left out). */
 export function sessionFiles(box: Pick<Sandbox, "root">): Array<{ file: string; lines: SessionLine[] }> {
 	const files: string[] = [];
 	const walk = (dir: string) => {
-		for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+		for (const entry of entriesOf(dir)) {
 			const full = path.join(dir, entry.name);
 			if (entry.isDirectory()) walk(full);
 			else if (entry.name.endsWith(".jsonl") && /sessions/.test(full)) files.push(full);

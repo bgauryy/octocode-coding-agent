@@ -14,6 +14,7 @@ export {
 	setCurrentSession,
 } from "../../storage/runtime-paths.ts";
 import { privateDir } from "@octocodeai/octocode-common/file-mode";
+import { USAGE_FILE_NAME } from "@octocodeai/octocode-common/usage-counts";
 import { homeTilde } from "@octocodeai/octocode-common/home-tilde";
 import fs from "node:fs";
 import os from "node:os";
@@ -28,6 +29,9 @@ import { AGENT_DIR, AGENT_FOLDERS, OCTOCODE_DIR } from "../../storage/agent-layo
 import { ensureWorkspaceStateDir, workspaceStateDir } from "../../storage/workspace.ts";
 
 export { privateDir };
+
+/** The tool and skill usage file (`octocode context list` reads it), under the agent directory. */
+export const usageFilePath = (): string => path.join(getAgentDir(), USAGE_FILE_NAME);
 
 export { OCTOCODE_DIR };
 

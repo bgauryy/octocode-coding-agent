@@ -299,8 +299,9 @@ describe("AgentSession actionable boundaries", () => {
 					api.bus.on("agent_before_settle", (event) => {
 						if (continued) return;
 						continued = true;
-						expect(JSON.stringify(event.context.pendingMessages)).toContain("queued after agent end");
-						expect(JSON.stringify(event.context.contextMessages)).not.toContain("queued after agent end");
+						// Recorded before the handlers run, so one that looks for an unread report finds it; pending no longer.
+						expect(JSON.stringify(event.context.contextMessages)).toContain("queued after agent end");
+						expect(JSON.stringify(event.context.pendingMessages)).not.toContain("queued after agent end");
 						return { continue: true };
 					});
 				},

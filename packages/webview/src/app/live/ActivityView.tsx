@@ -14,6 +14,7 @@ import {
 	type ConnectionTone,
 	EVENT_LIMIT,
 	type FeedEntry,
+	type FeedEvent,
 	groupFeed,
 	modelChanges,
 	runPhase,
@@ -53,11 +54,20 @@ export function ActivityView({ index, params, setParams }: ViewProps) {
 	);
 	const layout = params.mode === "terminal" ? "terminal" : "feed";
 	const liveProgress = working && tone === "live" && !paused;
+	// A new request can start while a previous card is still in the feed. Only
+	// the current assistant tail may own a live summary or text cursor.
+	const liveReply = useStore(session, ({ application }) => {
+		if (!application?.streaming) return undefined;
+		const last = application.messages.at(-1);
+		if (last?.role !== "assistant" || last.complete) return undefined;
+		const phase = runPhase(application).kind;
+		return phase === "thinking" || phase === "writing" || phase === "working" ? last.id : undefined;
+	});
 	const events = useMemo(() => selectEvents({ filter, displayedEvents }), [filter, displayedEvents]);
 	const feed = useMemo(() => groupFeed(events, filter === "tools"), [events, filter]);
 	const modelShown = useMemo(() => modelChanges(events), [events]);
 	const newest = feed.at(-1);
-	const { unseen, jump } = useFollowLatest(
+	const { unseen, updated, jump } = useFollowLatest(
 		feed,
 		newest && (newest.kind === "tools" ? `tools:${newest.id}` : String(newest.event.id)),
 		events.length,
@@ -103,7 +113,7 @@ export function ActivityView({ index, params, setParams }: ViewProps) {
 			</div>
 			<Overview ongoing={ongoing} />
 			<SessionComposer />
-			<LiveRun />
+			<LiveRun paused={paused} />
 			{layout === "terminal" ? (
 				<TerminalTranscript entries={commands} live={liveProgress} />
 			) : (
@@ -136,7 +146,14 @@ export function ActivityView({ index, params, setParams }: ViewProps) {
 									{entry.kind === "tools" ? (
 										<ToolGroup entry={entry} live={liveProgress} />
 									) : (
-										<ResultCard event={entry.event} live={liveProgress} showModel={modelShown.has(entry.event.id)} />
+										<ResultCard
+											event={entry.event}
+											live={
+												liveProgress &&
+												(entry.event.type !== "message" || (entry.event as FeedEvent).message?.id === liveReply)
+											}
+											showModel={modelShown.has(entry.event.id)}
+										/>
 									)}
 								</LazyItem>
 							))}
@@ -149,9 +166,9 @@ export function ActivityView({ index, params, setParams }: ViewProps) {
 							{filter === "all" ? "Agent results will appear here." : "Choose “All activity” to see everything."}
 						</EmptyState>
 					)}
-					{unseen > 0 && (
+					{(unseen > 0 || updated) && (
 						<Button size="sm" variant="primary" className="feed-jump" icon={<ArrowDownIcon />} onClick={jump}>
-							{unseen} new
+							{unseen > 0 ? `${unseen} new` : "Jump to latest"}
 						</Button>
 					)}
 				</>
@@ -196,7 +213,7 @@ function LazyItem({ eager, children }: { eager: boolean; children: ReactNode }) 
 }
 
 /** The current run's phase and elapsed time; renders nothing while the session is idle. */
-export function LiveRun() {
+export function LiveRun({ paused = false }: { paused?: boolean } = {}) {
 	const session = useLive().session;
 	// The phase, not the snapshot: a streamed delta replaces the snapshot but rarely changes what this line shows.
 	const phase = useStore(
@@ -216,7 +233,7 @@ export function LiveRun() {
 			key={run ? "run" : phase.kind}
 			phase={phase}
 			startedAt={phase.kind === "job" ? jobStartedAt : run?.startedAt}
-			stale={tone !== "live"}
+			stale={paused || tone !== "live"}
 		/>
 	);
 }

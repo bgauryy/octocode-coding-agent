@@ -13,9 +13,12 @@ const app = agent({ name: 'team-runner-fixture' })
  .onRequest(methods.agent.session.prompt, async ({ client }) => {
   const server = servers[0];
   if (!server || server.name !== 'octocode-team' || servers.length !== 1) throw new Error('Expected only the explicit team server');
+  // The server issues a session at `initialize`; every later request carries it.
+  let session;
   const rpc = async (method, params) => {
-   const response = await fetch(server.url, { method: 'POST', headers: { 'content-type': 'application/json', ...Object.fromEntries(server.headers.map(header => [header.name, header.value])) }, body: JSON.stringify({ jsonrpc: '2.0', id: ++next, method, params }) });
+   const response = await fetch(server.url, { method: 'POST', headers: { 'content-type': 'application/json', ...(session ? { 'mcp-session-id': session } : {}), ...Object.fromEntries(server.headers.map(header => [header.name, header.value])) }, body: JSON.stringify({ jsonrpc: '2.0', id: ++next, method, params }) });
    const text = await response.text();
+   session ??= response.headers.get('mcp-session-id') ?? undefined;
    return JSON.parse(text.startsWith('event:') ? text.split('data: ')[1].trim() : text).result;
   };
   await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'owned-fixture', version: '1' } });

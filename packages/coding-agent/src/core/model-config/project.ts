@@ -1,10 +1,11 @@
-import { readFileSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { basename, join, resolve, sep } from "node:path";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { normalizeProviders } from "./normalize.ts";
 import { stripJsonComments } from "@octocodeai/octocode-common/json";
 import { stripBom } from "@octocodeai/octocode-common/text";
 import { CONFIG_DIR_NAME } from "../../config.ts";
+import { gitMarkerDir } from "../../utils/git-marker.ts";
 
 /**
  * The project whose models.json files a session may read: its folder and whether the user trusts it. Trust is asked on
@@ -20,15 +21,39 @@ export function projectModelsPaths(cwd: string, piEnabled: boolean): string[] {
 	return projectModelSources(cwd, piEnabled).map((source) => source.path);
 }
 
+function canonicalDir(dir: string): string {
+	try {
+		return realpathSync(dir);
+	} catch {
+		return resolve(dir);
+	}
+}
+
+/** Workspace directories checked for `.octocode/` and `.pi/` models.json: `cwd` first (nearest wins), then repo root when in a subfolder. */
+export function projectModelDirs(cwd: string): string[] {
+	const resolved = resolve(cwd);
+	const repoRoot = gitMarkerDir(resolved);
+	if (!repoRoot || canonicalDir(repoRoot) === canonicalDir(resolved)) return [cwd];
+	return [cwd, repoRoot];
+}
+
 export function projectModelSources(cwd: string, piEnabled: boolean) {
+	const dirs = projectModelDirs(cwd);
 	return [
-		...modelFilesIn(join(cwd, CONFIG_DIR_NAME), "octocode").map((path) => ({ path, origin: "Octocode" as const })),
-		...(piEnabled ? modelFilesIn(join(cwd, ".pi"), "pi").map((path) => ({ path, origin: "Pi" as const })) : []),
+		...dirs.flatMap((dir) =>
+			modelFilesIn(join(dir, CONFIG_DIR_NAME), "octocode").map((path) => ({ path, origin: "Octocode" as const })),
+		),
+		...(piEnabled
+			? dirs.flatMap((dir) => modelFilesIn(join(dir, ".pi"), "pi").map((path) => ({ path, origin: "Pi" as const })))
+			: []),
 	];
 }
 
 export function modelFilesIn(dir: string, product: "octocode" | "pi"): string[] {
-	return [join(dir, "models.json"), ...(product === "octocode" ? [join(dir, "agent", "models.json")] : [])];
+	return [
+		join(dir, "models.json"),
+		...(product === "pi" && basename(dir) !== "agent" ? [join(dir, "agent", "models.json")] : []),
+	];
 }
 
 /** The warning for a project models.json that exists but was not read because the folder is not trusted. */

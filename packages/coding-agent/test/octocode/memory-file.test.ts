@@ -446,7 +446,6 @@ describe("memory settings", () => {
 			subagents: "workspace",
 			recall: "main",
 			reflection: true,
-			subagentPinnedKind: "preference",
 		});
 		expect([writesExplicit(defaults), writesAutomatically(defaults)]).toEqual([true, true]);
 		const explicit = memorySettings({ memory: { autoUpdate: "explicit" } });

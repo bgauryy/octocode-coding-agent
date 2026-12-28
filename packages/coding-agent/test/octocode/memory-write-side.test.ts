@@ -7,7 +7,9 @@ import { parseDbOps } from "../../src/octocode/memory/db-pass/ops.ts";
 import { consolidateDatabase } from "../../src/octocode/memory/db-pass/pass.ts";
 import { dbPassPrompt, select, shownOf } from "../../src/octocode/memory/db-pass/select.ts";
 import type { SmallModel } from "../../src/octocode/memory/file/passes.ts";
+import { rankNotes } from "../../src/octocode/memory/note-search.ts";
 import { getMemory } from "../../src/octocode/memory/reads.ts";
+import { MEMORY_KINDS } from "../../src/octocode/memory/record.ts";
 import { memoryStore, type MemoryStore } from "../../src/octocode/memory/store.ts";
 import { DAY_MS, emptyUsage } from "../../src/octocode/shared/util.ts";
 import { fakeCtx } from "./fake-host.ts";
@@ -129,7 +131,10 @@ describe("W2: consolidation splits a multi-topic note", () => {
 		);
 		const selection = select(store);
 		expect(selection.long.map((m) => m.id)).toEqual([agent.id]);
-		expect(dbPassPrompt(selection, NOW)).toContain(`M${agent.id}`);
+		const prompt = dbPassPrompt(selection, NOW);
+		expect(prompt).toContain(`M${agent.id}`);
+		// One unknown kind rejects the whole reply, so the prompt names each kind the parser accepts.
+		for (const kind of MEMORY_KINDS) expect(prompt).toContain(kind);
 		expect(shownOf(selection).long.has(agent.id)).toBe(true);
 	});
 
@@ -256,7 +261,7 @@ describe("W3: use_count and last_used", () => {
 		expect(score(user.id)).toBeGreaterThanOrEqual(score(read.id) * 0.99);
 	});
 
-	it("the paged memory search demotes such a note too", async () => {
+	it("the ranked memory search demotes such a note too", async () => {
 		const mk = (title: string, extra: string) =>
 			store.set({ title, body: `zebra crossing paint ${extra}`, keywords: `zebra ${extra}`, author: "agent" }, NOW)
 				.memory;
@@ -265,7 +270,9 @@ describe("W3: use_count and last_used", () => {
 		const ignored = mk("Zebra crossing ignored", "alpha beta gamma delta");
 		for (let i = 0; i < 3; i++) await store.markUsed([ignored.id, read.id], NOW);
 		await getMemory(store, `M${read.id}`);
-		const ids = store.searchPage("zebra crossing paint", "all", 0, 10)?.map((hit) => hit.id);
+		const ids = (await rankNotes(store, { keywords: "zebra crossing paint", scope: "all" })).map(
+			(hit) => hit.memory.id,
+		);
 		expect(ids).toEqual([read.id, ignored.id]);
 	});
 

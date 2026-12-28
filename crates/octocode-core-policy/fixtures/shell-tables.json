@@ -964,6 +964,16 @@
 			"ask",
 			"allow"
 		],
+		"shell.catastrophic": [
+			"ask",
+			"ask",
+			"ask"
+		],
+		"shell.publish": [
+			"ask",
+			"ask",
+			"allow"
+		],
 		"shell.unsandboxed": [
 			"ask",
 			"ask",

@@ -73,6 +73,32 @@ const ops = (...list: unknown[]) => JSON.stringify({ ops: list });
 const live = () => store.list("all", 100).map((memory) => memory.id);
 
 describe("database consolidation ops", () => {
+	it("does not change a note again that the same reply already merged away", async () => {
+		const [a, b] = pair();
+		const { outcome, appendEntry } = await run(
+			ops(
+				{ op: "merge", targets: [a.id, b.id], title: "Publish from the tarball", body: "Publish, then tag." },
+				{ op: "supersede", old: a.id, by: b.id, reason: "newer wording" },
+			),
+		);
+		expect(outcome.text).toContain(`merged M${a.id}, M${b.id}`);
+		expect(outcome.text).not.toContain("superseded");
+		expect(outcome.text).toContain("1 skipped");
+		expect(store.get(a.id)?.body).toContain("merged into M");
+		// The session shows how much changed; which notes is in the record and in the reply to `/memory`.
+		expect(appendEntry.mock.calls[0]?.[1]).toMatchObject({
+			text: "Memory tidied: 1 change to saved notes.",
+			applied: [expect.stringContaining(`merged M${a.id}`)],
+		});
+	});
+
+	it("says nothing in the session when it changed nothing", async () => {
+		pair();
+		const { outcome, appendEntry } = await run(ops({ op: "noop" }));
+		expect(outcome.text).toContain("no changes needed");
+		expect(appendEntry.mock.calls[0]?.[1]).not.toHaveProperty("text");
+	});
+
 	it("merge writes one note and archives the sources, which restore exactly", async () => {
 		const [a, b] = pair();
 		const keywordsBefore = store.get(a.id)?.keywords;
@@ -181,7 +207,7 @@ describe("safety", () => {
 				{ op: "supersede", old: global.id, by: b.id, reason: "newer wording" },
 			),
 		);
-		expect(outcome.text).toContain("2 change(s)");
+		expect(outcome.text).toContain("2 changes");
 		for (const id of [a.id, b.id, pinned.id, global.id, old.id, unusedPinned.id])
 			expect(store.get(id)?.keywords).not.toContain("memory-retired");
 		expect(store.get(pinned.id)?.pinned).toBe(true);

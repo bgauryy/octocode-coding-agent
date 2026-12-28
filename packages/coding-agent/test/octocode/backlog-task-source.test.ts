@@ -69,14 +69,15 @@ describe("backlog version", () => {
 		await t.call({ op: "claim", id: "B1", version: 1 });
 		t.store().update("B1", { priority: 0 }, OTHER);
 		const version = t.store().get("B1")!.version;
-		await expect(t.call({ op: "note", id: "B1", note: "progress", version: version - 1 })).rejects.toThrow(
-			`B1 changed elsewhere (now version ${version}).`,
+		// Contract change: a stale note applies with a Warning, and an edit of a field that moved (priority was set elsewhere) still refuses.
+		await expect(t.call({ op: "note", id: "B1", note: "progress", version: version - 1 })).resolves.toContain(
+			"Warning: B1 moved",
 		);
-		await expect(t.call({ op: "edit", items: [{ id: "B1", title: "Stale", version: version - 1 }] })).rejects.toThrow(
+		await expect(t.call({ op: "edit", items: [{ id: "B1", priority: "p1", version: version - 1 }] })).rejects.toThrow(
 			/changed elsewhere/,
 		);
-		expect(t.store().get("B1")!.title).toBe("Mine");
-		await t.call({ op: "note", id: "B1", note: "progress", version });
+		expect(t.store().get("B1")!.priority).toBe(0);
+		await t.call({ op: "note", id: "B1", note: "progress", version: version + 1 });
 	});
 });
 

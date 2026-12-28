@@ -13,12 +13,6 @@ export function recommendedIds(q: Question): string[] {
 	return q.type === "multi" ? ids : ids.slice(0, 1);
 }
 
-/** The labels of the options `recommendedIds` takes. */
-export function recommendedLabels(q: Question): string[] {
-	const ids = new Set(recommendedIds(q));
-	return (q.options ?? []).filter((option) => ids.has(option.id)).map((option) => option.label);
-}
-
 /**
  * Seconds the whole batch waits before its recommended options are taken, or undefined when it never counts down: every
  * question must carry a timeout and a recommended option, so a timeout never leaves a question without an answer.

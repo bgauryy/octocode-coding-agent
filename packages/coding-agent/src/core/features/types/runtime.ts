@@ -253,11 +253,9 @@ export interface FeatureRecord {
 }
 
 /** A file the loader skipped without failing the session. */
-export interface LoadWarning {
+interface LoadWarning {
 	path: string;
 	warning: string;
-	/** The startup listing and `/harness config` already show this file as not loaded, so a screen that has them skips this warning. */
-	listedInContext?: boolean;
 }
 
 /** The registered features, their diagnostics and the shared runtime. */

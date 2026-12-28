@@ -80,6 +80,8 @@ export function styleBacklogLines(theme: StyleTheme, text: string, links?: boole
 			const [, lead, ref, state, rest] = task;
 			return `${lead}${theme.fg("dim", ref)} ${theme.fg("dim", "[")}${theme.fg(TASK_COLOR[state as TaskState], state)}${theme.fg("dim", "]")}${theme.fg("toolOutput", rest)}`;
 		}
+		if (line.startsWith("Warning:"))
+			return `${theme.fg("warning", "Warning:")}${theme.fg("toolOutput", withItemTitles(line.slice("Warning:".length), itemTitle))}`;
 		const field = FIELD.exec(line);
 		if (field)
 			return `${theme.fg("muted", `${field[1]}:`)}${theme.fg("toolOutput", withItemTitles(field[2], itemTitle))}`;

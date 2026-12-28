@@ -171,6 +171,9 @@ export const modelsConfigValidator = compileLazily(
 	Type.Object({ ...ModelsConfigSchema.properties, providers: Type.Record(Type.String(), ProviderConfigSchema) }),
 );
 
+/** Validator for a single provider entry, allowing valid sibling providers to load when one provider fails validation. */
+export const providerConfigValidator = compileLazily(ProviderConfigSchema);
+
 export const FIELD_NAMES: ModelsJsonFieldNames = {
 	root: Object.keys(ModelsConfigSchema.properties),
 	provider: Object.keys(ProviderConfigSchema.properties),

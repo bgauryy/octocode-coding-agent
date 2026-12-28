@@ -41,7 +41,7 @@ node packages/mcp/test/conformance/run.ts --update-baseline
 These describe the committed baseline, not a new conformance run.
 
 - `elicitation-sep1034-client-defaults`: Octocode does not support elicitation.
-- `auth/basic-cimd`: this fixture uses default dynamic registration rather than configuring a hosted Client ID Metadata Document. The application supports explicit [CIMD configuration](../../../coding-agent/docs/mcp.md#authenticate-with-oauth).
+- `auth/basic-cimd`: this fixture needs a hosted Client ID Metadata Document. The application supports explicit [CIMD configuration](../../../coding-agent/docs/mcp.md#authenticate-with-oauth).
 - `auth/scope-retry-limit`: `pi-client` fails by design; the server never accepts the granted scope.
 
 2026-07-28 is not covered: it is a stateless protocol Octocode does not implement.

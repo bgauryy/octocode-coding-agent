@@ -10,7 +10,6 @@ import { clearCredentialCommandCache } from "./credential-command.ts";
 export interface ConfigValueShell {
 	shell: string;
 	args: string[];
-	commandTransport?: "argv" | "stdin";
 }
 
 let configuredShell: (() => ConfigValueShell) | undefined;
@@ -42,13 +41,13 @@ let cacheGeneration = 0;
 function executeWithConfiguredShell(command: string): { executed: boolean; value: string | undefined } {
 	try {
 		if (!configuredShell) return { executed: false, value: undefined };
-		const { shell, args, commandTransport } = configuredShell();
-		const commandFromStdin = commandTransport === "stdin";
-		const result = spawnSync(shell, commandFromStdin ? args : [...args, command], {
+		const { shell, args } = configuredShell();
+
+		const result = spawnSync(shell, [...args, command], {
 			encoding: "utf-8",
-			input: commandFromStdin ? command : undefined,
+
 			timeout: COMMAND_TIMEOUT_MS,
-			stdio: [commandFromStdin ? "pipe" : "ignore", "pipe", "ignore"],
+			stdio: ["ignore", "pipe", "ignore"],
 			shell: false,
 			windowsHide: true,
 		});
@@ -118,7 +117,7 @@ export function executeCommandUncached(commandConfig: string): string | undefine
 function runCommandInBackground(
 	file: string,
 	args: string[],
-	options: { input?: string; shell: boolean; keepAlive: boolean },
+	options: { shell: boolean; keepAlive: boolean },
 ): Promise<{ executed: boolean; value: string | undefined; failure?: string }> {
 	return new Promise((resolve) => {
 		let stdout = "";
@@ -131,7 +130,7 @@ function runCommandInBackground(
 		};
 		const child = spawn(file, args, {
 			shell: options.shell,
-			stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "ignore"],
+			stdio: ["ignore", "pipe", "ignore"],
 			windowsHide: true,
 		});
 		const timer = setTimeout(() => {
@@ -171,7 +170,6 @@ function runCommandInBackground(
 						: "could not be run";
 			finish({ executed: true, value: undefined, failure });
 		});
-		if (options.input !== undefined) child.stdin?.end(options.input);
 	});
 }
 
@@ -180,12 +178,11 @@ async function executeCommandInBackground(commandConfig: string, keepAlive: bool
 	const command = commandConfig.slice(1);
 	if (process.platform === "win32" && configuredShell) {
 		try {
-			const { shell, args, commandTransport } = configuredShell();
-			const fromStdin = commandTransport === "stdin";
-			const result = await runCommandInBackground(shell, fromStdin ? args : [...args, command], {
+			const { shell, args } = configuredShell();
+
+			const result = await runCommandInBackground(shell, [...args, command], {
 				shell: false,
 				keepAlive,
-				...(fromStdin ? { input: command } : {}),
 			});
 			if (result.executed) return { value: result.value, failure: result.failure };
 		} catch {

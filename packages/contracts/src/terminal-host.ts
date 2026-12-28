@@ -343,8 +343,10 @@ export type TerminalAgentRow = Static<typeof TerminalAgentRowSchema>;
 
 export const TerminalAgentsWidgetSchema = Type.Object(
 	{
-		/** Optional header line (e.g. root session summary). */
+		/** Optional header line (e.g. how many agents are active). */
 		header: Type.Optional(Type.String()),
+		/** The agents' summed tokens and cost, set at the right edge of the header line. */
+		totals: Type.Optional(Type.String()),
 		rows: Type.Array(TerminalAgentRowSchema),
 		/** Number of hidden rows beyond the budget. */
 		more: Type.Optional(u32()),

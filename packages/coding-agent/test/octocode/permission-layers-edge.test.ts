@@ -82,7 +82,7 @@ describe("a timer's until-command meets the invariants a bash call meets", () =>
 			provenance: { check: () => undefined },
 			annotations: () => undefined,
 			collab: { reservationGate: async () => undefined },
-			hooks: { preToolUse: async () => undefined },
+			hooks: { preToolUse: async () => undefined, permissionDenied: () => undefined },
 			sourcePolicy: { refresh: async () => undefined },
 			activity: { checking: () => undefined },
 			localReads: new Map(),
@@ -125,6 +125,7 @@ describe("a timer's until-command meets the invariants a bash call meets", () =>
 			annotations: () => undefined,
 			collab: { reservationGate: gates.reservationGate ?? (async () => undefined) },
 			hooks: {
+				permissionDenied: () => undefined,
 				preToolUse:
 					gates.preToolUse ??
 					(async (event: ToolCallEvent) => (hookDenies(event) ? { block: true, reason: "hook denied" } : undefined)),
@@ -223,7 +224,7 @@ describe("a timer's until-command meets the invariants a bash call meets", () =>
 				permission,
 				provenance: { check: () => undefined },
 				collab: me.collab,
-				hooks: { preToolUse: async () => undefined },
+				hooks: { preToolUse: async () => undefined, permissionDenied: () => undefined },
 				sourcePolicy: { refresh: async () => undefined },
 				activity: { checking: () => undefined },
 				localReads: new Map(),

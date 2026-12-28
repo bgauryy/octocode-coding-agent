@@ -122,10 +122,33 @@ function scopeWhere(context: MemoryContext, scope: ScopeFilter): { sql: string; 
 	};
 }
 
+/** A global note does not say which repository its relative file anchors belong to, so they match no file here. */
+const HAS_REPOSITORY = "m.scope <> 'global'";
+
 const escapeLike = (value: string): string => value.replace(/[\\%_]/g, "\\$&");
 
+/** Visible workspace and project memories with a final anchor to a file below one of `folders` (workspace-relative POSIX paths), newest first. */
+export function memoriesBelowFolders(
+	db: DatabaseSync,
+	context: MemoryContext,
+	scope: ScopeFilter,
+	folders: readonly string[],
+	limit: number,
+): Row[] {
+	const names = [...new Set(folders.map((folder) => folder.trim().replace(/\/+$/, "").toLowerCase()).filter(Boolean))];
+	if (names.length === 0) return [];
+	const where = scopeWhere(context, scope);
+	return db
+		.prepare(
+			`SELECT DISTINCT m.* FROM memories m JOIN memory_sources s ON s.memory_id = m.id AND s.revision = m.updated_at AND s.state = 'final' ` +
+				`WHERE ${where.sql} AND ${HAS_REPOSITORY} AND ${visibleNotesSql} AND (${names.map(() => "LOWER(s.anchor) LIKE ? ESCAPE '\\'").join(" OR ")}) ` +
+				`ORDER BY m.updated_at DESC, m.id DESC LIMIT ?`,
+		)
+		.all(...where.params, ...names.map((name) => `${escapeLike(name)}/%`), limit);
+}
+
 /**
- * Visible memories whose final anchors match any of `pathTokens` (normalized POSIX workspace-relative paths or
+ * Visible workspace and project memories whose final anchors match any of `pathTokens` (normalized POSIX workspace-relative paths or
  * basenames), respecting workspace/project/global scope isolation and excluding hidden tags and `exclude` ids.
  */
 export function memoriesByAnchorMatch(
@@ -151,7 +174,7 @@ export function memoriesByAnchorMatch(
 	return db
 		.prepare(
 			`SELECT DISTINCT m.* FROM memories m JOIN memory_sources s ON s.memory_id = m.id AND s.revision = m.updated_at AND s.state = 'final' ` +
-				`WHERE ${where.sql} AND ${visibleNotesSql} AND m.id NOT IN (SELECT value FROM json_each(?)) ` +
+				`WHERE ${where.sql} AND ${HAS_REPOSITORY} AND ${visibleNotesSql} AND m.id NOT IN (SELECT value FROM json_each(?)) ` +
 				`AND (${anchorClauses.join(" OR ")}) ORDER BY m.updated_at DESC, m.id DESC LIMIT ?`,
 		)
 		.all(...where.params, JSON.stringify([...exclude]), ...anchorParams, limit);

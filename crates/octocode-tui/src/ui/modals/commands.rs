@@ -10,7 +10,7 @@
 use ratatui::text::{Line, Span};
 
 use crate::keymap::cmd;
-use crate::store::{Action, EditorAction, Store};
+use crate::store::{Action, EditorAction, Store, SubmitKind};
 use crate::text::{fuzzy, str_width};
 use crate::theme::Token;
 use crate::ui::command_menu::{is_skill, menu_commands};
@@ -27,17 +27,32 @@ impl PickSource for CommandsSource {
 
     fn entries(&self, ctx: &Ctx<'_>, query: &str) -> Option<Vec<Entry>> {
         let catalog = menu_commands(ctx.store);
+        let sep = crate::theme::glyphs::set().sep;
         let fallback: Vec<super::super::command_menu::MenuCommand> = if catalog.is_empty() {
             crate::ui::popup::FALLBACK_COMMANDS
                 .iter()
                 .enumerate()
-                .map(|(idx, &(name, desc))| super::super::command_menu::MenuCommand {
-                    index: idx,
-                    name: name.to_string(),
-                    label: name.to_string(),
-                    aliases: Vec::new(),
-                    detail: desc.to_string(),
-                    skill: false,
+                .map(|(idx, &(name, desc, aliases))| {
+                    let alias_list: Vec<String> =
+                        aliases.iter().map(|alias| (*alias).to_string()).collect();
+                    let detail = if alias_list.is_empty() {
+                        desc.to_string()
+                    } else {
+                        let also = alias_list
+                            .iter()
+                            .map(|alias| format!("/{alias}"))
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        format!("{desc}{sep}also {also}")
+                    };
+                    super::super::command_menu::MenuCommand {
+                        index: idx,
+                        name: name.to_string(),
+                        label: name.to_string(),
+                        aliases: alias_list,
+                        detail,
+                        skill: false,
+                    }
                 })
                 .collect()
         } else {
@@ -117,12 +132,40 @@ impl PickSource for CommandsSource {
     }
 
     fn confirm(&mut self, id: usize, store: &Store) -> Vec<Action> {
+        // A command that takes no argument and opens a local picker runs at once.
+        let fallback_zero_arg = store.session.commands.is_empty()
+            && crate::ui::popup::FALLBACK_COMMANDS
+                .get(id)
+                .is_some_and(|&(name, _, _)| {
+                    matches!(name, "tree" | "keys")
+                        && crate::store::overlay::is_zero_arg_local_picker(name)
+                });
+        if fallback_zero_arg
+            || store.session.commands.get(id).is_some_and(|entry| {
+                entry.argument_hint.is_none()
+                    && crate::store::overlay::is_zero_arg_local_picker(&entry.name)
+            })
+        {
+            let name = if store.session.commands.is_empty() {
+                crate::ui::popup::FALLBACK_COMMANDS[id].0
+            } else {
+                store.session.commands[id].name.as_str()
+            };
+            return vec![
+                Action::Editor(EditorAction::SetText(format!("/{name}"))),
+                Action::Submit(SubmitKind::Default),
+            ];
+        }
         let name = if store.session.commands.is_empty() {
             crate::ui::popup::FALLBACK_COMMANDS
                 .get(id)
-                .map(|&(name, _)| name)
+                .map(|&(name, _, _)| name)
         } else {
-            store.session.commands.get(id).map(|entry| entry.name.as_str())
+            store
+                .session
+                .commands
+                .get(id)
+                .map(|entry| entry.name.as_str())
         };
         name.map(|name| Action::Editor(EditorAction::SetText(format!("/{name} "))))
             .into_iter()
@@ -155,6 +198,7 @@ mod tests {
     use super::super::picker::testing::{draw, key, screen};
     use super::*;
     use crate::protocol::{CommandEntry, CommandSource};
+    use crate::store::OverlayAction;
     use crate::ui::component::{KeyOutcome, Layer};
 
     fn command(name: &str, description: &str, aliases: &[&str]) -> CommandEntry {
@@ -223,6 +267,27 @@ mod tests {
         assert_eq!(
             actions[0],
             Action::Editor(EditorAction::SetText("/deploy ".to_string()))
+        );
+    }
+
+    #[test]
+    fn enter_on_a_zero_argument_local_picker_opens_it_at_once() {
+        let mut store = store();
+        store
+            .session
+            .commands
+            .push(command("tree", "Session tree", &[]));
+        let mut layer = layer(&store, "tree");
+        let KeyOutcome::Consumed(actions) = layer.handle_key(&key(KeyCode::Enter), &store) else {
+            panic!("not consumed");
+        };
+        assert_eq!(
+            actions,
+            vec![
+                Action::Editor(EditorAction::SetText("/tree".to_string())),
+                Action::Submit(SubmitKind::Default),
+                Action::Overlay(OverlayAction::Close(9)),
+            ]
         );
     }
 

@@ -3,6 +3,7 @@ import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { AGENT_SCRATCH_ENV, PERMISSION_ENV, READ_ONLY_ENV, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
 import { registerFileTool } from "../../src/octocode/native/tools/file/tool.ts";
+import { Checkpoints } from "../../src/octocode/files/checkpoint.ts";
 import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
 import { readOnlyRoleRefusal } from "../../src/octocode/permission/read-only-role.ts";
 import { shellMutation, shellParserReady } from "../../src/octocode/permission/shell/mutation.ts";
@@ -92,7 +93,7 @@ describe("cd following in the read-only role and the reservation check", () => {
 });
 
 describe("file edits of an unread file", () => {
-	function setup() {
+	function setup(checkpoints?: Checkpoints) {
 		let tool: { execute: (...args: unknown[]) => Promise<{ content: Array<{ text: string }> }> } | undefined;
 		registerFileTool(
 			asSetup({
@@ -104,6 +105,7 @@ describe("file edits of an unread file", () => {
 			}) as never,
 			new FileGuard(),
 			fakePermission(),
+			checkpoints,
 		);
 		const cwd = tmp();
 		const file = path.join(cwd, "a.txt");
@@ -156,10 +158,23 @@ describe("file edits of an unread file", () => {
 		expect(fs.readFileSync(file, "utf8")).toBe("one\ntwo\ntwo\nthree\n");
 	});
 
-	it("still needs a read before a whole-file write or a delete", async () => {
+	it("still needs a read before a whole-file write, and before a delete no checkpoint covers", async () => {
 		const { file, run } = setup();
 		expect(await run({ type: "write", path: "a.txt", content: "new" })).toMatch(/was not read in this session/);
-		expect(await run({ type: "delete", path: "a.txt" })).toMatch(/was not read in this session/);
+		expect(await run({ type: "delete", path: "a.txt" })).toMatch(
+			/was not read in this session[\s\S]*\/rewind could not restore it/,
+		);
+		expect(fs.readFileSync(file, "utf8")).toBe("one\ntwo\ntwo\nthree\n");
+	});
+
+	it("deletes an unread file its checkpoint can restore", async () => {
+		const checkpoints = new Checkpoints();
+		checkpoints.open(path.join(tmp(), "checkpoints"));
+		checkpoints.beginTurn();
+		const { file, run } = setup(checkpoints);
+		expect(await run({ type: "delete", path: "a.txt" })).toMatch(/Deleted a\.txt/);
+		expect(fs.existsSync(file)).toBe(false);
+		await checkpoints.rewind(checkpoints.turns());
 		expect(fs.readFileSync(file, "utf8")).toBe("one\ntwo\ntwo\nthree\n");
 	});
 

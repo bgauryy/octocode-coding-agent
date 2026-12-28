@@ -159,7 +159,7 @@ describe("/models and /model --set-default", () => {
 			0,
 		);
 		const next = (again as Extract<TerminalHostFrame, { type: "ui.request" }>).request;
-		answer(client, next, { value: row?.id });
+		answer(client, next, { value: row?.id, key: "t" });
 		await vi.waitFor(() =>
 			expect(Object.values(env.runtime.session.settingsManager.getHiddenModels()).flat()).toContain("faux-1"),
 		);
@@ -170,8 +170,9 @@ describe("/models and /model --set-default", () => {
 		const outcome = await submit(client, "/model --set-default");
 		expect(outcome).toMatchObject({
 			ok: true,
-			data: { kind: "ran", command: "model", message: "Default model: faux-1" },
+			data: { kind: "ran", command: "model" },
 		});
+		await client.wait((frame) => /Saved global default model: [^"]*\/faux-1\./.test(JSON.stringify(frame)), 0);
 		expect(env.runtime.session.settingsManager.getDefaultModel()).toBe("faux-1");
 	});
 });
@@ -197,6 +198,8 @@ describe("/share, /bug and /debug", () => {
 		const editor = await client.uiRequest("editor");
 		expect((editor as unknown as { title: string }).title).toContain("Report a bug");
 		answer(client, editor, { cancelled: true });
-		expect(await sent).toMatchObject({ data: { kind: "ran", command: "bug", message: "Bug report cancelled" } });
+		expect(await sent).toMatchObject({
+			data: { kind: "ran", command: "bug", message: "Bug report cancelled\n/status  see versions and paths" },
+		});
 	});
 });

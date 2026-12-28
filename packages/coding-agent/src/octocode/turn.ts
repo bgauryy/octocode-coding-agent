@@ -230,7 +230,7 @@ export function registerTurnSetup(
 
 	// The first prompt of a session names routes that run below the thinking level asked; a hidden message, so the prompt stays.
 	api.bus.on("before_agent_start", (_event, ctx) => {
-		if (!coordinates(api.tools.getActive()) || ownsPrompt(ctx) || leansMain(ctx)) return undefined;
+		if (weakTier.told || !coordinates(api.tools.getActive()) || ownsPrompt(ctx) || leansMain(ctx)) return undefined;
 		const notice = weakTier.notice(currentRouting(ctx, options.profiles().values()).weak?.() ?? []);
 		return notice
 			? {

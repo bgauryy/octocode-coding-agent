@@ -8,6 +8,7 @@ import { registerMemory } from "../../src/octocode/memory/register.ts";
 import { memoryStore } from "../../src/octocode/memory/store.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
 import { fakeCtx, fakeHost, fakePermission } from "./fake-host.ts";
+import { addItem } from "./memory-claim-helpers.ts";
 
 let root: string;
 let cwd: string;
@@ -61,49 +62,66 @@ function harness() {
 		} as never);
 		return result as { content: Array<{ text: string }>; details: unknown };
 	};
-	/** The next prompt's injection, committed to the session as the host commits it. */
-	const prompt = async (text: string) => {
+	/** Claims an item with `goal`; its reply, committed to the session as the agent loop does, carries the recalled notes. */
+	const claim = async (goal: string) => {
+		const c = ctx();
+		const ref = addItem(c, { title: "Migrations", goal });
 		const out = (await fake.fire(
-			"before_agent_start",
-			{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: text },
-			ctx(),
-		)) as { message: { customType: string; content: string; display: boolean; details: unknown } } | undefined;
-		if (out) session.appendCustomMessageEntry(out.message.customType, out.message.content, false, out.message.details);
-		session.appendMessage({ role: "user", content: text, timestamp: Date.now() } as never);
-		return out?.message.content ?? "";
+			"tool_result",
+			{
+				toolName: "backlog",
+				input: { op: "claim", id: ref },
+				content: [{ type: "text", text: "ok" }],
+				details: {},
+				isError: false,
+			},
+			c,
+		)) as { content: Array<{ text: string }>; details: unknown } | undefined;
+		session.appendMessage({
+			role: "toolResult",
+			toolCallId: `claim-${++call}`,
+			toolName: "backlog",
+			content: out?.content ?? [{ type: "text", text: "ok" }],
+			details: out?.details ?? {},
+			isError: false,
+			timestamp: Date.now(),
+		} as never);
+		return out?.content.map((part) => part.text).join("\n") ?? "";
 	};
-	return { session, tool, prompt };
+	return { session, tool, claim };
 }
 
 describe("a durable memory the memory tool saved this session", () => {
-	it("is not injected again on the next prompt, pinned or recalled by words", async () => {
+	const GOAL = "Run the staging migrations";
+
+	it("is not recalled again at a claim, whether it is pinned or found by words", async () => {
 		const h = harness();
 		const saved = await h.tool({ op: "set", title: TITLE, body: "Never run them against production", pinned: true }, [
 			"Allow once",
 		]);
 		expect(saved.content[0].text).toMatch(/^Saved M\d+/);
-		expect(await h.prompt("How do I run the staging migrations?")).not.toContain(TITLE);
+		expect(await h.claim(GOAL)).not.toContain(TITLE);
 	});
 
-	it("is injected again once edited elsewhere, or after a compaction summarized the save away", async () => {
+	it("is recalled again once edited elsewhere, or after a compaction summarized the save away", async () => {
 		const h = harness();
 		await h.tool({ op: "set", title: TITLE, pinned: true }, ["Allow once"]);
 		const store = memoryStore(cwd);
 		const [memory] = store.list("all", 10);
 		store.set({ id: memory.id, body: "Edited by the user", author: "user" }, Date.now() + 1000);
-		expect(await h.prompt("next")).toContain(TITLE);
+		expect(await h.claim(GOAL)).toContain(TITLE);
 
 		const after = harness();
-		await after.tool({ op: "set", title: "Use tabs", pinned: true }, ["Allow once"]);
+		await after.tool({ op: "set", title: "Use tabs for migrations", pinned: true }, ["Allow once"]);
 		const kept = after.session.appendMessage({ role: "user", content: "later", timestamp: Date.now() } as never);
 		after.session.appendCompaction("Earlier work", kept, 100);
-		expect(await after.prompt("next")).toContain("Use tabs");
+		expect(await after.claim("Use tabs for migrations")).toContain("Use tabs for migrations");
 	});
 
-	it("still lets a read-only result (get, search) leave the memory to the injection", async () => {
+	it("still lets a read-only result (get, search) leave the memory to the recall", async () => {
 		const h = harness();
 		memoryStore(cwd).set({ title: TITLE, pinned: true, author: "user" });
 		await h.tool({ op: "search", query: "staging" });
-		expect(await h.prompt("next")).toContain(TITLE);
+		expect(await h.claim(GOAL)).toContain(TITLE);
 	});
 });

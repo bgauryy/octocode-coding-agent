@@ -172,7 +172,7 @@
 					6
 				]
 			],
-			"error": "Found 2 occurrences of the text in f.ts. The text must be unique. Please provide more context to make it unique."
+			"error": "Found 2 occurrences of the text in f.ts. The text must be unique. Please provide more context to make it unique. Matches (line before | matching line): line 1: \"x = 1\"; line 2: \"x = 1\" | \"x = 1\". To change every match send replaceAll; to change one, send line (1-based) with the sourceSha256 of your last read of this file."
 		}
 	},
 	{
@@ -198,7 +198,7 @@
 					8
 				]
 			],
-			"error": "Found 2 occurrences of edits[1] in f.ts. Each oldText must be unique. Please provide more context to make it unique."
+			"error": "Found 2 occurrences of edits[1] in f.ts. Each oldText must be unique. Please provide more context to make it unique. Matches (line before | matching line): line 2: \"y\" | \"x = 1\"; line 3: \"x = 1\" | \"x = 1\". To change every match send replaceAll; to change one, send line (1-based) with the sourceSha256 of your last read of this file."
 		}
 	},
 	{
@@ -831,7 +831,7 @@
 					4
 				]
 			],
-			"error": "Found 2 occurrences of the text in f.ts. The text must be unique. Please provide more context to make it unique."
+			"error": "Found 2 occurrences of the text in f.ts. The text must be unique. Please provide more context to make it unique. Matches (line before | matching line): line 1: \"“a” “a”\"; line 1: \"“a” “a”\". To change every match send replaceAll; to change one, send line (1-based) with the sourceSha256 of your last read of this file."
 		}
 	},
 	{

@@ -6,6 +6,7 @@ import { DISPLAY_OUTPUT_MAX_BYTES, outputFileReadable } from "../../utils/output
 import { type BashResult, executeBashWithOperations } from "../bash-executor.ts";
 import type { BashExecutionMessage } from "../messages.ts";
 import { BASH_UPDATE_THROTTLE_MS, type BashOperations, createLocalBashOperations } from "../tools/bash.ts";
+import { getShellEnv } from "../../utils/shell.ts";
 import type { SessionInternals } from "./host.ts";
 
 export interface BashHost extends Pick<SessionInternals, "session" | "emit" | "refreshContext"> {
@@ -31,6 +32,8 @@ export class SessionBash {
 			excludeFromContext?: boolean;
 			id?: string;
 			operations?: BashOperations;
+			/** Variables for a local run, over the shell's own. */
+			env?: NodeJS.ProcessEnv;
 		},
 	): Promise<BashResult> {
 		const { session } = this.host;
@@ -41,6 +44,14 @@ export class SessionBash {
 		// Apply command prefix if configured (e.g., "shopt -s expand_aliases" for alias support)
 		const prefix = session.settingsManager.getShellCommandPrefix();
 		const shellPath = session.settingsManager.getShellPath();
+		const local = createLocalBashOperations({ shellPath, unsandboxed: true });
+		const added = options?.env;
+		const here: BashOperations = added
+			? {
+					exec: (line, cwd, run) =>
+						local.exec(line, cwd, { ...run, env: { ...(run.env ?? getShellEnv(cwd)), ...added } }),
+				}
+			: local;
 		const resolvedCommand = prefix ? `${prefix}\n${command}` : command;
 
 		// At most one `bash_execution_update` per `BASH_UPDATE_THROTTLE_MS`, as the bash tool paces its own updates: every
@@ -61,24 +72,19 @@ export class SessionBash {
 
 		try {
 			const result = await withSessionStorage(session.sessionManager, () =>
-				executeBashWithOperations(
-					resolvedCommand,
-					session.sessionManager.getCwd(),
-					options?.operations ?? createLocalBashOperations({ shellPath, unsandboxed: true }),
-					{
-						onChunk: (delta) => {
-							onChunk?.(delta);
-							pending += delta;
-							const wait = BASH_UPDATE_THROTTLE_MS - (Date.now() - lastUpdateAt);
-							if (wait <= 0) flushUpdate();
-							else updateTimer ??= setTimeout(flushUpdate, wait);
-						},
-						signal: abortController.signal,
-						maxOutputBytes: session.settingsManager.getBashOutputMaxBytes(),
-						spillMaxBytes: session.settingsManager.getBashSpillMaxBytes(),
-						outputDir: sessionOutputDir("bash"),
+				executeBashWithOperations(resolvedCommand, session.sessionManager.getCwd(), options?.operations ?? here, {
+					onChunk: (delta) => {
+						onChunk?.(delta);
+						pending += delta;
+						const wait = BASH_UPDATE_THROTTLE_MS - (Date.now() - lastUpdateAt);
+						if (wait <= 0) flushUpdate();
+						else updateTimer ??= setTimeout(flushUpdate, wait);
 					},
-				),
+					signal: abortController.signal,
+					maxOutputBytes: session.settingsManager.getBashOutputMaxBytes(),
+					spillMaxBytes: session.settingsManager.getBashSpillMaxBytes(),
+					outputDir: sessionOutputDir("bash"),
+				}),
 			);
 
 			flushUpdate();

@@ -339,9 +339,9 @@ export class SrtCommandSandbox implements CommandSandbox {
 	async wrap(request: CommandSandboxRequest): Promise<SandboxedLaunch | undefined> {
 		const policy = this.policyFor(request.cwd);
 		if (!policy) return undefined;
-		if (request.viaStdin || request.shellArgs.length !== 1 || request.shellArgs[0] !== "-c")
+		if (request.shellArgs.length !== 1 || request.shellArgs[0] !== "-c")
 			throw new Error(
-				`The command sandbox runs a shell as \`${request.shell} -c <command>\` only; this shell takes ${request.viaStdin ? "its command on stdin" : `the arguments ${request.shellArgs.join(" ")}`}. The command was not run.`,
+				`The command sandbox runs a shell as \`${request.shell} -c <command>\` only; this shell takes the arguments ${request.shellArgs.join(" ")}. The command was not run.`,
 			);
 		closing = false;
 		open.delete(this);

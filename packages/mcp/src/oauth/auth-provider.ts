@@ -13,7 +13,6 @@ import {
 	createProvider,
 	FALLBACK_REDIRECT_URL,
 	type McpOAuthSettings,
-	registeredRedirectUrls,
 	timedFetch,
 } from "./shared.ts";
 
@@ -55,10 +54,7 @@ export function createMcpAuthProvider(options: {
 				if (state?.tokens?.access_token !== staleToken) return;
 				if (!state?.tokens?.refresh_token) throw new McpOAuthAuthorizationRequiredError();
 				const settings = options.settings();
-				const redirectUrl =
-					callbackSettings(settings).fixedRedirectUrl ??
-					registeredRedirectUrls(state.clientInformation)[0] ??
-					FALLBACK_REDIRECT_URL;
+				const redirectUrl = callbackSettings(settings).fixedRedirectUrl ?? FALLBACK_REDIRECT_URL;
 				const provider = createProvider(serverUrl, store, settings, redirectUrl, () => {});
 				// Refreshes the tokens, or reports that a new sign-in is needed. Not cancellable: a refresh the
 				// server answered may have rotated the refresh token, so its answer must be saved.

@@ -1,8 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type AgentDb, backlog as queries, openDatabase, sessions, timers } from "../../../../db/src/api.ts";
-import { peerEnd } from "../../../src/octocode/timer/peer-end.ts";
+import {
+	type AgentDb,
+	agentEvents,
+	backlog as queries,
+	openDatabase,
+	sessions,
+	timers,
+} from "../../../../db/src/api.ts";
+import { peerEnd, peerKnown } from "../../../src/octocode/timer/peer-end.ts";
 import { backlogDeps } from "../../../src/octocode/timer/backlog-deps.ts";
 import { conditionChecker, conditionWatcher } from "../../../src/octocode/timer/condition.ts";
 import {
@@ -264,6 +271,23 @@ describe("peer.landed", () => {
 		const outcome = await h.check(condition, run());
 		expect(outcome.met).toBe(true);
 		expect(outcome.output).toContain(`${SESSION} ended: session ended`);
+	});
+
+	it("knows a session with a row and an agent with an event, and no other name", () => {
+		expect(peerKnown(agent.db, agent.db, WS, "none")).toBe(false);
+		sessions.start(agent.db, "known-session", process.pid, null, null);
+		expect(peerKnown(agent.db, agent.db, WS, "known-session")).toBe(true);
+		agentEvents.append(agent.db, WS, {
+			id: "e1",
+			time: "2026-12-27T00:00:00.000Z",
+			name: "known-agent",
+			parentId: null,
+			sessionId: null,
+			type: "create",
+			data: {},
+			version: 1,
+		});
+		expect(peerKnown(agent.db, agent.db, WS, "known-agent")).toBe(true);
 	});
 
 	it("does not take a session whose process still runs, or one that reopened, as ended", async () => {

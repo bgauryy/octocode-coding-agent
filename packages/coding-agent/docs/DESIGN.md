@@ -11,9 +11,10 @@ Tokens are defined in `src/theme/theme-tokens.ts`. Each has a foreground or back
 | Token     | Use for                                      | Example                       |
 | --------- | -------------------------------------------- | ----------------------------- |
 | `accent`  | Selected items, cursor, logo, primary action | `› selected row`, `› cursor`  |
-| `success` | Approved, done, healthy, positive outcome    | `✓ approved`, `◉ done`        |
-| `error`   | Failed, denied, broken, destructive action   | `✗ denied`, `⊗ failed`        |
-| `warning` | Needs action, waiting, caution               | `⚠ not checked`, `◐ waiting`  |
+| `running` | Work in progress                             | `◐ Bash npm test`             |
+| `success` | Approved, done, healthy, positive outcome    | `✓ approved`, `● done`        |
+| `error`   | Failed, denied, broken, destructive action   | `✗ denied`, `✗ failed`        |
+| `warning` | Needs action, waiting, caution               | `⚠ not checked`, `◇ waiting`  |
 | `muted`   | Secondary text, details, metadata            | `hook · /path/to/file`        |
 | `dim`     | Very subtle text, hashes, timestamps         | `sha256 abc123…`              |
 | `text`    | Default body text                            | (terminal default foreground) |
@@ -108,12 +109,12 @@ Tokens are defined in `src/theme/theme-tokens.ts`. Each has a foreground or back
 
 ### Brand foreground roles
 
-| Token        | Use for                                                                     |
-| ------------ | --------------------------------------------------------------------------- |
-| `brandStart` | Brand ramp start: wordmark, banner and working spinner (fallback: `accent`) |
-| `brandMid`   | Brand ramp middle (fallback: `borderAccent`)                                |
-| `brandEnd`   | Brand ramp end (fallback: `mdLink`)                                         |
-| `brandGlow`  | Brand highlight: typing cursor and shimmer crest (fallback: `accent`)       |
+| Token        | Use for                                                               |
+| ------------ | --------------------------------------------------------------------- |
+| `brandStart` | Brand ramp start: wordmark and banner (fallback: `accent`)            |
+| `brandMid`   | Brand ramp middle (fallback: `borderAccent`)                          |
+| `brandEnd`   | Brand ramp end (fallback: `mdLink`)                                   |
+| `brandGlow`  | Brand highlight: typing cursor and shimmer crest (fallback: `accent`) |
 
 ### Background roles
 
@@ -228,7 +229,7 @@ The working border and active indicators select one loader family from `Family` 
 
 - **Thinking (`Thinking…` → `Thought for Ns`)**: previews only the latest 2 wrapped tail rows while streaming (`▾ ∴ Thinking…` + dim earlier-row count), then auto-collapses to 1 row (`▸ ∴ Thought for Ns`) on completion; `Ctrl+T` toggles globally and clicking a run toggles that run alone.
 - **Read-only batches (`Read & Search`)**: consecutive read/search/fetch calls fold into one group (`◐ Read & Search (1/3 calls)…` with `├─`/`└─` branches while running; `✓ Read & Search (3 calls · 320ms) ▸` collapsed when settled).
-- **Turn summary (`Done` / `Failed` / `Cancelled`)**: compact single-row rollup with duration, tool/agent counts, file diff stats (`+P −M · /rewind`), cache hit rate, and open-item warnings (`▲ N open`), shedding optional segments gracefully on narrow widths.
+- **Turn summary (`Done` / `Failed` / `Cancelled`)**: compact single-row rollup with duration, tool/agent counts, changed files (`3 files (+P −M) · /rewind`), the cache hit rate only when it is low, and open-item warnings (`▲ N open`), shedding optional segments gracefully on narrow widths. Drawn only below a message or tool call of its job (`Endings` in `store/transcript.rs`), so none outlives a compaction.
 
 ## Layout
 

@@ -266,18 +266,23 @@ pub fn selected_text(range: &Range, cells: &[(usize, Arc<RowText>)]) -> String {
         if *idx < range.start.0 || *idx > range.end.0 {
             continue;
         }
-        if previous.is_some() {
-            lines.push(SelectedLine {
-                text: String::new(),
-                row_indent: 0,
-                start_col: 0,
-                row_break: crate::text::RowBreak::Hard,
-            });
-        }
-        previous = Some(*idx);
-        let mut first_in_cell = true;
+        let mut cell_lines: Vec<SelectedLine> = Vec::new();
+        let mut pending_blanks: usize = 0;
         for (row, text) in rows.text.iter().enumerate() {
+            if (*idx, row) < (range.start.0, range.start.1)
+                || (*idx, row) > (range.end.0, range.end.1)
+            {
+                continue;
+            }
             let Some((start, end)) = range.columns(*idx, row, text) else {
+                // Interior empty rows (such as blank paragraph separators when output_pad == 0)
+                // select 0 columns in `Range::columns`, so preserve them when flanked by content.
+                if !cell_lines.is_empty()
+                    && (*idx, row) > (range.start.0, range.start.1)
+                    && (*idx, row) < (range.end.0, range.end.1)
+                {
+                    pending_blanks += 1;
+                }
                 continue;
             };
             let chrome = rows.chrome_cols.get(row).copied().unwrap_or(0);
@@ -287,6 +292,23 @@ pub fn selected_text(range: &Range, cells: &[(usize, Arc<RowText>)]) -> String {
             } else {
                 slice_columns(text, usize::from(effective_start), usize::from(end))
             };
+            let trimmed = piece.trim_end().to_string();
+            if trimmed.is_empty() {
+                if !cell_lines.is_empty() {
+                    pending_blanks += 1;
+                }
+                continue;
+            }
+            for _ in 0..pending_blanks {
+                cell_lines.push(SelectedLine {
+                    text: String::new(),
+                    row_indent: 0,
+                    start_col: 0,
+                    row_break: crate::text::RowBreak::Hard,
+                });
+            }
+            let had_blank_gap = pending_blanks > 0;
+            pending_blanks = 0;
             let content_indent = if chrome == 0 {
                 leading_spaces(text)
             } else {
@@ -297,21 +319,33 @@ pub fn selected_text(range: &Range, cells: &[(usize, Arc<RowText>)]) -> String {
                 .get(row)
                 .copied()
                 .unwrap_or(crate::text::RowBreak::Hard);
-            // Only rejoin soft-wrapped rows when the previous row of the same cell was also included and this row
-            // starts at the content origin (column <= chrome).
-            let row_break = if !first_in_cell && start <= chrome {
+            // Only rejoin soft-wrapped rows when the previous row of the same cell was also included without a blank gap
+            // and this row starts at the content origin (column <= chrome).
+            let row_break = if !cell_lines.is_empty() && !had_blank_gap && start <= chrome {
                 raw_break
             } else {
                 crate::text::RowBreak::Hard
             };
-            first_in_cell = false;
-            lines.push(SelectedLine {
-                text: piece.trim_end().to_string(),
+            cell_lines.push(SelectedLine {
+                text: trimmed,
                 row_indent: content_indent,
                 start_col: usize::from(effective_start.saturating_sub(chrome)),
                 row_break,
             });
         }
+        if cell_lines.is_empty() {
+            continue;
+        }
+        if previous.is_some() {
+            lines.push(SelectedLine {
+                text: String::new(),
+                row_indent: 0,
+                start_col: 0,
+                row_break: crate::text::RowBreak::Hard,
+            });
+        }
+        previous = Some(*idx);
+        lines.extend(cell_lines);
     }
     let dedented = dedent(&lines);
     let mut out = String::new();

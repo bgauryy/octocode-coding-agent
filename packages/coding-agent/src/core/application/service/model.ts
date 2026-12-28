@@ -46,25 +46,36 @@ type StartupSettings = Pick<
 	SettingsManager,
 	"getDefaultProvider" | "getDefaultModel" | "getGlobalSettings" | "getProjectSettings" | "getProviderModels"
 > &
-	Partial<Pick<SettingsManager, "getDefaultThinkingLevel">>;
+	Partial<Pick<SettingsManager, "getDefaultThinkingLevel" | "getDisabledProviders">>;
 
 /**
  * The model a new chat starts with, and which settings decide it, as the Node model picker's `Startup default` line
  * reads them (`interactive-mode/model-picker.ts`): this process's options win over the files (`run`), then this
- * folder's settings (`project`), then the user's (`global`). A provider without a model uses its preferred model.
+ * folder's settings (`project`), then the user's (`global`). When a project default names a disabled provider while a
+ * global default is enabled, the effective global default is reported so the picker header and `default` badge match
+ * what `findInitialModel` actually starts with.
  */
 export function startupModel(settings: StartupSettings): ApplicationStartupModel {
-	const provider = settings.getDefaultProvider();
-	const model = settings.getDefaultModel();
+	let provider = settings.getDefaultProvider();
+	let model = settings.getDefaultModel();
 	const thinkingLevel = settings.getDefaultThinkingLevel?.();
+	const global = settings.getGlobalSettings();
 	const project = settings.getProjectSettings();
-	const configured = { ...settings.getGlobalSettings(), ...project };
-	const source =
+	const configured = { ...global, ...project };
+	let source: ApplicationStartupModel["source"] =
 		provider !== configured.defaultProvider || model !== configured.defaultModel
 			? "run"
 			: project.defaultProvider !== undefined || project.defaultModel !== undefined
 				? "project"
 				: "global";
+	const disabled = new Set(settings.getDisabledProviders?.());
+	if (source === "project" && provider && disabled.has(provider)) {
+		if (global.defaultProvider && !disabled.has(global.defaultProvider)) {
+			provider = global.defaultProvider;
+			model = global.defaultModel;
+			source = "global";
+		}
+	}
 	const id = model ?? (provider ? settings.getProviderModels()[provider] : undefined);
 	return {
 		source,
@@ -78,9 +89,9 @@ const price = (value: unknown): number =>
 	typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
 
 /**
- * The models `setModel` accepts (the runtime's available models), with list prices, billing and provider kind, for the
- * web picker. Undefined for a session without a model runtime. One pass over the available models; billing and kind
- * are asked once a provider.
+ * The models `setModel` accepts (the runtime's available models), then the ones a badge says are off or need a key, with
+ * list prices, billing and provider kind, for the web picker. Undefined for a session without a model runtime. Billing
+ * and kind are asked once a provider.
  */
 export function applicationModels(
 	session: Pick<ApplicationSession, "modelRuntime">,
@@ -88,21 +99,40 @@ export function applicationModels(
 ): ApplicationModelOption[] | undefined {
 	const runtime = session.modelRuntime;
 	if (!runtime) return undefined;
-	// The row marks of the model picker: the startup default, a catalog addition, a
-	// deprecated model.
-	const badges = (model: { provider: string; id: string }): ApplicationModelBadge[] => [
-		...(startup?.id !== undefined && startup.provider === model.provider && startup.id === model.id
-			? (["default"] as const)
-			: []),
-		...(runtime.getCatalogUpdate(model)?.source === "models.dev" ? (["new"] as const) : []),
-		...(runtime.isModelDeprecated(model) ? (["deprecated"] as const) : []),
-	];
+	const availableSet = new Set(runtime.getAvailableSnapshot().map((m) => `${m.provider}\u0000${m.id}`));
+	// The row marks of the model picker: the startup default, a catalog addition, deprecated, off, or needs-key.
+	const badges = (model: { provider: string; id: string }): ApplicationModelBadge[] => {
+		const key = `${model.provider}\u0000${model.id}`;
+		const off = runtime.isProviderDisabled(model.provider);
+		return [
+			...(startup?.id !== undefined && startup.provider === model.provider && startup.id === model.id
+				? (["default"] as const)
+				: []),
+			...(runtime.getCatalogUpdate(model)?.source === "models.dev" ? (["new"] as const) : []),
+			...(runtime.isModelDeprecated(model) ? (["deprecated"] as const) : []),
+			...(off ? (["off"] as const) : []),
+			...(!off && !availableSet.has(key) ? (["needs-key"] as const) : []),
+		];
+	};
 	const providers = new Map<string, { billing: ApplicationBilling; kind: ApplicationProviderKind }>();
 	const options: ApplicationModelOption[] = [];
-	for (const model of runtime.getAvailableSnapshot()) {
+	const seen = new Set<string>();
+	// Models one step from use: of a provider that is turned off, or of the user's own provider that lacks a key. Not a
+	// model the user hid.
+	const extraModels = runtime.getModels().filter((model) => {
+		if (availableSet.has(`${model.provider}\u0000${model.id}`) || runtime.isModelHidden(model)) return false;
+		const configured = runtime.hasConfiguredAuth(model.provider);
+		if (runtime.getProviderDefinitionFile(model.provider))
+			return !configured || runtime.isProviderDisabled(model.provider);
+		return configured && runtime.isProviderDisabled(model.provider);
+	});
+	for (const model of [...runtime.getAvailableSnapshot(), ...extraModels]) {
 		if (options.length >= MAX_MODELS) break;
 		// Outside the contract's bounds a whole frame would be refused; such an id cannot be typed back anyway.
 		if (!model.provider || model.provider.length > 128 || !model.id || model.id.length > 256) continue;
+		const modelKey = `${model.provider}\u0000${model.id}`;
+		if (seen.has(modelKey)) continue;
+		seen.add(modelKey);
 		let provider = providers.get(model.provider);
 		if (!provider)
 			providers.set(

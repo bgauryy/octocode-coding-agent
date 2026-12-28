@@ -325,7 +325,7 @@ describe("when the store fails", () => {
 		expect(warn).toHaveBeenCalledTimes(1);
 	});
 
-	it("falls back only for the busy call on transient SQLITE_BUSY and resumes shared store afterwards", async () => {
+	it("retries a claim another process's lock keeps out on the shared store instead of pacing it in memory", async () => {
 		const warn = vi.fn();
 		const backing = memoryPacingStore();
 		let busyOnce = true;
@@ -345,10 +345,11 @@ describe("when the store fails", () => {
 			() => 0,
 			warn,
 		);
-		expect((await pacer.take("k", 20, { provider: "p" })).waitedMs).toBe(0);
-		expect(backing.keys()).toEqual([]);
-		expect((await pacer.take("k", 20, { provider: "p" })).waitedMs).toBe(0);
+		const taking = pacer.take("k", 20, { provider: "p" });
+		await advance(10);
+		await taking;
+		// The busy claim never reached the memory fallback: the one slot is on the shared store.
 		expect(backing.keys()).toEqual(["k"]);
-		expect(warn).toHaveBeenCalledTimes(1);
+		expect(warn).not.toHaveBeenCalled();
 	});
 });

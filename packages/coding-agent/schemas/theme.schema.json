@@ -123,6 +123,10 @@
           "$ref": "#/$defs/ColorValue",
           "description": "Warning states"
         },
+        "running": {
+          "$ref": "#/$defs/ColorValue",
+          "description": "Work in progress: running lights and spinners (falls back to accent when omitted)"
+        },
         "muted": {
           "$ref": "#/$defs/ColorValue",
           "description": "Secondary/dimmed text"
@@ -325,7 +329,7 @@
         },
         "brandStart": {
           "$ref": "#/$defs/ColorValue",
-          "description": "Brand ramp start: wordmark, banner and working spinner (falls back to accent when omitted)"
+          "description": "Brand ramp start: wordmark and banner (falls back to accent when omitted)"
         },
         "brandMid": {
           "$ref": "#/$defs/ColorValue",

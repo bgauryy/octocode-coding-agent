@@ -119,7 +119,9 @@ export function batchSummary(
 		condense && applied > 0
 			? `${verb} ${applied} of ${rows.length}: ${condense(rows.filter((row) => row.ok).map((row) => row.text))}${failed}.`
 			: `${verb} ${applied} of ${rows.length}${failed}.`;
-	const text = [head, ...rows.filter((row) => !condense || !row.ok).map((row) => row.text)].join("\n");
+	// A refusal beside applied rows is a warning to the caller: the rest of the batch did change something.
+	const shown = (row: EntryOutcome) => (!row.ok && applied > 0 ? `Warning: ${row.text}` : row.text);
+	const text = [head, ...rows.filter((row) => !condense || !row.ok).map(shown)].join("\n");
 	if (rows.length > 0 && applied === 0) throw new Error(text);
 	return textResult(text);
 }

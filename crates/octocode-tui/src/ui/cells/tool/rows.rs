@@ -218,17 +218,19 @@ pub(super) fn reason_lines(
                 ell = crate::theme::glyphs::set().ellipsis
             )
         };
+        // One row at most: the hint goes first when it does not fit beside the note, then the note itself is cut
+        // (it ends in an ellipsis). A wrapped hint would take rows to save a few columns.
         let hint = tools_expand(ctx, "expand");
-        let mut spans = vec![Span::styled(note, ctx.theme.style(Token::Muted))];
-        if !hint.is_empty() {
+        let muted = ctx.theme.style(Token::Muted);
+        let mut spans = Vec::new();
+        if !hint.is_empty() && str_width(&note) + 1 + str_width(&hint) <= room {
+            spans.push(Span::styled(note, muted));
             spans.push(Span::raw(" "));
             spans.push(Span::styled(hint, ctx.theme.style(Token::Dim)));
+        } else {
+            spans.push(Span::styled(truncate(&note, room).into_owned(), muted));
         }
-        rows.extend(
-            wrap_line(&Line::from(spans), room_u16, &WrapOptions::default())
-                .into_iter()
-                .map(|row| prefixed(&indent, row)),
-        );
+        rows.push(prefixed(&indent, Line::from(spans)));
     }
     rows
 }

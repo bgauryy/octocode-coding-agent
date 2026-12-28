@@ -683,10 +683,9 @@ fn checklist_step(id: &str, label: &str, state: UiState) -> crate::protocol::Che
     }
 }
 
-/// C2: with a live checklist, the run's status is one header line, `<mark> N/M steps · <action> <clock>`, with
-/// the checklist rows under it; the editor border no longer repeats the action or the clock.
+/// The checklist has a title and its rows; the run's action and clock are in the editor border only.
 #[test]
-fn a_live_checklist_folds_its_counts_into_one_working_line() {
+fn a_live_checklist_has_a_title_and_leaves_the_status_to_the_border() {
     let (mut store, now) = working_store(7);
     store.session.footer.state.checklist = vec![
         checklist_step("T1", "Inspect modules", UiState::Done),
@@ -711,29 +710,106 @@ fn a_live_checklist_folds_its_counts_into_one_working_line() {
                 .to_string()
         })
         .collect();
-    // The generic `Working` gives way to the running step's label; the stopped row counts in no denominator.
-    assert_eq!(rows[0], " ◐ 1/2 steps · Run release gates 7s");
-    assert_eq!(rows[1], "   ├─ ✓ Inspect modules");
-    assert_eq!(rows[2], "   ├─ ◐ Run release gates");
-    assert_eq!(rows[3], "   └─ ⊘ Dropped idea");
+    // The stopped row counts in no denominator.
+    assert_eq!(rows[0], " Plan 1/2 ▰▰▰▰▰▱▱▱");
+    assert_eq!(rows[1], " ✓ Inspect modules");
+    assert_eq!(rows[2], " ◐ Run release gates");
+    assert_eq!(rows[3], " ⊘ Dropped idea");
+    // The action and the clock show once, in the border.
     let all = rows.join("\n");
-    assert_eq!(all.matches("7s").count(), 1, "{all}");
-    assert_eq!(all.matches("steps").count(), 1, "{all}");
-    // The border holds no second copy of the status.
-    assert!(!is_active(&ctx));
-    assert!(border(&ctx, 60, 0).is_none());
+    assert!(!all.contains("7s"), "{all}");
+    assert!(is_active(&ctx));
+    let status = border(&ctx, 60, 0).expect("the run's status");
+    assert!(
+        status.contains("Working") && status.contains("7s"),
+        "{status}"
+    );
 
-    // A named action (a running tool) stays; the counts still lead it.
+    // A running tool names itself in the border too, and the title stays as it is.
     store.status.working_message = Some("Running command".to_string());
     let mut ctx = Ctx::new(&store, &theme, now, 0.0);
     ctx.reduced_motion = true;
-    let line = checklist_header(&ctx, header_model(&ctx).as_ref(), 59);
+    let status = border(&ctx, 60, 0).expect("the run's status");
+    assert!(status.contains("Running command"), "{status}");
+    let line = checklist_header(&ctx, None, 59);
     let text: String = line
         .spans
         .iter()
         .map(|span| span.content.as_ref())
         .collect();
-    assert_eq!(text, "◐ 1/2 steps · Running command 7s");
+    assert_eq!(text, "Plan 1/2 ▰▰▰▰▰▱▱▱");
+}
+
+/// Without words from the host, the border counts several running tools rather than naming one of them.
+#[test]
+fn several_running_tools_are_counted_when_the_host_sends_no_words() {
+    use crate::store::transcript::{CellBody, CellId, SortKey};
+    let (mut store, now) = working_store(12);
+    let mut run = |id: &str, at: u64| {
+        let tool = serde_json::from_value(serde_json::json!({
+            "toolCallId": id, "toolName": "bash", "status": "running", "startedAt": 1.0, "text": ""
+        }))
+        .unwrap_or_else(|error| panic!("{error}"));
+        store.transcript.upsert(
+            CellId::Tool(id.to_string()),
+            SortKey::activity(at),
+            CellBody::Tool(Box::new(tool)),
+        );
+        draw(&store, now, 80, 280.0, true).0[1].clone()
+    };
+    assert_eq!(run("a", 1), "◐ Running command · 1 tool (12s)");
+    assert_eq!(run("b", 2), "◐ Working · 2 tools (12s)");
+}
+
+/// A plan above the editor does not change what the border says about the running tools, one or several, whether or
+/// not rows below the editor list live agents.
+#[test]
+fn a_plan_does_not_change_the_borders_words() {
+    use crate::protocol::{AgentRow, AgentRowState, AgentsWidget, HostWidgets};
+    use crate::store::transcript::{CellBody, CellId, SortKey};
+    for (agents, one) in [
+        (false, "◐ Running command · 1 tool (12s)"),
+        (true, "◐ Working · 1 tool (12s)"),
+    ] {
+        let (mut store, now) = working_store(12);
+        if agents {
+            store.status.apply_structured_widgets(HostWidgets {
+                agents: Some(AgentsWidget {
+                    rows: vec![AgentRow {
+                        id: "a".into(),
+                        name: "a".into(),
+                        state: AgentRowState::Running,
+                        ..AgentRow::default()
+                    }],
+                    ..AgentsWidget::default()
+                }),
+                delivery: None,
+            });
+        }
+        for (id, at, words) in [("t1", 1, one), ("t2", 2, "◐ Working · 2 tools (12s)")] {
+            let tool = serde_json::from_value(serde_json::json!({
+                "toolCallId": id, "toolName": "bash", "status": "running", "startedAt": 1.0, "text": ""
+            }))
+            .unwrap_or_else(|error| panic!("{error}"));
+            store.transcript.upsert(
+                CellId::Tool(id.to_string()),
+                SortKey::activity(at),
+                CellBody::Tool(Box::new(tool)),
+            );
+            for plan in [false, true] {
+                store.session.footer.state.checklist = if plan {
+                    vec![checklist_step("s", "Fix the parser", UiState::Running)]
+                } else {
+                    Vec::new()
+                };
+                let screen = draw(&store, now, 80, 280.0, true).0.join("\n");
+                assert!(
+                    screen.contains(words),
+                    "agents {agents}, plan {plan}, {id}: {screen}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -760,16 +836,16 @@ fn live_agent_rows_below_collapse_the_border_to_a_summary() {
         }),
         delivery: None,
     });
-    // The main run only waits on its model: the border names the agents it waits on, never a count of zero done.
+    // The main run only waits on its model: the border says on whom, and the rows below count them.
     let (rows, _) = draw(&store, now, 80, 280.0, true);
-    assert_eq!(rows[1], "◐ Waiting on 2 agents (12s)");
+    assert_eq!(rows[1], "◐ Waiting on agents (12s)");
     store.status.working_message = Some(MODEL_WAIT.to_string());
     store.session.footer.state.checklist = vec![crate::protocol::ChecklistItem {
         kind: crate::protocol::ChecklistKind::Subagent,
         ..checklist_step("a", "a", UiState::Running)
     }];
     let (rows, _) = draw(&store, now, 80, 280.0, true);
-    assert_eq!(rows[1], "◐ Waiting on 2 agents (12s)");
+    assert_eq!(rows[1], "◐ Waiting on agents (12s)");
     assert!(!rows.join("\n").contains("0/1"), "{rows:?}");
     // A named action of the main run keeps its words; the agents widget lists the agents.
     store.status.working_message = Some("Running command".to_string());
@@ -787,4 +863,219 @@ fn live_agent_rows_below_collapse_the_border_to_a_summary() {
     });
     let (rows, _) = draw(&store, now, 80, 280.0, true);
     assert_eq!(rows[1], "◐ Working (12s)");
+}
+
+#[test]
+fn a_plan_without_room_folds_to_one_line_with_the_running_step() {
+    let (mut store, now) = working_store(12);
+    store.session.footer.state.checklist = vec![
+        checklist_step("a", "Read", UiState::Done),
+        checklist_step("b", "Fix the parser", UiState::Running),
+        checklist_step("c", "Test", UiState::Pending),
+        checklist_step("d", "Ship", UiState::Pending),
+    ];
+    let theme = theme();
+    let ctx = Ctx::new(&store, &theme, now, 280.0);
+    assert_eq!(WorkingRow.fitted_height(&ctx, 80, 5, 5), 5);
+    assert_eq!(WorkingRow.fitted_height(&ctx, 80, 4, 4), 1);
+    // Rows are left, but the plan would take them from the transcript.
+    assert_eq!(WorkingRow.fitted_height(&ctx, 80, 9, 4), 1);
+    assert_eq!(WorkingRow.fitted_height(&ctx, 80, 0, 0), 0);
+    let area = Rect::new(0, 0, 80, 1);
+    let mut buf = Buffer::empty(area);
+    WorkingRow.render(&ctx, area, &mut buf, &mut ViewState::new());
+    let row: String = (0..80).map(|x| buf[(x, 0)].symbol()).collect();
+    assert!(row.starts_with(" Plan 1/4 "), "{row:?}");
+    assert!(row.trim_end().ends_with(" · Fix the parser"), "{row:?}");
+}
+
+// ---- B650: progress bar, check-off flash, freeze ----
+
+fn steps_store(states: &[UiState]) -> Store {
+    let mut store = Store::new();
+    store.session.streaming = true;
+    store.session.footer.state.checklist = states
+        .iter()
+        .enumerate()
+        .map(|(n, state)| crate::protocol::ChecklistItem {
+            id: format!("T{n}"),
+            label: format!("Step {n}"),
+            state: state.clone(),
+            kind: crate::protocol::ChecklistKind::Step,
+            detail: None,
+            started_at: None,
+        })
+        .collect();
+    store
+}
+
+fn bar_text(ctx: &Ctx<'_>) -> String {
+    let items = tree::checklist_items(ctx);
+    tree::progress_bar(ctx, &items)
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect()
+}
+
+#[test]
+fn the_progress_bar_fills_with_done_steps_and_marks_the_active_one() {
+    let theme = theme();
+    let store = steps_store(&[
+        UiState::Done,
+        UiState::Done,
+        UiState::Running,
+        UiState::Pending,
+    ]);
+    let mut ctx = Ctx::new(&store, &theme, Instant::now(), 1000.0);
+    ctx.reduced_motion = true;
+    assert_eq!(bar_text(&ctx), "▰▰▰▰▰▱▱▱");
+    let items = tree::checklist_items(&ctx);
+    let spans = tree::progress_bar(&ctx, &items);
+    let success = theme.style(Token::Success).fg;
+    assert_eq!(
+        spans[3].style.fg, success,
+        "filled cells take the success colour"
+    );
+    assert_eq!(
+        spans[4].style.fg,
+        theme.style(Token::Running).fg,
+        "the active cell takes the running colour"
+    );
+    assert_eq!(
+        spans[5].style.fg,
+        theme.style(Token::Dim).fg,
+        "the rest is dim"
+    );
+}
+
+#[test]
+fn the_active_cell_pulses_between_beats_when_motion_is_on() {
+    let theme = theme();
+    let store = steps_store(&[UiState::Running, UiState::Pending]);
+    let at = |ms: f64| {
+        let ctx = Ctx::new(&store, &theme, Instant::now(), ms);
+        let items = tree::checklist_items(&ctx);
+        tree::progress_bar(&ctx, &items)[0].style.add_modifier
+    };
+    assert_ne!(at(0.0), at(600.0), "bright and dim halves differ");
+}
+
+#[test]
+fn a_step_turning_done_flashes_then_settles_to_the_done_style() {
+    let theme = theme();
+    let mut store = steps_store(&[UiState::Running, UiState::Pending]);
+    let area = Rect::new(0, 0, 40, 2);
+    let draw_at = |store: &Store, ms: f64| {
+        let ctx = Ctx::new(store, &theme, Instant::now(), ms);
+        let mut buf = Buffer::empty(area);
+        tree::render(&ctx, area, &mut buf);
+        (
+            buf[(1, 0)].clone(),
+            buf[(3, 0)].clone(),
+            tree::next_frame_in(&ctx),
+        )
+    };
+    let (mark, _, _) = draw_at(&store, 1000.0);
+    assert_eq!(mark.symbol(), "◐");
+    store.session.footer.state.checklist[0].state = UiState::Done;
+    let (mark, label, next) = draw_at(&store, 1100.0);
+    assert_eq!(mark.symbol(), "✓");
+    assert_eq!(mark.fg, theme.style(Token::Success).fg.unwrap_or_default());
+    assert!(
+        mark.modifier.contains(ratatui::style::Modifier::BOLD),
+        "bright at first"
+    );
+    assert_eq!(label.fg, theme.style(Token::Success).fg.unwrap_or_default());
+    assert!(
+        next.is_some_and(|wait| wait <= Duration::from_millis(50)),
+        "a frame is scheduled while it settles"
+    );
+    let (mark, _, _) = draw_at(&store, 1400.0);
+    assert!(
+        !mark.modifier.contains(ratatui::style::Modifier::BOLD),
+        "settling: not bold"
+    );
+    let (mark, label, next) = draw_at(&store, 1800.0);
+    assert_eq!(
+        label.fg,
+        theme.style(Token::Dim).fg.unwrap_or_default(),
+        "settled to the done label"
+    );
+    assert_eq!(mark.fg, theme.style(Token::Success).fg.unwrap_or_default());
+    assert!(next.is_none(), "no frame once settled: {next:?}");
+}
+
+#[test]
+fn reduced_motion_and_an_unfocused_terminal_freeze_the_dock() {
+    let theme = theme();
+    for freeze in ["reduced", "unfocused"] {
+        let mut store = steps_store(&[UiState::Running, UiState::Pending]);
+        let area = Rect::new(0, 0, 40, 2);
+        let paint = |store: &Store, ms: f64| {
+            let mut ctx = Ctx::new(store, &theme, Instant::now(), ms);
+            if freeze == "reduced" {
+                ctx.reduced_motion = true;
+            } else {
+                ctx.focused = false;
+            }
+            let mut buf = Buffer::empty(area);
+            tree::render(&ctx, area, &mut buf);
+            (buf, tree::next_frame_in(&ctx), bar_text(&ctx))
+        };
+        let (before, _, _) = paint(&store, 1000.0);
+        store.session.footer.state.checklist[0].state = UiState::Done;
+        let (flash, next, _) = paint(&store, 1100.0);
+        assert!(
+            next.is_none(),
+            "{freeze}: no wakeup for a flash or pulse: {next:?}"
+        );
+        assert!(
+            !flash[(1, 0)]
+                .modifier
+                .contains(ratatui::style::Modifier::BOLD),
+            "{freeze}: no flash"
+        );
+        assert_eq!(flash[(1, 0)].symbol(), "✓");
+        let (a, _, _) = paint(&store, 1000.0);
+        let (b, _, _) = paint(&store, 1500.0);
+        assert_eq!(a, b, "{freeze}: static across beats");
+        assert_eq!(before[(1, 0)].symbol(), "◐");
+    }
+}
+
+#[test]
+fn streaming_tool_call_and_stalled_cancel_indication_replace_generic_model_wait() {
+    let (mut store, now) = working_store(18);
+    store.status.working_message = Some("Waiting for model".to_string());
+    let snap: crate::protocol::HostFrame = serde_json::from_value(serde_json::json!({
+        "type": "snapshot",
+        "protocolVersion": 1,
+        "cursor": { "sessionId": "s1", "epoch": "e1", "sequence": 1 },
+        "at": 0,
+        "snapshot": {
+            "sessionId": "s1",
+            "streaming": true,
+            "steering": [],
+            "followUp": [],
+            "receipts": [],
+            "capabilities": ["prompt"],
+            "messages": [
+                { "id": "u1", "role": "user", "text": "fix it", "complete": true, "order": 1,
+                  "content": [{ "id": "bu", "type": "text", "text": "fix it" }] },
+                { "id": "a1", "role": "assistant", "text": "", "complete": false, "order": 2,
+                  "content": [{ "id": "bt", "type": "toolCall", "toolCallId": "tc1", "name": "edit",
+                                "arguments": { "path": "src/main.rs", "oldText": "a", "newText": "b" } }] }
+            ],
+            "tools": []
+        }
+    }))
+    .expect("snapshot");
+    crate::store::reduce(&mut store, crate::store::Action::Host(snap));
+    store.session.host_heard = Some(now);
+    let (rows, _) = draw(&store, now, 100, 400.0, true);
+    assert!(
+        rows[1].contains("Preparing edit") && rows[1].contains("tok"),
+        "expected live tool-call preparation instead of generic Waiting for model: {:?}",
+        rows[1]
+    );
 }

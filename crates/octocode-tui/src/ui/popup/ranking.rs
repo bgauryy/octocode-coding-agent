@@ -52,6 +52,16 @@ impl RankQuery {
                     top.push((index, path, dir, path.to_lowercase()));
                 }
             }
+            if top.is_empty() && count > 0 {
+                for index in 0..count {
+                    if index % 128 == 0 && cancelled.load(Ordering::Relaxed) {
+                        return None;
+                    }
+                    if let Some((path, dir)) = entry(index) {
+                        top.push((index, path, dir, path.to_lowercase()));
+                    }
+                }
+            }
             let compare = |a: &(usize, &str, bool, String), b: &(usize, &str, bool, String)| {
                 b.2.cmp(&a.2)
                     .then_with(|| a.3.cmp(&b.3))
@@ -185,7 +195,9 @@ impl Ranking {
                     self.ready = Some((input.clone(), rows.clone()));
                     return Ok(rows);
                 }
-                Err(TryRecvError::Empty) if input.range.len() > INLINE_LIMIT => {
+                Err(TryRecvError::Empty)
+                    if !input.query.is_empty() && input.range.len() > INLINE_LIMIT =>
+                {
                     return Err(RankStatus::Pending);
                 }
                 Err(TryRecvError::Empty) => {}
@@ -196,7 +208,7 @@ impl Ranking {
                 _ => self.running = None,
             }
         }
-        if input.range.len() <= INLINE_LIMIT {
+        if input.query.is_empty() || input.range.len() <= INLINE_LIMIT {
             let (rows, next) = input
                 .rank(narrow, &AtomicBool::new(false))
                 .ok_or(RankStatus::Failed)?;

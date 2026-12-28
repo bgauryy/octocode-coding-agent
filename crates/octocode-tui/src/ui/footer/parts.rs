@@ -10,7 +10,6 @@ use ratatui::text::Span;
 
 use crate::protocol::{ActivityLight, FooterState, LightTone, PermissionChip, UiState};
 use crate::text::{format_tokens, js_round, truncate};
-use crate::theme::effects::LightOptions;
 use crate::theme::{Theme, Token, glyphs};
 
 use super::fit::{Part, Spans};
@@ -20,21 +19,17 @@ pub mod priority {
     pub const HOOKS: u16 = 32;
     pub const ACTIONS: u16 = 34;
     pub const TEAM: u16 = 44;
-    pub const BREAKDOWN: u16 = 50;
     pub const WHERE_ELIDE: u16 = 51;
     pub const CHIP_WORD: u16 = 52;
     pub const CTX_WINDOW: u16 = 54;
     pub const CHIP_KEY: u16 = 56;
-    pub const CTX_BAR: u16 = 58;
     pub const QUOTA: u16 = 60;
-    pub const TOKENS: u16 = 62;
     /// Active agents + background bash survive past low-signal chrome (`permission:`, `shift+tab`, `of 271k`, token breakdown).
     pub const RUNNING_COLLAPSE: u16 = 64;
-    /// At 50 % and over the gauge holds until the health zone's floor.
-    pub const CTX_BAR_HALF: u16 = 69;
-    pub const CACHED: u16 = 74;
     pub const QUOTA_SHORT: u16 = 86;
     pub const WHERE_BASENAME: u16 = 88;
+    pub const TOKENS: u16 = 89;
+    pub const CACHED: u16 = 90;
     pub const WAKE_RETRY: u16 = 90;
     pub const QUEUED: u16 = 91;
     pub const RUNNING_FLOOR: u16 = 92;
@@ -48,8 +43,6 @@ pub mod priority {
     pub const CTX_ALARM: u16 = 99;
 }
 
-/// Gauge cells.
-const BAR_CELLS: usize = 8;
 /// `QUOTA_ALARM`: a plan window from here turns red.
 const QUOTA_ALARM: f64 = 0.9;
 
@@ -58,14 +51,8 @@ pub struct Paint<'a> {
     pub theme: &'a Theme,
     /// `host.settings.screenReader`.
     pub screen_reader: bool,
-    /// Whether decoration animates (not reduced motion; without focus it steps slower but still moves).
-    pub animate: bool,
-    /// Whether the terminal currently holds focus (`500 ms` unfocused step vs `120 ms` focused step).
-    pub focused: bool,
     /// The wall clock (ms since the epoch): the decoration clock and the quota's `now`.
     pub wall_ms: f64,
-    /// Wall clock (ms) when a `done` activity light settled in (drives `flashMs` dimming).
-    pub done_since_ms: Option<f64>,
 }
 
 impl Paint<'_> {
@@ -207,7 +194,12 @@ pub fn chip_part(paint: &Paint<'_>, chip: Option<&PermissionChip>) -> Part {
     } else {
         format!("{} ", chip.icon)
     };
-    let label = format!("{icon}permission: {}", chip.mode);
+    // The icon and its tone say what the word is about; a screen reader gets the word.
+    let label = if paint.screen_reader {
+        format!("{icon}permission: {}", chip.mode)
+    } else {
+        format!("{icon}{}", chip.mode)
+    };
     // The wire's short label is optional. Its absence must not erase the mode during width fitting.
     let short = if chip.short.is_empty() {
         format!("{icon}{}", chip.mode)
@@ -235,20 +227,20 @@ pub fn usage_percent(percent: f64) -> String {
     }
 }
 
-/// An 8-cell gauge of the window and its colour: green under half, yellow after, red above `alarm_at`, judged on the
-/// rounded percent the label shows.
-pub fn context_bar(percent: f64, alarm_at: f64) -> (String, Token) {
+/// Percentage points before the compaction point where the context figure starts to warn.
+const CTX_WARN_POINTS: f64 = 10.0;
+
+/// The colour of the context figure, judged on the rounded percent the label shows: quiet until it is
+/// [`CTX_WARN_POINTS`] from `alarm_at`, then a warning, then an error.
+pub fn context_token(percent: f64, alarm_at: f64) -> Token {
     let shown = js_round(percent);
-    let (full, empty) = crate::ui::widgets::bar::split(percent, BAR_CELLS);
-    let bar = format!("{full}{empty}");
-    let token = if shown > alarm_at {
+    if shown >= alarm_at {
         Token::Error
-    } else if shown >= 50.0 {
+    } else if shown >= alarm_at - CTX_WARN_POINTS {
         Token::Warning
     } else {
-        Token::Success
-    };
-    (bar, token)
+        Token::Muted
+    }
 }
 
 /// The prompt tokens that were not read from cache.
@@ -256,8 +248,8 @@ fn new_prompt_tokens(input: u64, cache_read: u64) -> u64 {
     input.saturating_sub(cache_read)
 }
 
-/// Zone H: `ctx ▰▰▱▱▱▱▱▱ 34% of 271k`, the tokens spent (new prompt plus output) and the cached share.
-pub fn health_parts(paint: &Paint<'_>, state: &FooterState) -> Vec<Part> {
+/// `ctx 34% of 271k`, then `ctx 34%`: how full the window is.
+pub fn context_part(paint: &Paint<'_>, state: &FooterState) -> Part {
     let mut ctx_part = Part::empty(priority::CTX_WINDOW)
         .floor(priority::CTX_FLOOR)
         .keep()
@@ -271,34 +263,15 @@ pub fn health_parts(paint: &Paint<'_>, state: &FooterState) -> Vec<Part> {
             ctx_part.text = vec![label.clone(), sp(), unknown.clone()];
             ctx_part.short = Some(vec![label, sp(), unknown]);
         } else if let Some(percent) = context.percent {
-            let shown = js_round(percent);
-            let (bar, token) =
-                context_bar(percent, state.context_alarm_at.unwrap_or(f64::INFINITY));
+            let token = context_token(percent, state.context_alarm_at.unwrap_or(f64::INFINITY));
             let figure = paint.span(token, usage_percent(percent));
-            let gauge: Spans = if paint.screen_reader {
-                vec![paint.span(Token::Muted, "context"), sp(), figure.clone()]
+            let word = if paint.screen_reader {
+                paint.span(Token::Muted, "context")
             } else {
-                vec![
-                    label.clone(),
-                    sp(),
-                    paint.span(token, bar),
-                    sp(),
-                    figure.clone(),
-                ]
+                label
             };
-            let mut text = gauge.clone();
-            text.push(sp());
-            text.push(window);
-            ctx_part.text = text;
-            ctx_part.middle = Some(gauge);
-            ctx_part.short = Some(vec![label, sp(), figure]);
-            ctx_part.later = Some(if token == Token::Error {
-                priority::CTX_ALARM
-            } else if shown >= 50.0 {
-                priority::CTX_BAR_HALF
-            } else {
-                priority::CTX_BAR
-            });
+            ctx_part.text = vec![word.clone(), sp(), figure.clone(), sp(), window];
+            ctx_part.short = Some(vec![word, sp(), figure]);
             if token == Token::Error {
                 ctx_part.floor = Some(priority::CTX_ALARM);
             }
@@ -308,40 +281,37 @@ pub fn health_parts(paint: &Paint<'_>, state: &FooterState) -> Vec<Part> {
             ctx_part.short = Some(vec![label, sp(), unknown]);
         }
     }
+    ctx_part
+}
+
+/// The tokens spent (new prompt plus output) and the cached share, which end line 2 at every width that holds them.
+/// `/status` splits the tokens.
+pub fn spend_parts(paint: &Paint<'_>, state: &FooterState) -> Vec<Part> {
     let (input, cache_read, output) = combined_tokens(state);
     let fresh = new_prompt_tokens(input, cache_read);
     let spent = fresh + output;
     let tokens_part = if spent > 0 {
-        let tokens = paint.span(Token::Muted, format!("{} tok", format_tokens(spent)));
-        let breakdown = paint.span(
-            Token::Dim,
-            format!(
-                "({}{} {}{})",
-                glyphs::set().arrow_up,
-                format_tokens(fresh),
-                glyphs::set().arrow_down,
-                format_tokens(output)
-            ),
-        );
+        let figure = format_tokens(spent);
         Part::new(
-            vec![tokens.clone(), Span::raw(" "), breakdown],
-            priority::BREAKDOWN,
+            vec![paint.span(Token::Muted, format!("{figure} tok"))],
+            priority::TOKENS,
         )
-        .later(priority::TOKENS)
-        .details()
-        .short(vec![tokens])
+        .short(vec![paint.span(Token::Muted, figure)])
+        .keep()
+        .whole()
     } else {
-        Part::empty(priority::BREAKDOWN)
+        Part::empty(priority::TOKENS)
     };
     let cached_part = match live_cached_percent(cache_read, input).or(state.cached_percent) {
         Some(rate) => Part::new(
             vec![paint.span(Token::Muted, format!("{rate}% cached"))],
             priority::CACHED,
         )
-        .details(),
+        .keep()
+        .whole(),
         None => Part::empty(priority::CACHED),
     };
-    vec![ctx_part, tokens_part, cached_part]
+    vec![tokens_part, cached_part]
 }
 
 /// Combined `(input, cache_read, output)` across `state.usage` and live descendants that have not reported yet
@@ -551,19 +521,10 @@ pub fn sigma_spans(paint: &Paint<'_>, state: &FooterState) -> Option<Spans> {
     })
 }
 
-/// The light of an activity (`stateLight`): its glyph in its colour; the running light ramps while animating
-/// (one decoration clock: reduced motion and focus freeze it).
+/// The light of an activity (`stateLight`): its glyph in its colour, always still. Only the live task dock above the
+/// composer animates.
 pub fn light_span(paint: &Paint<'_>, state: &UiState) -> Span<'static> {
-    let options = LightOptions {
-        now_ms: paint.wall_ms,
-        since_ms: if *state == UiState::Done {
-            paint.done_since_ms
-        } else {
-            None
-        },
-        reduced_motion: !paint.animate || !paint.focused,
-    };
-    crate::ui::design::state_light_for(paint.theme, state, options, paint.focused)
+    crate::ui::design::state_light_static(paint.theme, state)
 }
 
 /// The word of an activity light: loud only when it asks for the user or reports a failure.
@@ -600,7 +561,14 @@ fn truncate_model_with_effort(stem: &str, effort: Option<&str>, budget: usize) -
     truncate(&full, budget).into_owned()
 }
 
-/// The identity part: `◐ needs you · model:effort`, then `◐ model:effort`, then the cut model.
+/// Whether the footer says the session's state: only where it asks for something. The editor's border says that it works,
+/// and idle needs no word.
+pub(super) fn light_shows(light: &ActivityLight) -> bool {
+    !matches!(light.tone, LightTone::Idle | LightTone::Working)
+}
+
+/// The identity part: `model:effort`, then the cut model; `◇ needs you · model:effort`, then `◇ model:effort` while the
+/// session's state shows ([`light_shows`]).
 pub fn identity_part(
     paint: &Paint<'_>,
     state: &FooterState,
@@ -613,21 +581,38 @@ pub fn identity_part(
         .as_deref()
         .filter(|level| !level.is_empty())
         .map(|level| plain_row(&format!(":{level}")));
+    let effort_token = state
+        .thinking
+        .as_deref()
+        .and_then(|level| Token::for_thinking_level(&crate::protocol::ThinkingLevel::parse(level)))
+        .unwrap_or(Token::Muted);
     let model = match &effort {
         Some(suffix) => format!("{stem}{suffix}"),
         None => stem.clone(),
     };
     let short_model =
         truncate_model_with_effort(&stem, effort.as_deref(), usize::from(width / 3).max(1));
-    let word: Spans = if light.tone == LightTone::Idle {
-        Spans::new()
+    let (light, word): (Spans, Spans) = if light_shows(light) {
+        (
+            vec![light_span(paint, &light.state), Span::raw(" ")],
+            vec![activity_word(paint, light), paint.dot()],
+        )
     } else {
-        vec![activity_word(paint, light), paint.dot()]
+        (Spans::new(), Spans::new())
     };
-    let light: Spans = vec![light_span(paint, &light.state), Span::raw(" ")];
     let with = |parts: &[&Spans], tail: String| -> Spans {
         let mut spans: Spans = parts.iter().flat_map(|part| part.iter().cloned()).collect();
-        spans.push(paint.span(Token::Accent, tail));
+        // The effort keeps its level's colour beside its word; a name cut before the suffix is all one tone.
+        let split = effort
+            .as_deref()
+            .and_then(|suffix| tail.strip_suffix(suffix).map(|stem| (stem, suffix)));
+        match split {
+            Some((stem, suffix)) => {
+                spans.push(paint.span(Token::Muted, stem));
+                spans.push(paint.span(effort_token, suffix));
+            }
+            None => spans.push(paint.span(Token::Muted, tail)),
+        }
         spans
     };
     let has_word = !word.is_empty();
@@ -659,10 +644,7 @@ mod tests {
         Paint {
             theme,
             screen_reader: false,
-            animate: false,
-            focused: true,
             wall_ms: 1_000.0,
-            done_since_ms: None,
         }
     }
 
@@ -706,12 +688,14 @@ mod tests {
     }
 
     #[test]
-    fn gauge_colours_follow_the_alarm_point() {
-        assert_eq!(context_bar(40.0, 81.0).1, Token::Success);
-        assert_eq!(context_bar(50.0, 81.0).1, Token::Warning);
-        assert_eq!(context_bar(82.0, 81.0).1, Token::Error);
-        // Without the host's alarm point the gauge never reddens by itself.
-        assert_eq!(context_bar(99.0, f64::INFINITY).1, Token::Warning);
+    fn context_colours_follow_the_alarm_point() {
+        assert_eq!(context_token(65.0, 81.0), Token::Muted);
+        assert_eq!(context_token(70.0, 81.0), Token::Muted);
+        assert_eq!(context_token(71.0, 81.0), Token::Warning);
+        assert_eq!(context_token(80.4, 81.0), Token::Warning);
+        assert_eq!(context_token(81.0, 81.0), Token::Error);
+        // Without the host's alarm point nothing says when it matters, so the figure raises no alarm by itself.
+        assert_eq!(context_token(99.0, f64::INFINITY), Token::Muted);
     }
 
     #[test]
@@ -726,25 +710,21 @@ mod tests {
             }),
             ..FooterState::default()
         };
-        let parts = health_parts(&paint, &state);
-        assert_eq!(plain(&parts[0].text), "ctx ▰▰▰▱▱▱▱▱ 34% of 271k");
-        assert_eq!(plain(parts[0].middle.as_ref().unwrap()), "ctx ▰▰▰▱▱▱▱▱ 34%");
-        assert_eq!(plain(parts[0].short.as_ref().unwrap()), "ctx 34%");
+        let part = context_part(&paint, &state);
+        assert_eq!(plain(&part.text), "ctx 34% of 271k");
+        assert_eq!(plain(part.short.as_ref().unwrap()), "ctx 34%");
         state.context = Some(FooterContext {
             percent: None,
             window: 271_000,
             compact_at: None,
         });
-        assert_eq!(
-            plain(&health_parts(&paint, &state)[0].text),
-            "ctx ? of 271k"
-        );
+        assert_eq!(plain(&context_part(&paint, &state).text), "ctx ? of 271k");
         state.context = Some(FooterContext {
             percent: Some(10.0),
             window: 0,
             compact_at: None,
         });
-        assert_eq!(plain(&health_parts(&paint, &state)[0].text), "ctx ?");
+        assert_eq!(plain(&context_part(&paint, &state).text), "ctx ?");
         let reader = Paint {
             screen_reader: true,
             ..paint
@@ -755,7 +735,7 @@ mod tests {
             compact_at: None,
         });
         assert_eq!(
-            plain(&health_parts(&reader, &state)[0].text),
+            plain(&context_part(&reader, &state).text),
             "context 34% of 271k"
         );
     }
@@ -774,12 +754,12 @@ mod tests {
             cached_percent: Some(67),
             ..FooterState::default()
         };
-        let parts = health_parts(&paint, &state);
-        assert_eq!(plain(&parts[1].text), "49k tok (↑40k ↓9k)");
-        assert_eq!(plain(parts[1].short.as_ref().unwrap()), "49k tok");
-        assert_eq!(plain(&parts[2].text), "67% cached");
-        let none = health_parts(&paint, &FooterState::default());
-        assert!(none[1].is_empty() && none[2].is_empty());
+        let parts = spend_parts(&paint, &state);
+        assert_eq!(plain(&parts[0].text), "49k tok");
+        assert_eq!(plain(parts[0].short.as_ref().unwrap()), "49k");
+        assert_eq!(plain(&parts[1].text), "67% cached");
+        let none = spend_parts(&paint, &FooterState::default());
+        assert!(none[0].is_empty() && none[1].is_empty());
 
         let with_live = FooterState {
             usage: TokenTotals {
@@ -821,9 +801,9 @@ mod tests {
             ..FooterState::default()
         };
         // Main (50k fresh + 10k out) + active-1 (10k fresh + 5k out) = 75k tok (↑60k ↓15k), 140k/200k = 70% cached.
-        let combined = health_parts(&paint, &with_live);
-        assert_eq!(plain(&combined[1].text), "75k tok (↑60k ↓15k)");
-        assert_eq!(plain(&combined[2].text), "70% cached");
+        let combined = spend_parts(&paint, &with_live);
+        assert_eq!(plain(&combined[0].text), "75k tok");
+        assert_eq!(plain(&combined[1].text), "70% cached");
     }
 
     #[test]
@@ -926,8 +906,16 @@ mod tests {
             label: "idle".to_string(),
         };
         let part = identity_part(&paint, &FooterState::default(), &idle, 90);
-        assert_eq!(plain(&part.text), "○ no model");
+        assert_eq!(plain(&part.text), "no model");
         assert_eq!(part.priority, 94);
+        // The editor's border says that the session works.
+        let working = ActivityLight {
+            tone: LightTone::Working,
+            state: UiState::Running,
+            label: "working".to_string(),
+        };
+        let part = identity_part(&paint, &state, &working, 90);
+        assert_eq!(plain(&part.text), "claude-sonnet:high");
     }
 
     #[test]
@@ -943,8 +931,15 @@ mod tests {
             tone: "warning".to_string(),
         };
         let part = chip_part(&paint, Some(&chip));
-        assert_eq!(plain(&part.text), "⏵⏵ permission: full · shift+tab");
-        assert_eq!(plain(part.middle.as_ref().unwrap()), "⏵⏵ full · shift+tab");
+        assert_eq!(plain(&part.text), "⏵⏵ full · shift+tab");
+        let reader = Paint {
+            screen_reader: true,
+            ..self::paint(&theme)
+        };
+        assert_eq!(
+            plain(&chip_part(&reader, Some(&chip)).text),
+            "⏵⏵ permission: full · shift+tab"
+        );
         assert_eq!(plain(part.short.as_ref().unwrap()), "⏵⏵ full");
         assert!(chip_part(&paint, None).is_empty());
     }
@@ -959,7 +954,7 @@ mod tests {
     }
 
     #[test]
-    fn narrow_identity_preserves_effort_suffix_and_cached_outranks_ctx_bar_half() {
+    fn narrow_identity_preserves_the_effort_suffix() {
         let theme = theme();
         let paint = paint(&theme);
         let state = FooterState {
@@ -980,6 +975,5 @@ mod tests {
             "expected :high preserved: {short}"
         );
         assert!(short.contains('…'), "expected truncated stem: {short}");
-        const { assert!(priority::CACHED > priority::CTX_BAR_HALF) };
     }
 }

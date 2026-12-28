@@ -185,7 +185,19 @@ export interface ShellParseInput {
 	env?: { names: string[]; cdPath: boolean };
 }
 
+/** What an `rm` may not take: the home folder, the session's workspace, and the agent's own worktree, which it may clear. */
+export interface RmGuardFacts {
+	readonly home: string;
+	readonly workspace?: string;
+	readonly ownWorktree?: string;
+}
+
 export interface RustCoreNapiAddon {
+	/**
+	 * Why a recursive `rm` with these words is refused (`crates/octocode-core-napi/src/rm_guard.rs`); null when it may run.
+	 * `operand` is absent when the words together are all the visible entries of `root`.
+	 */
+	rmRefusal(operands: readonly Buffer[], facts: RmGuardFacts): { operand?: number | null; root: string } | null;
 	version(): string;
 	/** `onDisk` keeps display assets in files of a private temporary folder instead of memory. */
 	ApplicationProjection: new (sessionId: string, epoch: string, onDisk: boolean) => ApplicationProjection;

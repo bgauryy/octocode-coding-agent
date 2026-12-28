@@ -7,7 +7,7 @@ import { timerTool } from "../../../src/octocode/native/tools/notify/tool.ts";
 import type { ConditionDeps } from "../../../src/octocode/timer/conditions/types.ts";
 import { tmp } from "../helpers.ts";
 
-function setup() {
+function setup(knownAgent?: (name: string) => boolean) {
 	const root = tmp();
 	const agent = openDatabase({
 		file: path.join(root, "workspaces.db"),
@@ -23,6 +23,7 @@ function setup() {
 		now: () => Date.UTC(2026, 10, 6, 12),
 		deps: { agentEnd: () => undefined, item: () => ({}) } as unknown as ConditionDeps,
 		children: () => ["a-1", "b-1"],
+		...(knownAgent ? { knownAgent } : {}),
 		jobs: () => [{ id: "bash-7", pid: 4242, log: "/tmp/x.log", command: "yarn run build" }],
 		implicit: () => "",
 		checkRefusal: async () => undefined,
@@ -76,7 +77,8 @@ describe("notify: the natural call works", () => {
 		// The description names each event's filter keys instead of carrying a worked example.
 		expect(description).toContain("agent.ended agent");
 		expect(description.match(/Example:/g) ?? []).toHaveLength(0);
-		expect(description).not.toContain("job");
+		// No `job` filter key: jobs and children wake the session unasked, which the description says in the plural.
+		expect(description).not.toMatch(/\bjob\b/);
 	});
 
 	it("names the exact call for agent.ended without an agent when several run", async () => {
@@ -86,6 +88,20 @@ describe("notify: the natural call works", () => {
 				/filter: \{ agent: "a-1" \}/,
 			);
 			expect(t.active()).toBe(0);
+		} finally {
+			t.close();
+		}
+	});
+
+	it("refuses to wait for an agent nobody knows, which would never end, and takes a running child or a known peer", async () => {
+		const t = setup((name) => name === "peer-1");
+		const on = (agent: string) => t.run({ op: "on", event: "agent.ended", filter: { agent }, reason: "r" });
+		try {
+			await expect(on("none")).rejects.toThrow(/No agent none .*a-1, b-1.*Nothing was set/);
+			expect(t.active()).toBe(0);
+			await on("a-1");
+			await on("peer-1");
+			expect(t.active()).toBe(2);
 		} finally {
 			t.close();
 		}

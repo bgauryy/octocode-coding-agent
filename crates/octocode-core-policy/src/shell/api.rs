@@ -4,7 +4,7 @@
 use super::clearable::clearable_bash;
 use super::commands::parsed_shell;
 use super::cwd::{followable_cd_target, joining_cd};
-use super::destructive::{catastrophic_reason, expand_home};
+use super::destructive::{danger_of, expand_home};
 use super::environment::with_environment;
 use super::landing::git_landings;
 use super::mutation::{ShellMutation, shell_mutation};
@@ -161,6 +161,9 @@ fn mutation_json(found: &ShellMutation) -> Value {
     if let Some(because) = &found.uncertain_because {
         out.insert("uncertainBecause".into(), json!(because));
     }
+    if !found.unplaced_writes.is_empty() {
+        out.insert("unplacedWrites".into(), json!(found.unplaced_writes));
+    }
     if found.after_directory_change {
         out.insert("afterDirectoryChange".into(), json!(true));
     }
@@ -215,12 +218,16 @@ pub fn shell_parse(kind: &str, input_json: &str) -> Result<String, String> {
                 .home
                 .as_deref()
                 .ok_or("shellParse catastrophic needs home")?;
-            json!(catastrophic_reason(
-                command,
-                input.cwd.as_deref(),
-                home,
-                input.own.as_deref()
-            ))
+            json!(
+                danger_of(
+                    command,
+                    input.cwd.as_deref(),
+                    home,
+                    input.own.as_deref(),
+                    None,
+                )
+                .map(|danger| danger.why)
+            )
         }
         "expandHome" => {
             let home = input

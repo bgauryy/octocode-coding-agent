@@ -4,7 +4,7 @@ Use these headings in order:
 [Current goals and reasons; relevant earlier goals]
 
 {{constraintsHeading}}
-- [User limits, prohibitions, preferences, requirements and scoped approvals in force; or "(none)"]
+- [User limits, prohibitions, preferences and scoped approvals in force; or "(none)"]
 
 ## Progress
 ### Done
@@ -23,7 +23,7 @@ Use these headings in order:
 - [Open errors; resolved failures' lesson and evidence; user corrections]
 
 {{stoppedHeading}}
-- [Latest request, exact paths, last action and next step. Exclude this summary request; never start tangential work.]
+- [Latest request, exact paths, last action and next step; never start tangential work.]
 
 ## Critical Context
 - [Needed data, examples or references; or "(none)"]
@@ -31,4 +31,4 @@ Use these headings in order:
 {{tldrHeading}}
 One or two lines on what happened, then "{{topicsLabel}} " with 3 to 8 comma-separated history keywords.
 
-Be concise; keep paths, symbols, commands, error strings, URLs and ids exact.
+Be concise; keep symbols, error strings and URLs exact too.

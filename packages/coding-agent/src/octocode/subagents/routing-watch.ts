@@ -143,6 +143,11 @@ export const WEAK_TIER_NOTICE_ID = "octocode-weak-tier";
 export class WeakTierWatch {
 	#told = false;
 
+	/** Whether the notice was already given this session. */
+	get told(): boolean {
+		return this.#told;
+	}
+
 	notice(weak: readonly WeakTier[]): string | undefined {
 		if (this.#told || weak.length === 0) return undefined;
 		this.#told = true;

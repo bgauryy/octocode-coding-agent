@@ -20,7 +20,7 @@ export function canonicalSources(anchors: readonly string[], cwd?: string): stri
 			continue;
 		}
 		const fileAnchor = cwd
-			? normalizeWorkspaceFileAnchor(text, cwd)
+			? normalizeWorkspaceFileAnchor(text, cwd, { allowDirectory: true })
 			: (() => {
 					const parsed = parseFileAnchor(text);
 					return parsed ? formatFileAnchor(parsed) : undefined;

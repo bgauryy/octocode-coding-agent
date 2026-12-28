@@ -5,8 +5,14 @@ import { fileChanges } from "../../tool-input/file-input.ts";
 import type { HookHandler } from "../contracts.ts";
 import { isChangeTool } from "../../../core/tools/tool-names.ts";
 
-/** Events where Claude Code evaluates a handler's `if` (it also lists PermissionDenied, which this runtime does not emit). */
-export const IF_EVENTS: readonly string[] = ["PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest"];
+/** Events where Claude Code evaluates a handler's `if`: those that carry a tool call. */
+export const IF_EVENTS: readonly string[] = [
+	"PreToolUse",
+	"PostToolUse",
+	"PostToolUseFailure",
+	"PermissionRequest",
+	"PermissionDenied",
+];
 
 const parsed = new Map<string, SourcePolicy | undefined>();
 

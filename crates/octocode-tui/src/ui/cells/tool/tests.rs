@@ -51,6 +51,52 @@ fn render(cell: &Cell, width: u16) -> Rendered {
     render_with(cell, width, 0.0, |_| {})
 }
 
+/// A header row of a card `width` cells wide: `left`, then `time` ending at the card's right edge.
+fn timed(left: &str, time: &str, width: usize) -> String {
+    let gap = width - 1 - str_width(left) - str_width(time);
+    assert!(gap >= 2, "no gap before the time");
+    format!("{left}{}{time}", " ".repeat(gap))
+}
+
+#[test]
+fn the_header_is_a_bold_name_its_arguments_and_a_right_hand_time() {
+    let cell = cell_of(bash_tool(json!({})));
+    for width in [120u16, 80, 40] {
+        let row = &render(&cell, width).rows[0];
+        assert!(row.starts_with(" ● Bash cargo test"), "{width}: {row:?}");
+        assert!(row.ends_with("  3.4s"), "{width}: {row:?}");
+        assert_eq!(
+            crate::text::str_width(row),
+            usize::from(width) - 1,
+            "{width}: {row:?}"
+        );
+    }
+    let heard = render_with(&cell, 80, 0.0, |store| {
+        store.session.meta.settings.screen_reader = true;
+    });
+    assert!(
+        !heard.rows[0].trim_start().contains("  "),
+        "{:?}",
+        heard.rows[0]
+    );
+}
+
+#[test]
+fn a_long_path_keeps_its_file_name_and_the_time_its_gap() {
+    let mut tool = bash_tool(json!({}));
+    tool["display"]["title"] = json!("Read");
+    tool["display"]["summary"] = json!("crates/octocode-tui/src/ui/cells/tool/header.rs");
+    tool["display"]["meta"] = json!([]);
+    let row = render(&cell_of(tool), 40).rows.remove(0);
+    assert!(row.starts_with(" ● Read …"), "{row:?}");
+    assert!(row.ends_with("tool/header.rs  3.4s"), "{row:?}");
+    let mut long = bash_tool(json!({}));
+    long["display"]["summary"] = json!("cargo test --release -p octocode-tui --bin octocode-tui");
+    let row = render(&cell_of(long), 40).rows.remove(0);
+    assert!(row.starts_with(" ● Bash cargo test --release"), "{row:?}");
+    assert!(row.ends_with("…  3.4s"), "{row:?}");
+}
+
 fn open(mut cell: Cell) -> Cell {
     cell.toggled = true;
     cell
@@ -80,8 +126,8 @@ fn success_with_a_summary_closes_to_the_summary_and_a_hint() {
     assert_eq!(
         rendered.rows,
         vec![
-            " ● Bash(cargo test) · timeout 60s · 3.4s",
-            "   ⎿  42 passed (ctrl+o or click to expand)",
+            timed(" ● Bash cargo test · timeout 60s", "3.4s", 80).as_str(),
+            "   ⎿ 42 passed ▸",
         ]
     );
 }
@@ -92,11 +138,11 @@ fn expanded_success_hangs_the_body_under_the_gutter() {
     assert_eq!(
         rendered.rows,
         vec![
-            " ● Bash(cargo test) · timeout 60s · 3.4s",
-            "   ⎿  42 passed",
-            "      running 42 tests",
-            "      ...",
-            "      test result: ok",
+            timed(" ● Bash cargo test · timeout 60s", "3.4s", 80).as_str(),
+            "   ⎿ 42 passed",
+            "     running 42 tests",
+            "     ...",
+            "     test result: ok",
         ]
     );
 }
@@ -105,7 +151,7 @@ fn expanded_success_hangs_the_body_under_the_gutter() {
 fn hint_names_only_what_works() {
     let cell = cell_of(bash_tool(json!({})));
     let no_mouse = render_with(&cell, 80, 0.0, |store| store.app.mouse_capture = false);
-    assert_eq!(no_mouse.rows[1], "   ⎿  42 passed (ctrl+o to expand)");
+    assert_eq!(no_mouse.rows[1], "   ⎿ 42 passed (ctrl+o to expand)");
 }
 
 #[test]
@@ -120,20 +166,17 @@ fn failure_shows_five_tail_lines_with_an_earlier_count() {
         }
     }));
     let rows = render(&cell_of(tool), 80).rows;
-    assert_eq!(rows[0], " ✗ Bash(make) · 3.4s");
-    assert_eq!(rows[1], "   ⎿  Error: exit 2");
-    assert!(
-        rows[2].contains("… +15 earlier lines (ctrl+o or click to expand)"),
-        "{rows:?}"
-    );
+    assert_eq!(rows[0], timed(" ✗ Bash make", "3.4s", 80));
+    assert_eq!(rows[1], "   ⎿ Error: exit 2");
+    assert!(rows[2].contains("… +15 earlier lines ▸"), "{rows:?}");
     assert_eq!(
         &rows[3..],
         &[
-            "      line 16",
-            "      line 17",
-            "      line 18",
-            "      line 19",
-            "      line 20",
+            "     line 16",
+            "     line 17",
+            "     line 18",
+            "     line 19",
+            "     line 20",
         ]
     );
 }
@@ -149,8 +192,8 @@ fn short_failure_shows_the_whole_body() {
     }));
     let rows = render(&cell_of(tool), 80).rows;
     assert_eq!(rows.len(), 1 + 1 + 8, "{rows:?}");
-    assert_eq!(rows[1], "   ⎿  failed to run");
-    assert!(!rows.iter().any(|row| row.contains("to expand")));
+    assert_eq!(rows[1], "   ⎿ failed to run");
+    assert!(!rows.iter().any(|row| row.contains('▸')));
 }
 
 #[test]
@@ -159,13 +202,13 @@ fn without_a_summary_one_output_line_shows_and_many_fold() {
         "toolCallId": "t2", "toolName": "read", "status": "completed", "text": "",
         "display": { "title": "Read", "summary": "a.txt", "blocks": [{ "type": "output", "text": "only line" }] }
     });
-    assert_eq!(render(&cell_of(one), 60).rows[1], "   ⎿  only line");
+    assert_eq!(render(&cell_of(one), 60).rows[1], "   ⎿ only line");
     let many = json!({
         "toolCallId": "t3", "toolName": "read", "status": "completed", "text": "",
         "display": { "title": "Read", "blocks": [{ "type": "output", "text": "a\nb\nc" }] }
     });
     let rows = render(&cell_of(many), 60).rows;
-    assert_eq!(rows[1], "   ⎿  … +3 earlier lines (ctrl+o)");
+    assert_eq!(rows[1], "   ⎿ … +3 earlier lines ▸");
     assert_eq!(rows.len(), 2);
 }
 
@@ -176,8 +219,8 @@ fn stopped_calls_use_the_stopped_light_and_drop_the_error_prefix() {
         "display": { "title": "Bash", "summary": "sleep 99", "outcome": { "text": "Error: aborted", "tone": "error", "stopped": true }, "blocks": [] }
     });
     let rows = render(&cell_of(tool), 60).rows;
-    assert_eq!(rows[0], " ⊘ Bash(sleep 99)");
-    assert_eq!(rows[1], "   ⎿  aborted");
+    assert_eq!(rows[0], " ⊘ Bash sleep 99");
+    assert_eq!(rows[1], "   ⎿ aborted");
 }
 
 /// A stopped call's summary is painted in the stopped state colour (muted), never the failure red.
@@ -196,9 +239,9 @@ fn a_stopped_summary_uses_the_stopped_colour_not_the_error_colour() {
         .unwrap_or_else(|| panic!("no summary span: {line:?}"));
     assert_eq!(
         summary.style.fg,
-        theme.style(design::state_token(&UiState::Stopped)).fg
+        theme.style(state_token(&UiState::Stopped)).fg
     );
-    assert_eq!(design::state_token(&UiState::Stopped), Token::Muted);
+    assert_eq!(state_token(&UiState::Stopped), Token::Muted);
     assert_ne!(summary.style.fg, theme.style(Token::Error).fg);
 }
 
@@ -210,13 +253,16 @@ fn running_light_clock_and_waiting() {
     });
     let rows = render_with(&cell_of(running.clone()), 60, 4300.0, |_| {}).rows;
     // 4300 ms is phase step 39 of the 120 ms circle: the fourth frame.
-    assert_eq!(rows[0], " ◒ Bash(npm test) · 3.3s");
+    assert_eq!(rows[0], timed(" ◒ Bash npm test", "3.3s", 60));
     assert_eq!(rows.len(), 1);
     let waiting = json!({
         "toolCallId": "t6", "toolName": "bash", "status": "running", "text": "",
         "display": { "title": "Bash", "blocks": [] }
     });
-    assert_eq!(render(&cell_of(waiting), 60).rows[0], " ◇ Bash · waiting");
+    assert_eq!(
+        render(&cell_of(waiting), 60).rows[0],
+        timed(" ◇ Bash", "waiting", 60)
+    );
 }
 
 #[test]
@@ -224,24 +270,27 @@ fn fast_calls_show_no_duration_and_waits_follow_the_time() {
     let fast = bash_tool(json!({ "durationMs": 400.0 }));
     assert_eq!(
         render(&cell_of(fast), 80).rows[0],
-        " ● Bash(cargo test) · timeout 60s"
+        " ● Bash cargo test · timeout 60s"
     );
     let waited = bash_tool(json!({ "details": { "checkMs": 1200.0, "queuedMs": 100.0 } }));
-    assert!(render(&cell_of(waited), 80).rows[0].ends_with("· 3.4s · checks 1.2s"));
+    assert_eq!(
+        render(&cell_of(waited), 80).rows[0],
+        timed(" ● Bash cargo test · timeout 60s", "3.4s · checks 1.2s", 80)
+    );
 }
 
 #[test]
 fn meta_drops_before_the_summary_is_cut_and_the_time_stays() {
     let tool = bash_tool(json!({}));
     let rows = render(&cell_of(tool.clone()), 34).rows;
-    assert_eq!(rows[0], " ● Bash(cargo test) · 3.4s");
+    assert_eq!(rows[0], timed(" ● Bash cargo test", "3.4s", 34));
     let long = json!({
         "toolCallId": "t7", "toolName": "bash", "status": "completed", "text": "", "durationMs": 2000.0,
         "display": { "title": "Bash", "summary": "a very long command line that does not fit the row", "meta": ["background"], "blocks": [] }
     });
     let rows = render(&cell_of(long), 30).rows;
     assert!(
-        rows[0].ends_with("… · 2s") || rows[0].ends_with(") · 2s"),
+        rows[0].ends_with("…  2s") && str_width(&rows[0]) == 29,
         "{rows:?}"
     );
     assert!(str_width(&rows[0]) <= 30, "{rows:?}");
@@ -257,7 +306,7 @@ fn sub_lines_fold_above_four() {
     let rows = render(&cell_of(tool.clone()), 60).rows;
     assert_eq!(rows[1], "   query 1");
     assert_eq!(rows[3], "   query 3");
-    assert_eq!(rows[4], "   … +3 more (ctrl+o)");
+    assert_eq!(rows[4], "   … +3 more ▸");
     let open_rows = render(&open(cell_of(tool)), 60).rows;
     assert_eq!(open_rows.len(), 7);
     let four = json!({
@@ -284,6 +333,72 @@ fn reason_row_is_one_line_collapsed_and_wrapped_open() {
     assert!(open_rows.last().is_some_and(|row| row.contains("step")));
 }
 
+/// A reason cut by a few columns says so on one row: the note never wraps to hide less than the row it takes.
+#[test]
+fn a_cut_reason_note_takes_one_row_whatever_the_width() {
+    for width in [24u16, 40, 60, 120] {
+        for extra in 1..=60usize {
+            let reason = "a".repeat(usize::from(width) - 6 + extra);
+            let tool = json!({
+                "toolCallId": "t10", "toolName": "bash", "status": "completed", "text": "",
+                "display": { "title": "Bash", "reason": reason, "blocks": [] }
+            });
+            let rows = render_with(&cell_of(tool), width, 0.0, |store| {
+                store.app.mouse_capture = true;
+            })
+            .rows;
+            let notes = rows.iter().filter(|row| row.contains("… +")).count();
+            assert!(notes <= 1, "width {width} cut {extra}: {rows:#?}");
+            assert!(
+                rows.iter().all(|row| {
+                    let row = row.trim_start();
+                    !row.starts_with("expand)")
+                        && !row.starts_with("to expand")
+                        && row.trim_end() != "▸"
+                }),
+                "width {width} cut {extra}: a hint wrapped onto its own row: {rows:#?}"
+            );
+            assert!(
+                rows.iter().all(|row| str_width(row) <= usize::from(width)),
+                "width {width}: {rows:#?}"
+            );
+            assert!(rows.len() <= 3, "width {width} cut {extra}: {rows:#?}");
+        }
+    }
+}
+
+/// With room, the note keeps its expand hint; without, the hint goes first and the note stays.
+#[test]
+fn a_cut_reason_note_drops_its_hint_before_itself() {
+    let reason = "b".repeat(300);
+    let tool = json!({
+        "toolCallId": "t10", "toolName": "bash", "status": "completed", "text": "",
+        "display": { "title": "Bash", "reason": reason, "blocks": [] }
+    });
+    let wide = render_with(&cell_of(tool.clone()), 120, 0.0, |store| {
+        store.app.mouse_capture = true;
+    })
+    .rows;
+    assert!(
+        wide.iter()
+            .any(|row| row.contains("… +") && row.ends_with(" ▸")),
+        "{wide:#?}"
+    );
+    let narrow = render_with(&cell_of(tool), 24, 0.0, |store| {
+        store.app.mouse_capture = true;
+    })
+    .rows;
+    let note = narrow.iter().find(|row| row.contains('+')).cloned();
+    assert!(
+        note.as_deref().is_some_and(|row| row.contains("chars")),
+        "{narrow:#?}"
+    );
+    assert!(
+        narrow.iter().all(|row| !row.contains("click to")),
+        "{narrow:#?}"
+    );
+}
+
 #[test]
 fn diff_blocks_show_heads_and_toggle_to_the_patch() {
     let tool = json!({
@@ -296,19 +411,19 @@ fn diff_blocks_show_heads_and_toggle_to_the_patch() {
         }
     });
     let collapsed = render(&cell_of(tool.clone()), 70);
-    assert_eq!(collapsed.rows[1], "   ⎿  Applied 1 change (ctrl+o)");
+    assert_eq!(collapsed.rows[1], "   ⎿ Applied 1 change ▸");
     let expanded = render(&open(cell_of(tool)), 70);
-    assert_eq!(expanded.rows[2], "      modify src/a.rs +1 -1");
-    assert_eq!(expanded.rows[3], "      @@ -1 +1 @@");
-    assert_eq!(expanded.rows[4], "      1   -old");
-    assert_eq!(expanded.rows[5], "        1 +new");
+    assert_eq!(expanded.rows[2], "     modify src/a.rs +1 -1");
+    assert_eq!(expanded.rows[3], "     @@ -1 +1 @@");
+    assert_eq!(expanded.rows[4], "     1   -old");
+    assert_eq!(expanded.rows[5], "       1 +new");
     let path = expanded
         .layout
         .regions
         .iter()
         .find(|region| matches!(region.target, Target::Path { .. }))
         .unwrap_or_else(|| panic!("a path region"));
-    assert_eq!((path.row, path.col, path.width), (2, 6 + 7, 8));
+    assert_eq!((path.row, path.col, path.width), (2, 5 + 7, 8));
     assert_eq!(
         path.target,
         Target::Path {
@@ -329,11 +444,11 @@ fn list_fields_and_unknown_blocks_use_their_forms() {
             { "type": "sparkline", "text": "fallback text" } ] }
     });
     let rows = render(&open(cell_of(tool)), 60).rows;
-    assert_eq!(rows[1], "   ⎿  ✓ first");
-    assert_eq!(rows[2], "      ✗ second");
-    assert_eq!(rows[3], "        why");
-    assert_eq!(rows[4], "      model: m1");
-    assert_eq!(rows[5], "      fallback text");
+    assert_eq!(rows[1], "   ⎿ ✓ first");
+    assert_eq!(rows[2], "     ✗ second");
+    assert_eq!(rows[3], "       why");
+    assert_eq!(rows[4], "     model: m1");
+    assert_eq!(rows[5], "     fallback text");
 }
 
 #[test]
@@ -347,11 +462,11 @@ fn saved_output_path_shows_only_when_expanded() {
         }
     }));
     let collapsed = render(&cell_of(tool.clone()), 80).rows;
-    assert_eq!(collapsed[1], "   ⎿  exit 0 (ctrl+o or click to expand)");
+    assert_eq!(collapsed[1], "   ⎿ exit 0 ▸");
     let expanded = render(&open(cell_of(tool)), 80);
     assert_eq!(
         expanded.rows.last().map(String::as_str),
-        Some("      saved: /tmp/full.log")
+        Some("     saved: /tmp/full.log")
     );
 }
 
@@ -363,23 +478,23 @@ fn generic_call_has_a_key_value_header_and_plain_output() {
         "arguments": { "queries": [{ "pattern": "foo", "path": "src" }, { "pattern": "foo", "path": "src" }], "reason": "why" }
     });
     let rows = render(&cell_of(tool.clone()), 70).rows;
-    assert_eq!(rows[0], " ● localSearch(foo in src) · octocode");
-    assert_eq!(rows[1], "   ⎿  … +2 lines (ctrl+o)");
+    assert_eq!(rows[0], " ● localSearch foo in src · octocode");
+    assert_eq!(rows[1], "   ⎿ … +2 lines ▸");
     let open_rows = render(&open(cell_of(tool)), 70).rows;
     assert_eq!(open_rows[1], "   queries: [");
     assert!(
-        open_rows.iter().any(|row| row == "   ⎿  one"),
+        open_rows.iter().any(|row| row == "   ⎿ one"),
         "{open_rows:?}"
     );
     assert!(
-        open_rows.iter().any(|row| row == "      two"),
+        open_rows.iter().any(|row| row == "     two"),
         "{open_rows:?}"
     );
     let plain = json!({
         "toolCallId": "t14", "toolName": "custom", "status": "completed", "text": "", "hint": "x",
         "arguments": { "a": 1, "b": "two" }
     });
-    assert_eq!(render(&cell_of(plain), 70).rows[0], " ● custom(a=1 b=two)");
+    assert_eq!(render(&cell_of(plain), 70).rows[0], " ● custom a=1 b=two");
 }
 
 #[test]
@@ -388,7 +503,7 @@ fn json_output_is_highlighted_as_a_language_when_nothing_else_applies() {
         "toolCallId": "t15", "toolName": "x", "status": "failed", "text": "{\"a\": 1}"
     });
     let rows = render(&cell_of(tool), 60).rows;
-    assert_eq!(rows[1], "   ⎿  {\"a\": 1}");
+    assert_eq!(rows[1], "   ⎿ {\"a\": 1}");
 }
 
 #[test]
@@ -397,7 +512,7 @@ fn progress_and_sanitized_text() {
         "toolCallId": "t16", "toolName": "bash", "status": "completed", "text": "",
         "display": { "title": "Ba\u{1b}]0;x\u{7}sh", "summary": "ls\u{1b}[31m red", "blocks": [] }
     });
-    assert_eq!(render(&cell_of(tool), 60).rows[0], " ● Bash(ls red)");
+    assert_eq!(render(&cell_of(tool), 60).rows[0], " ● Bash ls red");
 }
 
 #[test]
@@ -521,7 +636,7 @@ fn shell_output_keeps_sgr_colours_and_drops_links_and_titles() {
             "text": "\u{1b}[31mred\u{1b}[0m ok \u{1b}]8;;http://evil\u{7}link\u{1b}]8;;\u{7}\u{1b}]0;title\u{7}" }] }
     });
     let rendered = render(&open(cell_of(tool)), 60);
-    assert_eq!(rendered.rows[2], "      red ok link");
+    assert_eq!(rendered.rows[2], "     red ok link");
     assert!(
         rendered
             .rows
@@ -569,12 +684,12 @@ fn shell_output_keeps_only_the_last_state_of_a_redrawn_line() {
         });
         let rendered = render(&open(cell_of(tool)), 60);
         assert_eq!(
-            rendered.rows[2], "      get 100%",
+            rendered.rows[2], "     get 100%",
             "{text:?}: {:?}",
             rendered.rows
         );
         assert_eq!(
-            rendered.rows[3], "      done",
+            rendered.rows[3], "     done",
             "{text:?}: {:?}",
             rendered.rows
         );
@@ -589,7 +704,7 @@ fn running_progress_shows_under_the_header() {
         "display": { "title": "Index", "blocks": [] }
     });
     let rows = render_with(&cell_of(tool), 60, 2000.0, |_| {}).rows;
-    assert_eq!(rows[1], "      3/10 (30%) · indexing");
+    assert_eq!(rows[1], "     3/10 (30%) · indexing");
 }
 
 #[test]
@@ -655,7 +770,7 @@ fn edit_calls_draw_like_file_edits_with_title_path_and_counts() {
         "{:?}",
         collapsed.rows
     );
-    assert_eq!(collapsed.rows[1], "   ⎿  +4 -1 (ctrl+o)");
+    assert_eq!(collapsed.rows[1], "   ⎿ +4 -1 ▸");
     let expanded = render(&open(cell_of(tool)), 60);
     assert!(expanded.rows.iter().any(|row| row.ends_with("+new")));
 }
@@ -681,7 +796,7 @@ fn a_single_file_change_closes_to_its_counts() {
     });
     let collapsed = render(&cell_of(tool.clone()), 60);
     assert_eq!(collapsed.rows.len(), 2, "{:?}", collapsed.rows);
-    assert_eq!(collapsed.rows[1], "   ⎿  +4 -1 (ctrl+o)");
+    assert_eq!(collapsed.rows[1], "   ⎿ +4 -1 ▸");
     let theme = Theme::octocode_dark(ColorMode::TrueColor);
     let colours: Vec<_> = collapsed.layout.lines[1]
         .spans
@@ -715,11 +830,11 @@ fn several_changes_list_a_row_per_file_and_count_the_diff_lines() {
     assert_eq!(
         &collapsed.rows[1..],
         &[
-            "   ⎿  Applied 2 of 3 changes",
-            "      modify a.rs +1 -1",
-            "      modify b.rs +2",
-            "      ✗ edit c.rs: boom",
-            "      … +6 diff lines (ctrl+o)",
+            "   ⎿ Applied 2 of 3 changes",
+            "     modify a.rs +1 -1",
+            "     modify b.rs +2",
+            "     ✗ edit c.rs: boom",
+            "     … +6 diff lines ▸",
         ]
     );
     let paths: Vec<(usize, u16, &str)> = collapsed
@@ -731,10 +846,10 @@ fn several_changes_list_a_row_per_file_and_count_the_diff_lines() {
             _ => None,
         })
         .collect();
-    assert_eq!(paths, vec![(2, 6 + 7, "a.rs"), (3, 6 + 7, "b.rs")]);
+    assert_eq!(paths, vec![(2, 5 + 7, "a.rs"), (3, 5 + 7, "b.rs")]);
     let expanded = render(&open(cell_of(tool)), 70).rows;
     assert!(
-        expanded.iter().any(|row| row == "      @@ -1 +1 @@"),
+        expanded.iter().any(|row| row == "     @@ -1 +1 @@"),
         "{expanded:?}"
     );
     assert!(!expanded.iter().any(|row| row.contains("diff lines")));
@@ -748,12 +863,12 @@ fn only_an_error_toned_outcome_reads_as_a_failure() {
     });
     let cell = cell_of(warned);
     assert_eq!(state(tool_of(&cell)), UiState::Failed);
-    assert_eq!(render(&cell, 40).rows[1], "   ⎿  aborted");
+    assert_eq!(render(&cell, 40).rows[1], "   ⎿ aborted");
     let plain = json!({
         "toolCallId": "s2", "toolName": "x", "status": "failed", "text": "",
         "display": { "title": "X", "outcome": { "text": "it broke" }, "blocks": [] }
     });
-    assert_eq!(render(&cell_of(plain), 40).rows[1], "   ⎿  it broke");
+    assert_eq!(render(&cell_of(plain), 40).rows[1], "   ⎿ it broke");
     let untoned_stop = json!({
         "toolCallId": "s3", "toolName": "x", "status": "failed", "text": "",
         "display": { "title": "X", "blocks": [] }
@@ -773,7 +888,7 @@ fn the_running_light_ramps_and_other_lights_tick_only_the_clock() {
         let ctx = Ctx::new(&store, &theme, Instant::now(), wall);
         light_span(tool_of(&running), &state(tool_of(&running)), &ctx)
     };
-    assert_eq!(light(100.0).style, theme.style(Token::Accent));
+    assert_eq!(light(100.0).style, theme.style(Token::Running));
     assert_eq!(
         light(500.0).style,
         light(100.0).style,
@@ -877,7 +992,7 @@ fn the_saved_path_is_relative_to_the_working_directory() {
     });
     assert_eq!(
         rendered.rows.last().map(String::as_str),
-        Some("      saved: logs/full.log")
+        Some("     saved: logs/full.log")
     );
     let link = rendered
         .layout
@@ -889,7 +1004,7 @@ fn the_saved_path_is_relative_to_the_working_directory() {
         });
     assert_eq!(
         link,
-        Some((1 + 5 + 7, 13, "/work/logs/full.log".to_string()))
+        Some((1 + 4 + 7, 13, "/work/logs/full.log".to_string()))
     );
 }
 
@@ -932,7 +1047,7 @@ fn images_show_after_a_spacer_only_where_the_host_allows_them() {
 fn host_durations_too_large_for_a_duration_do_not_panic() {
     let tool = bash_tool(json!({ "durationMs": 1e300, "details": { "checkMs": 1e308 } }));
     let rows = render(&cell_of(tool), 80).rows;
-    assert!(rows[0].starts_with(" ● Bash(cargo test)"), "{rows:?}");
+    assert!(rows[0].starts_with(" ● Bash cargo test · "), "{rows:?}");
 }
 
 #[test]
@@ -968,9 +1083,9 @@ fn cards_draw_into_a_buffer_at_every_width_with_wide_text() {
     let buf = draw(&render(&cell_of(tool), 80).layout, 80);
     assert_eq!(
         buffer_row(&buf, 0),
-        " ✗ 検索(絵文字😀を探す --all) · メタ · 2.5s"
+        timed(" ✗ 検索 絵文字😀を探す --all · メタ", "2.5s", 80)
     );
-    assert_eq!(buffer_row(&buf, 1), "   ⎿  Error: 見つかりません 😀");
+    assert_eq!(buffer_row(&buf, 1), "   ⎿ Error: 見つかりません 😀");
     assert_eq!(buf[(3, 0)].symbol(), "検");
     assert_eq!(buf[(5, 0)].symbol(), "索");
 }
@@ -992,7 +1107,7 @@ fn a_location_the_summary_names_is_a_click_target_over_the_header() {
     assert!(matches!(&last.target, Target::Path { path, .. } if path == "src/a.rs"));
     let text = &rendered.rows[0];
     let before: String = text.chars().take(usize::from(last.col)).collect();
-    assert_eq!(before, " ● File(edit ");
+    assert_eq!(before, " ● File edit ");
     // Cut out of the drawn summary, the path is not a target.
     let narrow = render(&cell_of(tool), 14);
     assert!(
@@ -1016,10 +1131,10 @@ fn shell_notices_stay_visible_under_a_collapsed_result() {
                 { "type": "text", "text": "Ran in the sandbox", "tone": "muted" } ] }
     });
     let rows = render(&cell_of(tool.clone()), 60).rows;
-    assert_eq!(rows[1], "   ⎿  Error: exit 2");
+    assert_eq!(rows[1], "   ⎿ Error: exit 2");
     // The output keeps its tail preview: the whole body (9 lines) shows, as a short failure.
-    assert_eq!(rows[2], "      line 1");
-    assert_eq!(rows[10], "      line 9");
+    assert_eq!(rows[2], "     line 1");
+    assert_eq!(rows[10], "     line 9");
     assert_eq!(
         rows.last().map(String::as_str),
         Some("     Ran in the sandbox")
@@ -1034,12 +1149,12 @@ fn shell_notices_stay_visible_under_a_collapsed_result() {
     let rows = render(&cell_of(job.clone()), 70).rows;
     assert_eq!(
         &rows[1..],
-        &["   ⎿  job bash-1 started (pid 7) (ctrl+o)", "     note one",]
+        &["   ⎿ job bash-1 started (pid 7) ▸", "     note one",]
     );
     let open_rows = render(&open(cell_of(job)), 60).rows;
     assert_eq!(
         &open_rows[2..],
-        &["      log: /tmp/job.log", "     note one"]
+        &["     log: /tmp/job.log", "     note one"]
     );
 }
 
@@ -1073,8 +1188,8 @@ fn each_query_has_its_reason_line_and_the_rest_fold_into_a_count() {
             "   \u{21b3} 1 \u{b7} Where is the loop \u{b7} it decides retries",
             "   \u{21b3} 2 \u{b7} Who calls it",
             "   \u{21b3} 3 \u{b7} What tests pin it",
-            "   \u{2026} +1 more query (ctrl+o or click to expand)",
-            "   \u{23bf}  12 matches",
+            "   \u{2026} +1 more query ▸",
+            "   \u{23bf} 12 matches",
         ],
         "{rows:?}"
     );
@@ -1192,7 +1307,7 @@ fn a_display_that_failed_on_the_host_reads_as_a_failed_card_with_the_plain_outpu
     assert_eq!(rows[0], " \u{25cf} web");
     assert_eq!(
         rows[1],
-        "   \u{23bf}  web display failed: Error: old shape \u{b7} showing plain output"
+        "   \u{23bf} web display failed: Error: old shape \u{b7} showing plain output"
     );
     // The failure line is in the error colour, and the plain output shows under it even collapsed.
     let theme = Theme::octocode_dark(ColorMode::TrueColor);
@@ -1219,11 +1334,15 @@ fn a_real_subagent_display_reads_agent_goal_model_then_done_with_its_report() {
     let closed = render(&cell, 100).rows;
     assert_eq!(
         closed[0],
-        " \u{25cf} Agent(Audit the retry loop \u{b7} claude-sonnet) \u{b7} 38s"
+        timed(
+            " \u{25cf} Agent Audit the retry loop \u{b7} claude-sonnet",
+            "38s",
+            100
+        )
     );
     assert!(
         closed[1]
-            .starts_with("   \u{23bf}  Done \u{b7} jolly-reef \u{b7} 4 tool calls \u{b7} 2 denied"),
+            .starts_with("   \u{23bf} Done \u{b7} jolly-reef \u{b7} 4 tool calls \u{b7} 2 denied"),
         "{closed:?}"
     );
     let open = render(&open(cell), 100).rows;
@@ -1526,27 +1645,27 @@ fn browser_and_desktop_identify_the_surface_without_echoing_the_typed_payload() 
         (
             "browser__run",
             json!({"plan":{"steps":[{"op":"act","action":"click","ref":"e4"},{"op":"act","action":"fill","text":"typed-value"}]}}),
-            "Browser/run(click e4 → fill)",
+            "Browser/run click e4 → fill",
         ),
         (
             "browser__open",
             json!({"url":"https://user:typed-value@example.org/docs"}),
-            "Browser/open(https://example.org/docs)",
+            "Browser/open https://example.org/docs",
         ),
         (
             "desktop__browser_type",
             json!({"ref":"e5","text":"typed-value"}),
-            "Desktop/browser_type(e5)",
+            "Desktop/browser_type e5",
         ),
         (
             "desktop__launch_app",
             json!({"name":"Calculator"}),
-            "Desktop/launch_app(Calculator)",
+            "Desktop/launch_app Calculator",
         ),
         (
             "desktop__type_text",
             json!({"pid":123,"text":"typed-value"}),
-            "Desktop/type_text(pid 123)",
+            "Desktop/type_text pid 123",
         ),
     ] {
         let mut tool = json!({"toolCallId":"m","toolName":format!("mcp__{name}"),"arguments":args,"status":"completed","text":"done"});
@@ -1648,7 +1767,7 @@ fn plain_tool_results_do_not_repeat_the_exact_outcome_or_offer_empty_expansion()
             for cell in [cell_of(value.clone()), open(cell_of(value))] {
                 let text = render(&cell, 100).rows.join("\n");
                 assert_eq!(text.matches("same result").count(), 1, "{text}");
-                assert!(!text.contains("to expand"), "{text}");
+                assert!(!text.contains('▸'), "{text}");
             }
         }
     }
@@ -1660,7 +1779,7 @@ fn a_repeated_log_and_a_distinct_detail_survive_expansion() {
         "display": {"title": "Bash", "outcome": {"text": "again"},
             "blocks": [{"type": "output", "text": "again\nagain\nlast"}]}
     })));
-    assert!(render(&cell, 100).rows.join("\n").contains("to expand"));
+    assert!(render(&cell, 100).rows.join("\n").contains('▸'));
     let text = render(&open(cell), 100).rows.join("\n");
     assert_eq!(text.matches("again").count(), 3);
     assert!(text.contains("last"));
@@ -1680,15 +1799,15 @@ fn a_card_with_a_cut_reason_and_a_folded_result_shows_one_expand_hint_at_its_foo
         }
     });
     let rows = render(&cell_of(tool), 60).rows;
-    let hints = rows.iter().filter(|row| row.contains("(ctrl+o)")).count();
+    let hints = rows.iter().filter(|row| row.contains('▸')).count();
     assert_eq!(hints, 1, "{rows:#?}");
     // The reason row still says what was cut; only its copy of the hint went.
     assert!(
         rows.iter()
-            .any(|row| row.contains("… +") && !row.contains("(ctrl+o)")),
+            .any(|row| row.contains("… +") && !row.contains('▸')),
         "{rows:#?}"
     );
-    let last_hint = rows.iter().rposition(|row| row.contains("(ctrl+o)"));
+    let last_hint = rows.iter().rposition(|row| row.ends_with('▸'));
     let reason = rows.iter().position(|row| row.contains("↳"));
     assert!(last_hint > reason, "{rows:#?}");
 }
@@ -1717,6 +1836,11 @@ fn keep_last_hint_cuts_every_earlier_copy_and_keeps_rows() {
     assert_eq!(text(&lines[0]), "  … +40 chars");
     assert_eq!(text(&lines[1]), "… +3 more");
     assert_eq!(text(&lines[2]), format!("⎿  done {hint}"));
+    // The mark is cut only where it ends a row: the same glyph inside a tool's own words stays.
+    let mut marked = vec![Line::from("File ▸ Open ▸"), Line::from("⎿ done ▸")];
+    keep_last_hint(&mut marked, "▸");
+    assert_eq!(text(&marked[0]), "File ▸ Open");
+    assert_eq!(text(&marked[1]), "⎿ done ▸");
     // No hint (an unbound key, no mouse): nothing changes.
     let mut same = lines.clone();
     keep_last_hint(&mut same, "");
@@ -2026,4 +2150,14 @@ fn narrow_tool_markdown_fence_header_remains_opaque_when_copy_button_is_hidden()
         rendered.layout.opaque_rows,
         rendered.rows
     );
+}
+
+#[test]
+fn a_fold_never_says_plus_zero_lines() {
+    for preview in [Preview::Tail, Preview::Head] {
+        let zero = hidden_label(preview, 0);
+        assert!(!zero.contains("+0"), "{zero:?}");
+        assert!(hidden_label(preview, 1).contains("+1 "));
+        assert!(hidden_label(preview, 5).contains("+5 "));
+    }
 }

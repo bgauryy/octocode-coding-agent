@@ -15,6 +15,8 @@ function checkedReply(question: Question, raw: Record<string, unknown>): Reply |
 	if (!Array.isArray(raw.picks) || raw.picks.length > QUESTION_LIMITS.options) return undefined;
 	if (raw.text !== undefined && (typeof raw.text !== "string" || raw.text.length > QUESTION_LIMITS.text))
 		return undefined;
+	// A blank write-in is no answer: the person typed nothing, so nothing is taken.
+	if (typeof raw.text === "string" && raw.text.trim() === "") return undefined;
 	const ids = new Set((question.options ?? []).map((option) => option.id));
 	const picks: string[] = [];
 	for (const pick of raw.picks) {

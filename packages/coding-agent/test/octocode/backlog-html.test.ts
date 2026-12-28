@@ -331,7 +331,7 @@ describe("/backlog html", () => {
 			expect(again.pathname).not.toBe(urls[1].pathname);
 			await t.commands.get("web")!.handler("unknown", ctx);
 			expect(open).toHaveBeenCalledTimes(3);
-			expect(ctx.ui.notes.at(-1)?.message).toBe("Usage: /web [backlogs | item <id>]");
+			expect(ctx.ui.notes.at(-1)?.message).toBe("Usage: /web [backlogs | item <id> | settings [section] | providers]");
 			const tokenOf = async (door: URL) => (await followDoor(await fetch(door, { redirect: "manual" }))).access;
 			const before = await tokenOf(urls[0]);
 			await t.fire("session_start", {}, ctx);

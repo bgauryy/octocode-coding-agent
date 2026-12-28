@@ -13,7 +13,7 @@ import {
 } from "@octocodeai/octocode-ai";
 import { afterEach, expect, it, vi } from "vitest";
 import { DefaultResourceLoader } from "../../src/core/resource-loader.ts";
-import { createTestSession } from "../helpers/session.ts";
+import { createTestSession, endTestSession } from "../helpers/session.ts";
 import { SettingsManager } from "../../src/core/settings-manager.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { tmp, trustFolder } from "./helpers.ts";
@@ -97,6 +97,8 @@ async function fixture(lingerSeconds = "0") {
 		OCTOCODE_CODING_AGENT_DIR: agentDir,
 		CODEX_HOME: path.join(home, ".codex"),
 		OCTOCODE_MCP: "1",
+		// This project disappears on teardown. No warm server should outlive it.
+		OCTOCODE_STORAGE_MODE: "memory",
 		OCTOCODE_OFFLINE: "1",
 		OCTOCODE_MODELS_DEV: "0",
 		OCTOCODE_PERMISSION: "full",
@@ -203,7 +205,7 @@ async function fixture(lingerSeconds = "0") {
 		]),
 	});
 	await resourceLoader.reload();
-	const { session } = await createTestSession({
+	const { session, services } = await createTestSession({
 		cwd,
 		agentDir,
 		settingsManager,
@@ -288,7 +290,6 @@ async function fixture(lingerSeconds = "0") {
 		claudePlugin,
 		requests,
 		session,
-		resourceLoader,
 		run,
 		message,
 		childBash: (command: string) => {
@@ -300,14 +301,12 @@ async function fixture(lingerSeconds = "0") {
 		commands: () => commands,
 		parentCatalog: () => parentCatalog,
 		close: async () => {
-			await session.abort("shutdown");
-			await session.featureHost.emit({
-				type: "session_shutdown",
-				reason: "quit",
-			});
-			session.dispose();
-			server.closeAllConnections();
-			await new Promise<void>((resolve) => server.close(() => resolve()));
+			try {
+				await endTestSession(session, services);
+			} finally {
+				server.closeAllConnections();
+				await new Promise<void>((resolve) => server.close(() => resolve()));
+			}
 		},
 	};
 }
@@ -496,7 +495,7 @@ it("resumes the actual named child with its captured inventory after the parent 
 		await f.session.waitForIdle();
 		fs.unlinkSync(f.alias);
 		fs.symlinkSync(path.dirname(f.retarget), f.alias);
-		await f.resourceLoader.reload();
+		await f.session.reload();
 		await f.message(id, `Use [$aliased](${path.join(f.alias, "SKILL.md")}) and return a short follow-up.`);
 		await vi.waitFor(() => expect(f.requests).toHaveLength(2));
 		const second = JSON.stringify(f.requests[1]);

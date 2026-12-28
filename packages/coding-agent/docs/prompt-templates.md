@@ -50,6 +50,10 @@ Octocode expands the template before the text reaches the agent. Arguments follo
 | `${@:N}`             | Arguments starting at position `N`     |
 | `${@:N:L}`           | `L` arguments starting at position `N` |
 
+## Built-in template
+
+`/verify-change [scope]` asks the agent to run a change through its real entry point, try an edge case and a failure, and report what it did not check. Without a scope it verifies the latest change. A template of yours named `verify-change.md` replaces it.
+
 ## Where templates load from
 
 | Location                                                              | Scope         | Notes                                                                           |

@@ -11,13 +11,13 @@ Sweep first, act second. Each area below ends in a finding, then either a fix wi
 
 ## Repository
 
-| Area                  | Check                                                                                                                                                             | Finding becomes                                                                  |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Dependencies          | `yarn npm audit`; compare installed versions with `yarn npm info <package> --fields version` and read the changelog of a major bump                               | An item per upgrade with the breaking changes; a security advisory is a fix item |
-| Dead code             | `yarn knip`, then confirm each candidate with a references check (LSP if the research server offers it, else `rg`) and a search for registration, config and docs | Delete the confirmed code with its tests; list the rest as candidates            |
-| Stale docs            | Compare docs' commands, flags and paths with the code (search each name); check links                                                                             | Fix the page that owns the fact                                                  |
-| Lint and format drift | `yarn run check` (rewrites nothing), `yarn oxfmt <files>` for formatting                                                                                          | Fix in the touched files; report an old failure instead of hiding it             |
-| Flaky tests           | Rerun a suspect test file a few times, alone; compare with the failure's log                                                                                      | An item with the trigger, the rate and the suspected cause; never skip the test  |
+| Area                  | Check                                                                                                                                                             | Finding becomes                                                                                                |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Dependencies          | `yarn npm audit`; compare installed versions with `yarn npm info <package> --fields version` and read the changelog of a major bump                               | An item per upgrade with the breaking changes; a security advisory is a fix item                               |
+| Dead code             | `yarn knip`, then confirm each candidate with a references check (LSP if the research server offers it, else `rg`) and a search for registration, config and docs | If the request covers removal, delete the confirmed code with its tests, else ask; list the rest as candidates |
+| Stale docs            | Compare docs' commands, flags and paths with the code (search each name); check links                                                                             | Fix the page that owns the fact                                                                                |
+| Lint and format drift | `yarn run check` (rewrites nothing), `yarn oxfmt <files>` for formatting                                                                                          | Fix in the touched files; report an old failure instead of hiding it                                           |
+| Flaky tests           | Rerun a suspect test file a few times, alone; compare with the failure's log                                                                                      | An item with the trigger, the rate and the suspected cause; never skip the test                                |
 
 ## Octocode upkeep
 
@@ -38,4 +38,4 @@ Run `octocode backlog groom` first: code flags stale claims, finished epics, gon
 
 ## Act
 
-Safe, reversible fixes inside your scope may be made now. Anything destructive or irreversible (deleting data, worktrees, sessions, memories others rely on, pushing, a dependency bump with breaking changes) waits for the user's yes. Name what you did not check.
+After the sweep, make the safe, reversible fixes inside your scope. Anything destructive or irreversible (deleting data, worktrees, sessions, memories others rely on, pushing, a dependency bump with breaking changes) waits for the user's yes. Name what you did not check.

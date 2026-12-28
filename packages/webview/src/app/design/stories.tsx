@@ -52,7 +52,7 @@ function Badges({ palette, variant }: StoryContext) {
 /** Matches `crates/octocode-tui/src/theme/{effects,glyphs}.rs` (`UiState` light + outcome + semantic role). */
 const LIGHT_STATES = {
 	pending: ["dim", "○", "○", "o", "Queued / idle"],
-	running: ["accent", "◐", "◐", "*", "Phase loop ◐◓◑◒ (110ms)"],
+	running: ["running", "◐", "◐", "*", "Phase loop ◐◓◑◒ (110ms)"],
 	waiting: ["warning", "◇", "◇", "?", "Needs user input (still)"],
 	done: ["success", "●", "✓", "+", "450ms quadratic settle glow"],
 	failed: ["error", "✗", "✗", "x", "450ms OKLCH failure flare"],

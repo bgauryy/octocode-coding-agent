@@ -70,7 +70,8 @@ fn apply_event(store: &mut Store, event: ApplicationEvent) -> Result<Vec<Effect>
         // The host's stall notice is for clients without a status line; the working row and the editor border show it.
         ApplicationEvent::SessionActivity(event) if event.activity.is_stall_notice() => {}
         ApplicationEvent::SessionActivity(event) => apply_activity(store, event.activity),
-        ApplicationEvent::SessionReset(event) => {
+        ApplicationEvent::SessionReset(mut event) => {
+            reconcile_replies(store, &mut event.messages, store.session.streaming, true);
             observe_thinking(store, &event.messages);
             let retried = replayed_retries(&event.messages, &event.activities);
             store.transcript.replace_wire(wire_cells(
@@ -88,13 +89,23 @@ fn apply_event(store: &mut Store, event: ApplicationEvent) -> Result<Vec<Effect>
             );
             effects.extend(super::super::history::asset_requests(store));
         }
-        ApplicationEvent::MessageStarted(event) | ApplicationEvent::MessageCompleted(event) => {
+        ApplicationEvent::MessageStarted(mut event)
+        | ApplicationEvent::MessageCompleted(mut event) => {
+            let id = CellId::Message(event.message.id.clone());
+            // An authoritative late body can enrich a stopped reply, never restart it.
+            if event.message.role == "assistant"
+                && let Some(previous) = store.transcript.get(&id).and_then(|c| c.message())
+                && previous.status == Some(MessageStatus::Aborted)
+            {
+                event.message.complete = true;
+                event.message.status = Some(MessageStatus::Aborted);
+                event.message.stop_reason = Some("aborted".into());
+            }
             // Thinking spans are timed as the message changes, drawn or not (`observeThinking`).
             store
                 .transcript
                 .thinking_spans
                 .observe_message(&event.message, store.now);
-            let id = CellId::Message(event.message.id.clone());
             upsert_message(store, event.message);
             // A final message's truncated bodies.
             effects.extend(super::super::history::message_requests(store, &id));
@@ -134,14 +145,37 @@ fn apply_event(store: &mut Store, event: ApplicationEvent) -> Result<Vec<Effect>
             effects.extend(super::super::history::tool_requests(store, &id));
         }
         ApplicationEvent::RunStarted(event) => {
+            if store
+                .session
+                .run_id
+                .as_ref()
+                .is_some_and(|id| id != &event.run_id)
+            {
+                store
+                    .transcript
+                    .settle_incomplete_messages(store.now, false, None);
+            }
             store.session.run_id = Some(event.run_id);
             store.session.streaming = true;
             store.session.wait_started_at = None;
             sync_working(store, None);
         }
         ApplicationEvent::RunSettled(event) => {
+            if store
+                .session
+                .run_id
+                .as_ref()
+                .is_some_and(|id| id != &event.run_id)
+            {
+                return Ok(effects);
+            }
             store.session.run_id = None;
             store.session.streaming = false;
+            store.transcript.settle_incomplete_messages(
+                store.now,
+                event.aborted,
+                event.outcome.as_ref(),
+            );
             sync_wait_clock(store);
             sync_working(store, None);
             if let Some(outcome) = event.outcome {

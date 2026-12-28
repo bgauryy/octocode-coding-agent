@@ -8,7 +8,8 @@ import type { DbPassOutcome } from "./db-pass/pass.ts";
 import { reviewDryRun } from "./review-dry-run.ts";
 import { type MemoryFileSync, syncDeletedMemory, syncSavedMemory } from "./file/sync.ts";
 import { embeddingsCommand } from "./embeddings-command.ts";
-import { lastInjection, lastInjectionIds } from "./inject.ts";
+import { lastInjection } from "./inject.ts";
+import { rankNotes } from "./note-search.ts";
 import { ADD_ROW, memoryDetailPage, memoryListPage, sectionOf } from "./page.ts";
 import { memoryLabel } from "./query.ts";
 import { sourcesLine } from "./sources.ts";
@@ -142,8 +143,8 @@ export function registerMemoryCommand(commands: Subcommands, deps: MemoryCommand
 				[
 					["search ", "find memories"],
 					["add", "write a memory"],
-					["auto", "automatic recall status"],
-					["last", "what was injected last"],
+					["auto", "status of recall at a backlog claim"],
+					["last", "what was recalled last"],
 					["review", "unused or stale memories"],
 					["embeddings", "semantic recall status; `embeddings models` lists the models"],
 				],
@@ -165,29 +166,30 @@ async function run(args: string, ctx: CommandContext, store: MemoryStore, deps: 
 	if (verb === "auto")
 		return say(
 			ctx,
-			`Automatic recall is ${autoStatus(deps)}. Change it with /settings set memory.recall off|main|all (add --local for this project).`,
+			`Recall at a backlog claim is ${autoStatus(deps)}. Change it with /settings set memory.recall off|main|all (add --local for this project).`,
 			"info",
 		);
 	if (verb === "last") {
 		const last = lastInjection(ctx.sessionManager.getBranch());
-		if (last === undefined) return say(ctx, "No memories were injected on this branch yet.", "info");
+		if (last === undefined) return say(ctx, "No memories were recalled on this branch yet.", "info");
 		// Provenance is shown here only: the injected text the model reads stays as it was.
-		const linked = lastInjectionIds(ctx.sessionManager.getBranch()).flatMap((id) => {
+		const linked = last.ids.flatMap((id) => {
 			const memory = store.get(id);
 			const line = memory ? sourcesLine(store.sourcesOf(memory)) : "";
 			return line ? [`${memoryLabel(id)} ${line}`] : [];
 		});
-		return say(ctx, linked.length > 0 ? `${last}\n\n${linked.join("\n")}` : last, "info");
+		return say(ctx, linked.length > 0 ? `${last.content}\n\n${linked.join("\n")}` : last.content, "info");
 	}
 	if (verb === "embeddings") return embeddingsCommand(rest, ctx);
 	if (verb === "add") return add(ctx, store, rest, deps);
 	if (verb === "review") return review(ctx, store, rest, deps);
 	if (verb === "search") {
-		if (!rest) return say(ctx, "Usage: /memory search <words>", "warning");
+		if (!rest) return say(ctx, "Usage: /memory search <words, URL or file>", "warning");
+		const notes = await rankNotes(store, { keywords: rest, scope: "all" });
 		return browse(
 			ctx,
 			store,
-			store.search(rest, "all", 20),
+			notes.slice(0, 20).map((note) => note.memory),
 			`Memories matching "${rest}"`,
 			deps,
 			`no memory matches "${rest}"`,

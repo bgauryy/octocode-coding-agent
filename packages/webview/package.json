@@ -10,6 +10,11 @@
 			"source": "./src/index.ts",
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
+		},
+		"./favicon.generated": {
+			"source": "./src/favicon.generated.ts",
+			"types": "./dist/favicon.generated.d.ts",
+			"import": "./dist/favicon.generated.js"
 		}
 	},
 	"files": [

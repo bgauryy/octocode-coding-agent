@@ -182,8 +182,8 @@ describe("the turn line follows the session's phase", () => {
 	});
 
 	it("renders the waited time and open items, and still renders old entries", () => {
-		expect(turnLineText({ ms: 242_000, waitedMs: 649_000, tools: 42, agents: 4, cost: 2.09, cache: 96 })).toBe(
-			"✻ Worked 4m02s · waited 10m49s · 42 tools · 4 agents · ≈$2.09 · cache 96%",
+		expect(turnLineText({ ms: 242_000, waitedMs: 649_000, tools: 42, agents: 4, cost: 2.09, cache: 61 })).toBe(
+			"✻ Worked 4m02s · waited 10m49s · 42 tools · 4 agents · ≈$2.09 · cache 61%",
 		);
 		expect(turnLineText({ ms: 5_000, open: ["B12", "B13"] })).toBe("✻ Worked 5s · 2 items still open");
 		expect(turnLineText({ ms: 5_000, waitedMs: 400, open: [] })).toBe("✻ Worked 5s");

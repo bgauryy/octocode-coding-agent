@@ -15,7 +15,7 @@ import {
 } from "@octocodeai/octocode-ai/compat";
 import { getBuiltinModel } from "@octocodeai/octocode-ai/providers/all";
 import { Type } from "typebox";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentSession } from "../src/core/agent-session.ts";
 import { AuthStorage } from "../src/core/auth-storage.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
@@ -290,10 +290,11 @@ describe("AgentSession concurrent prompt guard", () => {
 		).testFeatureApi;
 		expect(api).toBeDefined();
 
+		// Steering sent before the first request leaves joins that request: only a request already out makes it wait.
+		await vi.waitFor(() => expect(abortSignal).toBeDefined(), { timeout: 30_000 });
 		api!.session.sendUserMessage("Steer from feature", { deliverAs: "steer" });
-		await new Promise((resolve) => setTimeout(resolve, 25));
+		await vi.waitFor(() => expect(session.pendingMessageCount).toBe(1), { timeout: 30_000 });
 
-		expect(session.pendingMessageCount).toBe(1);
 		expect(session.getSteeringMessages()).toContain("Steer from feature");
 		expect(lastInputSource).toBe("feature");
 		expect(queueEvents.some((event) => event.steering.includes("Steer from feature"))).toBe(true);
@@ -451,6 +452,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			_featureHost?: {
 				getRegisteredCommands: () => [];
 				hasHandlers: (eventType: string) => boolean;
+				hasUnsampledHandlers: (eventType: string) => boolean;
 				emit: (event: { type: string; message?: { role?: string } }) => Promise<void>;
 				emitMessageEnd: (event: { type: string; message?: { role?: string } }) => Promise<undefined>;
 				emitToolCall: (event: { type: string; toolCallId: string }) => Promise<undefined>;
@@ -470,6 +472,7 @@ describe("AgentSession concurrent prompt guard", () => {
 		sessionWithRunner._featureHost = {
 			getRegisteredCommands: () => [],
 			hasHandlers: (eventType) => eventType === "tool_call",
+			hasUnsampledHandlers: (eventType) => eventType === "tool_call",
 			emit: async () => {},
 			emitMessageEnd: async () => undefined,
 			emitToolCall: async () => {
@@ -597,6 +600,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			_featureHost?: {
 				getRegisteredCommands: () => [];
 				hasHandlers: (eventType: string) => boolean;
+				hasUnsampledHandlers: (eventType: string) => boolean;
 				emit: (event: { type: string; message?: { role?: string } }) => Promise<void>;
 				emitMessageEnd: (event: { type: string; message?: { role?: string } }) => Promise<undefined>;
 				emitInput: (
@@ -615,6 +619,7 @@ describe("AgentSession concurrent prompt guard", () => {
 		sessionWithRunner._featureHost = {
 			getRegisteredCommands: () => [],
 			hasHandlers: () => false,
+			hasUnsampledHandlers: () => false,
 			emit: async () => {},
 			emitMessageEnd: async (event) => {
 				if (event.type === "message_end" && event.message?.role === "assistant") {

@@ -155,7 +155,11 @@ describe.skipIf(process.platform === "win32")("watchMainThread", () => {
 	}
 
 	test("records the CPU, timer lateness and load that tell a busy thread from a blocked one", async () => {
-		const busy = await notesOf(`setTimeout(() => { const end = Date.now() + 3000; while (Date.now() < end); }, 300);`);
+		// The loop runs until it has used one second of CPU, so other processes make it longer, never cheaper.
+		const busy = await notesOf(
+			`const cpuMs = (from) => { const used = process.cpuUsage(from); return (used.user + used.system) / 1000; };\n` +
+				`setTimeout(() => { const from = process.cpuUsage(); while (cpuMs(from) < 1000); }, 300);`,
+		);
 		const blocked = await notesOf(
 			`setTimeout(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000), 300);`,
 		);
@@ -168,9 +172,9 @@ describe.skipIf(process.platform === "win32")("watchMainThread", () => {
 			}
 		const busyEnd = busy.find((n) => n.action === "recovered");
 		const blockedEnd = blocked.find((n) => n.action === "recovered");
-		// A loop burns the CPU it blocks for; a wait does not. The watch thread's own timer stays on time in both: only a
+		// A loop's CPU is recorded; a wait uses next to none. The watch thread's own timer stays on time in both: only a
 		// starved process or machine makes it late.
-		expect(busyEnd.cpuMs).toBeGreaterThan(busyEnd.blockedMs * 0.5);
+		expect(busyEnd.cpuMs).toBeGreaterThan(900);
 		expect(blockedEnd.cpuMs).toBeLessThan(blockedEnd.blockedMs * 0.3);
 		expect(busyEnd.tickLateMs).toBeLessThan(1000);
 		expect(blockedEnd.tickLateMs).toBeLessThan(1000);

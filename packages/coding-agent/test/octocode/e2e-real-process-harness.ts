@@ -69,7 +69,7 @@ export interface Endpoint {
 }
 
 /** The scripted model. In this test process, so a request is an observable event rather than a line in a log file. */
-export async function startEndpoint(): Promise<Endpoint> {
+export async function startEndpoint(options: { holdSummary?: boolean } = {}): Promise<Endpoint> {
 	const requests: ModelRequest[] = [];
 	const server = http.createServer((request, response) => {
 		let body = "";
@@ -141,7 +141,9 @@ export async function startEndpoint(): Promise<Endpoint> {
 			const summarized = messages.some((message) => text(message).includes(SUMMARY_TEXT));
 			const scripted: Step =
 				!parsed.tools?.length || lastUser.includes("context checkpoint summary")
-					? { text: SUMMARY_TEXT }
+					? options.holdSummary
+						? { hang: true }
+						: { text: SUMMARY_TEXT }
 					: summarized
 						? { text: RESUMED_TEXT }
 						: steps[Math.min(step, steps.length - 1)];

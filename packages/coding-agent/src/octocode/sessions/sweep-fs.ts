@@ -65,6 +65,25 @@ export async function idleSince(target: string, cutoff: number, stamp?: string):
 	}
 }
 
+/**
+ * Whether the subagent folder that held `target` was deleted from `childRoot` (a workspace's `temp/agents`). Its name
+ * must be absent while other subagents' folders are there: an unmounted volume leaves an empty folder, which proves
+ * nothing, as does a link or an unreadable folder. A path that is not in its plain form is not judged.
+ */
+export async function childFolderDeleted(childRoot: string, target: string): Promise<boolean> {
+	if (target !== path.resolve(target) || !strictlyInside(childRoot, target)) return false;
+	if (!(await realDirectory(path.dirname(childRoot))) || !(await realDirectory(childRoot))) return false;
+	const [name] = path.relative(childRoot, target).split(path.sep);
+	try {
+		const siblings = await fs.promises.readdir(childRoot, { withFileTypes: true });
+		if (!siblings.some((entry) => entry.isDirectory())) return false;
+		await fs.promises.lstat(path.join(childRoot, name));
+		return false;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ENOENT";
+	}
+}
+
 /** The `lstat` of `target` when it is a real directory (not a link to one); otherwise undefined. */
 export async function realDirectory(target: string): Promise<fs.Stats | undefined> {
 	const stat = await fs.promises.lstat(target).catch(() => undefined);

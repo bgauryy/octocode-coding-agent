@@ -12,7 +12,7 @@ import {
 	RESTORE_OUTLINE_CHARS,
 	RESTORE_TOTAL_CHARS,
 } from "../../src/octocode/compaction/restore.ts";
-import { PINNED_BUDGET, selectInjection } from "../../src/octocode/memory/inject.ts";
+import { selectInjection, TOTAL_BUDGET } from "../../src/octocode/memory/inject.ts";
 import { registerMemory } from "../../src/octocode/memory/register.ts";
 import { readNotes } from "../../src/octocode/memory/session-notes-tool.ts";
 import { sessionNotes, SESSION_NOTE_TYPE } from "../../src/octocode/memory/session-notes.ts";
@@ -73,7 +73,7 @@ function harness() {
 }
 
 describe("memory after an overflow compaction", () => {
-	it("sends the session notes and pinned memories again before the retry", async () => {
+	it("sends the session notes again before the retry, and no saved memory with them", async () => {
 		const h = harness();
 		await h.tool({ op: "set", scope: "session", title: "Staging only", body: NOTE, kind: "decision" });
 		memoryStore(cwd).set({ title: "Use tabs", body: "Indent with tabs", pinned: true, author: "user" });
@@ -81,7 +81,7 @@ describe("memory after an overflow compaction", () => {
 		expect(sent).toHaveLength(1);
 		expect(sent[0]?.customType).toBe("octocode-memory");
 		expect(sent[0]?.content).toContain(JSON.stringify(NOTE));
-		expect(sent[0]?.content).toContain("Use tabs");
+		expect(sent[0]?.content).not.toContain("Use tabs");
 		expect(h.fake.sent[0]?.options).toMatchObject({ triggerTurn: false });
 	});
 
@@ -155,23 +155,21 @@ describe("window-derived sizes", () => {
 		expect(restoreLimits(1_000_000).totalChars).toBe(RESTORE_TOTAL_CHARS * 2);
 	});
 
-	it("injects more pinned memories on a large window than the floor allows", () => {
+	it("injects more matching memories on a large window than the floor allows", () => {
 		const db = openAgentDb(path.join(root, "budget.db"));
 		try {
 			const store = new MemoryStore(db, "repo-b");
-			for (let i = 0; i < 40; i++)
-				store.set({
-					title: words(i),
-					body: words(i + 100, 12),
-					pinned: true,
-					author: "test",
-				});
-			const base = { query: "", scope: "all" as const, seen: new Set<number>(), topK: 5 };
+			// Few notes share the query's words, so the words stay uncommon in the store (`contentWords`).
+			for (let i = 0; i < 160; i++) store.set({ title: words(i), body: words(i + 500, 3), author: "test" });
+			for (let i = 0; i < 8; i++)
+				store.set({ title: `krillqz plankqz ${words(i + 50, 6)}`, body: words(i * 6 + 400, 100), author: "test" });
+			const base = { query: "krillqz plankqz", scope: "all" as const, seen: new Set<number>(), topK: 8 };
 			const floor = selectInjection(store, { ...base, contextWindow: 32_000 })!;
 			const same = selectInjection(store, base)!;
 			const large = selectInjection(store, { ...base, contextWindow: 1_000_000 })!;
+			expect(floor.ids.length).toBeGreaterThan(0);
 			expect(floor.ids).toEqual(same.ids);
-			expect(floor.content.length).toBeLessThanOrEqual(PINNED_BUDGET * 2);
+			expect(floor.content.length).toBeLessThanOrEqual(TOTAL_BUDGET);
 			expect(large.ids.length).toBeGreaterThan(floor.ids.length);
 		} finally {
 			db.close();

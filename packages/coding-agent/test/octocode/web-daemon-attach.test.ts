@@ -212,9 +212,13 @@ describe("session attach endpoint", () => {
 		await new Promise((resolve) => setTimeout(resolve, 60));
 		expect(watch.state?.busy).toBe(true);
 		expect(watch.state?.activity.tone).toBe("working");
-		// Zero browser tabs connected -> ApplicationFrameStream stays at 0 sinks and 0 replay frames!
-		const internal = service as unknown as { stream: { open: boolean; replay: { frames: unknown[] } } };
+		// Zero browser tabs connected: the stream has no sink and holds nothing. Rust keeps the replay window; the TS
+		// side only joins deltas for connected views, so no run is pending and no timer is armed.
+		const internal = service as unknown as {
+			stream: { open: boolean; window: { run: unknown; timer: unknown } };
+		};
 		expect(internal.stream.open).toBe(false);
-		expect(internal.stream.replay.frames).toEqual([]);
+		expect(internal.stream.window.run).toBeUndefined();
+		expect(internal.stream.window.timer).toBeUndefined();
 	});
 });

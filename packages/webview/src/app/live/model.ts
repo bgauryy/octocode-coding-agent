@@ -198,6 +198,7 @@ export function connectionTone(message: string): ConnectionTone {
 export type RunPhase =
 	| { kind: "idle" }
 	| { kind: "thinking" }
+	| { kind: "working" }
 	| { kind: "writing" }
 	| { kind: "tool"; name: string }
 	| { kind: "compacting"; progress?: NonNullable<ApplicationSnapshot["statusCompaction"]> }
@@ -233,8 +234,14 @@ export function runPhase(snapshot: ApplicationSnapshot | undefined): RunPhase {
 	const tool = snapshot.tools?.findLast((candidate) => candidate.status === "running");
 	if (tool) return { kind: "tool", name: tool.toolName };
 	const last = snapshot.messages.at(-1);
-	if (last?.role === "assistant" && !last.complete && last.text) return { kind: "writing" };
-	return { kind: "thinking" };
+	if (last?.role === "assistant") {
+		if (last.complete) return { kind: "idle" };
+		const tail = last.content?.at(-1);
+		if (tail?.type === "thinking")
+			return !tail.redacted && tail.text.trim() ? { kind: "thinking" } : { kind: "working" };
+		if (tail ? tail.type === "text" && tail.text.trim() : last.text.trim()) return { kind: "writing" };
+	}
+	return { kind: "working" };
 }
 
 export { ACTIVITY_BADGE_TONE, sessionBadge } from "./session-badge.ts";

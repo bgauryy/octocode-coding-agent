@@ -1,17 +1,12 @@
-import {
-	InsecureTokenEndpointError,
-	IssuerMismatchError,
-	RegistrationRejectedError,
-} from "@modelcontextprotocol/client";
+import { InsecureTokenEndpointError, IssuerMismatchError } from "@modelcontextprotocol/client";
 import type { McpFetch } from "../auth-provider.ts";
 import { isObject } from "../protocol/jsonrpc.ts";
-import { OAuthInsecureEndpointError, OAuthIssuerMismatchError, OAuthRegistrationError } from "./errors.ts";
+import { OAuthInsecureEndpointError, OAuthIssuerMismatchError } from "./errors.ts";
 
 /** Preserve the host's public error classes while the SDK owns OAuth protocol decisions. */
 export function oauthError(error: unknown): unknown {
 	if (error instanceof IssuerMismatchError) return new OAuthIssuerMismatchError(error.expected, error.received);
 	if (error instanceof InsecureTokenEndpointError) return new OAuthInsecureEndpointError(error.tokenEndpoint);
-	if (error instanceof RegistrationRejectedError) return new OAuthRegistrationError(error.status, error.body);
 	return error;
 }
 

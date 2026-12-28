@@ -141,7 +141,7 @@ async function runSessionUnguarded(
 		process.exit(0);
 	}
 
-	let appMode = initialMode;
+	const appMode = initialMode;
 	if (appMode !== "interactive" && hostChannelFd() !== undefined) {
 		// The launcher's list of non-interactive starts (`cli/launch-routes.ts`) missed this one: it owns the terminal.
 		console.error(
@@ -283,19 +283,10 @@ async function runSessionUnguarded(
 		);
 	}
 
-	// Read piped stdin content (if any) - skip for RPC mode which uses stdin for JSON-RPC
-	let stdinContent: string | undefined;
-	if (appMode !== "rpc") {
-		stdinContent = parsed.noStdin ? undefined : await readPipedStdin();
-		if (stdinContent !== undefined && appMode === "interactive") {
-			appMode = "print";
-			withoutDesktopWhenNobodyCanAnswer(appMode);
-			guideSignInFromShell(appMode);
-		}
-	}
+	// Read piped stdin content (if any) - skip for RPC mode which uses stdin for JSON-RPC.
+	// `resolveAppMode` already chooses `print` whenever stdin or stdout is not a TTY.
+	const stdinContent = appMode !== "rpc" && !parsed.noStdin ? await readPipedStdin() : undefined;
 	time("readPipedStdin");
-	// Piped input turns an interactive start into print mode.
-	if (appMode !== "interactive") crashHandlers.install();
 
 	const { initialMessage, initialImages } = await prepareInitialMessage(parsed, stdinContent);
 	time("prepareInitialMessage");

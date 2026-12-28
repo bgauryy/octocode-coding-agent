@@ -8,7 +8,7 @@ describe("semantic notices", () => {
 	const text = noticeText({
 		title: "Skills",
 		rows: [
-			["folder", "~/.octocode/agent/skills"],
+			["folder", "~/.octocode/skills"],
 			["agent", "B926 by dizzy-eel"],
 		],
 		warnings: ["one skill failed to load"],
@@ -17,7 +17,7 @@ describe("semantic notices", () => {
 
 	it("lays a notice out as a title, aligned rows, warnings and a hint", () => {
 		expect(text).toBe(
-			"Skills:\n  folder  ~/.octocode/agent/skills\n  agent   B926 by dizzy-eel\n  ▲ one skill failed to load\n→ /harness list skills shows each path",
+			"Skills:\n  folder  ~/.octocode/skills\n  agent   B926 by dizzy-eel\n  ▲ one skill failed to load\n→ /harness list skills shows each path",
 		);
 	});
 
@@ -25,7 +25,7 @@ describe("semantic notices", () => {
 		const lines = styled(text).split("\n");
 		expect(lines[0]).toBe("<title>Skills:</title>");
 		expect(lines[1]).toContain("<label>folder</label>");
-		expect(lines[1]).toContain("<path>~/.octocode/agent/skills</path>");
+		expect(lines[1]).toContain("<path>~/.octocode/skills</path>");
 		expect(lines[2]).toContain("<id>B926</id>");
 		expect(lines[3]).toBe("<warning>  ▲ one skill failed to load</warning>");
 		expect(lines[4]).toBe("<hint>→ /harness list skills shows each path</hint>");

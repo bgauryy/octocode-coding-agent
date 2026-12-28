@@ -29,7 +29,7 @@ describe("AgentSession MCP OAuth", () => {
 		const backend = new InMemoryAuthStorageBackend();
 		const entry: McpServerEntry = {
 			name: "issues",
-			config: { url: server.url, exposure: "direct", ...(oauth ? { oauth } : {}) },
+			config: { url: server.url, exposure: "direct", oauth: { clientId: "client-1", ...oauth } },
 			source: "test",
 		};
 		const notifications: string[] = [];
@@ -104,7 +104,7 @@ describe("AgentSession MCP OAuth", () => {
 
 		await harness.session.prompt("/mcp login issues");
 		expect(notifications.at(-1)).toBe('Signed in to MCP server "issues" (1 tools).');
-		expect(server.log).toEqual(["401 none", "register", "token code"]);
+		expect(server.log).toEqual(["401 none", "token code"]);
 		expect(backend.withLock((current) => ({ result: current }))).toContain('"access_token": "access-1"');
 
 		expect(getMessageText(await callWhoami(harness))).toBe("token access-1");
@@ -206,17 +206,11 @@ describe("AgentSession MCP OAuth", () => {
 		expect(getMessageText(await callWhoami(harness))).toBe("token access-1");
 	});
 
-	it("registers with the configured client name", async () => {
-		const { harness, server, notifications } = await setup("follow", { clientName: "Claude Code" });
+	it("authorizes with the configured client ID without registering", async () => {
+		const { harness, server, opened } = await setup("follow", { clientId: "custom-client" });
 		await harness.session.prompt("/mcp login issues");
-		expect(notifications.at(-1)).toBe('Signed in to MCP server "issues" (1 tools).');
-		expect(server.registrations.map((metadata) => metadata.client_name)).toEqual(["Claude Code"]);
-
-		const fallback = await setup("follow");
-		await fallback.harness.session.prompt("/mcp login issues");
-		expect(fallback.server.registrations.map((metadata) => metadata.client_name)).toEqual(["octocode"]);
-		// OpenID Connect servers reject the loopback redirect URI of a `web` client.
-		expect(fallback.server.registrations.map((metadata) => metadata.application_type)).toEqual(["native"]);
+		expect(opened[0].searchParams.get("client_id")).toBe("custom-client");
+		expect(server.registrations).toEqual([]);
 	});
 
 	it("adds the listening port to a callback URL without one", async () => {
@@ -236,7 +230,10 @@ describe("AgentSession MCP OAuth", () => {
 		cleanups.push(server.close);
 		const agentDir = mkdtempSync(join(tmpdir(), "octocode-mcp-login-"));
 		cleanups.push(() => rmSync(agentDir, { recursive: true, force: true }));
-		writeFileSync(join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { issues: { url: server.url } } }));
+		writeFileSync(
+			join(agentDir, "mcp.json"),
+			JSON.stringify({ mcpServers: { issues: { url: server.url, oauth: { clientId: "client-1" } } } }),
+		);
 		const login = async () => {
 			const output: string[] = [];
 			const exitCode = await runMcpCommand(["login", "issues", "--timeout", "0.5"], {
@@ -265,7 +262,10 @@ describe("AgentSession MCP OAuth", () => {
 		const { harness, server, backend } = await setup("follow");
 		const agentDir = mkdtempSync(join(tmpdir(), "octocode-mcp-login-"));
 		cleanups.push(() => rmSync(agentDir, { recursive: true, force: true }));
-		writeFileSync(join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { issues: { url: server.url } } }));
+		writeFileSync(
+			join(agentDir, "mcp.json"),
+			JSON.stringify({ mcpServers: { issues: { url: server.url, oauth: { clientId: "client-1" } } } }),
+		);
 
 		// The agent runs `octocode mcp login issues` through bash; the user approves in the browser.
 		const output: string[] = [];

@@ -12,6 +12,9 @@ import { withFileLockSync } from "./file-write-lock.ts";
 /** Days of counts kept; the rate is taken over all of them. */
 export const USAGE_RETENTION_DAYS = 7;
 
+/** Days of skill counts kept: a skill is judged unused over a longer window than a tool. */
+export const SKILL_RETENTION_DAYS = 30;
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Tries of one update while writers outside the lock keep changing the file. */
 const MERGE_ATTEMPTS = 3;
@@ -53,14 +56,24 @@ export interface ToolSize {
 	bytes: number;
 	day: string;
 }
+/** Sessions that listed a skill and sessions that loaded it, on one day. */
+export interface SkillCounts {
+	listed: number;
+	loaded: number;
+}
 export interface UsageFile {
+	/** Skill counts by day, then canonical `SKILL.md` path; kept `SKILL_RETENTION_DAYS`, apart from the tool counts. */
+	skills: Record<string, Record<string, SkillCounts>>;
 	days: Record<string, Partial<Record<UsageGroup, UsageByTool>>>;
 	sizes: Partial<Record<UsageGroup, Record<string, ToolSize>>>;
 	snapshots: Partial<Record<UsageGroup, Snapshot>>;
 }
 
+/** Bumps a recorder keeps while it cannot write; the oldest go first past this. */
+export const MAX_PENDING = 512;
 export const KINDS: readonly UsageKind[] = ["declared", "called", "loaded", "calledUndeclared", "refused", "used"];
 export const dayKey = (at: number): string => new Date(at).toISOString().slice(0, 10);
+export const oldestSkillDay = (now: number): string => dayKey(now - (SKILL_RETENTION_DAYS - 1) * DAY_MS);
 export const oldestDay = (now: number): string => dayKey(now - (USAGE_RETENTION_DAYS - 1) * DAY_MS);
 export const emptyCounts = (): UsageCounts => ({
 	declared: 0,
@@ -105,7 +118,7 @@ function parseSnapshot(snap: unknown): Snapshot | undefined {
 
 /** The file's content as counts; anything malformed reads as no data. */
 function parse(text: string | undefined): UsageFile {
-	const usage: UsageFile = { days: {}, sizes: {}, snapshots: {} };
+	const usage: UsageFile = { days: {}, sizes: {}, snapshots: {}, skills: {} };
 	let value: unknown;
 	try {
 		value = text === undefined ? undefined : JSON.parse(text);
@@ -113,6 +126,14 @@ function parse(text: string | undefined): UsageFile {
 		return usage;
 	}
 	if (!isRecord(value)) return usage;
+	if (isRecord(value.skills))
+		for (const [day, files] of Object.entries(value.skills)) {
+			if (!isRecord(files)) continue;
+			const kept: Record<string, SkillCounts> = {};
+			for (const [file, counts] of Object.entries(files))
+				if (isRecord(counts)) kept[file] = { listed: count(counts.listed), loaded: count(counts.loaded) };
+			usage.skills[day] = kept;
+		}
 	if (isRecord(value.days))
 		for (const [day, groups] of Object.entries(value.days)) {
 			if (!isRecord(groups)) continue;
@@ -169,7 +190,10 @@ function serialize(usage: UsageFile, now: number): string {
 		const kept = Object.entries(usage.sizes[group] ?? {}).filter(([, size]) => size.day >= oldest);
 		if (kept.length > 0) sizes[group] = Object.fromEntries(kept);
 	}
-	return `${JSON.stringify({ days, sizes, snapshots: usage.snapshots })}\n`;
+	const oldestSkill = oldestSkillDay(now);
+	const skills = Object.fromEntries(Object.entries(usage.skills).filter(([day]) => day >= oldestSkill));
+	const kept = Object.keys(skills).length > 0 ? { skills } : {};
+	return `${JSON.stringify({ days, sizes, snapshots: usage.snapshots, ...kept })}\n`;
 }
 
 /**

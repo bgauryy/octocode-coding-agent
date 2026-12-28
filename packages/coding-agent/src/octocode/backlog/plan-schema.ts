@@ -15,61 +15,66 @@ const PLAN_SIZES = ["quick", "standard"] as const;
 const text = (description: string) => ({ type: "string", description });
 const list = (description: string) => ({ type: "array", items: { type: "string" }, description });
 
+/** A list whose name says what it holds. */
+const strings = { type: "array", items: { type: "string" } };
+
+/** One step as declared: an object, so a strict provider can constrain it (a bare goal string is accepted too: `entryAccepted`). */
+const STEP = {
+	type: "object",
+	required: ["goal"],
+	additionalProperties: false,
+	properties: {
+		goal: { type: "string" },
+		callbacks: {
+			type: "object",
+			additionalProperties: false,
+			properties: { before: strings, after: strings },
+		},
+	},
+};
+
 /**
  * The fields of one item as `add` and `edit` write them. They exist only inside an `items` entry, so each has one
  * meaning and `list` filters by fields of its own (`listFields`). Plain schema objects: `Type.Optional` inside a
  * nested object leaks its `~optional` marker into the declaration.
  */
 const ITEM = {
-	id: text("edit: the item"),
-	version: { type: "integer", description: "edit: refused if stale" },
-	title: text("one-line summary"),
-	goal: text("checkable Definition of Done; add needs it"),
-	why: text("why it matters; add needs it"),
-	type: { type: "string", enum: [...ITEM_TYPES], description: "default feature; epic groups work" },
+	id: text("for edit"),
+	version: { type: "integer", description: "edit: guard" },
+	title: text("one line"),
+	goal: text("checkable; add needs it"),
+	why: text("add needs it"),
+	type: { type: "string", enum: [...ITEM_TYPES], description: "default feature" },
 	parentId: {
 		anyOf: [{ type: "string" }, { type: "null" }],
-		description: "epic id or an earlier entry's title; null clears",
+		description: "epic id or title; null clears",
 	},
-	dependsOn: list("prerequisite ids or earlier entries' titles; [] clears"),
-	paths: list("affected files, dirs, components"),
-	evidence: list("observations with source (path:line, command)"),
-	plan: text("approach, steps, blast radius"),
-	priority: { type: "string", enum: [...PRIORITIES], description: "p0 urgent … p3 someday (default p2)" },
-	tags: { type: "array", items: { type: "string" } },
-	from: text('origin item id; "" clears'),
+	dependsOn: list("ids or titles; [] clears"),
+	paths: list("files"),
+	evidence: list("path:line, command"),
+	plan: text("how"),
+	priority: { type: "string", enum: [...PRIORITIES], description: "p0 urgent, p1 blocks release, default p2" },
+	tags: strings,
+	from: text('origin id; "" clears'),
 	links: linksField,
 	state: {
 		type: "string",
 		enum: [...PLAN_STATES],
-		description: "default backlog; an epic follows its items",
+		description: "default backlog",
 	},
-	note: text("appended note; a reopen needs one"),
-	size: { type: "string", enum: [...PLAN_SIZES], description: "quick: small, one done, no claim" },
+	note: text("reopen needs one"),
+	size: { type: "string", enum: [...PLAN_SIZES], description: "quick: no claim" },
 	steps: {
 		type: "array",
-		items: {
-			anyOf: [
-				text("step goal"),
-				{
-					type: "object",
-					required: ["goal"],
-					additionalProperties: false,
-					properties: {
-						goal: text("step goal"),
-						callbacks: {
-							type: "object",
-							additionalProperties: false,
-							properties: {
-								before: list("prompts before work, in order"),
-								after: list("prompts after done, in order"),
-							},
-						},
-					},
-				},
-			],
-		},
-		description: "goals or {goal, callbacks:{before?,after?}}; edit appends",
+		items: STEP,
+		description: "edit appends",
+	},
+	// The fields quick work needs; `completionInput` checks them and takes the rest of `backlog`'s completion too.
+	completion: {
+		type: "object",
+		properties: { summary: { type: "string" }, verification: { type: "string" }, files: strings },
+		additionalProperties: false,
+		description: "add as done",
 	},
 };
 
@@ -77,7 +82,11 @@ const ITEM = {
 export const ITEM_FIELDS: readonly string[] = Object.keys(ITEM);
 /** The fields an entry may carry by operation: an `add` entry has no `id` or `version`. */
 export const ADD_ENTRY_FIELDS: readonly string[] = ITEM_FIELDS.filter((key) => key !== "id" && key !== "version");
-export const EDIT_ENTRY_FIELDS: readonly string[] = ["id", "version", ...ADD_ENTRY_FIELDS];
+export const EDIT_ENTRY_FIELDS: readonly string[] = [
+	"id",
+	"version",
+	...ADD_ENTRY_FIELDS.filter((key) => key !== "completion"),
+];
 /** Fields `backlog` owns, with the operation that takes each: an entry that sends one is told where it goes. */
 export const WORK_FIELDS: Record<string, string> = { completion: "done", close: "close" };
 
@@ -94,7 +103,7 @@ export function planParameters(ops: string) {
 			items: Type.Optional(
 				Type.Array(
 					Type.Unsafe<Record<string, unknown>>({ type: "object", properties: ITEM, additionalProperties: false }),
-					{ description: "a refused one does not stop the rest" },
+					{ description: "applied one by one" },
 				),
 			),
 			...listFields,
@@ -121,7 +130,8 @@ export function planAccepted(parameters: ReturnType<typeof planParameters>) {
 
 /**
  * What one entry may carry: the declared fields, the older link forms (`undeclaredEntityFields`), a `state`
- * of done and the fields of finishing and closing, which the tool refuses with the `backlog` operation to use.
+ * of done and the fields of finishing and closing, which the tool answers itself: an `add` takes a completion, the rest
+ * is refused with the `backlog` operation to use.
  */
 export const entryAccepted = Type.Object(
 	{
@@ -129,6 +139,9 @@ export const entryAccepted = Type.Object(
 			Object.entries(ITEM).map(([key, schema]): [string, TSchema] => [key, Type.Optional(Type.Unsafe(schema))]),
 		),
 		state: Type.Optional(StringEnum(STATES)),
+		steps: Type.Optional(
+			Type.Unsafe({ type: "array", items: { anyOf: [{ type: "string" }, STEP] }, description: ITEM.steps.description }),
+		),
 		// Any text: the tool names the item types in its own refusal.
 		type: Type.Optional(Type.String()),
 		links: undeclaredEntityFields.links,
@@ -145,8 +158,14 @@ export const entryAccepted = Type.Object(
  */
 export function normalizeEntry<T extends Record<string, unknown>>(entry: T): T {
 	if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return entry;
-	const { parent, ...rest } = entry as Record<string, unknown>;
+	const { parent, touchingPaths, ...rest } = entry as Record<string, unknown>;
 	const out: Record<string, unknown> = rest;
+	// `touchingPaths` is the field name of a plan's file list in other tools: it is `paths` here.
+	if (touchingPaths !== undefined) {
+		if (rest.paths !== undefined && JSON.stringify(rest.paths) !== JSON.stringify(touchingPaths))
+			throw new Error("touchingPaths and paths differ. Send paths only.");
+		out.paths = touchingPaths;
+	}
 	if (parent !== undefined) {
 		if (rest.parentId !== undefined && rest.parentId !== parent)
 			throw new Error("parent and parentId differ. Send parentId only.");

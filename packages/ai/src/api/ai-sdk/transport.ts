@@ -12,8 +12,10 @@ import {
 	resolveStreamIdleTimeoutMs,
 	streamIdleError,
 } from "./stream-idle.ts";
+import type { parseResponsesUsage } from "../openai-responses-shared/response-result.ts";
 import { isCleanAnthropicDelta } from "./anthropic-sse.ts";
 import { iterateSseMessages, throwOnSseErrorEvent } from "../../utils/server-sent-events.ts";
+import { MAX_AUTH_ERROR_BODY_CHARS, summarizeErrorBody } from "../../utils/error-body.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 class ResponseHookError extends Error {
@@ -212,6 +214,8 @@ async function sendSdkRequest(
 export interface TransportState {
 	error?: unknown;
 	terminal?: boolean;
+	/** The Responses stream reported `response.failed`, with the usage it billed. */
+	failed?: { usage?: Parameters<typeof parseResponsesUsage>[0] };
 	streamStarted?: boolean;
 	blockedPrompt?: string;
 }
@@ -244,7 +248,17 @@ export function observeSdkResponse(
 				yield encoder.encode(`data: ${event.data}\n\n`);
 				continue;
 			}
-			const parsed = JSON.parse(event.data);
+			let parsed: any;
+			try {
+				parsed = JSON.parse(event.data);
+			} catch (error) {
+				// Name the API and quote the frame (redacted, bounded) so the failure can be traced to its source.
+				const name = event.event ? ` ${event.event}` : "";
+				throw new Error(
+					`Could not parse ${model.api} SSE event${name}: ${errorMessage(error)}; data=${summarizeErrorBody(event.data, MAX_AUTH_ERROR_BODY_CHARS)}`,
+					{ cause: error },
+				);
+			}
 			await onStreamEvent?.(parsed, model);
 			if (parsed.promptFeedback?.blockReason)
 				state.blockedPrompt = parsed.promptFeedback.blockReasonMessage || parsed.promptFeedback.blockReason;
@@ -275,6 +289,7 @@ export function observeSdkResponse(
 					normalized = { ...parsed, response: { created_at: 0, model: model.id, ...parsed.response } };
 				if (["response.completed", "response.incomplete", "response.failed"].includes(normalized.type))
 					state.terminal = true;
+				if (parsed.type === "response.failed") state.failed = { usage: parsed.response?.usage };
 				if (parsed.type === "response.failed" && parsed.response?.error) {
 					const { code, message } = parsed.response.error;
 					throw new Error(`${code ? `${code}: ` : ""}${message ?? "Response failed"}`);

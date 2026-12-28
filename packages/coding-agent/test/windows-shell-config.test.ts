@@ -20,8 +20,7 @@ afterEach(() => {
 	vi.unstubAllEnvs();
 });
 
-// Identify legacy WSL launchers under the actual Windows directory.
-describe("legacy WSL bash detection", () => {
+describe("Windows Bash selection", () => {
 	it.each([
 		["D:\\WinNT\\", "d:/WINNT/System32/BASH.EXE", true],
 		["D:\\WinNT", "D:\\WinNT\\Sysnative\\bash.exe", true],
@@ -29,11 +28,10 @@ describe("legacy WSL bash detection", () => {
 		["D:\\WinNT", "D:\\Git\\bin\\bash.exe", false],
 		["D:\\WinNT", "E:\\Windows\\System32\\bash.exe", false],
 		["WinNT", "C:\\Windows\\System32\\bash.exe", false],
-	] as const)("resolves %j / %j to stdin=%j", (systemRoot, shell, stdin) => {
+	] as const)("resolves %j / %j with unsupported launcher=%j", (systemRoot, shell, unsupported) => {
 		vi.stubEnv("SystemRoot", systemRoot);
 
-		expect(getShellConfig(shell)).toEqual(
-			stdin ? { shell, args: ["-s"], commandTransport: "stdin" } : { shell, args: ["-c"] },
-		);
+		if (unsupported) expect(() => getShellConfig(shell)).toThrow(/launcher is unsupported/);
+		else expect(getShellConfig(shell)).toEqual({ shell, args: ["-c"] });
 	});
 });

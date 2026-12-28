@@ -25,6 +25,9 @@ const writeInOf = (question: string): NonNullable<Question["writeIn"]> => ({
 	title: clipText(question, QUESTION_LIMITS.question),
 });
 
+/** Text the model wrote, clipped and made safe to draw: no terminal control reaches any host (the web, RPC or the TUI). */
+const clean = (text: string, max: number): string => clipText(sanitizeTerminalText(text), max);
+
 /**
  * askUser's questions as `Question`s with ids `q1`, `q2`, …: text when it has no options, multi when `multiSelect`, else
  * choice. A label ending in "(Recommended)" marks its option recommended (the label keeps the suffix, as the model wrote
@@ -37,13 +40,13 @@ export function fromAskUser(questions: readonly AskQuestion[], timeoutSeconds?: 
 		timeoutSeconds !== undefined ? clampPositiveInt(timeoutSeconds, QUESTION_LIMITS.timeoutSeconds) : undefined;
 	return questions.slice(0, QUESTION_LIMITS.questions).map((q, index): Question => {
 		const id = `q${index + 1}`;
-		const questionText = clipText(q.question, QUESTION_LIMITS.question) || "?";
-		const header = q.header ? { header: clipText(q.header, QUESTION_LIMITS.header) } : {};
+		const questionText = clean(q.question, QUESTION_LIMITS.question) || "?";
+		const header = q.header ? { header: clean(q.header, QUESTION_LIMITS.header) } : {};
 		const body = q.forwarded
 			? {
 					body: {
-						label: clipText(q.forwarded.label, QUESTION_LIMITS.label),
-						text: clipText(q.forwarded.text, QUESTION_LIMITS.body),
+						label: clean(q.forwarded.label, QUESTION_LIMITS.label),
+						text: clean(q.forwarded.text, QUESTION_LIMITS.body),
 						collapsible: true,
 					},
 				}
@@ -58,8 +61,8 @@ export function fromAskUser(questions: readonly AskQuestion[], timeoutSeconds?: 
 			...(timeout !== undefined ? { timeoutSeconds: timeout } : {}),
 			options: q.options.slice(0, QUESTION_LIMITS.options).map((option, at) => ({
 				id: optionId(at),
-				label: clipText(option.label, QUESTION_LIMITS.optionLabel) || optionId(at),
-				...(option.description ? { description: clipText(option.description, QUESTION_LIMITS.description) } : {}),
+				label: clean(option.label, QUESTION_LIMITS.optionLabel) || optionId(at),
+				...(option.description ? { description: clean(option.description, QUESTION_LIMITS.description) } : {}),
 				...(isRecommended(option.label) ? { recommended: true } : {}),
 			})),
 			writeIn: writeInOf(questionText),

@@ -264,6 +264,19 @@ function unchanged(previous: FeedEvent | undefined, next: FeedEvent): FeedEvent 
  */
 function shownMessage(message: ApplicationMessage, toolIds: ReadonlySet<string>): boolean {
 	if (!applicationMessageDisplayed(message)) return false;
+	// An empty start or a redacted-only block is a phase, never an expandable row.
+	if (
+		message.role === "assistant" &&
+		message.content?.length &&
+		!message.errorMessage &&
+		!isInterrupted(message.status)
+	) {
+		return message.content.some((block) =>
+			block.type === "thinking"
+				? !block.redacted && !!block.text.trim()
+				: block.type !== "text" || !!block.text.trim() || !!block.full,
+		);
+	}
 	if (message.role === "toolResult" && message.toolCallId !== undefined && toolIds.has(message.toolCallId))
 		return false;
 	return Boolean(

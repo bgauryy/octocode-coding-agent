@@ -48,6 +48,7 @@ function setup() {
 		children: () => held.children,
 		work: () => held.work,
 		locks: () => held.locks,
+		release: (locks) => void (held.locks = held.locks.filter((lock) => !locks.includes(lock))),
 		worktrees: () => held.trees,
 	};
 	const fake = fakeHost();
@@ -126,6 +127,51 @@ describe("done waits for what this session still holds for the item", () => {
 		t.held.locks.push("docs/");
 		await t.call({ op: "done", id: "B1", completion: DONE });
 		expect(t.store().get("B1")?.state).toBe("done");
+		expect(t.held.locks).toEqual(["docs/"]);
+	});
+
+	it("releases its reservations inside the item's paths once done, and says so", async () => {
+		const t = setup();
+		await t.open();
+		t.held.locks.push("src/a/", "src/a/b.ts", "docs/");
+		const reply = await t.call({ op: "done", id: "B1", completion: DONE });
+		expect(reply).toContain("Reservations: released src/a/, src/a/b.ts");
+		expect(t.store().get("B1")?.state).toBe("done");
+		expect(t.held.locks).toEqual(["docs/"]);
+	});
+
+	it("keeps a reservation another of its ongoing items needs", async () => {
+		const t = setup();
+		await t.open([
+			{ title: "Work", paths: ["src/a/"] },
+			{ title: "Other", paths: ["src/a/b.ts"] },
+		]);
+		await t.call({ op: "claim", id: "B2" });
+		t.held.locks.push("src/a/b.ts", "src/a/c.ts");
+		const reply = await t.call({ op: "done", id: "B1", completion: DONE });
+		expect(reply).toContain("Reservations: released src/a/c.ts; kept src/a/b.ts (B2 needs it)");
+		expect(t.held.locks).toEqual(["src/a/b.ts"]);
+	});
+
+	it("keeps a reservation the item of a running child needs", async () => {
+		const t = setup();
+		await t.open([
+			{ title: "Work", paths: ["src/a/"] },
+			{ title: "Child's", paths: ["src/a/b.ts"] },
+		]);
+		t.held.children.set("sly-mantle", "B2");
+		t.held.locks.push("src/a/b.ts", "src/a/c.ts");
+		const reply = await t.call({ op: "done", id: "B1", completion: DONE });
+		expect(reply).toContain("Reservations: released src/a/c.ts; kept src/a/b.ts (B2 needs it)");
+		expect(t.held.locks).toEqual(["src/a/b.ts"]);
+	});
+
+	it("releases nothing when the done is refused", async () => {
+		const t = setup();
+		await t.open();
+		t.held.locks.push("src/a/b.ts");
+		await expect(t.call({ op: "done", id: "B1", completion: { summary: "x" } })).rejects.toThrow(/verification/);
+		expect(t.held.locks).toEqual(["src/a/b.ts"]);
 	});
 
 	it("counts a child working on an item derived from it (a sub-item or one that came from it)", async () => {
@@ -192,12 +238,12 @@ describe("a child checks its own resources only", () => {
 });
 
 describe("what the guard reads", () => {
-	it("matches reservations to paths either way, tree or file", () => {
-		expect(overlapping(["src/"], ["src/a/x.ts"])).toEqual(["src/"]);
-		expect(overlapping(["src/a/x.ts"], ["src/a/"])).toEqual(["src/a/x.ts"]);
-		expect(overlapping(["./src/a"], ["src/a"])).toEqual(["./src/a"]);
-		expect(overlapping(["src/ab/"], ["src/a/"])).toEqual([]);
-		expect(overlapping(["src/"], [])).toEqual([]);
+	it("matches reservations to paths either way, tree or file, and tells which reach beyond the item", () => {
+		expect(overlapping(["src/"], ["src/a/x.ts"])).toEqual({ inside: [], wider: ["src/"] });
+		expect(overlapping(["src/a/x.ts"], ["src/a/"])).toEqual({ inside: ["src/a/x.ts"], wider: [] });
+		expect(overlapping(["./src/a"], ["src/a"])).toEqual({ inside: ["./src/a"], wider: [] });
+		expect(overlapping(["src/ab/"], ["src/a/"])).toEqual({ inside: [], wider: [] });
+		expect(overlapping(["src/"], [])).toEqual({ inside: [], wider: [] });
 	});
 
 	it("names the items a timer's note mentions, and none for a wait on an item's state", () => {

@@ -258,6 +258,8 @@ export async function runQuery(
 					: null,
 		);
 		const note = capture?.note ? ` (${capture.note})` : "";
+		if (mode === "delete" && inspection.unread && !capture?.fresh)
+			throw new Error(`${guard.inspect(file, "write", query.path).refusal} /rewind could not restore it${note}.`);
 		if (query.type === "delete") {
 			await withFileMutationQueue(file, async () => {
 				signal?.throwIfAborted();

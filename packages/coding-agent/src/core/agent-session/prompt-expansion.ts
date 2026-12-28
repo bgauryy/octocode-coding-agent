@@ -164,6 +164,13 @@ export async function normalizePromptImages(
 	return { images: normalizedImages, hints };
 }
 
+/** Told when `/skill:name` or `/name` expands a skill: its session and `SKILL.md` path. One slot, set by the application. */
+type SkillCommandObserver = (sessionId: string, file: string) => void;
+let skillCommandObserver: SkillCommandObserver | undefined;
+export function setSkillCommandObserver(observer: SkillCommandObserver | undefined): void {
+	skillCommandObserver = observer;
+}
+
 /**
  * Expand direct and qualified skill commands to their full content.
  * Returns the expanded text, or the original text if not a skill command or skill not found.
@@ -211,6 +218,11 @@ function expandSkillCommand(host: ExpansionHost, text: string, expandedPaths?: S
 						},
 					)
 				: rawBody;
+		try {
+			skillCommandObserver?.(session.sessionManager.getSessionId(), filePath);
+		} catch {
+			// A count is a hint: it never fails the command.
+		}
 		const skillBlock = `<skill name="${skill.name}" location="${filePath}">\n${renderPrompt("system/skill-references.md", { dir: baseDir })}\n\n${body}\n</skill>`;
 		return args && skill.argumentStyle !== "claude" ? `${skillBlock}\n\n${args}` : skillBlock;
 	} catch (err) {

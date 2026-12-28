@@ -12,6 +12,7 @@ import {
 	bytes,
 	byTurn,
 	clearingViolations,
+	editWaves,
 	mainRequests,
 	namedPaths,
 	noClearingViolations,
@@ -87,7 +88,15 @@ const fetchTool: ToolDef = {
  * compaction summarize T3 and the first restore. T8 observes the second restore on the wire. Keeping T7 below that
  * tail budget would retain T3 too and leave nothing to summarize.
  */
-async function compactionRun(opts: { summary: string; editFile?: boolean; overflow?: boolean }) {
+async function compactionRun(opts: {
+	summary: string;
+	editFile?: boolean;
+	overflow?: boolean;
+	/** Overflow flow: lines in T3's prompt (default: a size that fits any prefix is measured by `t3Lines`). */
+	t3Lines?: number;
+	/** Overflow flow: stop after this many turns (a probe that measures the context before T3). */
+	stopAfter?: number;
+}) {
 	const files = { "src/read.ts": READ_ONLY, "src/edited.ts": EDITED };
 	if (opts.editFile !== false) files["src/edited.ts"] = "export const edited = 0;\n";
 	const editStep: Step =
@@ -132,18 +141,19 @@ async function compactionRun(opts: { summary: string; editFile?: boolean; overfl
 		.mockImplementation((args) => ({ path: args.path, content: files[String(args.path) as keyof typeof files] }));
 	try {
 		const run = await runFlow(gw, {
-			turns: opts.overflow
+			turns: (opts.overflow
 				? [
 						"T1 edit and read",
 						`T2 ${block("FILL-T2", 62)}`,
-						`T3 ${block("FILL-T3", 80)}`,
+						`T3 ${block("FILL-T3", opts.t3Lines ?? 80)}`,
 						"T4 continue",
 						"T5 continue",
 						"T6 continue",
 						`T7 ${block("FILL-T7", 100)}`,
 						"T8 continue",
 					]
-				: ["T1 edit and read", `T2 ${block("FILL-T2", 156)}`],
+				: ["T1 edit and read", `T2 ${block("FILL-T2", 156)}`]
+			).slice(0, opts.stopAfter),
 			files: { ...files },
 			contextWindow: opts.overflow ? 68_000 : 96_000,
 			mcp: { src: { url: await src.listen(), roles: { reader: ["fetch"] } } },
@@ -152,6 +162,26 @@ async function compactionRun(opts: { summary: string; editFile?: boolean; overfl
 	} finally {
 		await gw.close();
 	}
+}
+
+/**
+ * The automatic flow's window is 68,000 tokens and a compaction starts at 51,000 of them (`thresholdTokens` of its
+ * compaction entry). T3 is sized so its request ends `OVER_THRESHOLD` tokens past that: T3 alone forces the first
+ * compaction whatever the system prompt and tools weigh. The size follows a probe of the turns before T3, counted
+ * at the agent's ratio like the gateway.
+ */
+const OVERFLOW_WINDOW_THRESHOLD = 51_000;
+const OVER_THRESHOLD = 3_000;
+async function overflowRun(summary: string) {
+	const probe = await compactionRun({ summary, overflow: true, stopAfter: 2 });
+	expect(probe.run.exitCode, probe.run.stderr).toBe(0);
+	const before = mainRequests(probe.run.requests).at(-1);
+	expect(before, "the probe sent requests").toBeDefined();
+	const room =
+		(OVERFLOW_WINDOW_THRESHOLD + OVER_THRESHOLD) * SCRIPTED_CHARS_PER_TOKEN - bytes(JSON.stringify(before?.raw));
+	const t3Lines = Math.ceil(room / 400);
+	expect(t3Lines, "the prefix leaves room for T3").toBeGreaterThan(20);
+	return compactionRun({ summary, overflow: true, t3Lines });
 }
 
 const SUMMARY = "## Summary\nSUMMARY-MARK T1 edited src/edited.ts and read src/read.ts.";
@@ -238,7 +268,7 @@ describe("context flows (scripted gateway, real bundle)", () => {
 
 		it("after a second compaction, the file edited before the first still comes back whole", async (ctx) => {
 			requireBundle(ctx);
-			const { run, summaryRequests } = await compactionRun({ summary: SUMMARY, overflow: true });
+			const { run, summaryRequests } = await overflowRun(SUMMARY);
 			expect(run.exitCode, run.stderr).toBe(0);
 			expect(summaryRequests.length, "two compactions").toBe(2);
 			const expectation = {
@@ -289,23 +319,35 @@ describe("context flows (scripted gateway, real bundle)", () => {
 				const lines = Math.floor((NEAR_FILL_TOKENS * SCRIPTED_CHARS_PER_TOKEN - base) / 400);
 				expect(lines, "the system prompt and tools leave room for a prompt").toBeGreaterThan(20);
 				const big = [1, 2, 3, 4, 5].map((i) => `T${i} ${block(`BIG-${i}`, lines)}`);
-				const run = await runFlow(gw, { turns: [...big, "T6 short"], files: {}, contextWindow: 64_000 });
+				// T6 follows the big prompts in the same run: a prompt that fails or is aborted ends the run, so it is never sent.
+				// The session is saved, and a second run resumes it with the short prompt.
+				const run = await runFlow(gw, {
+					turns: [...big, "T6 short"],
+					files: {},
+					contextWindow: 64_000,
+					resume: ["T6 short"],
+				});
 				expect(run.exitCode, run.stderr).toBe(1);
 				const settled = run.events.filter((event) => event.type === "agent_settled");
-				expect(settled).toHaveLength(6);
-				expect(settled).toContainEqual(
-					expect.objectContaining({
-						aborted: true,
-						outcome: expect.objectContaining({ errorMessage: expect.stringContaining("Automatic compaction stopped") }),
-					}),
-				);
-				expect(settled.at(-1)).toMatchObject({ aborted: false, outcome: { status: "completed" } });
-				const short = mainRequests(run.requests).filter((r) =>
-					r.messages.some((m) => m.role === "user" && textOf(m.content).includes("T6 short")),
-				);
-				expect(short.length, "the short prompt reached the model").toBeGreaterThan(0);
+				expect(settled.length, "a failed prompt ends the run before the last turn").toBeLessThan(6);
+				expect(settled.at(-1)).toMatchObject({
+					aborted: true,
+					outcome: expect.objectContaining({ errorMessage: expect.stringContaining("Automatic compaction stopped") }),
+				});
+				const sentShort = (requests: CapturedRequest[]) =>
+					mainRequests(requests).filter((r) =>
+						r.messages.some((m) => m.role === "user" && textOf(m.content).includes("T6 short")),
+					);
+				expect(sentShort(run.requests), "no prompt after the aborted one reached the model").toHaveLength(0);
 				const summaries = run.requests.filter((r) => r.tools.length === 0);
 				expect(summaries.length, "the big turns were compacted").toBeGreaterThan(0);
+
+				const resumed = run.resumed;
+				expect(resumed, "the flow resumed the session").toBeDefined();
+				expect(resumed?.exitCode, resumed?.stderr).toBe(0);
+				const answered = resumed?.events.filter((event) => event.type === "agent_settled") ?? [];
+				expect(answered.at(-1)).toMatchObject({ aborted: false, outcome: { status: "completed" } });
+				expect(sentShort(resumed?.requests ?? []).length, "the short prompt reached the model").toBeGreaterThan(0);
 			} finally {
 				await gw.close();
 			}
@@ -345,13 +387,23 @@ describe("context flows (scripted gateway, real bundle)", () => {
 			requireBundle(ctx);
 			const run = await clearingRun({ recentBytes: 30_000 });
 			expect(run.exitCode, run.stderr).toBe(0);
-			const kept: Array<[number, string]> = [
-				[0, "WRITE-OUT 0 "],
-				...SMALL_READS.map((i): [number, string] => [3 + i, `NEW-${i} 0 `]),
-			];
-			expect(
-				clearingViolations(run, { cleared: [1, 2, 3], markers: ["OLD-1 0 ", "OLD-2 0 ", "OLD-3 0 "], kept }, 30_000),
-			).toEqual([]);
+			// The request that clears depends on where the context crosses the clearing trigger, which moves with the fixed
+			// prefix (system prompt, tools); the contract is the working set. Request `w` follows `w` assistant turns, so the
+			// result of the call made in turn `t` (result `t - 1`) is cleared exactly when it is read-only and `t` is older
+			// than the last `KEEP_TURNS` turns: `t <= w - KEEP_TURNS`.
+			const KEEP_TURNS = 10;
+			const [wave] = editWaves(mainRequests(run.requests));
+			expect(wave, "the clearing request").toBeDefined();
+			const oldest = wave - KEEP_TURNS - 1;
+			expect(oldest, "the three old results left the working set").toBeGreaterThanOrEqual(3);
+			const marker = (result: number) =>
+				result === 0 ? "WRITE-OUT 0 " : result <= 3 ? `OLD-${result} 0 ` : `NEW-${result - 3} 0 `;
+			const results = Array.from({ length: 3 + SMALL_READS.length + 1 }, (_, result) => result);
+			const cleared = results.filter((result) => result >= 1 && result <= oldest);
+			const kept = results
+				.filter((result) => !cleared.includes(result))
+				.map((result): [number, string] => [result, marker(result)]);
+			expect(clearingViolations(run, { cleared, markers: cleared.map(marker), kept }, 30_000)).toEqual([]);
 		}, 180_000);
 
 		it("negative: with prompt caching off nothing is cleared, and the clearing finder reports it", async (ctx) => {

@@ -174,7 +174,8 @@ pub struct ShellDetail {
     pub action: String,
     /// The command is destructive (the action is `shell.unsandboxed` with this set: both ask).
     pub destructive: bool,
-    /// Classes the targets add (`file.outside`, `read.outside`), after the source policy's allowances.
+    /// Classes the command adds (`shell.catastrophic`, `shell.publish`), and its targets (`file.outside`, `read.outside`)
+    /// after the source policy's allowances.
     pub classes: Vec<String>,
     /// The classes of `classes` that ask in the question's mode.
     pub asks: Vec<String>,

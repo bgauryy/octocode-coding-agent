@@ -26,7 +26,13 @@ describe("only the terminal carries the user's authority", () => {
 			const check = vi.fn(async () => ({ block: true, reason: "declined in the client" }));
 			const gate = userBashGate({
 				clientPermission: check,
-				permission: { check: vi.fn(), refused: vi.fn(), typed, sourceDecision: () => undefined },
+				permission: {
+					check: vi.fn(),
+					refused: vi.fn(),
+					typed,
+					sourceDecision: () => undefined,
+					takeUncheckedDelete: () => false,
+				},
 				preToolUse: async () => undefined,
 			});
 			const result = await withInputOrigin(origin, () => gate(event, fakeCtx({ cwd: "/work" })));
@@ -41,7 +47,7 @@ describe("only the terminal carries the user's authority", () => {
 		const check = vi.fn();
 		const gate = userBashGate({
 			clientPermission: check,
-			permission: { check, refused: vi.fn(), typed, sourceDecision: () => undefined },
+			permission: { check, refused: vi.fn(), typed, sourceDecision: () => undefined, takeUncheckedDelete: () => false },
 			preToolUse: async () => undefined,
 		});
 		expect(await gate(event, fakeCtx({ cwd: "/work" }))).toBeUndefined();
@@ -53,7 +59,13 @@ describe("only the terminal carries the user's authority", () => {
 		const refused = vi.fn();
 		const gate = userBashGate({
 			clientPermission: vi.fn(),
-			permission: { check: vi.fn(), refused, typed: vi.fn(), sourceDecision: () => undefined },
+			permission: {
+				check: vi.fn(),
+				refused,
+				typed: vi.fn(),
+				sourceDecision: () => undefined,
+				takeUncheckedDelete: () => false,
+			},
 			preToolUse: async () => ({ block: true, reason: "no" }),
 		});
 		const result = await withInputOrigin("acp", () => gate(event, fakeCtx({ cwd: "/work" })));

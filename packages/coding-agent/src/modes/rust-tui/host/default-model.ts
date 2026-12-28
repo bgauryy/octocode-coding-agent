@@ -23,11 +23,12 @@ type DefaultSettings = Pick<
 	>;
 
 export interface DefaultModelHost {
-	session: Pick<AgentSession, "modelRuntime"> & {
-		settingsManager: DefaultSettings;
-		scopedModels?: AgentSession["scopedModels"];
-		setScopedModels?: AgentSession["setScopedModels"];
-	};
+	session: Pick<AgentSession, "modelRuntime"> &
+		Partial<Pick<AgentSession, "model" | "setModel" | "setThinkingLevel">> & {
+			settingsManager: DefaultSettings;
+			scopedModels?: AgentSession["scopedModels"];
+			setScopedModels?: AgentSession["setScopedModels"];
+		};
 	showStatus: (message: string) => void;
 	showWarning?: (message: string) => void;
 	showError?: (message: string) => void;
@@ -67,7 +68,7 @@ export function formatDefaultModelSummary(settings: DefaultSettings): string {
 }
 
 /** Warning when `.octocode/settings.json` overrides a newly saved global default. */
-export function projectDefaultOverrideWarning(
+function projectDefaultOverrideWarning(
 	settings: DefaultSettings,
 	fallbackProvider: string,
 	fallbackModel?: string,
@@ -176,8 +177,9 @@ export async function useModelNow(
 	host: DefaultModelHost,
 	provider: string,
 	modelId: string,
+	options?: { afterSaveDefault?: boolean },
 ): Promise<{ switched: boolean; error?: string }> {
-	const unhidden = unhideModelIfNeeded(host, provider, modelId);
+	const unhidden = options?.afterSaveDefault ? false : unhideModelIfNeeded(host, provider, modelId);
 	const model = host.session.modelRuntime.getModel?.(provider, modelId);
 	if (!model) {
 		const message = `Model ${provider}/${modelId} is not available.`;
@@ -185,15 +187,23 @@ export async function useModelNow(
 		return { switched: false, error: message };
 	}
 	try {
-		await getApplicationPort(host.session as AgentSession).invoke("setModel", model, { persist: false });
+		if ("subscribe" in host.session && typeof host.session.subscribe === "function") {
+			await getApplicationPort(host.session as AgentSession).invoke("setModel", model, { persist: false });
+		} else if (typeof host.session.setModel === "function") {
+			await host.session.setModel(model, { persist: false });
+		} else {
+			await getApplicationPort(host.session as AgentSession).invoke("setModel", model, { persist: false });
+		}
 	} catch (error) {
 		const message = errorMessage(error);
 		host.showError?.(message);
 		return { switched: false, error: message };
 	}
-	host.updateAvailableProviderCount();
-	const note = unhidden ? " Turned it back on." : "";
-	host.showStatus(`Model: ${provider}/${modelId}.${note}`);
+	if (!options?.afterSaveDefault) {
+		host.updateAvailableProviderCount();
+		const note = unhidden ? " Turned it back on." : "";
+		host.showStatus(`Model: ${provider}/${modelId}.${note}`);
+	}
 	return { switched: true };
 }
 

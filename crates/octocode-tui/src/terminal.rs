@@ -476,15 +476,15 @@ fn new_terminal(size: (u16, u16)) -> io::Result<TuiTerminal> {
 impl TerminalGuard {
     /// Enters raw mode, asks the startup queries, then enters the alternate screen (unless `inline`, regular mode)
     /// and every input mode. On failure the terminal is restored before the error returns.
-    pub fn enter(caps: Caps, mouse: bool, inline: bool) -> Result<(Self, Startup)> {
+    pub fn enter(caps: Caps, mouse: bool, inline: bool, images: bool) -> Result<(Self, Startup)> {
         install_panic_hook();
         MAIN_SCREEN.store(inline, Ordering::Relaxed);
         enable_raw_mode()?;
-        Self::enter_raw(caps, mouse, inline).inspect_err(|_| restore_terminal())
+        Self::enter_raw(caps, mouse, inline, images).inspect_err(|_| restore_terminal())
     }
 
-    fn enter_raw(caps: Caps, mouse: bool, inline: bool) -> Result<(Self, Startup)> {
-        let startup = ask_startup(&caps);
+    fn enter_raw(caps: Caps, mouse: bool, inline: bool, images: bool) -> Result<(Self, Startup)> {
+        let startup = ask_startup(&caps, images && !inline && !caps.multiplexer);
         let keyboard = negotiated(&caps, &startup.answers);
         let mut modes = if inline {
             MouseModes::terminal_owned()
@@ -880,7 +880,7 @@ where
 }
 
 /// Asks the startup queries on stdin and stdout; nothing when stdin is not a terminal.
-fn ask_startup(caps: &Caps) -> Startup {
+fn ask_startup(caps: &Caps, probe_images: bool) -> Startup {
     #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;
@@ -888,13 +888,16 @@ fn ask_startup(caps: &Caps) -> Startup {
         if !input::reader::is_terminal(fd) {
             return Startup::default();
         }
-        let mut out = io::stdout();
-        let (answers, typed, decoder) = probe::ask(
-            &mut out,
-            fd,
-            &probe::startup_query(caps.kitty_keyboard),
-            probe::TIMEOUT,
+        let skip_kitty_graphics = std::env::var_os("WEZTERM_EXECUTABLE")
+            .is_some_and(|value| !value.is_empty())
+            || std::env::var_os("KONSOLE_VERSION").is_some_and(|value| !value.is_empty());
+        let query = probe::startup_query_with_images(
+            caps.kitty_keyboard,
+            probe_images && !skip_kitty_graphics,
+            probe_images,
         );
+        let mut out = io::stdout();
+        let (answers, typed, decoder) = probe::ask(&mut out, fd, &query, probe::TIMEOUT);
         Startup {
             answers,
             typed,
@@ -903,7 +906,7 @@ fn ask_startup(caps: &Caps) -> Startup {
     }
     #[cfg(not(unix))]
     {
-        let _ = caps;
+        let _ = (caps, probe_images);
         Startup::default()
     }
 }
@@ -1159,7 +1162,7 @@ mod tests {
             Keyboard::Legacy,
             "no answer yet"
         );
-        answers.take(&input::Reply::DeviceAttributes);
+        answers.take(&input::Reply::DeviceAttributes { sixel: false });
         assert_eq!(
             negotiated(&caps, &answers),
             Keyboard::ModifyOtherKeys,

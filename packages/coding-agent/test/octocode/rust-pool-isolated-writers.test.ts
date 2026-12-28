@@ -1,10 +1,8 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { getPackageDir } from "../../src/config.ts";
 import { isPoolEligibleRun, SubagentRouter, type SubagentExecutor } from "../../src/octocode/subagents/executor.ts";
-import { buildRunCapabilityLease } from "../../src/octocode/subagents/pool/run-lease.ts";
 import type { SubagentOutcome } from "../../src/octocode/subagents/process/outcome.ts";
 import type { ChildRun } from "../../src/octocode/subagents/process/run-phase.ts";
 import type { AgentProfile } from "../../src/octocode/subagents/profiles.ts";
@@ -56,14 +54,6 @@ const BROWSER_PROFILE: AgentProfile = {
 	hooks: "off",
 };
 
-const tempDirs: string[] = [];
-
-function makeTempDir(prefix = "octocode-f2-"): string {
-	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
-	tempDirs.push(dir);
-	return dir;
-}
-
 function makeRun(overrides: Partial<ChildRun> = {}): ChildRun {
 	return {
 		args: [],
@@ -91,9 +81,6 @@ afterEach(async () => {
 	for (const each of pooled.splice(0)) {
 		await each.pool.close();
 		each.prepared.cleanup();
-	}
-	while (tempDirs.length > 0) {
-		fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
 	}
 });
 
@@ -168,34 +155,6 @@ describe("isPoolEligibleRun and SubagentRouter", () => {
 				STANDARD_CLI,
 			).kind,
 		).toBe("process");
-	});
-});
-
-describe("RunCapabilityLease.allowedWriteRoots", () => {
-	it("populates allowedWriteRoots for isolated runs and leaves it empty for non-isolated runs", () => {
-		const wt = makeTempDir("wt-lease-");
-		const scratch = makeTempDir("scratch-lease-");
-
-		const isolatedLease = buildRunCapabilityLease({
-			cwd: wt,
-			identity: { id: "imp-1", scratch, isolation: { path: wt, repo: "/tmp/repo", cwd: wt } },
-			profile: IMPLEMENTER_PROFILE,
-		});
-		expect(isolatedLease.allowedWriteRoots).toEqual([wt, scratch]);
-
-		const isolatedNoScratch = buildRunCapabilityLease({
-			cwd: wt,
-			identity: { id: "imp-2", isolation: { path: wt, repo: "/tmp/repo", cwd: wt } },
-			profile: IMPLEMENTER_PROFILE,
-		});
-		expect(isolatedNoScratch.allowedWriteRoots).toEqual([wt]);
-
-		const sharedLease = buildRunCapabilityLease({
-			cwd: wt,
-			identity: { id: "imp-3", scratch },
-			profile: IMPLEMENTER_PROFILE,
-		});
-		expect(sharedLease.allowedWriteRoots).toEqual([]);
 	});
 });
 

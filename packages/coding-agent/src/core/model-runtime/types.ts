@@ -29,7 +29,7 @@ export interface CreateModelRuntimeOptions {
 	/** Credential storage. Defaults to the file at authPath. */
 	credentials?: CredentialStore;
 	authPath?: string;
-	/** Keep default credential discovery read-only, including legacy fallback sources. */
+	/** Keep default credential discovery read-only, including Pi sources. */
 	readOnlyCredentials?: boolean;
 	/** Keychain behind `!` references in the default credential store; default: this platform's. */
 	keychain?: KeychainBackend;

@@ -76,12 +76,6 @@ fn files(data: &Value) -> Option<(String, Option<String>, String)> {
         return None;
     }
     let minus = glyphs::set().minus;
-    let buckets = [("+", added), ("~", modified), (minus, deleted)]
-        .iter()
-        .filter(|(_, n)| *n > 0)
-        .map(|(mark, n)| format!("{mark}{n}"))
-        .collect::<Vec<_>>()
-        .join(" ");
     let lines = match (count(files, "plus"), count(files, "minus")) {
         (0, 0) => String::new(),
         (plus, less) => format!(" (+{plus} {minus}{less})"),
@@ -101,7 +95,7 @@ fn files(data: &Value) -> Option<(String, Option<String>, String)> {
         return Some((format!("{path}{detail}"), middle, plural(total, "file")));
     }
     let short = plural(total, "file");
-    Some((format!("{short} {buckets}{lines}"), None, short))
+    Some((format!("{short}{lines}"), None, short))
 }
 
 /// One optional part of the line: its full text, an optional intermediate form (e.g. basename), a shorter text when
@@ -148,8 +142,12 @@ impl Segment {
     }
 }
 
+/// The cached share is on the status footer: a job's line says it only when it is low enough to explain the cost
+/// (`LOW_CACHE_PERCENT` in the host's `turn-line.ts`).
+const LOW_CACHE_PERCENT: u64 = 80;
+
 /// The order parts give way when the row is too narrow: the least telling first.
-const DROP_ORDER: [&str; 11] = [
+const DROP_ORDER: [&str; 12] = [
     "rewind",
     "cache",
     "waited",
@@ -161,18 +159,26 @@ const DROP_ORDER: [&str; 11] = [
     "tools",
     "files",
     "cost",
+    "open-refs",
 ];
 
 /// The job's line at `width`, or `None` when the entry has no structured `state` (the caller draws its `text`).
 pub fn line(ctx: &Ctx<'_>, data: &Value, width: usize) -> Option<Line<'static>> {
     let end = End::parse(data.get("state")?.as_str()?)?;
     let ms = data.get("ms")?.as_f64()?.max(0.0);
-    let open = data
+    let open_refs: Vec<String> = data
         .get("open")
         .and_then(Value::as_array)
-        .map_or(0, |open| {
-            open.iter().filter(|item| item.is_string()).count() as u64
-        });
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|s| crate::text::sanitize_terminal_text(s).trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let open = open_refs.len() as u64;
     let waited = count(data, "waitedMs");
     let mut parts: Vec<(&str, Segment)> = Vec::new();
     if waited >= 1_000 {
@@ -227,7 +233,7 @@ pub fn line(ctx: &Ctx<'_>, data: &Value, width: usize) -> Option<Line<'static>> 
         }
     }
     let cache = count(data, "cache");
-    if cache > 0 {
+    if (1..LOW_CACHE_PERCENT).contains(&cache) {
         parts.push(("cache", Segment::new(format!("cache {cache}%"), None)));
     }
     let dropped = count(data, "dropped");
@@ -240,6 +246,16 @@ pub fn line(ctx: &Ctx<'_>, data: &Value, width: usize) -> Option<Line<'static>> 
     // The job changed files: `/rewind` undoes them. It ends the parts and is the first to go on a narrow row.
     if has_changed_files {
         parts.push(("rewind", Segment::new("/rewind".to_string(), None)));
+    }
+    if !open_refs.is_empty() {
+        let full_refs = if open_refs.len() <= 3 {
+            open_refs.join(", ")
+        } else {
+            format!("{}, +{}", open_refs[..2].join(", "), open_refs.len() - 2)
+        };
+        let short_refs =
+            (open_refs.len() > 1).then(|| format!("{} +{}", open_refs[0], open_refs.len() - 1));
+        parts.push(("open-refs", Segment::new(full_refs, short_refs)));
     }
     let sep = glyphs::set().sep;
     let warn = glyphs::set().warning;
@@ -357,7 +373,7 @@ mod tests {
             "● Done 4m12s",
             "waited 1m05s",
             "23 tools",
-            "3 files +1 ~2 (+88 −12)",
+            "3 files (+88 −12)",
             "2 agents",
             "≈$0.41",
             "cache 61%",
@@ -365,6 +381,15 @@ mod tests {
             assert!(wide.contains(want), "{want:?} in {wide:?}");
         }
         assert!(!wide.contains('✻'));
+    }
+
+    #[test]
+    fn the_cached_share_shows_only_when_it_is_low() {
+        let mut data = entry();
+        for (cache, shown) in [(0, false), (1, true), (79, true), (80, false), (99, false)] {
+            data["cache"] = json!(cache);
+            assert_eq!(row(&data, 140).contains("cache"), shown, "{cache}");
+        }
     }
 
     #[test]

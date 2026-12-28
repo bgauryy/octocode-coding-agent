@@ -56,7 +56,7 @@ globalThis.fetch = async (input) => {
 					"https://opencode.ai/inference/openai/v1",
 				);
 		}
-		expect(result.stdout).toContain(`Total tool-capable models: ${chatModels}\n`);
+		expect(result.stdout).toContain(`Model Statistics: ${chatModels} chat (`);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

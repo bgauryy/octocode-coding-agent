@@ -28,37 +28,19 @@ function buildShareUrl(entryId) {
 
 /**
  * Copy text to clipboard with visual feedback.
- * Uses navigator.clipboard with fallback to execCommand for HTTP contexts.
  */
 async function copyToClipboard(text, button) {
-	let success = false;
 	try {
-		if (navigator.clipboard && navigator.clipboard.writeText) {
-			await navigator.clipboard.writeText(text);
-			success = true;
+		await navigator.clipboard.writeText(text);
+	} catch {
+		if (button) {
+			button.title = "Copy unavailable. Select the link in the address bar.";
+			button.textContent = "Copy unavailable";
 		}
-	} catch (err) {
-		// Clipboard API failed, try fallback
+		return;
 	}
 
-	// Fallback for HTTP or when Clipboard API is unavailable
-	if (!success) {
-		try {
-			const textarea = document.createElement("textarea");
-			textarea.value = text;
-			textarea.style.position = "fixed";
-			textarea.style.opacity = "0";
-			document.body.appendChild(textarea);
-			textarea.select();
-			// oxlint-disable-next-line typescript/no-deprecated -- fallback for pages where the async Clipboard API is unavailable
-			success = document.execCommand("copy");
-			document.body.removeChild(textarea);
-		} catch (err) {
-			console.error("Failed to copy:", err);
-		}
-	}
-
-	if (success && button) {
+	if (button) {
 		const originalHtml = button.innerHTML;
 		button.innerHTML = "✓";
 		button.classList.add("copied");

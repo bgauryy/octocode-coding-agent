@@ -46,7 +46,7 @@ describe("Design System 1:1 parity guard", () => {
 	it("unifies state marks, state lights, STOPPED_COLOR, and activityBadge onto STATE_COLOR", () => {
 		expect(STATE_COLOR).toEqual({
 			pending: "dim",
-			running: "accent",
+			running: "running",
 			waiting: "warning",
 			done: "success",
 			failed: "error",
@@ -59,22 +59,22 @@ describe("Design System 1:1 parity guard", () => {
 		expect(activityBadge("working")).toEqual({
 			glyph: "◐",
 			word: "working",
-			tone: "accent",
+			tone: "running",
 			text: "◐ working",
 		});
 	});
 
 	it("steps running lights through SPINNER.phase at 120ms in accent and flares done/failed for 450ms", () => {
 		expect([0, 120, 240, 360, 480].map((now) => lightOf("running", { now, reducedMotion: false }))).toEqual([
-			{ glyph: "◐", color: "accent", ramp: 0 },
-			{ glyph: "◓", color: "accent", ramp: 0 },
-			{ glyph: "◑", color: "accent", ramp: 0 },
-			{ glyph: "◒", color: "accent", ramp: 0 },
-			{ glyph: "◐", color: "accent", ramp: 0 },
+			{ glyph: "◐", color: "running", ramp: 0 },
+			{ glyph: "◓", color: "running", ramp: 0 },
+			{ glyph: "◑", color: "running", ramp: 0 },
+			{ glyph: "◒", color: "running", ramp: 0 },
+			{ glyph: "◐", color: "running", ramp: 0 },
 		]);
 		expect(lightOf("running", { now: 120, reducedMotion: true })).toEqual({
 			glyph: "◐",
-			color: "accent",
+			color: "running",
 			ramp: 0,
 		});
 

@@ -78,8 +78,8 @@ export function updateTask(
 		agentDb.transaction(() => {
 			const db = agentDb.db;
 			const task = requireTask(db, repo, ref);
-			if (input.version !== undefined && input.version !== task.version) throw conflict(task);
 			taskAccess(db, repo, task, actor);
+			if (input.version !== undefined && input.version !== task.version) throw conflict(task);
 			const state = input.state ?? task.state;
 			const at = now();
 			const callbacks = callbackWrite(task, state, input, actor.id, at);

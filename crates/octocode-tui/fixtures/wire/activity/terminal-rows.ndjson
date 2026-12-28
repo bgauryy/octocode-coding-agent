@@ -8,6 +8,7 @@
 {"activity":{"kind":"custom","data":{"customType":"octocode-backlog-line","privateDataStored":true}},"row":false}
 {"activity":{"kind":"custom","data":{"customType":"octocode-notice-line","kind":"lean"}},"row":true}
 {"activity":{"kind":"custom","data":{"customType":"octocode-memory-pass","pass":"save","trigger":"turn"}},"row":true}
+{"activity":{"kind":"custom","data":{"customType":"octocode-memory-pass","privateDataStored":true}},"row":false}
 {"activity":{"kind":"custom","data":{"customType":"octocode-compaction-note","kind":"thrash-stop"},"outcome":"failed"},"row":true}
 {"activity":{"kind":"custom","data":{"customType":"octocode-compaction-note","privateDataStored":true}},"row":false}
 {"activity":{"kind":"custom","data":{"customType":"octocode-wake","privateDataStored":true}},"row":false}

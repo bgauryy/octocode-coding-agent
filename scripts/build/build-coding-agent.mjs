@@ -83,11 +83,33 @@ function assertAscii(chunk) {
 	);
 }
 
+// Optional heavy modules kept out of `octocode.js` as sidecar files loaded on demand (`bundle-layout.mjs`).
+const SIDECAR_IMPORTS = new Map([
+	["@octocodeai/octocode-webview", "./webview.js"],
+	["highlight.js", "./highlight-all.js"],
+]);
+
+const externalizeSidecarsPlugin = {
+	name: "externalize-sidecars",
+	resolveId(source, importer, extra) {
+		if (extra?.kind !== "dynamic-import") return;
+		const mapped = SIDECAR_IMPORTS.get(source);
+		if (mapped) return { id: mapped, external: true };
+		if (
+			source === "./mermaid.generated.js" &&
+			importer &&
+			/[\\/]packages[\\/]webview[\\/]dist[\\/]mermaid\.js$/.test(importer)
+		) {
+			return { id: "./mermaid.js", external: true };
+		}
+	},
+};
+
 /**
  * Bundle `input` for Node into one file. Imports that do not resolve stay external and are recorded in `unresolved`;
  * they must be built-ins or optional packages listed in `allowedExternalPackages`.
  */
-async function bundle(input, output, unresolved) {
+async function bundle(input, output, unresolved, extraPlugins = []) {
 	const build = await rolldown({
 		cwd: repoRoot,
 		input,
@@ -98,7 +120,7 @@ async function bundle(input, output, unresolved) {
 		// installed npm package. Relative imports (including the private source workspaces) need no configuration.
 		tsconfig: false,
 		transform: { target: "node24", define: { OCTOCODE_BUNDLED_NODE: "true" } },
-		plugins: [httpsProxyAgentNamedExportPlugin, inlineLazyImportsPlugin],
+		plugins: [httpsProxyAgentNamedExportPlugin, inlineLazyImportsPlugin, ...extraPlugins],
 		onLog(level, log, defaultHandler) {
 			if (log.code === "UNRESOLVED_IMPORT" && log.exporter) {
 				unresolved.add(log.exporter);
@@ -154,6 +176,9 @@ const DIR_WATCH_WORKER = {
 	entry: join(repoRoot, "packages", "common", "src", "dir-watch-worker.ts"),
 };
 
+/** The check behind the agent shells' `rm` (`octocode/cli/shim.ts` names it beside the bundle); every recursive `rm` waits for it. */
+const RM_GUARD = { name: "rm-guard", entry: join(src, "octocode", "cli", "rm-guard.ts") };
+
 /** The one bundle file and its launchers, which turn on the compile cache before loading it, and the writer's worker. */
 async function buildBundle() {
 	const unresolved = new Set();
@@ -161,8 +186,30 @@ async function buildBundle() {
 		{ octocode: join(src, "bundle.ts") },
 		{ dir: bundleDir, entryFileNames: "[name].js", codeSplitting: false },
 		unresolved,
+		[externalizeSidecarsPlugin],
 	);
 	if (chunks.length !== 1) throw new Error(`Expected one bundle file, got ${chunks.length}`);
+	const webviewChunk = await bundle(
+		{ webview: join(repoRoot, "packages", "webview", "dist", "index.js") },
+		{ dir: bundleDir, entryFileNames: "[name].js", codeSplitting: false },
+		unresolved,
+		[externalizeSidecarsPlugin],
+	);
+	if (webviewChunk.length !== 1) throw new Error(`Expected one webview sidecar file, got ${webviewChunk.length}`);
+	const mermaidChunk = await bundle(
+		{ mermaid: join(repoRoot, "packages", "webview", "dist", "mermaid.generated.js") },
+		{ dir: bundleDir, entryFileNames: "[name].js", codeSplitting: false },
+		unresolved,
+	);
+	if (mermaidChunk.length !== 1) throw new Error(`Expected one mermaid sidecar file, got ${mermaidChunk.length}`);
+	const highlightChunk = await bundle(
+		{ "highlight-all": join(repoRoot, "node_modules", "highlight.js", "lib", "index.js") },
+		{ dir: bundleDir, entryFileNames: "[name].js", codeSplitting: false },
+		unresolved,
+	);
+	if (highlightChunk.length !== 1)
+		throw new Error(`Expected one highlight-all sidecar file, got ${highlightChunk.length}`);
+	const sidecars = [...webviewChunk, ...mermaidChunk, ...highlightChunk];
 	const worker = await bundle(
 		{ [DB_WRITER_WORKER.name]: DB_WRITER_WORKER.entry },
 		{ dir: bundleDir, entryFileNames: "[name].js", codeSplitting: false },
@@ -181,6 +228,12 @@ async function buildBundle() {
 		unresolved,
 	);
 	if (watchWorker.length !== 1) throw new Error(`Expected one directory watch worker file, got ${watchWorker.length}`);
+	const rmGuard = await bundle(
+		{ [RM_GUARD.name]: RM_GUARD.entry },
+		{ dir: bundleDir, entryFileNames: "[name].js", codeSplitting: false },
+		unresolved,
+	);
+	if (rmGuard.length !== 1) throw new Error(`Expected one rm guard file, got ${rmGuard.length}`);
 	const fast = [];
 	for (const command of [...FAST_COMMANDS, HANDOVER]) {
 		const name = command.file.replace(/\.js$/, "");
@@ -192,7 +245,7 @@ async function buildBundle() {
 		if (files.length !== 1) throw new Error(`Expected one ${command.file}, got ${files.length}`);
 		fast.push(...files);
 	}
-	for (const chunk of [...worker, ...indexWorker, ...watchWorker, ...fast]) {
+	for (const chunk of [...worker, ...indexWorker, ...watchWorker, ...rmGuard, ...fast]) {
 		const foreign = workerForeignModules(Object.keys(chunk.modules));
 		if (foreign.length > 0)
 			throw new Error(
@@ -206,8 +259,19 @@ async function buildBundle() {
 			`Bundle left unexpected external imports: ${unexpected.sort((a, b) => a.localeCompare(b)).join(", ")}`,
 		);
 
+	// Guard: heavy optional sidecars must never creep back into the main startup bundle.
+	const leakedSidecars = chunks[0].moduleIds.filter((id) =>
+		/[\\/]packages[\\/]webview[\\/]dist[\\/](?:mermaid|state|markdown-worker)\.generated\.js$|[\\/]node_modules[\\/]highlight\.js[\\/]lib[\\/]index\.js$/.test(
+			id,
+		),
+	);
+	if (leakedSidecars.length > 0)
+		throw new Error(
+			`octocode.js bundled lazy sidecar modules (${leakedSidecars[0]}); keep them behind dynamic imports`,
+		);
+
 	// `@opencode-ai/models/snapshot` carries the whole model list (about 7.5 MB); the catalog reads models.dev at run time instead.
-	const snapshot = [...chunks, ...worker, ...indexWorker, ...watchWorker, ...fast]
+	const snapshot = [...chunks, ...sidecars, ...worker, ...indexWorker, ...watchWorker, ...rmGuard, ...fast]
 		.flatMap((chunk) => chunk.moduleIds)
 		.filter((id) => /[\\/]@opencode-ai[\\/]models[\\/]dist[\\/]snapshot/.test(id));
 	if (snapshot.length > 0)
@@ -222,13 +286,17 @@ async function buildBundle() {
 		writeFileSync(join(bundleDir, file), launcherSource(run, commands, handover === true));
 		chmodSync(join(bundleDir, file), 0o755);
 	}
-	const code = [...chunks, ...worker, ...indexWorker, ...watchWorker, ...fast].map((chunk) => chunk.fileName);
+	const code = [...chunks, ...sidecars, ...worker, ...indexWorker, ...watchWorker, ...rmGuard, ...fast].map(
+		(chunk) => chunk.fileName,
+	);
 	const unlisted = code.filter((file) => !BUNDLE_CODE_FILES.has(file));
 	if (unlisted.length > 0) throw new Error(`Bundle code files missing from BUNDLE_CODE_FILES: ${unlisted.join(", ")}`);
 
 	mkdirSync(join(dist, "licenses"), { recursive: true });
 	const notices = renderThirdPartyNotices(
-		[...chunks, ...worker, ...indexWorker, ...watchWorker, ...fast].flatMap((chunk) => chunk.moduleIds),
+		[...chunks, ...sidecars, ...worker, ...indexWorker, ...watchWorker, ...rmGuard, ...fast].flatMap(
+			(chunk) => chunk.moduleIds,
+		),
 		repoRoot,
 	);
 	writeFileSync(join(dist, "licenses", "THIRD_PARTY_NOTICES.md"), notices.text);

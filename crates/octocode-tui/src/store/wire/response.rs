@@ -67,6 +67,14 @@ pub(super) fn apply_response(store: &mut Store, response: ResponseFrame) -> Vec<
             _ => {}
         }
         let error = response.error.unwrap_or_else(|| "failed".to_string());
+        // A terminal event can overtake the reply to a stop. The host correctly
+        // refused the stale run ID. Keep a new turn free of that obsolete notice.
+        if error == "Run changed"
+            && let Purpose::Abort(id) = &purpose
+            && store.session.run_id.as_ref() != Some(id)
+        {
+            return Vec::new();
+        }
         store.notice(NoticeLevel::Error, format!("{}: {error}", purpose.label()));
         // A line the host could not take goes back to the editor.
         if let Purpose::Submit {
@@ -79,8 +87,8 @@ pub(super) fn apply_response(store: &mut Store, response: ResponseFrame) -> Vec<
     }
     let data = response.data.unwrap_or(Value::Null);
     match purpose {
-        Purpose::App(cmd) => {
-            if matches!(cmd, "setModel" | "setThinking") {
+        Purpose::App(_) | Purpose::Abort(_) => {
+            if matches!(purpose, Purpose::App("setModel" | "setThinking")) {
                 store.status.clear_optimistic();
             }
             if let Some(receipt) = parse::<crate::protocol::Receipt>(store, "command", data) {
@@ -145,8 +153,10 @@ pub(super) fn apply_response(store: &mut Store, response: ResponseFrame) -> Vec<
             }
             Vec::new()
         }
-        Purpose::SettingsList => {
-            if let Some(list) = parse::<crate::protocol::SettingsList>(store, "settings", data) {
+        Purpose::SettingsList { project } => {
+            if let Some(list) = parse::<crate::protocol::SettingsList>(store, "settings", data)
+                && project == store.overlay.data.settings_project_scope
+            {
                 store.overlay.data.settings = Some(list.settings);
             }
             Vec::new()

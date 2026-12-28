@@ -261,8 +261,11 @@ fn apply_meta(store: &mut Store, meta: HostMeta) -> Vec<Effect> {
         store.session.footer = Default::default();
         store.transcript.clear_locals();
     }
-    if !meta.cwd.is_empty() && meta.cwd != store.session.meta.cwd {
-        // The `@` index follows the session's folder (a resume can change it).
+    let needs_first_index =
+        store.session.files_status.built_at.is_none() && !store.session.files_status.building;
+    if !meta.cwd.is_empty() && (meta.cwd != store.session.meta.cwd || needs_first_index) {
+        // The `@` index follows the session's folder (a resume can change it, and a pre-seeded
+        // `cwd` without a build yet still kicks off its first index).
         store.session.files_status.start();
         effects.push(Effect::IndexFiles {
             root: std::path::PathBuf::from(&meta.cwd),

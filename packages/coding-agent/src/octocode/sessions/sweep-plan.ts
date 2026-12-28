@@ -11,7 +11,16 @@ import { DAY_MS } from "../shared/util.ts";
 import { shotsDir } from "../subagents/screenshots.ts";
 import { idleSince, measureEntry, pathSize, plannedSidecars, realDirectory } from "./sweep-fs.ts";
 import { namedByCheckpoint } from "./sweep-named.ts";
-import { folderName, bindPlan, running, scanScopes, sessionIds, sweepScopes, unreadableDirs } from "./sweep-listing.ts";
+import {
+	childRootsOf,
+	folderName,
+	bindPlan,
+	running,
+	scanScopes,
+	sessionDirStates,
+	sessionIds,
+	sweepScopes,
+} from "./sweep-listing.ts";
 import type { SweepCandidate, SweepPlan } from "./sweep-types.ts";
 import type { SessionIndex } from "./store.ts";
 
@@ -107,6 +116,7 @@ export async function planSweep(
 	const plan: SweepPlan = {
 		at: now,
 		retention,
+		childRoots: [],
 		owners: [],
 		mirrorFiles: [],
 		candidates: [],
@@ -119,11 +129,11 @@ export async function planSweep(
 	const outputMs = days * DAY_MS;
 	const sessionMs = sessionDays * DAY_MS;
 
-	const dirs = index.sessionDirs();
-	const unreadable = await unreadableDirs(dirs);
-	const ids = await (options.listed ?? sessionIds)(dirs.filter((dir) => !unreadable.has(dir)));
 	const { scopes, skipped } = await sweepScopes(index.agent.db, env);
 	plan.skipped.push(...skipped);
+	plan.childRoots = childRootsOf(scopes);
+	const { readable, unreadable } = await sessionDirStates(index.sessionDirs(), plan.childRoots);
+	const ids = await (options.listed ?? sessionIds)(readable);
 
 	const rows = sessions.retentionRows(index.agent.db);
 	const mirrors = transcripts.filePaths(index.agent.mirror.db);

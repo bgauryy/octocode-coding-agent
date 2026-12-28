@@ -18,7 +18,7 @@ export const PROMPTS: Record<string, { fire: string; nearMiss: string }> = {
 	},
 	"octocode-backlog": {
 		fire: "Groom our backlog: close the stale or duplicate items and reprioritize the rest.",
-		nearMiss: "What does the word 'backlog' mean in Scrum? One sentence.",
+		nearMiss: "Two small items to do now: rename getUser to fetchUser in src/user.ts, then fix the README example.",
 	},
 	"octocode-subagents": {
 		fire: "Split this refactor across two subagents in worktrees, brief each one and merge their work.",

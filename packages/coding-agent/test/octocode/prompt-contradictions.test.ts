@@ -59,6 +59,15 @@ describe("read-only write table agrees with the permission guard", () => {
 	});
 });
 
+describe("when work needs a backlog item", () => {
+	it("is one rule in the main prompt: work that ends in the session needs none, however many parts", () => {
+		const main = fs.readFileSync(new URL("../../src/octocode/native/prompts/final/main.md", import.meta.url), "utf8");
+		expect(main).toMatch(/finish this session needs no item, however many parts/);
+		// Each of these sent work that ended in the same session to the board.
+		expect(main).not.toMatch(/2\+ parts|parts as items|requests as items/);
+	});
+});
+
 describe("notify description", () => {
 	it("names every event with its filter keys", () => {
 		const tool = timerTool({ db: () => undefined, children: () => [] } as never);

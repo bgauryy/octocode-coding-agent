@@ -1,9 +1,6 @@
 import {
 	FUNCTIONAL_CODEPOINTS,
 	KITTY_FUNCTIONAL_KEY_EQUIVALENTS,
-	LEGACY_CTRL_SEQUENCES,
-	LEGACY_SHIFT_SEQUENCES,
-	type LegacyModifierKey,
 	LOCK_MASK,
 	MODIFIERS,
 	SHIFTED_SYMBOL_KEYS,
@@ -32,18 +29,6 @@ export function getLogicalShiftedSymbolCandidate(
 	if (!allowedSymbols.has(String.fromCharCode(normalizedCodepoint))) return undefined;
 	return { codepoint: normalizedCodepoint, modifier: modifier & ~MODIFIERS.shift };
 }
-
-export const matchesLegacySequence = (data: string, sequences: readonly string[]): boolean => sequences.includes(data);
-
-export const matchesLegacyModifierSequence = (data: string, key: LegacyModifierKey, modifier: number): boolean => {
-	if (modifier === MODIFIERS.shift) {
-		return matchesLegacySequence(data, LEGACY_SHIFT_SEQUENCES[key]);
-	}
-	if (modifier === MODIFIERS.ctrl) {
-		return matchesLegacySequence(data, LEGACY_CTRL_SEQUENCES[key]);
-	}
-	return false;
-};
 
 // Kitty Protocol Parsing
 

@@ -107,11 +107,11 @@ describe("Anthropic eager tool input streaming compatibility", () => {
 		expect(request.headers["anthropic-beta"]).toBeUndefined();
 	});
 
-	it("uses the legacy fine-grained tool streaming beta when eager tool input streaming is disabled", async () => {
+	it("omits streaming flags and beta headers when eager tool input streaming is disabled", async () => {
 		const request = await captureAnthropicRequest({ supportsEagerToolInputStreaming: false }, createContext());
 
 		expect(getFirstTool(request.body).eager_input_streaming).toBeUndefined();
-		expect(request.headers["anthropic-beta"]).toBe("fine-grained-tool-streaming-2025-05-14");
+		expect(request.headers["anthropic-beta"]).toBeUndefined();
 	});
 
 	it("does not send the legacy fine-grained tool streaming beta when there are no tools", async () => {

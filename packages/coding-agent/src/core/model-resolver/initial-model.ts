@@ -20,7 +20,7 @@ export interface InitialModelResult {
 /**
  * Find the initial model to use based on priority:
  * 1. First model from scoped models (if not continuing/resuming)
- * 2. Saved default from settings
+ * 2. Saved default from settings (falling back to the global saved default when a project default is unavailable)
  * 3. The default provider's model: the user's `providerModels` entry, then the built-in default
  * 4. The first connected provider's model, in the same order, a plan-billed provider (`getProviderBilling`) before a
  *    metered one, then the first available model
@@ -38,6 +38,9 @@ export async function findInitialModel(options: {
 	isContinuing: boolean;
 	defaultProvider?: string;
 	defaultModelId?: string;
+	/** Global fallback when a project-level default's provider is disabled or unauthenticated. */
+	globalDefaultProvider?: string;
+	globalDefaultModelId?: string;
 	/** The user's default model id per provider (`providerModels`). */
 	providerModels?: Record<string, string>;
 	/** No one watches the run (print mode, an ACP server): automatic choice skips interactive-only plans. */
@@ -49,6 +52,8 @@ export async function findInitialModel(options: {
 		isContinuing,
 		defaultProvider,
 		defaultModelId,
+		globalDefaultProvider,
+		globalDefaultModelId,
 		providerModels = {},
 		unattended = false,
 		modelRuntime,
@@ -77,6 +82,21 @@ export async function findInitialModel(options: {
 	// Only when every available model is deprecated does one of them start the session.
 	const current = availableModels.filter((model) => !modelRuntime.isModelDeprecated(model));
 	const choosable = current.length > 0 ? current : availableModels;
+
+	// 2b. When a project default could not be used, honor a distinct valid global saved default before arbitrary providers.
+	if (
+		globalDefaultProvider &&
+		globalDefaultModelId &&
+		(globalDefaultProvider !== defaultProvider || globalDefaultModelId !== defaultModelId)
+	) {
+		const globalFound = availableModels.find(
+			(candidate) => candidate.provider === globalDefaultProvider && candidate.id === globalDefaultModelId,
+		);
+		if (globalFound && modelRuntime.hasConfiguredAuth(globalFound.provider)) {
+			return withLevel(globalFound);
+		}
+	}
+
 	const providerDefault = (provider: string) => {
 		const own = providerModels[provider];
 		const named = own && availableModels.find((m) => m.provider === provider && m.id === own);
@@ -87,9 +107,11 @@ export async function findInitialModel(options: {
 
 	// 3. The default provider's model when no default model applies. A provider with no built-in default (a gateway in
 	// models.json) uses its model that is some vendor's default, else its first: never another provider's model.
-	const defaultProviderMatch = defaultProvider
-		? (providerDefault(defaultProvider) ?? ownProviderDefault(choosable, defaultProvider))
-		: undefined;
+	const resolveProviderDefault = (provider: string | undefined) =>
+		provider ? (providerDefault(provider) ?? ownProviderDefault(choosable, provider)) : undefined;
+	const defaultProviderMatch =
+		resolveProviderDefault(defaultProvider) ??
+		(globalDefaultProvider !== defaultProvider ? resolveProviderDefault(globalDefaultProvider) : undefined);
 	if (defaultProviderMatch) return withLevel(defaultProviderMatch);
 
 	// 4. Try the first available physical model with valid auth. Virtual routers are explicit choices: without a

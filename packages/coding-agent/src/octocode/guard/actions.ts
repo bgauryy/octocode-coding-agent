@@ -1,6 +1,6 @@
 import { renderList, sortReviews } from "./report.ts";
 import { visible } from "./visible.ts";
-import { decide, forget, type GuardOptions, resolveReviews, ReviewRefusedError } from "./store.ts";
+import { decide, forget, type GuardOptions, resolveReviews, ReviewRefusedError, whenGuardReady } from "./store.ts";
 import { badge, REVIEW_KINDS, type Review, type ReviewKind } from "./types.ts";
 import { columnRows } from "../../theme/columns.ts";
 
@@ -84,19 +84,19 @@ export function listText(reviews: readonly Review[], enforced: (review: Review) 
 }
 
 /** Records one decision and says what it did. */
-export function decideOne(
+export async function decideOne(
 	review: Review,
 	verb: "approve" | "deny" | "forget",
 	via: string,
 	options: GuardOptions = {},
-): string {
+): Promise<string> {
 	const name = visible(review.item.id);
 	if (verb === "forget")
-		return forget(review, options)
+		return (await whenGuardReady(options, () => forget(review, options)))
 			? `Forgot the decision about ${name}; it is reviewed as new at the next load.`
 			: `${name} has no stored decision.`;
 	try {
-		decide(review, verb === "approve" ? "approved" : "denied", via, options);
+		await whenGuardReady(options, () => decide(review, verb === "approve" ? "approved" : "denied", via, options));
 	} catch (error) {
 		if (error instanceof ReviewRefusedError) throw new SecurityCommandError(error.message);
 		throw error;
@@ -108,7 +108,7 @@ export function decideOne(
  * `approve --all`: approves every waiting item of `kinds` at its current content and prints each one. A Critical item
  * and one that was not read in full are never approved this way; they are named so the user can decide them one by one.
  */
-export function approveAll(
+export async function approveAll(
 	reviews: readonly Review[],
 	kinds: readonly ReviewKind[],
 	via: string,
@@ -124,7 +124,7 @@ export function approveAll(
 			);
 			continue;
 		}
-		lines.push(decideOne(review, "approve", via, options));
+		lines.push(await decideOne(review, "approve", via, options));
 		approved += 1;
 	}
 	if (lines.length === 0) lines.push("Nothing is waiting.");

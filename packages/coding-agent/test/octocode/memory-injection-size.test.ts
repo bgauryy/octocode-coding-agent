@@ -6,14 +6,14 @@ import { MemoryStore } from "../../src/octocode/memory/store.ts";
 import { tmp } from "./helpers.ts";
 
 describe("memory injection text bounds", () => {
-	it.each([false, true])("recalls oversized pinned titles with a retrieval pointer (body: %s)", (withBody) => {
+	it.each([false, true])("recalls oversized titles with a retrieval pointer (body: %s)", (withBody) => {
 		const db = openAgentDb(path.join(tmp(), "memory.db"));
 		try {
 			const store = new MemoryStore(db, "repo");
-			const title = `Pinned rule ${'"\\'.repeat(2_000)} final`;
+			const title = `Parquet rule ${'"\\'.repeat(2_000)} final`;
 			const body = withBody ? `Context ${'"\\'.repeat(2_000)} final` : "";
-			const memory = store.set({ title, body, pinned: true, author: "test" }).memory;
-			const injection = selectInjection(store, { query: "", scope: "all", seen: new Set(), topK: 0 });
+			const memory = store.set({ title, body, author: "test" }).memory;
+			const injection = selectInjection(store, { query: "parquet rule final", scope: "all", seen: new Set(), topK: 4 });
 			expect(injection?.ids).toEqual([memory.id]);
 			expect(injection!.content.length).toBeLessThanOrEqual(TOTAL_BUDGET);
 			const line = injection!.content.split("\n").find((text) => text.startsWith(`M${memory.id} `))!;
@@ -33,16 +33,20 @@ describe("memory injection text bounds", () => {
 		try {
 			const store = new MemoryStore(db, "repo");
 			const memory = store.set({
-				title: "Short title",
+				title: "Short parquet title",
 				body: '"\\'.repeat(2_000),
-				pinned: true,
 				author: "test",
 			}).memory;
-			const injection = selectInjection(store, { query: "", scope: "all", seen: new Set(), topK: 0 });
+			const injection = selectInjection(store, {
+				query: "short parquet title",
+				scope: "all",
+				seen: new Set(),
+				topK: 4,
+			});
 			expect(injection?.ids).toEqual([memory.id]);
 			const line = injection!.content.split("\n").find((text) => text.startsWith(`M${memory.id} `))!;
 			expect(line.length).toBeLessThanOrEqual(600);
-			expect(line).toContain('"Short title"');
+			expect(line).toContain('"Short parquet title"');
 			expect(line).toContain(`(memory op=get id=M${memory.id})`);
 		} finally {
 			db.close();

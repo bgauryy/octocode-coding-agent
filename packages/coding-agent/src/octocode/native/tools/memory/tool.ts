@@ -26,7 +26,7 @@ import {
 	saveNote,
 } from "../../../memory/session-notes-tool.ts";
 import type { MemoryFileSync } from "../../../memory/file/sync.ts";
-import { getMemory, readMemories } from "../../../memory/reads.ts";
+import { getMemoriesByFilter, getMemory, readMemories } from "../../../memory/reads.ts";
 import { MEMORY_KINDS, type MemoryStore } from "../../../memory/store.ts";
 import { type MemoryWriteParams, writeMemory } from "../../../memory/write.ts";
 
@@ -84,6 +84,10 @@ function changesOf(log: RecentChanges | undefined, paths: readonly string[], cwd
 	return line?.slice(1, -1);
 }
 
+/** Whether a read says which notes it wants, rather than all of them. */
+const namesNotes = (params: MemoryParams, paths: readonly string[]): boolean =>
+	Boolean(params.query?.trim() || params.keywords?.trim() || params.kind || params.pinned) || paths.length > 0;
+
 /** `parameters` declaring `items`: entries of the other fields, shown short (`entryChecked` types them). */
 function withItems<T extends TObject>(parameters: T): T {
 	const items = {
@@ -114,7 +118,10 @@ function entryChecked(parameters: TObject): TSchema {
 /** `op`, then what the call names: an id, a title, keywords or a query. */
 function callSummary(args: Record<string, unknown> | undefined): string {
 	const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
-	const detail = text(args?.id) ?? text(args?.title) ?? text(args?.keywords) ?? text(args?.query) ?? "";
+	const pathsList = Array.isArray(args?.paths)
+		? args.paths.filter((p): p is string => typeof p === "string" && p.trim().length > 0).join(", ")
+		: undefined;
+	const detail = text(args?.id) ?? text(args?.title) ?? pathsList ?? text(args?.keywords) ?? text(args?.query) ?? "";
 	return [text(args?.op) ?? "list", clip(detail, 100)].filter(Boolean).join(" ");
 }
 
@@ -160,7 +167,9 @@ export function createMemoryTool(
 		),
 		keywords: Type.Optional(
 			Type.String({
-				description: subagent ? "search: topic words, ranked" : "search: topic words, ranked; set: retrieval terms",
+				description: subagent
+					? "search: topic, by words and meaning"
+					: "search: topic, by words and meaning; set: terms",
 			}),
 		),
 		scope: Type.Optional(
@@ -179,17 +188,7 @@ export function createMemoryTool(
 					),
 					body: Type.Optional(
 						Type.String({
-							description: "set: short; may be injected every session",
-						}),
-					),
-					kind: Type.Optional(
-						StringEnum(MEMORY_KINDS, {
-							description: "set: default fact; reference: URL, dashboard, ticket",
-						}),
-					),
-					pinned: Type.Optional(
-						Type.Boolean({
-							description: "set: always inject (keep pins few, short)",
+							description: "set: short",
 						}),
 					),
 					sources: Type.Optional(
@@ -198,11 +197,15 @@ export function createMemoryTool(
 						}),
 					),
 				}),
+		kind: Type.Optional(
+			StringEnum(MEMORY_KINDS, {
+				description: subagent ? "filter" : "set: default fact; reference: URL, ticket. Reads: filter",
+			}),
+		),
+		pinned: Type.Optional(Type.Boolean({ description: subagent ? "filter" : "set: listed first. Reads: filter" })),
 		limit: Type.Optional(Type.Integer({ description: "1–50 (default 10)" })),
 		cursor: Type.Optional(Type.String({ description: "search/list: next page" })),
-		paths: Type.Optional(
-			Type.Array(Type.String(), { description: "search: files; anchored notes first, last changes" }),
-		),
+		paths: Type.Optional(Type.Array(Type.String(), { description: "search: files, folders, URLs; their notes first" })),
 	});
 	return timedTool({
 		name: MEMORY_TOOL_NAME,
@@ -211,7 +214,7 @@ export function createMemoryTool(
 		promptSnippet: renderPrompt("tools/memory/snippet.md"),
 		// One description for every role (it leads the cached tool list); `op` and the field texts say what this one may do.
 		description:
-			"Saved notes (archive: past sessions). Scopes: session or workspace/project/global; list pins first. Update near-duplicates; global/pinned ask user. Batch set/delete: items [{title, body, kind?, scope?}] or [{id}].",
+			"Saved notes (archive: past sessions). Search before planning, research or re-deciding. Update near-duplicates; global/pinned ask user. Batch set/delete: items [{title, body, kind?, scope?}] or [{id}].",
 		promptGuidelines: renderPrompt("tools/memory/guidelines.md", { subagent }).split("\n"),
 		// The main session's `items` batches set or delete; each entry is held to the single call's write fields.
 		parameters: subagent ? parameters : withItems(parameters),
@@ -257,29 +260,54 @@ export function createMemoryTool(
 					);
 				}
 				case "get": {
-					if (!params.id) throw new Error("get needs id.");
-					const note = parseNoteId(params.id);
-					if (note !== undefined) return getNote(ctx, note);
-					return textResult<MemoryDetails>(await getMemory(store, params.id, ctx.cwd), { mode: "get", hits: 1 });
+					if (params.id) {
+						const note = parseNoteId(params.id);
+						if (note !== undefined) return getNote(ctx, note);
+						return textResult<MemoryDetails>(await getMemory(store, params.id, ctx.cwd), { mode: "get", hits: 1 });
+					}
+					const paths = (params.paths ?? []).map((file) => file.trim()).filter(Boolean);
+					if (!namesNotes(params, paths)) throw new Error("get needs id, paths, keywords, query, kind or pinned.");
+					if (params.query?.trim()) compileQuery(params.query.trim());
+					if (params.scope === "session") {
+						const notes = readNotes(ctx, { ...params, paths });
+						return textResult<MemoryDetails>(notes.text, { mode: "get", hits: notes.hits });
+					}
+					const notes = (params.scope ?? "all") === "all" ? readNotes(ctx, { ...params, paths }) : undefined;
+					const loaded = await getMemoriesByFilter(
+						store,
+						{ ...params, paths, scope: params.scope ?? "all" },
+						signal,
+						ctx.cwd,
+					);
+					const changed = changesOf(options.editLog?.(), paths, ctx.cwd);
+					const prefix = [changed, notes && notes.hits > 0 ? notes.text : ""].filter(Boolean).join("\n\n");
+					return textResult<MemoryDetails>(prefix ? `${prefix}\n\n${loaded.text}` : loaded.text, {
+						mode: "get",
+						hits: loaded.hits + (notes?.hits ?? 0),
+						...(loaded.ids.length > 0 ? { ids: loaded.ids, updated: loaded.updated } : {}),
+					});
 				}
 				case "search":
 				case "list": {
 					const paths = (params.paths ?? []).map((file) => file.trim()).filter(Boolean);
-					if (params.op === "search" && !params.query?.trim() && !params.keywords?.trim() && paths.length === 0)
-						throw new Error("Memory search needs query, keywords or paths.");
-					// A named path ranks the notes anchored to it, as words of the search do.
-					const words = [params.keywords?.trim() ?? "", ...paths].filter(Boolean).join(" ");
-					if (params.op === "search" && words) params.keywords = words;
+					if (params.op === "search" && !namesNotes(params, paths))
+						throw new Error("Memory search needs query, keywords, paths, kind or pinned.");
 					// An invalid regular expression names the fix before any row is read.
 					if (params.query?.trim()) compileQuery(params.query.trim());
 					const { op } = params;
 					if (params.scope === "session") {
-						const notes = readNotes(ctx, params);
+						const notes = readNotes(ctx, { ...params, paths });
 						return textResult<MemoryDetails>(notes.text, { mode: op, hits: notes.hits });
 					}
 					// With scope all (the default) the session's notes come first on the first page.
-					const notes = (params.scope ?? "all") === "all" && !params.cursor ? readNotes(ctx, params) : undefined;
-					const read = await readMemories(store, { ...params, scope: params.scope ?? "all", op }, signal, ctx.cwd);
+					const notes =
+						(params.scope ?? "all") === "all" && !params.cursor ? readNotes(ctx, { ...params, paths }) : undefined;
+					const read = await readMemories(
+						store,
+						{ ...params, paths, scope: params.scope ?? "all", op },
+						signal,
+						ctx.cwd,
+					);
 					const more = read.cursor
 						? `\n\nMore memories remain. Continue with cursor ${read.cursor} and the same query, keywords and scope.`
 						: "";

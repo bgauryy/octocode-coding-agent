@@ -117,7 +117,12 @@ describe("providers from configuration", () => {
 		expect(snapshot.settings).toEqual([
 			{ key: "defaultProvider", value: provider, source: "global" },
 			{ key: "defaultModel", source: "default" },
+			{ key: "defaultThinkingLevel", source: "default" },
+			{ key: "contextBudget", value: 300_000, default: 300_000, source: "default" },
 			{ key: "requestsPerMinute", value: 20, default: 20, source: "default" },
+			{ key: "subagents.models.small", source: "default" },
+			{ key: "subagents.models.medium", source: "default" },
+			{ key: "subagents.models.large", source: "default" },
 		]);
 		expect(row(snapshot, provider)?.modelChoice).toMatchObject({ defaultProvider: true, preferred: "m" });
 	});

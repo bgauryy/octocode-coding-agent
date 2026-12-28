@@ -36,7 +36,7 @@ export const ContentBlocks = memo(function ContentBlocks({
 	ancestors = [],
 	thoughtMs,
 }: ContentProps) {
-	const lastThinking = content.findLast((block) => block.type === "thinking");
+	const active = streaming ? content.at(-1) : undefined;
 	const thinkingCount = content.filter((block) => block.type === "thinking").length;
 	const singleThoughtMs = thinkingCount === 1 ? thoughtMs : undefined;
 	return (
@@ -45,24 +45,25 @@ export const ContentBlocks = memo(function ContentBlocks({
 				switch (block.type) {
 					case "text":
 						return (
-							<div key={block.id}>
+							<div key={block.id} className={block === active ? "streaming-text" : undefined}>
 								<ExpandedText
 									text={block.text}
 									full={block.full}
 									loadAsset={loadAsset}
 									plain={plain}
-									streaming={streaming}
+									streaming={block === active}
 									decorate={decorate}
 								/>
 								<Citations annotations={block.annotations} />
 							</div>
 						);
 					case "thinking":
+						if (block.redacted || !block.text.trim()) return null;
 						return (
 							<ReasoningBlock
 								key={block.id}
 								block={block}
-								streaming={!!streaming && block === lastThinking}
+								streaming={block === active}
 								thoughtMs={singleThoughtMs}
 								loadAsset={loadAsset}
 							/>
@@ -115,6 +116,12 @@ export const ContentBlocks = memo(function ContentBlocks({
 	);
 });
 
+/** Keep the last visible lines without splitting a surrogate pair. */
+function summaryTail(text: string) {
+	const tail = text.trimEnd().slice(-600);
+	return tail.charCodeAt(0) >= 0xdc00 && tail.charCodeAt(0) <= 0xdfff ? tail.slice(1) : tail;
+}
+
 /**
  * Open with a capped tail preview while the model thinks; folded once it settles, unless the reader opened it.
  * The reader's own toggle wins over both.
@@ -132,16 +139,14 @@ function ReasoningBlock({
 }) {
 	const [toggled, setToggled] = useState<boolean>();
 	const open = toggled ?? streaming;
-	const label = block.redacted
-		? "Reasoning unavailable"
-		: streaming
-			? "Thinking…"
-			: thoughtMs !== undefined && thoughtMs >= 1000
-				? `Thought for ${Math.round(thoughtMs / 1000)}s`
-				: "Thought";
+	const label = streaming
+		? "Thinking…"
+		: thoughtMs !== undefined && thoughtMs >= 1000
+			? `Thought for ${Math.round(thoughtMs / 1000)}s`
+			: "Thought";
 	return (
 		<details
-			className={streaming && !block.redacted ? "reasoning-block is-streaming" : "reasoning-block"}
+			className={streaming ? "reasoning-block is-streaming" : "reasoning-block"}
 			open={open}
 			onToggle={(event) => {
 				const now = event.currentTarget.open;
@@ -149,12 +154,13 @@ function ReasoningBlock({
 			}}
 		>
 			<summary>{label}</summary>
-			{!block.redacted &&
-				(streaming && toggled === undefined ? (
-					<pre className="reasoning-preview">{block.text.slice(-600)}</pre>
-				) : (
-					<ExpandedText text={block.text} full={block.full} loadAsset={loadAsset} />
-				))}
+			{streaming && toggled === undefined ? (
+				<pre className="reasoning-preview">
+					<span>{summaryTail(block.text)}</span>
+				</pre>
+			) : open || !streaming ? (
+				<ExpandedText text={block.text} full={block.full} loadAsset={loadAsset} streaming={streaming} />
+			) : null}
 		</details>
 	);
 }

@@ -120,6 +120,47 @@ describe("Remove-Item", () => {
 	});
 });
 
+describe("catastrophic scripts", () => {
+	const wipes = async (script: string) => (await classifyScript(script, parse)).catastrophic === true;
+
+	it.each([
+		["Remove-Item -Recurse -Force C:\\"],
+		["Remove-Item -Recurse -Force D:\\*"],
+		["rm -r C:\\Users"],
+		["rm -r $env:USERPROFILE"],
+		["rm -r ~\\.ssh"],
+		["rm -r C:\\Users\\me\\.gnupg"],
+		["rm -r C:\\Windows"],
+		["rm -r ."],
+		["rm -r *"],
+		["rm -r ..\\.."],
+		["rd /s /q C:\\"],
+		["cmd /c 'rd /s /q %userprofile%'"],
+		["Format-Volume -DriveLetter D"],
+		["cmd /c 'format D: /q'"],
+		["restart-computer; rm -r C:\\"],
+		["pwsh -Command 'rm -r C:\\'"],
+	])("flags %s", async (script) => {
+		expect(await wipes(script)).toBe(true);
+	});
+
+	it.each([
+		["rm -r C:\\x"],
+		["rm -r C:\\Windows\\Temp\\x"],
+		["rm -r ~\\.cache\\x"],
+		["rm -r build\\*"],
+		["rm -r $target"],
+		["rm -r C:\\ -Include *.tmp"],
+		["rm -Force C:\\Windows"],
+		["rd /s build"],
+		["restart-computer"],
+		["<<bad>>"],
+		["Get-ChildItem C:\\"],
+	])("leaves %s to the destructive check", async (script) => {
+		expect(await wipes(script)).toBe(false);
+	});
+});
+
 /** A script whose parse is fixed: what the helper reports for `Remove-Item -Recurse -Force <array>` is one element holding the whole array text. */
 const parsedAs = (name: string, args: ScriptElement[]) => classifyScript("script", async () => [{ name, args }]);
 const flag = (name: string): ScriptElement => ({ param: name, text: `-${name}` });

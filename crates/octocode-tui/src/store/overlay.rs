@@ -115,6 +115,10 @@ pub enum OverlayAction {
     Hold {
         request_id: String,
     },
+    /// Tab in the settings picker: drop the rows of the other file and list `project`'s or the user's.
+    FetchSettings {
+        project: bool,
+    },
     /// `ctrl+g` in an editor dialog: open `$EDITOR` on `text`; the result comes back in `external`.
     EditExternally {
         request_id: String,
@@ -243,30 +247,54 @@ impl OverlaySlice {
 /// open their local TUI overlay in 0 ms on frame 0 without waiting for a host round-trip or
 /// Node cold-start. When the host already published `session.commands` and omitted a command
 /// (restricted mode), defer to `submit` so host policy wins.
+fn web_settings_advertised(store: &Store) -> bool {
+    store.session.commands.iter().any(|entry| {
+        entry.name == "web"
+            && entry
+                .argument_hint
+                .as_deref()
+                .is_some_and(|hint| hint.contains("settings"))
+    })
+}
+
+/// Whether `/name` with no argument is one of the pickers `local_slash_overlay` opens without a host round trip
+/// and without a second step (the model and settings pickers also have forms with arguments).
+pub fn is_zero_arg_local_picker(name: &str) -> bool {
+    matches!(
+        name,
+        "tree" | "fork" | "links" | "keys" | "hotkeys" | "effort" | "thinking"
+    )
+}
+
 pub fn local_slash_overlay(store: &mut Store, text: &str) -> Option<OverlayKind> {
     let trimmed = text.trim();
-    let (cmd, kind) = match trimmed {
+    let (cmd, kind): (&[&str], OverlayKind) = match trimmed {
         "/model" => {
             store.overlay.data.model_query = None;
-            ("model", OverlayKind::ModelPicker)
+            (&["model"], OverlayKind::ModelPicker)
         }
-        "/effort" => ("effort", OverlayKind::ThinkingPicker),
-        "/settings" => ("settings", OverlayKind::SettingsPicker),
-        "/hotkeys" => ("hotkeys", OverlayKind::Hotkeys),
-        "/tree" => ("tree", OverlayKind::TreePicker),
-        "/fork" => ("fork", OverlayKind::ForkPicker),
-        "/links" => ("links", OverlayKind::Links),
-        "/commands" => (
-            "commands",
-            OverlayKind::Commands {
-                query: None,
-            },
-        ),
+        "/effort" | "/thinking" => (&["effort", "thinking"], OverlayKind::ThinkingPicker),
+        "/settings --cli" | "/config --cli" | "/configuration --cli" => {
+            (&["settings"], OverlayKind::SettingsPicker)
+        }
+        "/settings" | "/config" | "/configuration" => {
+            // The host's local web settings win when it advertises them.
+            if web_settings_advertised(store) {
+                return None;
+            }
+            (&["settings"], OverlayKind::SettingsPicker)
+        }
+        "/keys" | "/hotkeys" => (&["keys", "hotkeys"], OverlayKind::Hotkeys),
+        "/tree" => (&["tree"], OverlayKind::TreePicker),
+        "/fork" => (&["fork"], OverlayKind::ForkPicker),
+        "/links" => (&["links"], OverlayKind::Links),
+        "/commands" => (&["commands"], OverlayKind::Commands { query: None }),
         _ => return None,
     };
     if !store.session.commands.is_empty()
         && !store.session.commands.iter().any(|entry| {
-            entry.name == cmd || entry.aliases.iter().any(|alias| alias == cmd)
+            cmd.iter()
+                .any(|cmd| entry.name == *cmd || entry.aliases.iter().any(|alias| alias == cmd))
         })
     {
         return None;
@@ -277,6 +305,13 @@ pub fn local_slash_overlay(store: &mut Store, text: &str) -> Option<OverlayKind>
 /// The host requests a picker needs when it opens (or `request_resync` to wake a lazy host
 /// when no session snapshot has arrived yet).
 pub fn open_effects(store: &mut Store, kind: &OverlayKind) -> Vec<Effect> {
+    match kind {
+        OverlayKind::TreePicker => store.overlay.data.tree = None,
+        OverlayKind::ForkPicker => store.overlay.data.fork_messages = None,
+        // The previous model's levels must not show while the new ones load.
+        OverlayKind::ThinkingPicker => store.overlay.data.thinking_levels = None,
+        _ => {}
+    }
     if matches!(kind, OverlayKind::ModelPicker)
         && store.session.models.is_empty()
         && store.session.cursor.is_none()
@@ -295,14 +330,8 @@ pub fn open_effects(store: &mut Store, kind: &OverlayKind) -> Vec<Effect> {
         return crate::store::wire::request_resync(store, "overlay_open");
     }
     let outgoing = match kind {
-        OverlayKind::TreePicker => {
-            store.overlay.data.tree = None;
-            vec![Outgoing::Rpc(RpcCommand::GetTree)]
-        }
-        OverlayKind::ForkPicker => {
-            store.overlay.data.fork_messages = None;
-            vec![Outgoing::Rpc(RpcCommand::GetForkMessages)]
-        }
+        OverlayKind::TreePicker => vec![Outgoing::Rpc(RpcCommand::GetTree)],
+        OverlayKind::ForkPicker => vec![Outgoing::Rpc(RpcCommand::GetForkMessages)],
         OverlayKind::ThinkingPicker => vec![Outgoing::Rpc(RpcCommand::GetAvailableThinkingLevels)],
         OverlayKind::SettingsPicker => {
             if store.overlay.data.settings_project_scope {
@@ -333,9 +362,7 @@ pub fn refresh_open_overlays(store: &mut Store) -> Vec<Effect> {
     let mut effects = Vec::new();
     for kind in &kinds {
         match kind {
-            OverlayKind::ThinkingPicker
-            | OverlayKind::TreePicker
-            | OverlayKind::ForkPicker => {
+            OverlayKind::ThinkingPicker | OverlayKind::TreePicker | OverlayKind::ForkPicker => {
                 effects.extend(open_effects(store, kind));
             }
             OverlayKind::SettingsPicker if store.overlay.data.settings.is_none() => {
@@ -413,6 +440,18 @@ pub fn reduce(store: &mut Store, action: OverlayAction) -> Vec<Effect> {
             let mut response = UiResponse::new(request_id, answer);
             response.action = Some(action);
             vec![Effect::Send(ClientFrame::UiResponse { response })]
+        }
+        OverlayAction::FetchSettings { project } => {
+            store.overlay.data.settings = None;
+            store.overlay.data.settings_project_scope = project;
+            let outgoing = if project {
+                Outgoing::SettingsListAt {
+                    scope: "project".to_string(),
+                }
+            } else {
+                Outgoing::SettingsList
+            };
+            store.send(outgoing).into_iter().collect()
         }
         OverlayAction::Hold { request_id } => {
             vec![Effect::Send(ClientFrame::UiHold { id: request_id })]
@@ -629,7 +668,10 @@ mod tests {
         let mut store = Store::new();
         store.app.owns_host = true;
         store.editor.set_text("/model");
-        let effects = reduce(&mut store, Action::Submit(crate::store::action::SubmitKind::Default));
+        let effects = reduce(
+            &mut store,
+            Action::Submit(crate::store::action::SubmitKind::Default),
+        );
         assert_eq!(
             store.overlay.stack().last().map(|entry| &entry.kind),
             Some(&OverlayKind::ModelPicker)
@@ -648,7 +690,10 @@ mod tests {
         let mut store = Store::new();
         store.app.owns_host = true;
         store.editor.set_text("/effort");
-        let effects = reduce(&mut store, Action::Submit(crate::store::action::SubmitKind::Default));
+        let effects = reduce(
+            &mut store,
+            Action::Submit(crate::store::action::SubmitKind::Default),
+        );
         assert_eq!(
             store.overlay.stack().last().map(|entry| &entry.kind),
             Some(&OverlayKind::ThinkingPicker)
@@ -692,5 +737,77 @@ mod tests {
             )),
             "snapshot arrival should fetch thinking levels for already-open ThinkingPicker: {refresh:?}"
         );
+    }
+
+    fn command(name: &str, hint: Option<&str>) -> crate::protocol::CommandEntry {
+        serde_json::from_value(json!({
+            "name": name,
+            "argumentHint": hint,
+        }))
+        .expect("command decodes")
+    }
+
+    #[test]
+    fn keys_thinking_and_cli_settings_open_locally() {
+        let mut store = Store::new();
+        assert_eq!(
+            local_slash_overlay(&mut store, "/keys"),
+            Some(OverlayKind::Hotkeys)
+        );
+        assert_eq!(
+            local_slash_overlay(&mut store, "/hotkeys"),
+            Some(OverlayKind::Hotkeys)
+        );
+        assert_eq!(
+            local_slash_overlay(&mut store, "/thinking"),
+            Some(OverlayKind::ThinkingPicker)
+        );
+        for text in [
+            "/settings --cli",
+            "/config --cli",
+            "/configuration --cli",
+            "/config",
+        ] {
+            assert_eq!(
+                local_slash_overlay(&mut store, text),
+                Some(OverlayKind::SettingsPicker),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn bare_settings_defers_to_the_host_when_web_advertises_settings() {
+        let mut store = Store::new();
+        store.session.commands = vec![
+            command("settings", None),
+            command("web", Some("[settings]")),
+        ];
+        for text in ["/settings", "/config", "/configuration"] {
+            assert_eq!(local_slash_overlay(&mut store, text), None, "{text}");
+        }
+        assert_eq!(
+            local_slash_overlay(&mut store, "/settings --cli"),
+            Some(OverlayKind::SettingsPicker)
+        );
+    }
+
+    #[test]
+    fn opening_the_effort_picker_drops_the_previous_models_levels() {
+        let mut store = Store::new();
+        store.overlay.data.thinking_levels = Some(vec![crate::protocol::ThinkingLevel::High]);
+        let _ = open_effects(&mut store, &OverlayKind::ThinkingPicker);
+        assert!(store.overlay.data.thinking_levels.is_none());
+    }
+
+    #[test]
+    fn fetching_settings_drops_the_rows_of_the_other_file() {
+        let mut store = Store::new();
+        store.overlay.data.settings = Some(Vec::new());
+        let _ = reduce(
+            &mut store,
+            Action::Overlay(OverlayAction::FetchSettings { project: true }),
+        );
+        assert!(store.overlay.data.settings.is_none());
     }
 }

@@ -37,9 +37,11 @@ export interface MessagesSources {
  * growing session costs a stat and its new lines instead of a full synchronous re-read on the main thread. A session's
  * file is written with its first message: before that (or past the size cap) its transcript is empty, not an error.
  */
-function transcripts(models?: ModelPriceSource): { read(file: string): ReturnType<typeof prepare> } {
+function transcripts(models?: ModelPriceSource): {
+	read(file: string, active?: boolean): ReturnType<typeof prepare>;
+} {
 	const cache = new TranscriptCache(undefined, models);
-	return { read: (file) => cache.load(file) ?? prepare([], models) };
+	return { read: (file, active = false) => cache.load(file, { active }) ?? prepare([], models) };
 }
 
 /** The page's ports: the feed (notices read only when asked) and the transcript reader. */
@@ -56,7 +58,7 @@ export function messagesPorts(sources: MessagesSources): MessagesData {
 		}
 		const own = sources.ownId ? fileOf(sources.ownId) : undefined;
 		if (sources.ownId && own) files.set(sources.ownId, own);
-		return [...files].flatMap(([id, file]) => internalNotices(id, cache.read(file)));
+		return [...files].flatMap(([id, file]) => internalNotices(id, cache.read(file, id === sources.ownId)));
 	};
 	return {
 		feed: teamFeedSource({
@@ -67,12 +69,13 @@ export function messagesPorts(sources: MessagesSources): MessagesData {
 			notices,
 			transcriptNear: (agentId, at) => {
 				const file = fileOf(agentId);
-				return file ? transcriptNear(agentId, cache.read(file), at) : undefined;
+				return file ? transcriptNear(agentId, cache.read(file, agentId === sources.ownId), at) : undefined;
 			},
 		}),
 		transcript: (ref) => {
 			const file = fileOf(ref.agentId, ref.sessionId);
-			const entry = file ? cache.read(file).entries[ref.entry] : undefined;
+			// This session's own transcript is being written: it stays parsed however large, as the live feed polls it.
+			const entry = file ? cache.read(file, ref.agentId === sources.ownId).entries[ref.entry] : undefined;
 			return entry ? projectEntry(entry, ref.entry) : undefined;
 		},
 	};

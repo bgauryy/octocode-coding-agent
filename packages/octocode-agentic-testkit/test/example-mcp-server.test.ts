@@ -1,4 +1,5 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -11,17 +12,30 @@ import { Trace } from "../src/trace.ts";
 
 /*
  * Worked example for MCP server and skill developers: a real MCP server under test, here octocode-mcp (stdio,
- * `octocode mcp`). Any server works the same way: swap `TARGET` for your own `{ command, args }` or `{ url }`. Every
+ * `octocode-mcp mcp`). Any server works the same way: swap `TARGET` for your own `{ command, args }` or `{ url }`. Every
  * test skips with a reason when the server's CLI (or Claude Code) is not installed.
  */
 
-// Inside an Octocode Agent shell, `octocode` runs the agent and the research CLI is `octocode-cli`.
-const TARGET = { command: cliMissing("octocode-cli") ? "octocode" : "octocode-cli", args: ["mcp"] };
+// Yarn isolates each workspace's PATH. Prefer the installed server, never the bare coding-agent launcher.
+const serverBin = createRequire(import.meta.url)
+	.resolve.paths("@octocodeai/octocode-mcp")
+	?.map((dir) => join(dir, "@octocodeai/octocode-mcp/out/octocode-mcp"))
+	.find((file) => existsSync(file));
+const TARGET = {
+	command: serverBin ?? (cliMissing("octocode-mcp") ? "octocode-cli" : "octocode-mcp"),
+	args: ["mcp"],
+	env: { OCTOCODE_ENABLE_LOCAL: "true" },
+};
+// octocode-mcp lists its local tools (`localSearch`, `localFetch`) only when `OCTOCODE_ENABLE_LOCAL` is true.
 const FILES = {
 	"src/config.ts": "export function parseConfig(text: string) {\n\treturn JSON.parse(text);\n}\n",
 	"src/app.ts": 'import { parseConfig } from "./config";\nexport const cfg = parseConfig("{}");\n',
 };
-const missing = (): string | undefined => cliMissing(TARGET.command);
+const missing = (): string | undefined => {
+	const reason = cliMissing(TARGET.command);
+	if (serverBin && reason) throw new Error(reason);
+	return reason;
+};
 
 const closers: (() => Promise<void> | void)[] = [];
 afterEach(async () => {

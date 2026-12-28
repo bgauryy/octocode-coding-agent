@@ -243,7 +243,8 @@ const SAMPLES: ReadonlyArray<readonly [number, string, "pass" | "refused" | "ask
 /** The construct each refused sample's reason names (the gate reports the first stage it cannot check). */
 const REFUSED_FOR: Record<number, string> = {
 	3: "`OCTOCODE_HOME` is a variable",
-	20: "`git` is given `packages/coding-agent/src/octocode/native/$d`",
+	// The first stage that stops path scoping is named: the function's own `> "$1"` comes before the later `git` stage.
+	20: 'redirection `> "$1"` writes a computed or globbed path',
 };
 
 /** An input or error redirect whose target is computed by code: refused, whether or not the inner command reads. */

@@ -58,7 +58,7 @@ export interface McpPathsPort {
 	agentDir(): string;
 	octocodeHome(env?: NodeJS.ProcessEnv): string;
 	/** Config folders of other agents the host also reads, lowest precedence last; empty for an explicit home. */
-	legacyConfigDirs(agentDir: string): string[];
+	piConfigDirs(agentDir: string): string[];
 	contextOptimizationDir(agentDir?: string): string;
 	contextOptimizationDirs(cwd: string | undefined, agentDir?: string): McpContextOptimizationDirs;
 	/** Workspace-local archive and output directories the model can read from a session started in a subfolder. */

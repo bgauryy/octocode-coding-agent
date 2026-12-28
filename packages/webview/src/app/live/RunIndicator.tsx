@@ -11,6 +11,8 @@ type ShownPhase = Exclude<RunPhase, { kind: "idle" }>;
 
 function phaseLabel(phase: ShownPhase, now?: number): string {
 	switch (phase.kind) {
+		case "working":
+			return "Working";
 		case "thinking":
 			return "Thinking";
 		case "tool":
@@ -51,8 +53,12 @@ function RunLine({ phase, now, elapsed }: { phase: ShownPhase; now?: number; ela
 	return (
 		<div className={`run-indicator phase-${phase.kind}${stale ? " is-stale" : ""}`}>
 			<span className="run-stage">
-				<StateMark state={stale ? "pending" : waiting ? "waiting" : "running"} />
-				<span className="run-label">{phaseLabel(phase, now)}</span>
+				{(stale || (phase.kind !== "thinking" && phase.kind !== "writing")) && (
+					<StateMark state={stale ? "pending" : waiting ? "waiting" : "running"} />
+				)}
+				<output className="run-label" aria-atomic="true">
+					{phaseLabel(phase, now)}
+				</output>
 			</span>
 			{progress && (
 				<span className="run-detail">
@@ -94,7 +100,7 @@ export function ThoughtFor({ ms }: { ms: number }) {
 	return (
 		<span className="thought-for">
 			<SparkIcon size={12} />
-			Thought for {span(ms)}
+			First response in {span(ms)}
 		</span>
 	);
 }

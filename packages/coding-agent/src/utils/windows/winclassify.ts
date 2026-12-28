@@ -7,6 +7,7 @@ import {
 	switchOff,
 	textTargets,
 	unquote,
+	wipesRoot,
 } from "./winclassify/targets.ts";
 import type { Classification, ParseScript, ScriptCommand, ScriptElement } from "./winclassify/types.ts";
 
@@ -46,6 +47,8 @@ const ALWAYS_DESTRUCTIVE = new Set([
 	"shutdown",
 	"diskpart",
 ]);
+/** The ones of these that only power the machine off or restart it. */
+const POWER_OFF = new Set(["stop-computer", "restart-computer", "shutdown"]);
 const POWERSHELLS = new Set(["pwsh", "powershell", "pwsh-preview"]);
 
 /** Parameters of Remove-Item and of every cmdlet (PowerShell accepts any unambiguous prefix of a parameter name). */
@@ -131,13 +134,30 @@ function cmdSwitches(word: string): string[] | undefined {
 
 const hasSwitch = (word: string, letter: string): boolean => cmdSwitches(word)?.includes(letter) === true;
 
+/** Why a command is destructive, and whether it wipes a protected folder or a disk. */
+interface Danger {
+	danger: string;
+	catastrophic: boolean;
+}
+
+/** `rd /s` and `del /s` (cmd.exe) on `words`, their arguments. */
+const cmdRemoval = (name: string, words: readonly string[]): Danger => ({
+	danger: `\`${name} /s\` (recursive delete)`,
+	catastrophic: words.some((word) => cmdSwitches(word) === undefined && wipesRoot(word)),
+});
+
 /** What a `Remove-Item` (or alias) call with these arguments removes, when that is a lot. */
-function removalDanger(name: string, args: readonly ScriptElement[]): string | undefined {
+function removalDanger(name: string, args: readonly ScriptElement[]): Danger | undefined {
 	// `rd /s` and `del /s /q` are cmd.exe syntax; PowerShell reads `/s` as a path, so the intent is what is flagged.
 	if (CMD_REMOVERS.has(name) && args.some((arg) => arg.param === undefined && hasSwitch(elementText(arg), "s")))
-		return `\`${name} /s\` (recursive delete)`;
+		return cmdRemoval(
+			name,
+			args.filter((arg) => arg.param === undefined).flatMap((arg) => elementTargets(arg)),
+		);
 	let recurse = false;
 	let force = false;
+	// `-Include *.tmp` and its like leave the rest of the folder in place.
+	let filtered = false;
 	const targets: string[] = [];
 	for (let at = 0; at < args.length; at++) {
 		const arg = args[at];
@@ -147,6 +167,7 @@ function removalDanger(name: string, args: readonly ScriptElement[]): string | u
 		}
 		const param = resolveParam(arg.param, REMOVE_PARAMS);
 		if (param === "whatif" && !switchOff(arg)) return undefined;
+		if (param === "filter" || param === "include" || param === "exclude") filtered = true;
 		if (param === "recurse") recurse = !switchOff(arg);
 		else if (param === "force") force = !switchOff(arg);
 		else if (param && VALUE_PARAMS.has(param) && arg.arg === undefined) {
@@ -158,11 +179,15 @@ function removalDanger(name: string, args: readonly ScriptElement[]): string | u
 	}
 	if (!recurse && !force) return undefined;
 	const checked = targets.map(normalizedTarget);
-	const reaches = checked.some(({ path, wildcard }) => protectedTarget(path) || wildcard);
+	const wipes = recurse && targets.some(wipesRoot);
+	const reaches = wipes || checked.some(({ path, wildcard }) => protectedTarget(path) || wildcard);
 	const unknown = recurse && (targets.length === 0 || checked.some(({ path }) => computed(path)));
 	if (!reaches && !unknown) return undefined;
 	const flags = [recurse ? "-Recurse" : "", force ? "-Force" : ""].filter(Boolean).join(" ");
-	return `Remove-Item ${flags} on ${targets.length > 0 ? targets.join(" ") : "its piped input"}`;
+	return {
+		danger: `Remove-Item ${flags} on ${targets.length > 0 ? targets.join(" ") : "its piped input"}`,
+		catastrophic: wipes && !filtered,
+	};
 }
 
 /** `cmd /c <script>`: the script text, or undefined when the command is not cmd running one. */
@@ -179,17 +204,17 @@ function cmdScript(args: readonly ScriptElement[]): string | undefined {
 }
 
 /** A disk wipe or power-off, in PowerShell or cmd: `name` with its argument words. */
-function systemDanger(name: string, words: readonly string[]): string | undefined {
-	if (ALWAYS_DESTRUCTIVE.has(name)) return `\`${name}\``;
+function systemDanger(name: string, words: readonly string[]): Danger | undefined {
+	if (ALWAYS_DESTRUCTIVE.has(name)) return { danger: `\`${name}\``, catastrophic: !POWER_OFF.has(name) };
 	const drive = name === "format" ? words.find((word) => /^[a-z]:/i.test(word)) : undefined;
-	return drive === undefined ? undefined : `\`format ${drive}\``;
+	return drive === undefined ? undefined : { danger: `\`format ${drive}\``, catastrophic: true };
 }
 
 /** Words that introduce another command: `if exist X rd /s`, `else rd /s`, `for … do rd /s`. */
 const CMD_BLOCKS = new Set(["if", "else", "for", "do"]);
 
 /** One simple cmd.exe command split into words: recursive `rd`/`del`, `format X:`, or a system command; also behind `if`, `for`, `@` and a parenthesis. */
-function cmdDanger(words: readonly string[]): string | undefined {
+function cmdDanger(words: readonly string[]): Danger | undefined {
 	const tidy = words.map((word) => word.replace(/^[@(]+/, "").replace(/\)+$/, ""));
 	const name = programName(tidy[0] ?? "");
 	if (CMD_BLOCKS.has(name)) {
@@ -200,18 +225,20 @@ function cmdDanger(words: readonly string[]): string | undefined {
 		return undefined;
 	}
 	const rest = tidy.slice(1);
-	if (CMD_REMOVERS.has(name) && rest.some((word) => hasSwitch(word, "s"))) return `\`${name} /s\` (recursive delete)`;
+	if (CMD_REMOVERS.has(name) && rest.some((word) => hasSwitch(word, "s"))) return cmdRemoval(name, rest);
 	return systemDanger(name, rest);
 }
 
 /** Splits a cmd.exe line at `&`, `&&`, `|` and `||` and checks each command; words keep quoted spaces, and `^` escapes the next character (`r^d`). */
-function cmdLineDanger(line: string): string | undefined {
+function cmdLineDanger(line: string): Danger | undefined {
+	let first: Danger | undefined;
 	for (const part of line.replace(/\^(.?)/gs, "$1").split(/&&|\|\||[&|]/)) {
 		const words = [...part.matchAll(/"([^"]*)"|(\S+)/g)].map((match) => match[1] ?? match[2]);
 		const danger = cmdDanger(words);
-		if (danger) return danger;
+		if (danger?.catastrophic) return danger;
+		first ??= danger;
 	}
-	return undefined;
+	return first;
 }
 
 /** The script a nested `pwsh`/`powershell` call runs: `-Command <words>`, `-EncodedCommand <base64>`, or a bare first word; null when it cannot be found (`-File`, no script). */
@@ -250,60 +277,62 @@ function shellScript(args: readonly ScriptElement[]): { script: string } | { unp
 }
 
 /** What one command is: a flagged danger, a script to check as PowerShell, or a script that cannot be unwrapped. */
-function inspect(command: ScriptCommand): { danger: string } | { script: string } | { unparsed: true } | undefined {
+function inspect(command: ScriptCommand): Danger | { script: string } | { unparsed: true } | undefined {
 	if (command.name === null) return undefined;
 	const typed = programName(command.name);
 	const name = ALIASES[typed] ?? typed;
 	const words = command.args.filter((arg) => arg.param === undefined).map(elementText);
-	if (name === "remove-item") {
-		const danger = removalDanger(typed, command.args);
-		return danger ? { danger } : undefined;
-	}
+	if (name === "remove-item") return removalDanger(typed, command.args);
 	if (name === "clear-content") {
 		const hit = command.args
 			.filter((arg) => arg.param === undefined)
 			.flatMap(elementTargets)
 			.map(normalizedTarget)
 			.find(({ path, wildcard }) => protectedTarget(path) || wildcard);
-		return hit ? { danger: `Clear-Content on ${hit.path}` } : undefined;
+		return hit ? { danger: `Clear-Content on ${hit.path}`, catastrophic: false } : undefined;
 	}
 	if (name === "invoke-expression") {
 		const first = command.args.find((arg) => arg.param === undefined);
 		return first?.value !== undefined
 			? { script: first.value }
-			: { danger: "Invoke-Expression of a script built at run time" };
+			: { danger: "Invoke-Expression of a script built at run time", catastrophic: false };
 	}
 	if (POWERSHELLS.has(name)) return shellScript(command.args) ?? undefined;
 	if (name === "cmd") {
 		const script = cmdScript(command.args);
-		const danger = script === undefined ? undefined : cmdLineDanger(script);
-		return danger ? { danger } : undefined;
+		return script === undefined ? undefined : cmdLineDanger(script);
 	}
-	const danger = systemDanger(name, words);
-	return danger ? { danger } : undefined;
+	return systemDanger(name, words);
 }
 
 /**
  * Whether `script` runs a destructive PowerShell or cmd command, following `pwsh -Command`, `-EncodedCommand` and
  * `Invoke-Expression` into the script they run. `parsed: false` when any layer cannot be read: the caller treats that
- * as destructive. A script that parsed and showed nothing destructive is `{ parsed: true }`.
+ * as destructive. A script that parsed and showed nothing destructive is `{ parsed: true }`. A catastrophic command
+ * anywhere in the script is the answer, else the first destructive one.
  */
 export async function classifyScript(script: string, parse: ParseScript, depth = 0): Promise<Classification> {
 	if (depth > MAX_DEPTH) return { parsed: false };
 	const commands = await parse(script);
 	if (!commands) return { parsed: false };
 	let parsed = true;
+	let first: Classification | undefined;
 	for (const command of commands) {
 		const found = inspect(command);
 		if (!found) continue;
-		if ("danger" in found) return { destructive: found.danger, parsed: true };
+		if ("danger" in found) {
+			if (found.catastrophic) return { destructive: found.danger, catastrophic: true, parsed: true };
+			first ??= { destructive: found.danger, parsed: true };
+			continue;
+		}
 		if ("unparsed" in found) {
 			parsed = false;
 			continue;
 		}
 		const inner = await classifyScript(found.script, parse, depth + 1);
-		if (inner.destructive !== undefined) return inner;
-		if (!inner.parsed) parsed = false;
+		if (inner.catastrophic) return inner;
+		if (inner.destructive !== undefined) first ??= inner;
+		else if (!inner.parsed) parsed = false;
 	}
-	return { parsed };
+	return first ?? { parsed };
 }

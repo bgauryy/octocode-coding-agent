@@ -83,11 +83,11 @@ describe("core bash tool row outcome", () => {
 	});
 
 	test("shows no outcome mark while the command still runs", () => {
-		// The running light steps through SPINNER.phase (◐◓◑◒) in `accent` every 120ms; at t=0 its frame is ◐.
+		// The running light steps through SPINNER.phase (◐◓◑◒) in `running` every 120ms; at t=0 its frame is ◐.
 		vi.useFakeTimers({ toFake: ["Date"], now: 0 });
 		try {
 			const { result, rawHeader } = row("partial", { isPartial: true });
-			expect(rawHeader).toContain(theme.fg("accent", "◐"));
+			expect(rawHeader).toContain(theme.fg("running", "◐"));
 			for (const glyph of [GLYPH.done, GLYPH.failed, GLYPH.stopped]) expect(result).not.toContain(glyph);
 			expect(result).toContain("running · 1 line");
 		} finally {

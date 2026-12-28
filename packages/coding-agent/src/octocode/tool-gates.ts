@@ -161,6 +161,7 @@ export function registerToolGates(
 	// An early call's audit entries, by call id: written when it ends, dropped when it is discarded.
 	const parked = new Map<string, Array<() => void>>();
 	const runPermission = permissionGate({
+		denied: (denial, ctx) => hooks.permissionDenied(denial, ctx),
 		early: { park: (id, record) => void parked.set(id, [...(parked.get(id) ?? []), record]) },
 		permission,
 		provenance,

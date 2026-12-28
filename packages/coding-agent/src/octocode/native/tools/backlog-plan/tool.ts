@@ -1,5 +1,6 @@
 import { isItemType, ITEM_TYPES } from "@octocodeai/octocode-contracts/backlogs";
 import { visibleControls } from "@octocodeai/octocode-common/sanitize";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { FeatureSetup, FeatureContext } from "../../../../core/features/index.ts";
 import { timedTool } from "../../../render/rows.ts";
 import { withReason } from "../../../shared/reason.ts";
@@ -15,7 +16,7 @@ import {
 	planParameters,
 	WORK_FIELDS,
 } from "../../../backlog/plan-schema.ts";
-import { parseJsonStrings } from "../../../backlog/tool-arguments.ts";
+import { completionInput, parseJsonStrings } from "../../../backlog/tool-arguments.ts";
 import { batchAdd, batchUpdate, refuseUnknown } from "../../../backlog/tool-batch.ts";
 import {
 	filterFor,
@@ -34,8 +35,10 @@ import { BatchAbortedError } from "../../../shared/batch.ts";
 import { backlogPlanPrompt } from "../../../backlog/tool-text.ts";
 import { addSteps, stepGoals } from "../../../backlog/plan-steps.ts";
 import { itemHead } from "../../../backlog/format.ts";
+import { resolveStaleWrite } from "../../../backlog/stale-write.ts";
 import { staleConflict } from "../../../backlog/stale-audit.ts";
 import { textResult } from "../../../shared/util.ts";
+import type { FinishItem } from "../../../backlog/completion-gate.ts";
 
 type Write = "add" | "edit";
 /** One `items` entry: the fields of a single add or edit. */
@@ -45,6 +48,11 @@ type Entry = Omit<RunParams, "op" | "links" | "limit" | "offset" | "changes"> & 
 	version?: number;
 };
 type Params = ListArguments & { op: (typeof PLAN_OPS)[number]; items?: Array<Record<string, unknown>> };
+/** An item just added for work already finished, and the completion that finishes it. */
+interface Finished {
+	ref: string;
+	completion: Record<string, unknown>;
+}
 
 const LIST_FILTERS = Object.keys(listFields);
 const ALL_FILTERS = [...LIST_FILTERS, ...Object.keys(undeclaredListFields)];
@@ -65,9 +73,15 @@ const EXAMPLE: Record<Write, string> = { add: "{title, goal, why}", edit: "{id, 
  */
 export function registerBacklogPlanTool(
 	api: FeatureSetup,
-	options: BacklogOptions & { changed?: (ctx: FeatureContext) => void },
+	options: BacklogOptions & {
+		changed?: (ctx: FeatureContext) => void;
+		/** Finishes an item added with its completion, by the same checks as `backlog` op done; without it an add takes no completion. */
+		finish?: FinishItem;
+	},
 ): void {
 	const subagent = options.isSubagent;
+	// A subagent's items are proposals: its coordinator finishes them.
+	const finishItem = subagent ? undefined : options.finish;
 	const { ops, ...prompt } = backlogPlanPrompt();
 	const parameters = planParameters(ops);
 	const accepted = planAccepted(parameters);
@@ -102,10 +116,11 @@ export function registerBacklogPlanTool(
 					return list(await openBacklogWhenReady(ctx, options, signal), args, given);
 				const op = args.op;
 				let result;
+				const finished: Finished[] = [];
 				try {
 					result = await oneWrite(async () => {
 						signal?.throwIfAborted();
-						return written(await openBacklogWhenReady(ctx, options, signal), args, op, given, signal);
+						return written(await openBacklogWhenReady(ctx, options, signal), args, op, given, finished, signal);
 					});
 				} catch (error) {
 					if (error instanceof BatchAbortedError && (error.result.details.applied || error.result.details.uncertain)) {
@@ -118,12 +133,28 @@ export function registerBacklogPlanTool(
 					}
 					throw error;
 				}
+				// `done` takes the write queue itself, and runs hooks and checks, so it follows the adds.
+				const lines: string[] = [];
+				if (finishItem)
+					for (const { ref, completion } of finished)
+						lines.push(await finish(finishItem, ref, completion, ctx, signal));
 				options.changed?.(ctx);
-				return result;
+				if (!lines.length) return result;
+				const text = [result.content[0]?.text ?? "", ...lines].join("\n");
+				return { ...result, content: [{ type: "text" as const, text }] };
 			},
 			...backlogRenderers("Backlog plan"),
 		}),
 	);
+
+	/** Finishes an added item; a refusal leaves it to do and is told, since the add itself stands. */
+	async function finish(finishItem: FinishItem, ...[ref, ...rest]: Parameters<FinishItem>): Promise<string> {
+		try {
+			return await finishItem(ref, ...rest);
+		} catch (error) {
+			return `${ref} was added but is not done; finish it with backlog op done: ${errorMessage(error)}`;
+		}
+	}
 
 	/** `list` or `stat`: their own filters only, so an item field sent as a filter is answered with the filter that reads it. */
 	function list(backlog: Backlog, args: Params, given: readonly string[]) {
@@ -140,9 +171,17 @@ export function registerBacklogPlanTool(
 
 	/**
 	 * `add` or `edit`: each entry of `items` is one store write with every store check. One entry answers as that
-	 * write does; several answer with a line each, and a refused one does not stop the rest.
+	 * write does; several answer with a line each, and a refused one does not stop the rest. An added entry that carries
+	 * its completion joins `finished`.
 	 */
-	async function written(backlog: Backlog, args: Params, op: Write, given: readonly string[], signal?: AbortSignal) {
+	async function written(
+		backlog: Backlog,
+		args: Params,
+		op: Write,
+		given: readonly string[],
+		finished: Finished[],
+		signal?: AbortSignal,
+	) {
 		const beside = given.filter((key) => key !== "items");
 		const filters = beside.filter((key) => ALL_FILTERS.includes(key));
 		if (filters.length) throw new Error(`${op} does not take ${filters.join(", ")}: list filters.`);
@@ -164,18 +203,27 @@ export function registerBacklogPlanTool(
 		const allowed = ENTRY_FIELDS[op];
 		const entry = (fields: Record<string, unknown>) =>
 			checkedEntry(entryAccepted, parseJsonStrings({ ...defaults, ...fields })) as Entry;
+		/** One write; an entry of finished work is added as a quick item to do, then left for `finish`. */
+		const one = async (fields: Entry) => {
+			const { completion, ...rest } = fields;
+			const records = op === "add" && finishItem !== undefined && completion !== undefined;
+			const asItem = records ? quickRecord(rest, completion) : fields;
+			const result = await backlog.store.transactionWhenReady(() => write(backlog, op, asItem), signal);
+			const ref = (result.details as { item?: { ref: string } }).item?.ref;
+			if (records && ref) finished.push({ ref, completion });
+			return result;
+		};
 		if (items.length === 1) {
 			const normalized = normalizeEntry(items[0]);
 			refuseUnknown(normalized, allowed, "items", SHOWN[op]);
-			return backlog.store.transactionWhenReady(() => write(backlog, op, entry(normalized)), signal);
+			return one(entry(normalized));
 		}
 		return op === "add"
 			? batchAdd(
 					items,
 					allowed,
 					"items",
-					(fields, earlier) =>
-						backlog.store.transactionWhenReady(() => write(backlog, op, earlier(entry(fields))), signal),
+					(fields, earlier) => one(earlier(entry(fields))),
 					SHOWN[op],
 					signal,
 					normalizeEntry,
@@ -184,12 +232,24 @@ export function registerBacklogPlanTool(
 					items,
 					allowed,
 					"items",
-					(fields) => backlog.store.transactionWhenReady(() => write(backlog, op, entry(fields)), signal),
+					(fields) => one(entry(fields)),
 					SHOWN[op],
 					signal,
 					undefined,
 					normalizeEntry,
 				);
+	}
+
+	/** The item an entry of finished work is added as; an unreadable completion is refused before anything is written. */
+	function quickRecord(entry: Entry, completion: unknown): Entry {
+		if (entry.size === "standard")
+			throw new Error(
+				"completion records quick work: leave size out, or add the item and finish it with backlog op done.",
+			);
+		if (entry.state === "ongoing" || entry.state === "backlog")
+			throw new Error(`completion finishes the item: leave out state ${entry.state}.`);
+		completionInput(completion);
+		return { ...entry, size: "quick", state: "todo" };
 	}
 
 	/** One entry as the store write it is; the fields `backlog` owns are refused with its operation. */
@@ -217,7 +277,7 @@ export function registerBacklogPlanTool(
 						...(links !== undefined ? { links: linkInput(links, backlog.store.repo) } : {}),
 						op: op === "add" ? "add" : "update",
 					},
-					{ subagent, word: op },
+					{ subagent, word: op, steps: goals.length > 0 },
 				);
 		const ref = (result.details as { item?: { ref: string } }).item?.ref;
 		if (!goals.length || !ref) return result;
@@ -229,7 +289,11 @@ export function registerBacklogPlanTool(
 	function stepsTarget(backlog: Backlog, id: string | undefined, version: number | undefined) {
 		const item = id ? backlog.store.get(id) : undefined;
 		if (!item) throw new Error(id ? `No backlog item ${id}.` : 'edit needs an id, e.g. "B12".');
-		if (version !== undefined && version !== item.version) throw new Error(staleConflict(backlog, item, version));
+		if (version !== undefined && version !== item.version) {
+			const stale = resolveStaleWrite(backlog, item, version, "edit", ["steps"]);
+			if (!stale) throw new Error(staleConflict(backlog, item, version));
+			return textResult(`Updated ${itemHead(item)} v${item.version}\n${stale.warning(item)}`, { item });
+		}
 		return textResult(`Updated ${itemHead(item)} v${item.version}`, { item });
 	}
 }

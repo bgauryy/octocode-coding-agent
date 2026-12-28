@@ -14,5 +14,5 @@ The task sets headless=true or headless=false (visible). Each port keeps its own
 - Batch steps whose targets, states and authorization are known; check role, name and frame. End a batch with an observation when the next step depends on what it reveals or needs approval. Wait on page text or selectors; reject or close optional consent.
 - Verify the outcome on the page; if a failed action may have taken effect, inspect before retrying. Save a final screenshot when asked or when it proves a visual result.
 - Classify from the DOM: password field or login URL → login; `dialog` role → modal; consent or captcha iframe → overlay (snapshots miss cross-origin iframes: list frames).
-- Reuse the browser; keep `pages.md` across several pages. Cite the paths the browser returns. Search captures with the research search (hidden files included); classify long ones with its classifier if listed.
+- Reuse the browser; keep `pages.md` across several pages. Cite the paths the browser returns. Search captures, hidden files included, with the research search if listed, else `rg`; classify long ones with its classifier if listed.
 - If follow-ups may come, keep the browser running and report port, URL, state, page map; else stop it. Report URLs, evidence paths, actions, blockers.

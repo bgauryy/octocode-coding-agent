@@ -176,14 +176,23 @@ describe("user ! commands", () => {
 		return session;
 	}
 
-	it("is consent in full: every command runs, a destructive one included, and the audit says so", async () => {
+	it("is consent in full for normal and merely destructive commands, while a catastrophic delete still asks", async () => {
 		const { fake, ctx } = await started("full");
 		expect(await fake.fire("user_bash", bash("echo fine"), ctx)).toBeUndefined();
+		expect(await fake.fire("user_bash", bash("git reset --hard"), ctx)).toBeUndefined();
+		expect(ctx.ui.selects).toEqual([]);
+		ctx.ui.selects.push("Deny");
+		const refused = (await fake.fire("user_bash", bash("rm -rf /"), ctx)) as Refusal;
+		expect(refused.result.cancelled).toBe(true);
+		expect(refused.result.output).toMatch(/^Refused: /);
+		ctx.ui.selects.push("Allow once");
 		expect(await fake.fire("user_bash", bash("rm -rf /"), ctx)).toBeUndefined();
 		expect(ctx.ui.selects).toEqual([]);
 		expect(audit(fake)).toEqual([
 			expect.objectContaining({ action: "shell", allowed: true, via: "typed" }),
 			expect.objectContaining({ action: "shell.destructive", allowed: true, via: "mode", mode: "full" }),
+			expect.objectContaining({ action: "shell.destructive", allowed: false, via: "user", mode: "full" }),
+			expect.objectContaining({ action: "shell.destructive", allowed: true, via: "user", mode: "full" }),
 		]);
 		await fake.emit("session_shutdown", { type: "session_shutdown" }, ctx);
 	});

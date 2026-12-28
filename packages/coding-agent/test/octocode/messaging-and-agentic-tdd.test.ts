@@ -501,6 +501,7 @@ describe("Messaging & Agentic Orchestration improvements (TDD)", () => {
 				children: () => [...servedItems(runs)],
 				work: () => [],
 				locks: () => [],
+				release: () => undefined,
 				worktrees: () => ["worker-1"],
 			},
 			cwd,

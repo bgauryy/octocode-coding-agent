@@ -107,21 +107,19 @@ function sameEventRefs(a: readonly WorkspaceEvent[], b: readonly WorkspaceEvent[
 	return true;
 }
 
+/** Keep transcript order through filtering. The live reply and jump target belong at the bottom. */
 export function selectEvents(state: Pick<WorkspaceState, "displayedEvents" | "filter">) {
-	return state.displayedEvents
-		.filter(
-			(event) =>
-				state.filter === "all" ||
-				(state.filter === "attention"
-					? event.outcome === "failed" ||
-						(typeof event.details === "object" &&
-							event.details !== null &&
-							"status" in event.details &&
-							["failed", "error", "blocked"].includes(String(event.details.status)))
-					: state.filter === "results"
-						? event.type.endsWith(".result")
-						: event.type.startsWith(state.filter === "tools" ? "tool." : "agent.")),
-		)
-		.slice()
-		.reverse();
+	return state.displayedEvents.filter(
+		(event) =>
+			state.filter === "all" ||
+			(state.filter === "attention"
+				? event.outcome === "failed" ||
+					(typeof event.details === "object" &&
+						event.details !== null &&
+						"status" in event.details &&
+						["failed", "error", "blocked"].includes(String(event.details.status)))
+				: state.filter === "results"
+					? event.type.endsWith(".result")
+					: event.type.startsWith(state.filter === "tools" ? "tool." : "agent.")),
+	);
 }

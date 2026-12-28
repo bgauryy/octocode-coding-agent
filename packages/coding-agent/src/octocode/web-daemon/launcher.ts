@@ -205,7 +205,7 @@ const sleep = (ms: number, signal?: AbortSignal) =>
 export async function ensureWebDaemon(options: LaunchOptions = {}): Promise<LaunchedDaemon> {
 	const env = options.env ?? process.env;
 	const paths = webDaemonPaths(env);
-	const build = options.build ?? daemonPage().build;
+	const build = options.build ?? (await daemonPage()).build;
 	const accepts = (current: Live) =>
 		usable(current, build) ||
 		(replacement?.requested === build &&

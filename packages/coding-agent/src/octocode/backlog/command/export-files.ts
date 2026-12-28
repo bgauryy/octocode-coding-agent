@@ -3,7 +3,7 @@ import { atomicWriteFileSync } from "@octocodeai/octocode-common/atomic-file";
 import { ensureWorkspaceStateDir } from "../../../storage/workspace.ts";
 import type { Backlog } from "../context.ts";
 import { exportMarkdown } from "../format.ts";
-import { renderBacklogHtml } from "@octocodeai/octocode-webview";
+import { loadWebview } from "../../../utils/webview.ts";
 import { backlogSnapshot } from "../snapshot.ts";
 
 /** Writes `content` atomically to `<repo>/.octocode/agent/<name>` (the folder is made when missing) and returns the path. */
@@ -19,9 +19,11 @@ export const exportBacklog = (backlog: Backlog, cwd: string, now = Date.now()): 
 	writeSnapshot(cwd, "backlog.md", exportMarkdown(backlog.store, backlog.repoName, now));
 
 /** Writes `<repo>/.octocode/agent/backlog.html` (every item and note, refused when any text looks like a secret) and returns its path. */
-export const exportBacklogHtml = (backlog: Backlog, cwd: string, now = Date.now()): string =>
-	writeSnapshot(
+export const exportBacklogHtml = async (backlog: Backlog, cwd: string, now = Date.now()): Promise<string> => {
+	const { renderBacklogHtml } = await loadWebview();
+	return writeSnapshot(
 		cwd,
 		"backlog.html",
 		renderBacklogHtml(backlogSnapshot(backlog.store, backlog.repoName, now, backlog.session)),
 	);
+};

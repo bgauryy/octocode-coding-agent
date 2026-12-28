@@ -1,3 +1,4 @@
+import { visibleToolResult } from "../../visible-tool-result.ts";
 import { DISPLAY_OUTPUT_MAX_BYTES, readOutputFile } from "../../../utils/output-files.ts";
 import type { ApplicationAssetPayload } from "@octocodeai/octocode-contracts";
 import { completeShellOutput } from "../normalize.ts";
@@ -26,7 +27,16 @@ function readOutput(message: Record<string, unknown>): Record<string, unknown> {
 	return { ...message, fullOutputText: output.text, fullOutputFile: output.file };
 }
 
-function replacer(_key: string, value: unknown): unknown {
+function replacer(this: { type?: unknown }, key: string, value: unknown): unknown {
+	if (
+		value &&
+		typeof value === "object" &&
+		"content" in value &&
+		((key === "result" && this.type === "tool_execution_end") ||
+			(key === "partialResult" && this.type === "tool_execution_update") ||
+			("role" in value && value.role === "toolResult"))
+	)
+		return visibleToolResult(value);
 	return value && typeof value === "object" && (value as { role?: unknown }).role === "bashExecution"
 		? withOutput(value as Record<string, unknown>)
 		: value;

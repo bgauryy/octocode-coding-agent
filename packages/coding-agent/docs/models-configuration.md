@@ -280,7 +280,7 @@ Also applies to `openresponses` and `azure-openai-responses`.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `supportsEagerToolInputStreaming` | boolean | `true` | Whether the provider accepts per-tool eager_input_streaming. When false, the Anthropic provider omits tools[].eager_input_streaming and sends the legacy fine-grained-tool-streaming-2025-05-14 beta header for tool-enabled requests. |
+| `supportsEagerToolInputStreaming` | boolean | `true` | Whether the provider accepts per-tool eager_input_streaming. When false, the Anthropic provider omits tools[].eager_input_streaming. |
 | `supportsLongCacheRetention` | boolean |  | Whether the provider supports Anthropic long cache retention (the 1h tier) through cache_control.ttl. Default: true on api.anthropic.com and OpenCode, whose documentation verifies the 1h tier; false for gateways (OpenRouter, Vercel, Cloudflare, Copilot, MiniMax and others) and for a models.json model on its own host, which use the 5-minute tier unless this is set to true. |
 | `sendSessionAffinityHeaders` | boolean |  | Whether to send x-session-affinity from options.sessionId when caching is enabled. Required for providers like Fireworks that use session affinity for prompt cache routing; requests to the same replica maximize cache hits. Default: true for OpenRouter endpoints, false otherwise. |
 | `sessionAffinityFormat` | `"openrouter"` |  | Session-affinity format. openrouter sends x-session-id; when unset, sends x-session-affinity. |

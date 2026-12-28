@@ -1,13 +1,13 @@
 ---
 source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
+assertion_line: 60
 expression: text
 ---
-|v1.3.0 beta · demo-model · ~/code/octocodecode/crates/octocode-tui · report issues: github.com/bgauryy/octocodecode/issues|
 |▎|
 |▎ Show me a tool card, a diff and some Markdown.|
 |▎|
 ||
-| ▸ ∴ Thought (ctrl+t or click to expand)|
+| ▸ ∴ Thought|
 ||
 | Demo transcript|
 ||
@@ -24,17 +24,18 @@ expression: text
 ||
 | • Demo mode: no host is connected; replies are scripted.|
 ||
-| ● Edit(src/main.rs) · 1.2s|
-|   ⎿  Applied 1 change (ctrl+o or click to expand)|
+| ● Edit src/main.rs                                                                                                                                        1.2s|
+|   ⎿ Applied 1 change ▸|
 ||
-| ● Bash(cargo test -p octocode-tui) · timeout 60s · 3.4s|
+| ● Bash cargo test -p octocode-tui · timeout 60s                                                                                                           3.4s|
 |   ↳ Check the change compiles and passes|
-|   ⎿  42 passed (ctrl+o or click to expand)|
+|   ⎿ 42 passed ▸|
 ||
-| ● Read(Cargo.toml)|
-|   ⎿  … +3 lines (ctrl+o or click to expand)|
+| ● Read Cargo.toml|
+|   ⎿ … +3 lines ▸|
+||
 |╭── octocode ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮|
 |│                                                                                                                                                              │|
-|╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯|
-| ~/code/octocodecode/crates/octocode-tui ⎇ main · permission: workspace · shift+tab    ctx ▰▱▱▱▱▱▱▱ 12% of 200k · 8.9k tok (↑8k ↓900) · 33% cached     Σ ≈$0.42|
-| ○ demo-model:medium · demo                                                                                                        demo mode · /model · /resume|
+|╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── ctrl+o expand · ctrl+t thoughts ───╯|
+| ~/code/octocodecode/crates/octocode-tui ⎇ main · workspace · shift+tab                                                              ctx 12% of 200k · Σ ≈$0.42|
+| demo-model:medium · demo                                                                                                     demo mode · 8.9k tok · 33% cached|

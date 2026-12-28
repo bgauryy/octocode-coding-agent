@@ -92,10 +92,7 @@ function vendorItems(vendor: VendorId, options: PreviewOptions): ReviewItem[] {
 		.discover("skill", input)
 		.filter(
 			(item) =>
-				item.provenance.vendor === vendor &&
-				!item.provenance.shadowedBy &&
-				item.provenance.notLoaded !== "untrusted" &&
-				item.provenance.notLoaded !== "ignored-code",
+				item.provenance.vendor === vendor && !item.provenance.shadowedBy && item.provenance.notLoaded !== "untrusted",
 		)
 		.map((item) =>
 			skillItem({

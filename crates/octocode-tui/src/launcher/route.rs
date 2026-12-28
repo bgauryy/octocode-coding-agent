@@ -5,6 +5,7 @@
 //! interactive. Anything the lists name, or a start without a terminal on stdin and stdout, goes to Node unchanged.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use serde::Deserialize;
 
@@ -37,8 +38,9 @@ pub enum Route {
 
 /// Whether `argv` (the arguments after the program name) starts the terminal UI.
 pub fn route(argv: &[String], terminal: bool, no_input_env: bool) -> Route {
-    let routes: Routes = serde_json::from_str(ROUTES).unwrap_or_default();
-    route_with(&routes, argv, terminal, no_input_env)
+    static PARSED_ROUTES: OnceLock<Routes> = OnceLock::new();
+    let routes = PARSED_ROUTES.get_or_init(|| serde_json::from_str(ROUTES).unwrap_or_default());
+    route_with(routes, argv, terminal, no_input_env)
 }
 
 fn route_with(routes: &Routes, argv: &[String], terminal: bool, no_input_env: bool) -> Route {
@@ -205,13 +207,36 @@ pub fn screen(argv: &[String], cwd: &Path, env: impl Fn(&str) -> Option<String>)
             .find_map(|value| value.get(key).and_then(|value| value.as_str()))
             .map(str::to_string)
     };
+    let mut disabled_providers = std::collections::HashSet::new();
+    for layer in layers.iter().flatten() {
+        if let Some(items) = layer.get("disabledProviders").and_then(|v| v.as_array()) {
+            for item in items.iter().filter_map(|v| v.as_str()) {
+                disabled_providers.insert(item.to_string());
+            }
+        }
+    }
     let mut mode = find_str("tuiMode");
+    let mut cli_model: Option<String> = None;
+    let mut cli_provider: Option<String> = None;
+    let mut cli_thinking: Option<String> = None;
     let mut words = argv.iter().take_while(|word| word.as_str() != "--");
     while let Some(word) = words.next() {
         if word == "--tui-mode" {
             mode = words.next().cloned();
         } else if let Some(value) = word.strip_prefix("--tui-mode=") {
             mode = Some(value.to_string());
+        } else if word == "--model" || word == "-m" {
+            cli_model = words.next().cloned();
+        } else if let Some(value) = word.strip_prefix("--model=") {
+            cli_model = Some(value.to_string());
+        } else if word == "--provider" {
+            cli_provider = words.next().cloned();
+        } else if let Some(value) = word.strip_prefix("--provider=") {
+            cli_provider = Some(value.to_string());
+        } else if word == "--thinking" {
+            cli_thinking = words.next().cloned();
+        } else if let Some(value) = word.strip_prefix("--thinking=") {
+            cli_thinking = Some(value.to_string());
         }
     }
     let images = layers
@@ -220,14 +245,69 @@ pub fn screen(argv: &[String], cwd: &Path, env: impl Fn(&str) -> Option<String>)
         .find_map(|value| value.get("terminal")?.get("showImages")?.as_bool())
         .unwrap_or(true);
     let theme_name = find_str("theme");
-    let model_hint = match (find_str("defaultProvider"), find_str("defaultModel")) {
-        (Some(provider), Some(model)) if !provider.is_empty() && !model.is_empty() => {
-            Some(format!("{provider}/{model}"))
+    let cli_model_hint = match (cli_provider.as_deref(), cli_model.as_deref()) {
+        (Some(p), Some(m)) if !p.is_empty() && !m.is_empty() && !m.contains('/') => {
+            Some(format!("{p}/{m}"))
         }
-        (_, Some(model)) if !model.is_empty() => Some(model),
+        (_, Some(m)) if !m.is_empty() => Some(m.to_string()),
         _ => None,
     };
-    let thinking_hint = find_str("defaultThinkingLevel");
+    let settings_model_hint = layers.iter().flatten().find_map(|layer| {
+        let provider = layer
+            .get("defaultProvider")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty());
+        let model = layer
+            .get("defaultModel")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty());
+        if let Some(p) = provider
+            && disabled_providers.contains(p)
+        {
+            return None;
+        }
+        match (provider, model) {
+            (Some(p), Some(m)) => Some(format!("{p}/{m}")),
+            (None, Some(m)) => Some(m.to_string()),
+            _ => None,
+        }
+    });
+    let models_file_hint = || {
+        let models_json = read(models_file(&env))?;
+        let providers = models_json.get("providers")?.as_object()?;
+        for (provider, spec) in providers {
+            if provider.is_empty() || disabled_providers.contains(provider) {
+                continue;
+            }
+            if let Some(first_id) = spec
+                .get("models")
+                .and_then(|v| v.as_array())
+                .and_then(|arr| {
+                    arr.iter()
+                        .find_map(|m| m.get("id").and_then(|v| v.as_str()))
+                })
+                .filter(|id| !id.is_empty())
+            {
+                return Some(format!("{provider}/{first_id}"));
+            }
+        }
+        None
+    };
+    let model_hint = cli_model_hint
+        .or(settings_model_hint)
+        .or_else(models_file_hint);
+    let per_model_thinking = model_hint.as_deref().and_then(|pair| {
+        layers.iter().flatten().find_map(|layer| {
+            layer
+                .get("modelThinkingLevels")?
+                .get(pair)?
+                .as_str()
+                .map(str::to_string)
+        })
+    });
+    let thinking_hint = cli_thinking
+        .or(per_model_thinking)
+        .or_else(|| find_str("defaultThinkingLevel"));
     Screen {
         inline: mode.as_deref() == Some("regular"),
         images,
@@ -239,6 +319,10 @@ pub fn screen(argv: &[String], cwd: &Path, env: impl Fn(&str) -> Option<String>)
 
 fn settings_file(env: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     Some(crate::agent_dir::agent_dir(env)?.join("settings.json"))
+}
+
+fn models_file(env: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    Some(crate::agent_dir::agent_dir(env)?.join("models.json"))
 }
 
 #[cfg(test)]
@@ -387,6 +471,59 @@ mod tests {
         assert!(!folder.inline && folder.images);
         assert!(screen(&args(&["--tui-mode", "regular"]), &work, env).inline);
         assert!(!screen(&args(&["--tui-mode=fullscreen"]), &work, env).inline);
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[test]
+    fn screen_skips_disabled_project_default_and_falls_back_to_global_and_models_json() {
+        let root =
+            std::env::temp_dir().join(format!("octocode-route-model-{}", std::process::id()));
+        let (home, work) = (root.join("home"), root.join("work"));
+        write(
+            &home,
+            "settings.json",
+            r#"{"defaultProvider":"anthropic-custom","defaultModel":"claude-opus-5-5","disabledProviders":["amazon-bedrock"],"modelThinkingLevels":{"anthropic-custom/claude-opus-5-5":"high"}}"#,
+        );
+        write(
+            &work,
+            ".octocode/settings.json",
+            r#"{"defaultProvider":"amazon-bedrock","defaultModel":"us.moonshotai.kimi-k3.1"}"#,
+        );
+        let env = |name: &str| (name == "OCTOCODE_HOME").then(|| home.display().to_string());
+        let resolved = screen(&args(&[]), &work, env);
+        assert_eq!(
+            resolved.model_hint.as_deref(),
+            Some("anthropic-custom/claude-opus-5-5")
+        );
+        assert_eq!(resolved.thinking_hint.as_deref(), Some("high"));
+        assert_eq!(
+            screen(
+                &args(&["--model", "gemini-custom/gemini-4-carbon"]),
+                &work,
+                env
+            )
+            .model_hint
+            .as_deref(),
+            Some("gemini-custom/gemini-4-carbon")
+        );
+
+        // Without defaultModel in settings.json, falls back to models.json (skipping disabled providers).
+        let (home2, work2) = (root.join("home2"), root.join("work2"));
+        write(
+            &home2,
+            "settings.json",
+            r#"{"disabledProviders":["dead-provider"]}"#,
+        );
+        write(
+            &home2,
+            "models.json",
+            r#"{"providers":{"dead-provider":{"models":[{"id":"skip-me"}]},"custom-ai":{"models":[{"id":"fast-1"}]}}}"#,
+        );
+        let env2 = |name: &str| (name == "OCTOCODE_HOME").then(|| home2.display().to_string());
+        assert_eq!(
+            screen(&args(&[]), &work2, env2).model_hint.as_deref(),
+            Some("custom-ai/fast-1")
+        );
         std::fs::remove_dir_all(&root).expect("cleanup");
     }
 

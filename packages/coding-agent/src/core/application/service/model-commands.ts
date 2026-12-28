@@ -1,4 +1,5 @@
 import type { ApplicationThinkingLevel } from "@octocodeai/octocode-contracts";
+import { setProviderEnabled } from "../../provider-enabled.ts";
 import type { ApplicationSession } from "../session-port.ts";
 
 /**
@@ -18,7 +19,10 @@ export type ModelCommandSession = Partial<
 	>
 >;
 
-/** Switch to an available model, as RPC `set_model` does; a model the session does not list fails the command. */
+/**
+ * Switch to an available model, as RPC `set_model` does; one of a provider that is turned off turns it on first. A
+ * model without credentials, or one the session does not list, fails the command.
+ */
 export async function selectModel(
 	session: ModelCommandSession,
 	provider: string,
@@ -27,7 +31,20 @@ export async function selectModel(
 ): Promise<void> {
 	const runtime = session.modelRuntime;
 	if (!runtime || !session.setModel) throw new Error("This session cannot switch models");
-	const model = runtime.getAvailableSnapshot().find((item) => item.provider === provider && item.id === modelId);
+	const available = () =>
+		runtime.getAvailableSnapshot().find((item) => item.provider === provider && item.id === modelId);
+	let model = available();
+	if (!model && runtime.getModel(provider, modelId)) {
+		if (!runtime.hasConfiguredAuth(provider))
+			throw new Error(
+				`Provider "${provider}" needs credentials before "${modelId}" can run. Run /providers or /models to configure its API key.`,
+			);
+		// Picking a model of a provider that is turned off turns the provider on.
+		if (session.settingsManager && runtime.isProviderDisabled(provider)) {
+			setProviderEnabled({ settingsManager: session.settingsManager, modelRuntime: runtime }, provider, true);
+			model = available();
+		}
+	}
 	if (!model) throw new Error(`Model not found: ${provider}/${modelId}. Choose one the session lists.`);
 	await session.setModel(model, { ...(persist ? { persist: true } : {}), ...(scope ? { scope } : {}) });
 }

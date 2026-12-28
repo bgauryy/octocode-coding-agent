@@ -145,6 +145,79 @@ describe("http dispatcher", () => {
 		}
 	});
 
+	describe("proxy environment", () => {
+		let connects: string[];
+		let origin: http.Server;
+		let proxy: net.Server;
+		let originPort: number;
+		let proxyPort: number;
+
+		beforeEach(async () => {
+			connects = [];
+			origin = http.createServer((_request, response) => response.end("origin"));
+			await new Promise<void>((resolve) => origin.listen(0, "127.0.0.1", resolve));
+			originPort = (origin.address() as net.AddressInfo).port;
+			proxy = net.createServer((client) => {
+				client.once("data", (data) => {
+					connects.push(data.toString().split("\r\n")[0] ?? "");
+					const upstream = net.connect(originPort, "127.0.0.1", () => {
+						client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+						client.pipe(upstream).pipe(client);
+					});
+					upstream.on("error", () => client.destroy());
+					client.on("error", () => upstream.destroy());
+				});
+			});
+			await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+			proxyPort = (proxy.address() as net.AddressInfo).port;
+		});
+
+		afterEach(async () => {
+			await Promise.all([
+				new Promise<void>((resolve) => proxy.close(() => resolve())),
+				new Promise<void>((resolve) => origin.close(() => resolve())),
+			]);
+		});
+
+		const get = () => undici.fetch(`http://127.0.0.1:${originPort}/`).then((response) => response.text());
+
+		it("honours the lowercase http_proxy name", async () => {
+			process.env.http_proxy = `http://127.0.0.1:${proxyPort}`;
+			configureHttpDispatcher();
+			await expect(get()).resolves.toBe("origin");
+			expect(connects).toHaveLength(1);
+		});
+
+		it.each(["127.0.0.1", "127.0.0.1:%PORT%", "*"])("goes direct for a NO_PROXY entry %s", async (entry) => {
+			process.env.HTTP_PROXY = `http://127.0.0.1:${proxyPort}`;
+			process.env.NO_PROXY = entry.replace("%PORT%", String(originPort));
+			configureHttpDispatcher();
+			await expect(get()).resolves.toBe("origin");
+			expect(connects).toHaveLength(0);
+		});
+
+		it("still proxies a host that NO_PROXY does not list", async () => {
+			process.env.HTTP_PROXY = `http://127.0.0.1:${proxyPort}`;
+			process.env.NO_PROXY = "other.example, 127.0.0.1:1";
+			configureHttpDispatcher();
+			await expect(get()).resolves.toBe("origin");
+			expect(connects).toHaveLength(1);
+		});
+
+		it("refuses an unsupported proxy protocol instead of silently going direct", async () => {
+			process.env.HTTP_PROXY = "socks5://127.0.0.1:1080";
+			let failure: unknown;
+			try {
+				configureHttpDispatcher();
+				await get();
+			} catch (error) {
+				failure = error;
+			}
+			expect(failure).toBeInstanceOf(Error);
+			expect(connects).toHaveLength(0);
+		});
+	});
+
 	it("allows two seconds for HTTPS connection attempts without changing the Node default", async () => {
 		// Preserve a deliberate host fetch override while testing the dispatcher itself.
 		globalThis.fetch = async () => {

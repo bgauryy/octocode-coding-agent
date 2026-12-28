@@ -9,7 +9,7 @@ import { runningPid } from "../shared/session-liveness.ts";
 import { globalPaths, agentTmpDir, sessionDirName } from "../shared/home.ts";
 import { isCurrentWorkspace } from "../../storage/workspace.ts";
 import { indexSidecars } from "../../core/session-manager/sidecars.ts";
-import { realDirectory, rootBinding, entryStamp } from "./sweep-fs.ts";
+import { childFolderDeleted, realDirectory, rootBinding, entryStamp } from "./sweep-fs.ts";
 import type { SweepSkip, SweepPlan } from "./sweep-types.ts";
 
 /** What the sweep knows about a session: which of them Octocode lists, which are running, and every root to sweep. */
@@ -30,17 +30,30 @@ export async function sessionIds(dirs: readonly string[]): Promise<Set<string>> 
 	return new Set(lists.flat().map((info) => info.id));
 }
 
-/** Recorded session dirs that cannot be read now (unmounted, removed, no permission): their sessions cannot be listed. */
-export async function unreadableDirs(dirs: readonly string[]): Promise<Set<string>> {
-	const readable = await Promise.all(
-		dirs.map((dir) =>
-			fs.promises.readdir(dir).then(
-				() => true,
-				() => false,
-			),
-		),
-	);
-	return new Set(dirs.filter((_, at) => !readable[at]));
+/**
+ * Recorded session dirs by whether they can be read now. An `unreadable` one (unmounted, no permission, gone from a place
+ * this pass does not read) may still hold sessions. A deleted subagent's (`childRoots`) is in neither: it holds none.
+ */
+export async function sessionDirStates(
+	dirs: readonly string[],
+	childRoots: readonly string[],
+): Promise<{ readable: string[]; unreadable: Set<string> }> {
+	const readable: string[] = [];
+	const unreadable = new Set<string>();
+	await mapConcurrent(dirs, 8, async (dir) => {
+		const listed = await fs.promises.readdir(dir).then(
+			() => true,
+			() => false,
+		);
+		if (listed) readable.push(dir);
+		else if (!(await deletedChild(childRoots, dir))) unreadable.add(dir);
+	});
+	return { readable, unreadable };
+}
+
+async function deletedChild(childRoots: readonly string[], target: string): Promise<boolean> {
+	for (const root of childRoots) if (await childFolderDeleted(root, target)) return true;
+	return false;
 }
 
 /** Whether the session of `row` is open in a running process (`shared/session-liveness`); false without a row. */
@@ -82,6 +95,8 @@ async function directoryOrMissing(dir: string): Promise<boolean> {
 export interface SweepScope {
 	label: string;
 	workspaceId?: string;
+	/** The folder that holds the workspace's subagent folders (`temp/agents`). */
+	childRoot?: string;
 	/** Session data roots (`session-data`, `temp/sessions`). */
 	durable?: string;
 	temp?: string;
@@ -126,6 +141,7 @@ export async function sweepScopes(
 		scopes.push({
 			label: workspace.root,
 			workspaceId: workspace.id,
+			childRoot: path.join(state, AGENT_FOLDERS.temp, "agents"),
 			durable,
 			temp,
 			folderRoots: [durable, temp],
@@ -144,6 +160,10 @@ export async function sweepScopes(
 		});
 	return { scopes, skipped };
 }
+
+/** The subagent folders' parents of `scopes`. */
+export const childRootsOf = (scopes: readonly SweepScope[]): string[] =>
+	scopes.flatMap((scope) => scope.childRoot ?? []);
 
 export interface Transcript {
 	file: string;
@@ -194,15 +214,18 @@ async function scanTranscripts(scope: SweepScope): Promise<{ files: Transcript[]
 	return { files };
 }
 
-/** Discovery may skip a damaged header. Only a missing file under an accessible directory proves absence. */
-export async function confirmedMissing(file: string): Promise<boolean> {
+/**
+ * Discovery may skip a damaged header. Only a missing file under an accessible directory proves absence, or one whose
+ * subagent folder was deleted whole from one of `childRoots`.
+ */
+export async function confirmedMissing(file: string, childRoots: readonly string[]): Promise<boolean> {
 	if (!path.isAbsolute(file)) return false;
 	try {
 		await fs.promises.lstat(file);
 		return false;
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
-		return Boolean(await realDirectory(path.dirname(file)));
+		return Boolean(await realDirectory(path.dirname(file))) || (await deletedChild(childRoots, file));
 	}
 }
 
@@ -211,13 +234,14 @@ export async function uncertainFiles(
 	rows: Locations,
 	mirrors: ReadonlyMap<string, string>,
 	candidates: readonly string[],
+	childRoots: readonly string[],
 ) {
 	const ids = candidates.filter((id) => rows.get(id)?.file != null || mirrors.has(id));
 	const uncertain = await mapConcurrent(ids, 8, async (id) => {
 		const catalog = rows.get(id)?.file;
 		const mirror = mirrors.get(id);
 		if (catalog != null && mirror !== undefined && catalog !== mirror) return true;
-		return !(await confirmedMissing(catalog ?? mirror!));
+		return !(await confirmedMissing(catalog ?? mirror!, childRoots));
 	});
 	return ids.filter((_, i) => uncertain[i]);
 }
@@ -287,6 +311,7 @@ export async function scanScopes(
 		byId,
 		mirrors,
 		[...new Set([...byId.keys(), ...mirrors.keys()])].filter((id) => !listedIds.has(id)),
+		childRootsOf(scopes),
 	))
 		ambiguous.add(id);
 	const protectedNames = sharedFolders([

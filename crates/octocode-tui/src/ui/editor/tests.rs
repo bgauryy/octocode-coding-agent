@@ -214,7 +214,7 @@ fn shell_drafts_are_labelled_and_tinted() {
     fixture.text("hi");
     assert_eq!(
         fixture.render(60)[(0, 0)].style().fg,
-        fixture.theme.style(Token::Accent).fg
+        fixture.theme.style(Token::Border).fg
     );
 }
 
@@ -502,7 +502,7 @@ fn the_exit_note_takes_the_bottom_rule_for_a_second() {
 }
 
 #[test]
-fn a_skill_word_at_the_cursor_names_its_skill_in_the_bottom_rule() {
+fn prose_words_matching_skills_are_never_highlighted_and_preserve_streaming_steer_hint() {
     let mut fixture = Fixture::new(30);
     fixture.store.session.commands = vec![crate::protocol::CommandEntry {
         name: "octocode-debugging".to_string(),
@@ -510,21 +510,30 @@ fn a_skill_word_at_the_cursor_names_its_skill_in_the_bottom_rule() {
         triggers: vec!["crash".to_string()],
         ..Default::default()
     }];
-    fixture.text("please debug");
-    let screen = rows(&fixture.render(60));
+    fixture.text("please debug this crash");
+    let buf = fixture.render(70);
+    let screen = rows(&buf);
+    assert!(!screen[2].contains('→'), "{}", screen[2]);
+    let text_fg = fixture
+        .theme
+        .style(Token::Text)
+        .fg
+        .unwrap_or(ratatui::style::Color::Reset);
+    for x in 3..25 {
+        assert_eq!(buf[(x, 1)].fg, text_fg);
+    }
+    // Streaming steer/follow-up hint remains visible even when typing words that match skills.
+    fixture.store.session.streaming = true;
+    let streaming_rows = rows(&fixture.render(70));
     assert!(
-        screen[2].contains(" debug → octocode-debugging "),
+        streaming_rows[2].contains("enter steer")
+            && streaming_rows[2].contains("alt+enter follow-up"),
         "{}",
-        screen[2]
+        streaming_rows[2]
     );
-    // The ctrl+c note takes the rule first.
+    // And ctrl+c exit note still takes the bottom rule first.
     fixture.view.last_ctrl_c = Some(Instant::now());
-    let screen = rows(&fixture.render(60));
-    assert!(screen[2].contains("again to exit"), "{}", screen[2]);
-    fixture.view.last_ctrl_c = None;
-    // Moving off the word clears it.
-    fixture.apply(vec![Action::Editor(EditorAction::SetCursor(0))]);
-    assert!(!rows(&fixture.render(60))[2].contains('→'));
+    assert!(rows(&fixture.render(70))[2].contains("again to exit"));
 }
 
 #[test]
@@ -1381,6 +1390,38 @@ fn ghost_text_starts_at_cursor_without_a_one_column_hole() {
 }
 
 #[test]
+fn the_border_names_the_expand_key_once_while_something_is_folded() {
+    let mut fixture = Fixture::new(30);
+    let bottom = |fixture: &mut Fixture, width: u16| rows(&fixture.render(width))[2].clone();
+    assert!(!bottom(&mut fixture, 80).contains("ctrl+o"));
+    let transcript = |fixture: &Fixture, lines: &[&str]| {
+        let area = Rect::new(0, 0, 60, 4);
+        let mut buf = Buffer::empty(area);
+        for (y, line) in lines.iter().enumerate() {
+            buf.set_string(0, y as u16, line, ratatui::style::Style::default());
+        }
+        let ctx = Ctx::new(&fixture.store, &fixture.theme, Instant::now(), 0.0);
+        Folds::shown(&ctx, area, &buf)
+    };
+    fixture.view.folds = transcript(
+        &fixture,
+        &[" ● Bash ls", "   ⎿ 3 lines ▸", "   ⎿ 4 lines ▸"],
+    );
+    let row = bottom(&mut fixture, 80);
+    assert_eq!(row.matches("ctrl+o expand").count(), 1, "{row:?}");
+    assert!(!row.contains("thoughts"), "{row:?}");
+    fixture.view.folds = transcript(&fixture, &[" ▸ ∴ Thought for 3s", "   ⎿ 3 lines ▸"]);
+    let row = bottom(&mut fixture, 80);
+    assert!(row.contains(" ctrl+o expand · ctrl+t thoughts "), "{row:?}");
+    fixture.view.folds = transcript(&fixture, &[" ▾ ∴ Thought for 3s", " plain ▸ text"]);
+    assert_eq!(fixture.view.folds, Folds::default());
+    // Without the mouse, as in inline mode, the rows themselves name the key.
+    fixture.store.app.mouse_capture = false;
+    let folds = transcript(&fixture, &["   ⎿ 3 lines ▸"]);
+    assert_eq!(folds, Folds::default());
+}
+
+#[test]
 fn shell_badge_and_steer_hint_show_while_streaming() {
     let mut fixture = Fixture::new(30);
     fixture.store.session.streaming = true;
@@ -1397,4 +1438,43 @@ fn shell_badge_and_steer_hint_show_while_streaming() {
         "bottom rule should show steer/follow-up hint while streaming: {:?}",
         lines[2]
     );
+}
+
+#[test]
+fn a_helper_image_keeps_its_format_in_a_private_temp_file_and_needs_a_model_that_takes_images() {
+    let context = PasteContext {
+        shell: false,
+        before: None,
+        after: None,
+        takes_images: true,
+    };
+    let jpeg = [0xff, 0xd8, 0xff, 0xe0, 0, 16, b'J', b'F', b'I', b'F', 0, 1];
+    let actions = clipboard_image_actions(&jpeg, "jpg", &context);
+    let [
+        Action::Editor(EditorAction::InsertStr(inserted)),
+        Action::Notice { .. },
+    ] = actions.as_slice()
+    else {
+        panic!("{actions:?}");
+    };
+    let path = inserted.trim().trim_matches('\'').to_string();
+    assert!(path.ends_with(".jpg"), "{path}");
+    assert_eq!(std::fs::read(&path).ok().as_deref(), Some(jpeg.as_slice()));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&path).map(|meta| meta.permissions().mode() & 0o777);
+        assert_eq!(mode.ok(), Some(0o600));
+    }
+    let _ = std::fs::remove_file(&path);
+
+    let no_vision = PasteContext {
+        takes_images: false,
+        ..context
+    };
+    let actions = clipboard_image_actions(&jpeg, "jpg", &no_vision);
+    assert!(matches!(
+        actions.as_slice(),
+        [Action::Notice { level: NoticeLevel::Warning, text }] if text.contains("cannot take images")
+    ));
 }

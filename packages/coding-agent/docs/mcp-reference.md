@@ -53,11 +53,10 @@ An HTTP server without an `Authorization` header can use OAuth: `/mcp login <ser
 
 | `oauth` setting                 | Use                                                                                      |
 | ------------------------------- | ---------------------------------------------------------------------------------------- |
-| `clientId`, `clientSecret`      | For servers without dynamic client registration                                          |
+| `clientId`, `clientSecret`      | Pre-registered OAuth client credentials                                          |
 | `callbackPort` or `callbackUrl` | Fixed loopback callback; must be loopback HTTP ending in `/callback`                     |
 | `scope`                         | Overrides missing advertised scopes                                                      |
-| `clientName`                    | Name for dynamic registration; sign out before re-registering                            |
-| `clientRegistration: "cimd"`    | Needs `OCTOCODE_MCP_CLIENT_METADATA_URL`; cannot combine with `clientId` or `clientName` |
+| `clientRegistration: "cimd"`    | Needs `OCTOCODE_MCP_CLIENT_METADATA_URL`; cannot combine with `clientId` |
 | `authServerMetadataUrl`         | Trusted HTTPS (or loopback HTTP) metadata URL replacing broken discovery                 |
 
 A server can instead use a current `/providers` sign-in; the token is sent as a bearer token on each request, including after refresh. Because this routes credentials to the server URL, `auth` is accepted only in global config, over HTTPS (loopback excepted), and not combined with project replacement or OAuth:

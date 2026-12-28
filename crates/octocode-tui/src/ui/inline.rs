@@ -130,12 +130,25 @@ pub fn take_commits(
     all: bool,
     max_rows: Option<usize>,
 ) -> Vec<String> {
-    let Some(mut inline) = view.inline.take() else {
-        return Vec::new();
-    };
-    let rows = commit_rows(ctx, view, &mut inline, width.max(1), all, max_rows);
+    with_inline(view, |view, inline| {
+        commit_rows(ctx, view, inline, width.max(1), all, max_rows)
+    })
+    .unwrap_or_default()
+}
+
+/// Runs `work` with the inline state taken out of `view`, and puts it back even when `work` panics (the panic goes on):
+/// a contained panic must not leave regular mode switched off.
+fn with_inline<R>(
+    view: &mut ViewState,
+    work: impl FnOnce(&mut ViewState, &mut InlineView) -> R,
+) -> Option<R> {
+    let mut inline = view.inline.take()?;
+    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(view, &mut inline)));
     view.inline = Some(inline);
-    rows
+    match done {
+        Ok(result) => Some(result),
+        Err(payload) => std::panic::resume_unwind(payload),
+    }
 }
 
 fn commit_rows(
@@ -258,31 +271,50 @@ fn commit_rows(
 /// The rows the live transcript takes at `width`: the banner until it is committed, the blank row below committed
 /// rows, then the cells not yet committed with one blank row between them.
 pub fn live_rows(ctx: &Ctx<'_>, view: &mut ViewState, width: u16) -> u16 {
-    let Some(mut inline) = view.inline.take() else {
-        return 0;
-    };
-    inline.sync_live_indices(ctx.store);
-    let banner_rows = if inline.banner || banner::Banner::hidden(ctx.store) {
-        0
-    } else {
-        usize::from(banner::Banner.desired_height(ctx, width))
-    };
-    let all_cells = ctx.store.transcript.cells();
-    let mut live = inline
-        .live_indices
-        .iter()
-        .map(|&index| &all_cells[index])
-        .peekable();
-    let lead = live.peek().is_some_and(|first| inline.leads(first));
-    let mut rows = 0usize;
-    while let Some(cell) = live.next() {
-        let height = view.transcript.cache.height(cell, ctx, width);
-        rows += height
-            + usize::from(
-                height > 0 && live.peek().is_some_and(|next| cells::gap_after(cell, next)),
-            );
+    with_inline(view, |view, inline| {
+        inline.sync_live_indices(ctx.store);
+        let banner_rows = if inline.banner || banner::Banner::hidden(ctx.store) {
+            0
+        } else {
+            usize::from(banner::Banner.desired_height(ctx, width))
+        };
+        let all_cells = ctx.store.transcript.cells();
+        let mut live = inline
+            .live_indices
+            .iter()
+            .map(|&index| &all_cells[index])
+            .peekable();
+        let lead = live.peek().is_some_and(|first| inline.leads(first));
+        let mut rows = 0usize;
+        while let Some(cell) = live.next() {
+            let height = view.transcript.cache.height(cell, ctx, width);
+            rows += height
+                + usize::from(
+                    height > 0 && live.peek().is_some_and(|next| cells::gap_after(cell, next)),
+                );
+        }
+        let lead = usize::from(rows > 0 && lead);
+        u16::try_from(banner_rows + lead + rows).unwrap_or(u16::MAX)
+    })
+    .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod with_inline_tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_in_the_inline_work_leaves_regular_mode_on() {
+        let mut view = ViewState::new();
+        view.inline = Some(InlineView::default());
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            with_inline(&mut view, |_, _| panic!("layout failed"))
+        }));
+        assert!(
+            caught.is_err(),
+            "the panic goes on to the caller's containment"
+        );
+        assert!(view.inline.is_some(), "regular mode stays on");
+        assert_eq!(with_inline(&mut view, |_, _| 3), Some(3));
     }
-    let lead = usize::from(rows > 0 && lead);
-    view.inline = Some(inline);
-    u16::try_from(banner_rows + lead + rows).unwrap_or(u16::MAX)
 }

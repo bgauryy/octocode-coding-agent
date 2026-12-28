@@ -19,6 +19,11 @@ const calls =
 	() =>
 		fauxAssistantMessage(steps, { stopReason: "toolUse" });
 const memory = (args: Record<string, unknown>) => calls(nativeCall("memory", args));
+/** Files an item about `goal` on an empty board and claims it. */
+const claimItem = (title: string, goal: string) => [
+	calls(nativeCall("backlogPlan", { op: "add", items: [{ title, goal, why: "The user asked" }] })),
+	calls(nativeCall("backlog", { op: "claim", id: "B1" })),
+];
 /** Everything a request carried: the system prompt, the messages and hidden injections. */
 const sent = (context: TranscriptContext | undefined) => JSON.stringify(context ?? {});
 const workspaceFile = (cwd: string) => path.join(cwd, ".octocode", "agent", "MEMORY.md");
@@ -27,7 +32,7 @@ const DEPLOY = "Deploys go through the staging stack before production";
 const RELEASE = "The release train leaves on Thursday mornings";
 
 describe("a note saved in one session", () => {
-	it("recalls the body behind a workspace title on the first matching request only", async () => {
+	it("recalls the body behind a workspace title when a matching item is claimed, once, and never for a prompt", async () => {
 		const first = await headless();
 		fs.writeFileSync(path.join(first.cwd, "state.txt"), "restart sentinel = COBALT-73\n");
 		const body = "The restart sentinel is COBALT-73. Check it against the current file.";
@@ -39,10 +44,13 @@ describe("a note saved in one session", () => {
 		expect(fs.readFileSync(workspaceFile(first.cwd), "utf8")).not.toContain(body);
 		disposeSessions();
 		const next = await headless({ reuse: { root: first.root } });
-		await next.run("Verify the restart sentinel in state.txt using project memory and the current file.", [
+		const turns = await next.run("Verify the restart sentinel in state.txt.", [
+			...claimItem("Verify the restart sentinel", "state.txt holds the restart sentinel"),
 			say("checking"),
 		]);
-		expect(sent(next.contexts[0])).toContain(body);
+		expect(sent(next.contexts[0])).not.toContain(body);
+		expect(turns[2][0]).toMatchObject({ toolName: "backlog", isError: false });
+		expect(turns[2][0].text).toContain(body);
 		await next.run("verify state.txt again", [say("checked")]);
 		expect(sent(next.contexts.at(-1)).split(body)).toHaveLength(2);
 	});
@@ -68,11 +76,14 @@ describe("a note saved in one session", () => {
 		disposeSessions();
 
 		const next = await headless({ reuse: { root: first.root } });
-		await next.run("when does the release train leave?", [say("Thursday")]);
+		const lookup = memory({ op: "search", keywords: "release train deploys" });
+		const [, found] = await next.run("when does the release train leave?", [lookup, say("Thursday")]);
 		const nextRequest = sent(next.contexts[0]);
 		expect(nextRequest).toContain(DEPLOY);
-		expect(nextRequest).toContain(RELEASE);
 		expect(nextRequest).toContain("Answer in British English");
+		// The project note has no file line: the session finds it by searching.
+		expect(nextRequest).not.toContain(RELEASE);
+		expect(found[0].text).toContain(RELEASE);
 		disposeSessions();
 
 		// Another repository on the same machine: the same database and Octocode home, its own workspace.
@@ -82,8 +93,10 @@ describe("a note saved in one session", () => {
 				OCTOCODE_HOME: path.join(first.home, ".octocode"),
 			},
 		});
-		await other.run("how do we deploy, and when does the release train leave?", [say("no idea")]);
-		const otherRequest = sent(other.contexts[0]);
+		await other.run("how do we deploy, and when does the release train leave?", [lookup, say("no idea")]);
+		// The last request also carries what the search returned.
+		const otherRequest = sent(other.contexts.at(-1));
+		expect(other.contexts).toHaveLength(2);
 		expect(otherRequest).toContain("Answer in British English");
 		expect(otherRequest).not.toContain(DEPLOY);
 		expect(otherRequest).not.toContain(RELEASE);
@@ -102,8 +115,13 @@ describe("a note saved in one session", () => {
 		disposeSessions();
 
 		const next = await headless({ reuse: { root: first.root } });
-		await next.run("how do we deploy to staging?", [say("unknown")]);
-		expect(sent(next.contexts[0])).not.toContain(DEPLOY);
+		await next.run("how do we deploy to staging?", [
+			memory({ op: "search", keywords: "deploy staging" }),
+			...claimItem("Deploy to staging", "Deploys reach the staging stack"),
+			say("unknown"),
+		]);
+		expect(next.contexts).toHaveLength(4);
+		expect(sent(next.contexts.at(-1))).not.toContain(DEPLOY);
 	});
 });
 

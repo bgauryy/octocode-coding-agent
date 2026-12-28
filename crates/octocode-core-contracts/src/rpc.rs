@@ -5,31 +5,6 @@ use crate::host::{HostCall, HostCancel, HostChunk, HostReply, HostTurns, ModelRe
 use crate::messages::{ModelEndpointConfig, TokenUsage};
 use serde::{Deserialize, Serialize};
 
-/// Immutable capability lease evaluated at subagent start.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RunCapabilityLease {
-    pub run_id: String,
-    pub agent_id: String,
-    pub cwd: String,
-    #[serde(default)]
-    pub read_only: bool,
-    #[serde(default)]
-    pub lean: bool,
-    #[serde(default)]
-    pub hooks: String,
-    #[serde(default)]
-    pub permission_mode: String,
-    #[serde(default)]
-    pub permission_grants: Vec<String>,
-    #[serde(default)]
-    pub local_research_preauthorized: bool,
-    #[serde(default)]
-    pub allowed_scratch_roots: Vec<String>,
-    #[serde(default)]
-    pub allowed_write_roots: Vec<String>,
-}
-
 /// Result of a tool executed by the Node host when a call requires UI/host state.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,7 +22,8 @@ pub struct HostToolExecution {
 #[serde(rename_all = "camelCase")]
 pub struct StartRunRequest {
     pub run_id: String,
-    pub lease: RunCapabilityLease,
+    /// The agent the run belongs to; names its session loop unless `session_id` does.
+    pub agent_id: String,
     /// The model endpoint: a host-backed run only names the provider, the model and the cache settings in it (the host
     /// sends every request).
     pub endpoint: ModelEndpointConfig,

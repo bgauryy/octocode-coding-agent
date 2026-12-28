@@ -18,9 +18,11 @@ flowchart TD
   W -->|"more than one session's work"| H["Hand to a child: agent task item, or message item to a running child"]
   H --> W
   W --> D{"backlog done"}
-  D -->|"held children, jobs, timers, reservations, worktree"| R["Refused: release what it names"]
+  D -->|"held children, jobs, timers, wider reservations, worktree"| R["Refused: release what it names"]
   R --> D
-  D -->|"hooks and QA review pass"| F["done with completion and receipt"]
+  D -->|"checks and hooks pass"| F["done with completion and receipt"]
+  F -->|"important item"| Q["QA review in the background"]
+  Q -->|"finds a problem"| M["Message to the session"]
   W -->|"work dropped"| X["close: obsolete, duplicate, wont_do"]
   W -->|"session ends"| Y["Own ongoing items return to todo; stale claims after 24 h"]
 ```
@@ -132,8 +134,10 @@ The `backlog` tool's `done` runs Octocode's own check first, in the process that
 | A running child started on the item, or on an item derived from it (a sub-item, or one that came from it, at any depth) | waiting for its report, or `coordinate` action `stop`        |
 | A background bash job started for the item (`item` on the call)                                                         | letting it end, or stopping it                               |
 | A timer whose note names the item (a request on the item's own state is not counted: the item ending wakes it)          | `notify` op `off`                                            |
-| A reservation covering the item's paths                                                                                 | `coordinate` action `unlock`                                 |
+| A reservation that reaches beyond the item's paths                                                                      | `coordinate` action `unlock`                                 |
 | An isolated worktree made for the item                                                                                  | `coordinate` action `merge`, or the user's `/agents discard` |
+
+Reservations inside the item's own paths do not hold it up: `done` releases them and says so, except one that another of your ongoing items also needs.
 
 Closing an item as `obsolete`, `duplicate` or `wont_do` requires its steps to be finished or dropped. The resource checks for marking an item done do not apply to this action. Each process checks only its own resources: a child marking its own item done is not held by its parent's children, jobs or reservations, and the paths its parent reserved for it do not count (the parent releases them when the run ends). Changes from the web board, `/backlog` or another process are not checked.
 
@@ -141,21 +145,34 @@ State changes (claim, release, done, close, reopen, a state edit), from the tool
 
 ### QA review
 
-When an agent marks an important item done, a small reviewer model checks the work first: it gets the item's goal, the completion summary, the verification, the reported files and their diff, and runs read-only with the `octocode-code-review` skill. It needs a connected small model with known pricing; with none, or when the reviewer cannot start, the item still completes but its completion is marked `qa: owed` and the note says why. Each such item records a `qa.unavailable` event (`item`, `cause`; one per item version) that hooks, the web view and `wait` with `on` can follow. The owed reviews run by themselves, oldest first and at most five per start, the next time a reviewer starts for a later `done`; any verdict is recorded on the item and does not reopen it. A review whose reviewer answers off its format or schema twice is owed the same way, and the `qa.unavailable` cause then carries the rejection reason and where in the answer it failed (shortened). The `backlog.qa` setting chooses the items:
+When an agent marks an important item done, a small reviewer model checks the work: it gets the item's goal, the completion summary, the verification, the reported files and their diff, and runs read-only with the `octocode-code-review` skill. A verdict never blocks a completion, so the agent does not wait for it:
 
-| Value                 | Reviewed before `done`                                                       |
+| Situation                                    | When the review runs                                                                                |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Interactive session, any item but a p0       | In the background, at most three at once. `done` returns at once with `qa: owed` on the completion. |
+| p0 item                                      | Before `done` returns: an urgent fix is likely to ship right away.                                  |
+| Print and JSON runs (they end by themselves) | Before `done` returns.                                                                              |
+| No connected small model with a known price  | Never. `done` returns at once and says that no independent review ran (`qa: skipped`).              |
+
+A background review judges the files as they were at `done`, so work that continues in the same tree is not blamed on the item. A Ready verdict is only recorded on the item. Any other verdict also reaches the session as a message, which starts a turn when the session is idle. If the item was reopened, finished again or given another goal meanwhile, the verdict is not recorded on it, but a problem is still reported.
+
+A review that started and has no verdict stays owed, for example because you quit while it ran. When a configured reviewer fails to start or times out, the item records a `qa.unavailable` event (`item`, `cause`; one per item version) that hooks, the web view and `wait` with `on` can follow. The owed reviews run by themselves, oldest first and at most five per start, the next time a reviewer starts for a later `done`; any verdict is recorded on the item and does not reopen it. A review whose reviewer answers off its format or schema twice is owed the same way, and the `qa.unavailable` cause then carries the rejection reason and where in the answer it failed (shortened).
+
+The `backlog.qa` setting chooses the items. With `important`, a `size: "quick"` item that changed only documentation is not reviewed either. A completion that did not pass its check, or that says the goal is not met, is reviewed whatever its priority unless the setting is `off`.
+
+| Value                 | Reviewed                                                                     |
 | --------------------- | ---------------------------------------------------------------------------- |
 | `important` (default) | p0 and p1 features and bugs; never research items, epics, or p2 and p3 items |
 | `all`                 | every item except epics                                                      |
 | `off`                 | none                                                                         |
 
-| Verdict                 | Result                                                                                                                 |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Ready                   | The item completes, with the verdict, model and cost noted on it.                                                      |
-| Changes required        | The item completes; the findings are recorded and shown in the reply, so the holder can file a follow-up or reopen it. |
-| Verification incomplete | The item completes with the missing checks recorded in the findings, like Changes required.                            |
+| Verdict                 | Result                                                                                                                  |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Ready                   | The item completes, with the verdict, model and cost noted on it.                                                       |
+| Changes required        | The item completes; the findings are recorded and told to the agent, so it can fix them, file a follow-up or reopen it. |
+| Verification incomplete | The item completes with the missing checks recorded in the findings, like Changes required.                             |
 
-Each review is a small-model run; its cost is in the note and counts toward the session's spend. Subagents do not run reviews: the session that coordinates them does, when it completes the item. Headless and print runs review the same way, since the gate sits in the `backlog` tool, not in the interface.
+Each review is a small-model run; its cost is in the note and counts toward the session's spend. Subagents do not run reviews: the session that coordinates them does, when it completes the item. The gate sits in the `backlog` tool, not in the interface, so headless runs review too.
 
 ### `backlog` versus `backlogPlan`
 
@@ -169,7 +186,7 @@ Each review is a small-model run; its cost is in the note and counts toward the 
 |               | `step`  | Finish step `T…` with a result `note`.                                           |
 |               | `done`  | Finish the item with `completion`.                                               |
 |               | `close` | End an unneeded item with `close: {kind, text, of?}`.                            |
-| `backlogPlan` | `add`   | Propose items: `items: [{title, goal, why, …}]`.                                 |
+| `backlogPlan` | `add`   | Propose items, or record finished small work: `items: [{title, goal, why, …}]`.  |
 |               | `edit`  | Change fields: `items: [{id, version?, …}]`.                                     |
 |               | `list`  | Find items.                                                                      |
 |               | `stat`  | Counts by state, priority and type.                                              |
@@ -177,7 +194,7 @@ Each review is a small-model run; its cost is in the note and counts toward the 
 Both tools take `version` (refused if stale) and a `reason` (the purpose of the call, never the item's `why`). Details:
 
 - `backlog` also accepts `items`, a batch of entries each carrying its own op fields; entries run in order. An old-shape call (`list`, `add`, `update`) is refused with the tool and op to use instead. `backlog` writes run alone in their message.
-- `backlogPlan` `add` and `edit` entries take `title`, `goal`, `why`, `type`, `parentId`, `dependsOn`, `paths`, `evidence`, `plan`, `priority`, `tags`, `from`, `links`, `state` (`backlog`, `todo`, `ongoing`) and `note`; `edit` adds `id` and `version`. In `parentId` and `dependsOn`, an earlier entry's title in the same batch stands for its id. A refused entry does not stop the rest. `backlogPlan` never finishes an item (use `done`) and refuses `completion` and `close`.
+- `backlogPlan` `add` and `edit` entries take `title`, `goal`, `why`, `type`, `parentId`, `dependsOn`, `paths`, `evidence`, `plan`, `priority`, `tags`, `from`, `links`, `state` (`backlog`, `todo`, `ongoing`) and `note`; `edit` adds `id` and `version`. In `parentId` and `dependsOn`, an earlier entry's title in the same batch stands for its id. A refused entry does not stop the rest. An `add` entry with a `completion` records small work that is already finished: the item is added as `size: "quick"` and finished in the same call, by the same checks, hooks and review rule as `done`. If they refuse it, the item stays `todo` and the reply says why. Otherwise `backlogPlan` does not finish items: `edit` refuses `completion`, and both refuse `close`.
 - `list` filters: `states` (`backlog`, `todo`, `ongoing`, `done`, `closed`; default the first three), `query` (item text, paths, evidence, notes, comments, completions, or a whole tag), `ids`, `inTitle`, `ofType`, `underEpic`, `dependingOn`, `touchingPaths`, `priorityAtLeast`, `anyTag`, `derivedFrom`, `blocked`, `since` (ISO time or age such as `2h`, `7d`), `sort` (`board`, `updated`, `created`), `limit` (up to 200; without `states`, `ids` or `limit`, 15 open items), `offset`. A reply ends with a _Next_ line to continue.
 
 Text search first looks for every query word within the selected repository and filters. If none match, it ranks items containing any of the words. Text queries include completed and closed work unless `states` narrows the search; path-only queries default to open work. Use `touchingPaths` for related files and directories, then follow the returned Next call for further matches.

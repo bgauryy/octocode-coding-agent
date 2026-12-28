@@ -60,7 +60,7 @@ export async function optInSandboxLaunch(command: string, cwd: string, what: str
 		(folder) => sandboxPolicy(folder, { setting: "on", mode: current?.mode() ?? "workspace", env: process.env }),
 		{ ...(current?.prompts ? { prompts: current.prompts } : {}), allowsUnsandboxed: false },
 	);
-	const launch = await own.sandbox.wrap({ shell: "/bin/sh", shellArgs: ["-c"], viaStdin: false, command, cwd });
+	const launch = await own.sandbox.wrap({ shell: "/bin/sh", shellArgs: ["-c"], command, cwd });
 	if (!launch) throw new Error(`The command sandbox did not cover ${what}; it was not started.`);
 	return launch;
 }
@@ -109,7 +109,7 @@ export async function executorSandboxLaunch(
 	const launch = await own.executor.sandbox.wrap({
 		shell: "/bin/sh",
 		shellArgs: ["-c"],
-		viaStdin: false,
+
 		command,
 		cwd: sandboxTempDir(),
 	});

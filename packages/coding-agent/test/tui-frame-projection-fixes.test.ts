@@ -83,6 +83,8 @@ describe("model list on settled runs", () => {
 					calls.snapshot++;
 					return models;
 				},
+				getModels: () => models,
+				isProviderDisabled: () => false,
 				getProviderBilling: () => {
 					calls.billing++;
 					return "metered";

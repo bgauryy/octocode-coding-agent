@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { SessionEntry } from "../../src/core/session-manager.ts";
 import { ReportQueue } from "../../src/octocode/subagents/handoff.ts";
 import { AGENT_RESULT_TYPE } from "../../src/octocode/shared/messages.ts";
-import type { Report } from "../../src/octocode/subagents/handoff/pending.ts";
+import { type Report, savePendingReport, takePendingReports } from "../../src/octocode/subagents/handoff/pending.ts";
 import { fakeHost } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
 
@@ -150,6 +150,81 @@ describe("incremental report receipts", () => {
 		} finally {
 			queue.persist();
 			vi.useRealTimers();
+		}
+	});
+});
+
+describe("pending reports after a requested stop", () => {
+	const stop = { id: "child", runId: "run-1", status: "stopped", requested: true, reportId: "stop" };
+	const success = (reportId: string, id = "child", runId = "run-1"): Report => ({
+		reportId,
+		content: reportId,
+		details: { id, runId, status: "done", summary: "Done" },
+		wake: true,
+	});
+	it.each(["single", "wave"])(
+		"excludes a stopped run from the queue even when the stop is in a %s receipt",
+		async (kind) => {
+			const dir = tmp();
+			const fake = fakeHost();
+			const queue = new ReportQueue(fake.api);
+			const details =
+				kind === "single" ? stop : { reportId: "other", waveReports: [{ reportId: "stop", details: stop }] };
+			const file = path.join(tmp(), "session.jsonl");
+			fs.writeFileSync(file, JSON.stringify(entry("e1", AGENT_RESULT_TYPE, details)) + "\n");
+			queue.start({ getSessionFile: () => file, getEntries: () => [] }, () => false);
+			try {
+				const conflict = success("late");
+				const original = savePendingReport(dir, "child", conflict)!;
+				const bytes = fs.readFileSync(original);
+				for (const report of await takePendingReports(dir)) queue.add(report);
+				expect(queue.pendingIds().size).toBe(0);
+				queue.flush();
+				queue.stepEnded();
+				expect(fake.sent).toEqual([]);
+				expect(fs.readFileSync(original + ".stale")).toEqual(bytes);
+				expect(await takePendingReports(dir)).toEqual([]);
+			} finally {
+				queue.persist();
+			}
+		},
+	);
+	it("scopes a stop to one parent, worker and run and leaves unrequested stops and legacy reports alone", async () => {
+		const dir = tmp();
+		const entries = [
+			entry("e1", AGENT_RESULT_TYPE, stop),
+			entry("e2", AGENT_RESULT_TYPE, { ...stop, id: "crashed", requested: false }),
+			entry("e3", AGENT_RESULT_TYPE, { ...stop, id: "old", runId: undefined }),
+		];
+		const legacy = success("legacy");
+		delete legacy.details.runId;
+		const valid = [
+			success("resumed", "child", "run-2"),
+			success("sibling", "other"),
+			success("crash", "crashed"),
+			success("old", "old"),
+			legacy,
+		];
+		for (const report of valid) savePendingReport(dir, report.details.id, report);
+		const host = fakeHost();
+		const scoped = new ReportQueue(host.api);
+		scoped.start({ getSessionFile: () => undefined, getEntries: () => entries });
+		try {
+			for (const report of await takePendingReports(dir)) scoped.add(report);
+			scoped.flush();
+			expect(host.sent.map(({ message }) => message.details.reportId)).toEqual(
+				expect.arrayContaining(valid.map((r) => r.reportId)),
+			);
+			expect(host.sent).toHaveLength(valid.length);
+			scoped.start({ getSessionFile: () => undefined, getEntries: () => [] });
+			const another = tmp();
+			savePendingReport(another, "child", success("other-parent"));
+			for (const report of await takePendingReports(another)) scoped.add(report);
+			scoped.flush();
+			expect(host.sent).toHaveLength(valid.length + 1);
+			expect(host.sent.at(-1)?.message.details.reportId).toBe("other-parent");
+		} finally {
+			scoped.persist();
 		}
 	});
 });

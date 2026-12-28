@@ -76,7 +76,7 @@ export async function actSecurity(id: string, action: SecurityAction, options: S
 	if (!review) throw new ConfigWriteError(404, "Unknown item.", "unknown");
 	let message: string;
 	try {
-		message = decideOne(review, action, "web", options.guard);
+		message = await decideOne(review, action, "web", options.guard);
 	} catch (error) {
 		if (error instanceof SecurityCommandError) throw new ConfigWriteError(409, error.message.slice(0, 500), "refused");
 		throw error;

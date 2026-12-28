@@ -1,3 +1,4 @@
+import { displayText } from "../../src/octocode/render/display.ts";
 import "../mcp-host.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -5,6 +6,9 @@ import { describe, expect, it } from "vitest";
 import { captureSkillResourceSnapshot } from "../../src/core/skill-resource-snapshot.ts";
 import { loadSkillsFromDir } from "../../src/core/skills.ts";
 import { LOADED_SKILLS_DETAILS } from "../../src/octocode/compaction/loaded-skills.ts";
+import { getAgentDir } from "../../src/config.ts";
+import { USAGE_FILE_NAME } from "@octocodeai/octocode-common/usage-counts";
+import { skillUsage } from "@octocodeai/octocode-common/usage-skills";
 import { registerSkillFirstUse } from "../../src/octocode/skill/first-use.ts";
 import { registerSkillTool } from "../../src/octocode/native/tools/skill/tool.ts";
 import { withNativePermissionOwners } from "../../src/octocode/permission/native-tools.ts";
@@ -48,7 +52,7 @@ function setup(options: { names?: string[]; systemPrompt?: string; sessionId?: s
 				entries: branch
 					.slice(branch.findLastIndex((e) => e.type === "compaction") + 1)
 					.filter((e) => e.type === "message")
-					.map((e, i) => ({ sourceEntry: { id: String(i) }, messages: [e.message] })),
+					.map((e, i) => ({ sourceEntry: { id: e.id ?? String(i) }, messages: [e.message] })),
 			}),
 		},
 		getSystemPrompt: () => options.systemPrompt ?? "SYSTEM",
@@ -80,6 +84,7 @@ function setup(options: { names?: string[]; systemPrompt?: string; sessionId?: s
 	};
 	const texts = (value: Result) => (value?.content ?? []).map((part) => part.text ?? "").join("\n");
 	return {
+		root,
 		fp,
 		branch,
 		ctx,
@@ -102,6 +107,7 @@ describe("first-use skill delivery", () => {
 		expect(first?.content[0]).toEqual({ type: "text", text: "OUTPUT" });
 		expect(texts(first)).toContain('<skill name="octocode-subagents"');
 		expect(texts(first)).toContain("RULES_OF_octocode-subagents");
+		expect(displayText(first)).toBe("OUTPUT");
 		expect(first?.details?.[LOADED_SKILLS_DETAILS]).toEqual([
 			{ name: "octocode-subagents", location: expect.stringContaining("octocode-subagents") },
 		]);
@@ -114,6 +120,7 @@ describe("first-use skill delivery", () => {
 		expect(await result("backlogPlan", { op: "list" })).toBeUndefined();
 		const first = await result("backlogPlan", { op: "edit", items: [{ id: "B1", priority: 1 }] });
 		expect(texts(first)).toContain("RULES_OF_octocode-backlog");
+		expect(displayText(first)).toBe("OUTPUT");
 		expect(texts(first)).not.toContain("octocode-subagents");
 		expect(await result("backlogPlan", ADD)).toBeUndefined();
 	});
@@ -122,6 +129,14 @@ describe("first-use skill delivery", () => {
 		const { result, texts } = setup();
 		expect(texts(await result("agent", START))).toContain("RULES_OF_octocode-subagents");
 		expect(texts(await result("backlogPlan", ADD))).toContain("RULES_OF_octocode-backlog");
+	});
+
+	it("delivers nothing for an add that only records finished work", async () => {
+		const { result, texts } = setup();
+		const finished = { ...ADD.items[0], completion: { summary: "s", verification: "passed: x" } };
+		expect(await result("backlogPlan", { op: "add", items: [finished] })).toBeUndefined();
+		const mixed = await result("backlogPlan", { op: "add", items: [finished, ...ADD.items] });
+		expect(texts(mixed)).toContain("RULES_OF_octocode-backlog");
 	});
 
 	it("does not deliver for other agent types, other tools, failures or nested calls", async () => {
@@ -207,6 +222,34 @@ describe("first-use skill delivery", () => {
 		expect(await result("agent", START)).toBeUndefined();
 	});
 
+	it.each([true, false])(
+		"bridges a permission write in a mixed agent batch (background first: %s)",
+		async (background) => {
+			const { fp, ctx, branch } = setup();
+			const assistant = (id: string) => ({ type: "message", id, message: { role: "assistant" } });
+			branch.push(assistant("batch-1"));
+			const fire = (id: string, bg: boolean) =>
+				fp.fire(
+					"tool_result",
+					{
+						type: "tool_result",
+						toolCallId: id,
+						toolName: "agent",
+						input: { ...START, background: bg },
+						isError: false,
+						content: [{ type: "text", text: "OUTPUT" }],
+					},
+					ctx,
+				);
+			expect(await fire("a", background)).toBeDefined();
+			branch.push({ type: "custom", customType: "permission", id: "permission-1" });
+			expect(await fire("b", !background)).toBeUndefined();
+			// An abandoned batch must not suppress a new attempt on a different branch.
+			branch.splice(0, branch.length, assistant("batch-2"));
+			expect(await fire("c", background)).toBeDefined();
+		},
+	);
+
 	it("does not deliver one start's skill twice when a batch's results are recorded together", async () => {
 		const { fp, ctx } = setup();
 		const fire = (id: string) =>
@@ -225,5 +268,33 @@ describe("first-use skill delivery", () => {
 			);
 		expect(await fire("a")).toBeDefined();
 		expect(await fire("b")).toBeUndefined();
+	});
+});
+
+describe("skill load counts", () => {
+	const loadsOf = (file: string) =>
+		skillUsage(path.join(getAgentDir(), USAGE_FILE_NAME)).get(fs.realpathSync(file))?.loaded ?? 0;
+
+	it("counts the first-use delivery once per session, and again in a new session", async () => {
+		const { root, result, newSession } = setup({ sessionId: "count-a" });
+		const file = path.join(root, "octocode-subagents", "SKILL.md");
+		expect(loadsOf(file)).toBe(0);
+		await result("agent", START);
+		await result("agent", START);
+		expect(loadsOf(file)).toBe(1);
+		newSession("count-b");
+		await result("agent", START);
+		expect(loadsOf(file)).toBe(2);
+	});
+
+	it("counts a skill tool call once per session and skill, and not a refusal", async () => {
+		const { root, fp } = setup({ sessionId: "count-tool" });
+		const file = path.join(root, "octocode-backlog", "SKILL.md");
+		const tool = fp.tools.get("skill");
+		const run = (names: string[]) => tool.execute("c", { names }, undefined, undefined, fakeCtx({ cwd: root }));
+		await run(["octocode-backlog", "octocode-backlog"]);
+		await run(["octocode-backlog"]).catch(() => undefined);
+		await expect(run(["nope"])).rejects.toThrow();
+		expect(loadsOf(file)).toBe(1);
 	});
 });

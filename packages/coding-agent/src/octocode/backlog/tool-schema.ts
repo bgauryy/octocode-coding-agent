@@ -8,10 +8,13 @@ import { BacklogError, parseRef } from "./item.ts";
  * The `close` parameter, rebuilt as a plain object: spreading the contract schema into `Type.Optional` leaked its
  * `~optional` marker into the declaration.
  */
-export const closeField = Type.Object(CloseInputSchema.properties, {
-	additionalProperties: false,
-	description: "close: the reason",
-});
+export const closeField = Type.Object(
+	{ ...CloseInputSchema.properties, of: Type.Optional(Type.String()) },
+	{
+		additionalProperties: false,
+		description: "close: why",
+	},
+);
 
 /**
  * A link as the model may write it: `target` is a path, URL or item id;
@@ -50,7 +53,7 @@ export const linksField = {
 		required: ["relation"],
 		properties: {
 			relation: { type: "string", enum: LINK_RELATIONS },
-			target: { type: "string", description: "repository path, URL or item id" },
+			target: { type: "string", description: "path, URL or item id" },
 			resource: {
 				type: "object",
 				required: ["resource", "namespace", "id"],
@@ -60,12 +63,12 @@ export const linksField = {
 					id: { type: "string" },
 				},
 				additionalProperties: false,
-				description: "instead of target: a stored record",
+				description: "or target",
 			},
 		},
 		additionalProperties: false,
 	},
-	description: "references; replaces the current ones",
+	description: "replaces the current ones",
 };
 
 const AcceptedLinkField = Type.Unsafe<LinkArgument[]>({
@@ -85,27 +88,25 @@ const AcceptedLinkField = Type.Unsafe<LinkArgument[]>({
 
 /** Read controls shared by coordinator and child declarations, including every field returned in a Next call. */
 export const backlogReadFields = {
-	limit: Type.Optional(Type.Integer({ description: "get: notes/page (3; max 200)" })),
-	offset: Type.Optional(Type.Integer({ description: "get: Next offset" })),
-	changes: Type.Optional(Type.Boolean({ description: "get: changes, audit" })),
+	limit: Type.Optional(Type.Integer({ description: "get: notes/page" })),
+	offset: Type.Optional(Type.Integer({ description: "get: page start" })),
+	changes: Type.Optional(Type.Boolean({ description: "get: changes" })),
 };
 
 /** A work write's optimistic version, from the item or step being changed. */
-export const backlogVersionField = Type.Optional(Type.Integer({ description: "write: version read; stale fails" }));
+export const backlogVersionField = Type.Optional(Type.Integer({ description: "seen version" }));
+
+const stepCallback = (description: string) =>
+	Type.Optional(
+		Type.Object(
+			{ phase: StringEnum(["before", "after"]), index: Type.Integer() },
+			{ additionalProperties: false, description },
+		),
+	);
 
 export const stepFields = {
-	stage: Type.Optional(
-		StringEnum(["start", "done"], { description: "step: start (before prompts) or done (default)" }),
-	),
-	callback: Type.Optional(
-		Type.Object(
-			{
-				phase: StringEnum(["before", "after"]),
-				index: Type.Integer(),
-			},
-			{ additionalProperties: false, description: "step: ack prompt {phase,index} with note + version" },
-		),
-	),
+	stage: Type.Optional(StringEnum(["start", "done"], { description: "step: start or done" })),
+	callback: stepCallback("step: ack"),
 };
 
 /**
@@ -119,6 +120,10 @@ export const childBacklogParameters = (ops: string) =>
 			id: Type.Optional(Type.String({ description: "get: B12/T12; step: T12" })),
 			note: Type.Optional(Type.String({ description: "step: evidence" })),
 			...stepFields,
+			// The rule the main session's guidelines carry; a child's guidelines have room for one line only.
+			callback: stepCallback(
+				"step: ack a before/after prompt {phase,index} with note + version; get T<n> recovers the next prompt; unfinished callbacks block completion",
+			),
 			...backlogReadFields,
 			version: backlogVersionField,
 		},
@@ -147,15 +152,10 @@ export function completionField(description: string) {
 			required: ["summary", "verification"],
 			properties: {
 				summary: { type: "string" },
-				verification: {
-					type: "string",
-					description: "passed or n/a: the check",
-				},
+				verification: { type: "string" },
 				files: { type: "array", items: { type: "string" } },
-				receipt: {
-					type: "string",
-					description: "id, latest or none: <why>",
-				},
+				// The refusals name what a receipt may be (`receipt-citation.ts`), so it is not repeated here.
+				receipt: { type: "string" },
 			},
 			additionalProperties: false,
 			description,

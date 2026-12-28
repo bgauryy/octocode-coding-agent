@@ -20,6 +20,8 @@ function setup(
 		projectDefault?: { defaultProvider?: string; defaultModel?: string };
 		trusted?: boolean;
 		dialog?: string[];
+		activeModel?: { provider: string; id: string };
+		contextWindow?: number;
 	} = {},
 ) {
 	const thinking: Record<string, string> = {};
@@ -49,7 +51,12 @@ function setup(
 			{ provider: "b", id: "n1" },
 		],
 		getModels: (id: string) => (id === "a" ? [{ id: "m1" }, { id: "m2" }] : [{ id: "n1" }]),
-		getModel: (provider: string, id: string) => ({ provider, id, reasoning: true }),
+		getModel: (provider: string, id: string) => ({
+			provider,
+			id,
+			reasoning: true,
+			contextWindow: options.contextWindow ?? 1_000_000,
+		}),
 		getAvailable: async () => [
 			{ provider: "a", id: "m1" },
 			{ provider: "a", id: "m2" },
@@ -106,8 +113,16 @@ function setup(
 		removeModelContextBudget: (provider: string, id: string, scope: Scope = "global") =>
 			void delete (scope === "project" ? projectBudgets : budgets)[`${provider}/${id}`],
 	};
+	let activeModel = options.activeModel;
 	const host = {
 		session: {
+			get model() {
+				return activeModel;
+			},
+			setModel: vi.fn(async (next: { provider: string; id: string }) => {
+				activeModel = { provider: next.provider, id: next.id };
+			}),
+			setThinkingLevel: vi.fn(),
 			modelRuntime: runtime,
 			settingsManager,
 			scopedModels: [] as unknown[],
@@ -143,19 +158,19 @@ const open = async (pages: Page[], index: number) => {
 };
 
 describe("/models page", () => {
-	it("lists enabled providers, unhides a hidden model when set as default, and displays the default visibly", async () => {
+	it("lists enabled providers first and marks one that is off, unhides a hidden model when set as default, and displays the default visibly", async () => {
 		const { host, pages, settingsManager, hidden } = setup();
 		const run = showModelsPage(host as never);
 		const first = await open(pages, 0);
 		expect(text(first)).toContain("Alpha");
-		expect(text(first)).not.toContain("Beta");
+		expect(text(first)).toMatch(/Alpha[\s\S]*Beta · provider disabled\n\s+n1 .*off/);
 		expect(text(first)).toContain("automatic");
 		expect(
 			text(first)
 				.split("\n")
 				.find((line) => line.includes(`${GLYPH.cursor} `)),
 		).toContain("m1");
-		first.handleInput("\r");
+		first.handleInput("t");
 		const second = await open(pages, 1);
 		expect(hidden()).toEqual({ a: ["m1"] });
 		expect(text(second)).toMatch(/m1 .*off/);
@@ -163,6 +178,9 @@ describe("/models page", () => {
 		second.handleInput("d");
 		const third = await open(pages, 2);
 		expect(settingsManager.saveDefaultModelSelection).toHaveBeenCalledWith("a", "m1");
+		expect(host.session.setModel).toHaveBeenCalledWith(expect.objectContaining({ provider: "a", id: "m1" }), {
+			persist: false,
+		});
 		expect(hidden()).toEqual({});
 		expect(text(third)).toContain("a/m1");
 		expect(text(third)).toMatch(/m1 .*default/);
@@ -170,6 +188,53 @@ describe("/models page", () => {
 		expect(host.updateAvailableProviderCount).toHaveBeenCalledTimes(2);
 		third.handleInput("\x1b");
 		await run;
+	});
+
+	it("opens switch / set-default actions on Enter, marks active model, and switches or saves default", async () => {
+		const switchRun = setup({
+			activeModel: { provider: "a", id: "m2" },
+			dialog: ["Switch for this chat"],
+		});
+		const switching = showModelsPage(switchRun.host as never);
+		const page0 = await open(switchRun.pages, 0);
+		expect(text(page0)).toMatch(/m2 .*active/);
+		// Cursor starts on active model m2; move up to m1 and press Enter -> Switch for this chat.
+		page0.handleInput("\x1b[A");
+		page0.handleInput("\r");
+		await switching;
+		expect(switchRun.host.showSelectorDialog).toHaveBeenCalledWith(
+			"Model a/m1",
+			expect.arrayContaining(["Switch for this chat", "Set as default (all projects)", "Set as project default"]),
+		);
+		expect(switchRun.host.session.setModel).toHaveBeenCalledWith(expect.objectContaining({ provider: "a", id: "m1" }), {
+			persist: false,
+		});
+
+		const defaultRun = setup({
+			dialog: ["Set as default (all projects)"],
+		});
+		const savingGlobal = showModelsPage(defaultRun.host as never);
+		const gPage = await open(defaultRun.pages, 0);
+		gPage.handleInput("\r");
+		await savingGlobal;
+		expect(defaultRun.settingsManager.saveDefaultModelSelection).toHaveBeenCalledWith("a", "m1");
+		expect(defaultRun.host.session.setModel).toHaveBeenCalledWith(
+			expect.objectContaining({ provider: "a", id: "m1" }),
+			{ persist: false },
+		);
+
+		const projectRun = setup({
+			dialog: ["Set as project default"],
+		});
+		const savingProject = showModelsPage(projectRun.host as never);
+		const pPage = await open(projectRun.pages, 0);
+		pPage.handleInput("\r");
+		await savingProject;
+		expect(projectRun.projectDefault()).toEqual({ defaultProvider: "a", defaultModel: "m1" });
+		expect(projectRun.host.session.setModel).toHaveBeenCalledWith(
+			expect.objectContaining({ provider: "a", id: "m1" }),
+			{ persist: false },
+		);
 	});
 
 	it("adds the new default to a non-empty global enabledModels list and warns on project override", async () => {
@@ -207,6 +272,9 @@ describe("/models page", () => {
 		first.handleInput("D");
 		const second = await open(pages, 1);
 		expect(projectDefault()).toEqual({ defaultProvider: "a", defaultModel: "m1" });
+		expect(host.session.setModel).toHaveBeenCalledWith(expect.objectContaining({ provider: "a", id: "m1" }), {
+			persist: false,
+		});
 		expect(text(second)).toMatch(/m1 .*project default/);
 		second.handleInput("e");
 		const third = await open(pages, 2);
@@ -278,8 +346,12 @@ describe("/models page", () => {
 		await run;
 	});
 
-	it("warns and displays an alert when hiding the current default model", async () => {
-		const { host, pages } = setup({ defaultProvider: "a", defaultModel: "m1" });
+	it("warns and displays an alert when hiding the current default model via Enter -> Turn model off or t", async () => {
+		const { host, pages } = setup({
+			defaultProvider: "a",
+			defaultModel: "m1",
+			dialog: ["Turn model off"],
+		});
 		const run = showModelsPage(host as never);
 		const first = await open(pages, 0);
 		expect(text(first)).toMatch(/m1 .*default/);
@@ -288,6 +360,29 @@ describe("/models page", () => {
 		expect(host.showWarning).toHaveBeenCalledWith(expect.stringContaining("a/m1 is your default model"));
 		expect(text(second)).toContain("a/m1 is your default model");
 		second.handleInput("\x1b");
+		await run;
+	});
+
+	it("applies effort to active model immediately and filters context choices by model capacity", async () => {
+		const { host, pages } = setup({
+			activeModel: { provider: "a", id: "m1" },
+			contextWindow: 200_000,
+			dialog: ["high", "128k"],
+		});
+		const run = showModelsPage(host as never);
+		const first = await open(pages, 0);
+		first.handleInput("e");
+		const second = await open(pages, 1);
+		expect(host.session.setThinkingLevel).toHaveBeenCalledWith("high");
+		second.handleInput("c");
+		const third = await open(pages, 2);
+		expect(host.showSelectorDialog).toHaveBeenLastCalledWith("Default context for a/m1", [
+			"64k",
+			"128k",
+			"full",
+			"inherit (use the default context)",
+		]);
+		third.handleInput("\x1b");
 		await run;
 	});
 });

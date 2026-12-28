@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { type AgentTool, setDefaultStreamFn, type ThinkingLevel } from "@octocodeai/octocode-agent-core";
+import { setDefaultStreamFn, type ThinkingLevel } from "@octocodeai/octocode-agent-core";
 import type { Context, ModelsSimpleStreamOptions } from "@octocodeai/octocode-ai";
 import { clampThinkingLevel, type Model, streamSimple } from "@octocodeai/octocode-ai/compat";
 import { envFlag, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
@@ -23,34 +23,10 @@ import { getBranchSelection, isVirtualModel } from "../virtual-models.ts";
 import { createConvertToLlmWithBlockImages } from "./block-images.ts";
 import { createSessionAgent } from "./session-agent.ts";
 import { branchTraceSource, withRequestTrace } from "./request-trace.ts";
+import { observeModelStream, roleVariantSet, toolDeclarations, withModelWaitHooks } from "./stream-memo.ts";
 import type { AgentSessionConfig } from "./types.ts";
 import { listenerErrorReporter } from "../listener-diagnostics.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-
-/**
- * The declared tools as compared text (`JSON.stringify` of their names, descriptions and parameters), kept per tools
- * array and per tool: the agent state copies the array on every set, never in place, and a request's loadout declares
- * the same registered tool objects again, none changed in place.
- */
-const declarations = new WeakMap<readonly AgentTool[], string>();
-const declaration = new WeakMap<AgentTool, string>();
-function toolDeclarations(tools: readonly AgentTool[]): string {
-	let text = declarations.get(tools);
-	if (text === undefined) {
-		const each = tools.map((tool) => {
-			let own = declaration.get(tool);
-			if (own === undefined) {
-				const { name, description, parameters } = tool;
-				own = JSON.stringify({ name, description, parameters });
-				declaration.set(tool, own);
-			}
-			return own;
-		});
-		text = `[${each.join(",")}]`;
-		declarations.set(tools, text);
-	}
-	return text;
-}
 
 /** Session inputs resolved against already-created, cwd-bound services. */
 export interface CreateSessionFromServicesOptions {
@@ -156,11 +132,14 @@ export async function createSessionFromServices(
 
 	// If still no model, use findInitialModel (checks settings default, then provider defaults)
 	if (!model) {
+		const globalSettings = settingsManager.getGlobalSettings();
 		const result = await findInitialModel({
 			scopedModels: [],
 			isContinuing: hasExistingSession,
 			defaultProvider: settingsManager.getDefaultProvider(),
 			defaultModelId: settingsManager.getDefaultModel(),
+			globalDefaultProvider: globalSettings.defaultProvider,
+			globalDefaultModelId: globalSettings.defaultModel,
 			providerModels: settingsManager.getProviderModels(),
 			unattended: options.unattended,
 			modelRuntime,
@@ -177,6 +156,13 @@ export async function createSessionFromServices(
 		} else {
 			modelFallbackMessage = replaced;
 		}
+	}
+	const modelsLoadError = modelRuntime.getError();
+	if (modelsLoadError) {
+		const firstLine = modelsLoadError.split("\n").find((line) => line.trim().length > 0) ?? "models.json error";
+		const fileLine = modelsLoadError.split("\n").find((line) => line.startsWith("File: "));
+		const conciseError = fileLine ? `${firstLine} (${fileLine.slice(6)})` : firstLine;
+		modelFallbackMessage = modelFallbackMessage ? `${modelFallbackMessage}\n${conciseError}` : conciseError;
 	}
 
 	let thinkingLevel = options.thinkingLevel;
@@ -224,6 +210,7 @@ export async function createSessionFromServices(
 
 	const featureHostRef: { current?: FeatureHost } = {};
 	const cooldownWaitRef: NonNullable<AgentSessionConfig["cooldownWaitRef"]> = {};
+	const modelWaitRef: NonNullable<AgentSessionConfig["modelWaitRef"]> = {};
 	// A main session's idle gaps join the pool every session's warmer reads; a subagent's follow its coordinator.
 	const subagent = envFlag(process.env, SUBAGENT_ENV);
 	const idleGaps = new IdleContinuationPool(agentDbIdleGapStore(), (error) =>
@@ -252,7 +239,7 @@ export async function createSessionFromServices(
 			modelRuntime.getCachePolicy(physical, options, settingsManager.getCachePreferenceLayers()).options;
 		return {
 			...options,
-			roleVariantTools: new Set(agent.state.tools.filter((tool) => tool.roleVariant).map((tool) => tool.name)),
+			roleVariantTools: roleVariantSet(agent.state.tools),
 			promptCacheKey: options.promptCacheKey ?? promptCacheKey(requestModel, options.sessionId, context),
 			// A virtual model's request is resolved for the model it routes to.
 			...(isVirtualModel(requestModel) ? { resolveCache } : resolveCache(requestModel)),
@@ -313,9 +300,18 @@ export async function createSessionFromServices(
 			if (turnRequest) cacheWarmer.start({ model, context, options: requestOptions }, cacheContextIsCurrent(model));
 			// Added after the warmer took its copy: a cache refresh that waits out a cool-down is not the turn's wait.
 			const onCooldownWait = turnRequest ? cooldownWaitRef.current : undefined;
+			const turnWait = turnRequest ? modelWaitRef.current : undefined;
 			return withRequestTrace(
 				requestOptions,
-				(traced) => modelRuntime.streamSimple(model, context, onCooldownWait ? { ...traced, onCooldownWait } : traced),
+				(traced) =>
+					observeModelStream(
+						modelRuntime.streamSimple(model, context, {
+							...traced,
+							...(onCooldownWait ? { onCooldownWait } : {}),
+							...withModelWaitHooks(traced, turnWait),
+						}),
+						turnWait,
+					),
 				turnRequest ? branchTraceSource(context.messages, sessionManager.getBranch()) : undefined,
 			);
 		},
@@ -334,11 +330,10 @@ export async function createSessionFromServices(
 	});
 	resourceLoader.reportHandlerErrorsTo?.(listenerErrorReporter(() => featureHostRef.current, "event bus"));
 
-	// Restore missing settings metadata for older sessions, and record a level the caller chose on resume so a later
-	// reopen keeps it. A restored level that was only clamped to another model stays unrecorded.
+	// Only record a change the caller chose on resume.
 	if (hasExistingSession) {
 		const chosen = options.thinkingLevel !== undefined && thinkingLevel !== existingSession.thinkingLevel;
-		if (!hasThinkingEntry || chosen) {
+		if (chosen) {
 			sessionManager.appendThinkingLevelChange(thinkingLevel);
 		}
 	} else {
@@ -367,6 +362,7 @@ export async function createSessionFromServices(
 		excludedToolNames,
 		featureHostRef,
 		cooldownWaitRef,
+		modelWaitRef,
 		sessionStartEvent: options.sessionStartEvent ?? {
 			type: "session_start",
 			reason: resumedSession ? "resume" : "startup",

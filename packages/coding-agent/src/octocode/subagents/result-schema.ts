@@ -200,7 +200,7 @@ const invalid = (contract: ResultContract, code: string, path?: string): Structu
 	error: { code, ...(path ? { path: path.slice(0, 128) } : {}) },
 });
 
-const RESULT_LABEL = /(?:^|\n)[ \t]*(?:#{1,6}[ \t]+)?[*_]{0,2}Structured result:?[*_]{0,2}[ \t]*(?=\n)/gi;
+export const RESULT_LABEL = /(?:^|\n)[ \t]*(?:#{1,6}[ \t]+)?[*_]{0,2}Structured result:?[*_]{0,2}[ \t]*(?=\n)/gi;
 const RESULT_MARKER =
 	/(?:^|\n)[ \t]*(?:#{1,6}[ \t]+)?[*_]{0,2}Structured result:?[*_]{0,2}[ \t]*\n+[ \t]*```(?:json)?[ \t]*\n/gi;
 

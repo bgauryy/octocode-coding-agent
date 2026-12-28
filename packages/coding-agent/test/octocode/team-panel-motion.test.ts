@@ -2,14 +2,11 @@ import { animationClock, LIGHT_GLYPH, MOTION, visibleWidth } from "@octocodeai/o
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Member } from "@octocodeai/octocode-contracts/team";
 import { collapsedRows } from "../../src/octocode/team/panel/rows.ts";
-import { type Moving, PanelMotion } from "../../src/octocode/team/panel/motion.ts";
 import { panelMark, panelState } from "../../src/octocode/team/panel/state.ts";
-import { AgentsView } from "../../src/octocode/team/panel.ts";
 import { TeamTicker } from "../../src/octocode/team/ticker.ts";
 import { openWidgetLines as widgetLines } from "./two-line-panel.ts";
 import { initTheme, theme as liveTheme } from "../../src/theme/theme.ts";
-import { fakeCtx, theme } from "./fake-host.ts";
-import { tmp } from "./helpers.ts";
+import { theme } from "./fake-host.ts";
 
 const NOW = 1_000 * MOTION.spinnerMs * 4;
 const member = (id: string, extra: Partial<Member> = {}): Member => ({
@@ -96,173 +93,6 @@ describe("panel state", () => {
 	});
 });
 
-describe("panel motion", () => {
-	const working: Moving = { state: "running" };
-	const idle: Moving = { state: "pending" };
-
-	it("subscribes while an agent works and lets go once none does, leaving the clock stopped", () => {
-		let marks: Moving[] = [working];
-		const repaint = vi.fn();
-		const motion = new PanelMotion(() => marks, repaint);
-		motion.sync(NOW);
-		expect(motion.active).toBe(true);
-		expect(animationClock.isRunning()).toBe(true);
-		marks = [idle, { state: "done" }];
-		motion.sync(NOW);
-		expect(motion.active).toBe(false);
-		expect(animationClock.isRunning()).toBe(false);
-	});
-
-	it("never subscribes for a still panel; in reduced motion a working agent keeps its second clock, which is information", () => {
-		vi.useFakeTimers();
-		const motion = new PanelMotion(() => [idle], vi.fn());
-		motion.sync();
-		expect(motion.active).toBe(false);
-		expect(animationClock.isRunning()).toBe(false);
-		animationClock.setReducedMotion(true);
-		const repaint = vi.fn();
-		const busy = new PanelMotion(() => [working], repaint);
-		busy.sync();
-		expect(busy.active).toBe(true);
-		expect(busy.precise).toBe(true);
-		vi.advanceTimersByTime(MOTION.tickMs * 3);
-		expect(repaint).toHaveBeenCalledTimes(3);
-		busy.dispose();
-		expect(animationClock.isRunning()).toBe(false);
-	});
-
-	it("repaints on ticks and unsubscribes itself when the agents settle", () => {
-		vi.useFakeTimers();
-		let marks: Moving[] = [working];
-		const repaint = vi.fn();
-		const motion = new PanelMotion(() => marks, repaint);
-		motion.sync();
-		vi.advanceTimersByTime(MOTION.tickMs * 3);
-		expect(repaint.mock.calls.length).toBeGreaterThanOrEqual(2);
-		marks = [idle];
-		vi.advanceTimersByTime(MOTION.tickMs + MOTION.spinnerMs);
-		const painted = repaint.mock.calls.length;
-		expect(motion.active).toBe(false);
-		vi.advanceTimersByTime(1_000);
-		expect(repaint.mock.calls.length).toBe(painted);
-		expect(animationClock.isRunning()).toBe(false);
-	});
-
-	it("repaints a running row on the light ramp and second clock, drops the ramp in reduced motion, and stops once nothing runs", () => {
-		vi.useFakeTimers();
-		let marks: Moving[] = [working];
-		const repaint = vi.fn();
-		const motion = new PanelMotion(() => marks, repaint);
-		motion.sync();
-		vi.advanceTimersByTime(3_000);
-		expect(motion.precise).toBe(true);
-		expect(repaint).toHaveBeenCalledTimes(3_000 / MOTION.spinnerMs + 3_000 / MOTION.tickMs);
-		marks = [{ state: "failed" }, { state: "waiting" }];
-		vi.advanceTimersByTime(MOTION.tickMs + MOTION.spinnerMs);
-		expect(motion.precise).toBe(false);
-		expect(motion.active).toBe(false);
-		expect(animationClock.isRunning()).toBe(false);
-	});
-
-	it("does not subscribe for a fresh done mark or a waiting one: a light is still from the first frame", () => {
-		vi.useFakeTimers();
-		for (const state of ["done", "waiting"] as const) {
-			const repaint = vi.fn();
-			const motion = new PanelMotion(() => [{ state }], repaint);
-			motion.sync();
-			expect(motion.active).toBe(false);
-			expect(motion.precise).toBe(false);
-			expect(animationClock.isRunning()).toBe(false);
-			vi.advanceTimersByTime(5_000);
-			expect(repaint).not.toHaveBeenCalled();
-		}
-	});
-
-	it("dispose ends the subscription", () => {
-		const motion = new PanelMotion(() => [working], vi.fn());
-		motion.sync(NOW);
-		motion.dispose();
-		expect(motion.active).toBe(false);
-		expect(animationClock.isRunning()).toBe(false);
-	});
-});
-
-describe("AgentsView motion", () => {
-	it("animates the mounted panel only while an agent works, and not after it stops", () => {
-		vi.useFakeTimers();
-		const now = Date.now();
-		const peer = (status: Member["status"]) =>
-			member("worker-1a2b", { parentId: "me-0001", status, toolCalls: 2, joinedAt: now - 20_000, updatedAt: now });
-		let members = [member("me-0001", { updatedAt: now }), peer("working")];
-		const team = {
-			id: "me-0001",
-			get view() {
-				return { members: members.map((entry) => ({ ...entry, updatedAt: Date.now() })), traffic: [] };
-			},
-			poll: () => undefined,
-			watch(listener: () => void) {
-				const timer = setInterval(listener, 1_000);
-				listener();
-				return () => clearInterval(timer);
-			},
-		};
-		const view = new AgentsView(team as never);
-		const ctx = fakeCtx({ cwd: tmp() });
-		view.start(ctx);
-		const factory = ctx.ui.widgets.get("octocode-agents") as (tui: unknown, theme: unknown) => unknown;
-		const requestRender = vi.fn();
-		factory({ requestRender }, theme);
-		expect(animationClock.isRunning()).toBe(true);
-		requestRender.mockClear();
-		vi.advanceTimersByTime(MOTION.tickMs * 5);
-		expect(requestRender.mock.calls.length).toBeGreaterThanOrEqual(4);
-		// The worker goes idle: the next data refresh drops the animation subscription.
-		members = [members[0], peer("idle")];
-		vi.advanceTimersByTime(1_000);
-		expect(animationClock.isRunning()).toBe(false);
-		requestRender.mockClear();
-		vi.advanceTimersByTime(500);
-		expect(requestRender).not.toHaveBeenCalled();
-		view.stop(ctx);
-	});
-
-	it("holds a waiting agent's yellow mark still: no clock, no frames", () => {
-		vi.useFakeTimers();
-		const now = Date.now();
-		const members = [
-			member("me-0001", { updatedAt: now }),
-			member("asker-1a2b", { parentId: "me-0001", status: "working", waiting: "approval", joinedAt: now - 20_000 }),
-		];
-		const team = {
-			id: "me-0001",
-			get view() {
-				return { members: members.map((entry) => ({ ...entry, updatedAt: Date.now() })), traffic: [] };
-			},
-			poll: () => undefined,
-			watch(listener: () => void) {
-				const timer = setInterval(listener, 1_000);
-				listener();
-				return () => clearInterval(timer);
-			},
-		};
-		const view = new AgentsView(team as never);
-		const ctx = fakeCtx({ cwd: tmp() });
-		view.start(ctx);
-		const factory = ctx.ui.widgets.get("octocode-agents") as (tui: unknown, theme: unknown) => unknown;
-		const requestRender = vi.fn();
-		factory({ requestRender }, theme);
-		expect(animationClock.isRunning()).toBe(false);
-		vi.advanceTimersByTime(3_000);
-		expect(animationClock.isRunning()).toBe(false);
-		// Between data refreshes (each second) nothing repaints.
-		vi.advanceTimersByTime(1_000 - ((Date.now() - now) % 1_000) + 10);
-		requestRender.mockClear();
-		vi.advanceTimersByTime(500);
-		expect(requestRender).not.toHaveBeenCalled();
-		view.stop(ctx);
-	});
-});
-
 describe("a stalled event loop", () => {
 	// The running light's step is read from the wall clock at paint, so a repaint after a stall (no tick fired for
 	// many steps) lands on the step of that moment instead of continuing from the last tick.
@@ -290,44 +120,6 @@ describe("a stalled event loop", () => {
 		// Reduced motion holds one solid light at any time.
 		animationClock.setReducedMotion(true);
 		expect(markAt(base + step)).toBe(markAt(base + 2 * step));
-	});
-
-	it("keeps static marks and <= 1 Hz cadence in terminal-client mode instead of 8.33 Hz decor ticks", () => {
-		vi.useFakeTimers();
-		vi.setSystemTime(NOW);
-		initTheme("dark");
-		animationClock.setReducedMotion(false);
-		const poll = vi.fn();
-		const team = {
-			id: "main-aaaaaa",
-			ticking: true,
-			view: {
-				members: [member("main-aaaaaa"), member("busy-aaaa", { parentId: "main-aaaaaa", status: "working" })],
-				traffic: [],
-			},
-			poll,
-			watch(listener: () => void) {
-				listener();
-				return () => {};
-			},
-		};
-		const view = new AgentsView(team as never);
-		const ctx = fakeCtx({ cwd: tmp(), mode: "terminal-client" });
-		view.start(ctx);
-		const factory = ctx.ui.widgets.get("octocode-agents") as (
-			tui: unknown,
-			theme: unknown,
-		) => { render: (width: number) => string[] };
-		const requestRender = vi.fn();
-		const widget = factory({ requestRender }, liveTheme);
-		const initial = widget.render(80);
-		vi.advanceTimersByTime(MOTION.spinnerMs * 2);
-		expect(requestRender).not.toHaveBeenCalled();
-		expect(widget.render(80)).toEqual(initial);
-		vi.advanceTimersByTime(1_000);
-		expect(requestRender).toHaveBeenCalledTimes(1);
-		expect(poll).not.toHaveBeenCalled();
-		view.stop(ctx);
 	});
 
 	it("quiesces TeamTicker when idle with no team DB, no active subagents and no active turn, waking on activity", () => {

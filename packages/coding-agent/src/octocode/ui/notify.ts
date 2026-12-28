@@ -1,4 +1,5 @@
 import {
+	hasCmuxSession,
 	hasTmuxSession,
 	tmuxClientTerminalNames,
 	tmuxPaneAllowsPassthrough,
@@ -84,7 +85,8 @@ export function notifyMethod(env: NodeJS.ProcessEnv = process.env): NotifyMethod
 	const program = `${env.TERM_PROGRAM ?? ""} ${env.LC_TERMINAL ?? ""}`.toLowerCase();
 	if (env.KITTY_WINDOW_ID || env.TERM === "xterm-kitty") return "osc99";
 	if (program.includes("iterm")) return "osc9";
-	if (program.includes("ghostty") || env.GHOSTTY_RESOURCES_DIR || program.includes("wezterm")) return "osc777";
+	if (program.includes("ghostty") || env.GHOSTTY_RESOURCES_DIR || hasCmuxSession(env) || program.includes("wezterm"))
+		return "osc777";
 	return "bel";
 }
 

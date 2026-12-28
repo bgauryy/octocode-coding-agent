@@ -1,5 +1,5 @@
 import { approveFixtureMcp } from "./guard-helpers.ts";
-import { presetEntries } from "../../../mcp/src/api.ts";
+import { createMcpSessionScope, currentToolRoles, presetEntries } from "../../../mcp/src/api.ts";
 import { builtinPresets } from "../../../mcp/src/presets/index.ts";
 import { RESEARCH } from "./research-roles.ts";
 import fs from "node:fs";
@@ -17,7 +17,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { FeatureRegister, ToolDefinition } from "../../src/core/features/index.ts";
 import { DefaultResourceLoader } from "../../src/core/resource-loader.ts";
-import { createTestSession } from "../helpers/session.ts";
+import { createTestSession, endTestSession } from "../helpers/session.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { SettingsManager } from "../../src/core/settings-manager.ts";
 import { createReadToolDefinition } from "../fixtures/read-tool.ts";
@@ -45,6 +45,9 @@ for (const key of [
 ]) {
 	delete process.env[key];
 }
+
+// Disposable workspaces do not need a warm research daemon after the session shuts down.
+process.env.OCTOCODE_STORAGE_MODE = "memory";
 
 const FIXTURE = path.join(HERE, "fixtures", "echo-mcp.mjs");
 
@@ -173,7 +176,7 @@ async function startSession(
 	});
 	approveFixtureMcp(cwd, agentDir, presetEntries(builtinPresets()));
 	await resourceLoader.reload();
-	const { session } = await createTestSession({
+	const { session, services } = await createTestSession({
 		cwd,
 		agentDir: path.join(root, "agent"),
 		resourceLoader,
@@ -200,7 +203,7 @@ async function startSession(
 		return turns;
 	};
 	const dispose = async () => {
-		await session.dispose?.();
+		await endTestSession(session, services);
 		process.env.HOME = originalHome;
 		if (originalAgentDir === undefined) delete process.env.OCTOCODE_CODING_AGENT_DIR;
 		else process.env.OCTOCODE_CODING_AGENT_DIR = originalAgentDir;
@@ -338,32 +341,36 @@ describe("with Octocode MCP (default)", () => {
 	}, 60_000);
 
 	it("declares every Octocode MCP tool and leaves rare native tools undeclared until first use where the transport adds tools in place", async () => {
-		const capable = await startSession({}, { capable: true });
-		try {
-			const turn = (await capable.run("hello", [say("ready")])).at(-1)!;
-			const { own, mcp } = prefixChars(turn);
-			console.log(
-				`on-demand Octocode prefix: own ${own} chars, MCP server text ${mcp} chars (${turn.tools.length} tools)`,
-			);
-			expect(own, "Octocode's own prompt text and tool declarations grew beyond their headroom").toBeLessThan(
-				ON_DEMAND_OWN_CEILING,
-			);
-			// The bundled preset declares every tool its server serves, beyond the reader and search roles.
-			expect(turn.tools.filter((name) => name.startsWith(RESEARCH.prefix)).length).toBeGreaterThan(
-				RESEARCH.search.length + 1,
-			);
-			// The rare native tools are listed, not declared.
-			for (const name of ["archive", "models"]) {
-				expect(turn.tools).not.toContain(name);
-				expect(turn.systemPrompt).toMatch(new RegExp(`\\n- ${name}: \\S`));
+		// The parent remains live. Give the nested session its own roles and tool state, as the run host does.
+		await createMcpSessionScope().run(async () => {
+			const capable = await startSession({}, { capable: true });
+			try {
+				const turn = (await capable.run("hello", [say("ready")])).at(-1)!;
+				const { own, mcp } = prefixChars(turn);
+				console.log(
+					`on-demand Octocode prefix: own ${own} chars, MCP server text ${mcp} chars (${turn.tools.length} tools)`,
+				);
+				expect(own, "Octocode's own prompt text and tool declarations grew beyond their headroom").toBeLessThan(
+					ON_DEMAND_OWN_CEILING,
+				);
+				// The bundled preset declares every tool its server serves, beyond the reader and search roles.
+				expect(turn.tools.filter((name) => name.startsWith(RESEARCH.prefix)).length).toBeGreaterThan(
+					RESEARCH.search.length + 1,
+				);
+				// The rare native tools are listed, not declared.
+				for (const name of ["archive", "models"]) {
+					expect(turn.tools).not.toContain(name);
+					expect(turn.systemPrompt).toMatch(new RegExp(`\\n- ${name}: \\S`));
+				}
+				for (const name of [RESEARCH.reader, ...RESEARCH.search]) expect(turn.tools).toContain(name);
+				expect(turn.tools).toContain("mcp");
+				expect(turn.tools).toContain("compact");
+				expect(turn.tools).toContain("backlogPlan");
+			} finally {
+				await capable.dispose();
 			}
-			for (const name of [RESEARCH.reader, ...RESEARCH.search]) expect(turn.tools).toContain(name);
-			expect(turn.tools).toContain("mcp");
-			expect(turn.tools).toContain("compact");
-			expect(turn.tools).toContain("backlogPlan");
-		} finally {
-			await capable.dispose();
-		}
+		});
+		expect(currentToolRoles().readers.has(RESEARCH.reader)).toBe(true);
 	}, 60_000);
 
 	it("records passive team notices during streaming without an extra model request", async () => {
@@ -734,7 +741,7 @@ describe("with another MCP server and Octocode disabled", () => {
 				Array.from({ length: turnCount - KEEP_RECENT_TURNS }, () => "idle"),
 			);
 		} finally {
-			c.dispose();
+			await c.dispose();
 		}
 	}, 120_000);
 

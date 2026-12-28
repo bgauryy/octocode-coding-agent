@@ -25,10 +25,14 @@ const REFERENCE_FIELDS = ["role", "timestamp", "toolCallId", "toolName", "isErro
 
 /** Streamed updates that end a block and repeat it whole. */
 const BLOCK_ENDS = new Set<unknown>(["text_end", "thinking_end", "toolcall_end"]);
+const TOOL_RESULT_OMIT = new Set<string>(["content", "details", "structuredContent"]);
+const ASSISTANT_OMIT = new Set<string>(["requestTrace"]);
+const BLOCK_END_OMIT = new Set<string>(["content", "toolCall"]);
+const STRUCTURED_OMIT = new Set<string>(["structuredContent"]);
 
-function without(record: Record_, keys: readonly string[]): Record_ {
+function without(record: Record_, keys: ReadonlySet<string>): Record_ {
 	const copy: Record_ = {};
-	for (const key of Object.keys(record)) if (!keys.includes(key)) copy[key] = record[key];
+	for (const key of Object.keys(record)) if (!keys.has(key)) copy[key] = record[key];
 	return copy;
 }
 
@@ -43,8 +47,8 @@ function reference(message: unknown): unknown {
 /** A message as `message_start` and `message_end` carry it in lean events. */
 function leanMessage(message: unknown): unknown {
 	if (!isRecord(message)) return message;
-	if (message.role === "toolResult") return without(message, ["content", "details", "structuredContent"]);
-	if (message.role === "assistant" && "requestTrace" in message) return without(message, ["requestTrace"]);
+	if (message.role === "toolResult") return without(message, TOOL_RESULT_OMIT);
+	if (message.role === "assistant" && "requestTrace" in message) return without(message, ASSISTANT_OMIT);
 	return message;
 }
 
@@ -56,11 +60,11 @@ export function toLeanJsonEvent(event: AgentSessionEvent): JsonAgentSessionEvent
 			return { ...json, message: leanMessage(json.message) };
 		case "message_update":
 			return isRecord(json.assistantMessageEvent) && BLOCK_ENDS.has(json.assistantMessageEvent.type)
-				? { ...json, assistantMessageEvent: without(json.assistantMessageEvent, ["content", "toolCall"]) }
+				? { ...json, assistantMessageEvent: without(json.assistantMessageEvent, BLOCK_END_OMIT) }
 				: json;
 		case "tool_execution_end":
 			return isRecord(json.result) && "structuredContent" in json.result
-				? { ...json, result: without(json.result, ["structuredContent"]) }
+				? { ...json, result: without(json.result, STRUCTURED_OMIT) }
 				: json;
 		case "turn_end":
 			return {

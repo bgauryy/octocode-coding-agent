@@ -14,7 +14,7 @@ import {
 } from "@octocodeai/octocode-contracts/daemon";
 import { DAEMON_ROUTES, isDaemonPagePath, WORKSPACE_ROUTES } from "@octocodeai/octocode-contracts/protocol";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import { livePageHeaderPolicy, WEB_PAGE_ASSETS, WEB_PREFS_ROUTE } from "@octocodeai/octocode-webview";
+import { loadWebview } from "../../utils/webview.ts";
 import {
 	handleWebPrefsRequest,
 	serveServiceWorker,
@@ -116,7 +116,8 @@ function requestUrl(target: string | undefined, origin: string): URL | undefined
 const WORKSPACE_IDLE_MS = 5 * 60_000;
 
 export async function startDaemonServer(options: DaemonServerOptions): Promise<DaemonServer> {
-	const page = options.page ?? daemonPage();
+	const { livePageHeaderPolicy, WEB_PAGE_ASSETS, WEB_PREFS_ROUTE } = await loadWebview();
+	const page = options.page ?? (await daemonPage());
 	const token = randomBytes(32).toString("hex");
 	// One object, read on every check: a rotated token applies to HTTP and to the next socket hello alike.
 	const fresh = () => randomBytes(32).toString("hex");

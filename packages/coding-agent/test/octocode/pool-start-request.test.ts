@@ -14,7 +14,7 @@ import { childRunOf, fauxModel, hostParentOf } from "./run-host/harness.ts";
 interface StartRun {
 	runId: string;
 	lane?: string;
-	lease: { agentId: string };
+	agentId: string;
 	modelTransport?: unknown;
 	hostModel: { provider: string; id: string };
 	hostTurns?: { input: unknown[]; toolExecution?: string };
@@ -62,15 +62,12 @@ const fake = vi.hoisted(() => {
 });
 vi.mock("../../src/core/rust-core/napi-bridge.ts", async (importOriginal) => {
 	const actual = await importOriginal<Record<string, unknown>>();
-	// The pool is the fake; the model planner and the file guard (the child's tools build one) are the real addon's.
-	const real = (
-		actual.loadRustCoreNapi as () => { modelPlan: (kind: string, facts: string) => string; FileGuardHandle: unknown }
-	)();
+	// Only the pool and the process listing are fake; what the child's own session calls is the real addon's.
+	const real = (actual.requireRustCoreNapi as () => Record<string, unknown>)();
 	const addon = {
+		...real,
 		NapiPoolHandle: fake.FakePool,
 		listProcessDescendants: async () => [],
-		modelPlan: real.modelPlan.bind(real),
-		FileGuardHandle: real.FileGuardHandle,
 	};
 	return {
 		...actual,
@@ -113,12 +110,12 @@ async function startRequest(
 }
 
 describe("start_run carries what the child's own run needs", () => {
-	it("names the scripted model, the subagent lane and the lease, and says nothing of who runs a tool or streams the model", async () => {
+	it("names the scripted model, the subagent lane and the agent, and says nothing of who runs a tool or streams the model", async () => {
 		const req = await startRequest();
 		// Every run is host-backed: the old per-run choice of tool runner and model transport is gone from the wire.
 		expect(req.modelTransport).toBeUndefined();
 		expect(req.hostModel).toMatchObject({ provider: "faux", id: "faux-1" });
-		expect(req.lease).toMatchObject({ agentId: "child-example" });
+		expect(req.agentId).toBe("child-example");
 		// The child's runs take a permit of the one subagent limit: a main-session run is the one with no `lane` set.
 		expect(req.lane).not.toBe("main");
 	});

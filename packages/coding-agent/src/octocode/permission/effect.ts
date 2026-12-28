@@ -70,6 +70,12 @@ const DEFAULTS: Record<ActionClass, (request: PermissionRequest) => EffectCard> 
 		risk: UNKNOWN,
 	}),
 	"shell.destructive": (request) => ({ effect: `runs ${first(request)}`, undo: "none", risk: UNKNOWN }),
+	"shell.catastrophic": (request) => ({ effect: `runs ${first(request)}`, undo: "none", risk: UNKNOWN }),
+	"shell.publish": (request) => ({
+		effect: `runs ${first(request)}`,
+		undo: "none: what is published or scheduled stays after the session",
+		risk: UNKNOWN,
+	}),
 	"shell.unsandboxed": (request) => ({
 		effect: `runs ${first(request)} outside the sandbox`,
 		undo: "none: a shell command is not checkpointed",

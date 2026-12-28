@@ -88,7 +88,8 @@ it("exchanges and acknowledges mail across a real CLI process and internal team 
 			undefined,
 			ctx,
 		);
-		expect(receipt.isError).toBe(true);
+		// A batch is an error only when every entry failed; here one started and one was refused.
+		expect(receipt.isError).toBeUndefined();
 		expect(receipt.details.batch.map((entry: { ok: boolean }) => entry.ok)).toEqual([true, false]);
 		const id = receipt.details.batch[0].details.id;
 		await until(() => read(journal).some((row) => row.event === "ready"));

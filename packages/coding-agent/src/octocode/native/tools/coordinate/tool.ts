@@ -99,33 +99,31 @@ function registerCoordinateTool(
 	// `stop` exists only for an agent that can start subagents, which is also the one that joins and leaves by hand: a
 	// subagent joins when it starts and leaves when its run ends (`Team.start`, `onAgentSettled`), and would only be refused `stop`.
 	const canStop = stopAgent !== undefined;
-	const readOnly = readOnlyRole();
-	const actions = readOnly
-		? (["list", "changes"] as const)
-		: canStop
-			? (["list", "join", "leave", "lock", "unlock", "stop", "merge", "discard", "grant", "changes"] as const)
-			: (["list", "lock", "unlock", "changes"] as const);
+	// Subagents of every role declare the same actions, so they share one cached tool array; a read-only role's guidelines
+	// name only what it may run, and `execute` and the permission gate (`read-only-role.ts`) refuse the rest.
+	const actions = canStop
+		? (["list", "join", "leave", "lock", "unlock", "stop", "merge", "discard", "grant", "changes"] as const)
+		: (["list", "lock", "unlock", "changes"] as const);
 	registerTool(
 		timedTool({
 			name: "coordinate",
 			label: "Coordinate",
 			promptSnippet: renderPrompt("tools/coordinate/snippet.md"),
 			description:
-				"List teammates and reserve files (blocks conflicting edits and parsed bash writes; script runs are refused while a peer holds a lock). Worktrees share a team (`· worktree <dir>`); locks, `changes`, scratch are per worktree",
+				"List teammates and reserve files (blocks conflicting edits and parsed bash writes; script runs are refused while a peer holds a lock). Worktrees share a team (`· worktree <dir>`); locks, `changes`, scratch are per worktree.",
 			promptGuidelines: renderPrompt("tools/coordinate/guidelines.md", { readOnly: readOnlyRole() })
 				.split("\n")
 				.filter(Boolean),
 			parameters: Type.Object({
 				action: StringEnum(actions, {
-					description: readOnly
-						? "list: team/locks; changes: recent edits"
-						: "list: team/locks; " +
-							(canStop ? "join: set goal; leave: unregister; " : "") +
-							"lock: reserve; unlock: release (none: all); " +
-							(canStop
-								? "stop: kill child; merge: land branch (asks user); discard: drop child change (asks user); grant: add requests; "
-								: "") +
-							"changes: recent edits",
+					description:
+						"list: team/locks; " +
+						(canStop ? "join: set goal; leave: unregister; " : "") +
+						"lock: reserve; unlock: release (none: all); " +
+						(canStop
+							? "stop: kill child; merge: land branch (asks user); discard: drop child change (asks user); grant: add requests; "
+							: "") +
+						"changes: recent edits",
 				}),
 				...(canStop
 					? {

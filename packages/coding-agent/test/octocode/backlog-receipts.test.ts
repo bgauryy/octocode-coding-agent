@@ -233,6 +233,16 @@ describe("a completion that cites a shell receipt", () => {
 		expect(t.requests[0].verification).toContain("Recorded check");
 	});
 
+	it("takes a reason in place of a receipt in a reviewed batch, as in a single done", async () => {
+		const t = setup(true);
+		await t.open();
+		const completion = { ...DONE, receipt: "none: checked before this session" };
+		const reply = await t.call({ op: "done", items: [{ id: "B1", completion }] });
+		expect(reply).toContain("Receipt: none, by choice (checked before this session)");
+		expect(t.store().get("B1")!.state).toBe("done");
+		expect(t.requests).toHaveLength(1);
+	});
+
 	it("replays a retry with the facts it was first written with", async () => {
 		const t = setup();
 		await t.open();

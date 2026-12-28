@@ -18,6 +18,9 @@
  * the tools the counts promote, in order of use while their sizes fit the caller's byte budget, computed once per UTC
  * day and install version, so the tool list that leads every request stays the same across a day's sessions.
  *
+ * `skills` holds, apart from the tool counts, how many sessions listed and loaded each skill per day and canonical
+ * `SKILL.md` path (`{ "<day>": { "<path>": { listed, loaded } } }`), kept 30 days (`usage-skills.ts`).
+ *
  * Processes share the file: an update takes the file's lock, re-reads it, merges its own bumps and replaces it only
  * while it still holds what was read (a writer that skips the lock is caught by that check, and the merge runs again).
  * An update that cannot take the lock keeps its bumps for the next one. Like `tool-use.json` the file is a hint, never a
@@ -32,6 +35,7 @@ import {
 	dayKey,
 	declaredDays,
 	isUsageGroup,
+	MAX_PENDING,
 	PROFILE_MIN_DECLARED,
 	emptyCounts,
 	load,
@@ -62,9 +66,6 @@ export const PROMOTE_MIN_RATE = 0.1;
 export const PROMOTE_MIN_DECLARED = PROFILE_MIN_DECLARED;
 /** A tool is also promoted when refusals exceed this many per session that used it. */
 const PROMOTE_MAX_REFUSALS_PER_USE = 1;
-
-/** Bumps a recorder keeps while it cannot write; the oldest go first past this. */
-const MAX_PENDING = 512;
 
 /**
  * The role group of the process the environment describes: `main`, a subagent child of a profile

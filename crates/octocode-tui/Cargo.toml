@@ -28,7 +28,7 @@ ignore = { workspace = true }
 # Display text bounds shared with the application projection (`text`).
 octocode-core-app = { path = "../octocode-core-app" }
 # Image blocks: formats match APPLICATION_IMAGE_MIME_TYPES.
-image = { workspace = true }
+image = { workspace = true, features = ["bmp"] }
 nucleo-matcher = "0.3"
 pulldown-cmark = { version = "0.13", default-features = false }
 # `unstable-backend-writer`: the guard hands each frame's bytes to the output queue as one write (`terminal/output.rs`).

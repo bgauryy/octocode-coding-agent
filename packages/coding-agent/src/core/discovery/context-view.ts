@@ -13,7 +13,7 @@ import type { ConfigItem, ConfigKind, Product, Provenance } from "./types.ts";
  */
 
 /** `loaded` applies to the agent; the others are listed so the user can see why an item does not. */
-type EntryState = "loaded" | "shadowed" | "untrusted" | "ignored" | "off";
+type EntryState = "loaded" | "shadowed" | "untrusted" | "off";
 
 export interface ContextEntry {
 	name: string;
@@ -94,8 +94,6 @@ const GROUPS: ReadonlyArray<{ id: string; title: string; noun: readonly [string,
 	{ id: "setting", title: "Settings", noun: ["settings file", "settings files"], kinds: ["setting"] },
 ];
 
-/** What a user does with Pi code Octocode does not run. */
-export const PI_CODE_HINT = "convert to hooks.json or a plugin";
 const UNTRUSTED_NOTE = "folder not trusted";
 const SWITCHED_OFF_NOTE = "harness off (/harness)";
 const HOST_PLUGIN_NOTES = { claude: "Claude Code plugin, added in settings", codex: "Codex plugin, added in settings" };
@@ -155,10 +153,9 @@ function entryName(item: ConfigItem): string {
 const switchedOff = (provenance: Pick<Provenance, "notLoaded">): boolean => provenance.notLoaded === "switched-off";
 
 function notLoadedNote(item: ConfigItem): string {
-	const { notLoaded, product } = item.provenance;
+	const { notLoaded } = item.provenance;
 	if (notLoaded === "untrusted") return UNTRUSTED_NOTE;
 	if (switchedOff(item.provenance)) return SWITCHED_OFF_NOTE;
-	if (notLoaded === "ignored-code") return `${product === "pi" ? "Pi " : ""}hook, not loaded`;
 	return item.provenance.shadowedBy ? `duplicate of ${sourceLabel(item.provenance.shadowedBy)}` : "";
 }
 
@@ -169,11 +166,9 @@ function fromItem(item: ConfigItem): ContextEntry {
 			? "untrusted"
 			: switchedOff(item.provenance)
 				? "off"
-				: notLoaded
-					? "ignored"
-					: shadowedBy && !item.loaded
-						? "shadowed"
-						: "loaded";
+				: shadowedBy && !item.loaded
+					? "shadowed"
+					: "loaded";
 	const host = item.provenance.hostPlugin && HOST_PLUGIN_NOTES[item.provenance.hostPlugin];
 	const note = state === "loaded" ? (host ?? (item.role === "override" ? "override" : undefined)) : notLoadedNote(item);
 	return {
@@ -283,22 +278,13 @@ export function buildContextView(input: ContextViewInput): ContextView {
 				? mcpEntries(input.mcp, input.piRoots ?? [])
 				: group.kinds.flatMap((kind) => kindEntries(kind, input.discovery.get(kind) ?? [], input.loaded?.[kind])),
 	}));
-	// Code Octocode does not run is one group of its own, whatever kind it is: one place says it is not loaded.
-	const code = groups.flatMap((group) => group.entries.filter((entry) => entry.state === "ignored"));
-	for (const group of groups) group.entries = group.entries.filter((entry) => entry.state !== "ignored");
-	const notLoaded: ContextGroup = {
-		id: "extension",
-		title: "Not loaded",
-		noun: ["file not loaded", "files not loaded"],
-		entries: code,
-	};
-	const shown = [...groups, notLoaded].filter((group) => group.entries.length > 0);
+	const shown = groups.filter((group) => group.entries.length > 0);
 	return { groups: shown, warnings: contextWarnings(shown) };
 }
 
-/** The entries that apply (or, for code Octocode does not run, are present). Shadowed and untrusted copies do not count. */
+/** The entries that apply. Shadowed and untrusted copies do not count. */
 export function activeEntries(group: ContextGroup): ContextEntry[] {
-	return group.entries.filter((entry) => entry.state === "loaded" || entry.state === "ignored");
+	return group.entries.filter((entry) => entry.state === "loaded");
 }
 
 /** The value seen most often, first seen on a tie. */
@@ -343,9 +329,7 @@ const NAMED_LIMIT = 3;
 /**
  * `octocode global AGENTS.md · project AGENTS.md` for the context files and for a group of a few items, or
  * `octocode global 9 · pi global 2` for a longer one (skills are always counted: names are for the expanded list;
- * `counted` forces the counts, for a group whose names another column shows). Code that is not loaded reads
- * `legacy.ts (pi global) · convert to hooks.json or a plugin`; shadowed or untrusted copies are left to
- * {@link problemSummary}.
+ * `counted` forces the counts, for a group whose names another column shows). See {@link problemSummary}.
  */
 export function sourceSummary(group: ContextGroup, options: { counted?: boolean } = {}): string {
 	// Counted, a disabled server still has a source; shadowed and untrusted copies never do.
@@ -358,14 +342,14 @@ export function sourceSummary(group: ContextGroup, options: { counted?: boolean 
 		return counts;
 	};
 	const named = group.id === "context" || (group.id !== "skill" && active.length <= NAMED_LIMIT);
-	const code = group.id === "extension";
+
 	if (named && !options.counted) {
-		const label = (entry: ContextEntry) => (code ? `${entry.name} (${entry.source})` : `${entry.source} ${entry.name}`);
+		const label = (entry: ContextEntry) => `${entry.source} ${entry.name}`;
 		const parts = [...tally(label)].map(([text, count]) => (count > 1 ? `${text} \u00d7${count}` : text));
-		return (code ? [...parts, PI_CODE_HINT] : parts).join(" \u00b7 ");
+		return parts.join(" \u00b7 ");
 	}
 	const parts = [...tally((entry) => entry.source)].map(([label, count]) => `${label} ${count}`);
-	return (code ? [...parts, PI_CODE_HINT] : parts).join(" \u00b7 ");
+	return parts.join(" \u00b7 ");
 }
 
 /** `1 shadowed · 2 not trusted · 3 off` (the details say why in full): the copies of a group that do not apply. */

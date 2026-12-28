@@ -2,8 +2,9 @@
 //!
 //! An existing file must have been read (or written by the file tool) in this session, and not changed on disk or left
 //! the context since; a new file is free. A write also needs every line read (in one read or several); an edit does not,
-//! because its exact match proves the edited region was seen; a delete needs only proof that the read was of the
-//! current file. The TypeScript binding (`files/tool/guard.ts`) adds the team's reservation check and change notes.
+//! because its exact match proves the edited region was seen; a delete needs none, because its checkpoint restores the
+//! file, but one that changed since its read is refused. The TypeScript binding (`files/tool/guard.ts`) adds the team's
+//! reservation check and change notes.
 
 use hex::encode as hex_encode;
 use sha2::{Digest, Sha256};
@@ -115,7 +116,8 @@ pub struct Inspection {
     pub lines: Option<Vec<LineRange>>,
     /// An edit only: the file changed since the read, so each oldText must be re-validated against its content.
     pub stale: bool,
-    /// An edit only, with `stale`: the file was never read, so an exact match of every oldText proves it is known.
+    /// The context does not show the file. An edit (with `stale`) needs an exact match of every oldText to prove it is
+    /// known; a delete needs a checkpoint that can restore it.
     pub unread: bool,
     /// When the file moved since the read: who last changed it, as a sentence with a leading space.
     pub by: Option<String>,
@@ -136,6 +138,19 @@ impl Inspection {
             unread,
             by: (!by.is_empty()).then_some(by),
             ..Self::default()
+        }
+    }
+
+    /// A change to a file the context does not show: a write is refused, an edit and a delete go on as `unread`.
+    fn unseen(current: FileStat, mode: FileMutationMode, refusal: impl FnOnce() -> String) -> Self {
+        match mode {
+            FileMutationMode::Write => Self::refused(refusal()),
+            FileMutationMode::Edit => Self::stale(current, true, String::new()),
+            FileMutationMode::Delete => Self {
+                current: Some(current),
+                unread: true,
+                ..Self::default()
+            },
         }
     }
 }
@@ -318,7 +333,7 @@ pub fn stale_refusal(display: &str, reader: &Reader, by: &str) -> String {
     )
 }
 
-/// The refusal of a change to a file never read, with the exact call that counts as its read.
+/// The refusal of a write to a file never read (or an edit whose anchors do not fit it), with the exact call that counts as its read.
 #[must_use]
 pub fn unread_refusal(display: &str, reader: &Reader) -> String {
     let unread = format!("{display} already exists and was not read in this session.");
@@ -799,11 +814,7 @@ impl FileGuard {
         };
         let edit = mode == FileMutationMode::Edit;
         if self.reread.contains(&real) {
-            return if edit {
-                Inspection::stale(current, true, String::new())
-            } else {
-                Inspection::refused(reread_refusal(display, &self.reader))
-            };
+            return Inspection::unseen(current, mode, || reread_refusal(display, &self.reader));
         }
         if self.changed.contains(&real) {
             let by = modifier();
@@ -814,11 +825,7 @@ impl FileGuard {
             };
         }
         let Some(seen) = self.seen.get(&real) else {
-            return if edit {
-                Inspection::stale(current, true, String::new())
-            } else {
-                Inspection::refused(unread_refusal(display, &self.reader))
-            };
+            return Inspection::unseen(current, mode, || unread_refusal(display, &self.reader));
         };
         // ctime and inode also move on a same-size rewrite that restored the mtime, or a rename over the file. With a
         // known digest a same-size move is left to the content check (a touch or a no-op rewrite is not a change).

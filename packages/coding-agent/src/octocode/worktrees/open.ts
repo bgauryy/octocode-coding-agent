@@ -1,7 +1,9 @@
+import { hasCmuxSession } from "@octocodeai/octocode-common/multiplexer";
 import { APP_NAME, getCliInvocation } from "../../config.ts";
 import type { CommandContext } from "../../core/features/index.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { say } from "../shared/commands.ts";
+import { type CmuxLaunchDependencies, launchInCmux } from "../terminal-launch/cmux.ts";
 import { type Opener, type OpeningScope, recordTmuxOpening } from "./openings.ts";
 import {
 	forwardedLaunchEnv,
@@ -17,6 +19,8 @@ export interface OpenDependencies {
 	env?: NodeJS.ProcessEnv;
 	/** Replaces how tmux is spawned (tests). */
 	tmux?: Pick<TmuxLaunchDependencies, "runner">;
+	/** Replaces how cmux is spawned (tests). */
+	cmux?: Pick<CmuxLaunchDependencies, "runner">;
 	/** The program and arguments that start Octocode. */
 	invocation?: () => { command: string; prefix: string[] };
 	/** Who is opening: recorded with the new window or pane, so a listing says whose it is. */
@@ -42,8 +46,22 @@ export async function openInTmux(
 	const env = deps.env ?? process.env;
 	const { command, prefix } = (deps.invocation ?? getCliInvocation)();
 	const run = `${APP_NAME} --worktree ${name}`;
-	if (!deps.inTmux) {
-		say(ctx, `Not inside tmux. To work there, run in any checkout of this repository:\n  ${run}`);
+	const inCmux = !deps.inTmux && hasCmuxSession(env);
+	if (!deps.inTmux && !inCmux) {
+		say(ctx, `Not inside tmux or cmux. To work there, run in any checkout of this repository:\n  ${run}`);
+		return;
+	}
+	if (inCmux) {
+		const unit = placement.placement === "pane" ? "split" : "workspace";
+		try {
+			const opened = await launchInCmux(
+				{ ...placement, command: [command, ...prefix, "--worktree", name], cwd: folder, env: forwardedLaunchEnv(env) },
+				{ env, ...(deps.cmux?.runner ? { runner: deps.cmux.runner } : {}) },
+			);
+			say(ctx, `Opened Octocode in cmux ${unit} ${opened.id} (${run})`);
+		} catch (error) {
+			say(ctx, `Could not open a cmux ${unit} (${errorMessage(error)}). Run: ${run}`, "warning");
+		}
 		return;
 	}
 	let opened: TmuxLaunchResult;

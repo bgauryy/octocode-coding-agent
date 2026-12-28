@@ -16,14 +16,13 @@ import { agentDbWriter, sharedAgentDb, sharedAgentDbWriter } from "../../storage
 export type { MemoryFilter, ScopeFilter };
 import { storedText } from "@octocodeai/octocode-common/sanitize";
 import { DAY_MS } from "../shared/util.ts";
-import { memoryLabel, normalizeTitle } from "./query.ts";
-import { clearedByUser, DUPLICATE_CANDIDATES, identityTerms, isDuplicate, pickKeywords } from "./store-duplicates.ts";
+import { clearedByUser, DUPLICATE_CANDIDATES, duplicateIn, pickKeywords, repeats } from "./store-duplicates.ts";
 import { checkRevision, MemoryError, noMemory } from "./errors.ts";
 import { CANDIDATE_TAG, isRetired, RETIRED_TAG, retiredNote, RETIRED_NOTE } from "./file/candidate-tags.ts";
 import { extractTextFileAnchors, mergeAnchors } from "./anchors.ts";
 import { type Memory, type MemoryHit, type MemoryInput, refuseMemorySecrets, toMemory } from "./record.ts";
 import { canonicalSources, readableSources } from "./sources.ts";
-import { documentFrequencies, searchMemories, searchMemoryPage } from "./search.ts";
+import { documentFrequencies, searchMemories } from "./search.ts";
 export { MemoryError, noMemory } from "./errors.ts";
 export { describeMemory, memoryAge, memoryGetCall, memoryLine, memoryTags, memoryToolLine } from "./format.ts";
 export {
@@ -92,7 +91,6 @@ export class MemoryStore {
 
 	/** The `updatedAt` of each of `ids` that still exists, in one query. */
 	updatedAt(ids: readonly number[]): Map<number, number> {
-		if (ids.length === 0) return new Map();
 		return memories.updatedAt(this.db, this.context, ids);
 	}
 
@@ -128,9 +126,14 @@ export class MemoryStore {
 		return documentFrequencies(this.agentDb, this.context, words, scope);
 	}
 
-	/** The `memory` tool pages ranked matches from the existing full-text index; absent FTS uses its bounded scan. */
-	searchPage(query: string, scope: ScopeFilter, offset: number, limit: number): MemoryHit[] | undefined {
-		return searchMemoryPage(this.agentDb, this.context, query, { scope, offset, limit });
+	/** The notes of `scope` whose text contains one of `texts`, newest first. */
+	mentioning(texts: readonly string[], scope: ScopeFilter, limit: number): Memory[] {
+		return memories.mentioning(this.db, this.context, texts, scope, limit).map(toMemory);
+	}
+
+	/** The notes of `scope` anchored to a file below one of `folders`, newest first. */
+	belowFolders(folders: readonly string[], scope: ScopeFilter, limit: number): Memory[] {
+		return memorySources.memoriesBelowFolders(this.db, this.context, scope, folders, limit).map(toMemory);
 	}
 
 	/**
@@ -186,9 +189,7 @@ export class MemoryStore {
 	/** Batch final source anchors for `items`, keyed by `memory.id`. */
 	sourcesByMemories(items: ReadonlyArray<Pick<Memory, "id" | "updatedAt">>): Map<number, string[]> {
 		const raw = memorySources.finalAnchorsByMemoryIds(this.db, items);
-		const out = new Map<number, string[]>();
-		for (const [id, list] of raw) out.set(id, readableSources(list));
-		return out;
+		return new Map([...raw].map(([id, list]) => [id, readableSources(list)]));
 	}
 
 	private insert(
@@ -202,9 +203,7 @@ export class MemoryStore {
 		const keywords = this.withKeywords(storedText(input.keywords), title, body, clearedByUser(input));
 		const duplicate = this.duplicateOf(`${title} ${keywords} ${body}`, title);
 		if (duplicate)
-			throw new MemoryError(
-				`Similar memory ${memoryLabel(duplicate.id)} exists: "${duplicate.title}". Call set with id:"${memoryLabel(duplicate.id)}" to update it, or change the title.`,
-			);
+			throw repeats(duplicate, (label) => `Call set with id:"${label}" to update it, or change the title.`);
 		const id = memories.insert(this.db, {
 			...this.storageScope(scope),
 			kind: input.kind ?? "fact",
@@ -243,10 +242,8 @@ export class MemoryStore {
 		// another memory. A change that leaves them alone (pinning, a kind) never meets old near-duplicates.
 		if (scope !== current.scope || title !== current.title || body !== current.body || keywords !== current.keywords) {
 			const duplicate = this.duplicateOf(`${title} ${keywords} ${body}`, title, id);
-			if (duplicate)
-				throw new MemoryError(
-					`Similar memory ${memoryLabel(duplicate.id)} exists${scope === current.scope ? "" : ` in ${scope} scope`}: "${duplicate.title}". Update or delete one of them instead.`,
-				);
+			const where = scope === current.scope ? "" : ` in ${scope} scope`;
+			if (duplicate) throw repeats(duplicate, () => "Update or delete one of them instead.", where);
 		}
 		memories.update(this.db, id, {
 			...this.storageScope(scope),
@@ -268,13 +265,12 @@ export class MemoryStore {
 	 * queued lesson candidate (`file/candidate-tags.ts`) is no saved note: a save never yields to one.
 	 */
 	private duplicateOf(text: string, title: string, exceptId?: number): Memory | undefined {
-		const normalized = normalizeTitle(title);
-		const words = identityTerms(text);
-		const matches = [
-			...this.search(text, "all", DUPLICATE_CANDIDATES),
-			...this.search(title, "all", DUPLICATE_CANDIDATES),
-		];
-		return matches.find((memory) => memory.id !== exceptId && isDuplicate(memory, normalized, words));
+		const matches = [text, title].flatMap((query) => this.search(query, "all", DUPLICATE_CANDIDATES));
+		return duplicateIn(
+			matches.filter((memory) => memory.id !== exceptId),
+			title,
+			text,
+		);
 	}
 
 	/**

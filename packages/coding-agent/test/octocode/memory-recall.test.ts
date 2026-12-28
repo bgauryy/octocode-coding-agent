@@ -4,18 +4,13 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeSharedAgentDb } from "../../../db/src/api.ts";
 import { parseTemplate } from "../../src/octocode/memory/command.ts";
-import {
-	MEMORY_HEADER,
-	memoryMessageText,
-	PINNED_BUDGET,
-	selectInjection,
-	TOTAL_BUDGET,
-} from "../../src/octocode/memory/inject.ts";
+import { MEMORY_HEADER, selectInjection, TOTAL_BUDGET } from "../../src/octocode/memory/inject.ts";
 import { registerMemory } from "../../src/octocode/memory/register.ts";
 import { memoryStore } from "../../src/octocode/memory/store.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
 import { DAY_MS } from "../../src/octocode/shared/util.ts";
 import { fakeCtx, fakeHost, fakePermission } from "./fake-host.ts";
+import { addItem, claimChild, claimSetup } from "./memory-claim-helpers.ts";
 
 // Memory recall and hygiene: tool guidance, age labels, notices, keyword dedup, related memories, the body
 // warning, subagent recall by goal, `/memory review` and the `reference` kind, each through the tool, hooks or command.
@@ -41,22 +36,15 @@ afterEach(() => {
 function setup(
 	options: {
 		isSubagent?: boolean;
-		goal?: string;
 		recall?: "off" | "main" | "all";
-		subagentPinnedKind?: "preference" | "fact" | "decision" | "gotcha" | "procedure" | "reference";
 	} = {},
 ) {
-	const memory = {
-		...(options.recall ? { recall: options.recall } : {}),
-		...(options.subagentPinnedKind ? { subagentPinnedKind: options.subagentPinnedKind } : {}),
-	};
-	const fake = fakeHost(Object.keys(memory).length > 0 ? { memory } : {});
+	const fake = fakeHost(options.recall ? { memory: { recall: options.recall } } : {});
 	const commands = new Subcommands();
 	registerMemory(fake.api, {
 		commands,
 		isSubagent: options.isSubagent ?? false,
 		permission: fakePermission(),
-		goal: options.goal,
 	});
 	return { ...fake, tool: fake.tools.get("memory"), command: commands.get("memory") };
 }
@@ -90,37 +78,19 @@ describe("memory tool guidance", () => {
 
 describe("memory age labels", () => {
 	it("shows each memory's age on tool lines and injected lines", async () => {
-		const { tool, fire } = setup();
-		memoryStore(cwd).set(
+		const { tool } = setup();
+		const store = memoryStore(cwd);
+		store.set(
 			{ title: "Rewind keeps checkpoints", body: "per session", kind: "decision", author: "agent" },
 			Date.now() - 12 * DAY_MS - 1000,
 		);
 		expect(await run(tool, { op: "search", query: "checkpoints" })).toMatch(
 			/^M1 \(workspace, decision, 12d\) Rewind keeps checkpoints/m,
 		);
-		const result = (await fire(
-			"before_agent_start",
-			{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: "rewind checkpoints" },
-			ctxFor(),
-		)) as any;
-		expect(result.message.content.split("\n")[2]).toMatch(/^M1 \(workspace, decision, 12d\) \(agent-written\) "Rewind/);
-	});
-});
-
-describe("memory notices (UI only)", () => {
-	it("names the recalled memories once the injection is committed", async () => {
-		const { fire } = setup();
-		memoryStore(cwd).set({ title: "Rewind keeps checkpoints", author: "agent" });
-		const ctx = ctxFor();
-		const result = (await fire(
-			"before_agent_start",
-			{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: "rewind checkpoints" },
-			ctx,
-		)) as any;
-		expect(result.message.content.startsWith(memoryMessageText(MEMORY_HEADER))).toBe(true);
-		expect(ctx.ui.notes).toEqual([]);
-		await fire("message_end", { message: { role: "custom", ...result.message } }, ctx);
-		expect(ctx.ui.notes).toEqual([{ message: "Recalled M1 (workspace) · Rewind keeps checkpoints", type: "info" }]);
+		const injection = selectInjection(store, { query: "rewind checkpoints", scope: "all", seen: new Set(), topK: 4 });
+		expect(injection?.content.split("\n").find((line) => line.startsWith("M1 "))).toMatch(
+			/^M1 \(workspace, decision, 12d\) \(agent-written\) "Rewind/,
+		);
 	});
 });
 
@@ -161,199 +131,31 @@ describe("saving memories", () => {
 });
 
 describe("what recall searches by", () => {
-	const notice = (text: string) => ({
-		systemPromptOptions: { sections: {}, contextFiles: [] },
-		messageType: "custom",
-		message: { role: "custom", customType: "octocode-bash-job", content: text, display: true, timestamp: 1 },
-	});
-
-	it("searches by a user's prompt, never by the text of an agent's result, a job notice or the compaction resume", async () => {
-		memoryStore(cwd).set({ title: "Parser rewrite plan", body: "tokens first", author: "agent" });
-		const pin = memoryStore(cwd).set({ title: "Reply in short sentences", pinned: true, author: "user" }).memory.id;
-		const host = setup();
-		// A machine-written wake that names the memory's words recalls nothing by them: only the unseen pin comes.
-		const woke = (await host.fire("before_agent_start", notice("parser rewrite plan finished"), ctxFor())) as any;
-		expect(woke.message.details.ids).toEqual([pin]);
-		const child = setup({ isSubagent: true, goal: "parser rewrite" });
-		expect(await child.fire("before_agent_start", notice("parser rewrite plan finished"), ctxFor())).toBeUndefined();
-		// The user's prompt recalls by its words.
-		const asked = (await host.fire(
-			"before_agent_start",
-			{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: "how is the parser rewrite going?" },
-			ctxFor(),
-		)) as any;
-		expect(asked.message.details.ids).toContain(1);
-	});
-
-	it("keeps the whole injected message, header and held-back note included, within the total budget", () => {
+	it("keeps the whole injected message, header included, within the total budget", () => {
 		const store = memoryStore(cwd);
-		const names = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet"];
-		for (const name of names)
-			store.set({ title: `Pin ${name} ${name}`, body: `${name} `.repeat(60), pinned: true, author: "user" });
+		// Few enough that the query words stay uncommon in the store.
+		const names = ["alpha", "bravo", "charlie", "delta", "echo"];
 		for (const name of names)
 			store.set({ title: `Parser ${name} rewrite`, body: `parser rewrite ${name} `.repeat(30), author: "user" });
 		const injection = selectInjection(store, { query: "parser rewrite note", scope: "all", seen: new Set(), topK: 10 });
-		expect(injection?.content).toContain("more pinned memories");
+		expect(injection?.ids.length).toBeGreaterThan(0);
+		expect(injection!.ids.length).toBeLessThan(names.length);
+		expect(injection!.content.startsWith(MEMORY_HEADER)).toBe(true);
 		expect(injection!.content.length).toBeLessThanOrEqual(TOTAL_BUDGET);
 	});
 });
 
 describe("subagent recall", () => {
-	const brief = "You are a subagent. Shared context about teammates, scratch folders and reports.";
-	const start = { systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: brief };
-
-	it("follows memory.recall: by default (main) a subagent gets no notes from the database, off leaves main none", async () => {
-		seedPins();
-		memoryStore(cwd).set({ title: "Parser rewrite plan", body: "tokens first", author: "agent" });
-		expect(
-			await setup({ isSubagent: true, goal: "parser rewrite" }).fire("before_agent_start", start, ctxFor()),
-		).toBeUndefined();
-		expect(await setup({ recall: "off" }).fire("before_agent_start", start, ctxFor())).toBeUndefined();
-		const main = (await setup().fire("before_agent_start", start, ctxFor())) as any;
-		expect(main.message.details.ids.length).toBeGreaterThan(0);
-	});
-
-	it("searches by the child's goal instead of the brief", async () => {
-		memoryStore(cwd).set({ title: "Parser rewrite plan", body: "tokens first", author: "agent" });
-		const withGoal = setup({ isSubagent: true, goal: "parser rewrite", recall: "all" });
-		const result = (await withGoal.fire(
-			"before_agent_start",
-			{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: brief },
-			ctxFor(),
-		)) as any;
-		expect(result.message.details.ids).toEqual([1]);
-		const withoutGoal = setup({ isSubagent: true, recall: "all" });
-		expect(
-			await withoutGoal.fire(
-				"before_agent_start",
-				{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: brief },
-				ctxFor(),
-			),
-		).toBeUndefined();
-	});
-
-	it("ignores a goal in the main session", async () => {
-		memoryStore(cwd).set({ title: "Parser rewrite plan", body: "tokens first", author: "agent" });
-		const main = setup({ goal: "parser rewrite" });
-		expect(
-			await main.fire(
-				"before_agent_start",
-				{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: brief },
-				ctxFor(),
-			),
-		).toBeUndefined();
-	});
-
-	// Owner decision, 2026-11-11: a subagent's pins are the pinned preferences; every other pinned kind stays out.
-	const seedPins = () => {
-		const store = memoryStore(cwd);
-		const pin = (title: string, kind: "preference" | "fact" | "decision" | "gotcha") =>
-			store.set({ title, kind, pinned: true, author: "user" }).memory.id;
-		return {
-			preference: pin("Reply in short sentences", "preference"),
-			fact: pin("Deploys run on Tuesdays", "fact"),
-			decision: pin("Queue stays on SQLite", "decision"),
-			gotcha: pin("Clock skew breaks leases", "gotcha"),
-			unpinned: store.set({ title: "Tabs over spaces", kind: "preference", author: "user" }).memory.id,
-		};
-	};
-
-	it("gives a subagent a pinned preference and no pinned fact, decision or other kind", async () => {
-		const ids = seedPins();
-		const child = setup({ isSubagent: true, recall: "all" });
-		const result = (await child.fire(
-			"before_agent_start",
-			{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: brief },
-			ctxFor(),
-		)) as any;
-		expect(result.message.details.ids).toEqual([ids.preference]);
-		expect(result.message.content).toContain("Reply in short sentences");
-		expect(result.message.content).not.toContain("Deploys run on Tuesdays");
-		// The other pinned kinds are not waiting for a later prompt either: nothing is announced as held back.
-		expect(result.message.content).not.toContain("more pinned memor");
-	});
-
-	it("gives a subagent the pinned kind the memory.subagentPinnedKind setting names", async () => {
-		const ids = seedPins();
-		const child = setup({ isSubagent: true, recall: "all", subagentPinnedKind: "decision" });
-		const result = (await child.fire(
-			"before_agent_start",
-			{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: brief },
-			ctxFor(),
-		)) as any;
-		expect(result.message.details.ids).toEqual([ids.decision]);
-		expect(result.message.content).toContain("Queue stays on SQLite");
-		expect(result.message.content).not.toContain("Reply in short sentences");
-	});
-
-	it("leaves the main session's pins unchanged: every pinned kind, no unpinned note without a hit", async () => {
-		const ids = seedPins();
-		const main = setup();
-		const result = (await main.fire(
-			"before_agent_start",
-			{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: brief },
-			ctxFor(),
-		)) as any;
-		expect([...result.message.details.ids].sort((x: number, y: number) => x - y)).toEqual([
-			ids.preference,
-			ids.fact,
-			ids.decision,
-			ids.gotcha,
-		]);
-	});
-
-	it("holds a subagent's pinned preferences to the pinned budget and counts only preferences as held back", async () => {
-		const store = memoryStore(cwd);
-		for (const name of ["alpha", "beta", "gamma", "delta"])
-			store.set({
-				title: `Style ${name}`,
-				body: `${name} `.repeat(100),
-				kind: "preference",
-				pinned: true,
-				author: "user",
-			});
-		store.set({ title: "Pinned fact", body: "omega ".repeat(100), pinned: true, author: "user" });
-		const child = setup({ isSubagent: true, recall: "all" });
-		const result = (await child.fire(
-			"before_agent_start",
-			{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: brief },
-			ctxFor(),
-		)) as any;
-		const lines = (result.message.content as string).split("\n");
-		const pins = lines.filter((line) => line.includes('"Style '));
-		expect(pins).toHaveLength(2);
-		expect(pins.join("\n").length + pins.length).toBeLessThanOrEqual(PINNED_BUDGET);
-		expect(result.message.content).not.toContain("Pinned fact");
-		expect(lines.at(-1)).toBe('[2 more pinned memories did not fit here; call memory with op "list" to read them.]');
-		// The same selection without the kind filter is the main session's: the fact competes for the same budget.
-		const all = selectInjection(store, { query: "", scope: "all", seen: new Set(), topK: 3 });
-		expect(all?.content.split("\n").at(-1)).toContain("3 more pinned memories");
-	});
-
-	it("still ranks a subagent's hits across every kind, beside its pinned preference", async () => {
-		const ids = seedPins();
-		const child = setup({ isSubagent: true, goal: "deploys tuesdays", recall: "all" });
-		const result = (await child.fire(
-			"before_agent_start",
-			{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: brief },
-			ctxFor(),
-		)) as any;
-		// The pinned fact arrives as a relevant hit for this goal, not as a pin.
-		expect(result.message.details.ids).toEqual([ids.preference, ids.fact]);
-	});
-
 	it("gives a lean child no memory notes: its automatic-memory switch is off", async () => {
-		seedPins();
+		memoryStore(cwd).set({ title: "Parquet exporter quirks", author: "agent" });
+		const parent = claimSetup(cwd);
+		const ref = addItem(parent.ctx, { title: "Exports", goal: "Fix the parquet exporter" });
+		expect((await claimChild(cwd, parent.ctx, ref, "all").start("You are a subagent.")).message.details.ids).toEqual([
+			1,
+		]);
 		// A lean child's process is started with `OCTOCODE_MEMORY_AUTO=0` (asserted in subagent-tiers.test.ts).
 		vi.stubEnv("OCTOCODE_MEMORY_AUTO", "0");
-		const lean = setup({ isSubagent: true, goal: "deploys tuesdays", recall: "all" });
-		expect(
-			await lean.fire(
-				"before_agent_start",
-				{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: brief },
-				ctxFor(),
-			),
-		).toBeUndefined();
+		expect(await claimChild(cwd, parent.ctx, ref, "all").start("You are a subagent.")).toBeUndefined();
 	});
 });
 

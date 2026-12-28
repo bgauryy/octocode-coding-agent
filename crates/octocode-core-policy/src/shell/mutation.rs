@@ -43,6 +43,8 @@ pub(crate) struct ShellMutation {
     /// only a reader's script the guard cannot read (`sed -n "$l,$((l+3))p" f`).
     pub(crate) uncertain_target: bool,
     pub(crate) uncertain_because: Option<String>,
+    /// Targets the line writes to without spelling the file (`"$F"`, `a.{md,txt}`), as written.
+    pub(crate) unplaced_writes: Vec<String>,
     pub(crate) after_directory_change: bool,
     pub(crate) after_unjoined_cd: bool,
     pub(crate) awk_unread: Option<String>,
@@ -149,6 +151,7 @@ fn merge(into: &mut ShellMutation, other: ShellMutation, dirs: &Dirs, moved: boo
         place(into, database, dirs, moved, Into::Databases);
     }
     into.uncertain = into.uncertain || other.uncertain;
+    into.unplaced_writes.extend(other.unplaced_writes);
     if let Some(because) = other.uncertain_because {
         into.uncertain_because.get_or_insert(because);
     }
@@ -167,11 +170,9 @@ fn merge(into: &mut ShellMutation, other: ShellMutation, dirs: &Dirs, moved: boo
 static OUTPUT_OPTION: LazyLock<Regex> =
     LazyLock::new(|| static_regex(r"^(?:-[a-zA-Z0-9]*o|--output)"));
 static GIT_OUTPUT: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^--output(?:=|$)"));
-static SYMBOLIC: LazyLock<Regex> =
-    LazyLock::new(|| static_regex(r"^-[a-zA-Z]*s|^--sym"));
+static SYMBOLIC: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^-[a-zA-Z]*s|^--sym"));
 static PERL_INPLACE: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^-[a-zA-Z]*i"));
-static PERL_SCRIPT: LazyLock<Regex> =
-    LazyLock::new(|| static_regex(r"^-[a-zA-Z]*[eE]$"));
+static PERL_SCRIPT: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^-[a-zA-Z]*[eE]$"));
 static CURL_OUTPUT: LazyLock<Regex> =
     LazyLock::new(|| static_regex(r"^-[a-zA-Z]*[oO]|^--(?:output|remote-name)"));
 static TAR_EXTRACT: LazyLock<Regex> =
@@ -306,13 +307,19 @@ fn inspect_program(
     let take = |found: &mut ShellMutation, words: &[Word]| {
         for word in words {
             match word {
-                None => unsure(
-                    found,
-                    format!(
-                        "`{}` is an expansion, not a path (a variable, glob or substitution)",
-                        first_unresolved(name)
-                    ),
-                ),
+                None => {
+                    let unresolved = command.tokens.iter().filter(|t| t.literal.is_none());
+                    found
+                        .unplaced_writes
+                        .extend(unresolved.map(|t| t.raw.clone()));
+                    unsure(
+                        found,
+                        format!(
+                            "`{}` is an expansion, not a path (a variable, glob or substitution)",
+                            first_unresolved(name)
+                        ),
+                    );
+                }
                 Some(word) => place(found, word, dirs, moved, Into::Writes),
             }
         }
@@ -408,8 +415,8 @@ fn inspect_program(
         }
     } else if TABLES.destination_only.contains(name) {
         let target = option_values(&rest, "t", &["--target-directory"]);
-        let hard = name == "link"
-            || (name == "ln" && !options.iter().any(|w| SYMBOLIC.is_match(w)));
+        let hard =
+            name == "link" || (name == "ln" && !options.iter().any(|w| SYMBOLIC.is_match(w)));
         if hard {
             let mut words = operands.clone();
             words.extend(target);
@@ -722,6 +729,7 @@ pub(crate) fn shell_mutation(command: &str, depth: usize) -> ShellMutation {
             if relative {
                 found.after_directory_change = true;
             } else {
+                found.unplaced_writes.push(target.raw.clone());
                 unsure(
                     &mut found,
                     format!(
@@ -758,6 +766,7 @@ pub(crate) fn shell_mutation(command: &str, depth: usize) -> ShellMutation {
     found.areas = dedupe(&found.areas);
     found.unread_areas = dedupe(&found.unread_areas);
     found.databases = dedupe(&found.databases);
+    found.unplaced_writes = dedupe(&found.unplaced_writes);
     found
 }
 

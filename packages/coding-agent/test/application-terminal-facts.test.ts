@@ -121,6 +121,8 @@ describe("terminal facts on the application stream", () => {
 		];
 		const runtime = {
 			getAvailableSnapshot: () => models,
+			getModels: () => models,
+			isProviderDisabled: () => false,
 			getProviderBilling: () => "plan",
 			getProviderKind: () => "subscription",
 			getCatalogUpdate: (model: { id: string }) =>

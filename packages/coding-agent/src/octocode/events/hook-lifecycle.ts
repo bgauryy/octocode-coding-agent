@@ -27,6 +27,8 @@ export const HOOK_LIFECYCLE_EVENTS = [
 	"StopFailure",
 	"Notification",
 	"PathChanged",
+	"PermissionDenied",
+	"ConfigChange",
 	"PreMessageSend",
 	"PostMessageReceive",
 ] as const;

@@ -797,7 +797,10 @@ mod tests {
         for (index, byte) in b"2;22c".iter().enumerate() {
             out.extend(decoder.feed(&[*byte], ms(t0, 670 + index as u64)));
         }
-        assert_eq!(out, vec![Input::Reply(Reply::DeviceAttributes)]);
+        assert_eq!(
+            out,
+            vec![Input::Reply(Reply::DeviceAttributes { sixel: false })]
+        );
     }
 
     #[test]

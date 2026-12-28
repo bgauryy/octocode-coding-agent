@@ -6,19 +6,14 @@ import { canonicalizePath } from "@octocodeai/octocode-common/paths";
 import { CONFIG_DIR_NAME, getPiConfigDirs } from "../../config.ts";
 import { configDiscovery, discoveryInput } from "../discovery/service.ts";
 import { vendorOn } from "../discovery/vendors/switch.ts";
-import type { DiscoverInput } from "../discovery/types.ts";
 import { detectFeatureConflicts } from "../features/conflicts.ts";
 import { createFeatureRuntime } from "../features/runtime.ts";
 import { registerFeature } from "../features/register.ts";
-import type { Feature, LoadedFeatures, LoadWarning } from "../features/types.ts";
+import type { Feature, LoadedFeatures } from "../features/types.ts";
 import { effectivePlugins } from "../extensibility/toggles.ts";
 import { DefaultPackageManager, type ResolvedPaths, type ResolvedResource } from "../package-manager.ts";
 import { loadConfiguredPluginMcp } from "../plugin-mcp.ts";
 import { SettingsManager } from "../settings-manager.ts";
-
-/** Pi's TypeScript hooks, which Octocode lists but never loads. */
-const PI_HOOK_NOT_LOADED =
-	"Pi hook, not loaded. Octocode does not run Pi TypeScript hooks; convert it to a hooks.json entry or a plugin (see docs/plugins.md).";
 
 /** The resource loader configuration that feature registration reads; fixed after construction. */
 export interface FeatureLoadingConfig {
@@ -34,22 +29,6 @@ export interface FeatureLoadingConfig {
 	/** Features injected next to the defaults (tests and hosts that wrap the core). */
 	readonly injected: readonly Feature[];
 	readonly disabledFeatures: ReadonlySet<string>;
-}
-
-/**
- * Warnings for the Pi hook files Octocode lists but never runs. A file that discovery lists as not loaded carries
- * `listedInContext`: the context view says so, once.
- */
-export function ignoredCodeWarnings(input: DiscoverInput): LoadWarning[] {
-	return configDiscovery
-		.discover("hook", input)
-		.filter((item) => item.provenance.notLoaded === "ignored-code")
-		.map((item) => ({ path: item.provenance.path, warning: PI_HOOK_NOT_LOADED, listedInContext: true }));
-}
-
-/** The loader warnings a screen shows beside the context listing, which already lists code that is not loaded. */
-export function warningsBesideListing(warnings: readonly LoadWarning[] | undefined): LoadWarning[] {
-	return (warnings ?? []).filter((warning) => !warning.listedInContext);
 }
 
 /** Feature registration for `DefaultResourceLoader`, and resource resolution with the Pi fallback. */
@@ -90,8 +69,8 @@ export class FeatureSetLoader {
 				)
 				.map((item) => canonicalizePath(item.provenance.path)),
 		);
-		const legacyDirs = getPiConfigDirs(this.config.agentDir);
-		const roots = [join(this.config.cwd, CONFIG_DIR_NAME), this.config.agentDir, ...legacyDirs];
+		const piDirs = getPiConfigDirs(this.config.agentDir);
+		const roots = [join(this.config.cwd, CONFIG_DIR_NAME), this.config.agentDir, ...piDirs];
 		const packageNames = new Map<string, string | undefined>();
 		const packageName = (item: ResolvedResource): string | undefined => {
 			const root = item.metadata.packageRoot;
@@ -102,7 +81,7 @@ export class FeatureSetLoader {
 			}
 			return packageNames.get(root);
 		};
-		for (const agentDir of legacyDirs) {
+		for (const agentDir of piDirs) {
 			if (!existsSync(agentDir)) continue;
 			const settingsManager = SettingsManager.create(this.config.cwd, agentDir, {
 				projectTrusted: false,
@@ -114,7 +93,7 @@ export class FeatureSetLoader {
 				agentDir,
 				settingsManager,
 			});
-			const legacy = await manager.resolve(async () => "skip");
+			const piResources = await manager.resolve(async () => "skip");
 			for (const kind of ["skills", "prompts", "themes"] as const) {
 				if (!piOn) continue;
 				const localKey = (file: string): string | undefined => {
@@ -127,7 +106,7 @@ export class FeatureSetLoader {
 				const seen = new Set(resolved[kind].map((item) => canonicalizePath(item.path)));
 				const names = new Set(resolved[kind].map((item) => localKey(item.path)));
 				const nativePackages = new Set(resolved[kind].map(packageName).filter((name) => name !== undefined));
-				for (const item of legacy[kind]) {
+				for (const item of piResources[kind]) {
 					if (seen.has(canonicalizePath(item.path))) continue;
 					if (kind === "skills" && shadowedPiSkills.has(canonicalizePath(item.path))) continue;
 					const name = packageName(item);

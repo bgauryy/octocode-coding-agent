@@ -47,7 +47,11 @@ export interface SessionManagerApi {
 	 * so it is easier to find them.
 	 * These need to be appended via appendCompaction() and appendBranchSummary() methods.
 	 */
-	appendMessage(message: Message | CustomMessage | BashExecutionMessage, origin?: InputOrigin): string;
+	appendMessage(
+		message: Message | CustomMessage | BashExecutionMessage,
+		origin?: InputOrigin,
+		receipt?: EntryReceipt,
+	): string;
 
 	/** Append a thinking level change as child of current leaf, then advance leaf. Returns entry id. */
 	appendThinkingLevelChange(thinkingLevel: string): string;

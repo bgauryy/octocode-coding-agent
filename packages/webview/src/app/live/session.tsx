@@ -142,6 +142,7 @@ function frameScheduler(run: () => void, fallbackMs = 100) {
 			if (typeof requestAnimationFrame === "function") frame = requestAnimationFrame(fire);
 			timer = setTimeout(fire, fallbackMs);
 		},
+		flush: fire,
 		cancel,
 	};
 }
@@ -223,8 +224,16 @@ export function LiveProvider({
 					return;
 				}
 				pendingDomain = undefined;
+				// Never leave a child marked as working after its final status arrives,
+				// even if the browser has suspended animation frames.
+				const stopped = domain.agents.some(
+					(agent, index) =>
+						agent.status === "working" &&
+						(snapshot.agents[index]?.id !== agent.id || snapshot.agents[index].status !== "working"),
+				);
 				domain = snapshot;
-				publish.schedule();
+				if (stopped) publish.flush();
+				else publish.schedule();
 			},
 			profiler: (update) => live.profiler.emit(update),
 			backlogs: (snapshot) => live.backlog.getState().setSnapshot(snapshot),
@@ -249,10 +258,13 @@ export function LiveProvider({
 				}
 				const switching =
 					application !== undefined && live.workspace.getState().snapshot?.sessionId !== application.sessionId;
+				const ended =
+					frame.type === "event" && (frame.event.type === "message.completed" || frame.event.type === "run.settled");
 				if (!reset && !switching) {
-					// Token deltas and tool progress coalesce into one store update per frame.
+					// Coalesce deltas, but retire live rows even when animation frames are suspended.
 					pending = stream;
-					publish.schedule();
+					if (ended) publish.flush();
+					else publish.schedule();
 					return;
 				}
 				pending = undefined;

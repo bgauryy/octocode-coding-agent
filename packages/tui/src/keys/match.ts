@@ -20,24 +20,10 @@
 
 import type { KeyId } from "@octocodeai/octocode-common/terminal-types";
 import { matchesPrintableKey } from "./match-printable.ts";
-import {
-	isDigitKey,
-	matchesKittySequence,
-	matchesLegacyModifierSequence,
-	matchesLegacySequence,
-	matchesModifyOtherKeys,
-	matchesRawBackspace,
-} from "./sequences.ts";
+import { isDigitKey, matchesKittySequence, matchesModifyOtherKeys, matchesRawBackspace } from "./sequences.ts";
 import { type ParsedKeyId, parseKeyId } from "./parse-key-id.ts";
 import { isKittyProtocolActive } from "./state.ts";
-import {
-	ARROW_CODEPOINTS,
-	CODEPOINTS,
-	FUNCTIONAL_CODEPOINTS,
-	LEGACY_KEY_SEQUENCES,
-	MODIFIERS,
-	SYMBOL_KEYS,
-} from "./tables.ts";
+import { ARROW_CODEPOINTS, CODEPOINTS, FUNCTIONAL_CODEPOINTS, terminalKeys, MODIFIERS, SYMBOL_KEYS } from "./tables.ts";
 
 // Generic Key Matching
 
@@ -208,79 +194,43 @@ export function matchesParsedKey(data: string, parsed: ParsedKeyId): boolean {
 
 		case "insert":
 			if (modifier === 0) {
-				return (
-					matchesLegacySequence(data, LEGACY_KEY_SEQUENCES.insert) ||
-					matchesKittySequence(data, FUNCTIONAL_CODEPOINTS.insert, 0)
-				);
-			}
-			if (matchesLegacyModifierSequence(data, "insert", modifier)) {
-				return true;
+				return terminalKeys.get(data) === "insert" || matchesKittySequence(data, FUNCTIONAL_CODEPOINTS.insert, 0);
 			}
 			return matchesKittySequence(data, FUNCTIONAL_CODEPOINTS.insert, modifier);
 
 		case "delete":
 			if (modifier === 0) {
-				return (
-					matchesLegacySequence(data, LEGACY_KEY_SEQUENCES.delete) ||
-					matchesKittySequence(data, FUNCTIONAL_CODEPOINTS.delete, 0)
-				);
-			}
-			if (matchesLegacyModifierSequence(data, "delete", modifier)) {
-				return true;
+				return terminalKeys.get(data) === "delete" || matchesKittySequence(data, FUNCTIONAL_CODEPOINTS.delete, 0);
 			}
 			return matchesKittySequence(data, FUNCTIONAL_CODEPOINTS.delete, modifier);
 
 		case "clear":
 			if (modifier === 0) {
-				return matchesLegacySequence(data, LEGACY_KEY_SEQUENCES.clear);
+				return terminalKeys.get(data) === "clear";
 			}
-			return matchesLegacyModifierSequence(data, "clear", modifier);
+			return false;
 
 		case "home":
 			if (modifier === 0) {
-				return (
-					matchesLegacySequence(data, LEGACY_KEY_SEQUENCES.home) ||
-					matchesKittySequence(data, FUNCTIONAL_CODEPOINTS.home, 0)
-				);
-			}
-			if (matchesLegacyModifierSequence(data, "home", modifier)) {
-				return true;
+				return terminalKeys.get(data) === "home" || matchesKittySequence(data, FUNCTIONAL_CODEPOINTS.home, 0);
 			}
 			return matchesKittySequence(data, FUNCTIONAL_CODEPOINTS.home, modifier);
 
 		case "end":
 			if (modifier === 0) {
-				return (
-					matchesLegacySequence(data, LEGACY_KEY_SEQUENCES.end) ||
-					matchesKittySequence(data, FUNCTIONAL_CODEPOINTS.end, 0)
-				);
-			}
-			if (matchesLegacyModifierSequence(data, "end", modifier)) {
-				return true;
+				return terminalKeys.get(data) === "end" || matchesKittySequence(data, FUNCTIONAL_CODEPOINTS.end, 0);
 			}
 			return matchesKittySequence(data, FUNCTIONAL_CODEPOINTS.end, modifier);
 
 		case "pageup":
 			if (modifier === 0) {
-				return (
-					matchesLegacySequence(data, LEGACY_KEY_SEQUENCES.pageUp) ||
-					matchesKittySequence(data, FUNCTIONAL_CODEPOINTS.pageUp, 0)
-				);
-			}
-			if (matchesLegacyModifierSequence(data, "pageUp", modifier)) {
-				return true;
+				return terminalKeys.get(data) === "pageUp" || matchesKittySequence(data, FUNCTIONAL_CODEPOINTS.pageUp, 0);
 			}
 			return matchesKittySequence(data, FUNCTIONAL_CODEPOINTS.pageUp, modifier);
 
 		case "pagedown":
 			if (modifier === 0) {
-				return (
-					matchesLegacySequence(data, LEGACY_KEY_SEQUENCES.pageDown) ||
-					matchesKittySequence(data, FUNCTIONAL_CODEPOINTS.pageDown, 0)
-				);
-			}
-			if (matchesLegacyModifierSequence(data, "pageDown", modifier)) {
-				return true;
+				return terminalKeys.get(data) === "pageDown" || matchesKittySequence(data, FUNCTIONAL_CODEPOINTS.pageDown, 0);
 			}
 			return matchesKittySequence(data, FUNCTIONAL_CODEPOINTS.pageDown, modifier);
 
@@ -289,12 +239,7 @@ export function matchesParsedKey(data: string, parsed: ParsedKeyId): boolean {
 				return data === "\x1bp" || matchesKittySequence(data, ARROW_CODEPOINTS.up, MODIFIERS.alt);
 			}
 			if (modifier === 0) {
-				return (
-					matchesLegacySequence(data, LEGACY_KEY_SEQUENCES.up) || matchesKittySequence(data, ARROW_CODEPOINTS.up, 0)
-				);
-			}
-			if (matchesLegacyModifierSequence(data, "up", modifier)) {
-				return true;
+				return terminalKeys.get(data) === "up" || matchesKittySequence(data, ARROW_CODEPOINTS.up, 0);
 			}
 			return matchesKittySequence(data, ARROW_CODEPOINTS.up, modifier);
 
@@ -303,12 +248,7 @@ export function matchesParsedKey(data: string, parsed: ParsedKeyId): boolean {
 				return data === "\x1bn" || matchesKittySequence(data, ARROW_CODEPOINTS.down, MODIFIERS.alt);
 			}
 			if (modifier === 0) {
-				return (
-					matchesLegacySequence(data, LEGACY_KEY_SEQUENCES.down) || matchesKittySequence(data, ARROW_CODEPOINTS.down, 0)
-				);
-			}
-			if (matchesLegacyModifierSequence(data, "down", modifier)) {
-				return true;
+				return terminalKeys.get(data) === "down" || matchesKittySequence(data, ARROW_CODEPOINTS.down, 0);
 			}
 			return matchesKittySequence(data, ARROW_CODEPOINTS.down, modifier);
 
@@ -322,19 +262,10 @@ export function matchesParsedKey(data: string, parsed: ParsedKeyId): boolean {
 				);
 			}
 			if (modifier === MODIFIERS.ctrl) {
-				return (
-					data === "\x1b[1;5D" ||
-					matchesLegacyModifierSequence(data, "left", MODIFIERS.ctrl) ||
-					matchesKittySequence(data, ARROW_CODEPOINTS.left, MODIFIERS.ctrl)
-				);
+				return data === "\x1b[1;5D" || matchesKittySequence(data, ARROW_CODEPOINTS.left, MODIFIERS.ctrl);
 			}
 			if (modifier === 0) {
-				return (
-					matchesLegacySequence(data, LEGACY_KEY_SEQUENCES.left) || matchesKittySequence(data, ARROW_CODEPOINTS.left, 0)
-				);
-			}
-			if (matchesLegacyModifierSequence(data, "left", modifier)) {
-				return true;
+				return terminalKeys.get(data) === "left" || matchesKittySequence(data, ARROW_CODEPOINTS.left, 0);
 			}
 			return matchesKittySequence(data, ARROW_CODEPOINTS.left, modifier);
 
@@ -348,20 +279,10 @@ export function matchesParsedKey(data: string, parsed: ParsedKeyId): boolean {
 				);
 			}
 			if (modifier === MODIFIERS.ctrl) {
-				return (
-					data === "\x1b[1;5C" ||
-					matchesLegacyModifierSequence(data, "right", MODIFIERS.ctrl) ||
-					matchesKittySequence(data, ARROW_CODEPOINTS.right, MODIFIERS.ctrl)
-				);
+				return data === "\x1b[1;5C" || matchesKittySequence(data, ARROW_CODEPOINTS.right, MODIFIERS.ctrl);
 			}
 			if (modifier === 0) {
-				return (
-					matchesLegacySequence(data, LEGACY_KEY_SEQUENCES.right) ||
-					matchesKittySequence(data, ARROW_CODEPOINTS.right, 0)
-				);
-			}
-			if (matchesLegacyModifierSequence(data, "right", modifier)) {
-				return true;
+				return terminalKeys.get(data) === "right" || matchesKittySequence(data, ARROW_CODEPOINTS.right, 0);
 			}
 			return matchesKittySequence(data, ARROW_CODEPOINTS.right, modifier);
 
@@ -380,8 +301,7 @@ export function matchesParsedKey(data: string, parsed: ParsedKeyId): boolean {
 			if (modifier !== 0) {
 				return false;
 			}
-			const functionKey = key as keyof typeof LEGACY_KEY_SEQUENCES;
-			return matchesLegacySequence(data, LEGACY_KEY_SEQUENCES[functionKey]);
+			return terminalKeys.get(data) === key;
 		}
 	}
 

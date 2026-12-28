@@ -55,8 +55,6 @@ Options for add:
                           OAuth client secret (may be \${NAME} or !command)
   --oauth-callback-port <port>
                           Fixed OAuth callback port
-  --oauth-client-name <name>
-                          Client name sent when registering with the OAuth server
   --exposure <mode>       direct (default) or hidden
   --description <text>    What the server offers, shown in the system prompt
 

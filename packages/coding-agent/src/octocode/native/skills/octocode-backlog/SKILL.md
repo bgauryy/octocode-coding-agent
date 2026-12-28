@@ -1,6 +1,6 @@
 ---
 name: octocode-backlog
-description: "Find related backlog work by text, file or history; choose, delegate, finish or groom items and recover stale claims."
+description: "Use to find backlog work by text, file or history; choose, delegate, finish or groom items; recover stale claims."
 metadata:
   audience: coordinator
 ---
@@ -17,7 +17,7 @@ Start from the user's scope and this repository's board. Use `backlog` and `back
 
 ## Quick work
 
-No item unless the work must outlive this session, is delegated, or the user asks. Reuse an item that covers the goal. If small finished work needs a record, add it with `size: "quick"`, goal and why, then mark that id done; `done` does not create items. Quick work may skip claim and steps; code changes still receive QA under the configured policy.
+Reuse an item that covers the goal. If small finished work needs a record, write it in one call: `backlogPlan` `add` with title, goal, why and `completion` leaves a done quick item. A quick item needs no claim or steps; code it changed is reviewed by the same priority rule as any item.
 
 ## File or update an item
 

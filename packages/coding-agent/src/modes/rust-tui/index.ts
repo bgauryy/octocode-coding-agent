@@ -9,6 +9,7 @@
  */
 
 import { join } from "node:path";
+import { primeTmuxCaches } from "@octocodeai/octocode-common/multiplexer";
 import type { TerminalHello } from "@octocodeai/octocode-contracts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { AgentSession } from "../../core/agent-session.ts";
@@ -131,6 +132,8 @@ async function serveRustTui(runtime: AgentSessionRuntime, options: RustTuiOption
 		signalled = shutdownOnSignal({ runtime, client, bridge, code, exit });
 	});
 	try {
+		// Prime tmux client/passthrough caches in parallel with `client.hello` so `greet()` has them on the first `host.meta`.
+		const tmuxPrimed = primeTmuxCaches();
 		let hello: TerminalHello;
 		try {
 			hello = await client.hello;
@@ -146,6 +149,7 @@ async function serveRustTui(runtime: AgentSessionRuntime, options: RustTuiOption
 				inputs: unsentInputs(options, { notices: false, prompts: 0 }),
 			};
 		}
+		await Promise.race([tmuxPrimed, new Promise<void>((resolve) => setTimeout(resolve, 150).unref())]);
 
 		const live = new Bridge(runtime, client, hello, options.verbose === true);
 		bridge = live;

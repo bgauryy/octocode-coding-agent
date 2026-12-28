@@ -1,7 +1,8 @@
 import type { AgentEvent } from "@octocodeai/octocode-agent-core";
-import type { AssistantMessage } from "@octocodeai/octocode-ai";
+import { createAssistantMessageEventStream, type AssistantMessage } from "@octocodeai/octocode-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MODEL_WAIT_AFTER_MS, ModelWaitWatch } from "../src/core/agent-session/model-wait.ts";
+import { observeModelStream } from "../src/core/agent-session/stream-memo.ts";
 import { committedBy, createAttemptCommit, observeAttempt } from "../src/core/agent-session/replay-safety.ts";
 
 /** The assistant message with its text so far, as every crossing of the delta lane carries it. */
@@ -74,5 +75,25 @@ describe("the observers of a model request on a lane-sampled stream", () => {
 		const blanks = stream([" ", "\n", " "], 2);
 		expect(verdicts(blanks.crossed, " \n ")).toEqual(verdicts(blanks.all, " \n "));
 		expect(verdicts(blanks.crossed, " \n ").committed).toBeUndefined();
+	});
+
+	it("keeps ModelWaitWatch alive on wire-level push events (thinking/toolcall deltas) even when deltaLane skips AgentEvents", async () => {
+		vi.useFakeTimers({ now: 2_000_000 });
+		const stalls: number[] = [];
+		const watch = new ModelWaitWatch(
+			() => {},
+			(idle) => stalls.push(idle),
+		);
+		const raw = observeModelStream(createAssistantMessageEventStream(), watch);
+		watch.requestSent();
+		raw.push({ type: "start", partial: message("") });
+		for (let elapsed = 0; elapsed < 3 * MODEL_WAIT_AFTER_MS; elapsed += 5_000) {
+			await vi.advanceTimersByTimeAsync(5_000);
+			raw.push({ type: "toolcall_delta", contentIndex: 0, delta: '{"a":1}', partial: message("") });
+		}
+		expect(stalls).toEqual([]);
+		raw.push({ type: "done", reason: "stop", message: message("ok") });
+		await vi.advanceTimersByTimeAsync(MODEL_WAIT_AFTER_MS + 5_000);
+		expect(stalls).toEqual([]);
 	});
 });

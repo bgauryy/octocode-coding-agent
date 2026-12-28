@@ -20,7 +20,6 @@ import { BashExecutionError } from "../../../core/tools/bash/outcome.ts";
 import { isBenignNoMatchExit } from "../../../core/tools/bash/no-match-exit.ts";
 import { carrySavedOutput } from "../../../core/tools/bash/stored-result.ts";
 import { asRecord, errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
-import { RERUN_HINT } from "../outcome.ts";
 import { PRIVATE_FILE_MODE } from "@octocodeai/octocode-common/file-mode";
 import { cutText } from "@octocodeai/octocode-common/text";
 
@@ -162,7 +161,7 @@ export function foregroundFailure(
 	const how = options.clamped
 		? `with background: true and check its log (${CLAMP_NOTE})`
 		: "with a longer timeout, or with background: true and check its log";
-	const hint = `${RERUN_HINT} ${how}; if it waits for input, pass the input or a non-interactive flag.`;
+	const hint = `If it needs longer, rerun it ${how}; if it waits for input, pass the input or a non-interactive flag.`;
 	details.notices = [...(details.notices ?? []), hint];
 	throw new BashExecutionError(`${full.text.trimEnd()}\n\n${hint}`, details);
 }

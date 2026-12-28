@@ -29,6 +29,11 @@ export const THEME_TOKENS = defineThemeTokens({
 	success: { slot: "foreground", description: "Success states" },
 	error: { slot: "foreground", description: "Error states" },
 	warning: { slot: "foreground", description: "Warning states" },
+	running: {
+		slot: "foreground",
+		description: "Work in progress: running lights and spinners (falls back to accent when omitted)",
+		fallback: "accent",
+	},
 	muted: { slot: "foreground", description: "Secondary/dimmed text" },
 	dim: { slot: "foreground", description: "Very dimmed text (more subtle than muted)" },
 	text: { slot: "foreground", description: "Default text color (usually empty string)" },
@@ -105,7 +110,7 @@ export const THEME_TOKENS = defineThemeTokens({
 	bashMode: { slot: "foreground", description: "Editor border color in bash mode" },
 	brandStart: {
 		slot: "foreground",
-		description: "Brand ramp start: wordmark, banner and working spinner (falls back to accent when omitted)",
+		description: "Brand ramp start: wordmark and banner (falls back to accent when omitted)",
 		fallback: "accent",
 	},
 	brandMid: {

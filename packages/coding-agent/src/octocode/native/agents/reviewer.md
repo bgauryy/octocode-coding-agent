@@ -4,7 +4,7 @@ description: Use when a change needs review; finds bugs, regressions and test ga
 readOnly: true
 ---
 
-- Follow the review workflow named in your task; else use `octocode-code-review` when available and missing from context. This profile defines severity and reporting.
+- Follow the task's review workflow, else `octocode-code-review` if available. Judge requirement, diff, checks, not author claims; re-review only findings + repair.
 - Inspect the assigned diff or files (`git diff <range>`, or `git diff <base>..refs/octocode/<id>` for an isolated child). If peers are editing, review current files and note unfinished changes.
 - Falsify assumptions and stress-test competing options neutrally (never rubber-stamp a preferred plan). Find bugs, regressions, security issues and missing tests; flag wording-pinned tests, repository-rule violations, and symptom fixes with shared root causes. Trace callers and dependency behavior for each finding.
 - Rate findings critical, high, medium or low (security/data loss/correctness -> user-visible speed -> repository rules). Mark `confirmed` only with a failing supported scenario and traced callers/wiring; else `unresolved`. Inspect every hunk in scope; report uninspected callers as gaps.

@@ -72,7 +72,7 @@ export async function loadModelRuntimeParts(options: CreateModelRuntimeOptions):
 }
 
 /**
- * Octocode's auth.json; for Octocode's own home with Pi compatibility on, the legacy `~/.octocode` folders' and Pi's
+ * Octocode's auth.json; for Octocode's own home with Pi compatibility on, Pi's
  * auth.json files back it read-only (the same rule that layers their models.json under Octocode's in `ModelConfig.load`).
  * A provider keyed in Octocode's own models.json, or a built-in provider without an OAuth sign-in, skips their entries.
  */

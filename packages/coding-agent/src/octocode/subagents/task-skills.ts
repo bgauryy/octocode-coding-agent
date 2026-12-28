@@ -7,6 +7,7 @@ import type { SlashCommandInfo } from "../../core/slash-commands.ts";
 import { sha256 } from "@octocodeai/octocode-common/atomic-file";
 import { subagentMayUse } from "../../core/skills/eligibility.ts";
 import { stripFrontmatter } from "../../utils/frontmatter.ts";
+import { recordSkillLoads } from "../shared/skill-usage.ts";
 import type { Run } from "./claim.ts";
 import { type AgentProfile, profileTools } from "./profiles.ts";
 
@@ -93,6 +94,31 @@ export function taskSkillText(snapshot: SkillResourceSnapshot, inline: boolean):
 		names: inline ? "" : skills.map((skill) => skill.name).join(", "),
 		blocks: inline ? skills.map(inlineSkillBlock).join("\n\n") : "",
 	});
+}
+
+/**
+ * Counts the skills a child receives inlined (`withRoleSkills`: its role's; `taskSkillText`: the task's, for a lean
+ * child), once per child and skill. A resumed child holds them already; a child told to load a skill reads it through
+ * the `skill` tool, which counts it. Called once at launch: the builders above only make text.
+ */
+export function recordInlinedSkills(
+	session: string | { id: string; sessionId?: string },
+	plan: Pick<TaskSkillPlan, "inline" | "roleSkills">,
+	snapshots: { all: SkillResourceSnapshot; named?: SkillResourceSnapshot },
+	resumed: boolean,
+): void {
+	if (resumed) return;
+	const sessionId = typeof session === "string" ? session : (session.sessionId ?? session.id);
+	const all = adoptSkillResourceSnapshot(snapshots.all).skills;
+	const role = partitionChildSkills(plan.roleSkills ?? [], all).eligible.flatMap((name) =>
+		all.filter((skill) => skill.name === name),
+	);
+	const named =
+		plan.inline && snapshots.named ? adoptSkillResourceSnapshot(snapshots.named).skills.filter(subagentMayUse) : [];
+	recordSkillLoads(
+		sessionId,
+		[...role, ...named].map((skill) => skill.filePath),
+	);
 }
 
 /** What else fixes a child's prompt prefix: its tool selection, lean or read-only mode, and the MCP servers it registers. */

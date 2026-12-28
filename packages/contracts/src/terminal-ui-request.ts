@@ -222,7 +222,7 @@ export const TerminalUiRequestSchema = Type.Union([
 								name: Type.String(),
 								detail: Type.Optional(Type.String()),
 								badge: Type.Optional(Type.String()),
-								tone: Type.Optional(StringEnum(["accent", "success", "muted", "warning", "error"] as const)),
+								tone: Type.Optional(StringEnum(["accent", "running", "success", "muted", "warning", "error"] as const)),
 								keys: Type.Optional(Type.Record(Type.String(), Type.String())),
 							},
 							closed,

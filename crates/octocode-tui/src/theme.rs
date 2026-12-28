@@ -37,7 +37,9 @@ pub use color_mode::ColorMode;
 pub use oklab::Rgb;
 pub use tokens::{Slot, Token};
 
-use effects::{BrandRamp, Gradient, Layer, Shape};
+#[cfg(test)]
+use effects::BrandRamp;
+use effects::{Gradient, Layer, Shape};
 use oklab::{
     indexed_to_rgb, mix_oklch, mix_srgb, parse_osc_color, rgb_to_oklch, terminal_is_light,
 };
@@ -330,12 +332,6 @@ pub struct Theme {
     selected: Option<Gradient>,
     rule: Option<Gradient>,
     search_match: Option<Gradient>,
-    /// Pre-computed `BrandRamp` styles for 10-frame (`Braille`/`Snake`), 8-frame (`Orbit`), 6-frame (`Pulse`) and
-    /// 4-frame (`Sparkle`/`Phase`/ASCII) loader families.
-    brand_spinner: Vec<Style>,
-    brand_spinner_orbit: Vec<Style>,
-    brand_spinner_pulse: Vec<Style>,
-    brand_spinner_ascii: Vec<Style>,
     /// Pre-baked 9-level thinking shimmer LUT (`ThinkingText` -> `Accent`); `None` when colours cannot blend.
     shimmer_thinking: Option<[Color; 9]>,
 }
@@ -641,25 +637,11 @@ impl Theme {
             selected: None,
             rule: None,
             search_match: None,
-            brand_spinner: Vec::new(),
-            brand_spinner_orbit: Vec::new(),
-            brand_spinner_pulse: Vec::new(),
-            brand_spinner_ascii: Vec::new(),
             shimmer_thinking: None,
         };
         theme.selected = theme.build_selected_gradient();
         theme.rule = theme.build_rule_gradient();
         theme.search_match = theme.build_search_match_gradient();
-        let ramp = BrandRamp::from_theme(&theme);
-        let styles = |count: usize| {
-            (0..count)
-                .map(|index| ramp.frame_style(index, count))
-                .collect::<Vec<_>>()
-        };
-        theme.brand_spinner = styles(glyphs::SPINNER.len());
-        theme.brand_spinner_orbit = styles(glyphs::ORBIT.len());
-        theme.brand_spinner_pulse = styles(glyphs::PULSE.len());
-        theme.brand_spinner_ascii = styles(glyphs::SPINNER_ASCII.len());
         theme.shimmer_thinking = theme.build_shimmer_thinking();
         theme
     }
@@ -820,14 +802,6 @@ impl Theme {
         self.degrade_rgb(mix_srgb(base, color, amount))
     }
 
-    /// Prompt editor border token for the active model thinking level: `ThinkingOff..ThinkingMax` when known,
-    /// and `Token::Accent` when unset (Q1 default).
-    pub fn prompt_border_token(thinking_level: Option<&crate::protocol::ThinkingLevel>) -> Token {
-        thinking_level
-            .and_then(Token::for_thinking_level)
-            .unwrap_or(Token::Accent)
-    }
-
     fn build_shimmer_thinking(&self) -> Option<[Color; 9]> {
         let base = self.blendable(Token::ThinkingText)?;
         let peak = self.blendable(Token::Accent)?;
@@ -878,26 +852,6 @@ impl Theme {
     /// paint `searchMatchBg`.
     pub fn search_match_gradient(&self) -> Option<&Gradient> {
         self.search_match.as_ref()
-    }
-
-    /// The style of frame `index` of a `count`-frame brand spinner (`spinnerFrames`), cached for 10-frame
-    /// (`Braille`/`Snake`), 8-frame (`Orbit`), 6-frame (`Pulse`) and 4-frame (`Sparkle`/`Phase`/ASCII) sets.
-    pub fn brand_spinner_style(&self, index: usize, count: usize) -> Style {
-        let cached = if count == self.brand_spinner.len() {
-            &self.brand_spinner
-        } else if count == self.brand_spinner_orbit.len() {
-            &self.brand_spinner_orbit
-        } else if count == self.brand_spinner_pulse.len() {
-            &self.brand_spinner_pulse
-        } else if count == self.brand_spinner_ascii.len() {
-            &self.brand_spinner_ascii
-        } else {
-            return BrandRamp::from_theme(self).frame_style(index, count);
-        };
-        cached
-            .get(index % count.max(1))
-            .copied()
-            .unwrap_or_default()
     }
 
     /// The selected row's text on top of `base`: the gradient, else the flat accent.
@@ -1025,7 +979,8 @@ mod tests {
         assert_eq!(theme.name, "octocode-dark");
         assert_eq!(theme.fg(Token::Accent), Color::Rgb(0xC0, 0x84, 0xFC));
         assert_eq!(theme.fg(Token::Text), Color::Reset);
-        assert_eq!(theme.fg(Token::ToolReason), Color::Rgb(0x5E, 0xEA, 0xD4));
+        assert_eq!(theme.fg(Token::Running), Color::Rgb(0x7D, 0xD3, 0xFC));
+        assert_eq!(theme.fg(Token::ToolReason), theme.fg(Token::Dim));
         assert_eq!(theme.bg(Token::SelectedBg), Color::Rgb(0x24, 0x1E, 0x38));
         assert_eq!(theme.bg(Token::UserMessageBg), Color::Rgb(0x14, 0x19, 0x23));
         // Explicit design tokens declared by octocode-dark.json (fallbacks still apply for custom themes omitting them).
@@ -1454,26 +1409,20 @@ mod tests {
     }
 
     #[test]
-    fn brand_spinner_styles_are_cached_for_both_frame_sets() {
-        let theme = Theme::default();
-        let ramp = BrandRamp::from_theme(&theme);
-        for count in [glyphs::SPINNER.len(), glyphs::SPINNER_ASCII.len(), 3, 1] {
-            for index in 0..count * 2 {
-                assert_eq!(
-                    theme.brand_spinner_style(index, count),
-                    ramp.frame_style(index, count),
-                    "{index} of {count}"
-                );
+    fn running_work_never_shares_a_colour_with_focus_or_another_state() {
+        for name in builtin_theme_names() {
+            for mode in [ColorMode::TrueColor, ColorMode::Ansi16] {
+                let theme = Theme::builtin(name, mode).unwrap();
+                let running = theme.style(Token::Running).fg;
+                for other in [Token::Success, Token::Warning, Token::Error, Token::Dim] {
+                    assert_ne!(running, theme.style(other).fg, "{name} {mode:?} {other:?}");
+                }
+                // The colour-blind palettes have no hue left for it: their running light is the accent.
+                if !name.contains("colorblind") {
+                    assert_ne!(running, theme.style(Token::Accent).fg, "{name} {mode:?}");
+                }
             }
         }
-        // No frames at all never panics.
-        assert_eq!(theme.brand_spinner_style(3, 0), ramp.frame_style(0, 0));
-        // The cache follows the colour mode.
-        let basic = theme.with_mode(ColorMode::Ansi16);
-        assert!(!matches!(
-            basic.brand_spinner_style(5, 10).fg,
-            Some(Color::Rgb(..))
-        ));
     }
 
     #[test]
@@ -1666,63 +1615,58 @@ mod tests {
     }
 
     #[test]
-    fn orbit_and_shimmer_luts_are_prebaked_and_ansi_emits_no_rgb() {
+    fn the_shimmer_lut_is_prebaked_and_ansi_emits_no_rgb() {
         let dark = Theme::octocode_dark(ColorMode::TrueColor);
-        let ramp = BrandRamp::from_theme(&dark);
-        assert!(ramp.blends());
-        assert_eq!(dark.brand_spinner_orbit.len(), glyphs::ORBIT.len());
-        for frame in 0..glyphs::ORBIT.len() {
-            assert_eq!(
-                dark.brand_spinner_style(frame, glyphs::ORBIT.len()),
-                ramp.frame_style(frame, glyphs::ORBIT.len())
-            );
-        }
+        assert!(BrandRamp::from_theme(&dark).blends());
         assert!(dark.shimmer_colors().is_some());
 
         let ansi = Theme::builtin("octocode-ansi", ColorMode::TrueColor).unwrap();
         assert!(!BrandRamp::from_theme(&ansi).blends());
         assert!(ansi.shimmer_colors().is_none());
-        for frame in 0..glyphs::ORBIT.len() {
-            let style = ansi.brand_spinner_style(frame, glyphs::ORBIT.len());
+        for token in [Token::Running, Token::BrandStart, Token::BrandGlow] {
+            let style = ansi.style(token);
             assert!(
                 !matches!(style.fg, Some(Color::Rgb(..))),
-                "octocode-ansi Orbit frame {frame} emitted Color::Rgb: {:?}",
+                "octocode-ansi {token:?} emitted Color::Rgb: {:?}",
                 style.fg
             );
         }
     }
 
     #[test]
-    fn prompt_border_token_reflects_thinking_level() {
+    fn each_thinking_level_has_its_own_token() {
         use crate::protocol::ThinkingLevel;
-        assert_eq!(Theme::prompt_border_token(None), Token::Accent);
         assert_eq!(
-            Theme::prompt_border_token(Some(&ThinkingLevel::Off)),
-            Token::ThinkingOff
+            Token::for_thinking_level(&ThinkingLevel::parse("a later level")),
+            None
         );
         assert_eq!(
-            Theme::prompt_border_token(Some(&ThinkingLevel::Minimal)),
-            Token::ThinkingMinimal
+            Token::for_thinking_level(&ThinkingLevel::Off),
+            Some(Token::ThinkingOff)
         );
         assert_eq!(
-            Theme::prompt_border_token(Some(&ThinkingLevel::Low)),
-            Token::ThinkingLow
+            Token::for_thinking_level(&ThinkingLevel::Minimal),
+            Some(Token::ThinkingMinimal)
         );
         assert_eq!(
-            Theme::prompt_border_token(Some(&ThinkingLevel::Medium)),
-            Token::ThinkingMedium
+            Token::for_thinking_level(&ThinkingLevel::Low),
+            Some(Token::ThinkingLow)
         );
         assert_eq!(
-            Theme::prompt_border_token(Some(&ThinkingLevel::High)),
-            Token::ThinkingHigh
+            Token::for_thinking_level(&ThinkingLevel::Medium),
+            Some(Token::ThinkingMedium)
         );
         assert_eq!(
-            Theme::prompt_border_token(Some(&ThinkingLevel::Xhigh)),
-            Token::ThinkingXhigh
+            Token::for_thinking_level(&ThinkingLevel::High),
+            Some(Token::ThinkingHigh)
         );
         assert_eq!(
-            Theme::prompt_border_token(Some(&ThinkingLevel::Max)),
-            Token::ThinkingMax
+            Token::for_thinking_level(&ThinkingLevel::Xhigh),
+            Some(Token::ThinkingXhigh)
+        );
+        assert_eq!(
+            Token::for_thinking_level(&ThinkingLevel::Max),
+            Some(Token::ThinkingMax)
         );
     }
 }

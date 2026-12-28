@@ -1,7 +1,11 @@
 import type { Skill } from "../../agents/inproc.ts";
 
-/** One catalog line of the `skill` tool's description: `<path>/<name>/SKILL.md: <description>`. */
-const CATALOG_LINE = /^\S*?([^/\s]+)\/SKILL\.md: (.+)$/gm;
+/** A group's opening or closing tag: `<core_skills>`, `</octocode_skills>`. */
+const GROUP_TAG = /^<\/?\w+_skills>$/;
+/** A group's shared folder: `root: <dir>`. Its skills are listed by folder name. */
+const ROOT_LINE = /^root: (.+)$/;
+/** A skill line: `<path or folder name>: <description>`; the first `: ` splits. */
+const ENTRY_LINE = /^(\S+?): (.+)$/;
 
 type ToolDef = { name?: string; description?: string };
 
@@ -16,7 +20,24 @@ export function skillToolDescription(raw: unknown): string {
 	return "";
 }
 
-/** The skills the `skill` tool's description catalogs (`path: description` lines); the name is the skill's folder. */
+/**
+ * The skills the `skill` tool's description catalogs. A group with a `root:` line lists each skill by its folder name; a
+ * group without one lists the full path `<dir>/<name>/SKILL.md`. The name is the skill's folder either way.
+ */
 export function parseSkillListing(skillToolText: string): Pick<Skill, "name" | "description">[] {
-	return [...skillToolText.matchAll(CATALOG_LINE)].map((m) => ({ name: m[1], description: m[2] }));
+	const skills: Pick<Skill, "name" | "description">[] = [];
+	let rooted = false;
+	for (const raw of skillToolText.split("\n")) {
+		const line = raw.trim();
+		if (GROUP_TAG.test(line)) rooted = false;
+		else if (ROOT_LINE.test(line)) rooted = true;
+		else if (line) {
+			const entry = ENTRY_LINE.exec(line);
+			if (!entry) continue;
+			const [, shown, description] = entry;
+			const name = rooted ? shown.replace(/\/SKILL\.md$/, "") : (/([^/]+)\/SKILL\.md$/.exec(shown)?.[1] ?? "");
+			if (name && !name.includes("/")) skills.push({ name, description });
+		}
+	}
+	return skills;
 }

@@ -30,6 +30,15 @@ export interface HookTiming {
 	failed: number;
 }
 
+/** A tool call the permission system refused, as the PermissionDenied hooks see it. */
+interface PermissionDenial {
+	toolName: string;
+	toolCallId?: string;
+	input: Record<string, unknown>;
+	/** Why it was refused: the message the model reads. */
+	reason: string;
+}
+
 /** What a Notification hook receives besides the common fields (Claude Code's shape). */
 interface HookNotice {
 	message: string;
@@ -83,6 +92,11 @@ export interface HooksView {
 	messageReceive(message: MessageEnvelope, ctx: FeatureContext): Promise<void>;
 	/** Runs the PathChanged hooks matching the path; settles when they ended (a no-op while hooks are off). */
 	pathChanged(payload: PathChangedPayload, ctx: FeatureContext): Promise<void>;
+	/**
+	 * Tells the PermissionDenied hooks a tool call was refused (no-op while hooks are off). Observe-only and not awaited:
+	 * the refusal stands whatever a hook prints. Call it once per refused tool call.
+	 */
+	permissionDenied(denial: PermissionDenial, ctx: FeatureContext): void;
 	/** The TaskCompleted hooks for an item about to end: a reason refuses the write, undefined lets it go ahead (always undefined while hooks are off). */
 	taskCompleted(info: CompletionInfo, ctx: FeatureContext, signal?: AbortSignal): Promise<string | undefined>;
 }

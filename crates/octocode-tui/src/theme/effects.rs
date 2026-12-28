@@ -282,19 +282,6 @@ impl BrandRamp {
         }
         style
     }
-
-    /// The style of frame `index` of a `count`-frame spinner walking the ramp out and back along a smooth cosine
-    /// curve with a soft crest glow toward `brandGlow`, so every family (`Braille`, `Orbit`, `Pulse`, `Sparkle`,
-    /// `Phase`, `Snake`) loops with continuous velocity and zero jump.
-    pub fn frame_style(&self, index: usize, count: usize) -> Style {
-        if count <= 1 {
-            return self.style(0.0, 0.0);
-        }
-        let phase = std::f32::consts::TAU * ((index % count) as f32 / count as f32);
-        let t = 0.5 - 0.5 * phase.cos();
-        let glow = ((t - 0.72) / 0.28).clamp(0.0, 1.0) * 0.24;
-        self.style(t, glow)
-    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -307,7 +294,7 @@ const RAMP_REACH: f32 = 0.55;
 const FLARE_REACH: f32 = 0.6;
 
 /// `STATE_COLOR`, the one colour role of each state on every surface (lights and outcome marks): pending dim,
-/// running accent, waiting the attention hue (warning), done success, failed error, stopped/cancelled muted.
+/// running its own hue, waiting the attention hue (warning), done success, failed error, stopped/cancelled muted.
 pub fn state_token(state: &UiState) -> Token {
     super::state::spec(state).token
 }
@@ -836,7 +823,7 @@ mod tests {
 
     #[test]
     fn state_lights_use_one_colour_role_per_state() {
-        assert_eq!(state_token(&UiState::Running), Token::Accent);
+        assert_eq!(state_token(&UiState::Running), Token::Running);
         assert_eq!(state_token(&UiState::Done), Token::Success);
         assert_eq!(state_token(&UiState::Waiting), Token::Warning);
         assert_eq!(state_token(&UiState::Failed), Token::Error);
@@ -865,7 +852,7 @@ mod tests {
         let theme = Theme::default();
         assert_eq!(
             light_style(&theme, &UiState::Running, opts(330.0, false)),
-            theme.style(Token::Accent)
+            theme.style(Token::Running)
         );
         assert_eq!(
             light_frame_in(&UiState::Running, opts(50.0, false)),

@@ -1,6 +1,6 @@
 import { MemoryError } from "../errors.ts";
 import { memoryLabel } from "../query.ts";
-import { QUARANTINE_TAG, CANDIDATE_TAG, RETIRED_TAG } from "../file/candidate-tags.ts";
+import { QUARANTINE_TAG, CANDIDATE_TAG, isRetired, RETIRED_TAG } from "../file/candidate-tags.ts";
 import type { Memory } from "../record.ts";
 import type { MemoryStore } from "../store.ts";
 import type { DbOp } from "./ops.ts";
@@ -35,9 +35,10 @@ const cleanKeywords = (keywords: string | undefined): string =>
 export function applyDbOps(store: MemoryStore, ops: readonly DbOp[], now = Date.now()): DbPassResult {
 	const result: DbPassResult = { applied: [], queued: [], skipped: [] };
 	const hold = (text: string, why: string, ids: number[]) => result.queued.push({ at: now, text, why, ids });
+	// An archived note, also one an earlier operation of this pass archived, is no note to change any more.
 	const live = (ids: readonly number[]): Memory[] | undefined => {
 		const found = ids.map((id) => store.get(id));
-		return found.every((memory): memory is Memory => memory !== undefined) ? found : undefined;
+		return found.every((memory): memory is Memory => memory !== undefined && !isRetired(memory)) ? found : undefined;
 	};
 	const protectedWhy = (notes: readonly Memory[]) => {
 		const stop = notes.find((memory) => !mayChange(memory));

@@ -13,51 +13,12 @@ use ratatui::widgets::canvas::{Canvas, Circle, Line as CanvasLine, Points, Recta
 use serde::Deserialize;
 
 use crate::protocol::Tone;
+use crate::protocol::display::rich::Shape;
 use crate::text::truncate;
 use crate::theme::Token;
 use crate::ui::component::Ctx;
 
 use crate::ui::design::tone_token;
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(tag = "shape", rename_all = "camelCase")]
-pub enum Shape {
-    Points {
-        points: Vec<(f64, f64)>,
-        #[serde(default)]
-        tone: Option<Tone>,
-    },
-    Line {
-        x1: f64,
-        y1: f64,
-        x2: f64,
-        y2: f64,
-        #[serde(default)]
-        tone: Option<Tone>,
-    },
-    Rectangle {
-        x: f64,
-        y: f64,
-        width: f64,
-        height: f64,
-        #[serde(default)]
-        tone: Option<Tone>,
-    },
-    Circle {
-        x: f64,
-        y: f64,
-        radius: f64,
-        #[serde(default)]
-        tone: Option<Tone>,
-    },
-    Text {
-        x: f64,
-        y: f64,
-        text: String,
-        #[serde(default)]
-        tone: Option<Tone>,
-    },
-}
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]

@@ -62,10 +62,19 @@ describe("Octocode argument preflight", () => {
 		expect(f.call.mock.calls[0][1]).toEqual(args);
 	});
 
-	it.each([1, 2])("rejects a query envelope encoded %i time(s) as a JSON string, before gates", async (depth) => {
+	// One retry is allowed (`validateToolArguments`): a container field sent as one JSON string is parsed when that makes
+	// the call valid. A string encoded twice is still refused.
+	it("parses a query envelope encoded once as a JSON string, then runs the gates on the parsed call", async () => {
 		const f = setup();
-		let queries = JSON.stringify([{ path: "file.ts", length: 300 }]);
-		if (depth === 2) queries = JSON.stringify(queries);
+		const queries = [{ path: "file.ts", length: 300 }];
+		expect((await f.run({ queries: JSON.stringify(queries) })).isError).toBe(false);
+		expect(f.beforeToolCall.mock.calls[0][0].args).toEqual({ queries });
+		expect(f.call.mock.calls[0][1]).toEqual({ queries });
+	});
+
+	it("rejects a query envelope encoded twice as a JSON string, before gates", async () => {
+		const f = setup();
+		const queries = JSON.stringify(JSON.stringify([{ path: "file.ts", length: 300 }]));
 		expect((await f.run({ queries })).isError).toBe(true);
 		expect(f.beforeToolCall).not.toHaveBeenCalled();
 		expect(f.call).not.toHaveBeenCalled();

@@ -257,7 +257,7 @@ describe("interrupt", () => {
 					type: "agent_before_settle",
 					outcome: "completed",
 					entries: [],
-					context: { llmMessages: [] },
+					context: { llmMessages: [], contextMessages: [], pendingMessages: [] },
 					continue: false,
 				},
 				ctx,

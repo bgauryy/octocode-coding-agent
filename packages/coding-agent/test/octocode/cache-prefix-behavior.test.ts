@@ -1,6 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { getCurrentSystemMessage, getCurrentTools, type TranscriptContext } from "@octocodeai/octocode-ai";
+import {
+	fauxAssistantMessage,
+	getCurrentSystemMessage,
+	getCurrentTools,
+	type TranscriptContext,
+} from "@octocodeai/octocode-ai";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { BACKLOG_ITEM_ENV } from "@octocodeai/octocode-common/env";
 import { closeSharedAgentDb } from "../../../db/src/api.ts";
@@ -10,6 +15,7 @@ import { memoryStore } from "../../src/octocode/memory/store.ts";
 import { workspaceDb } from "../../src/storage/workspace-database.ts";
 import { captureChild } from "./agent-context/capture.ts";
 import { instructionBlocks, toolsText } from "./agent-context/fingerprint.ts";
+import { nativeCall } from "./e2e-calls.ts";
 import { disposeSessions, headless, restoreEnv, say } from "./e2e-headless.ts";
 import { approveFixtureSkillFiles } from "./guard-helpers.ts";
 import { tmp } from "./helpers.ts";
@@ -75,7 +81,7 @@ function seedBoard(env: NodeJS.ProcessEnv, cwd: string): void {
 }
 
 describe("two sessions of one repository that differ in stored state", () => {
-	it("send the same tools and cached instruction sections; memories and the backlog digest ride in the messages", async () => {
+	it("send the same tools and cached instruction sections; the backlog digest rides in the messages, and a prompt brings no memory", async () => {
 		const empty = await headless();
 		await empty.run("first", [say("one")]);
 		const seeded = await headless({
@@ -84,10 +90,9 @@ describe("two sessions of one repository that differ in stored state", () => {
 		await seeded.run("first", [say("one")]);
 		const [a, b] = [empty.contexts[0], seeded.contexts[0]];
 
-		// Not vacuous: the stored state reached the second session's model, and only through its messages.
-		expect(conversation(b)).toContain(MEMORY_TITLE);
+		// Not vacuous: the board reached the second session's model, and only through its messages.
 		expect(conversation(b)).toContain("Prefix audit open item one");
-		expect(conversation(a)).not.toContain(MEMORY_TITLE);
+		expect(conversation(b)).not.toContain(MEMORY_TITLE);
 		expect(JSON.stringify(getCurrentSystemMessage(b.messages))).not.toContain(MEMORY_TITLE);
 		expect(JSON.stringify(getCurrentSystemMessage(b.messages))).not.toContain("Prefix audit open item");
 
@@ -96,11 +101,10 @@ describe("two sessions of one repository that differ in stored state", () => {
 		expect(sectionNames(b)).toEqual(sectionNames(a));
 	});
 
-	it("a memory saved between two prompts is appended; the first request stays a prefix", async () => {
-		const s = await headless();
-		await s.run("first", [say("one")]);
-		memoryStore(s.cwd).set({ title: MEMORY_TITLE, scope: "global", pinned: true, author: "user" });
-		await s.run("second", [say("two")]);
+	it("a memory recalled at a claim is appended; the request before it stays a prefix", async () => {
+		const s = await headless({ setup: ({ root, cwd, home }) => seedBoard(sessionEnv(root, home), cwd) });
+		const claim = nativeCall("backlog", { op: "claim", id: "B1", goal: "The audit passes", why: "The user asked" });
+		await s.run("first", [() => fauxAssistantMessage([claim], { stopReason: "toolUse" }), say("one")]);
 		const [first, second] = s.contexts;
 		expect(serialized(second, first.messages.length)).toBe(serialized(first));
 		// Not vacuous: the memory is new text after the first request's messages.

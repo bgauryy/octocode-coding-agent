@@ -294,7 +294,7 @@ export class ResourceCollections {
 				promptPaths,
 				includeDefaults: false,
 			});
-			const deduped = dedupePrompts(loaded.templates);
+			const deduped = dedupePrompts(loaded.templates, (p) => metadataByPath?.get(p)?.source === "builtin");
 			promptsResult = {
 				prompts: deduped.prompts,
 				diagnostics: [...loaded.diagnostics, ...deduped.diagnostics],

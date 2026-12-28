@@ -119,7 +119,7 @@ describe("agents, hooks and plugins through discovery", () => {
 		expect(shadows).toEqual(["helper"]);
 	});
 
-	it("lists hook files of every dialect, Pi hook code as not loaded, and hookFiles reads the same list", () => {
+	it("lists supported hook files and shares the list with hookFiles", () => {
 		write(join(sandbox.home, ".claude", "settings.json"), "{}");
 		write(join(sandbox.agentDir, "hooks.json"), "{}");
 		write(join(sandbox.cwd, ".octocode", "hooks.json"), "{}");
@@ -133,9 +133,9 @@ describe("agents, hooks and plugins through discovery", () => {
 				"hooks.json|octocode|global|octocode|loaded",
 				"hooks.json|octocode|project|octocode|loaded",
 				"hooks.json|octocode|project|codex|switched-off",
-				"mine.ts|pi|global|pi|ignored-code",
 			]),
 		);
+		expect(items.some((item) => item.name === "mine.ts")).toBe(false);
 		const loaded = items
 			.filter((item) => item.loaded || item.provenance.notLoaded === "switched-off")
 			.map((item) => item.provenance.path);

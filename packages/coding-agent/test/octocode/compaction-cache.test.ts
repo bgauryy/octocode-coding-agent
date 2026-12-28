@@ -70,6 +70,7 @@ function fakeHost(models: TestModel[]) {
 		registerProvider,
 		getSettings: () => ({}),
 		getThinkingLevel: () => "off",
+		getActiveTools: () => [],
 	}) as unknown as FeatureSetup;
 	const current = { model: models[0] };
 	const usage = { percent: 12 as number | null };

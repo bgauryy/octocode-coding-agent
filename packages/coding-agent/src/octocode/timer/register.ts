@@ -14,7 +14,7 @@ import {
 } from "../../../../db/src/api.ts";
 import { BACKLOG_CHANGE_CHANNEL, type BacklogChange, type BacklogChangeNotice } from "../shared/backlog-change.ts";
 import { backlogDeps } from "./backlog-deps.ts";
-import { peerEnd } from "./peer-end.ts";
+import { peerEnd, peerKnown } from "./peer-end.ts";
 import { say } from "../shared/commands.ts";
 import { withDialog } from "../shared/locks.ts";
 import { TIMER_TYPE } from "../shared/messages.ts";
@@ -337,6 +337,7 @@ export function registerTimers(
 		deps,
 		jobs: options.jobs ?? (() => []),
 		children: () => work.background(),
+		knownAgent: (name) => peerKnown(db().db, machine().db, workspace(), name),
 		implicit: () => {
 			const children = work.background();
 			const jobs = work.all().filter((row) => row.kind === "bash");

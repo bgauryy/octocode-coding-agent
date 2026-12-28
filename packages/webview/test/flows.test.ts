@@ -442,7 +442,7 @@ it("opens the terminal view from the header and follows a run from thinking to a
 	});
 	(await app.findButton("Terminal")).click();
 	await vi.waitFor(() => expect(app.dom.window.location.hash).toBe("#activity?mode=terminal"));
-	await vi.waitFor(() => expect(document.querySelector(".run-indicator")?.textContent).toContain("Thinking"));
+	await vi.waitFor(() => expect(document.querySelector(".run-indicator")?.textContent).toContain("Working"));
 	expect(app.screen.getByText("No commands yet")).toBeTruthy();
 	// The host sends no text with tool.started; progress carries partial output and completion the final output.
 	emit(1, { type: "event", event: { type: "tool.started", toolCallId: "t1", toolName: "bash" } });
@@ -465,7 +465,7 @@ it("opens the terminal view from the header and follows a run from thinking to a
 	await vi.waitFor(() => expect(document.querySelector(".run-indicator")?.textContent).toContain("Writing response"));
 	(await app.findButton("Feed")).click();
 	// Thinking lasts until the first visible text (the delta at 5s), not until the empty message opened.
-	await vi.waitFor(() => expect(document.body.textContent).toContain("Thought for 5s"));
+	await vi.waitFor(() => expect(document.body.textContent).toContain("First response in 5s"));
 	expect(app.dom.window.location.hash).toBe("#activity");
 });
 

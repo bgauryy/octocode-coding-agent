@@ -1,6 +1,6 @@
 import path from "node:path";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import { type AgentDb, guard, meta, type ReviewRow } from "../../../../db/src/api.ts";
+import { type AgentDb, guard, meta, type ReviewRow, transactionWhenReady } from "../../../../db/src/api.ts";
 import { sharedAgentDb } from "../../storage/database.ts";
 import { isUnderPath } from "@octocodeai/octocode-common/paths";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
@@ -146,6 +146,10 @@ export function gate(
 		};
 	}
 }
+
+/** Runs `work` (`decide`, `forget`) as one transaction, waiting while another session writes the database. */
+export const whenGuardReady = <T>(options: GuardOptions, work: () => T): Promise<T> =>
+	transactionWhenReady(guardDb(options), work);
 
 /** Why a decision was refused: the item cannot be approved as it is. */
 export class ReviewRefusedError extends Error {}

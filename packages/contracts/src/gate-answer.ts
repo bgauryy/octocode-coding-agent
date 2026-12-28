@@ -55,7 +55,7 @@ export const ShellDetailSchema = Type.Object(
 		action: Type.String(),
 		/** The command is destructive (with `shell.unsandboxed` both ask). */
 		destructive: Type.Boolean(),
-		/** Classes the targets add (`file.outside`, `read.outside`), after the source policy's allowances. */
+		/** Classes the command adds (`shell.catastrophic`, `shell.publish`), and its targets (`file.outside`, `read.outside`) after the source policy's allowances. */
 		classes: Type.Array(Type.String()),
 		/** The classes of `classes` that ask in the question's mode: they join the dialog. */
 		asks: Type.Array(Type.String()),

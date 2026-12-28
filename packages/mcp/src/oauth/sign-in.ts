@@ -19,7 +19,6 @@ import {
 	createProvider,
 	type McpOAuthSettings,
 	mergeScopes,
-	registeredRedirectUrls,
 	timedFetch,
 } from "./shared.ts";
 
@@ -90,13 +89,7 @@ async function waitForAuthorizationResponse(
 	}
 }
 
-/** Listen on `port`, or on a free port when it is taken and not `required`. */
-async function listenForCallback(
-	settings: CallbackSettings,
-	extraPaths: string[],
-	port: number | undefined,
-	required: boolean,
-): Promise<OAuthCallbackServer> {
+async function listenForCallback(settings: CallbackSettings, extraPaths: string[]): Promise<OAuthCallbackServer> {
 	const options = {
 		host: settings.host,
 		redirectHost: settings.redirectHost,
@@ -107,12 +100,7 @@ async function listenForCallback(
 				? oauthSuccessHtml("Signed in to the MCP server. You may now close this page.")
 				: oauthErrorHtml(page.message, page.details),
 	};
-	try {
-		return await OAuthCallbackServer.listen({ ...options, port: port ?? 0 });
-	} catch (error) {
-		if (required || port === undefined) throw error;
-		return OAuthCallbackServer.listen(options);
-	}
+	return OAuthCallbackServer.listen({ ...options, port: settings.port ?? 0 });
 }
 
 /**
@@ -133,17 +121,12 @@ export async function signInMcpServer(options: {
 	const stored = await store.load();
 	const stepUp = options.challenge?.error === "insufficient_scope";
 	const callbackOptions = callbackSettings(settings);
-	// Reuse the port of the registered redirect URI so the registered client stays valid.
-	const registered = registeredRedirectUrls(stored?.clientInformation)[0];
-	const preferredPort =
-		callbackOptions.port ?? (registered ? Number(new URL(registered).port) || undefined : undefined);
 	const cimd = settings.clientRegistration === "cimd";
+	if (!settings.clientId && !cimd) throw new Error("Configure oauth.clientId or set oauth.clientRegistration to cimd.");
 	const callback = await listenForCallback(
 		callbackOptions,
 		// The redirect URI of a server-specific Client ID Metadata Document.
 		cimd ? [`${CALLBACK_PATH}/${callbackId(serverUrl)}`] : [],
-		preferredPort,
-		callbackOptions.port !== undefined,
 	);
 	const redirectUrl = callbackOptions.fixedRedirectUrl ?? callback.redirectUrl;
 	try {
@@ -151,13 +134,9 @@ export async function signInMcpServer(options: {
 			const next: McpOAuthState = { ...stored };
 			// Every sign-in gets a fresh `state` parameter.
 			delete next.oauthState;
-			// A registered client cannot use another redirect URI, and its tokens belong to it. A Client ID
-			// Metadata Document is not stored, so with one, a stored client was registered before and is replaced.
-			const keepClient =
-				settings.clientId ||
-				(cimd ? !stored.clientInformation : registeredRedirectUrls(stored.clientInformation).includes(redirectUrl));
-			if (!keepClient) {
-				delete next.clientInformation;
+			// An existing grant belongs to the client that obtained it.
+			if (stored.clientId !== settings.clientId || "clientInformation" in stored) {
+				if ("clientInformation" in next) delete next.clientInformation;
 				delete next.tokens;
 				delete next.tokensExpireAt;
 			}

@@ -1,4 +1,5 @@
-import { join, resolve } from "node:path";
+import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
+import { join } from "node:path";
 import { dirsToRepoOrFsRoot } from "../../../utils/repo-dirs.ts";
 import { listsProject, skillItemsIn, withinTrust } from "../sources.ts";
 import type { ConfigItem, DiscoverInput } from "../types.ts";
@@ -16,7 +17,7 @@ function skills(input: DiscoverInput): ConfigItem[] {
 		? dirsToRepoOrFsRoot(input.cwd)
 				.filter((dir) => withinTrust(input, dir))
 				.map((dir) => join(dir, ".agents", "skills"))
-				.filter((dir) => resolve(dir) !== resolve(user))
+				.filter((dir) => canonicalPath(dir) !== canonicalPath(user))
 		: [];
 	const root = { product: "octocode", vendor: "agents", origin: "agents" } as const;
 	return [

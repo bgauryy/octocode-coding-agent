@@ -12,16 +12,6 @@ export type { AskView };
 const RECOMMENDED = /\s*\(recommended\)\s*$/i;
 export const isRecommended = (label: string): boolean => RECOMMENDED.test(label);
 
-/** The label as a person reads it: without the `(Recommended)` suffix, which the ★ stands for. */
-const plainLabel = (label: string): string => label.replace(RECOMMENDED, "");
-
-/** The countdown line a card shows: what is taken when the time runs out, and in how many seconds. */
-export const countdownText = (labels: readonly string[], seconds: number): string =>
-	`auto: ${labels.map(plainLabel).join(", ")} in ${Math.max(0, seconds)}s`;
-
-/** Body lines a collapsible body shows until expanded. */
-export const PREVIEW_LINES = 3;
-
 const fallbackOptionId = (index: number): string => String(index + 1);
 
 const clampPositiveInt = (value: number, max: number): number | undefined =>

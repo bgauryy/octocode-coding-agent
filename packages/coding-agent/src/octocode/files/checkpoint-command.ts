@@ -39,7 +39,7 @@ function parentSessionFile(
 
 const MAX_PREVIEW_FILES = 8;
 
-export type RewindFileAction = "restored" | "removed";
+type RewindFileAction = "restored" | "removed";
 
 export interface RewindPreviewItem {
 	path: string;

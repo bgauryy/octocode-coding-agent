@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 /** The folders of `native/` that hold prompt Markdown (`PROMPT_FOLDERS` in `src/core/prompt-template.ts`). */
 const PROMPT_FOLDERS = ["prompts", "tools", "hooks", "agents"];
 /** Copied whole. */
-const WHOLE_FOLDERS = ["skills"];
+const WHOLE_FOLDERS = ["skills", "prompt-templates"];
 /** Folders under `prompts/` written for readers, never read at runtime. */
 const READER_FOLDERS = new Set(["final"]);
 

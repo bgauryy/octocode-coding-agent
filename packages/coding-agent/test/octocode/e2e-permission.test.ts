@@ -175,9 +175,10 @@ describe("permission modes in a headless run", () => {
 	}, 60_000);
 
 	// `mkfs.zzz` matches the catastrophic patterns and is not an installed command: the shell reports it missing and nothing is formatted.
-	const DESTRUCTIVE = "rm app.ts; mkfs.zzz /dev/null";
+	const CATASTROPHIC = "rm app.ts; mkfs.zzz /dev/null";
+	const DESTRUCTIVE = "rm app.ts; git reset --hard";
 
-	it("runs a catastrophic command in full, audited as shell.destructive, and keeps in-repo work unasked", async () => {
+	it("runs a merely destructive command in full, audited as shell.destructive, and keeps in-repo work unasked", async () => {
 		const { cwd, run, session } = await headless({ OCTOCODE_PERMISSION: "full" });
 		const [, after] = await run("go", [
 			calls(
@@ -208,12 +209,21 @@ describe("permission modes in a headless run", () => {
 		);
 	}, 60_000);
 
-	it("refuses a catastrophic command in workspace with no one to ask, and runs none of it", async () => {
-		const { cwd, run } = await headless({ OCTOCODE_PERMISSION: "workspace" });
-		const [, after] = await run("go", [calls(nativeCall("bash", { command: DESTRUCTIVE })), say("blocked")]);
+	it("refuses a catastrophic command in full with no one to ask, and runs none of it", async () => {
+		const { cwd, run } = await headless({ OCTOCODE_PERMISSION: "full" });
+		const [, after] = await run("go", [calls(nativeCall("bash", { command: CATASTROPHIC })), say("blocked")]);
 		expect(after[0].isError).toBe(true);
 		expect(after[0].text.startsWith(NEEDS_APPROVAL)).toBe(true);
-		expect(after[0].text).toContain("start Octocode with --permission-mode full");
+		expect(after[0].text).toContain("start Octocode with --dangerously-skip-permissions");
+		expect(fs.existsSync(path.join(cwd, "app.ts"))).toBe(true);
+	}, 60_000);
+
+	it("refuses a catastrophic command in workspace with no one to ask, and runs none of it", async () => {
+		const { cwd, run } = await headless({ OCTOCODE_PERMISSION: "workspace" });
+		const [, after] = await run("go", [calls(nativeCall("bash", { command: CATASTROPHIC })), say("blocked")]);
+		expect(after[0].isError).toBe(true);
+		expect(after[0].text.startsWith(NEEDS_APPROVAL)).toBe(true);
+		expect(after[0].text).toContain("start Octocode with --dangerously-skip-permissions");
 		expect(fs.existsSync(path.join(cwd, "app.ts"))).toBe(true);
 	}, 60_000);
 

@@ -58,6 +58,10 @@ export interface PaceSlot {
 
 const NO_SLOT: PaceSlot = { waitedMs: 0, release: () => {} };
 
+/** How long a claim retries against a write lock held by another process before it paces in memory, and the pause between tries. */
+const BUSY_CLAIM_MS = 2000;
+const BUSY_RETRY_MS = 5;
+
 export class RequestPacer {
 	private store: PacingStore | undefined;
 	private memory: PacingStore | undefined;
@@ -82,12 +86,13 @@ export class RequestPacer {
 	}
 
 	/** Runs `use` on the shared store; a transient SQLITE_BUSY falls back for that call, a broken store permanently, warning once. */
-	private onStore<T>(use: (store: PacingStore) => T): T {
+	private onStore<T>(use: (store: PacingStore) => T, onBusy?: () => T): T {
 		if (!this.degraded) {
 			try {
 				this.store ??= this.openStore();
 				return use(this.store);
 			} catch (error) {
+				if (isBusy(error) && onBusy) return onBusy();
 				if (!isBusy(error)) this.degraded = true;
 				if (!this.warned) {
 					this.warned = true;
@@ -117,6 +122,7 @@ export class RequestPacer {
 		const maxWaitMs = options.maxRetryDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS;
 		const started = this.now();
 		let waiting = false;
+		let busySince: number | undefined;
 		try {
 			for (;;) {
 				options.signal?.throwIfAborted();
@@ -126,7 +132,19 @@ export class RequestPacer {
 				const learned = !options.explicit ? hints.learnedRpm : undefined;
 				const limit = learned === undefined ? rpm : Math.min(learned, rpm);
 				const pace = this.paceFor(key, limit, hints.spreadMs);
-				const claim = this.onStore((store) => store.claim({ key, now, ...pace, background }));
+				// A claim another process's write lock keeps out waits a moment and asks again: the memory fallback would
+				// admit it outside the budget the processes share. Only a lock that outlasts BUSY_CLAIM_MS falls back.
+				const busyFor = now - (busySince ?? now);
+				const claim = this.onStore(
+					(store) => store.claim({ key, now, ...pace, background }),
+					busyFor < BUSY_CLAIM_MS ? () => undefined : undefined,
+				);
+				if (claim === undefined) {
+					busySince ??= now;
+					await sleepUnlessAborted(BUSY_RETRY_MS, options.signal, createAbortError);
+					continue;
+				}
+				busySince = undefined;
 				if (claim.admitted) {
 					let given = false;
 					return {

@@ -74,6 +74,7 @@ describe("declarations", () => {
 			"note",
 			"size",
 			"steps",
+			"completion",
 		]);
 		for (const [name, field] of Object.entries(fields)) {
 			expect(field.type ?? field.anyOf, name).toBeDefined();

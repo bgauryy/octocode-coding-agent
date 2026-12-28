@@ -8,6 +8,7 @@ import { memoryStore, MemoryStore } from "../../src/octocode/memory/store.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
 import { fakeCtx, fakePermission, fakeHost } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
+import { addItem, claimSetup, claimWorkspace, dropClaimWorkspace } from "./memory-claim-helpers.ts";
 
 afterEach(() => {
 	closeSharedAgentDb();
@@ -97,44 +98,32 @@ describe("memory retrieval and write boundaries", () => {
 	});
 
 	it("warns once per failed session, and warns again after recovery", async () => {
-		const root = tmp();
-		const broken = path.join(root, "broken.db");
-		fs.writeFileSync(broken, "not sqlite");
-		const env = { OCTOCODE_AGENT_DB: broken, OCTOCODE_MEMORY_AUTO: "1" };
-		const fake = fakeHost();
-		registerMemory(fake.api, { commands: new Subcommands(), isSubagent: false, permission: fakePermission(), env });
-		const ctx = fakeCtx({ cwd: root });
-		Object.assign(ctx.sessionManager, { getBranch: () => [] });
-		for (let i = 0; i < 2; i++)
-			expect(
-				await fake.fire(
-					"before_agent_start",
-					{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: "test" },
-					ctx,
-				),
-			).toBeUndefined();
-		expect(ctx.ui.notes).toHaveLength(1);
-		expect(ctx.ui.notes[0]).toMatchObject({
-			message: expect.stringContaining("Memory injection failed"),
-			type: "warning",
-		});
-		env.OCTOCODE_AGENT_DB = path.join(root, "valid.db");
-		expect(
-			await fake.fire(
-				"before_agent_start",
-				{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: "test" },
-				ctx,
-			),
-		).toBeUndefined();
-		env.OCTOCODE_AGENT_DB = broken;
-		expect(
-			await fake.fire(
-				"before_agent_start",
-				{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: "test" },
-				ctx,
-			),
-		).toBeUndefined();
-		expect(ctx.ui.notes).toHaveLength(2);
+		const workspace = claimWorkspace("octo-boundaries-");
+		try {
+			const broken = path.join(workspace.root, "broken.db");
+			const valid = path.join(workspace.root, "valid.db");
+			fs.writeFileSync(broken, "not sqlite");
+			// The backlog reads the process environment and keeps its item in the valid file; only the memory store reads the
+			// environment handed to the feature, which this test breaks and mends.
+			vi.stubEnv("OCTOCODE_AGENT_DB", valid);
+			const { ctx, claim, env } = claimSetup(workspace.cwd, {
+				env: { OCTOCODE_AGENT_DB: broken, OCTOCODE_MEMORY_AUTO: "1" },
+			});
+			const ref = addItem(ctx, { title: "Exports", goal: "Fix the parquet exporter" });
+			for (let i = 0; i < 2; i++) expect(await claim(ref)).toBeUndefined();
+			expect(ctx.ui.notes).toHaveLength(1);
+			expect(ctx.ui.notes[0]).toMatchObject({
+				message: expect.stringContaining("Memory recall failed"),
+				type: "warning",
+			});
+			env.OCTOCODE_AGENT_DB = valid;
+			expect(await claim(ref)).toBeUndefined();
+			env.OCTOCODE_AGENT_DB = broken;
+			expect(await claim(ref)).toBeUndefined();
+			expect(ctx.ui.notes).toHaveLength(2);
+		} finally {
+			dropClaimWorkspace(workspace);
+		}
 	});
 });
 

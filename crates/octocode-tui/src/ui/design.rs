@@ -7,7 +7,7 @@
 //!   surfaces degrade to `Color::Reset` and selection falls back to `Modifier::REVERSED` ([`selected_row_style`]).
 //! - **Text & Muted**: `Text` (primary prose), `UserMessageText`, `CustomMessageText`, `Muted` (secondary copy,
 //!   captions, summaries), `Dim` (timestamps, chrome separators, hints; carries `Modifier::DIM` without colour).
-//! - **Accent & Brand**: `Accent` (interactive focus, running lights), `BrandStart` → `BrandMid` → `BrandEnd` +
+//! - **Accent & Brand**: `Accent` (interactive focus and choices), `BrandStart` → `BrandMid` → `BrandEnd` +
 //!   `BrandGlow` (OKLCH ramp for wordmark and cosine-eased loaders), `BashMode`, `ThinkingOff..ThinkingXhigh`.
 //! - **Borders**: `Border` ( subtle rules/ dividers), `BorderAccent` (user rail, active frame), `BorderMuted` (idle
 //!   editor/modal chrome).
@@ -24,7 +24,7 @@
 //!   with the brand ramp), and running subagent rows step smooth Braille when focused; reduced motion or an unfocused
 //!   terminal holds the still running light `◐`, ASCII uses `| / - \`.
 //! - **Marks** come from the state table (`theme/state.rs`), never literals, and take [`state_token`]:
-//!   `✓` Done in `Success` (label `Dim`), `◐` Running in `Accent` (label `Text`; `●` is Done's light, not
+//!   `✓` Done in `Success` (label `Dim`), `◐` Running in `Running` (label `Text`; `●` is Done's light, not
 //!   Running's), `◇` Waiting in `Warning`, `✗` Failed in `Error`, `⊘` Stopped in `Muted` (label `Muted`), `○`
 //!   Pending in `Dim`. Rows and footers draw the *light*; finished results and checklist rows the *outcome* mark.
 //! - Subagents appear once in the `octocode-agents` widget below the editor (`├─`/`└─` tree, `model:effort` badge, and
@@ -52,7 +52,7 @@ use ratatui::widgets::{Block, Borders};
 
 use crate::protocol::{StatusTone, Tone, UiState};
 use crate::theme::color_mode::ColorMode;
-use crate::theme::effects::{self, LightOptions};
+use crate::theme::effects::{self, LightOptions, state_token};
 use crate::theme::{Theme, Token, glyphs};
 
 /// Shared by messages, reports, tools and their animation-only updates. Shrink
@@ -70,7 +70,7 @@ pub fn output_pad(ctx: &super::component::Ctx<'_>, width: u16) -> u16 {
 pub fn item_mark(theme: &Theme, state: &UiState) -> Span<'static> {
     Span::styled(
         format!("{} ", glyphs::state_glyph(state)),
-        theme.style(effects::state_token(state)),
+        theme.style(state_token(state)),
     )
 }
 
@@ -100,15 +100,6 @@ pub fn panel_budget(available: u16, editor: u16, popup: u16, working: u16, queue
 // ---------------------------------------------------------------------------------------------------------------
 // State lights & semantic tones
 // ---------------------------------------------------------------------------------------------------------------
-
-/// The one semantic colour token for a run state across every surface:
-/// - `Pending` / unknown → `Dim`
-/// - `Running` → `Accent`, `Done` → `Success`
-/// - `Waiting` → `Warning` (the attention hue)
-/// - `Failed` → `Error`, `Stopped` → `Muted`
-pub fn state_token(state: &UiState) -> Token {
-    effects::state_token(state)
-}
 
 /// The state light span (`○ ◐ ◇ ● ✗ ⊘` in Unicode, `o * ? + x #` in ASCII); a running light steps the phase circle,
 /// a fresh done light settles (`effects::light_style`). The one light of footer, tool, agent, work and page rows.
@@ -150,6 +141,7 @@ pub fn state_light_frame_in(state: &UiState, options: LightOptions) -> Option<Du
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToneKey {
     Accent,
+    Running,
     Muted,
     Dim,
     Text,
@@ -159,10 +151,11 @@ pub enum ToneKey {
 }
 
 impl ToneKey {
-    /// The tone a wire word names (`"accent"`, `"muted"`, `"dim"`, `"text"`, `"success"`, `"warning"`, `"error"`).
+    /// The tone a wire word names (`"accent"`, `"running"`, `"muted"`, `"dim"`, `"text"`, `"success"`, `"warning"`, `"error"`).
     pub fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "accent" => Self::Accent,
+            "running" => Self::Running,
             "muted" => Self::Muted,
             "dim" => Self::Dim,
             "text" => Self::Text,
@@ -176,6 +169,7 @@ impl ToneKey {
     pub const fn token(self) -> Token {
         match self {
             Self::Accent => Token::Accent,
+            Self::Running => Token::Running,
             Self::Muted => Token::Muted,
             Self::Dim => Token::Dim,
             Self::Text => Token::Text,
@@ -255,22 +249,69 @@ pub mod space {
     /// Continuation and nested content.
     pub const INDENT: usize = 2;
 
-    /// The `⎿` gutter that leads an outcome row: `INDENT` spaces, the glyph set's gutter mark, `INDENT` spaces
-    /// (`  ⎿  `, ASCII `  |  `).
+    /// The `⎿` gutter that leads an outcome row: `INDENT` spaces, the glyph set's gutter mark, one space
+    /// (`  ⎿ `, ASCII `  | `).
+    ///
+    /// With one space after the glyph, so a card's result, its output and its reason all start in one column.
     pub fn gutter() -> String {
         let pad = " ".repeat(INDENT);
-        format!("{pad}{}{pad}", crate::theme::glyphs::set().gutter)
+        format!("{pad}{} ", crate::theme::glyphs::set().gutter)
     }
 
     /// Display columns of [`gutter`], measured from the glyph, never its byte length.
     pub fn gutter_width() -> usize {
-        2 * INDENT + crate::text::str_width(crate::theme::glyphs::set().gutter)
+        INDENT + 1 + crate::text::str_width(crate::theme::glyphs::set().gutter)
     }
 
     /// Blank lead as wide as [`gutter`]: output and continuation rows hang under the outcome row.
     pub fn hang() -> String {
         " ".repeat(gutter_width())
     }
+}
+
+/// `left`, then `right` flush at column `width`, at least [`space::GAP`] cells after it. `left` must already be cut to
+/// [`beside`] cells; `right` stays the last span, so a clock can be repainted alone.
+pub fn right_column(
+    mut left: Vec<Span<'static>>,
+    right: Span<'static>,
+    width: usize,
+) -> Vec<Span<'static>> {
+    let used: usize = left
+        .iter()
+        .chain(std::iter::once(&right))
+        .map(|span| crate::text::str_width(&span.content))
+        .sum();
+    left.push(Span::raw(
+        " ".repeat(width.saturating_sub(used).max(space::GAP)),
+    ));
+    left.push(right);
+    left
+}
+
+/// `left` with its dim `time` in the right column. The time follows the words instead for a screen reader, which would
+/// read the padding, and where `left` fills or wraps past the row.
+pub fn with_time(
+    ctx: &super::component::Ctx<'_>,
+    mut left: Vec<Span<'static>>,
+    time: Option<&str>,
+    width: usize,
+) -> Vec<Span<'static>> {
+    let Some(time) = time else { return left };
+    let style = ctx.theme.style(Token::Dim);
+    let used: usize = left
+        .iter()
+        .map(|span| crate::text::str_width(&span.content))
+        .sum();
+    if ctx.screen_reader || used > beside(time, width) {
+        left.push(Span::styled(format!("{}{time}", glyphs::set().sep), style));
+        return left;
+    }
+    right_column(left, Span::styled(time.to_string(), style), width)
+}
+
+/// The cells [`right_column`] leaves for its left side.
+pub fn beside(right: &str, width: usize) -> usize {
+    width.saturating_sub(crate::text::str_width(right) + space::GAP)
 }
 
 /// What a diff line is, independent of colour: the one place a diff role picks its token.
@@ -414,9 +455,9 @@ pub fn selected_row_style(theme: &Theme) -> Style {
     }
 }
 
-/// Shared `BrandRamp` cosine-eased loader glyph + trailing space (`None` for screen readers; still `◐ ` in `Accent`
-/// when reduced motion is active).
-pub fn brand_loader_span(
+/// Shared loader glyph + trailing space in `Running` (`None` for screen readers; still `◐ ` when reduced motion is
+/// active).
+pub fn loader_span(
     ctx: &crate::ui::component::Ctx<'_>,
     family: glyphs::Family,
 ) -> Option<Span<'static>> {
@@ -426,7 +467,7 @@ pub fn brand_loader_span(
     if !crate::ui::accessibility::motion_allowed(ctx) {
         return Some(Span::styled(
             format!("{} ", glyphs::set().light(&UiState::Running)),
-            ctx.theme.style(Token::Accent),
+            ctx.theme.style(Token::Running),
         ));
     }
     let set = glyphs::set();
@@ -438,13 +479,13 @@ pub fn brand_loader_span(
     let index = (ctx.wall_ms.max(0.0) / every) as usize % frames.len();
     Some(Span::styled(
         format!("{} ", frames[index]),
-        ctx.theme.brand_spinner_style(index, frames.len()),
+        ctx.theme.style(Token::Running),
     ))
 }
 
-/// Next frame wakeup for [`brand_loader_span`]: slows to `UNFOCUSED_DECOR` (500ms) when unfocused, `None` when motion
+/// Next frame wakeup for [`loader_span`]: slows to `UNFOCUSED_DECOR` (500ms) when unfocused, `None` when motion
 /// is off or under a screen reader.
-pub fn brand_loader_frame_in(
+pub fn loader_frame_in(
     ctx: &crate::ui::component::Ctx<'_>,
     family: glyphs::Family,
 ) -> Option<Duration> {
@@ -455,7 +496,7 @@ pub fn brand_loader_frame_in(
     Some(glyphs::next_step(ctx.wall_ms.max(0.0), every))
 }
 
-/// Indented modal/list loading row (`  ⠋ Loading…`) using [`brand_loader_span`] and `Token::Muted` text.
+/// Indented modal/list loading row (`  ⠋ Loading…`) using [`loader_span`] and `Token::Muted` text.
 pub fn loading_line(
     ctx: &crate::ui::component::Ctx<'_>,
     indent: usize,
@@ -465,7 +506,7 @@ pub fn loading_line(
     if indent > 0 {
         spans.push(Span::raw(" ".repeat(indent)));
     }
-    if let Some(loader) = brand_loader_span(ctx, glyphs::Family::Braille) {
+    if let Some(loader) = loader_span(ctx, glyphs::Family::Braille) {
         spans.push(loader);
     }
     spans.push(Span::styled(
@@ -482,7 +523,7 @@ mod tests {
     #[test]
     fn state_token_is_consistent_for_all_six_states() {
         assert_eq!(state_token(&UiState::Pending), Token::Dim);
-        assert_eq!(state_token(&UiState::Running), Token::Accent);
+        assert_eq!(state_token(&UiState::Running), Token::Running);
         assert_eq!(state_token(&UiState::Waiting), Token::Warning);
         assert_eq!(state_token(&UiState::Done), Token::Success);
         assert_eq!(state_token(&UiState::Failed), Token::Error);
@@ -490,10 +531,30 @@ mod tests {
     }
 
     #[test]
+    fn a_checklist_mark_follows_the_state_table() {
+        let theme = Theme::octocode_dark(ColorMode::TrueColor);
+        for state in [
+            UiState::Pending,
+            UiState::Running,
+            UiState::Waiting,
+            UiState::Done,
+            UiState::Failed,
+            UiState::Stopped,
+            UiState::Other("unknown".to_string()),
+        ] {
+            let row = crate::theme::state::spec(&state);
+            let mark = item_mark(&theme, &state);
+            assert_eq!(mark.content.trim_end(), row.outcome, "{state:?}");
+            assert_eq!(mark.style, theme.style(row.token), "{state:?}");
+        }
+    }
+
+    #[test]
     fn every_tone_source_resolves_through_one_table() {
         assert_eq!(tone_token(Some("error"), Token::Muted), Token::Error);
         assert_eq!(tone_token(Some("success"), Token::Muted), Token::Success);
         assert_eq!(tone_token(Some("text"), Token::Muted), Token::Text);
+        assert_eq!(tone_token(Some("running"), Token::Muted), Token::Running);
         assert_eq!(tone_token(Some("bogus"), Token::Muted), Token::Muted);
         assert_eq!(tone_token(None::<&str>, Token::Accent), Token::Accent);
         assert_eq!(tone_token(Some(&Tone::Error), Token::Accent), Token::Error);

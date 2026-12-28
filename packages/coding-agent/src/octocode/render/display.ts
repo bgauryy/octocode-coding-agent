@@ -1,3 +1,4 @@
+import { visibleToolResult } from "../../core/visible-tool-result.ts";
 import type { ToolDisplay, ToolDisplayBlock } from "@octocodeai/octocode-contracts";
 import type { ToolDisplayInput } from "../../core/features/types.ts";
 
@@ -6,7 +7,7 @@ import type { ToolDisplayInput } from "../../core/features/types.ts";
  * is accepted, since a stream's partial result is untyped: one without a content array has no text.
  */
 export function displayText(result: unknown): string {
-	const content = result && typeof result === "object" && "content" in result ? result.content : undefined;
+	const { content } = visibleToolResult(result);
 	return Array.isArray(content)
 		? content
 				.flatMap((block) => (block?.type === "text" && typeof block.text === "string" ? [block.text] : []))

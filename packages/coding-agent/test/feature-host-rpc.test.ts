@@ -74,7 +74,7 @@ describe("native features over RPC", () => {
 		await rpc.start();
 		expect(await rpc.getState()).toHaveProperty("sessionId");
 		expect(await commandNames(rpc)).toContain("permissions");
-		expect(rpc.getStderr()).toContain('Setting "extensions" is ignored');
+		expect(rpc.getStderr()).toContain("1 ignored key (extensions)");
 		expect(existsSync(ran), "the module was never imported").toBe(false);
 	}, 90_000);
 

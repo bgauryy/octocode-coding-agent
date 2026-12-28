@@ -16,7 +16,7 @@ See [Hooks](hooks.md) for discovery, trust, the input each event receives and th
 |---|---|---|---|---|
 | `PreToolUse` | `command` | `command`, `http`, `prompt`, `mcp_tool` | `command`, `mcp_tool` | Denies calls, supplies context and applies supported source-profile rewrites before normal permission checks. |
 | `PermissionRequest` | — | `command`, `http`, `prompt`, `mcp_tool` | `command`, `mcp_tool` | Allows or denies an approval that would otherwise be asked; an allow lasts for that request. |
-| `PostToolUse` | `command` | `command`, `http`, `prompt`, `mcp_tool` | `command`, `mcp_tool` | Native/Claude append feedback; Codex can replace results. Successful file queries are handled individually. |
+| `PostToolUse` | `command` | `command`, `http`, `prompt`, `mcp_tool` | `command`, `mcp_tool` | Native/Claude append feedback; Codex can replace results; Claude can replace a one-target result with `updatedToolOutput`. Successful file queries are handled individually. |
 | `PostToolUseFailure` | — | `command`, `http`, `prompt`, `mcp_tool` | — | Observes failures and can add context. |
 | `PostToolBatch` | — | `command`, `http`, `prompt`, `mcp_tool` (no matcher) | — | Observes the completed batch once; blocking prevents the next model request. |
 | `SessionStart` | `command` | `command`, `mcp_tool` | `command`, `mcp_tool` | Supplies context for the next prompt, including after compaction. |
@@ -38,6 +38,8 @@ See [Hooks](hooks.md) for discovery, trust, the input each event receives and th
 | `StopFailure` | — | `command`, `http`, `mcp_tool` | — | Observes final error settlement; output cannot control the run. |
 | `Notification` | `command` | `command`, `http`, `mcp_tool` | — | Background observer; cannot block. Explicit Claude `async: true` can defer context. |
 | `PathChanged` | `command` | — | — | Background observer: a path the session reserved or holds through an item, or one beside or imported by it, changed under another agent, the user or another process; cannot block. |
+| `PermissionDenied` | `command` | `command`, `http`, `mcp_tool` | — | Observes a tool call the permission system refused, once per refusal: the matcher is the tool name; the input carries `tool_name`, `tool_input`, `tool_use_id` and the `reason`. Runs in the background; it cannot allow the call, ask for a retry or change the refusal. |
+| `ConfigChange` | `command` | `command`, `http`, `mcp_tool` | — | Observes a settings file this session just saved, after the write succeeded: the matcher is the `source` (`user_settings` or `project_settings`); the input carries `source` and `file_path`, never a value. Runs in the background; it cannot block or delay the change, and a settings change made while a ConfigChange hook runs fires no further ConfigChange hook. |
 | `PreMessageSend` | `command` | — | — | Octocode message gate; can deny or ask before sending. |
 | `PostMessageReceive` | `command` | — | — | Observes delivery; cannot rewrite messages or request a reply. |
 
@@ -63,6 +65,8 @@ Native input carries no host metadata. Source profiles add these fields when the
 | `Stop` | `permission_mode`, `agent` | `model`, `permission_mode`, `turn_id` |
 | `StopFailure` | `permission_mode`, `agent` | — |
 | `Notification` | `permission_mode`, `agent` | — |
+| `PermissionDenied` | `permission_mode`, `agent` | — |
+| `ConfigChange` | `permission_mode`, `agent` | — |
 
 ## Command handler fields
 
@@ -76,6 +80,6 @@ Other fields reject the handler with a diagnostic in `/harness hooks`. No timeou
 
 These events are documented by the upstream host but not implemented in Octocode yet. A hook file that declares one is loaded without it, and `/harness hooks` reports it as not implemented.
 
-- **Claude Code**: `Setup`, `UserPromptExpansion`, `PermissionDenied`, `MessageDisplay`, `TeammateIdle`, `InstructionsLoaded`, `ConfigChange`, `CwdChanged`, `DirectoryAdded`, `FileChanged`, `WorktreeCreate`, `WorktreeRemove`, `PreModelSwitch`, `PostModelSwitch`, `Elicitation`, `ElicitationResult`.
+- **Claude Code**: `Setup`, `UserPromptExpansion`, `MessageDisplay`, `TeammateIdle`, `InstructionsLoaded`, `CwdChanged`, `DirectoryAdded`, `FileChanged`, `WorktreeCreate`, `WorktreeRemove`, `PreModelSwitch`, `PostModelSwitch`, `Elicitation`, `ElicitationResult`.
 
 - **Codex**: `PreModelRequest`, `PostModelRequest` (in Codex source, not yet in its documentation).

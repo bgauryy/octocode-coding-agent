@@ -40,6 +40,7 @@ export interface FlowRun {
 	home: string;
 	/** Whether `file` (absolute, or relative to the workspace) exists and contains `marker`; read before the home is removed. */
 	saved: Map<string, string>;
+	resumed?: ResumedRun;
 }
 
 export interface FlowOptions {
@@ -54,6 +55,22 @@ export interface FlowOptions {
 	mcpMocks?: { name: string; listen(): Promise<string> }[];
 	/** Paths named in tool results to read back before the run's home is removed. */
 	keep?: (requests: CapturedRequest[]) => string[];
+	/**
+	 * Saves the session and, once the run ends, resumes it in the same workspace and home with these turns (the last as
+	 * the prompt). The result is `FlowRun.resumed`.
+	 */
+	resume?: string[];
+}
+
+/** The session id a flow with `resume` saves under. */
+const RESUMED_SESSION = "context-flow";
+
+/** What a resumed run did: only the requests and events it added. */
+export interface ResumedRun {
+	requests: CapturedRequest[];
+	events: Record<string, unknown>[];
+	exitCode: number | null;
+	stderr: string;
 }
 
 /** One `--mode json` run: the turns before the last go as extra arguments, the last as the prompt. */
@@ -74,10 +91,13 @@ export async function runFlow(
 				mcpServers[name] = { url, headers: { "x-testkit-agent": "main", "x-testkit-span": "main" }, roles };
 			writeFileSync(join(home.home, "mcp.json"), JSON.stringify({ mcpServers }));
 		}
+		const flags = opts.resume
+			? [...FLAGS.filter((flag) => flag !== "--no-session"), "--session-id", RESUMED_SESSION]
+			: FLAGS;
 		const run = await runOctocodeAgent({
 			keep: true,
 			gatewayUrl: gw.url,
-			args: [...FLAGS, ...opts.turns.slice(0, -1)],
+			args: [...flags, ...opts.turns.slice(0, -1)],
 			prompt: opts.turns.at(-1) ?? "",
 			files: opts.files,
 			env: { OCTOCODE_HOME: home.home },
@@ -85,7 +105,25 @@ export async function runFlow(
 		});
 		const requests = [...gw.trace.requests];
 		const saved = new Map<string, string>();
+		let resumed: ResumedRun | undefined;
 		try {
+			if (opts.resume) {
+				const before = gw.trace.requests.length;
+				const again = await runOctocodeAgent({
+					gatewayUrl: gw.url,
+					args: [...flags, ...opts.resume.slice(0, -1)],
+					prompt: opts.resume.at(-1) ?? "",
+					workdir: run.workspace,
+					env: { OCTOCODE_HOME: home.home },
+					timeoutMs: 150_000,
+				});
+				resumed = {
+					requests: gw.trace.requests.slice(before),
+					events: again.events,
+					exitCode: again.exitCode,
+					stderr: again.stderr,
+				};
+			}
 			for (const file of opts.keep?.(requests) ?? []) {
 				const at = isAbsolute(file) ? file : join(run.workspace, file);
 				if (existsSync(at)) saved.set(file, readFileSync(at, "utf8"));
@@ -103,6 +141,7 @@ export async function runFlow(
 			workspace: run.workspace,
 			home: home.home,
 			saved,
+			...(resumed ? { resumed } : {}),
 		};
 	} finally {
 		home.close();

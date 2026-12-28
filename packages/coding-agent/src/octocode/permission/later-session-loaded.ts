@@ -1,4 +1,4 @@
-import { CONTEXT_FILE_CANDIDATES } from "../../core/discovery/sources.ts";
+import { CONTEXT_FILE_CANDIDATES, PROMPT_FILES } from "../../core/discovery/sources.ts";
 import { AGENT_FOLDERS, MEMORY_FILE } from "../../storage/agent-layout.ts";
 import { foldName } from "./fold-name.ts";
 
@@ -45,8 +45,7 @@ export const LOADED_BY_LATER_SESSIONS: readonly string[] = [
 	"mcp.json",
 	"models.json",
 	"lsp-servers.json",
-	"SYSTEM.md",
-	"APPEND_SYSTEM.md",
+	...Object.values(PROMPT_FILES),
 	...CONTEXT_FILE_CANDIDATES,
 ];
 const LOADED_FOLDED: ReadonlySet<string> = new Set(LOADED_BY_LATER_SESSIONS.map((name) => foldName(name)));

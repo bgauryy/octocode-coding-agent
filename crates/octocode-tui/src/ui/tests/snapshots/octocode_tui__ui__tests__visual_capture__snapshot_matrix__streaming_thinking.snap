@@ -7,7 +7,10 @@ expression: text
 |▀▌▐▀ █▄█ █▄▄  █  █▄█ █▄▄ █▄█ █▄▀ ██▄|
 |v1.3.0 beta · demo-model · report issues: github.com/bgauryy/octocodecode/issues|
 | ↑ Earlier entries not shown · scroll up or alt+pageup to load earlier|
-| ▸ ∴ Thinking… (ctrl+t or click to expand)|
+| ▾ ∴ Thinking…|
+| First reasoning line about layout.|
+| Second reasoning line about repaint.|
+| Third reasoning line about viewport.|
 ||
 ||
 ||
@@ -16,11 +19,8 @@ expression: text
 ||
 ||
 ||
-||
-||
-||
-|╭─── ◐ Thinking · ~27 tok (2s) ────────────────────────────────────────────────────────────────────╮|
+|╭─── (2s) ─────────────────────────────────────────────────────────────────────────────────────────╮|
 |│                                                                                                  │|
 |╰──────────────────────────────────────────────────────────────────────────────────────────────────╯|
-| ~/…/crates/octocode-tui ⎇ main · workspace    ctx ▰▱▱▱▱▱▱▱ 12% · 8.9k tok · 33% cached    Σ ≈$0.42|
-| ◐ working · demo-model:medium · demo                      demo mode · /model · /resume · … /status|
+| ~/code/octocodecode/crates/octocode-tui ⎇ main · workspace · shift+tab  ctx 12% of 200k · Σ ≈$0.42|
+| demo-model:medium · demo                                         demo mode · 8.9k tok · 33% cached|

@@ -4,6 +4,7 @@ import { CONFIG_DIR_NAME } from "../../config.ts";
 import { isOfflineModeEnabled } from "../../utils/env-flag.ts";
 import type { PackageSource } from "../settings-manager.ts";
 import { addAutoDiscoveredResources } from "./auto-discovery.ts";
+import { collectAutoPromptEntries } from "./auto-entries.ts";
 import { collectionSkillFiles } from "../skills/collection.ts";
 import { applyAutoloadDisabledPatterns, getOverridePatterns, isEnabledByOverrides } from "./patterns.ts";
 import { getGitInstallPath, installGit } from "./git.ts";
@@ -80,24 +81,25 @@ export async function resolvePackages(
 
 	addAutoDiscoveredResources(host, accumulator, globalSettings, projectSettings, globalBaseDir, projectBaseDir);
 
-	// The Octocode skill collection: on unless a `skills` pattern, relative to its folder, excludes a skill. A skill a
-	// core skill replaces is not offered (`collectionSkillFiles`).
-	const collection = host.builtinSkillsDir;
-	if (collection) {
-		const paths = collectionSkillFiles(collection);
+	// What Octocode ships: on unless a pattern of its settings array, relative to its folder, excludes it. A collection
+	// skill that a core skill replaces is not offered (`collectionSkillFiles`).
+	const addBuiltins = (type: "skills" | "prompts", dir: string, paths: string[]) => {
 		const projectOverrides = applyAutoloadDisabledPatterns(
 			paths,
-			getOverridePatterns(projectSettings.skills ?? []),
-			collection,
+			getOverridePatterns(projectSettings[type] ?? []),
+			dir,
 		);
 		for (const path of paths)
 			addResource(
-				accumulator.skills,
+				getTargetMap(accumulator, type),
 				path,
-				{ source: "builtin", scope: "user", origin: "top-level", baseDir: collection },
-				projectOverrides.get(path) ?? isEnabledByOverrides(path, globalSettings.skills ?? [], collection),
+				{ source: "builtin", scope: "user", origin: "top-level", baseDir: dir },
+				projectOverrides.get(path) ?? isEnabledByOverrides(path, globalSettings[type] ?? [], dir),
 			);
-	}
+	};
+	const { builtinSkillsDir, builtinPromptsDir } = host;
+	if (builtinSkillsDir) addBuiltins("skills", builtinSkillsDir, collectionSkillFiles(builtinSkillsDir));
+	if (builtinPromptsDir) addBuiltins("prompts", builtinPromptsDir, collectAutoPromptEntries(builtinPromptsDir));
 
 	return toResolvedPaths(accumulator);
 }

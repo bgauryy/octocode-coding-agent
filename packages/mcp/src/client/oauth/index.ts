@@ -18,13 +18,11 @@ export {
 	OAuthError,
 	OAuthInsecureEndpointError,
 	OAuthIssuerMismatchError,
-	OAuthRegistrationError,
 } from "./errors.ts";
 export {
 	type AddClientAuthentication,
 	exchangeAuthorizationCode,
 	refreshAuthorization,
-	registerClient,
 	startAuthorization,
 	type TokenRequestOptions,
 } from "./endpoints.ts";

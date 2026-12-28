@@ -12,7 +12,7 @@ import { displayReport } from "./report-display.ts";
 import { AGENT_RESULT_TYPE } from "../shared/messages.ts";
 import { contentText } from "../shared/util.ts";
 import { itemTitle, withItemTitlesIn } from "../render/item-titles.ts";
-import { presentAgentReport } from "./presentation.ts";
+import { presentAgentReport, taskReport } from "./presentation.ts";
 import { fullReportText } from "./report-full.ts";
 import { agentState, headerOverride } from "./render-state.ts";
 import type { ResultDetails, RunDetails } from "./run-types.ts";
@@ -50,9 +50,21 @@ export function agentTaskDisplay(input: ToolDisplayInput<AgentArgs, RunDetails |
 	};
 	if (!result) return head;
 	const raw = displayText(result);
-	const fenced = fencedParts(raw);
-	const body = fenced ? [fenced.body, fenced.footer].filter(Boolean).join("\n\n") : raw;
-	if (status === "failed" || !details) return textResultDisplay(head, input);
+	const report = taskReport(raw, details);
+	if (!details && status !== "failed")
+		return report === undefined
+			? textResultDisplay(head, input)
+			: { ...head, blocks: [{ type: "markdown", text: report }] };
+	if (status === "failed" || !details) {
+		if (report === undefined) return textResultDisplay(head, input);
+		return {
+			...head,
+			state: "failed",
+			outcome: { text: details?.id ? `Failed · ${details.id}` : "Failed", tone: "error" },
+			blocks: [{ type: "markdown", text: report }],
+		};
+	}
+	const body = report ?? raw;
 	const state = headerOverride(agentState(details));
 	const marked = state ? { ...head, state } : head;
 	if (status === "running" && details.status === "waiting")

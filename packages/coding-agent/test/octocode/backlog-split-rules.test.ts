@@ -181,11 +181,13 @@ describe("G4: refusals say what to do next", () => {
 		const { call, store } = await setup();
 		const stale = store().get("B1")!.version;
 		await call({ op: "note", id: "B1", note: "moved on" });
-		await expect(call({ op: "note", id: "B1", note: "late", version: stale })).rejects.toThrow(
-			`B1 changed elsewhere (now version ${stale + 1}).`,
+		// Contract change: a note and a disjoint edit on a stale version apply with a Warning; a conflicting write still refuses.
+		await expect(call({ op: "note", id: "B1", note: "late", version: stale })).resolves.toContain(
+			`Warning: B1 moved v${stale} → v${stale + 1}`,
 		);
-		await expect(call({ op: "edit", items: [{ id: "B1", priority: "p1", version: stale }] })).rejects.toThrow(
-			`B1 changed elsewhere (now version ${stale + 1}).`,
+		await call({ op: "edit", items: [{ id: "B1", goal: "Other check" }] });
+		await expect(call({ op: "edit", items: [{ id: "B1", goal: "Again", version: stale }] })).rejects.toThrow(
+			`B1 changed elsewhere (now version ${stale + 3}).`,
 		);
 		// The store's own text is the board's, which a person reloads.
 		expect(() => store().update("B1", { title: "x", version: stale }, { id: "me" })).toThrow(
@@ -203,13 +205,13 @@ describe("G4: refusals say what to do next", () => {
 		);
 		const fields = "title, goal, why, type, parentId, dependsOn, paths, evidence, plan, priority, tags, from, links";
 		await expect(call({ op: "add", items: [{ ...READY, title: "t", bogus: 1 }] })).rejects.toThrow(
-			`Unknown items fields: bogus. An entry takes ${fields}, state, note, size, steps.`,
+			`Unknown items fields: bogus. An entry takes ${fields}, state, note, size, steps, completion.`,
 		);
 		await expect(call({ op: "edit", items: [{ id: "B1", bogus: 1 }] })).rejects.toThrow(
 			`Unknown items fields: bogus. An entry takes id, version, ${fields}, state, note, size, steps.`,
 		);
 		await expect(call({ op: "add", bogus: 1 })).rejects.toThrow(
-			`Unknown backlogPlan fields: bogus. add takes items, one entry per item: ${fields}, state, note, size, steps.`,
+			`Unknown backlogPlan fields: bogus. add takes items, one entry per item: ${fields}, state, note, size, steps, completion.`,
 		);
 	});
 });

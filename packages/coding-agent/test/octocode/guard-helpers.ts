@@ -11,6 +11,7 @@ import { decide, type GuardOptions, resolveReviews, scopeFor } from "../../src/o
 import type { ReviewItem } from "../../src/octocode/guard/types.ts";
 import { loadHooks } from "../../src/octocode/hooks/config.ts";
 import { hookReviewItems } from "../../src/octocode/hooks/review.ts";
+import { retryWhileBusy } from "../../../db/src/sqlite.ts";
 import { mcpReviewItems } from "../../src/octocode/mcp-host/review.ts";
 import { nativeFeatureSet } from "../helpers/native-features.ts";
 
@@ -22,7 +23,8 @@ import { nativeFeatureSet } from "../helpers/native-features.ts";
 
 function approve(items: readonly ReviewItem[], guard: GuardOptions = {}): number {
 	const reviews = resolveReviews(items, guard);
-	for (const review of reviews) decide(review, "approved", "test", guard);
+	// A session under test writes its own rows from a worker thread meanwhile.
+	for (const review of reviews) retryWhileBusy(5_000, () => decide(review, "approved", "test", guard));
 	return reviews.length;
 }
 

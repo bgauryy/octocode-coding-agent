@@ -107,5 +107,26 @@ export function protectedTarget(path: string): boolean {
 	);
 }
 
+/**
+ * Whether clearing `target` wipes a protected root or a folder holding one: a drive, the users folder, a profile, its
+ * `.ssh` or `.gnupg`, a system folder itself, or the folder the command runs in or a parent of it. The parser does not
+ * say where the command runs, so the current folder counts as the workspace root.
+ */
+export function wipesRoot(target: string): boolean {
+	const { path } = normalizedTarget(target);
+	const home = os.homedir().replace(/\//g, "\\").toLowerCase().replace(/\\+$/, "");
+	return (
+		/^(?:[a-z]:|\\)$/.test(path) ||
+		/^[a-z]:\\users(?:\\[^\\]+(?:\\\.(?:ssh|gnupg))?)?$/.test(path) ||
+		/^[a-z]:\\(?:windows(?:\\system32)?|program files(?: \(x86\))?|programdata)$/.test(path) ||
+		(/^[a-z]:\\/.test(home) &&
+			(path === home ||
+				home.startsWith(`${path}\\`) ||
+				[".ssh", ".gnupg"].some((dir) => path === `${home}\\${dir}`))) ||
+		/^\.{1,2}(?:\\\.{1,2})*$/.test(path) ||
+		/^\*(?:\.\*)?$/.test(path)
+	);
+}
+
 /** Whether `path` is computed at run time (`$dir`, `(Get-Location)`), so its value cannot be judged. */
 export const computed = (path: string): boolean => /^[$(@%]/.test(path);

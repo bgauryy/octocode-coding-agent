@@ -53,7 +53,11 @@ export async function createChildHost(
 	try {
 		const transport = sessionTransport(parent.headless);
 		const child = await scope.run(() => createChildSession(run.args, run.cwd, parent, transport.ui, identity.goal));
-		environment.onRelease(() => scope.run(() => child.end()));
+		// The session ends once, whoever asks first: the supervised run (so the relay hears its last word) or the release.
+		let ending: Promise<void> | undefined;
+		const end = () => (ending ??= scope.run(() => child.end()));
+		environment.onRelease(end);
+		const closed = () => new Error(`Subagent ${identity.id} is shutting down.`);
 		const { session } = child;
 		// Everything the supervisor asks of the session runs as the child's own code: its environment, MCP state and runtime.
 		const inScope: Supervised = {
@@ -76,12 +80,17 @@ export async function createChildHost(
 					outputDir: identity.scratch ?? reportDir(identity.id),
 					// Without a file the child holds no secret: nothing it sends can carry one.
 					nonce: environment.signed ? environment.nonce : "",
+					finish: end,
 				}),
 			steer: (content, options) => {
+				if (ending) return Promise.reject(closed());
 				if (options?.toolChoice) session.agent.nextToolChoice = options.toolChoice;
 				return inScope.steer(content, undefined, { source: "rpc" }).then(() => undefined);
 			},
-			followUp: (content) => inScope.followUp(content, undefined, { source: "rpc" }).then(() => undefined),
+			followUp: (content) =>
+				ending
+					? Promise.reject(closed())
+					: inScope.followUp(content, undefined, { source: "rpc" }).then(() => undefined),
 			dispose: environment.release,
 		};
 	} catch (error) {

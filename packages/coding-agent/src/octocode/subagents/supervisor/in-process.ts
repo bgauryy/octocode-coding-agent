@@ -23,6 +23,36 @@ interface SessionSupervision {
 	outputDir: string | undefined;
 	/** The secret the child's permission module signs its headers with; empty when it holds none. */
 	nonce: string;
+	/**
+	 * Ends the session as the product ends one, which makes it say its last word (`session_shutdown`: what it read, its
+	 * audit rollup). A process child says it before its pipe closes; here the relay hears it only while the run is
+	 * concluding, so the outcome waits for it, for at most `finishWaitMs`. A failure or a hang loses nothing but that last word:
+	 * a child never heard from stays untrusted.
+	 */
+	finish?: () => Promise<void>;
+	/** How long the outcome waits for `finish`. Default: `FINISH_WAIT_MS`. */
+	finishWaitMs?: number;
+}
+
+/** The longest the outcome waits for the session's last word. */
+const FINISH_WAIT_MS = 10_000;
+
+/** Resolves when `work` settles or after `ms`, never rejecting; the timer is cleared either way. */
+async function settleWithin(work: Promise<void>, ms: number, failed: (error: unknown) => void): Promise<void> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		await Promise.race([
+			work,
+			new Promise<void>((resolve) => {
+				timer = setTimeout(resolve, ms);
+			}),
+		]);
+	} catch (error) {
+		failed(error);
+	} finally {
+		clearTimeout(timer);
+		work.catch(() => {});
+	}
 }
 
 /**
@@ -100,12 +130,20 @@ export function sessionTransport(ports: Pick<HeadlessPorts, "createUi">): Sessio
 					if (concluded) return;
 					concluded = true;
 					unsubscribe();
-					stopListening();
 					supervisor.teardown();
 					dialogs.cancelAll();
+					// The outcome is decided now, on what the run settled with: a cancel during the shutdown changes none of it.
 					const end = supervisor.conclude(0, null, NO_DIAGNOSTICS);
-					if ("reject" in end) reject(end.reject);
-					else resolve(end.resolve);
+					// The relay stays open for the session's last word (`SessionSupervision.finish`).
+					void settleWithin(options.finish?.() ?? Promise.resolve(), options.finishWaitMs ?? FINISH_WAIT_MS, (error) =>
+						process.stderr.write(
+							`octocode: subagent ${run.identity.id} did not shut down cleanly: ${errorMessage(error)}\n`,
+						),
+					).then(() => {
+						stopListening();
+						if ("reject" in end) reject(end.reject);
+						else resolve(end.resolve);
+					});
 				};
 				const supervisor = new ChildSupervisor({
 					...options,

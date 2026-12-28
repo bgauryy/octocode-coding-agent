@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -230,14 +230,10 @@ describe("Coding Agent Tools", () => {
 			expect(getShellConfigSpy).toHaveBeenCalledWith("/custom/bash");
 		});
 
-		it("should send commands over stdin when shell resolution requires it", async () => {
+		it("passes the complete script as one shell argument", async () => {
 			vi.spyOn(shellModule, "getShellConfig").mockReturnValue({
 				shell: process.execPath,
-				args: [
-					"-e",
-					'let input = ""; process.stdin.setEncoding("utf8"); process.stdin.on("data", (chunk) => { input += chunk; }); process.stdin.on("end", () => { process.stdout.write(input); });',
-				],
-				commandTransport: "stdin",
+				args: ["-e", "process.stdout.write(process.argv[1])"],
 			});
 			const chunks: Buffer[] = [];
 			const ops = createLocalBashOperations({ shellPath: "C:\\Windows\\System32\\bash.exe" });
@@ -252,32 +248,6 @@ describe("Coding Agent Tools", () => {
 
 			expect(result.exitCode).toBe(0);
 			expect(Buffer.concat(chunks).toString("utf-8")).toBe(command);
-		});
-
-		it("should resolve legacy WSL bash.exe to stdin command transport", () => {
-			if (process.platform === "win32") return;
-			const originalCwd = process.cwd();
-			const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
-			const shellPath = "C:\\Windows\\System32\\bash.exe";
-			writeFileSync(join(testDir, shellPath), "");
-			try {
-				process.chdir(testDir);
-				Object.defineProperty(process, "platform", {
-					configurable: true,
-					value: "win32",
-				});
-
-				expect(shellModule.getShellConfig(shellPath)).toEqual({
-					shell: shellPath,
-					args: ["-s"],
-					commandTransport: "stdin",
-				});
-			} finally {
-				process.chdir(originalCwd);
-				if (platformDescriptor) {
-					Object.defineProperty(process, "platform", platformDescriptor);
-				}
-			}
 		});
 
 		it("should prepend command prefix when configured", async () => {

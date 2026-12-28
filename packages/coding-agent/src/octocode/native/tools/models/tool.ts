@@ -75,7 +75,7 @@ export function registerModelsTool(
 					query: Type.Optional(Type.String({ description: "Text in provider/id or route" })),
 					check: Type.Optional(
 						Type.Boolean({
-							description: "true: test credentials (may cost)",
+							description: "true: test credentials (may cost; main session only)",
 						}),
 					),
 					scope: Type.Optional(

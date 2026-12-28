@@ -175,6 +175,8 @@ describe("done on an important item", () => {
 		await t.open();
 		const stale = t.store().get("B1")!.version;
 		await t.call({ op: "note", id: "B1", note: "progress" });
+		// Contract change: a note moved the version, nothing the done depends on: it refuses only when a goal or state moved.
+		await t.call({ op: "edit", items: [{ id: "B1", goal: "A different criterion" }] });
 		await expect(t.call({ op: "done", id: "B1", completion: DONE, version: stale })).rejects.toThrow(
 			/changed elsewhere/,
 		);
@@ -398,19 +400,20 @@ describe("a quick item", () => {
 		expect(text).toMatch(/^QA: not required \(quick, no code changed\)$/m);
 	});
 
-	it("skips QA on a p0 bug that touched only docs, and is reviewed once it touches code", async () => {
+	it("skips QA when only docs changed, whatever the priority; code follows the priority rule of any item", async () => {
 		const t = setup();
 		await t.call({
 			op: "add",
 			items: [
 				{ title: "Docs", ...READY, state: "todo", priority: "p0", type: "bug", size: "quick" },
-				{ title: "Code", ...READY, state: "todo", priority: "p3", type: "feature", size: "quick" },
+				{ title: "Small code", ...READY, state: "todo", priority: "p3", type: "feature", size: "quick" },
+				{ title: "Urgent code", ...READY, state: "todo", priority: "p1", type: "feature", size: "quick" },
 			],
 		});
 		await t.call({ op: "done", id: "B1", completion: { ...DONE, files: ["docs/a.md"] } });
 		expect(t.requests).toHaveLength(0);
-		await t.call({ op: "done", id: "B2", completion: { ...DONE, files: ["src/a.ts"] } });
-		expect(t.requests.map((request) => request.ref)).toEqual(["B2"]);
+		for (const id of ["B2", "B3"]) await t.call({ op: "done", id, completion: { ...DONE, files: ["src/a.ts"] } });
+		expect(t.requests.map((request) => request.ref)).toEqual(["B3"]);
 	});
 
 	it("still gets QA when the summary admits a gap", async () => {

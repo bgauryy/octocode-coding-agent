@@ -33,38 +33,47 @@ const DELIMITED = /^(?:[ \t]*(?:\n|$)|[ \t]*[.:,;!?(]|[ \t]*[-\u2013\u2014](?:[ 
  * It counts when delimited, with markup around the word allowed (`**Blocked**:`) but not alone (`**Blocked** requests
  * are logged`). `done` also counts as plain prose (`Done with the audit`) unless its line names another outcome.
  */
-function leadsOutcome(status: ReportStatus, token: string, rest: string): boolean {
+function leadsOutcome(status: ReportStatus, token: string, rest: string, prose: boolean): boolean {
 	const word = token.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, "");
 	const trailing = token.slice(token.lastIndexOf(word) + word.length);
 	const after = (trailing + rest).replace(/^[*_`~]+/, "");
 	if (DELIMITED.test(after)) return true;
-	return status === "done" && !contradicted(token, rest);
+	return prose && status === "done" && !contradicted(token, rest);
+}
+
+/** The outcome `text` opens with; `prose`: whether an undelimited `Done with …` counts. */
+function leadingOutcome(text: string, prose: boolean): ReportStatus | undefined {
+	const lead = text.trim().replace(MARKDOWN_LEAD, "").replace(OUTCOME_LABEL, "");
+	const token = lead.split(/\s/, 1)[0] ?? "";
+	const status = statusWord(token);
+	return status && leadsOutcome(status, token, lead.slice(token.length), prose) ? status : undefined;
 }
 
 /**
- * Where a report named its outcome: its first word (the preferred form) or a labelled last line.
+ * Where a report named its outcome: its first word (the preferred form), a labelled last line, or the first word after
+ * one lead-in paragraph.
  */
-export type OutcomeSource = "first" | "last";
+export type OutcomeSource = "first" | "last" | "lead-in";
 
 /**
  * A report's outcome and where it stands, or undefined when it names none (an unknown outcome, never a failure). The
  * first word counts first: case and light markup around it (`**Blocked**:`, `done.`) do not matter, and one `Report:`,
  * `Status:` or `Outcome:` label may come before it (`**Report: partial.**`). Otherwise the last non-empty line counts
- * when it is exactly such a label and one outcome word (`outcome: done`), so trailing prose never matches.
+ * when it is exactly such a label and one outcome word (`outcome: done`), so trailing prose never matches. Last, the
+ * second paragraph counts when it opens with a delimited outcome word: a model often puts one remark before its report.
  */
-export function reportOutcome(
-	text: string | undefined,
-): { status: ReportStatus; source: "first" | "last" } | undefined {
+export function reportOutcome(text: string | undefined): { status: ReportStatus; source: OutcomeSource } | undefined {
 	const body = (text ?? "").trim();
-	const lead = body.replace(MARKDOWN_LEAD, "").replace(OUTCOME_LABEL, "");
-	const token = lead.split(/\s/, 1)[0] ?? "";
-	const first = statusWord(token);
-	if (first && leadsOutcome(first, token, lead.slice(token.length))) return { status: first, source: "first" };
+	const first = leadingOutcome(body, true);
+	if (first) return { status: first, source: "first" };
 	const last = (body.split("\n").at(-1)?.trim() ?? "").replace(MARKDOWN_LEAD, "");
-	if (!OUTCOME_LABEL.test(last)) return undefined;
-	const rest = last.replace(OUTCOME_LABEL, "").trim();
-	const status = /\s/.test(rest) ? undefined : statusWord(rest);
-	return status ? { status, source: "last" } : undefined;
+	if (OUTCOME_LABEL.test(last)) {
+		const rest = last.replace(OUTCOME_LABEL, "").trim();
+		const status = /\s/.test(rest) ? undefined : statusWord(rest);
+		if (status) return { status, source: "last" };
+	}
+	const second = leadingOutcome(body.split(/\n\s*\n/, 2)[1] ?? "", false);
+	return second ? { status: second, source: "lead-in" } : undefined;
 }
 
 /** The outcome a report names (`reportOutcome`), without where it stands. */

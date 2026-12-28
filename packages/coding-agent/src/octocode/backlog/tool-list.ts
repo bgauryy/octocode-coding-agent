@@ -36,7 +36,7 @@ const DEFAULT_LIST_STATES: ListState[] = ["ongoing", "todo", "backlog"];
  */
 export const listFields = {
 	states: Type.Optional(Type.Array(StringEnum(LIST_STATES), { description: "default ongoing/todo/backlog" })),
-	query: Type.Optional(Type.String({ description: "text in any field, or a whole tag" })),
+	query: Type.Optional(Type.String({ description: "text in any field or a whole tag" })),
 	ids: Type.Optional(Type.Array(Type.String())),
 	ofType: Type.Optional(StringEnum(ITEM_TYPES)),
 	underEpic: Type.Optional(Type.String()),

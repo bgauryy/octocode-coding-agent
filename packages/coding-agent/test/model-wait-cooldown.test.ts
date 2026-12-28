@@ -44,4 +44,26 @@ describe("a request waiting out a rate-limit cool-down", () => {
 		modelWait.cooldown(undefined);
 		expect(emitted).toHaveLength(count);
 	});
+
+	it("stops counting silence on auto_retry_start, compaction_start, and tool_execution_start, and refreshes on recordActivity", async () => {
+		vi.useFakeTimers({ now: 2_000_000 });
+		const { modelWait, emitted, stalls } = watch();
+		for (const type of ["auto_retry_start", "compaction_start", "tool_execution_start"] as const) {
+			modelWait.requestSent();
+			await vi.advanceTimersByTimeAsync(MODEL_WAIT_AFTER_MS);
+			expect(stalls.length).toBeGreaterThan(0);
+			modelWait.observe({ type });
+			expect(emitted.at(-1)).toEqual({ idleMs: 0 });
+			const before = stalls.length;
+			await vi.advanceTimersByTimeAsync(2 * MODEL_WAIT_AFTER_MS);
+			expect(stalls).toHaveLength(before);
+		}
+		modelWait.requestSent();
+		await vi.advanceTimersByTimeAsync(MODEL_WAIT_AFTER_MS - 5_000);
+		modelWait.recordActivity();
+		await vi.advanceTimersByTimeAsync(10_000);
+		// Refreshing via recordActivity pushed the deadline back by MODEL_WAIT_AFTER_MS from the activity timestamp.
+		expect(emitted.filter((entry) => entry.idleMs > 0).at(-1)?.idleMs ?? 0).toBeLessThanOrEqual(MODEL_WAIT_AFTER_MS);
+		modelWait.stop();
+	});
 });

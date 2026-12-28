@@ -54,7 +54,10 @@ export async function context(bridge: Bridge, args: string, name = "context"): P
 		bridge.settingsChanged();
 		return notes.length ? ranStatus(name, notes.join("\n")) : { kind: "ran", command: name };
 	}
-	return report("Context", renderContextReport(bridge.port.invoke("getContextReport"), args === "all"));
+	return report(
+		"Context",
+		renderContextReport(bridge.port.invoke("getContextReport"), args.trim().toLowerCase() === "all"),
+	);
 }
 
 /** `/diff [path]`: every change in the repository; the block shows while it is read. */

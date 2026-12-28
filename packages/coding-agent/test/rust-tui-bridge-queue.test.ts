@@ -168,3 +168,31 @@ describe("Esc with queued messages", () => {
 		expect(await outcome).toMatchObject({ kind: "exited" });
 	}, 60_000);
 });
+
+it("admits terminal lines to the session queue during a manual compact and returns them on Stop", async () => {
+	const { env, client, outcome } = await start();
+	client.send(helloFrame());
+	await client.wait((frame) => frame.type === "snapshot");
+	const session = env.runtime.session;
+	const settings = session.settingsManager.getCompactionSettings(session.model);
+	vi.spyOn(session.settingsManager, "getCompactionSettings").mockReturnValue({ ...settings, keepRecentTokens: 1 });
+	session.sessionManager.appendMessage({ role: "user", content: "old turn", timestamp: Date.now() });
+	session.sessionManager.appendMessage(fauxReply("old response"));
+	session.agent.state.messages = session.sessionManager.buildSessionContext().messages;
+	const requested = holdFirstRequest(env);
+	const compact = session.compact().then(
+		() => false,
+		() => true,
+	);
+	await vi.waitFor(() => expect(requested()).toBe(true));
+	await client.request({ type: "submit", text: "pending correction", intent: "followUp" });
+	expect(session.getQueuedInputs()).toMatchObject([
+		{ text: "pending correction", mode: "followUp", source: "interactive" },
+	]);
+	expect(session.clearQueue()).toEqual({ steering: [], followUp: ["pending correction"] });
+	await session.abort();
+	expect(await compact).toBe(true);
+	expect(session.getQueuedInputs()).toEqual([]);
+	client.exit(0);
+	expect(await outcome).toMatchObject({ kind: "exited" });
+}, 60000);

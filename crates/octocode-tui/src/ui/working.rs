@@ -5,8 +5,8 @@
 //!
 //! One status per state: the working indicator, the
 //! retry countdown, the offline retry row, the compaction line and the phase line while the
-//! session waits on agents, bash, a wake or a timer with no run of its own. The working spinner walks the brand ramp
-//! (`Theme::brand_spinner_style`); a feature's frames (`setWorkingIndicator`) replace it. Decoration (the spinner)
+//! session waits on agents, bash, a wake or a timer with no run of its own. The working spinner is drawn in
+//! `Token::Running`; a feature's frames (`setWorkingIndicator`) replace it. Decoration (the spinner)
 //! freezes to the still `◐` with reduced motion or without focus; the second counters tick either way (a clock under
 //! one second is not shown). An idle screen requests no frame.
 //!
@@ -20,6 +20,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
+mod flash;
 mod live_action;
 mod motion;
 #[cfg(test)]
@@ -43,8 +44,8 @@ use crate::ui::modals::list_kit::key_text;
 
 use live_action::{derive_live_action, plain_tool_words};
 use motion::{
-    SpinnerPaint, custom_interval, decor_cadence, decor_moves, falling_wait, model_spinner,
-    rising_wait, spinner_span, stage_family, still_mark,
+    custom_interval, decor_cadence, decor_moves, falling_wait, model_spinner, rising_wait,
+    spinner_span, stage_family, still_mark,
 };
 
 /// `WORKING_LINE_MAX`: the working line's budget.
@@ -74,6 +75,8 @@ enum PhaseMark {
 #[derive(Debug, Clone, PartialEq)]
 struct Model {
     kind: Kind,
+    // The transcript already owns the phase and its animation.
+    inline_reply: bool,
     /// The detail (the activity line, the retry text, the phase words) without its suffix, on one row.
     detail: String,
     /// The run clock, for the working row.
@@ -85,8 +88,6 @@ struct Model {
     phase_mark: PhaseMark,
     /// The spinner family of this indicator.
     family: Family,
-    /// The detail is the derived fallback (`Working`, `Thinking`, `Writing`): a live checklist may name the action.
-    generic: bool,
     /// The run only waits (on subagents or background work): the spinner steps at the calm cadence.
     calm: bool,
 }
@@ -145,17 +146,18 @@ fn shown_clock(elapsed: Option<Duration>) -> Option<Duration> {
     elapsed.filter(|elapsed| *elapsed >= Duration::from_secs(1))
 }
 
-/// The border's words while other rows already list the live work: the live tree draws (no checklist) or the agents
-/// widget has a running or waiting row. `Working · 2 agents · 3 tools` while tools run, else the stage's word.
+/// The border's words while other rows already list the live work: the live tree draws (a plan is no list of it) or the
+/// agents widget has a running or waiting row. `Working · 2 agents · 3 tools` while tools run, without the agents the widget
+/// lists; else the stage's word.
 fn live_summary(ctx: &Ctx<'_>) -> Option<String> {
     let store = ctx.store;
     let widget_live = widget_live(ctx);
-    if checklist_shows(ctx) || (tree::height(ctx) == 0 && widget_live == 0) {
+    let tree_live = !checklist_shows(ctx) && tree::height(ctx) > 0;
+    if !tree_live && widget_live == 0 {
         return None;
     }
     let (agents, tools) = running_calls(ctx);
-    let agents = agents.max(widget_live);
-    if agents == 0 && tools == 0 {
+    if agents == 0 && widget_live == 0 && tools == 0 {
         return Some(
             match store.transcript.stage() {
                 Stage::FirstToken => "Thinking",
@@ -166,11 +168,14 @@ fn live_summary(ctx: &Ctx<'_>) -> Option<String> {
         );
     }
     let mut parts = vec!["Working".to_string()];
-    if agents > 0 {
+    if agents > 0 && !tree::agents_widget_shows(ctx) {
         parts.push(crate::text::plural(agents as u64, "agent"));
     }
     if tools > 0 {
         parts.push(crate::text::plural(tools as u64, "tool"));
+    }
+    if parts.len() == 1 {
+        return Some(derive_live_action(store));
     }
     Some(parts.join(glyphs::set().sep))
 }
@@ -210,7 +215,7 @@ fn running_calls(ctx: &Ctx<'_>) -> (usize, usize) {
 /// the run waits on.
 const MODEL_WAIT: &str = "Waiting for model";
 
-/// `Waiting on N agents` while the agents widget lists live subagents and the main run only waits: no reply text
+/// `Waiting on agents` while the agents widget lists live subagents and the main run only waits: no reply text
 /// streams, no other tool runs, nobody is asked, and the host's words are none or its generic model wait.
 fn agents_wait(ctx: &Ctx<'_>) -> Option<String> {
     let store = ctx.store;
@@ -226,8 +231,15 @@ fn agents_wait(ctx: &Ctx<'_>) -> Option<String> {
         return None;
     }
     let live = widget_live(ctx);
-    (live > 0 && running_calls(ctx).1 == 0)
-        .then(|| format!("Waiting on {}", crate::text::plural(live as u64, "agent")))
+    (live > 0 && running_calls(ctx).1 == 0).then(|| {
+        // The widget's title counts them.
+        if live == 1 {
+            "Waiting on an agent"
+        } else {
+            "Waiting on agents"
+        }
+        .to_string()
+    })
 }
 
 /// The mark of a pending phase: a timer waits (amber), work and a resume run.
@@ -242,16 +254,22 @@ fn phase_mark(phase: &Phase) -> PhaseMark {
 fn model(ctx: &Ctx<'_>) -> Option<Model> {
     let mut shown = raw_model(ctx)?;
     shown.detail = plain_row(&shown.detail);
-    if checklist_shows(ctx) && matches!(shown.kind, Kind::Working | Kind::Phase) {
-        // The checklist header spins the brand orbit (`design.rs`, spinner and mark rule).
-        shown.family = Family::Orbit;
-    }
     Some(shown)
 }
 
-/// Whether a live checklist shows: the run's status then leaves the editor border for the checklist header row.
+/// Whether a live checklist shows, under its own title row.
 fn checklist_shows(ctx: &Ctx<'_>) -> bool {
     !tree::checklist_items(ctx).is_empty()
+}
+
+/// Whether the plan shows above the editor.
+pub fn plan_shows(ctx: &Ctx<'_>) -> bool {
+    checklist_shows(ctx)
+}
+
+/// Whether the widget below the editor lists the running subagents and jobs.
+pub fn agent_rows_show(ctx: &Ctx<'_>) -> bool {
+    tree::agents_widget_shows(ctx)
 }
 
 /// How long the host has been silent, once that is longer than its beat can explain (`host.tick` comes about every
@@ -267,13 +285,13 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
     let elapsed = working.map(|working| working.elapsed(ctx.now, ctx.wall_ms));
     let base = Model {
         kind: Kind::Working,
+        inline_reply: false,
         detail: String::new(),
         elapsed,
         until: None,
         cancel_hint: false,
         phase_mark: PhaseMark::Running,
         family: stage_family(store.transcript.stage()),
-        generic: false,
         calm: false,
     };
     match &session.status {
@@ -356,8 +374,8 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
     }
     if session.streaming {
         let stalled = session.status == SessionStatus::Stalled;
-        let mut generic = false;
         let mut calm = false;
+        let mut inline_reply = false;
         let detail = if stalled {
             session
                 .status_detail
@@ -366,13 +384,15 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
         } else if let Some(waiting) = agents_wait(ctx) {
             calm = true;
             waiting
-        } else if let Some(message) = &store.status.working_message {
-            message.clone()
         } else if let Some(awaiting) = &session.awaiting {
             match awaiting.title.as_deref().filter(|title| !title.is_empty()) {
                 Some(title) => format!("Waiting for you: {title}"),
                 None => "Waiting for you".to_string(),
             }
+        } else if let Some(message) = store.status.working_message.as_deref().filter(|message| {
+            *message != MODEL_WAIT || matches!(store.transcript.stage(), Stage::FirstToken)
+        }) {
+            message.to_string()
         } else {
             session
                 .phase
@@ -383,9 +403,12 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
                     if let Some(summary) = live_summary(ctx) {
                         return summary;
                     }
-                    let action = derive_live_action(store);
-                    generic = action.generic;
-                    action.text
+                    inline_reply =
+                        store.transcript.has_inline_progress() && running_calls(ctx) == (0, 0);
+                    if inline_reply {
+                        return String::new();
+                    }
+                    derive_live_action(store)
                 })
         };
         let detail = match host_quiet(ctx) {
@@ -397,9 +420,10 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
             None => detail,
         };
         return Some(Model {
+            inline_reply,
             detail: clip(&detail, WORKING_LINE_MAX),
             until: if stalled { session.status_until } else { None },
-            generic,
+            cancel_hint: stalled,
             family: if calm { Family::Orbit } else { base.family },
             calm,
             ..base
@@ -481,7 +505,7 @@ fn mark_span(ctx: &Ctx<'_>, model: &Model) -> Span<'static> {
                 set.light(&UiState::Waiting).to_string(),
                 ctx.theme.style(state_token(&UiState::Waiting)),
             ),
-            PhaseMark::Running if moving => model_spinner(ctx, SpinnerPaint::Brand, model),
+            PhaseMark::Running if moving => model_spinner(ctx, Token::Running, model),
             PhaseMark::Running => Span::styled(
                 set.light(&UiState::Running).to_string(),
                 ctx.theme.style(state_token(&UiState::Running)),
@@ -508,28 +532,28 @@ fn mark_span(ctx: &Ctx<'_>, model: &Model) -> Span<'static> {
                 return if frame.is_empty() {
                     Span::raw(" ")
                 } else {
-                    Span::styled(frame, ctx.theme.style(Token::Accent))
+                    Span::styled(frame, ctx.theme.style(Token::Running))
                 };
             }
             if working_animated(ctx) && age(model) < glyphs::SPINNER_DELAY {
                 return Span::raw(" ");
             }
             if moving {
-                model_spinner(ctx, SpinnerPaint::Brand, model)
+                model_spinner(ctx, Token::Running, model)
             } else {
-                still_mark(ctx, Token::Accent)
+                still_mark(ctx, Token::Running)
             }
         }
         Kind::Compaction => {
             if moving {
-                model_spinner(ctx, SpinnerPaint::Tone(Token::Accent), model)
+                model_spinner(ctx, Token::Running, model)
             } else {
-                still_mark(ctx, Token::Accent)
+                still_mark(ctx, Token::Running)
             }
         }
         Kind::Retry => {
             if moving {
-                model_spinner(ctx, SpinnerPaint::Tone(Token::Muted), model)
+                model_spinner(ctx, Token::Muted, model)
             } else {
                 still_mark(ctx, Token::Muted)
             }
@@ -565,14 +589,50 @@ fn compose(ctx: &Ctx<'_>, model: &Model, width: usize) -> Line<'static> {
     let prefix_width = spans_width(&prefix);
     match model.kind {
         Kind::Working => {
-            let suffix_spans = shown_clock(model.elapsed)
+            let mut suffix_spans = shown_clock(model.elapsed)
                 .map(|elapsed| {
                     vec![Span::styled(
-                        format!(" ({})", format_duration(elapsed)),
+                        format!(
+                            "{}({})",
+                            if model.inline_reply { "" } else { " " },
+                            format_duration(elapsed)
+                        ),
                         theme.style(Token::Dim),
                     )]
                 })
                 .unwrap_or_default();
+            if model.cancel_hint {
+                let live_agents = widget_live(ctx).max(running_calls(ctx).0);
+                let live_tools = running_calls(ctx).1;
+                if live_agents > 0 {
+                    suffix_spans.push(Span::styled(
+                        format!(
+                            "{}{}",
+                            glyphs::set().sep,
+                            crate::text::plural(live_agents as u64, "agent")
+                        ),
+                        theme.style(Token::Muted),
+                    ));
+                }
+                if live_tools > 0 {
+                    suffix_spans.push(Span::styled(
+                        format!(
+                            "{}{}",
+                            glyphs::set().sep,
+                            crate::text::plural(live_tools as u64, "tool")
+                        ),
+                        theme.style(Token::Muted),
+                    ));
+                }
+                let cancel = hint_spans(ctx, "cancel");
+                if !cancel.is_empty() {
+                    suffix_spans.push(Span::styled(
+                        glyphs::set().sep.to_string(),
+                        theme.style(Token::Muted),
+                    ));
+                    suffix_spans.extend(cancel);
+                }
+            }
             let room = width.saturating_sub(prefix_width + spans_width(&suffix_spans));
             let detail = if str_width(&model.detail) <= room {
                 model.detail.clone()
@@ -609,6 +669,7 @@ fn compose(ctx: &Ctx<'_>, model: &Model, width: usize) -> Line<'static> {
 /// The mark and its space that lead a status (words for a screen reader).
 fn prefix_spans(ctx: &Ctx<'_>, model: &Model) -> Vec<Span<'static>> {
     match model.kind {
+        Kind::Working if model.inline_reply => Vec::new(),
         // A screen reader hears words, not a glyph.
         Kind::Working if ctx.screen_reader => {
             vec![Span::styled("working: ", ctx.theme.style(Token::Muted))]
@@ -618,55 +679,42 @@ fn prefix_spans(ctx: &Ctx<'_>, model: &Model) -> Vec<Span<'static>> {
     }
 }
 
-/// The one working line while a live checklist shows: `<orbit> 5/6 steps · <action> <clock>`. The checklist
-/// counts fold in front of the run's status, so the action and the clock show once; the clock is never clipped.
-/// A generic action (`Thinking`) gives way to the checklist's current row; with no run status (`model` is `None`,
-/// e.g. a retry holds the border) the row's own action and clock show.
-fn checklist_header(ctx: &Ctx<'_>, model: Option<&Model>, width: usize) -> Line<'static> {
+/// The checklist's title: `Plan 5/6 <bar>`, then the phase words while the run waits (`phase`). The action and the
+/// clocks are the rows' own and the run's status is the editor border's, so each shows once.
+fn checklist_header(ctx: &Ctx<'_>, phase: Option<&Model>, width: usize) -> Line<'static> {
     let items = tree::checklist_items(ctx);
     let items = &*items;
     let theme = ctx.theme;
-    let row_action = || tree::checklist_action(items).map(str::to_string);
-    let (action, clock) = match model {
-        // The phase words carry their own clock.
-        Some(model) if model.kind == Kind::Phase => (Some(model.detail.clone()), None),
-        Some(model) => {
-            let action = if model.generic {
-                row_action().or_else(|| Some(model.detail.clone()))
-            } else {
-                Some(model.detail.clone())
-            };
-            (action, shown_clock(model.elapsed))
+    let mut spans = Vec::new();
+    flash::observe(ctx, items);
+    if let Some(counts) = tree::checklist_counts(items) {
+        let flashing = items.iter().any(|item| flash::of(ctx, &item.id).is_some());
+        let style = if flashing {
+            theme.bold(Token::Success)
+        } else {
+            theme.style(Token::Muted)
+        };
+        spans.push(Span::styled(counts, style));
+        let bar = tree::progress_bar(ctx, items);
+        // The bar repeats the count, so it is a screen reader's and a narrow row's first loss.
+        if !bar.is_empty() && !ctx.screen_reader && phase.is_none() {
+            spans.push(Span::raw(" "));
+            spans.extend(bar);
         }
-        None => (row_action(), tree::checklist_clock(ctx, items)),
-    };
-    let mut spans = model.map_or_else(Vec::new, |model| prefix_spans(ctx, model));
-    let counts = tree::checklist_counts(items);
-    if let Some(counts) = &counts {
-        spans.push(Span::styled(counts.clone(), theme.style(Token::Muted)));
     }
-    let clock_spans: Vec<Span<'static>> = clock
-        .map(|clock| {
-            vec![Span::styled(
-                format!(" {}", format_duration(clock)),
-                theme.style(Token::Dim),
-            )]
-        })
-        .unwrap_or_default();
-    if let Some(action) = action.filter(|action| !action.is_empty()) {
-        if counts.is_some() {
+    if let Some(model) = phase {
+        if !spans.is_empty() {
             spans.push(Span::styled(
                 glyphs::set().sep.to_string(),
                 theme.style(Token::Dim),
             ));
         }
-        let room = width.saturating_sub(spans_width(&spans) + spans_width(&clock_spans));
+        spans.extend(prefix_spans(ctx, model));
         spans.push(Span::styled(
-            truncate(&action, room).into_owned(),
+            model.detail.clone(),
             theme.style(Token::Muted),
         ));
     }
-    spans.extend(clock_spans);
     truncate_line(&Line::from(spans), width)
 }
 
@@ -690,17 +738,9 @@ fn shown(ctx: &Ctx<'_>) -> Option<Model> {
     model(ctx)
 }
 
-/// The status the editor's top border holds: every indicator but the phase line, and but the working indicator
-/// while a live checklist shows it on the checklist header row.
+/// The status the editor's top border holds: every indicator but the phase line.
 fn border_model(ctx: &Ctx<'_>) -> Option<Model> {
-    let checklist = checklist_shows(ctx);
-    shown(ctx)
-        .filter(|model| model.kind != Kind::Phase && !(checklist && model.kind == Kind::Working))
-}
-
-/// The working indicator on the checklist header row.
-fn header_model(ctx: &Ctx<'_>) -> Option<Model> {
-    shown(ctx).filter(|model| model.kind == Kind::Working)
+    shown(ctx).filter(|model| model.kind != Kind::Phase)
 }
 
 /// The phase line, drawn on its own row above the editor (`phaseLine`, an `aboveEditor` widget).
@@ -798,6 +838,19 @@ pub fn top_border(
 /// ([`top_border`]) and take no rows here.
 pub struct WorkingRow;
 
+impl WorkingRow {
+    /// The rows it takes when `avail` are left: all it wants, except that a plan taller than `plan_room` folds to its
+    /// one-line form.
+    pub fn fitted_height(&self, ctx: &Ctx<'_>, width: u16, avail: u16, plan_room: u16) -> u16 {
+        let want = self.desired_height(ctx, width);
+        if want > avail.min(plan_room) && checklist_shows(ctx) {
+            avail.min(1)
+        } else {
+            want.min(avail)
+        }
+    }
+}
+
 impl Component for WorkingRow {
     fn desired_height(&self, ctx: &Ctx<'_>, _width: u16) -> u16 {
         let head = if phase_model(ctx).is_some() {
@@ -808,14 +861,31 @@ impl Component for WorkingRow {
         head + tree::height(ctx)
     }
 
-    /// The phase line after a blank row: ` <mark> <words> (<job clock>)`. A live checklist folds its counts into
-    /// that line (or into its own header row carrying the working indicator) and draws its rows below.
+    /// The phase line after a blank row: ` <mark> <words> (<job clock>)`. A live checklist puts its title in front of
+    /// that line (or on a row of its own) and draws its rows below.
     fn render(&self, ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, _view: &mut ViewState) {
         if area.width == 0 {
             return;
         }
         let checklist = checklist_shows(ctx);
         let inner = usize::from(area.width) - 1;
+        if checklist && area.height == 1 {
+            // `Plan 1/4 <bar> · <the step it is on>`, or the words of a run that waits.
+            let phase = phase_model(ctx);
+            let mut spans = vec![Span::raw(" ")];
+            spans.extend(checklist_header(ctx, phase.as_ref(), inner).spans);
+            let items = tree::checklist_items(ctx);
+            if phase.is_none()
+                && let Some(action) = tree::checklist_action(&items)
+            {
+                let theme = ctx.theme;
+                spans.push(Span::styled(glyphs::set().sep, theme.style(Token::Dim)));
+                spans.push(Span::styled(action.to_string(), theme.style(Token::Text)));
+            }
+            let line = truncate_line(&Line::from(spans), usize::from(area.width));
+            buf.set_line(area.x, area.y, &line, area.width);
+            return;
+        }
         let mut below = area;
         if let Some(model) = phase_model(ctx)
             && area.height >= 2
@@ -831,9 +901,8 @@ impl Component for WorkingRow {
             below.y += 2;
             below.height -= 2;
         } else if checklist && area.height >= 1 {
-            let model = header_model(ctx);
             let mut spans = vec![Span::raw(" ")];
-            spans.extend(checklist_header(ctx, model.as_ref(), inner).spans);
+            spans.extend(checklist_header(ctx, None, inner).spans);
             buf.set_line(area.x, area.y, &Line::from(spans), area.width);
             below.y += 1;
             below.height -= 1;
@@ -863,6 +932,7 @@ impl Component for WorkingRow {
             want(glyphs::next_step(ctx.wall_ms, every));
         }
         if model.kind == Kind::Working
+            && !model.inline_reply
             && working_animated(ctx)
             && let Some(left) = glyphs::SPINNER_DELAY.checked_sub(age(&model))
             && !left.is_zero()

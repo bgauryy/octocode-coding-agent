@@ -118,7 +118,7 @@ export class RunState {
 	}
 
 	/** A listener's original error, preserved across the runtime wire, including a failed failure-report delivery. */
-	listenerFailure?: { error: unknown };
+	listenerFailure?: { error: unknown; acked?: true };
 	readonly streamFn: StreamFn;
 
 	readonly spec: RuntimeRunSpec;

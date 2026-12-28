@@ -227,6 +227,126 @@ describe("global sweep", () => {
 		expect(fs.existsSync(hidden)).toBe(true);
 	});
 
+	describe("a subagent whose own folder is gone", () => {
+		/** An idle child session: output under `temp/sessions/<id>`, a row naming `dir/<id>.jsonl`, and `dir` registered. */
+		const child = (index: SessionIndex, ws: ReturnType<typeof workspace>, id: string, dir: string) => {
+			const output = path.join(ws.state, "temp", "sessions", id);
+			fs.mkdirSync(path.join(output, "output"), { recursive: true });
+			fs.writeFileSync(path.join(output, "output", "big.txt"), "x");
+			age(output, 40);
+			index.agent.db
+				.prepare("INSERT INTO sessions (id, workspace_id, dir, file) VALUES (?, ?, ?, ?)")
+				.run(id, ws.id, dir, path.join(dir, `${id}.jsonl`));
+			index.addSessionDir(dir);
+			return output;
+		};
+		const agentDir = (ws: ReturnType<typeof workspace>, name: string) =>
+			path.join(ws.state, "temp", "agents", name, "session");
+
+		it("loses its session output and its row", async () => {
+			const index = new SessionIndex(sharedAgentDb());
+			const ws = workspace();
+			const output = child(index, ws, "gone-child", agentDir(ws, "gone"));
+			const kept = child(index, ws, "live-child", agentDir(ws, "live"));
+			transcript(agentDir(ws, "live"), "live-child", 40);
+
+			await sweepSessions(index, undefined, { force: true });
+
+			expect(fs.existsSync(output)).toBe(false);
+			expect(index.get("gone-child")).toBeUndefined();
+			expect(fs.existsSync(kept)).toBe(true);
+			expect(index.get("live-child")).toBeDefined();
+		});
+
+		it("keeps it while the folder comes back between plan and removal", async () => {
+			const index = new SessionIndex(sharedAgentDb());
+			const ws = workspace();
+			const dir = agentDir(ws, "back");
+			fs.mkdirSync(agentDir(ws, "other"), { recursive: true });
+			const output = child(index, ws, "back-child", dir);
+			const plan = await planSweep(index, undefined);
+			expect(plan.candidates.map((c) => c.path)).toContain(output);
+			transcript(dir, "back-child", 40);
+			await applySweep(index, plan);
+			expect(fs.existsSync(output)).toBe(true);
+		});
+
+		it("keeps it when the folder's place is a link, is outside every workspace, or cannot be read", async () => {
+			const index = new SessionIndex(sharedAgentDb());
+			const ws = workspace();
+			const away = tmp("octocode-away-");
+			fs.mkdirSync(path.join(ws.state, "temp", "agents"), { recursive: true });
+			fs.symlinkSync(path.join(away, "unmounted"), path.join(ws.state, "temp", "agents", "linked"));
+			const locked = path.join(ws.state, "temp", "agents", "locked");
+			fs.mkdirSync(locked);
+			const kept = [
+				child(index, ws, "linked-child", agentDir(ws, "linked")),
+				child(index, ws, "outside-child", path.join(away, "volume", "session")),
+				child(index, ws, "locked-child", agentDir(ws, "locked")),
+			];
+			try {
+				fs.chmodSync(locked, 0o000);
+				await sweepSessions(index, undefined, { force: true });
+			} finally {
+				fs.chmodSync(locked, 0o700);
+			}
+			expect(kept.map((folder) => fs.existsSync(folder))).toEqual([true, true, true]);
+		});
+
+		it.each([
+			[
+				"the agents folder is empty, as an unmounted volume leaves it",
+				(ws: ReturnType<typeof workspace>) => {
+					fs.mkdirSync(path.join(ws.state, "temp", "agents"), { recursive: true });
+					return agentDir(ws, "gone");
+				},
+			],
+			["the agents folder is gone", (ws: ReturnType<typeof workspace>) => agentDir(ws, "gone")],
+			[
+				"its own folder is there but empty",
+				(ws: ReturnType<typeof workspace>) => {
+					fs.mkdirSync(path.join(ws.state, "temp", "agents", "mount"), { recursive: true });
+					return agentDir(ws, "mount");
+				},
+			],
+			[
+				"it is a main session whose folder is gone",
+				(ws: ReturnType<typeof workspace>) => {
+					fs.mkdirSync(agentDir(ws, "other"), { recursive: true });
+					return path.join(ws.state, "moved-sessions");
+				},
+			],
+			[
+				"its recorded path climbs through a parent",
+				(ws: ReturnType<typeof workspace>) => {
+					fs.mkdirSync(agentDir(ws, "other"), { recursive: true });
+					return `${path.join(ws.state, "temp", "agents", "link")}/../gone/session`;
+				},
+			],
+		])("keeps it when %s", async (_name, dirOf) => {
+			const index = new SessionIndex(sharedAgentDb());
+			const ws = workspace();
+			const dir = dirOf(ws);
+			const output = child(index, ws, "kept-child", dir);
+			index.agent.db.prepare("UPDATE sessions SET file = ? WHERE id = ?").run(`${dir}/kept-child.jsonl`, "kept-child");
+			await sweepSessions(index, undefined, { force: true });
+			expect(fs.existsSync(output)).toBe(true);
+		});
+
+		it("does not let its deleted folder protect sessions recorded without one", async () => {
+			const index = new SessionIndex(sharedAgentDb());
+			const ws = workspace();
+			child(index, ws, "gone-child", agentDir(ws, "gone"));
+			fs.mkdirSync(agentDir(ws, "other"), { recursive: true });
+			const folder = path.join(ws.state, "session-data", "no-dir");
+			fs.mkdirSync(folder, { recursive: true });
+			age(folder, 40);
+			index.agent.db.prepare("INSERT INTO sessions (id, workspace_id) VALUES (?, ?)").run("no-dir", ws.id);
+			await sweepSessions(index, undefined, { force: true });
+			expect(fs.existsSync(folder)).toBe(false);
+		});
+	});
+
 	it("expires .octocode/agent/tmp entries but never other .octocode topics, and follows no symlink", async () => {
 		const index = new SessionIndex(sharedAgentDb());
 		const ws = workspace();

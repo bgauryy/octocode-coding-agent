@@ -226,16 +226,16 @@
 			},
 			"a.ts already exists and was not read in this session. Read it first: bash `sed -n '1,200p' a.ts` (a plain `cat` or `sed -n` print counts, alone or chained with `;` or `&&`). A read piped or redirected, after `||`, or on a line with any command other than `cd`, `echo`, `printf`, `pwd`, `ls`, `true` and `wc` does not count, and neither does one made by a parallel call of this message until that call finishes: read first, then call `file` again in a later message.",
 			{
-				"refusal": "a.ts already exists and was not read in this session. Read it first: bash `sed -n '1,200p' a.ts` (a plain `cat` or `sed -n` print counts, alone or chained with `;` or `&&`). A read piped or redirected, after `||`, or on a line with any command other than `cd`, `echo`, `printf`, `pwd`, `ls`, `true` and `wc` does not count, and neither does one made by a parallel call of this message until that call finishes: read first, then call `file` again in a later message.",
-				"exists": false,
-				"fileMode": null,
+				"refusal": null,
+				"exists": true,
+				"fileMode": 33188,
 				"expected": null,
 				"lines": null,
 				"stale": false,
-				"unread": false,
+				"unread": true,
 				"by": null
 			},
-			"a.ts already exists and was not read in this session. Read it first: bash `sed -n '1,200p' a.ts` (a plain `cat` or `sed -n` print counts, alone or chained with `;` or `&&`). A read piped or redirected, after `||`, or on a line with any command other than `cd`, `echo`, `printf`, `pwd`, `ls`, `true` and `wc` does not count, and neither does one made by a parallel call of this message until that call finishes: read first, then call `file` again in a later message.",
+			null,
 			{
 				"refusal": null,
 				"exists": true,
@@ -259,16 +259,16 @@
 			},
 			"a.ts already exists and was not read in this session. Read it first with `mcp__octocode__localFetch`. A plain `cat` or `sed -n` print in bash also counts. A read piped or redirected, after `||`, or on a line with any command other than `cd`, `echo`, `printf`, `pwd`, `ls`, `true` and `wc` does not count, and neither does one made by a parallel call of this message until that call finishes: read first, then call `file` again in a later message. For an edit, search results showing the lines count too.",
 			{
-				"refusal": "a.ts already exists and was not read in this session. Read it first with `mcp__octocode__localFetch`. A plain `cat` or `sed -n` print in bash also counts. A read piped or redirected, after `||`, or on a line with any command other than `cd`, `echo`, `printf`, `pwd`, `ls`, `true` and `wc` does not count, and neither does one made by a parallel call of this message until that call finishes: read first, then call `file` again in a later message. For an edit, search results showing the lines count too.",
-				"exists": false,
-				"fileMode": null,
+				"refusal": null,
+				"exists": true,
+				"fileMode": 33188,
 				"expected": null,
 				"lines": null,
 				"stale": false,
-				"unread": false,
+				"unread": true,
 				"by": null
 			},
-			"a.ts already exists and was not read in this session. Read it first with `mcp__octocode__localFetch`. A plain `cat` or `sed -n` print in bash also counts. A read piped or redirected, after `||`, or on a line with any command other than `cd`, `echo`, `printf`, `pwd`, `ls`, `true` and `wc` does not count, and neither does one made by a parallel call of this message until that call finishes: read first, then call `file` again in a later message. For an edit, search results showing the lines count too."
+			null
 		]
 	},
 	{
@@ -1613,49 +1613,15 @@
 			},
 			"a.ts: your earlier read of it is no longer in your context (a compaction dropped it). Read it again first: bash `sed -n '1,200p' a.ts`. A read piped or redirected, after `||`, or on a line with any command other than `cd`, `echo`, `printf`, `pwd`, `ls`, `true` and `wc` does not count, and neither does one made by a parallel call of this message until that call finishes: read first, then call `file` again in a later message.",
 			{
-				"refusal": "a.ts: your earlier read of it is no longer in your context (a compaction dropped it). Read it again first: bash `sed -n '1,200p' a.ts`. A read piped or redirected, after `||`, or on a line with any command other than `cd`, `echo`, `printf`, `pwd`, `ls`, `true` and `wc` does not count, and neither does one made by a parallel call of this message until that call finishes: read first, then call `file` again in a later message.",
-				"exists": false,
-				"fileMode": null,
-				"expected": null,
-				"lines": null,
-				"stale": false,
-				"unread": false,
-				"by": null
-			},
-			"a.ts: your earlier read of it is no longer in your context (a compaction dropped it). Read it again first: bash `sed -n '1,200p' a.ts`. A read piped or redirected, after `||`, or on a line with any command other than `cd`, `echo`, `printf`, `pwd`, `ls`, `true` and `wc` does not count, and neither does one made by a parallel call of this message until that call finishes: read first, then call `file` again in a later message.",
-			{
 				"refusal": null,
 				"exists": true,
 				"fileMode": 33188,
 				"expected": null,
 				"lines": null,
-				"stale": true,
+				"stale": false,
 				"unread": true,
 				"by": null
 			},
-			null,
-			{
-				"refusal": "a.ts: your earlier read of it is no longer in your context (a compaction dropped it). Read it again first: `mcp__octocode__localFetch` or bash `sed -n '1,200p' a.ts`. A read piped or redirected, after `||`, or on a line with any command other than `cd`, `echo`, `printf`, `pwd`, `ls`, `true` and `wc` does not count, and neither does one made by a parallel call of this message until that call finishes: read first, then call `file` again in a later message.",
-				"exists": false,
-				"fileMode": null,
-				"expected": null,
-				"lines": null,
-				"stale": false,
-				"unread": false,
-				"by": null
-			},
-			"a.ts: your earlier read of it is no longer in your context (a compaction dropped it). Read it again first: `mcp__octocode__localFetch` or bash `sed -n '1,200p' a.ts`. A read piped or redirected, after `||`, or on a line with any command other than `cd`, `echo`, `printf`, `pwd`, `ls`, `true` and `wc` does not count, and neither does one made by a parallel call of this message until that call finishes: read first, then call `file` again in a later message.",
-			{
-				"refusal": "a.ts: your earlier read of it is no longer in your context (a compaction dropped it). Read it again first: `mcp__octocode__localFetch` or bash `sed -n '1,200p' a.ts`. A read piped or redirected, after `||`, or on a line with any command other than `cd`, `echo`, `printf`, `pwd`, `ls`, `true` and `wc` does not count, and neither does one made by a parallel call of this message until that call finishes: read first, then call `file` again in a later message.",
-				"exists": false,
-				"fileMode": null,
-				"expected": null,
-				"lines": null,
-				"stale": false,
-				"unread": false,
-				"by": null
-			},
-			"a.ts: your earlier read of it is no longer in your context (a compaction dropped it). Read it again first: `mcp__octocode__localFetch` or bash `sed -n '1,200p' a.ts`. A read piped or redirected, after `||`, or on a line with any command other than `cd`, `echo`, `printf`, `pwd`, `ls`, `true` and `wc` does not count, and neither does one made by a parallel call of this message until that call finishes: read first, then call `file` again in a later message.",
 			null,
 			{
 				"refusal": null,
@@ -1680,6 +1646,29 @@
 			},
 			"a.ts: your earlier read of it is no longer in your context (a compaction dropped it). Read it again first: `mcp__octocode__localFetch` or bash `sed -n '1,200p' a.ts`. A read piped or redirected, after `||`, or on a line with any command other than `cd`, `echo`, `printf`, `pwd`, `ls`, `true` and `wc` does not count, and neither does one made by a parallel call of this message until that call finishes: read first, then call `file` again in a later message.",
 			{
+				"refusal": null,
+				"exists": true,
+				"fileMode": 33188,
+				"expected": null,
+				"lines": null,
+				"stale": false,
+				"unread": true,
+				"by": null
+			},
+			null,
+			null,
+			{
+				"refusal": null,
+				"exists": true,
+				"fileMode": 33188,
+				"expected": null,
+				"lines": null,
+				"stale": true,
+				"unread": true,
+				"by": null
+			},
+			null,
+			{
 				"refusal": "a.ts: your earlier read of it is no longer in your context (a compaction dropped it). Read it again first: `mcp__octocode__localFetch` or bash `sed -n '1,200p' a.ts`. A read piped or redirected, after `||`, or on a line with any command other than `cd`, `echo`, `printf`, `pwd`, `ls`, `true` and `wc` does not count, and neither does one made by a parallel call of this message until that call finishes: read first, then call `file` again in a later message.",
 				"exists": false,
 				"fileMode": null,
@@ -1690,6 +1679,17 @@
 				"by": null
 			},
 			"a.ts: your earlier read of it is no longer in your context (a compaction dropped it). Read it again first: `mcp__octocode__localFetch` or bash `sed -n '1,200p' a.ts`. A read piped or redirected, after `||`, or on a line with any command other than `cd`, `echo`, `printf`, `pwd`, `ls`, `true` and `wc` does not count, and neither does one made by a parallel call of this message until that call finishes: read first, then call `file` again in a later message.",
+			{
+				"refusal": null,
+				"exists": true,
+				"fileMode": 33188,
+				"expected": null,
+				"lines": null,
+				"stale": false,
+				"unread": true,
+				"by": null
+			},
+			null,
 			{
 				"refusal": null,
 				"exists": true,
@@ -1821,16 +1821,16 @@
 			},
 			"b.ts: your earlier read of it is no longer in your context (a compaction dropped it). Read it again first: `mcp__octocode__localFetch` or bash `sed -n '1,200p' b.ts`. A read piped or redirected, after `||`, or on a line with any command other than `cd`, `echo`, `printf`, `pwd`, `ls`, `true` and `wc` does not count, and neither does one made by a parallel call of this message until that call finishes: read first, then call `file` again in a later message.",
 			{
-				"refusal": "b.ts: your earlier read of it is no longer in your context (a compaction dropped it). Read it again first: `mcp__octocode__localFetch` or bash `sed -n '1,200p' b.ts`. A read piped or redirected, after `||`, or on a line with any command other than `cd`, `echo`, `printf`, `pwd`, `ls`, `true` and `wc` does not count, and neither does one made by a parallel call of this message until that call finishes: read first, then call `file` again in a later message.",
-				"exists": false,
-				"fileMode": null,
+				"refusal": null,
+				"exists": true,
+				"fileMode": 33188,
 				"expected": null,
 				"lines": null,
 				"stale": false,
-				"unread": false,
+				"unread": true,
 				"by": null
 			},
-			"b.ts: your earlier read of it is no longer in your context (a compaction dropped it). Read it again first: `mcp__octocode__localFetch` or bash `sed -n '1,200p' b.ts`. A read piped or redirected, after `||`, or on a line with any command other than `cd`, `echo`, `printf`, `pwd`, `ls`, `true` and `wc` does not count, and neither does one made by a parallel call of this message until that call finishes: read first, then call `file` again in a later message.",
+			null,
 			null
 		]
 	},

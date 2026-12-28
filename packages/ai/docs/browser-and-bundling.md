@@ -90,7 +90,7 @@ That explicit override bundles the AWS SDK. Without it, Bedrock's opaque runtime
 
 ### Provider-Scoped Environment Overrides
 
-Pass `env` in stream options to scope provider configuration to a request. Values in `env` are used before process environment variables for provider auth and configuration such as Cloudflare account IDs, Azure OpenAI settings, Vertex project/location, Bedrock settings, `OCTOCODE_CACHE_RETENTION`, and `HTTP_PROXY`/`HTTPS_PROXY`.
+Pass `env` in stream options to scope provider configuration to a request. Values in `env` are used before process environment variables for provider auth and configuration such as Cloudflare account IDs, Azure OpenAI settings, Vertex project/location, and Bedrock settings.
 
 ```typescript
 const models = builtinModels();
@@ -106,6 +106,8 @@ const response = await models.complete(model, context, {
 ```
 
 Use this when one process needs different provider settings per request, or when ambient environment variables should not leak into a provider call.
+
+Proxies are not a per-request setting: requests go through the process's global `fetch`, and a host that wants a proxy installs a dispatcher for it (Octocode's CLI reads `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` from the process environment).
 
 ## Vendor model discovery
 

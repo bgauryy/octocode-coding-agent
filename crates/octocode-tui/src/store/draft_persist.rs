@@ -8,7 +8,10 @@
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -16,6 +19,8 @@ use serde::{Deserialize, Serialize};
 const DRAFT_VERSION: u32 = 1;
 /// Hard ceiling on persisted draft size (512 KiB).
 const MAX_DRAFT_BYTES: usize = 512 * 1024;
+/// Expire stale unsent drafts older than 24 hours so ancient text never hijacks a fresh session.
+const MAX_DRAFT_AGE_MS: u64 = 24 * 60 * 60 * 1000;
 /// Default key-pause debounce before writing to disk.
 pub const DEFAULT_DEBOUNCE: Duration = Duration::from_millis(400);
 
@@ -80,7 +85,7 @@ pub fn save_draft(path: &Path, cwd: &str, text: &str) -> std::io::Result<()> {
         return clear_draft(path);
     }
     if text.len() > MAX_DRAFT_BYTES {
-        return Ok(());
+        return clear_draft(path);
     }
     let Some(parent) = path.parent() else {
         return Ok(());
@@ -153,6 +158,16 @@ pub fn load_draft(path: &Path, expected_cwd: &str) -> Option<String> {
     if record.text.trim().is_empty() {
         return None;
     }
+    if record.updated_at_ms > 0 {
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| u64::try_from(d.as_millis()).unwrap_or(0))
+            .unwrap_or(0);
+        if now_ms > record.updated_at_ms && now_ms - record.updated_at_ms > MAX_DRAFT_AGE_MS {
+            let _ = clear_draft(path);
+            return None;
+        }
+    }
     Some(record.text)
 }
 
@@ -166,7 +181,142 @@ fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Debounced autosave controller owned by the interactive `app/run.rs` loop.
+/// How long an exit waits for the disk before it gives up on the last draft.
+const SETTLE_LIMIT: Duration = Duration::from_secs(2);
+
+/// What the writer thread does with the draft file; each one is the whole intended state, so only the newest matters.
+#[derive(Debug, PartialEq, Eq)]
+enum Op {
+    Save(String),
+    Clear,
+}
+
+enum Job {
+    Op(Op),
+    /// Answers once every operation sent before it has been applied (or replaced by a newer one).
+    Barrier(Sender<()>),
+}
+
+/// The thread that owns the draft file's writes: one queue in send order, so a save can never land after a later clear,
+/// and a burst of operations writes only the newest. The UI thread only sends.
+#[derive(Debug)]
+struct Writer {
+    jobs: Option<Sender<Job>>,
+    thread: Option<JoinHandle<()>>,
+    /// The last write failed: the next flush writes the same text again.
+    failed: Arc<AtomicBool>,
+    /// Tests hold this to keep the writer from reaching the disk, to see what the caller does meanwhile.
+    #[cfg(test)]
+    gate: Arc<std::sync::Mutex<()>>,
+}
+
+impl Writer {
+    fn spawn(path: PathBuf, cwd: String) -> Self {
+        let (jobs, queue) = mpsc::channel();
+        let failed = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&failed);
+        #[cfg(test)]
+        let gate = Arc::new(std::sync::Mutex::new(()));
+        #[cfg(test)]
+        let held_by = Arc::clone(&gate);
+        let thread = std::thread::Builder::new()
+            .name("octocode-draft-writer".into())
+            .spawn(move || {
+                run_writer(
+                    &queue,
+                    &path,
+                    &cwd,
+                    &flag,
+                    #[cfg(test)]
+                    &held_by,
+                );
+            })
+            .ok();
+        Self {
+            jobs: thread.is_some().then_some(jobs),
+            thread,
+            failed,
+            #[cfg(test)]
+            gate,
+        }
+    }
+
+    /// Sends `op`; with no writer thread it is written here, so a draft is never dropped silently.
+    fn send(&self, op: Op, path: &Path, cwd: &str) {
+        let unsent = match &self.jobs {
+            Some(jobs) => match jobs.send(Job::Op(op)) {
+                Ok(()) => return,
+                Err(mpsc::SendError(Job::Op(op))) => op,
+                Err(mpsc::SendError(Job::Barrier(_))) => return,
+            },
+            None => op,
+        };
+        self.failed
+            .store(apply(&unsent, path, cwd).is_err(), Ordering::Relaxed);
+    }
+
+    /// Waits until everything sent so far is on disk, for at most `SETTLE_LIMIT`.
+    fn settle(&self) {
+        let Some(jobs) = &self.jobs else {
+            return;
+        };
+        let (done, wait) = mpsc::channel();
+        if jobs.send(Job::Barrier(done)).is_ok() {
+            let _ = wait.recv_timeout(SETTLE_LIMIT);
+        }
+    }
+}
+
+impl Drop for Writer {
+    /// Ends the thread with the app: it applies what is queued, then stops.
+    fn drop(&mut self) {
+        self.jobs = None;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn apply(op: &Op, path: &Path, cwd: &str) -> std::io::Result<()> {
+    match op {
+        Op::Save(text) => save_draft(path, cwd, text),
+        Op::Clear => clear_draft(path),
+    }
+}
+
+/// The writer's loop: waits for a job, takes everything already queued behind it, applies only the newest operation, then
+/// answers the barriers it took. Ends when the sender is dropped and the queue is empty.
+fn run_writer(
+    queue: &Receiver<Job>,
+    path: &Path,
+    cwd: &str,
+    failed: &AtomicBool,
+    #[cfg(test)] gate: &std::sync::Mutex<()>,
+) {
+    while let Ok(first) = queue.recv() {
+        let mut newest = None;
+        let mut barriers = Vec::new();
+        let mut take = |job: Job| match job {
+            Job::Op(op) => newest = Some(op),
+            Job::Barrier(done) => barriers.push(done),
+        };
+        take(first);
+        while let Ok(next) = queue.try_recv() {
+            take(next);
+        }
+        #[cfg(test)]
+        let _open = gate.lock();
+        if let Some(op) = newest {
+            failed.store(apply(&op, path, cwd).is_err(), Ordering::Relaxed);
+        }
+        for done in barriers {
+            let _ = done.send(());
+        }
+    }
+}
+
+/// Debounced autosave controller owned by the interactive `app/run.rs` loop. Writes happen on a thread of their own
+/// (`Writer`); only `flush_now` (exit) waits for the disk.
 #[derive(Debug)]
 pub struct DraftAutosaver {
     path: PathBuf,
@@ -175,6 +325,7 @@ pub struct DraftAutosaver {
     last_saved_text: String,
     pending_since: Option<Instant>,
     debounce: Duration,
+    writer: Writer,
 }
 
 impl DraftAutosaver {
@@ -190,12 +341,20 @@ impl DraftAutosaver {
         debounce: Duration,
     ) -> Self {
         Self {
+            writer: Writer::spawn(path.clone(), cwd.clone()),
             path,
             cwd,
             last_rev: initial_rev,
             last_saved_text: initial_text,
             pending_since: None,
             debounce,
+        }
+    }
+
+    /// A failed write is forgotten as saved, so the same text is written again at the next flush.
+    fn forget_failed_save(&mut self) {
+        if self.writer.failed.swap(false, Ordering::Relaxed) {
+            self.last_saved_text.clear();
         }
     }
 
@@ -208,11 +367,10 @@ impl DraftAutosaver {
         let text = text_fn();
         if text.trim().is_empty() {
             self.pending_since = None;
+            // A save still queued is replaced by this clear: a submitted draft never comes back.
             if !self.last_saved_text.is_empty() {
-                let _ = clear_draft(&self.path);
+                self.writer.send(Op::Clear, &self.path, &self.cwd);
                 self.last_saved_text.clear();
-            } else {
-                let _ = clear_draft(&self.path);
             }
         } else if text != self.last_saved_text {
             self.pending_since = Some(now);
@@ -226,30 +384,45 @@ impl DraftAutosaver {
         self.pending_since.map(|since| since + self.debounce)
     }
 
-    /// Writes the pending draft if its debounce window has elapsed.
+    /// Hands the pending draft to the writer if its debounce window has elapsed.
     pub fn flush_if_due_with(&mut self, text_fn: impl FnOnce() -> String, now: Instant) -> bool {
         if self.next_deadline().is_some_and(|due| due <= now) {
             let text = text_fn();
-            self.flush_now(&text);
+            self.pending_since = None;
+            self.queue(&text);
             true
         } else {
             false
         }
     }
 
-    /// Immediately persists or clears the current draft (used on exit/signal).
+    /// Persists or clears the current draft and waits for the disk (used on exit/signal).
     pub fn flush_now(&mut self, text: &str) {
         self.pending_since = None;
+        self.queue(text);
+        self.writer.settle();
+        self.forget_failed_save();
+    }
+
+    /// Queues the save of `text`, or the clear of a blank one, unless the file already holds it.
+    fn queue(&mut self, text: &str) {
+        self.forget_failed_save();
         if text.trim().is_empty() {
             if !self.last_saved_text.is_empty() {
-                let _ = clear_draft(&self.path);
+                self.writer.send(Op::Clear, &self.path, &self.cwd);
                 self.last_saved_text.clear();
             }
-            return;
-        }
-        if text != self.last_saved_text && save_draft(&self.path, &self.cwd, text).is_ok() {
+        } else if text != self.last_saved_text {
+            self.writer
+                .send(Op::Save(text.to_string()), &self.path, &self.cwd);
             self.last_saved_text = text.to_string();
         }
+    }
+
+    /// Waits until every write queued so far is on disk.
+    #[cfg(test)]
+    fn settle(&self) {
+        self.writer.settle();
     }
 }
 
@@ -364,11 +537,13 @@ mod tests {
 
         // After debounce elapses, draft is persisted.
         assert!(saver.flush_if_due_with(|| "hello world".into(), t0 + debounce));
+        saver.settle();
         assert_eq!(load_draft(&path, cwd).as_deref(), Some("hello world"));
         assert_eq!(saver.next_deadline(), None);
 
         // Submitting/clearing empties the editor and deletes the draft immediately.
         saver.note_editor_with(2, String::new, t0 + Duration::from_millis(250));
+        saver.settle();
         assert!(!path.exists());
         assert_eq!(saver.next_deadline(), None);
 
@@ -385,6 +560,129 @@ mod tests {
             Some("unsent before crash")
         );
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn saver_at(path: &Path) -> DraftAutosaver {
+        DraftAutosaver::with_debounce(
+            path.to_path_buf(),
+            "/work/app".into(),
+            0,
+            String::new(),
+            Duration::ZERO,
+        )
+    }
+
+    #[test]
+    fn a_save_never_lands_after_a_later_clear() {
+        let dir = temp_dir("order");
+        let path = dir.join("draft.json");
+        let mut saver = saver_at(&path);
+        let t0 = Instant::now();
+        for round in 0..200u64 {
+            // Type, let the debounce hand the draft over, then submit at once.
+            saver.note_editor_with(round * 2 + 1, || format!("draft {round}"), t0);
+            assert!(saver.flush_if_due_with(|| format!("draft {round}"), t0));
+            saver.note_editor_with(round * 2 + 2, String::new, t0);
+            saver.settle();
+            assert!(!path.exists(), "round {round}: a submitted draft came back");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_does_not_wait_for_the_disk_and_a_clear_overtakes_a_queued_save() {
+        let dir = temp_dir("async");
+        let path = dir.join("draft.json");
+        let mut saver = saver_at(&path);
+        let t0 = Instant::now();
+        let closed = Arc::clone(&saver.writer.gate);
+        let hold = closed.lock().unwrap();
+        // The disk is held up: the caller still returns, and nothing is written yet.
+        saver.note_editor_with(1, || "typed".into(), t0);
+        assert!(saver.flush_if_due_with(|| "typed".into(), t0));
+        assert!(
+            !path.exists(),
+            "the save is not on disk while the writer waits"
+        );
+        // Submit while that save is queued: when the disk answers, the draft must not come back.
+        saver.note_editor_with(2, String::new, t0);
+        drop(hold);
+        saver.settle();
+        assert!(!path.exists(), "a submitted draft came back");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_burst_of_saves_writes_the_newest_draft() {
+        let dir = temp_dir("newest");
+        let path = dir.join("draft.json");
+        let mut saver = saver_at(&path);
+        let t0 = Instant::now();
+        for round in 0..50u64 {
+            saver.note_editor_with(round + 1, || format!("draft {round}"), t0);
+            saver.flush_if_due_with(|| format!("draft {round}"), t0);
+        }
+        saver.settle();
+        assert_eq!(load_draft(&path, "/work/app").as_deref(), Some("draft 49"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flush_now_has_written_when_it_returns_and_dropping_ends_the_writer() {
+        let dir = temp_dir("exit");
+        let path = dir.join("draft.json");
+        let mut saver = saver_at(&path);
+        saver.flush_now("kept at exit");
+        assert_eq!(
+            load_draft(&path, "/work/app").as_deref(),
+            Some("kept at exit")
+        );
+        // A save handed over but not awaited still lands when the saver is dropped.
+        let t0 = Instant::now();
+        saver.note_editor_with(1, || "queued last".into(), t0);
+        assert!(saver.flush_if_due_with(|| "queued last".into(), t0));
+        drop(saver);
+        assert_eq!(
+            load_draft(&path, "/work/app").as_deref(),
+            Some("queued last")
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_write_is_tried_again_at_the_next_flush() {
+        let dir = temp_dir("retry");
+        // The draft's folder is a file: the first write cannot succeed.
+        let blocker = dir.join("drafts");
+        fs::write(&blocker, "not a folder").unwrap();
+        let path = blocker.join("draft.json");
+        let mut saver = saver_at(&path);
+        saver.flush_now("keep me");
+        assert!(!path.exists());
+        fs::remove_file(&blocker).unwrap();
+        saver.flush_now("keep me");
+        assert_eq!(load_draft(&path, "/work/app").as_deref(), Some("keep me"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_oversized_draft_clears_the_file_and_a_stale_one_is_not_restored() {
+        let dir = temp_dir("limits");
+        let path = dir.join("draft.json");
+        let mut saver = saver_at(&path);
+        saver.flush_now("small");
+        assert!(path.exists());
+        saver.flush_now(&"x".repeat(MAX_DRAFT_BYTES + 1));
+        assert!(!path.exists(), "over 512 KiB clears the saved draft");
+        let stale = DraftRecord {
+            version: DRAFT_VERSION,
+            cwd: "/work/app".into(),
+            text: "old".into(),
+            updated_at_ms: 1,
+        };
+        fs::write(&path, serde_json::to_vec(&stale).unwrap()).unwrap();
+        assert_eq!(load_draft(&path, "/work/app"), None);
         let _ = fs::remove_dir_all(&dir);
     }
 }

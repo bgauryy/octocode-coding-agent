@@ -163,6 +163,8 @@ const ALLOWED: Record<string, string[]> = {
 	"native/prompts": ["shared", "history", "worktree-paths"],
 	"native/agents": [],
 	"native/hooks": [],
+	// Markdown only: the package manager resolves the shipped templates.
+	"native/prompt-templates": [],
 	// Each native tool's module: its schema, description and execute; the domain it serves does the work. A domain that
 	// registers its own tool (backlog, compaction, memory, subagents, timer) imports that tool's folder only.
 	"native/tools/agent": ["shared", "render", "child-sessions", "subagents", "team"],
@@ -239,8 +241,9 @@ const ALLOWED: Record<string, string[]> = {
 		"cli",
 	],
 	remote: ["shared", "web-daemon", "workspace"],
-	// `history`: a `query` is tested in the regex worker that bounds a search (`history/search.ts`).
-	// `backlog`: start recall also searches the active item's goal (`memory/active-goal.ts`).
+	// `history`: a `query` is tested in the regex worker that bounds a search (`history/search.ts`), and a search adds
+	// the notes near its words in meaning (`history/vectors`).
+	// `backlog`: recall searches by the claimed item (`memory/claimed-item.ts`).
 	// `trust`: a linked worktree's workspace MEMORY.md lives in the main checkout, read only when that folder is trusted.
 	// `events`: the injected message carries its source header (`events/source.ts`, a leaf).
 	memory: ["shared", "permission", "render", "history", "backlog", "trust", "native/tools/memory", "events"],
@@ -277,7 +280,8 @@ const ALLOWED: Record<string, string[]> = {
 	// `shared`: the source header escapes text with the fence helpers.
 	events: ["shared"],
 	// `/octocode` and the agent-shell shim for the research CLI.
-	cli: ["shared"],
+	// `worktree-paths`: an agent shell's `rm` spares the agent's own worktree.
+	cli: ["shared", "worktree-paths"],
 };
 
 describe("source layout", () => {

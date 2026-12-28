@@ -13,6 +13,8 @@ export interface Holdings {
 	work(): readonly WorkRow[];
 	/** The paths this agent reserves, as `coordinate` lists them (a trailing `/` marks a tree). */
 	locks(): readonly string[];
+	/** Releases reservations of this agent, named as `locks` lists them. */
+	release(locks: readonly string[]): void;
 	/** The isolated worktrees kept for item `ref` of the checkout at `cwd`: their agent ids. */
 	worktrees(ref: string, cwd: string): readonly string[];
 }
@@ -36,21 +38,53 @@ function derivedRefs(store: Pick<BacklogStore, "list" | "derived">, item: Item):
 
 const trimmed = (path: string): string => path.replace(/^\.\//, "").replace(/\/+$/, "");
 
-/** The reservations among `locks` that cover an entry of `paths`, or sit inside one (either way the item's files are held). */
-export function overlapping(locks: readonly string[], paths: readonly string[]): string[] {
+/** The reservations among `locks` that overlap an entry of `paths`: those inside one, and those that reach beyond it. */
+export function overlapping(locks: readonly string[], paths: readonly string[]): { inside: string[]; wider: string[] } {
 	const wanted = paths.map(trimmed).filter(Boolean);
-	return locks.filter((lock) => {
+	const inside: string[] = [];
+	const wider: string[] = [];
+	for (const lock of locks) {
 		const held = trimmed(lock);
-		return wanted.some((path) => path === held || path.startsWith(`${held}/`) || held.startsWith(`${path}/`));
-	});
+		if (wanted.some((path) => path === held || held.startsWith(`${path}/`))) inside.push(lock);
+		else if (wanted.some((path) => path.startsWith(`${held}/`))) wider.push(lock);
+	}
+	return { inside, wider };
+}
+
+/**
+ * After `item` is done, releases this session's reservations inside its paths, except those that `others` (the items
+ * the session still works on) need too. Returns the line for the reply, or undefined when it held none.
+ */
+export function releaseLocks(
+	item: Pick<Item, "paths">,
+	others: readonly Pick<Item, "ref" | "paths">[],
+	holdings: Holdings,
+): string | undefined {
+	const free: string[] = [];
+	const kept: string[] = [];
+	for (const lock of overlapping(holdings.locks(), item.paths).inside) {
+		const other = others.find(({ paths }) => {
+			const shared = overlapping([lock], paths);
+			return shared.inside.length + shared.wider.length > 0;
+		});
+		if (other) kept.push(`${lock} (${other.ref} needs it)`);
+		else free.push(lock);
+	}
+	if (free.length) holdings.release(free);
+	const parts = [
+		...(free.length ? [`released ${free.join(", ")}`] : []),
+		...(kept.length ? [`kept ${kept.join(", ")}`] : []),
+	];
+	return parts.length ? `Reservations: ${parts.join("; ")}` : undefined;
 }
 
 const servesItem = (ref: string | undefined, seq: number): boolean => ref !== undefined && parseRef(ref) === seq;
 
 /**
  * The refusal for `done` on `item` when this session still runs children linked to it or to items derived from it, bash
- * jobs or timers started for it, holds reservations on its paths or keeps worktrees made for it; undefined when none.
- * It names each thing to release. `close` is never asked: closing ends an item whose work is dropped.
+ * jobs or timers started for it, holds reservations that reach beyond its paths or keeps worktrees made for it; undefined
+ * when none. It names each thing to release. Reservations inside the item's paths refuse nothing by themselves: `done`
+ * releases them (`releaseLocks`). `close` is never asked: closing ends an item whose work is dropped.
  */
 export function doneRefusal(
 	store: Pick<BacklogStore, "list" | "derived">,
@@ -76,13 +110,16 @@ export function doneRefusal(
 		if (row.kind === "timer" && row.items?.some((ref) => servesItem(ref, item.seq)))
 			holds.push(`timer ${row.id} was set for ${item.ref}: cancel it (\`notify\` op off)`);
 	}
-	for (const lock of overlapping(holdings.locks(), item.paths))
-		holds.push(`reservation ${lock} covers the item's paths: release it (\`coordinate\` action unlock)`);
+	const { inside, wider } = overlapping(holdings.locks(), item.paths);
+	const reservation = (lock: string) =>
+		`reservation ${lock} covers the item's paths: release it (\`coordinate\` action unlock)`;
+	holds.push(...wider.map(reservation));
 	for (const worktree of holdings.worktrees(item.ref, cwd))
 		if (!runningIds.has(worktree))
 			holds.push(
 				`worktree ${worktree} was made for ${item.ref}: merge it (\`coordinate\` action merge) or ask the user to discard it`,
 			);
 	if (holds.length === 0) return undefined;
+	holds.push(...inside.map(reservation));
 	return `${item.ref} was not completed: this session still holds work for it. Release: ${holds.join("; ")}. Then mark it done again. To end the item without finishing that work, close it (kind obsolete, duplicate or wont_do).`;
 }

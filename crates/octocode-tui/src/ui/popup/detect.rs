@@ -28,8 +28,8 @@ pub(super) enum Context {
 
 const WRAPPERS: [(char, char); 5] = [('(', ')'), ('[', ']'), ('{', '}'), ('<', '>'), ('`', '`')];
 
-fn is_delimiter(ch: char) -> bool {
-    matches!(ch, ' ' | '\t' | '"' | '\'' | '=') || files::is_separator(ch)
+pub(super) fn is_delimiter(ch: char) -> bool {
+    matches!(ch, ' ' | '\t' | '\n' | '\r' | '"' | '\'' | '=' | ',' | ';') || files::is_separator(ch)
 }
 
 /// Byte index just after the last delimiter, or 0.
@@ -66,7 +66,9 @@ fn unclosed_quote(text: &str) -> Option<usize> {
 }
 
 fn ends_at_boundary(text: &str) -> bool {
-    text.chars().next_back().is_none_or(files::is_separator)
+    text.chars()
+        .next_back()
+        .is_none_or(|ch| matches!(ch, ',' | ';') || files::is_separator(ch))
 }
 
 fn is_token_start(text: &str, index: usize) -> bool {
@@ -137,13 +139,14 @@ fn at_trigger_start(before: &str, prefix: &str) -> bool {
 
 /// The list `before` (the line up to the cursor) asks for. `getSuggestions` has no line check: a `/name` at the start
 /// of any line lists commands (Enter then only inserts it). Typing opens argument rows only on the first line
-/// (`isInSlashCommandContext`); an open list follows on any line.
+/// (`isInSlashCommandContext`); an open list follows on any line. In a `shell` draft a `/` is only ever a path.
 pub(super) fn detect(
     before: &str,
     first_line: bool,
     mode: Mode,
     commands: &[CommandEntry],
     has_models: bool,
+    shell: bool,
 ) -> Option<Context> {
     if let Some(prefix) = at_prefix(before) {
         if mode == Mode::Natural && !at_trigger_start(before, &prefix) {
@@ -151,7 +154,7 @@ pub(super) fn detect(
         }
         return Some(Context::At(prefix));
     }
-    if mode != Mode::Force {
+    if mode != Mode::Force && !shell {
         let command_text = before.trim_start();
         if let Some(rest) = command_text.strip_prefix('/') {
             match rest.find(|ch: char| ch.is_whitespace() || ch == '/') {
@@ -163,14 +166,27 @@ pub(super) fn detect(
                             return None;
                         }
                         let name = &rest[..end];
-                        let text = &rest[end + boundary.map_or(1, char::len_utf8)..];
+                        let ws_bytes: usize = rest[end..]
+                            .chars()
+                            .take_while(|ch| ch.is_whitespace())
+                            .map(char::len_utf8)
+                            .sum();
+                        let text = &rest[end + ws_bytes..];
                         if name == "model" && has_models {
                             return Some(Context::Argument {
                                 command: "model".to_string(),
                                 text: text.to_string(),
                             });
                         }
-                        let command = commands.iter().find(|entry| entry.name == name)?;
+                        if name == "help" {
+                            return (!text.chars().any(char::is_whitespace)).then(|| {
+                                Context::Argument {
+                                    command: "help".to_string(),
+                                    text: text.to_string(),
+                                }
+                            });
+                        }
+                        let command = find_command(commands, name)?;
                         let wants_path = command.argument_kind.as_deref() == Some("path");
                         if wants_path
                             || !command.argument_values.is_empty()

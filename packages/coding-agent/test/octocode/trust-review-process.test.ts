@@ -95,15 +95,15 @@ describe("the trust store under concurrent writer processes", () => {
 		const script = path.join(box.root, "writer.mjs");
 		fs.writeFileSync(
 			script,
-			`import { grantFolder, refuseFolder } from ${JSON.stringify(grantsUrl)};
+			`import { grantFolderWhenReady, refuseFolderWhenReady } from ${JSON.stringify(grantsUrl)};
 const [shared, own, home] = process.argv.slice(2);
 const meta = { source: "command", surface: "cli" };
 for (let round = 0; round < 5; round += 1) {
-	grantFolder(shared, "folder", meta, { home });
-	grantFolder(own, "folder", meta, { home });
-	if (round % 2 === 1) refuseFolder(shared, meta, { home });
+	await grantFolderWhenReady(shared, "folder", meta, { home });
+	await grantFolderWhenReady(own, "folder", meta, { home });
+	if (round % 2 === 1) await refuseFolderWhenReady(shared, meta, { home });
 }
-grantFolder(shared, "folder", meta, { home });
+await grantFolderWhenReady(shared, "folder", meta, { home });
 `,
 		);
 		const runs = own.map(async (folder) => {

@@ -46,10 +46,10 @@ export interface Provenance {
 	/** Another item of the same kind and name wins. */
 	shadowedBy?: ShadowingItem;
 	/**
-	 * `untrusted`: a project item in a folder that is not trusted. `ignored-code`: user code Octocode does not run.
+	 * `untrusted`: a project item in a folder that is not trusted.
 	 * `switched-off`: its harness is off (`harness:<vendor>` in `toggles`, or the harness's default).
 	 */
-	notLoaded?: "untrusted" | "ignored-code" | "switched-off";
+	notLoaded?: "untrusted" | "switched-off";
 	/** A plugin Claude Code or Codex installed that Octocode's own `plugins` setting names: it loads whatever that harness's switch says. */
 	hostPlugin?: "claude" | "codex";
 }

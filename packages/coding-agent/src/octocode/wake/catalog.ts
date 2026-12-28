@@ -89,6 +89,12 @@ export const CATALOG: { [K in AgentEventKind]: Entry<K> } = {
 		label: (p) => `${p.ref} ${p.change} by ${clipText(p.by, 24)} (${p.relation})`,
 		key: (p) => `peer:${p.ref}:${p.id}`,
 	},
+	"qa.findings": {
+		listener: "implicit",
+		wakes: "yes",
+		label: (p) => `QA ${p.verdict} on ${p.ref}`,
+		key: (p) => `qa-findings:${p.ref}:${p.version}`,
+	},
 	"qa.unavailable": {
 		listener: "explicit",
 		wakes: "sometimes",

@@ -57,25 +57,26 @@ describe("a stale version refusal explains the change", () => {
 		const stale = store().get("B1")!.version;
 		await call({ op: "note", id: "B1", note: "QA Changes required: src/a.ts:4 drops the error\nmore detail" });
 		await call({ op: "edit", items: [{ id: "B1", goal: "The new criterion holds" }] });
-		const now = store().get("B1")!.version;
-		const error = await call({ op: "note", id: "B1", note: "late", version: stale }).catch((e: Error) => e.message);
-		expect(error).toContain(`B1 changed elsewhere (now version ${now}).`);
+		// Contract change: a note on a stale version is appended with a Warning carrying the same audit list.
+		const error = await call({ op: "note", id: "B1", note: "late", version: stale });
+		expect(error).toContain("Warning: B1 moved");
 		expect(error).toContain(`Since version ${stale}`);
 		expect(error).toContain("QA Changes required: src/a.ts:4 drops the error");
 		expect(error).not.toContain("more detail");
 		expect(error).toMatch(/goal Result can be checked → The new criterion holds/);
-		expect(error).toContain(`Retry with version ${now}.`);
-		// A second stale call through backlogPlan edit carries the same audit.
-		const planned = await call({ op: "edit", items: [{ id: "B1", priority: "p1", version: stale }] }).catch(
+		// Contract change: an edit of a field no one else moved applies; goal and steps edits after a goal change still refuse.
+		const planned = await call({ op: "edit", items: [{ id: "B1", priority: "p1", version: stale }] });
+		expect(planned).toContain("Warning:");
+		const conflict = await call({ op: "edit", items: [{ id: "B1", goal: "Conflict", version: stale }] }).catch(
 			(e: Error) => e.message,
 		);
-		expect(planned).toContain(`Retry with version ${now}.`);
-		// Adding steps to a stale version says what changed too, not only "get it, then retry".
+		expect(conflict).toContain(`Since version ${stale}`);
+		expect(conflict).toContain("Retry with version");
 		const steps = await call({ op: "edit", items: [{ id: "B1", steps: ["Check it"], version: stale }] }).catch(
 			(e: Error) => e.message,
 		);
 		expect(steps).toContain(`Since version ${stale}`);
-		expect(steps).toContain(`Retry with version ${now}.`);
+		expect(steps).toContain("Retry with version");
 		expect(store().tasks.list({ item: "B1" })).toHaveLength(0);
 	});
 
@@ -83,7 +84,9 @@ describe("a stale version refusal explains the change", () => {
 		const { call, store } = await setup();
 		const stale = store().get("B1")!.version;
 		for (let i = 0; i < 10; i++) await call({ op: "note", id: "B1", note: `n${i}` });
-		const error = await call({ op: "note", id: "B1", note: "late", version: stale }).catch((e: Error) => e.message);
+		// Contract change: the stale note applies; its Warning lists the same capped audit.
+		const error = await call({ op: "note", id: "B1", note: "late", version: stale });
+		expect(error).toContain("Warning:");
 		expect(error.split("\n").filter((line) => line.startsWith("- ")).length).toBeLessThanOrEqual(8);
 		expect(error).toContain("n9");
 	});

@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { stripBom } from "@octocodeai/octocode-common/text";
 import { stripJsonComments } from "@octocodeai/octocode-common/json";
 
@@ -36,7 +36,11 @@ const PROVIDER_FILES: Record<string, (parsed: Record<string, unknown>) => unknow
 	"models.json": (parsed) => parsed.providers,
 };
 
-function providerIds(file: string, pick: (parsed: Record<string, unknown>) => unknown): string[] | undefined {
+function providerIds(
+	file: string,
+	pick: (parsed: Record<string, unknown>) => unknown,
+	strict = true,
+): string[] | undefined {
 	let content: string;
 	try {
 		content = readFileSync(file, "utf8");
@@ -48,31 +52,38 @@ function providerIds(file: string, pick: (parsed: Record<string, unknown>) => un
 	try {
 		parsed = JSON.parse(stripJsonComments(stripBom(content)));
 	} catch {
+		if (!strict) return undefined;
 		throw new Error(`Could not verify provider IDs: ${file} contains invalid JSON.`);
 	}
-	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		if (!strict) return undefined;
 		throw new Error(`Could not verify provider IDs: ${file} must contain an object.`);
+	}
 	const providers = pick(parsed as Record<string, unknown>);
 	if (providers === undefined) return [];
-	if (!providers || typeof providers !== "object" || Array.isArray(providers))
+	if (!providers || typeof providers !== "object" || Array.isArray(providers)) {
+		if (!strict) return undefined;
 		throw new Error(`Could not verify provider IDs: invalid provider map in ${file}.`);
+	}
 	return Object.keys(providers);
 }
 
-function providerSnapshot(): Map<string, string[] | undefined> {
+function providerSnapshot(strict = true): Map<string, string[] | undefined> {
 	const result = new Map<string, string[] | undefined>();
 	for (const dir of CONFIG_DIRS) {
 		for (const [name, pick] of Object.entries(PROVIDER_FILES))
-			result.set(join(dir, name), providerIds(join(dir, name), pick));
+			result.set(join(dir, name), providerIds(join(dir, name), pick, strict));
 	}
 	return result;
 }
 
 function lostProviders(before: Map<string, string[] | undefined>): string[] {
 	const lost: string[] = [];
-	for (const [file, after] of providerSnapshot()) {
-		const known = before.get(file);
+	for (const [file, known] of before) {
 		if (!known?.length) continue;
+		const pick = PROVIDER_FILES[basename(file)];
+		if (!pick) continue;
+		const after = providerIds(file, pick, true);
 		const missing = known.filter((id) => !after?.includes(id));
 		if (missing.length > 0) lost.push(`${file}: ${missing.join(", ")}`);
 	}
@@ -102,7 +113,7 @@ function snapshot(): Map<string, string[]> {
 
 export default function setup(): () => void {
 	const before = snapshot();
-	const providersBefore = providerSnapshot();
+	const providersBefore = providerSnapshot(false);
 	// vitest.tmp.global.ts has already pointed TMPDIR at this run's folder, so its encoded name is a marker too.
 	const markers = temporaryProjectMarkers();
 	return () => {

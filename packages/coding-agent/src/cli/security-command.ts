@@ -84,11 +84,13 @@ export async function runSecurityCommand(args: string[], io: SecurityCommandIo):
 		else if (sub === "approve" && words[0] === "--all") {
 			const kindAt = words.indexOf("--kind");
 			out(
-				approveAll(reviews, parseKinds(kindAt >= 0 ? words[kindAt + 1] : undefined), "cli", options).lines.join("\n"),
+				(await approveAll(reviews, parseKinds(kindAt >= 0 ? words[kindAt + 1] : undefined), "cli", options)).lines.join(
+					"\n",
+				),
 			);
 		} else if ((sub === "show" || verb) && words[0]) {
 			const review = findReview(reviews, words[0]);
-			out(verb ? decideOne(review, verb, "cli", options) : renderReport(review));
+			out(verb ? await decideOne(review, verb, "cli", options) : renderReport(review));
 		} else {
 			err(USAGE);
 			return 1;

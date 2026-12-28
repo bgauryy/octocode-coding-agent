@@ -76,6 +76,7 @@ export class DefaultPackageManager implements PackageManager {
 			agentDir: this.agentDir,
 			settingsManager: this.settingsManager,
 			builtinSkillsDir: options.builtinSkillsDir,
+			builtinPromptsDir: options.builtinPromptsDir,
 			withProgress: (...args) => this.withProgress(...args),
 			installParsedSource: (...args) => this.installParsedSource(...args),
 			refreshTemporaryGitSource: (...args) => this.refreshTemporaryGitSource(...args),

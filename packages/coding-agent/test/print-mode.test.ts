@@ -286,7 +286,7 @@ describe("runPrintMode", () => {
 		expect(exitCode).toBe(1);
 	});
 
-	it("returns non-zero when an earlier prompt failed and a later one succeeded", async () => {
+	it("ends the run at a failed prompt: later prompts are not sent, exit 1, the reason on stderr", async () => {
 		const runtimeHost = createRuntimeHost(createAssistantMessage({ text: "unused" }));
 		const replies = [
 			createAssistantMessage({ stopReason: "error", errorMessage: "first failed" }),
@@ -302,6 +302,8 @@ describe("runPrintMode", () => {
 			messages: ["one", "two"],
 		});
 		expect(exitCode).toBe(1);
+		expect(runtimeHost.session.prompt).toHaveBeenCalledTimes(1);
+		expect(runtimeHost.session.prompt).toHaveBeenCalledWith("one");
 		expect(errorSpy).toHaveBeenCalledWith("first failed");
 	});
 

@@ -94,6 +94,8 @@ export interface HookVerdict {
 	/** Codex post-tool feedback replaces the original result. */
 	replaceResult?: true;
 	rejectNested?: true;
+	/** Claude `PostToolUse` `hookSpecificOutput.updatedToolOutput`: the text that replaces the tool result (details are cleared). */
+	updatedToolOutput?: string;
 	/** A source-profile PreCompact veto must reach the core compaction owner. */
 	cancelCompaction?: true;
 	/** Output rejected by its source protocol; the dispatcher reports/audits this failure. */

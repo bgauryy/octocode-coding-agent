@@ -1,18 +1,14 @@
 import { checkedReplies, type Question, type Reply } from "@octocodeai/octocode-contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { KeybindingsManager } from "../../src/core/keybindings.ts";
 import { ask } from "../../src/octocode/ask/ask.ts";
 import { checkedQuestions } from "../../src/octocode/ask/check.ts";
 import { autoReplies, autoSeconds, Countdown, recommendedIds, withDeadline } from "../../src/octocode/ask/countdown.ts";
 import { askUserResult } from "../../src/octocode/ask/decode.ts";
-import { showAskDialog } from "../../src/octocode/ask/dialog.ts";
 import type { AskQuestion } from "../../src/octocode/ask/dialog/answers.ts";
 import { fromAskUser } from "../../src/octocode/ask/question.ts";
 import { formatAnswers, registerAskUser } from "../../src/octocode/native/tools/ask-user/tool.ts";
-import { fakeCtx, fakeHost, theme } from "./fake-host.ts";
+import { fakeCtx, fakeHost } from "./fake-host.ts";
 
-const KEY = { down: "\x1b[B", enter: "\r" };
-const tui = { requestRender: () => undefined, terminal: { rows: 40, columns: 100 } };
 const scope: AskQuestion = {
 	question: "Which scope?",
 	options: [
@@ -30,30 +26,6 @@ const extras: AskQuestion = {
 	],
 };
 
-type Dialog = {
-	render(width: number): string[];
-	handleInput(data: string): void;
-	handleMouse?(event: object): unknown;
-	dispose(): void;
-	focused: boolean;
-};
-
-/** Opens the terminal dialog in a fake TUI and hands back the dialog and the pending replies. */
-function open(questions: Question[], signal?: AbortSignal) {
-	const box: { dialog?: Dialog } = {};
-	const ctx = fakeCtx({
-		cwd: ".",
-		ui: {
-			custom: (factory) =>
-				new Promise((resolve) => {
-					box.dialog = factory(tui, theme, new KeybindingsManager(), resolve) as Dialog;
-				}),
-		},
-	});
-	const pending = showAskDialog(ctx, questions, signal);
-	return { box, pending };
-}
-const frame = (box: { dialog?: Dialog }) => box.dialog!.render(80).join("\n");
 const asked = (questions: AskQuestion[], timeout?: number) => fromAskUser(questions, timeout);
 
 beforeEach(() => vi.useFakeTimers());
@@ -62,85 +34,6 @@ afterEach(() => {
 	vi.useRealTimers();
 	// Every exit path releases its timer.
 	if (left !== 0) throw new Error(`${left} timers still pending`);
-});
-
-describe("askUser countdown in the terminal dialog", () => {
-	it("takes the recommended option when the time runs out, and marks the answer automatic", async () => {
-		const questions = asked([scope], 20);
-		const { box, pending } = open(questions);
-		expect(frame(box)).toContain("auto: Small in 20s");
-		await vi.advanceTimersByTimeAsync(2000);
-		expect(frame(box)).toContain("auto: Small in 18s");
-		await vi.advanceTimersByTimeAsync(18_000);
-		const replies = await pending;
-		expect(replies).toEqual([{ id: "q1", picks: ["1"], auto: true }]);
-		const result = askUserResult(questions, replies);
-		expect(result.cancelled).toBe(false);
-		expect(result.answers[0]).toMatchObject({
-			answer: "Small (Recommended)",
-			auto: { seconds: 20, reason: "One file, lowest risk" },
-		});
-	});
-
-	it("shows each option's reason, the recommended one first", async () => {
-		const { box, pending } = open(asked([scope], 20));
-		const text = frame(box);
-		expect(text).toContain("One file, lowest risk");
-		expect(text).toContain("Whole repo");
-		expect(text.indexOf("Small")).toBeLessThan(text.indexOf("Large"));
-		box.dialog!.handleInput("\x1b");
-		await pending;
-	});
-
-	it("stops at any key: nothing is taken afterwards, and the person's own answer stands", async () => {
-		const { box, pending } = open(asked([scope], 20));
-		await vi.advanceTimersByTimeAsync(5000);
-		box.dialog!.handleInput(KEY.down);
-		expect(frame(box)).not.toContain("auto:");
-		await vi.advanceTimersByTimeAsync(120_000);
-		box.dialog!.handleInput(KEY.enter);
-		expect(await pending).toEqual([{ id: "q1", picks: ["2"] }]);
-	});
-
-	it("stops at a click or the wheel", async () => {
-		const { box, pending } = open(asked([scope], 20));
-		box.dialog!.handleMouse!({ type: "wheel", button: "none", wheelDelta: 1, x: 0, y: 0, screenX: 0, screenY: 0 });
-		expect(frame(box)).not.toContain("auto:");
-		await vi.advanceTimersByTimeAsync(60_000);
-		box.dialog!.handleInput("\x1b");
-		await pending;
-	});
-
-	it("takes every recommended option of a multi question, and each question of a batch", async () => {
-		const questions = asked([extras, scope], 10);
-		const { pending } = open(questions);
-		await vi.advanceTimersByTimeAsync(10_000);
-		const replies = await pending;
-		expect(replies).toEqual([
-			{ id: "q1", picks: ["1", "2"], auto: true },
-			{ id: "q2", picks: ["1"], auto: true },
-		]);
-		expect(askUserResult(questions, replies).answers.map((answer) => answer.answer)).toEqual([
-			"Docs (Recommended), Tests (Recommended)",
-			"Small (Recommended)",
-		]);
-	});
-
-	it("never counts down without a timeout", async () => {
-		const { box, pending } = open(asked([scope]));
-		expect(frame(box)).not.toContain("auto:");
-		await vi.advanceTimersByTimeAsync(3_600_000);
-		box.dialog!.handleInput(KEY.enter);
-		expect(await pending).toEqual([{ id: "q1", picks: ["1"] }]);
-	});
-
-	it("releases its timer when the turn is aborted or the dialog is disposed", async () => {
-		const controller = new AbortController();
-		const { box, pending } = open(asked([scope], 20), controller.signal);
-		controller.abort();
-		expect(await pending).toEqual([{ id: "q1", cancelled: "aborted" }]);
-		box.dialog!.dispose();
-	});
 });
 
 describe("askUser countdown on other hosts", () => {
@@ -155,6 +48,78 @@ describe("askUser countdown on other hosts", () => {
 		const pending = ask(ctx, questions);
 		await vi.advanceTimersByTimeAsync(20_000);
 		expect(await pending).toEqual([{ id: "q1", picks: ["1"], auto: true }]);
+	});
+
+	it("marks the answer automatic and takes the reason of the recommended option", async () => {
+		const questions = asked([scope], 20);
+		const ctx = fakeCtx({ cwd: ".", mode: "rpc", ui: { ask: hang } });
+		const pending = ask(ctx, questions);
+		await vi.advanceTimersByTimeAsync(19_000);
+		await vi.advanceTimersByTimeAsync(1_000);
+		const replies = await pending;
+		expect(replies).toEqual([{ id: "q1", picks: ["1"], auto: true }]);
+		expect(askUserResult(questions, replies).answers[0]).toMatchObject({
+			answer: "Small (Recommended)",
+			auto: { seconds: 20, reason: "One file, lowest risk" },
+		});
+	});
+
+	it("takes every recommended option of a multi question, and each question of a batch", async () => {
+		const questions = asked([extras, scope], 10);
+		const ctx = fakeCtx({ cwd: ".", mode: "rpc", ui: { ask: hang } });
+		const pending = ask(ctx, questions);
+		await vi.advanceTimersByTimeAsync(10_000);
+		const replies = await pending;
+		expect(replies).toEqual([
+			{ id: "q1", picks: ["1", "2"], auto: true },
+			{ id: "q2", picks: ["1"], auto: true },
+		]);
+		expect(askUserResult(questions, replies).answers.map((answer) => answer.answer)).toEqual([
+			"Docs (Recommended), Tests (Recommended)",
+			"Small (Recommended)",
+		]);
+	});
+
+	it("never counts down without a timeout", async () => {
+		let seen: Question[] = [];
+		const ctx = fakeCtx({
+			cwd: ".",
+			mode: "rpc",
+			ui: {
+				ask: (questions: Question[]) => {
+					seen = questions;
+					return new Promise<Reply[]>((resolve) => setTimeout(() => resolve([{ id: "q1", picks: ["1"] }]), 3_600_000));
+				},
+			},
+		});
+		const pending = ask(ctx, asked([scope]));
+		await vi.advanceTimersByTimeAsync(3_600_000);
+		expect(await pending).toEqual([{ id: "q1", picks: ["1"] }]);
+		expect(seen[0]?.timeoutSeconds).toBeUndefined();
+	});
+
+	it("closes the host's dialog and releases its timer when the turn is aborted", async () => {
+		const controller = new AbortController();
+		let closed = false;
+		const ctx = fakeCtx({
+			cwd: ".",
+			mode: "rpc",
+			ui: {
+				ask: (_questions: Question[], opts?: { signal?: AbortSignal }) =>
+					new Promise<Reply[]>((resolve) =>
+						opts?.signal?.addEventListener("abort", () => {
+							closed = true;
+							resolve([{ id: "q1", cancelled: "aborted" }]);
+						}),
+					),
+			},
+		});
+		const pending = ask(ctx, asked([scope], 20), { signal: controller.signal });
+		await vi.advanceTimersByTimeAsync(5_000);
+		controller.abort();
+		expect(await pending).toEqual([{ id: "q1", cancelled: "aborted" }]);
+		expect(closed).toBe(true);
+		expect(vi.getTimerCount()).toBe(0);
 	});
 
 	it("lets an answer given first win and releases the timer", async () => {

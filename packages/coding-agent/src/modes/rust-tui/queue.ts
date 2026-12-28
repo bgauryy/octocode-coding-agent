@@ -45,6 +45,8 @@ export function promptAccepted(
 	options: Omit<PromptOptions, "preflightResult">,
 	/** Called once the prompt's run has settled (or it failed), whether or not it was accepted before. */
 	onSettled?: () => void,
+	/** Hears how the line was taken, before the returned promise resolves. */
+	onTaken?: PromptOptions["preflightResult"],
 ): Promise<void> {
 	const port = getApplicationPort(host.session);
 	return withInputOrigin(
@@ -58,17 +60,25 @@ export function promptAccepted(
 					resolve();
 				};
 				// Both outcomes are handled here; the run goes on after the line is accepted.
-				void port.invoke("prompt", text, { ...options, preflightResult: accept }).then(
-					() => {
-						accept();
-						onSettled?.();
-					},
-					(error: unknown) => {
-						onSettled?.();
-						if (accepted) host.notice(errorMessage(error), "error");
-						else reject(error instanceof Error ? error : new Error(String(error)));
-					},
-				);
+				void port
+					.invoke("prompt", text, {
+						...options,
+						preflightResult: (disposition, commandFailure) => {
+							onTaken?.(disposition, commandFailure);
+							accept();
+						},
+					})
+					.then(
+						() => {
+							accept();
+							onSettled?.();
+						},
+						(error: unknown) => {
+							onSettled?.();
+							if (accepted) host.notice(errorMessage(error), "error");
+							else reject(error instanceof Error ? error : new Error(String(error)));
+						},
+					);
 			}),
 	);
 }

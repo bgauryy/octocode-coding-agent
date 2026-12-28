@@ -74,8 +74,8 @@ Details: [Add an MCP server](mcp.md#add-a-server), [MCP precedence](configuratio
 
 ## Give the agent a durable rule for this repository
 
-- `/memory add <title>` opens an editor for a workspace memory, or tell the agent "remember that ..." and it saves one with `memory` (`op: set`). Add `keywords` you would type when the rule matters. Pin it (`/memory`, pick it, **Pin**) to inject it before every prompt.
-- It may not appear later when automatic recall is off (the `memory.recall` setting: `off`, `main` by default, or `all` for subagents too; `/memory auto` shows it), the prompt shares too few words with it, or it was already injected on this branch. `/memory last` shows the latest injection.
+- `/memory add <title>` opens an editor for a workspace memory, or tell the agent "remember that ..." and it saves one with `memory` (`op: set`). Its title becomes a line in `MEMORY.md`, which every session reads at its start. Pin it (`/memory`, pick it, **Pin**) to keep that line when the file is full.
+- The note's body is read when the agent searches memory, or when it claims a backlog item that names the same file or URL or shares specific words with it. Add `keywords` you would use for the subject. `/memory last` shows what a claim brought in; `/memory auto` says whether that is on (the `memory.recall` setting).
 
 Details: [memory](memory.md).
 

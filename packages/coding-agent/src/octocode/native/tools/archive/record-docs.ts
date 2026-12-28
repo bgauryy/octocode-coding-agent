@@ -1,6 +1,6 @@
 import { workspaceDb } from "../../../../storage/workspace-database.ts";
 import type { Memory } from "../../../memory/record.ts";
-import { isCandidate, isRetired } from "../../../memory/file/candidate-tags.ts";
+import { embeddedText, liveNote } from "../../../memory/note-search.ts";
 import { type Item, parseRef } from "../../../backlog/item.ts";
 import { list } from "../../../backlog/reads.ts";
 import { memoryStore } from "../../../memory/store.ts";
@@ -32,7 +32,7 @@ function memoryDoc(memory: Memory): VectorDoc {
 			id,
 			title: `${id} · memory ${memory.kind} (${memory.scope}) · similar meaning`,
 			lines: [`  ${oneLine(memory.title)}`, `  ${oneLine(memory.body)}`],
-			text: `${memory.title} ${memory.body}`,
+			text: embeddedText(memory),
 			time: memory.updatedAt,
 		},
 	};
@@ -99,8 +99,8 @@ export function liveRecords(cwd: string, found: readonly Candidate[]): Candidate
 			const revision = revisions?.get(id);
 			if (revision === undefined) return [];
 			if (candidate.time === revision && candidate.key === `memory:M${id}`) return [candidate];
-			const note = store?.get(id);
-			if (!note || isCandidate(note) || isRetired(note)) return [];
+			const note = store && liveNote(store, id, candidate.text);
+			if (!note) return [];
 			current = memoryDoc(note);
 		} else if (candidate.store === "backlog") {
 			const item = items.get(candidate.id ?? "");

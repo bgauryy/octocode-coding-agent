@@ -5,6 +5,7 @@ import type { Model, Provider } from "@octocodeai/octocode-ai";
 import { afterEach, describe, expect, it } from "vitest";
 import { createSessionFromServices } from "../src/core/agent-session/create-session.ts";
 import { AuthStorage } from "../src/core/auth-storage.ts";
+import { startupModel } from "../src/core/application/service/model.ts";
 import { formatNoModelsAvailableMessage } from "../src/core/auth-guidance.ts";
 import { findInitialModel } from "../src/core/model-resolver.ts";
 import { ModelRuntime } from "../src/core/model-runtime.ts";
@@ -196,5 +197,53 @@ describe("a new session with a saved default on a provider without credentials",
 		const { session, modelFallbackMessage } = await newSession(["alpha", "beta"]);
 		expect(session.model?.provider).toBe("alpha");
 		expect(modelFallbackMessage).toBeUndefined();
+	});
+
+	it("falls back from a disabled/unavailable project default to a valid global default instead of an arbitrary provider", async () => {
+		const root = mkdtempSync(join(tmpdir(), "octocode-saved-default-global-fallback-"));
+		cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+		const runtime = await ModelRuntime.create({
+			credentials: AuthStorage.inMemory({
+				gamma: { type: "api_key", key: "k-gamma" },
+				beta: { type: "api_key", key: "k-beta" },
+			}),
+			modelsPath: null,
+			allowModelNetwork: false,
+		});
+		cleanups.push(() => runtime.dispose());
+		for (const id of ["beta", "gamma", "alpha"]) runtime.registerNativeProvider(fixtureProvider(id));
+		await runtime.refresh({ allowNetwork: false, providers: ["beta", "gamma", "alpha"] });
+		runtime.setDisabledProviders(["alpha"]);
+		await runtime.getAvailable();
+		const settingsManager = SettingsManager.inMemory({
+			defaultProvider: "gamma",
+			defaultModel: "model",
+			disabledProviders: ["alpha"],
+		});
+		settingsManager.setProjectTrusted(true);
+		await settingsManager.saveDefaultModelSelection("alpha", "model", { scope: "project" });
+		const created = await createSessionFromServices({
+			services: {
+				cwd: root,
+				agentDir: root,
+				modelRuntime: runtime,
+				settingsManager,
+				resourceLoader: createTestResourceLoader(),
+				diagnostics: [],
+			},
+			sessionManager: SessionManager.inMemory(root),
+			noTools: "all",
+		});
+		cleanups.push(() => created.session.dispose());
+		// Picks global default gamma/model rather than first provider beta/model, and reports why project default alpha/model was skipped.
+		expect(created.session.model?.provider).toBe("gamma");
+		expect(created.modelFallbackMessage).toContain(
+			"Saved default alpha/model not used: provider off. Using gamma/model",
+		);
+		expect(startupModel(settingsManager)).toEqual({
+			source: "global",
+			provider: "gamma",
+			id: "model",
+		});
 	});
 });

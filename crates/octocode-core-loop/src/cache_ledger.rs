@@ -137,8 +137,12 @@ impl CacheLedger {
         }
     }
 
-    /// Records one finished reply: the request was made at `request_at_ms` and the provider reported `usage`.
+    /// Records one finished reply: the request was made at `request_at_ms` and the provider reported `usage`. A request
+    /// cancelled before the provider answered reports none and says nothing about the cache: the facts stay.
     pub fn record_reply(&mut self, request_at_ms: u64, usage: TokenUsage) {
+        if usage == TokenUsage::default() {
+            return;
+        }
         let prior = &self.facts;
         self.facts = CacheFacts {
             provider: self.provider.clone(),
@@ -192,6 +196,17 @@ mod tests {
 
     fn ledger() -> CacheLedger {
         CacheLedger::new("anthropic", "sonnet", Some("key"), Some(LIFETIME))
+    }
+
+    #[test]
+    fn a_request_cancelled_before_the_provider_answered_leaves_the_facts_alone() {
+        let mut l = ledger();
+        l.record_reply(T0, TokenUsage::default());
+        assert!(l.settled_facts().is_none());
+        l.record_reply(T0, usage(0, 0, 40_000));
+        let before = l.facts();
+        l.record_reply(T0 + LIFETIME, TokenUsage::default());
+        assert_eq!(l.facts(), before);
     }
 
     #[test]

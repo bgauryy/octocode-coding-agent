@@ -175,6 +175,70 @@ describe.runIf(hostRuns)("a host-backed run through the real addon", () => {
 		expect(results.map((result) => result.isError === true)).toEqual([true]);
 	}, 120_000);
 
+	it("a read-only role in the pool refuses a file write: nothing reaches the disk and the model is told", async () => {
+		const child = await keep(pooledChild("reviewer"));
+		const target = inside(child.prepared, "reviewer-made.txt");
+		child.faux.setResponses(
+			turns(callThenSay([{ name: "file", input: writeInput(target, "x\n") }], "could not write")),
+		);
+		const outcome = await child.execute();
+		expect(outcome.error).toBeUndefined();
+		expect(fs.existsSync(target)).toBe(false);
+		const results = sessionLines(child.sessionFile()!).flatMap((line) =>
+			line.type === "message" && line.message.role === "toolResult" ? [line.message] : [],
+		);
+		expect(results.map((result) => result.isError === true)).toEqual([true]);
+	}, 120_000);
+
+	it("a child in manual mode writes without asking when its grants cover the action", async () => {
+		const asked: string[] = [];
+		const relayHost = {
+			permission: { allows: () => false, relayedAllow: vi.fn(), adopt: vi.fn(), relayNote: vi.fn() },
+			ui: {
+				select: async (title: string) => (asked.push(title), undefined),
+				confirm: async () => (asked.push("confirm"), false),
+				input: async () => undefined,
+				notify: () => undefined,
+				ask: async () => undefined,
+			},
+		};
+		const child = await keep(
+			pooledChild("implementer", {
+				identity: { permission: { mode: "manual", grants: ["file.workspace"] }, relay: true },
+				relayHost: relayHost as never,
+			}),
+		);
+		const target = inside(child.prepared, "granted.txt");
+		child.faux.setResponses(turns(callThenSay([{ name: "file", input: writeInput(target, "granted\n") }], "wrote it")));
+		const outcome = await child.execute();
+		expect(outcome.error).toBeUndefined();
+		expect(asked).toEqual([]);
+		expect(fs.readFileSync(target, "utf8")).toBe("granted\n");
+	}, 120_000);
+
+	it("a child whose hook mode is off does not run the project's hooks", async () => {
+		const child = await keep(pooledChild("implementer", { identity: { hooks: "off" } }));
+		const { prepared } = child;
+		const post = path.join(prepared.fx.root, "post-must-not-run.txt");
+		fs.mkdirSync(path.join(prepared.runIn.cwd, ".octocode"), { recursive: true });
+		fs.writeFileSync(
+			path.join(prepared.runIn.cwd, ".octocode", "hooks.json"),
+			JSON.stringify({
+				hooks: {
+					PreToolUse: [{ hooks: [{ type: "command", command: "echo no >&2; exit 2", timeout: 30 }] }],
+					PostToolUse: [{ hooks: [{ type: "command", command: `cat >> '${post}'`, timeout: 30 }] }],
+				},
+			}),
+		);
+		approveFixtureHooks(prepared.runIn.cwd, prepared.fx.home, { guard: { env: baseEnv(prepared.fx) } });
+		const target = inside(prepared, "hooks-off.txt");
+		child.faux.setResponses(turns(callThenSay([{ name: "file", input: writeInput(target, "ok\n") }], "finished")));
+		const outcome = await child.execute();
+		expect(outcome.error).toBeUndefined();
+		expect(fs.readFileSync(target, "utf8")).toBe("ok\n");
+		expect(fs.existsSync(post)).toBe(false);
+	}, 120_000);
+
 	it("a child with its own MCP server calls that server's tool", async () => {
 		const log = "echo-mcp.log";
 		const child = await keep(pooledChild("implementer"));

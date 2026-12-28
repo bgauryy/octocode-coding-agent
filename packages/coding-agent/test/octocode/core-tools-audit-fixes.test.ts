@@ -94,7 +94,8 @@ describe("B627 core tools audit fixes", () => {
 		registerCollab(host.api, { id: "scout", role: "researcher" } as never);
 		const coord = host.tools.get("coordinate")!;
 		const actionSchema = (coord.parameters as { properties: { action: { enum: string[] } } }).properties.action;
-		expect(actionSchema.enum).toEqual(["list", "changes"]);
+		// Every subagent role declares the same actions (one cached tool array); `execute` and the gate refuse the writes.
+		expect(actionSchema.enum).toEqual(["list", "lock", "unlock", "changes"]);
 		await expect(
 			coord.execute(
 				"c1",

@@ -1,4 +1,4 @@
-import { renderDaemonHtml } from "@octocodeai/octocode-webview";
+import { loadWebview } from "../../utils/webview.ts";
 import { getPackageDir, VERSION } from "../../config.ts";
 import { sha256 } from "@octocodeai/octocode-common/atomic-file";
 import { inlineScriptHash } from "../workspace/inline-script-hash.ts";
@@ -14,15 +14,15 @@ export interface DaemonPage {
 	build: string;
 }
 
-let cached: DaemonPage | undefined;
+let cached: Promise<DaemonPage> | undefined;
 
-export function daemonPage(): DaemonPage {
-	if (cached) return cached;
-	const html = renderDaemonHtml();
-	cached = {
-		html,
-		scriptHash: inlineScriptHash(html),
-		build: `${VERSION}:${sha256(html).slice(0, 12)}:${sha256(getPackageDir()).slice(0, 8)}`,
-	};
-	return cached;
+export function daemonPage(): Promise<DaemonPage> {
+	return (cached ??= loadWebview().then(({ renderDaemonHtml }) => {
+		const html = renderDaemonHtml();
+		return {
+			html,
+			scriptHash: inlineScriptHash(html),
+			build: `${VERSION}:${sha256(html).slice(0, 12)}:${sha256(getPackageDir()).slice(0, 8)}`,
+		};
+	}));
 }

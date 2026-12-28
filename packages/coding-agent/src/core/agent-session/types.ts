@@ -158,6 +158,14 @@ export interface AgentSessionConfig {
 	featureHostRef?: { current?: FeatureHost };
 	/** Set by the session: hears when one of its turn's requests waits out a provider's rate-limit cool-down, and its end. */
 	cooldownWaitRef?: { current?: (wait: { provider: string; until: number } | undefined) => void };
+	/** Set by the session: hears exact wire lifecycle (`onPayload`, `onRateLimit`, `onTransportRetry`, `onResponse`) of turn requests. */
+	modelWaitRef?: {
+		current?: {
+			requestSent(): void;
+			recordActivity(): void;
+			stop(): void;
+		};
+	};
 	/** Session start event metadata emitted when features bind to this runtime. */
 	sessionStartEvent?: SessionStartEvent;
 }
@@ -232,6 +240,8 @@ export interface ToolDefinitionEntry {
 }
 
 export interface PendingUserInput {
+	/** Reserved transcript ID, carried when a queued prompt starts a fresh run. */
+	queueEntryId?: string;
 	text: string;
 	images?: PromptAttachment[];
 	source: InputSource;

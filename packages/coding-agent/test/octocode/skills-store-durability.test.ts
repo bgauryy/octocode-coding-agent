@@ -47,7 +47,10 @@ describe("the skills store a session records", () => {
 			{ isSubagent: false, agentDir: () => agentDir },
 		);
 		const fsync = vi.spyOn(fs, "fsyncSync");
-		await handlers.get("before_agent_start")?.({}, { cwd, hasUI: false, ui: { notify: () => {} } });
+		await handlers.get("before_agent_start")?.(
+			{},
+			{ cwd, hasUI: false, ui: { notify: () => {} }, sessionManager: { getSessionId: () => "s" } },
+		);
 		expect(Object.keys(readSkillsStore(userDir).skills)).toEqual(["a"]);
 		expect(fsync).toHaveBeenCalledTimes(1);
 

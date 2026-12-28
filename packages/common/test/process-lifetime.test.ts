@@ -54,6 +54,25 @@ describe("process lifetime", () => {
 		expect(result.timedOut).toEqual(["hangs", "first"]);
 	});
 
+	it("starts no further release after a timeout, even when the clock lags behind the timer", async () => {
+		const lifetime = createProcessLifetime();
+		let ran = false;
+		lifetime.acquire("first", {
+			graceful: async () => {
+				ran = true;
+			},
+		});
+		lifetime.acquire("hangs", { graceful: () => new Promise<void>(() => undefined) });
+		const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+		try {
+			const result = await lifetime.shutdown(20);
+			expect(ran).toBe(false);
+			expect(result.timedOut).toEqual(["hangs", "first"]);
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
 	it("removes a path it was given at exit and refuses roots and the folders that hold them", () => {
 		const lifetime = createProcessLifetime();
 		const workspace = tempDir();

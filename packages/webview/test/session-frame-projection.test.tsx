@@ -132,3 +132,23 @@ it("keeps a command receipt received while a streamed delta is waiting to paint"
 	expect(live().session.getState().application?.receipts).toEqual([receipt]);
 	expect(live().session.getState().application?.messages[0].text).toBe("progress 1");
 });
+
+it("flushes settlement before a suspended paint and never reactivates a previous reply", () => {
+	const live = mount();
+	const socket = FakeSocket.instances[0];
+	const receive = (sequence: number, event: unknown) => socket.receive("application", { ...delta(sequence), event });
+	act(() => {
+		socket.receive("application", snapshot);
+		socket.receive("application", delta(1));
+		receive(2, { type: "run.settled", runId: "run", aborted: true });
+	});
+	const row = () => live().workspace.getState().snapshot?.events[0] as FeedEvent;
+	expect(row().message).toMatchObject({ text: "progress 1", status: "aborted", complete: true });
+	expect(live().session.getState().application?.streaming).toBe(false);
+	act(() => {
+		receive(3, { type: "run.started", runId: "next" });
+		vi.advanceTimersByTime(101);
+	});
+	expect(row().message?.status).toBe("aborted");
+	expect(live().session.getState().application?.runId).toBe("next");
+});

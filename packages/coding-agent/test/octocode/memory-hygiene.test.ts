@@ -5,6 +5,7 @@ import { closeSharedAgentDb } from "../../../db/src/api.ts";
 import { CANDIDATE_TAG, QUARANTINE_TAG } from "../../src/octocode/memory/file/candidate-tags.ts";
 import { listCandidates } from "../../src/octocode/memory/file/candidates.ts";
 import { getMemory, readMemories } from "../../src/octocode/memory/reads.ts";
+import { rankNotes } from "../../src/octocode/memory/note-search.ts";
 import { memoryStore, type MemoryStore } from "../../src/octocode/memory/store.ts";
 import { tmp } from "./helpers.ts";
 
@@ -37,7 +38,9 @@ describe("candidates and retired notes stay out of ordinary reads", () => {
 		expect(store.list("all").map((memory) => memory.id)).toEqual([saved.id]);
 		expect(store.count("all")).toBe(1);
 		expect(store.search("zebra").map((hit) => hit.id)).toEqual([saved.id]);
-		expect(store.searchPage("zebra", "all", 0, 10)?.map((hit) => hit.id)).toEqual([saved.id]);
+		expect((await rankNotes(store, { keywords: "zebra", scope: "all" })).map((hit) => hit.memory.id)).toEqual([
+			saved.id,
+		]);
 		expect(store.review(1, "all", 10, Date.now() + 1000).map((memory) => memory.id)).toEqual([saved.id]);
 		const tool = await readMemories(store, { op: "search", keywords: "zebra" });
 		expect(tool.hits).toBe(1);

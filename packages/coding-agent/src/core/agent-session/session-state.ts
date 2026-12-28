@@ -132,6 +132,10 @@ export abstract class AgentSessionState {
 	get retryAttempt(): number {
 		return this._c.retry.attempt;
 	}
+	/** A manual compact can accept session input even though no agent turn is running. */
+	get isManualCompactionRunning(): boolean {
+		return this._c.compaction.isManualRunning;
+	}
 	get isCompacting(): boolean {
 		return this._c.compaction.isRunning || this._c.tree.isSummarizing;
 	}

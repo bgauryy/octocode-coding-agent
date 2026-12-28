@@ -759,10 +759,13 @@ describe("footer wiring", () => {
 			expect(state[key], key).toBeDefined();
 		const footer = new BridgeFooter("/work/app", () => undefined);
 		expect(() => footer.setState(state)).not.toThrow();
-		// The turn line's `changes.only` is not in the footer's closed schema: an extra key is refused.
+		// The turn line's `changes.only` stays in this process; any other key outside the closed schema is refused.
 		expect(() =>
 			footer.setState({ ...state, changes: { ...state.changes, only: { path: "a.ts", plus: 1, minus: 0 } } }),
-		).toThrow(/Invalid footer state/);
+		).not.toThrow();
+		expect(() => footer.setState({ ...state, changes: { ...state.changes, unknown: 1 } })).toThrow(
+			/Invalid footer state/,
+		);
 	});
 
 	it("drops a quota reading once its window has reset, without waiting for another event", async () => {

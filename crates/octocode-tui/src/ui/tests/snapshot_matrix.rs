@@ -52,13 +52,17 @@ fn style_runs(harness: &Harness) -> String {
 fn capture(name: &str, mut harness: Harness) {
     harness.store.session.meta.settings.reduced_motion = true;
     harness.draw();
+    snapshot(name, &harness);
+}
+
+fn snapshot(name: &str, harness: &Harness) {
     let text: String = harness
         .screen()
         .lines()
         .map(|line| format!("|{}|\n", line.trim_end()))
         .collect();
     insta::assert_snapshot!(name.to_string(), text);
-    insta::assert_snapshot!(format!("{name}_styles"), style_runs(&harness));
+    insta::assert_snapshot!(format!("{name}_styles"), style_runs(harness));
 }
 
 fn themed(mode: ColorMode, width: u16, height: u16) -> Harness {
@@ -77,6 +81,28 @@ fn the_demo_session_at_60_100_and_160_columns_in_every_colour_mode() {
         for width in [60u16, 100, 160] {
             capture(&format!("demo_{label}_w{width}"), themed(mode, width, 36));
         }
+    }
+}
+
+#[test]
+fn parallel_tools_a_plan_an_agent_and_jobs() {
+    for (name, theme, width, height, plan) in [
+        ("parallel_w200", "octocode-dark", 200, 40, false),
+        ("parallel_w120", "octocode-dark", 120, 40, false),
+        ("parallel_w80", "octocode-dark", 80, 40, false),
+        ("parallel_w40", "octocode-dark", 40, 40, false),
+        ("parallel_light_w200", "octocode-light", 200, 40, false),
+        ("parallel_light_w120", "octocode-light", 120, 40, false),
+        ("parallel_light_w80", "octocode-light", 80, 40, false),
+        ("parallel_plan_w120", "octocode-dark", 120, 40, true),
+        ("parallel_plan_w40", "octocode-dark", 40, 40, true),
+        ("parallel_short_w80", "octocode-dark", 80, 14, true),
+    ] {
+        let mut harness = parallel_work_harness(width, height, plan);
+        harness.theme = Theme::builtin(theme, ColorMode::TrueColor).unwrap();
+        harness.store.session.meta.settings.reduced_motion = true;
+        draw_at(&mut harness, Instant::now(), PARALLEL_WORK_NOW_MS);
+        snapshot(name, &harness);
     }
 }
 

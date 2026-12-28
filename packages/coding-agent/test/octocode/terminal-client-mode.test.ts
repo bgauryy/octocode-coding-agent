@@ -202,14 +202,6 @@ describe("a question the model asks a terminal client", () => {
 		expect(turns[1][0]).toContain("SQLite");
 		expect(turns[1][0]).not.toMatch(/^Cancelled/);
 	}, 60_000);
-
-	it("is cancelled unasked when the same UI is bound as the TUI, which draws questions as components", async () => {
-		const { session, client, respond, turns } = await boundSession("tui", { OCTOCODE_NOTIFY: "off" });
-		respond([asks(), () => fauxAssistantMessage("No answer.")]);
-		await session.prompt("set up storage");
-		expect(client.requests.filter((request) => request.method === "ask")).toEqual([]);
-		expect(turns[1][0]).toMatch(/^Cancelled/);
-	}, 60_000);
 });
 
 describe("the terminal surfaces of a terminal client", () => {
@@ -222,14 +214,13 @@ describe("the terminal surfaces of a terminal client", () => {
 		expect((sampled.context as { window: number }).window).toBeGreaterThan(0);
 		respond([() => fauxAssistantMessage("Hello there.")]);
 		await session.prompt("hi");
-		expect(client.footer.some((state) => state.running === true)).toBe(true);
+		// `running` belongs to the terminal client: the session only reports the state it starts and ends in.
+		expect(client.footer.some((state) => state.running === true)).toBe(false);
 		const last = client.footer.at(-1)!;
 		expect(last.running).toBe(false);
 		expect((last.usage as { output: number }).output).toBeGreaterThan(0);
-		// The light carries the time it last changed, for the client's done-light settle.
-		const lit = client.footer.filter((state) => state.activity !== undefined);
-		expect(lit.length).toBeGreaterThan(0);
-		for (const state of lit) expect(state.activitySince).toBeGreaterThan(1_700_000_000_000);
+		// A terminal client derives the activity light itself: the session sends none.
+		expect(client.footer.some((state) => state.activity !== undefined)).toBe(false);
 	}, 60_000);
 
 	it("sends the working line while a run lasts and clears it when the run settles", async () => {
@@ -257,7 +248,7 @@ describe("the terminal surfaces of a terminal client", () => {
 		expect(client.signals).toEqual(["\x07"]);
 		const written = write.mock.calls.map(([chunk]) => String(chunk));
 		expect(written.some((chunk) => chunk.includes("\x1b[?1004"))).toBe(false);
-		// The title is the client's to paint.
-		expect(client.requests.some((request) => request.method === "setTitle")).toBe(true);
+		// The tab title is the client's to paint (Rust `TerminalDecor`): the session sends none.
+		expect(client.requests.some((request) => request.method === "setTitle")).toBe(false);
 	}, 60_000);
 });

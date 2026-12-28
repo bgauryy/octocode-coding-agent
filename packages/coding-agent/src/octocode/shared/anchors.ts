@@ -78,19 +78,27 @@ export function parseFileAnchor(text: string): RecordAnchor | undefined {
  * Resolves `raw` (relative or absolute, with optional `:start[-end]`) against `cwd`. Returns the canonical
  * workspace-relative POSIX file anchor when it resolves strictly inside `cwd` and exists as a regular file.
  */
-export function normalizeWorkspaceFileAnchor(raw: string, cwd: string): string | undefined {
-	const trimmed = raw.trim();
+export function normalizeWorkspaceFileAnchor(
+	raw: string,
+	cwd: string,
+	options?: { allowDirectory?: boolean },
+): string | undefined {
+	const trimmed = raw.trim().replace(/\/+$/, "");
 	if (!trimmed || trimmed.startsWith("archive:") || trimmed.startsWith("transcript:")) return undefined;
 	if (/^https?:\/\//i.test(trimmed)) return undefined;
 	const parts = splitLineSuffix(trimmed);
 	if (!parts || !parts.rawPath || /[\s"'`<>?*|\0-\x1f]/.test(parts.rawPath)) return undefined;
 	const rawPath = parts.rawPath;
-	if (!rawPath.includes("/") && !rawPath.includes("\\") && !FILE_WITH_EXT.test(rawPath)) return undefined;
+	if (!rawPath.includes("/") && !rawPath.includes("\\") && !FILE_WITH_EXT.test(rawPath) && !options?.allowDirectory)
+		return undefined;
 	const resolved = path.resolve(cwd, rawPath);
 	const rel = path.relative(cwd, resolved);
 	if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return undefined;
 	try {
-		if (!fs.statSync(resolved).isFile()) return undefined;
+		const stat = fs.statSync(resolved);
+		const validFile = stat.isFile();
+		const validDir = Boolean(options?.allowDirectory) && parts.startLine === undefined && stat.isDirectory();
+		if (!validFile && !validDir) return undefined;
 	} catch {
 		return undefined;
 	}
@@ -190,8 +198,15 @@ export function extractQueryPathTokens(query: string): string[] {
 		if (slash >= 0) {
 			const base = parsed.path.slice(slash + 1);
 			if (base.includes(".")) push(base);
+			let parent = parsed.path.slice(0, slash);
+			while (parent.includes("/") && out.length < 16) {
+				push(parent);
+				const prev = parent.lastIndexOf("/");
+				if (prev <= 0) break;
+				parent = parent.slice(0, prev);
+			}
 		}
-		if (out.length >= 12) break;
+		if (out.length >= 16) break;
 	}
 	return out;
 }
@@ -202,9 +217,11 @@ export function anchorMatchesQueryPaths(anchors: readonly string[], pathTokens: 
 	for (const anchor of anchors) {
 		const parsed = parseFileAnchor(anchor);
 		if (!parsed) continue;
-		const lower = parsed.path.toLowerCase();
-		for (const token of pathTokens) {
+		const lower = parsed.path.toLowerCase().replace(/\/+$/, "");
+		for (const raw of pathTokens) {
+			const token = raw.replace(/\/+$/, "");
 			if (lower === token || lower.endsWith(`/${token}`)) return true;
+			if (lower.includes("/") && token.startsWith(`${lower}/`)) return true;
 		}
 	}
 	return false;

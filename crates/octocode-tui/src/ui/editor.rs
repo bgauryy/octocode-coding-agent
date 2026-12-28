@@ -7,11 +7,10 @@
 //! `interactive-mode/input-handlers.ts` (escape chain, Ctrl+C, `?`, Shift+Tab, clipboard paste).
 //!
 //! The editor's data (buffer, history, kill ring, undo, pastes) is in `store/editor/`; here are the view, the editor
-//! command map (`keymap`), the single-line input (`line`) and skill-word highlighting (`skill_words`).
+//! command map (`keymap`) and the single-line input (`line`).
 
 pub mod keymap;
 pub mod line;
-pub mod skill_words;
 
 use crate::ui::design::Stress as _;
 use std::path::{Path, PathBuf};
@@ -25,6 +24,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::clipboard::ImageRead;
 use crate::keymap::{KeyContext, cmd};
 use crate::protocol::RpcCommand;
 use crate::store::{
@@ -254,6 +254,50 @@ fn rule_line(
     }
 }
 
+/// What the transcript above shows folded, so the border names the key that opens it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Folds {
+    pub cards: bool,
+    pub thoughts: bool,
+}
+
+impl Folds {
+    /// The folds drawn in `area`, read from its rows; the last column is the scrollbar's.
+    pub fn shown(ctx: &Ctx<'_>, area: Rect, buf: &Buffer) -> Self {
+        let mut folds = Self::default();
+        if !crate::ui::cells::notice::folds_are_marked(ctx) {
+            return folds;
+        }
+        for y in area.y..area.bottom() {
+            let row: String = (area.x..area.right().saturating_sub(1))
+                .map(|x| buf[(x, y)].symbol())
+                .collect();
+            folds.cards |= crate::ui::cells::ends_in_fold_mark(&row);
+            folds.thoughts |= crate::ui::cells::is_hidden_thought(&row);
+        }
+        folds
+    }
+
+    /// ` ctrl+o expand · ctrl+t thoughts `, with the user's own keys; empty with nothing folded or no key bound.
+    fn label(self, ctx: &Ctx<'_>) -> String {
+        let parts: Vec<String> = [
+            (self.cards, cmd::TOOLS_EXPAND, "expand"),
+            (self.thoughts, cmd::THINKING_TOGGLE, "thoughts"),
+        ]
+        .into_iter()
+        .filter(|(shown, ..)| *shown)
+        .map(|(_, command, word)| (ctx.store.keymap.shortcut_text(command), word))
+        .filter(|(key, _)| !key.is_empty() && key != "unbound")
+        .map(|(key, word)| format!("{key} {word}"))
+        .collect();
+        if parts.is_empty() {
+            String::new()
+        } else {
+            format!(" {} ", parts.join(glyphs::set().sep))
+        }
+    }
+}
+
 /// A rule with a right-aligned dim/muted label (`───...─── label ──`).
 fn right_rule_line(
     ctx: &Ctx<'_>,
@@ -302,19 +346,6 @@ impl Editor {
     }
 }
 
-/// `word → skill` for the word at the cursor.
-fn skill_hint(store: &Store) -> Option<String> {
-    let buffer = &store.editor.buffer;
-    let text = buffer.text();
-    let cursor = buffer.cursor().min(text.len());
-    let line_start = text[..cursor].rfind('\n').map_or(0, |at| at + 1);
-    let line_end = text[cursor..]
-        .find('\n')
-        .map_or(text.len(), |at| cursor + at);
-    let column = text[line_start..cursor].chars().count();
-    skill_words::hint_at(&text[line_start..line_end], column, &store.session.commands)
-}
-
 /// Whether the conversation has started: the hint shows until then (`registerEditor`'s `started`: a message on the
 /// branch, or a run began). Notices and errors drawn before the first prompt do not count.
 fn conversation_started(store: &Store) -> bool {
@@ -351,22 +382,16 @@ impl Component for Editor {
         let editor = &ctx.store.editor;
         let geometry = Self::geometry(ctx, area.width);
         let mode = editor.mode();
-        // The box reflects the active thinking level (`ThinkingMinimal..ThinkingMax`, else `BorderAccent`); a `!`
-        // draft keeps the shell tone (`borderTint`).
-        let thinking = ctx
-            .store
-            .session
-            .model
-            .as_ref()
-            .and_then(|model| model.thinking_level.as_ref());
+        // The frame is quiet: the cursor says where typing goes. A `!` draft keeps the shell tone (`borderTint`).
         let border = if !ctx.focused {
             Token::BorderMuted
         } else if mode == EditorMode::Prompt {
-            crate::theme::Theme::prompt_border_token(thinking)
+            Token::Border
         } else {
             Token::BashMode
         };
         let border_style = theme.style(border);
+        let folds = view.folds;
 
         // Layout, scroll and the visible window (`editor.ts:155-184`).
         let rows = view.editor.visual_rows(editor, geometry.wrap);
@@ -422,7 +447,7 @@ impl Component for Editor {
         } else if geometry.boxed && (mode != EditorMode::Prompt || !super::working::is_active(ctx))
         {
             let (label, token) = match mode {
-                EditorMode::Prompt => (" octocode ".to_string(), Token::Accent),
+                EditorMode::Prompt => (" octocode ".to_string(), Token::Muted),
                 EditorMode::Shell => (" ! shell ".to_string(), Token::BashMode),
                 EditorMode::ShellNoContext => (
                     format!(" !! shell{}no context ", glyphs::set().sep),
@@ -439,7 +464,7 @@ impl Component for Editor {
                 border_style,
             )]
         } else if geometry.boxed
-            && let Some(note) = Self::exit_note(ctx, view).or_else(|| skill_hint(ctx.store))
+            && let Some(note) = Self::exit_note(ctx, view)
         {
             rule_line(
                 ctx,
@@ -456,7 +481,16 @@ impl Component for Editor {
             let hint = format!(" enter steer{}alt+enter follow-up ", glyphs::set().sep);
             right_rule_line(ctx, border, inner, &hint, Token::Dim)
         } else {
-            rule_line(ctx, border, inner, None)
+            let label = if geometry.boxed {
+                folds.label(ctx)
+            } else {
+                String::new()
+            };
+            if label.is_empty() {
+                rule_line(ctx, border, inner, None)
+            } else {
+                right_rule_line(ctx, border, inner, &label, Token::Dim)
+            }
         };
         let bottom_y = area.y + area.height - 1;
         let set = glyphs::set();
@@ -486,10 +520,7 @@ impl Component for Editor {
 
         // Side bars of the box, text rows.
         let text_style = theme.style(Token::Text);
-        let accent_style = theme.style(Token::Accent);
         let full_text = editor.buffer.text();
-        let highlight_skills = mode == EditorMode::Prompt && !ctx.store.session.commands.is_empty();
-        let mut cached_line: Option<(usize, usize, Vec<std::ops::Range<usize>>)> = None;
         for index in 0..usize::from(area.height - 2) {
             let y = first_row + u16::try_from(index).unwrap_or(0);
             if geometry.boxed {
@@ -500,70 +531,13 @@ impl Component for Editor {
                 continue;
             };
             let text = &full_text[row.start..row.end];
-            if highlight_skills && !text.is_empty() {
-                let needs_scan = cached_line
-                    .as_ref()
-                    .is_none_or(|(start, end, _)| row.start < *start || row.end > *end);
-                if needs_scan {
-                    let line_start = full_text[..row.start].rfind('\n').map_or(0, |at| at + 1);
-                    let line_end = full_text[row.end..]
-                        .find('\n')
-                        .map_or(full_text.len(), |at| row.end + at);
-                    let ranges = skill_words::word_ranges(
-                        &full_text[line_start..line_end],
-                        &ctx.store.session.commands,
-                    )
-                    .into_iter()
-                    .map(|r| (line_start + r.start)..(line_start + r.end))
-                    .collect();
-                    cached_line = Some((line_start, line_end, ranges));
-                }
-                let ranges = cached_line
-                    .as_ref()
-                    .map(|(_, _, ranges)| ranges.as_slice())
-                    .unwrap_or(&[]);
-                let mut spans = Vec::new();
-                let mut pos = row.start;
-                for range in ranges {
-                    if range.end <= row.start {
-                        continue;
-                    }
-                    if range.start >= row.end {
-                        break;
-                    }
-                    let seg_start = range.start.max(row.start);
-                    let seg_end = range.end.min(row.end);
-                    if seg_start > pos {
-                        spans.push(Span::styled(&full_text[pos..seg_start], text_style));
-                    }
-                    if seg_end > seg_start {
-                        spans.push(Span::styled(&full_text[seg_start..seg_end], accent_style));
-                    }
-                    pos = seg_end;
-                }
-                if pos < row.end {
-                    spans.push(Span::styled(&full_text[pos..row.end], text_style));
-                }
-                if spans.is_empty() {
-                    buf.set_stringn(
-                        content_x,
-                        y,
-                        text,
-                        usize::from(geometry.content),
-                        text_style,
-                    );
-                } else {
-                    buf.set_line(content_x, y, &Line::from(spans), geometry.content);
-                }
-            } else {
-                buf.set_stringn(
-                    content_x,
-                    y,
-                    text,
-                    usize::from(geometry.content),
-                    text_style,
-                );
-            }
+            buf.set_stringn(
+                content_x,
+                y,
+                text,
+                usize::from(geometry.content),
+                text_style,
+            );
         }
 
         // The hint, before the conversation starts (boxed only): one column after the cursor cell, in the room left
@@ -1169,10 +1143,11 @@ fn clipboard_text_actions(text: String) -> Vec<Action> {
     }
 }
 
-/// Ctrl+V, on a blocking task (`Effect::PasteClipboard`): file paths on the clipboard (a Finder copy) are inserted as
-/// text; else an image goes to a private temp file whose path is inserted (the host attaches it when the prompt is
-/// sent); else the clipboard text goes through `EditorAction::Paste` (`handleClipboardPaste`). The temp file is always
-/// a PNG: the clipboard hands over decoded pixels.
+/// Ctrl+V, on a blocking task (`Effect::PasteClipboard`): an image the Linux helpers find (`wl-paste`, `xclip`, WSL's
+/// PowerShell: `clipboard::read_image`) or file paths on the clipboard (a Finder copy) are inserted as text; else an
+/// image from `arboard` goes to a private temp file whose path is inserted (the host attaches it when the prompt is
+/// sent); else the clipboard text goes through `EditorAction::Paste` (`handleClipboardPaste`). The temp file keeps the
+/// helper's format (PNG, JPEG, GIF or WebP) and is a PNG when `arboard` hands over decoded pixels.
 pub fn clipboard_paste(context: &PasteContext) -> Vec<Action> {
     let failed = |error: String| {
         vec![Action::Notice {
@@ -1180,8 +1155,18 @@ pub fn clipboard_paste(context: &PasteContext) -> Vec<Action> {
             text: format!("Failed to paste from clipboard: {error}"),
         }]
     };
+    let helpers = crate::clipboard::read_image();
+    if let ImageRead::Found(image) = &helpers {
+        return clipboard_image_actions(&image.bytes, image.extension, context);
+    }
     let mut clipboard = match arboard::Clipboard::new() {
         Ok(clipboard) => clipboard,
+        Err(_) if helpers == ImageRead::Empty => {
+            return vec![Action::Notice {
+                level: NoticeLevel::Warning,
+                text: "The clipboard holds no image.".to_string(),
+            }];
+        }
         Err(error) => return failed(error.to_string()),
     };
     if let Ok(paths) = clipboard.get().file_list()
@@ -1189,13 +1174,10 @@ pub fn clipboard_paste(context: &PasteContext) -> Vec<Action> {
     {
         return clipboard_file_list_actions(&paths, context);
     }
-    if let Ok(image) = clipboard.get_image() {
-        if !context.takes_images {
-            return vec![Action::Notice {
-                level: NoticeLevel::Warning,
-                text: "This model cannot take images: the pasted path stays text.".to_string(),
-            }];
-        }
+    // An empty answer from the helpers is final: `arboard` would read a stale X11 selection.
+    if helpers != ImageRead::Empty
+        && let Ok(image) = clipboard.get_image()
+    {
         let (Ok(width), Ok(height)) = (u32::try_from(image.width), u32::try_from(image.height))
         else {
             return failed("the clipboard image is too large".to_string());
@@ -1210,10 +1192,7 @@ pub fn clipboard_paste(context: &PasteContext) -> Vec<Action> {
         {
             return failed(error.to_string());
         }
-        return match write_private_temp(&png) {
-            Ok(path) => clipboard_image_path_actions(path, context),
-            Err(error) => failed(error),
-        };
+        return clipboard_image_actions(&png, "png", context);
     }
     match clipboard.get_text() {
         Ok(text) => clipboard_text_actions(text),
@@ -1221,14 +1200,32 @@ pub fn clipboard_paste(context: &PasteContext) -> Vec<Action> {
     }
 }
 
-/// Writes `bytes` to `octocode-clipboard-<unique>.png` in the temp dir, mode 0600, never overwriting.
-fn write_private_temp(bytes: &[u8]) -> Result<String, String> {
+/// An image off the clipboard: to a private temp file whose path is inserted, or a notice when the model takes no
+/// images.
+fn clipboard_image_actions(bytes: &[u8], extension: &str, context: &PasteContext) -> Vec<Action> {
+    if !context.takes_images {
+        return vec![Action::Notice {
+            level: NoticeLevel::Warning,
+            text: "This model cannot take images: the pasted path stays text.".to_string(),
+        }];
+    }
+    match write_private_temp(bytes, extension) {
+        Ok(path) => clipboard_image_path_actions(path, context),
+        Err(error) => vec![Action::Notice {
+            level: NoticeLevel::Error,
+            text: format!("Failed to paste from clipboard: {error}"),
+        }],
+    }
+}
+
+/// Writes `bytes` to `octocode-clipboard-<unique>.<extension>` in the temp dir, mode 0600, never overwriting.
+fn write_private_temp(bytes: &[u8], extension: &str) -> Result<String, String> {
     use std::io::Write;
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
     let path = std::env::temp_dir().join(format!(
-        "octocode-clipboard-{}-{nanos}.png",
+        "octocode-clipboard-{}-{nanos}.{extension}",
         std::process::id()
     ));
     let mut options = std::fs::OpenOptions::new();

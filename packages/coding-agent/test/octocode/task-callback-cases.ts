@@ -32,9 +32,6 @@ export async function verifyTaskCallbacks(dir: string) {
 			note: "Verified",
 		}),
 	);
-	assert(
-		!Value.Check(childBacklogParameters("work"), { op: "step", id: "T1", callback: { phase: "after", index: -1 } }),
-	);
 	const file = path.join(dir, "callbacks.db");
 	let db = openAgentDb(file);
 	let time = 1000;
@@ -70,6 +67,14 @@ export async function verifyTaskCallbacks(dir: string) {
 		assert.match(started.content[0].text, /Read the specification/);
 		task = store.tasks.get(task.ref)!;
 		const v = task.version;
+		// A negative index is refused when the call runs (a declared `minimum` is not strict-safe); nothing is acknowledged.
+		for (const phase of ["before", "after"] as const)
+			assert.throws(
+				() => completeStep(backlog(), { id: task.ref, callback: { phase, index: -1 }, note: "Read", version: v }),
+				/callback\.index is -1: use 0 or more/,
+			);
+		assert.equal(store.tasks.get(task.ref)!.version, v);
+		assert.match(getResult(backlog(), { id: task.ref }).content[0].text, /Read the specification/);
 		assert.throws(
 			() =>
 				store.tasks.update(task.ref, { callback: { phase: "before", index: 1 }, result: "skip", version: v }, actor),

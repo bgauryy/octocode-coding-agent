@@ -20,8 +20,13 @@ import type { CustomMessage } from "../../core/messages.ts";
 const MAX_CARDS = 50;
 
 export type FindRenderer = (customType: string) => MessageRenderer | undefined;
+type RendererErrorHandler = (customType: string, error: unknown) => void;
 
-function draw(message: ApplicationMessage, find: FindRenderer): ToolDisplay[] | undefined {
+function draw(
+	message: ApplicationMessage,
+	find: FindRenderer,
+	onError?: RendererErrorHandler,
+): ToolDisplay[] | undefined {
 	if (message.role !== "custom" || !message.customType || message.display === false || message.cards) return undefined;
 	const renderer = find(message.customType);
 	if (!renderer) return undefined;
@@ -37,8 +42,9 @@ function draw(message: ApplicationMessage, find: FindRenderer): ToolDisplay[] | 
 		const drawn = renderer(custom);
 		const cards = (Array.isArray(drawn) ? drawn : drawn ? [drawn] : []).slice(0, MAX_CARDS);
 		return cards.length > 0 ? cards : undefined;
-	} catch {
-		// The default drawing stands in for a renderer that fails.
+	} catch (error) {
+		// The default drawing stands in for a renderer that fails; report once per customType when wired.
+		onError?.(message.customType, error);
 		return undefined;
 	}
 }
@@ -83,17 +89,25 @@ function withOrigin(message: ApplicationMessage): ApplicationMessage {
 	};
 }
 
-function renderMessage(message: ApplicationMessage, find: FindRenderer): ApplicationMessage {
+function renderMessage(
+	message: ApplicationMessage,
+	find: FindRenderer,
+	onError?: RendererErrorHandler,
+): ApplicationMessage {
 	// Renderers get the model's text; the client gets the display form.
-	const cards = draw(message, find);
+	const cards = draw(message, find, onError);
 	return withOrigin(cards ? { ...message, cards } : message);
 }
 
-function renderAll(messages: ApplicationMessage[], find: FindRenderer): ApplicationMessage[] {
+function renderAll(
+	messages: ApplicationMessage[],
+	find: FindRenderer,
+	onError?: RendererErrorHandler,
+): ApplicationMessage[] {
 	let changed = false;
 	const out: ApplicationMessage[] = [];
 	for (const message of messages) {
-		const rendered = renderMessage(message, find);
+		const rendered = renderMessage(message, find, onError);
 		out.push(rendered);
 		if (rendered !== message) changed = true;
 	}
@@ -101,26 +115,34 @@ function renderAll(messages: ApplicationMessage[], find: FindRenderer): Applicat
 }
 
 /** `frame` with each custom message described by its renderer; preserves reference identity when unchanged. */
-export function renderFrameMessages(frame: ApplicationFrame, find: FindRenderer): ApplicationFrame {
+export function renderFrameMessages(
+	frame: ApplicationFrame,
+	find: FindRenderer,
+	onError?: RendererErrorHandler,
+): ApplicationFrame {
 	if (frame.type === "snapshot") {
-		const messages = renderAll(frame.snapshot.messages, find);
+		const messages = renderAll(frame.snapshot.messages, find, onError);
 		return messages === frame.snapshot.messages ? frame : { ...frame, snapshot: { ...frame.snapshot, messages } };
 	}
 	if (frame.type !== "event") return frame;
 	const { event } = frame;
 	if (event.type === "message.started" || event.type === "message.completed") {
-		const message = renderMessage(event.message, find);
+		const message = renderMessage(event.message, find, onError);
 		return message === event.message ? frame : { ...frame, event: { ...event, message } };
 	}
 	if (event.type === "session.reset") {
-		const messages = renderAll(event.messages, find);
+		const messages = renderAll(event.messages, find, onError);
 		return messages === event.messages ? frame : { ...frame, event: { ...event, messages } };
 	}
 	return frame;
 }
 
 /** A history page with each custom message described by its renderer. */
-export function renderHistoryMessages(page: ApplicationHistory, find: FindRenderer): ApplicationHistory {
-	const messages = renderAll(page.messages, find);
+export function renderHistoryMessages(
+	page: ApplicationHistory,
+	find: FindRenderer,
+	onError?: RendererErrorHandler,
+): ApplicationHistory {
+	const messages = renderAll(page.messages, find, onError);
 	return messages === page.messages ? page : { ...page, messages };
 }

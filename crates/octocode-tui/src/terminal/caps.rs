@@ -99,7 +99,7 @@ impl Caps {
 
 /// Runs `tmux <args>` with stdin closed and a deadline: the trimmed output on success, `None` outside tmux, on
 /// failure or after `QUERY_TIMEOUT` (the child is killed then).
-fn tmux_query(args: &[&str]) -> Option<String> {
+pub(crate) fn tmux_query(args: &[&str]) -> Option<String> {
     std::env::var_os("TMUX").filter(|value| !value.is_empty())?;
     let mut child = Command::new("tmux")
         .args(args)
@@ -212,5 +212,30 @@ mod tests {
         let caps = Caps::detect_from(env(&[("OCTOCODE_TUI_MOTION", "false")]));
         assert!(!caps.any_motion);
         assert!(caps.kitty_keyboard);
+    }
+
+    #[test]
+    fn multiplexer_parity_and_cmux_native_surface() {
+        // Matches `packages/common/src/multiplexer.ts`: TMUX, STY, ZELLIJ, or TERM=tmux*/screen*.
+        for (k, v) in [
+            ("TMUX", "/tmp/tmux-1/default,1,0"),
+            ("STY", "1234.pts-0"),
+            ("ZELLIJ", ""),
+            ("TERM", "tmux-256color"),
+            ("TERM", "screen.xterm-256color"),
+        ] {
+            let caps = Caps::detect_from(env(&[(k, v)]));
+            assert!(caps.multiplexer, "{k}={v} must detect as multiplexer");
+            assert!(!caps.any_motion, "{k}={v} must disable any_motion");
+        }
+        // cmux is a native Ghostty surface (`CMUX_WORKSPACE_ID`), not a stream multiplexer.
+        let cmux = Caps::detect_from(env(&[
+            ("TERM_PROGRAM", "ghostty"),
+            ("CMUX_WORKSPACE_ID", "workspace:1"),
+        ]));
+        assert!(!cmux.multiplexer);
+        assert!(!cmux.tmux);
+        assert!(cmux.any_motion);
+        assert!(!cmux.kitty_event_types);
     }
 }

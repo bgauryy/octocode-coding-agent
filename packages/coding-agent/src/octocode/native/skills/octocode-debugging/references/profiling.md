@@ -93,6 +93,7 @@ On macOS, check `xcrun --find xctrace`, then `xcrun xctrace list templates`; cho
 ## Python and Go
 
 ```bash
+mkdir -p .octocode/agent/octocode-debugging/run
 python3 -m cProfile -o .octocode/agent/octocode-debugging/run/run.prof app/main.py
 python3 -c "import pstats; pstats.Stats('.octocode/agent/octocode-debugging/run/run.prof').sort_stats('cumtime').print_stats(20)"
 go test -cpuprofile cpu.out -memprofile mem.out -bench .

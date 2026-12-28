@@ -2,7 +2,6 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HostPortRegistry, HostRunScope } from "../../src/core/rust-core/host-ports.ts";
 import { loadRustCoreNapi, type NapiPoolHandle } from "../../src/core/rust-core/napi-bridge.ts";
-import { routeHostFrame } from "../../src/octocode/subagents/pool/rust-pool-host.ts";
 import type { PoolEventFrame } from "../../src/octocode/subagents/pool/rust-pool-types.ts";
 
 const addon = loadRustCoreNapi();
@@ -32,9 +31,7 @@ describe.runIf(knowsHostChannel)("host port channel through the addon", () => {
 		handle.onEvent((line) => {
 			if (line === null) return;
 			frames.push(line);
-			routeHostFrame(registry, JSON.parse(line) as PoolEventFrame, (frame) =>
-				handle.sendCommand(JSON.stringify(frame)),
-			);
+			void registry.dispatch(JSON.parse(line) as PoolEventFrame, (frame) => handle.sendCommand(JSON.stringify(frame)));
 		});
 	});
 	afterEach(() => handle.shutdown());
@@ -139,9 +136,7 @@ describe.runIf(knowsHostChannel && process.env.HOST_PORT_BENCH === "1")("host po
 		const registry = new HostPortRegistry();
 		handle.onEvent((line) => {
 			if (line === null) return;
-			routeHostFrame(registry, JSON.parse(line) as PoolEventFrame, (frame) =>
-				handle.sendCommand(JSON.stringify(frame)),
-			);
+			void registry.dispatch(JSON.parse(line) as PoolEventFrame, (frame) => handle.sendCommand(JSON.stringify(frame)));
 		});
 		registry.register("echo", (payload, ctx) => {
 			const count = (payload as { chunks?: number }).chunks ?? 0;

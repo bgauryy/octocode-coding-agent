@@ -17,6 +17,8 @@ mod pty {
     use std::time::{Duration, Instant};
 
     const MOTIONS: usize = 40;
+    /// A word of the `--demo` transcript the first frame shows.
+    const FIRST_TEXT: &[u8] = b"compiles";
 
     /// Writes that make xterm.js drop a held press's drag listener.
     const DROPS_DRAG: [&[u8]; 4] = [
@@ -97,10 +99,18 @@ mod pty {
 
         /// Everything the client writes within `window`.
         fn read_for(&mut self, window: Duration) -> Vec<u8> {
+            self.read_until(window, |_| false)
+        }
+
+        /// Everything written until `done` holds for the bytes so far, or `window` passes.
+        fn read_until(&mut self, window: Duration, done: impl Fn(&[u8]) -> bool) -> Vec<u8> {
             let deadline = Instant::now() + window;
             let mut out = Vec::new();
             let mut buffer = [0u8; 65536];
-            while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            while !done(&out) {
+                let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                    break;
+                };
                 let mut poll = libc::pollfd {
                     fd: self.master.as_raw_fd(),
                     events: libc::POLLIN,
@@ -118,12 +128,31 @@ mod pty {
             }
             out
         }
+
+        /// Waits for the first frame: the screen switch, then the transcript's text. A busy machine starts it late.
+        fn wait_drawn(&mut self) {
+            let drawn = |bytes: &[u8]| {
+                find(bytes, b"\x1b[?1049h")
+                    .is_some_and(|at| find(&bytes[at..], FIRST_TEXT).is_some())
+            };
+            let out = self.read_until(Duration::from_secs(15), drawn);
+            assert!(
+                drawn(&out),
+                "the client drew no transcript: {} bytes",
+                out.len()
+            );
+            self.read_for(Duration::from_millis(300));
+        }
+    }
+
+    fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+        haystack
+            .windows(needle.len())
+            .position(|window| window == needle)
     }
 
     fn drops_drag(bytes: &[u8]) -> bool {
-        DROPS_DRAG
-            .iter()
-            .any(|mode| bytes.windows(mode.len()).any(|window| window == *mode))
+        DROPS_DRAG.iter().any(|mode| find(bytes, mode).is_some())
     }
 
     /// Plays one focusing click and drag; returns the drag reports xterm.js would deliver and the bytes drawn.
@@ -160,10 +189,7 @@ mod pty {
     #[test]
     fn a_drag_begun_by_the_focusing_click_keeps_its_motion() {
         let mut client = Client::start();
-        assert!(
-            !client.read_for(Duration::from_secs(3)).is_empty(),
-            "the client drew nothing"
-        );
+        client.wait_drawn();
         let mut kept = Vec::new();
         for split in [false, true, false, true] {
             let (delivered, drawn) = focusing_drag(&mut client, split);
@@ -185,7 +211,7 @@ mod pty {
     #[test]
     fn a_finished_drag_confirms_the_copy() {
         let mut client = Client::start();
-        client.read_for(Duration::from_secs(3));
+        client.wait_drawn();
         client.send(b"\x1b[I");
         client.read_for(Duration::from_millis(200));
         // Bare movement first, as a real session sees it: hover tracking switches modes under the pointer.

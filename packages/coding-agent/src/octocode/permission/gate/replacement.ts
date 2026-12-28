@@ -12,6 +12,7 @@ import type { GateVerdict } from "../judge.ts";
 import type { PermissionRequest } from "../request.ts";
 import type { AllowedSource, CheckContext } from "../provenance/ignorable.ts";
 import { credentialCheck } from "../credential-store.ts";
+import { hitReasons, INSTRUCTION_WRITE_WHY } from "../provenance/arguments.ts";
 import { isGranted } from "../provenance/grant.ts";
 import { classify } from "./classify.ts";
 
@@ -77,6 +78,8 @@ export function prepareReplacement(deps: ReplacementDeps): PrepareReplacement {
 		const classified = classify(candidate, ctx, false);
 		if (!classified) throw new Error("Cannot classify Bash replacement");
 		const candidateHit = provenance.check(candidate, ctx, allowedSource);
+		const hit = candidateHit ? hitReasons(candidate.toolName, validated, ctx.cwd) : [];
+		const instructions = hit.includes("instruction.write") ? INSTRUCTION_WRITE_WHY : undefined;
 		const nextInvocation = captureToolInvocation(candidate.toolCallId, candidate.toolName, validated, active);
 		if (!nextInvocation) throw new Error("Cannot capture replacement invocation");
 		const credential = credentialCheck(candidate.toolName, validated, ctx.cwd, (grant) => isGranted(permission, grant));
@@ -91,12 +94,14 @@ export function prepareReplacement(deps: ReplacementDeps): PrepareReplacement {
 			...(candidateHit || reservedAsk || prior?.ask || credential
 				? {
 						reasons: [
-							...(candidateHit ? ["provenance" as const] : []),
+							...hit,
 							...(reservedAsk ? [reservedAsk.askReason ?? ("hook.ask" as const)] : []),
 							...(prior?.ask ? [prior.askReason ?? ("hook.ask" as const)] : []),
 							...(credential?.reasons ?? []),
 						],
-						reason: [candidateHit?.why, reservedAsk?.ask, prior?.ask, credential?.reason].filter(Boolean).join("\n"),
+						reason: [candidateHit?.why, instructions, reservedAsk?.ask, prior?.ask, credential?.reason]
+							.filter(Boolean)
+							.join("\n"),
 						...(!candidateHit && (reservedAsk?.askGrant ?? credential?.grant)
 							? { sourceGrant: reservedAsk?.askGrant ?? credential?.grant }
 							: {}),

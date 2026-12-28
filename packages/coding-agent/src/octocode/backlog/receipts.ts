@@ -15,11 +15,15 @@ const LATEST_RECEIPT = "latest";
 /** Marks the note a skipped QA review leaves; a completion written with it records `qa: skipped`. */
 export const QA_SKIPPED_PREFIX = "QA skipped:";
 
-/** Marks the note of a review that is owed: no reviewer could start, so it reruns when one can; a completion written with it records `qa: owed`. */
+/** Marks the note of a review that has no verdict yet: it runs in the background, or reruns when a reviewer can start; a completion written with it records `qa: owed`. */
 export const QA_OWED_PREFIX = "QA owed:";
 
 const QA_SKIPPED = new RegExp(`^${QA_SKIPPED_PREFIX}`, "m");
 const QA_OWED = new RegExp(`^${QA_OWED_PREFIX}`, "m");
+
+/** The `qa` field a completion written with `note` records: its review is owed, was skipped, or neither. */
+export const qaMark = (note: string | undefined): Pick<Completion, "qa"> =>
+	note && QA_OWED.test(note) ? { qa: "owed" } : note && QA_SKIPPED.test(note) ? { qa: "skipped" } : {};
 
 /** Finds a receipt by a reference (an id or `latest`) among this session's saved bash results; throws when none resolves. */
 export type ReceiptLookup = (ref: string) => CompletionReceipt;
@@ -83,6 +87,16 @@ function facts(receipt: Record<string, unknown>): CompletionReceipt {
 	};
 }
 
+/** The receipt id of the background job `jobId` (`bash-<n>`) when it ran with `verify: true`, else undefined. */
+export function receiptOfJob(entries: readonly Entry[], jobId: string): string | undefined {
+	let found: string | undefined;
+	for (const entry of entries) {
+		const receipt = receiptOf(entry);
+		if (receipt && bashDetails(entry)?.id === jobId) found = receiptId(receipt as never);
+	}
+	return found;
+}
+
 /** The command of the newest background job that finished with exit 0 but carries no receipt (it ran without `verify: true`), if any. */
 function unrecordedPassingJob(entries: readonly Entry[]): string | undefined {
 	let command: string | undefined;
@@ -104,6 +118,7 @@ export function receiptLookup(entries: () => readonly Entry[]): ReceiptLookup {
 			const receipt = receiptOf(entry);
 			if (!receipt) continue;
 			if (wanted === LATEST_RECEIPT || receiptId(receipt as never) === wanted) found = receipt;
+			else if (bashDetails(entry)?.id === wanted) found = receipt;
 		}
 		if (!found) {
 			const unrecorded = wanted === LATEST_RECEIPT ? unrecordedPassingJob(entries()) : undefined;
@@ -187,7 +202,7 @@ export function evidenceLine(completion: Pick<Completion, "receipt" | "qa">): st
 	const { receipt } = completion;
 	const label = evidenceIndicator(completion);
 	if (!receipt)
-		return `Evidence: ${label}${label === "Skipped" ? " (QA did not run)" : label === "QA owed" ? " (no reviewer could start; it reruns)" : " (text only)"}`;
+		return `Evidence: ${label}${label === "Skipped" ? " (QA did not run)" : label === "QA owed" ? " (the review has no verdict yet)" : " (text only)"}`;
 	const exit = receipt.exitCode === undefined ? receipt.state : `exit ${receipt.exitCode}`;
 	return `Evidence: ${label} (${receipt.id}: ${receipt.command}; ${exit}${receipt.stale ? "; later edits or another process" : ""})`;
 }
@@ -225,10 +240,6 @@ export function withEvidence<C extends { operationKey: string; receipt?: unknown
 	return {
 		...rest,
 		...(cited !== undefined && lookup ? { receipt: lookup(cited) } : {}),
-		...(note && QA_OWED.test(note)
-			? { qa: "owed" as const }
-			: note && QA_SKIPPED.test(note)
-				? { qa: "skipped" as const }
-				: {}),
+		...qaMark(note),
 	};
 }

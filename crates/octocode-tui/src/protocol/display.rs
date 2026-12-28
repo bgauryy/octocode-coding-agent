@@ -9,6 +9,8 @@ use serde_json::Value;
 use super::application::Asset;
 use crate::text::width::expand_tabs;
 
+pub mod rich;
+
 string_enum! {
     /// `UiStateSchema`: a row's lifecycle mark.
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,7 +169,7 @@ pub struct DisplayTableBlock {
     /// Required on the wire so stub/malformed `{ "type": "table" }` payloads fall back to `Unknown`.
     pub rows: Vec<Vec<String>>,
     #[serde(default)]
-    pub align: Vec<crate::ui::rich::table::Align>,
+    pub align: Vec<rich::Align>,
     #[serde(default)]
     pub selected: Option<usize>,
 }
@@ -177,7 +179,7 @@ pub struct DisplayTreeBlock {
     #[serde(default)]
     pub text: String,
     /// Required on the wire so stub/malformed `{ "type": "tree" }` payloads fall back to `Unknown`.
-    pub nodes: Vec<crate::ui::rich::tree::TreeNode>,
+    pub nodes: Vec<rich::TreeNode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -213,7 +215,7 @@ pub struct DisplayBarChartBlock {
     #[serde(default)]
     pub horizontal: bool,
     /// Required on the wire so stub/malformed `{ "type": "barChart" }` payloads fall back to `Unknown`.
-    pub groups: Vec<crate::ui::rich::chart::BarGroupData>,
+    pub groups: Vec<rich::BarGroupData>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -221,13 +223,13 @@ pub struct DisplayChartBlock {
     #[serde(default)]
     pub text: String,
     #[serde(default)]
-    pub kind: crate::ui::rich::chart::ChartKind,
+    pub kind: rich::ChartKind,
     /// Required on the wire so stub/malformed `{ "type": "chart" }` payloads fall back to `Unknown`.
-    pub series: Vec<crate::ui::rich::chart::Series>,
+    pub series: Vec<rich::Series>,
     #[serde(default)]
-    pub x: crate::ui::rich::chart::AxisSpec,
+    pub x: rich::AxisSpec,
     #[serde(default)]
-    pub y: crate::ui::rich::chart::AxisSpec,
+    pub y: rich::AxisSpec,
     #[serde(default)]
     pub marker: Option<String>,
 }
@@ -241,7 +243,7 @@ pub struct DisplayCanvasBlock {
     #[serde(default = "default_canvas_axis")]
     pub y: [f64; 2],
     /// Required on the wire so stub/malformed `{ "type": "canvas" }` payloads fall back to `Unknown`.
-    pub shapes: Vec<crate::ui::rich::canvas::Shape>,
+    pub shapes: Vec<rich::Shape>,
     #[serde(default)]
     pub marker: Option<String>,
 }
@@ -300,58 +302,6 @@ impl DisplayBlock {
             Self::Chart(block) => &block.text,
             Self::Canvas(block) => &block.text,
             Self::Unknown { raw, .. } => raw.get("text").and_then(Value::as_str).unwrap_or(""),
-        }
-    }
-
-    /// Converts a structured rich block to its Ratatui [`crate::ui::rich::RichBlock`]; `None` for line-based blocks.
-    pub fn to_rich_block(&self) -> Option<crate::ui::rich::RichBlock> {
-        use crate::ui::rich::{RichBlock, canvas, chart, gauge, table, tree};
-        match self {
-            Self::Table(block) => Some(RichBlock::Table(table::TableBlock {
-                text: block.text.clone(),
-                header: block.header.clone(),
-                rows: block.rows.clone(),
-                align: block.align.clone(),
-                selected: block.selected,
-            })),
-            Self::Tree(block) => Some(RichBlock::Tree(tree::TreeBlock {
-                text: block.text.clone(),
-                nodes: block.nodes.clone(),
-            })),
-            Self::Gauge(block) => Some(RichBlock::Gauge(gauge::GaugeBlock {
-                text: block.text.clone(),
-                label: block.label.clone(),
-                ratio: block.ratio,
-                tone: block.tone.clone(),
-                line: block.line,
-            })),
-            Self::Sparkline(block) => Some(RichBlock::Sparkline(chart::SparklineBlock {
-                text: block.text.clone(),
-                values: block.values.clone(),
-                max: block.max,
-                tone: block.tone.clone(),
-            })),
-            Self::BarChart(block) => Some(RichBlock::BarChart(chart::BarChartBlock {
-                text: block.text.clone(),
-                horizontal: block.horizontal,
-                groups: block.groups.clone(),
-            })),
-            Self::Chart(block) => Some(RichBlock::Chart(chart::ChartBlock {
-                text: block.text.clone(),
-                kind: block.kind,
-                series: block.series.clone(),
-                x: block.x.clone(),
-                y: block.y.clone(),
-                marker: block.marker.clone(),
-            })),
-            Self::Canvas(block) => Some(RichBlock::Canvas(canvas::CanvasBlock {
-                text: block.text.clone(),
-                x: block.x,
-                y: block.y,
-                shapes: block.shapes.clone(),
-                marker: block.marker.clone(),
-            })),
-            _ => None,
         }
     }
 }
@@ -708,7 +658,7 @@ mod tests {
     }
 
     #[test]
-    fn rich_display_blocks_decode_and_convert_while_stubs_stay_unknown() {
+    fn rich_display_blocks_decode_while_stubs_stay_unknown() {
         let display: ToolDisplay = serde_json::from_value(json!({
             "title": "Render",
             "blocks": [
@@ -725,7 +675,7 @@ mod tests {
         }))
         .unwrap_or_else(|error| panic!("decode: {error}"));
         for block in &display.blocks[..7] {
-            assert!(block.to_rich_block().is_some(), "{block:?}");
+            assert!(block.is_rich(), "{block:?}");
         }
         assert!(matches!(
             &display.blocks[2],

@@ -1,11 +1,16 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage } from "@octocodeai/octocode-ai";
-import { afterEach, expect, it } from "vitest";
+import { USAGE_FILE_NAME } from "@octocodeai/octocode-common/usage-counts";
+import { skillUsage } from "@octocodeai/octocode-common/usage-skills";
+import { afterEach, expect, it, vi } from "vitest";
+import { ENV_AGENT_DIR } from "../../src/config.ts";
+import { setSkillCommandObserver } from "../../src/core/agent-session/prompt-expansion.ts";
 import type { FeatureSetup } from "../../src/core/features/types.ts";
 import type { Skill } from "../../src/core/skills.ts";
 import { createSyntheticSourceInfo } from "../../src/core/source-info.ts";
+import { observeSkillCommands } from "../../src/octocode/context-optimization/skills.ts";
 import { createTestFeaturesResult, createTestResourceLoader } from "../utilities.ts";
 import { createHarness, getMessageText, type Harness } from "./harness.ts";
 
@@ -115,4 +120,47 @@ it("keeps discovery and invocation aligned without shadowing templates or extens
 	await harness.session.settled();
 	const steered = harness.session.messages.slice(before).find((message) => message.role === "user");
 	expect(steered && getMessageText(steered)).toBe("Settings steering argument");
+});
+
+it("counts an expanded skill command, and tells the observer once with its session and file", async () => {
+	const root = mkdtempSync(join(tmpdir(), "skill-observer-"));
+	roots.push(root);
+	const filePath = join(root, "SKILL.md");
+	writeFileSync(filePath, "Body");
+	const skill: Skill = {
+		name: "observed",
+		filePath,
+		description: "observed",
+		baseDir: root,
+		disableModelInvocation: false,
+		sourceInfo: createSyntheticSourceInfo(filePath, {
+			source: "local",
+			scope: "project",
+			origin: "top-level",
+			baseDir: root,
+		}),
+	};
+	const loader = createTestResourceLoader({ featuresResult: await createTestFeaturesResult([], root) });
+	loader.getSkills = () => ({ skills: [skill], diagnostics: [] });
+	const harness = await createHarness({ resourceLoader: loader });
+	harnesses.push(harness);
+	await harness.session.bindFeatures({ mode: "rpc" });
+	const seen: Array<[string, string]> = [];
+	const sessionId = harness.session.sessionManager.getSessionId();
+	try {
+		vi.stubEnv(ENV_AGENT_DIR, root);
+		observeSkillCommands();
+		harness.setResponses([fauxAssistantMessage("done")]);
+		await harness.session.prompt("/skill:observed go");
+		expect(skillUsage(join(root, USAGE_FILE_NAME)).get(realpathSync(filePath))?.loaded).toBe(1);
+		setSkillCommandObserver((session, file) => seen.push([session, file]));
+		harness.setResponses([fauxAssistantMessage("done")]);
+		await harness.session.prompt("/skill:observed go");
+		harness.setResponses([fauxAssistantMessage("done")]);
+		await harness.session.prompt("plain text");
+	} finally {
+		setSkillCommandObserver(undefined);
+		vi.unstubAllEnvs();
+	}
+	expect(seen).toEqual([[sessionId, filePath]]);
 });

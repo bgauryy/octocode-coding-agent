@@ -93,12 +93,11 @@ interface MemoryText {
 	body: string;
 }
 
-/** Distinct content terms a note must share with the prompt, unless the prompt is short and one is in its title or keywords. */
+/** Distinct content terms a note's title or keywords must share with the text: one word alone seldom means the same subject. */
 const MIN_MATCHED_TERMS = 2;
-/** A prompt with at most this many content terms accepts one match in a note's title or keywords. */
-const SHORT_PROMPT_TERMS = 2;
-/** A word in at most this many notes is rare: one title match of it recalls a note, whatever the prompt's length (coverage still applies). */
+/** A word in at most this many notes is rare: one is enough for a note that covers `RARE_COVERAGE` of the text. */
 const RARE_NOTES = 2;
+const RARE_COVERAGE = 1 / 2;
 /** Content terms a prompt needs before any searched note is recalled. */
 export const MIN_CONTENT_TERMS = 2;
 /** From this many content terms on, a note must match this share of them. */
@@ -132,11 +131,10 @@ export function rareStems(words: readonly string[], frequency: ReadonlyMap<strin
 }
 
 /**
- * Whether a memory clears the relevance floor for the content stems `words` of a prompt: it shares at least
- * `MIN_MATCHED_TERMS` distinct ones, or one in its title or keywords when the prompt has at most `SHORT_PROMPT_TERMS` or the
- * word is `rare`;
- * and, for a longer prompt, covers a third of them. One chance body word (`write` in a note about write-ahead logs), or
- * one title word that is common in the notes, is not enough.
+ * Whether a memory clears the relevance floor for the content stems `words` of a text: its title or keywords share at
+ * least `MIN_MATCHED_TERMS` distinct ones and, for a longer text, the whole note covers a third of them; or they share a
+ * `rare` one and the whole note covers half. Words its body alone shares are not enough: a long note about many things
+ * shares some with anything.
  */
 export function clearsFloor(
 	memory: MemoryText,
@@ -147,16 +145,17 @@ export function clearsFloor(
 	const body = new Set(terms(memory.body).map(stem));
 	let matched = 0;
 	let inHead = 0;
-	let rareInHead = 0;
+	let rareInHead = false;
 	for (const word of words) {
 		if (head.has(word)) {
 			matched++;
 			inHead++;
-			if (rare.has(word)) rareInHead++;
+			if (rare.has(word)) rareInHead = true;
 		} else if (body.has(word)) matched++;
 	}
-	if (words.size >= COVERAGE_FROM_TERMS && matched / words.size < MIN_COVERAGE) return false;
-	return matched >= MIN_MATCHED_TERMS || (inHead >= 1 && (words.size <= SHORT_PROMPT_TERMS || rareInHead >= 1));
+	const coverage = matched / words.size;
+	if (words.size >= COVERAGE_FROM_TERMS && coverage < MIN_COVERAGE) return false;
+	return inHead >= MIN_MATCHED_TERMS || (rareInHead && coverage >= RARE_COVERAGE);
 }
 
 /** `M7`, `m7` or `7` → 7; anything else → undefined. */

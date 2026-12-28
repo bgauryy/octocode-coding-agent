@@ -12,7 +12,6 @@ import {
 	type SubagentExecutor,
 	SubagentRouter,
 } from "../../src/octocode/subagents/executor.ts";
-import { buildRunCapabilityLease } from "../../src/octocode/subagents/pool/run-lease.ts";
 import { runSubagent } from "../../src/octocode/subagents/process.ts";
 import type { SubagentOutcome } from "../../src/octocode/subagents/process/outcome.ts";
 import type { ChildRun } from "../../src/octocode/subagents/process/run-phase.ts";
@@ -172,23 +171,6 @@ describe("SubagentRouter and engine selection", () => {
 		const outcome = await runSubagent(makeRun({ profile: LEAN_PROFILE, args: [] }));
 		expect(outcome.text).toBe("handled-by-rust-pool");
 		expect(active.calls).toBe(1);
-	});
-});
-
-describe("RunCapabilityLease", () => {
-	it("pre-authorizes local research only for a hooks-off child whose mode reads MCP", () => {
-		const cwd = tmp("octocode-lease-");
-		const plain = buildRunCapabilityLease({ cwd, identity: { id: "r-1" }, profile: READONLY_PROFILE });
-		expect(plain).toMatchObject({ readOnly: true, hooks: "off", localResearchPreauthorized: true });
-		const hooked = buildRunCapabilityLease({
-			cwd,
-			identity: { id: "r-2", hooks: "decisions" },
-			profile: READONLY_PROFILE,
-		});
-		expect(hooked.localResearchPreauthorized).toBe(false);
-		expect(hooked.hooks).toBe("decisions");
-		const lean = buildRunCapabilityLease({ cwd, identity: { id: "l-1", runId: "run-9" }, profile: LEAN_PROFILE });
-		expect(lean).toMatchObject({ lean: true, readOnly: false, runId: "run-9", agentId: "l-1" });
 	});
 });
 

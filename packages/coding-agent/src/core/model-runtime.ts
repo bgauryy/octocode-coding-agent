@@ -170,7 +170,7 @@ export class ModelRuntime extends ModelCatalog implements Models {
 		return this.layers.builtins.get(providerId);
 	}
 
-	/** The providers the merged models.json files define (Octocode's, the legacy `~/.octocode` folders' and Pi's). */
+	/** The providers the merged models.json files define (Octocode's, Pi's). */
 	getDefinedProviderIds(): readonly string[] {
 		return this.layers.config.getProviderIds();
 	}

@@ -1,8 +1,4 @@
-/**
- * CredentialStore implementation backed by auth.json.
- * Provider auth orchestration belongs to ModelRuntime and octocode-ai Models.
- */
-
+/** CredentialStore implementation backed by auth.json; provider auth orchestration belongs to ModelRuntime. */
 import {
 	type AuthOperationOptions,
 	type Credential,
@@ -48,6 +44,7 @@ type AuthFileReload = {
 type AuthFileReadState = {
 	data: AuthStorageData;
 	revision?: string;
+	loaded?: boolean;
 	reload?: AuthFileReload;
 };
 
@@ -96,7 +93,7 @@ export class AuthStorage implements CredentialStore {
 		}
 		if (authPath) {
 			const revision = getFileRevision(authPath);
-			if (revision !== undefined && revision === this.readState.revision) return;
+			if (this.readState.loaded && revision === this.readState.revision) return;
 		}
 		this.reload();
 	}
@@ -146,6 +143,7 @@ export class AuthStorage implements CredentialStore {
 	private updateReadState(data: AuthStorageData, revision?: string): void {
 		this.readState.data = data;
 		this.readState.revision = revision;
+		this.readState.loaded = true;
 	}
 
 	/**
@@ -182,7 +180,9 @@ export class AuthStorage implements CredentialStore {
 			return options?.signal ? reload : reload.catch(() => this.readState.data);
 		}
 		const revision = getFileRevision(this.authPath);
-		if (revision !== undefined && revision === this.readState.revision) return this.readState.data;
+		if (this.readState.loaded && revision === this.readState.revision) {
+			return this.readState.data;
+		}
 		if (!this.readState.reload) {
 			const controller = new AbortController();
 			const reload: AuthFileReload = {
@@ -191,14 +191,10 @@ export class AuthStorage implements CredentialStore {
 				readers: 0,
 			};
 			this.readState.reload = reload;
-			void reload.promise.then(
-				() => {
-					if (this.readState.reload === reload) this.readState.reload = undefined;
-				},
-				() => {
-					if (this.readState.reload === reload) this.readState.reload = undefined;
-				},
-			);
+			const clearReload = () => {
+				if (this.readState.reload === reload) this.readState.reload = undefined;
+			};
+			void reload.promise.then(clearReload, clearReload);
 		}
 
 		const reload = this.readState.reload;

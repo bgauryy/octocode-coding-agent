@@ -25,18 +25,6 @@ export class OAuthInsecureEndpointError extends Error {
 	}
 }
 
-export class OAuthRegistrationError extends Error {
-	readonly status: number;
-	readonly body: string;
-
-	constructor(status: number, body: string) {
-		super(`OAuth dynamic client registration failed with status ${status}: ${body}`);
-		this.name = "OAuthRegistrationError";
-		this.status = status;
-		this.body = body;
-	}
-}
-
 export class McpOAuthAuthorizationRequiredError extends Error {
 	constructor() {
 		super("MCP OAuth authorization requires user interaction");

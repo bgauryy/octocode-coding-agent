@@ -6,7 +6,14 @@ import type { Lane } from "../../src/octocode/profiler/timeline.ts";
 
 const T0 = Date.parse("2026-11-08T10:00:00Z");
 
-type Usage = { input?: number; cacheRead?: number; cacheWrite?: number; cacheWrite1h?: number; cacheWrite12h?: number };
+type Usage = {
+	input?: number;
+	cacheRead?: number;
+	cacheWrite?: number;
+	cacheWrite1h?: number;
+	cacheWrite12h?: number;
+	cacheWrite30m?: number;
+};
 
 /** A transcript builder: every entry links to the previous one unless `parentId` says otherwise, as the session file does. */
 class Transcript {
@@ -440,6 +447,20 @@ describe("profiler cache edge cases", () => {
 				oa(t, { input: 10, cacheWrite: 30_000, cacheWrite12h: 30_000 }, {}, 1000, "gpt-5.6");
 				t.user("later");
 				oa(t, { input: 10, cacheWrite: 30_100, cacheWrite12h: 30_100 }, {}, idleMs, "gpt-5.6");
+				return kinds(t);
+			};
+			expect(run(13 * 3_600_000)).toContain("cache-idle-expiry");
+			expect(run(2 * 3_600_000)).not.toContain("cache-idle-expiry");
+		});
+
+		it("takes the 12h part of an OpenAI write split into 12h and 30m parts as the lifetime", () => {
+			const split = { input: 10, cacheWrite: 30_000, cacheWrite12h: 20_000, cacheWrite30m: 10_000 };
+			const run = (idleMs: number) => {
+				const t = new Transcript().start();
+				t.user("go");
+				oa(t, split, {}, 1000, "gpt-5.6");
+				t.user("later");
+				oa(t, split, {}, idleMs, "gpt-5.6");
 				return kinds(t);
 			};
 			expect(run(13 * 3_600_000)).toContain("cache-idle-expiry");

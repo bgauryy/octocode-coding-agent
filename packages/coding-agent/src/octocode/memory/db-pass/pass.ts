@@ -1,3 +1,4 @@
+import { plural } from "@octocodeai/octocode-common/clip";
 import { isBusy } from "../../../../../db/src/api.ts";
 import type { FeatureContext, FeatureSetup } from "../../../core/features/index.ts";
 import { sharedAgentDb } from "../../../storage/database.ts";
@@ -39,6 +40,15 @@ export interface DbPassOutcome {
 /** The lease's key: no file path can equal it. */
 const leaseRef = (store: MemoryStore): MemoryFileRef => ({ scope: "workspace", path: `db:${store.repoKey}`, root: "" });
 
+/** The line a session shows for a pass: how much changed and what waits for the user; none when neither. The record's `applied` names each note. */
+function passLine(changed: number, queued: number): string | undefined {
+	const parts = [
+		changed > 0 ? `${plural(changed, "change")} to saved notes` : "",
+		queued > 0 ? `${queued} more for you to approve in /memory` : "",
+	].filter(Boolean);
+	return parts.length > 0 ? `Memory tidied: ${parts.join(", ")}.` : undefined;
+}
+
 export async function consolidateDatabase(
 	ctx: FeatureContext,
 	deps: DbPassDeps,
@@ -67,8 +77,13 @@ export async function consolidateDatabase(
 			...(trigger === "review" ? { text: "Memory database consolidation is already running." } : {}),
 		};
 	let finished = false;
-	const record = (entry: Record<string, unknown>, text: string) => {
-		deps.api.session.appendEntry(MEMORY_PASS_TYPE, { pass: "db-consolidation", trigger, ...entry, text });
+	const record = (entry: Record<string, unknown>, text: string | undefined) => {
+		deps.api.session.appendEntry(MEMORY_PASS_TYPE, {
+			pass: "db-consolidation",
+			trigger,
+			...entry,
+			...(text ? { text } : {}),
+		});
 	};
 	try {
 		const archived = await store.whenReady(() => archiveUnused(store, now), deps.signal);
@@ -77,7 +92,7 @@ export async function consolidateDatabase(
 			finished = true;
 			if (archived.length === 0) return { ran: true, text: "Memory database: nothing to consolidate." };
 			const text = `Memory database: ${archived.join("; ")}.`;
-			record({ applied: archived }, text);
+			record({ applied: archived }, passLine(archived.length, 0));
 			return { ran: true, text };
 		}
 		const reply = await askSmallModel(deps.api, ctx, deps.small, {
@@ -121,14 +136,14 @@ export async function consolidateDatabase(
 			...archived,
 			...result.applied,
 			...(result.queued.length > 0
-				? [`${result.queued.length} change(s) to pinned or global notes queued for /memory review`]
+				? [`${plural(result.queued.length, "change")} to pinned or global notes queued for /memory review`]
 				: []),
 			...(result.skipped.length > 0 ? [`${result.skipped.length} skipped`] : []),
 		];
 		const text = parts.length > 0 ? `Memory database: ${parts.join("; ")}.` : "Memory database: no changes needed.";
 		record(
 			{ model: reply.model, applied: [...archived, ...result.applied], queued: result.queued, skipped: result.skipped },
-			text,
+			passLine(archived.length + result.applied.length, result.queued.length),
 		);
 		return { ran: true, text };
 	} finally {

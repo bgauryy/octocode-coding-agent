@@ -12,7 +12,7 @@ import {
 	ARROW_CODEPOINTS,
 	CODEPOINTS,
 	FUNCTIONAL_CODEPOINTS,
-	LEGACY_SEQUENCE_KEY_IDS,
+	terminalKeys,
 	LOCK_MASK,
 	MODIFIERS,
 	SHIFTED_SYMBOL_KEYS,
@@ -88,7 +88,7 @@ export function parseKey(data: string): string | undefined {
 		);
 	}
 
-	// Mode-aware legacy sequences
+	// Terminal-specific Enter bindings
 	// When Kitty protocol is active, ambiguous sequences are interpreted as custom terminal mappings:
 	// - \x1b\r = shift+enter (Kitty mapping), not alt+enter
 	// - \n = shift+enter (Ghostty mapping)
@@ -96,10 +96,13 @@ export function parseKey(data: string): string | undefined {
 		if (data === "\x1b\r" || data === "\n") return "shift+enter";
 	}
 
-	const legacySequenceKeyId = LEGACY_SEQUENCE_KEY_IDS[data];
-	if (legacySequenceKeyId) return legacySequenceKeyId;
+	const key = terminalKeys.get(data);
+	if (key) return key;
+	if (data === "\x1bb") return "alt+left";
+	if (data === "\x1bf") return "alt+right";
+	if (data === "\x1bp") return "alt+up";
+	if (data === "\x1bn") return "alt+down";
 
-	// Legacy sequences (used when Kitty protocol is not active, or for unambiguous sequences)
 	if (data === "\x1b") return "escape";
 	if (data === "\x1c") return "ctrl+\\";
 	if (data === "\x1d") return "ctrl+]";

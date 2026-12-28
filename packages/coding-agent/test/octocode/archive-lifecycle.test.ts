@@ -369,7 +369,14 @@ describe("durable agent lifecycle", () => {
 			);
 			await new Promise((resolve) => setImmediate(resolve));
 		}
-		await vi.waitFor(() => expect(fs.readFileSync(file, "utf8")).toContain('"id":"three"'), { timeout: 5000 });
+		// The lock goes just after the last view is in place.
+		await vi.waitFor(
+			() => {
+				expect(fs.readFileSync(file, "utf8")).toContain('"id":"three"');
+				expect(fs.existsSync(`${file}.lock`)).toBe(false);
+			},
+			{ timeout: 5000 },
+		);
 		const lines = fs.readFileSync(file, "utf8").trim().split("\n");
 		expect(lines.map((line) => JSON.parse(line).id).slice(0, 3)).toEqual(["three", "two", "one"]);
 		// No lock collided with this process's own projection: none is left behind, and nothing was written synchronously.

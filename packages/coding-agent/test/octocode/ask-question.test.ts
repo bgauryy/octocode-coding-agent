@@ -5,7 +5,6 @@ import { ask } from "../../src/octocode/ask/ask.ts";
 import { confirmed, askUserResult, inputText, permissionAnswer } from "../../src/octocode/ask/decode.ts";
 import { degrade } from "../../src/octocode/ask/degrade.ts";
 import type { AskQuestion } from "../../src/octocode/ask/dialog/answers.ts";
-import { questionView } from "../../src/octocode/ask/dialog/view.ts";
 import { approvalQuestion, choice, confirm, fromAskUser, text, viewOf } from "../../src/octocode/ask/question.ts";
 import {
 	ALLOW_ONCE,
@@ -89,22 +88,7 @@ describe("fromAskUser", () => {
 	});
 });
 
-describe("viewOf parity", () => {
-	it.each([
-		["choice", scope],
-		["multi", extras],
-		["forwarded", forwarded],
-	])("draws the card viewOf gives for a %s question", (_name, q) => {
-		const question = fromAskUser([q])[0];
-		expect(questionView(question)).toEqual(viewOf(question));
-	});
-
-	it("keeps a free-text question's write-in row in the dialog", () => {
-		const view = questionView(fromAskUser([free])[0]);
-		expect(view.options).toEqual([{ label: "Write an answer" }]);
-		expect(view.writeIn).toEqual({ label: "Write an answer", title: "Which region?" });
-	});
-
+describe("viewOf", () => {
 	it("gives the view the permission prompt draws, and its options in the order the select offers them", async () => {
 		const request: PermissionRequest = {
 			action: "shell",
@@ -520,21 +504,20 @@ describe("ask", () => {
 		expect(await ask(ctx, questions)).toEqual([picks("c", "2")]);
 	});
 
-	it("draws text, choice and multi questions with the terminal dialog, and asks an approval as a select", async () => {
+	it("asks the terminal like any host: the Rust client draws ui.ask, so no Node dialog opens", async () => {
 		const seen: string[] = [];
-		const ctx = fakeCtx({ cwd: ".", mode: "tui", ui: { selects: [DENY] } });
+		const ctx = fakeCtx({ cwd: ".", mode: "tui", ui: { selects: ["1. A", DENY] } });
 		const ui = Object.assign(ctx.ui, {
 			custom: async () => (seen.push("custom"), [picks("c", "1")]),
 		});
 		expect(await ask({ hasUI: true, mode: "tui", ui }, questions)).toEqual([picks("c", "1")]);
-		expect(seen).toEqual(["custom"]);
 		const approval = approvalFor(
 			"a",
 			{ action: "shell", title: "Run it?", what: ["ls"] },
 			{ allowOnce: ALLOW_ONCE, deny: DENY, note: DENY_NOTE, noteTitle: NOTE_TITLE },
 		);
 		expect(await ask({ hasUI: true, mode: "tui", ui }, [approval])).toEqual([picks("a", "deny")]);
-		expect(seen).toEqual(["custom"]);
+		expect(seen).toEqual([]);
 	});
 
 	it("lets a host error propagate", async () => {

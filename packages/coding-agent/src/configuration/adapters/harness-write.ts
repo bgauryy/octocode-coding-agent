@@ -1,6 +1,7 @@
 import { resolveAgents } from "../../octocode/harness-agents/resolve.ts";
 import { type Mutation, plan, write, harnessPath } from "../../octocode/harness-config/store.ts";
 import type { HarnessScopeDocument } from "../../octocode/shared/harness-document.ts";
+import { announceConfigChange } from "../../octocode/events/config-change.ts";
 import { applied, refused } from "../result.ts";
 import type { ConfigChange, ConfigContext, ConfigOp, ConfigPreview, ConfigRefused, ConfigResult } from "../types.ts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
@@ -125,6 +126,10 @@ export async function applyDocument(op: ConfigOp, ctx: ConfigContext, target: Do
 	const baseRevision = "baseRevision" in op ? op.baseRevision : undefined;
 	const written = write(prepared.file, prepared.mutate, baseRevision);
 	if (!written.ok) return refused(op, written.reason);
+	announceConfigChange({
+		source: prepared.scope === "project" ? "project_settings" : "user_settings",
+		file: prepared.file,
+	});
 	return applied(
 		op,
 		"next-session",

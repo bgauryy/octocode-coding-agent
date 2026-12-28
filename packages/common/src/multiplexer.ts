@@ -22,6 +22,14 @@ export function hasTmuxSession(env: NodeJS.ProcessEnv = process.env): boolean {
 	return Boolean(env.TMUX);
 }
 
+/**
+ * True when running inside a native cmux terminal (`CMUX_WORKSPACE_ID`), and not inside a tmux pane
+ * where `CMUX_*` may be inherited from whatever shell started the tmux server.
+ */
+export function hasCmuxSession(env: NodeJS.ProcessEnv = process.env): boolean {
+	return !hasTmuxSession(env) && Boolean(env.CMUX_WORKSPACE_ID?.trim());
+}
+
 /** DCS passthrough envelope: `ESC P tmux; <payload with ESC doubled> ESC \`. */
 export function wrapTmuxPassthrough(payload: string): string {
 	return `\x1bPtmux;${payload.replaceAll("\x1b", "\x1b\x1b")}\x1b\\`;
@@ -207,16 +215,6 @@ export function tmuxClientTerminalNames(env: NodeJS.ProcessEnv = process.env): r
 	const emptyAt = noClientAt.get(cacheKey(env));
 	if (emptyAt !== undefined && Date.now() - emptyAt < NO_CLIENT_TTL_MS) return [];
 	return peek("names", caches.names, env, [], () => fillClientNames(env));
-}
-
-/**
- * The clients attached to this pane's session, one `pid created` entry each, without blocking. Uncached: a client that
- * attaches later is new here. Resolves undefined when tmux cannot answer.
- */
-export function tmuxPaneClients(env: NodeJS.ProcessEnv = process.env): Promise<readonly string[] | undefined> {
-	return tmuxQueryAsync(["list-clients", ...paneTargetArgs(env), "-F", "#{client_pid} #{client_created}"], env).then(
-		(out) => out?.split("\n").filter((line) => line.trim() !== ""),
-	);
 }
 
 /** The value of a global tmux option (`show -gv`), trimmed; undefined when tmux cannot answer. Never throws. */

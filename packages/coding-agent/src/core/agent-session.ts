@@ -1,3 +1,4 @@
+import { releaseQueuedInput } from "./agent-session/prompting.ts";
 import type { SessionCompaction } from "./agent-session/compaction-control.ts";
 import { readPlan, planConstraintActive, clearPlanConstraint, type PlanOptions } from "./plan-state.ts";
 import { contextReport } from "./agent-session/context-report.ts";
@@ -234,6 +235,7 @@ export class AgentSession extends AgentSessionControl implements AgentSessionApi
 		clearPlanConstraint(this.sessionId);
 		disposeApplicationPort(this);
 		this.abortForDisposal();
+		this._c.inputs.dispose();
 
 		this._featureHost.invalidate(
 			"This feature ctx is stale after session replacement or reload. Do not use a captured api or command ctx after ctx.newSession(), ctx.fork(), ctx.switchSession(), or ctx.reload(). For newSession, fork, and switchSession, move post-replacement work into withSession and use the ctx passed to withSession. For reload, do not use the old ctx after await ctx.reload().",
@@ -362,6 +364,7 @@ export class AgentSession extends AgentSessionControl implements AgentSessionApi
 		await this._c.bindings.extendResourcesFromFeatures(
 			this._sessionStartEvent.reason === "reload" ? "reload" : "startup",
 		);
+		if (this._c.inputs.takeRecovery()) releaseQueuedInput(this._c.prompting);
 	}
 	async reload(options?: { beforeSessionStart?: () => void | Promise<void> }): Promise<void> {
 		clearSideQuestions(this);

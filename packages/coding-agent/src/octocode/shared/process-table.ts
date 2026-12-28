@@ -1,7 +1,6 @@
-import { PS_UTC_ENV, utcSeconds } from "@octocodeai/octocode-common/process-start";
 import { type PsReadOptions, type PsRow, type PsSnapshot, PS_TIMEOUT_MS, readPsSnapshot } from "./ps-snapshot.ts";
 
-export { PS_TIMEOUT_MS, PS_UTC_ENV, utcSeconds };
+export { PS_TIMEOUT_MS };
 
 /**
  * The process table of `ps-snapshot.ts` (one asynchronous `ps -A`, shared for a second). Nothing here runs `ps` on

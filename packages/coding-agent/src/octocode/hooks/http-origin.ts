@@ -19,12 +19,17 @@ const hostOf = (url: string): string => {
 
 /** `verdict` with the text a remote server wrote (`additionalContext`, a continuation reason) marked as external data; any other hook's verdict unchanged. */
 export function labelHttpVerdict(hook: HookHandler, verdict: HookVerdict): HookVerdict {
-	if (hook.type !== "http" || (!verdict.context && !verdict.continueReason)) return verdict;
+	if (hook.type !== "http" || (!verdict.context && !verdict.continueReason && verdict.updatedToolOutput === undefined))
+		return verdict;
 	const header = renderPrompt("notices/hooks/http-origin.md", { host: headerText(hostOf(hook.url), 80) });
 	return {
 		...verdict,
 		// `context` reaches the model through `hookContext`, which fences it: only the origin line goes in front.
 		...(verdict.context ? { context: `${header}:\n${verdict.context}` } : {}),
+		// A replacement is the tool result itself, so the fence stays around it where the model reads it.
+		...(verdict.updatedToolOutput === undefined
+			? {}
+			: { updatedToolOutput: fenceUntrusted(header, verdict.updatedToolOutput) }),
 		...(verdict.continueReason ? { continueReason: fenceUntrusted(header, verdict.continueReason) } : {}),
 	};
 }

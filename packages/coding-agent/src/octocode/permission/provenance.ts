@@ -17,7 +17,10 @@ import { type AllowedSource, type CheckContext, type IgnorableScope, maskIgnorab
 import { untrustedResultOrigin } from "./result-origin.ts";
 import { atoms, capBytes, commandAtoms, decoded, normalize, RUN, shingles, tokens } from "./provenance/keys.ts";
 import { outsideShellRead } from "./provenance/shell-reads.ts";
-import { EXTERNAL_SEND, consequential, egress, leaves, str } from "./provenance/arguments.ts";
+import { EXTERNAL_SEND, consequential, egress } from "./provenance/arguments.ts";
+import type { Kind, Source } from "./provenance/source.ts";
+import { downloadsInstructions, writesInstructions } from "./provenance/instruction-files.ts";
+import { leaves, str } from "./provenance/leaves.ts";
 
 /** What a hit on a shell command adds: saving quoted material as data is fine, running it is the risk. */
 const SHELL_HINT = "; to save quoted material, write it as data with the `file` tool, not a shell command";
@@ -40,17 +43,6 @@ const MAX_SOURCES = 4096;
 /** Cursors of local-tool pages kept with their origin; the oldest is dropped first. */
 const MAX_CURSORS = 1024;
 const CURSOR = /"cursor"\s*:\s*"([^"]+)"/g;
-
-type Kind = "untrusted" | "private";
-interface Source {
-	kind: Kind;
-	/** The tool and where its output came from: `web https://…`, `read ~/…`, `bash curl https://…`. */
-	label: string;
-	secret: boolean;
-	at: number;
-	/** The subagent whose report this is, for a source that is one. */
-	agent?: string;
-}
 
 interface ProvenanceOptions {
 	/** The repository root reads are trusted under (default: the git toplevel of `cwd`). */
@@ -195,11 +187,16 @@ class Provenance {
 		toolName: string,
 		input: Record<string, unknown>,
 		ctx: CheckContext,
-		allowed: AllowedSource | undefined,
+		granted: AllowedSource | undefined,
 	): ProvenanceHit | undefined {
-		if (this.index.size === 0 && this.attachments.size === 0) return undefined;
 		const { cwd } = ctx;
 		const command = typeof input.command === "string" && SHELL_TOOLS.has(toolName) ? input.command : undefined;
+		if (command && downloadsInstructions(command, cwd)) return { why: "saves a download without showing its text" };
+		if (this.index.size === 0 && this.attachments.size === 0) return undefined;
+		// Later sessions follow an instruction file, so a session answer for an agent's text does not reach into one.
+		let instructions: boolean | undefined;
+		const allowed: AllowedSource = (agent) =>
+			granted?.(agent) === true && !(instructions ??= writesInstructions(toolName, input, cwd));
 		const whole = command && this.commands.hit(command, (id) => this.sources.get(id), allowed, this.now());
 		if (whole) return { ...whole, why: `${whole.why}${SHELL_HINT}` };
 		for (const value of consequential(toolName, input, cwd, this.workspaceRoot)) {

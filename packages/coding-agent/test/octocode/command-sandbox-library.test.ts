@@ -78,7 +78,7 @@ afterEach(async () => {
 
 const SECCOMP = "seccomp not available - unix socket access not restricted";
 const policy = (cwd: string) => ({ allowWrite: [cwd], denyWrite: [], denyRead: [] });
-const request = (cwd = tmp()) => ({ shell: "/bin/sh", shellArgs: ["-c"], viaStdin: false, command: "true", cwd });
+const request = (cwd = tmp()) => ({ shell: "/bin/sh", shellArgs: ["-c"], command: "true", cwd });
 /** `sandbox.wrap` of one command, recorded in `launches`. */
 async function wrap(sandbox: SrtCommandSandbox) {
 	const launch = await sandbox.wrap(request());

@@ -939,7 +939,7 @@ pub struct PageRow {
     pub name: String,
     pub detail: Option<String>,
     pub badge: Option<String>,
-    /// `success` | `muted` | `warning` | `error`.
+    /// `accent` | `running` | `success` | `muted` | `warning` | `error`.
     pub tone: Option<String>,
     /// Single keys that work on this row: key -> verb.
     #[serde(default)]
@@ -1419,6 +1419,7 @@ pub struct AgentRow {
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentsWidget {
     pub header: Option<String>,
+    pub totals: Option<String>,
     pub rows: Vec<AgentRow>,
     pub more: Option<u32>,
     pub footer: Option<String>,

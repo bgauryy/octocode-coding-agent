@@ -69,6 +69,7 @@ tokens! {
     Success = "success", Foreground;
     Error = "error", Foreground;
     Warning = "warning", Foreground;
+    Running = "running", Foreground, fallback Accent;
     Muted = "muted", Foreground;
     Dim = "dim", Foreground;
     Text = "text", Foreground;
@@ -210,6 +211,7 @@ impl Token {
             | Self::Dim
             | Self::Success
             | Self::Warning
+            | Self::Running
             | Self::Error => SELECTED_AND_TOOL_BANDS,
             Self::MdHeading
             | Self::MdLink
@@ -257,8 +259,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lists_all_61_tokens_with_valid_fallbacks() {
-        assert_eq!(Token::COUNT, 61);
+    fn lists_all_62_tokens_with_valid_fallbacks() {
+        assert_eq!(Token::COUNT, 62);
         let background = Token::ALL
             .iter()
             .filter(|token| token.slot() == Slot::Background)

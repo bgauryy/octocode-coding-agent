@@ -66,7 +66,8 @@ const ResultCardContent = memo(function ResultCardContent({
 	});
 	const message = expansion.value ?? event.message;
 	const card = activityCard({ ...event, message });
-	const streaming = live && card.status === "streaming";
+	const streaming = live && card.status === "streaming" && !message?.complete;
+	const hasThought = message?.content?.some((block) => block.type === "thinking");
 	const recorded = !live && card.ui === "running";
 	const mail = message?.customType === MAIL_MESSAGE_TYPE ? mailViews(message.details) : undefined;
 	const usage = message?.usage && replyUsageText(message.usage);
@@ -83,7 +84,7 @@ const ResultCardContent = memo(function ResultCardContent({
 			<div className="result-meta">
 				<Badge
 					tone={BADGE_TONES[card.tone]}
-					icon={card.ui && <StateMark state={recorded ? "pending" : card.ui} size={12} />}
+					icon={!streaming && card.ui && <StateMark state={recorded ? "pending" : card.ui} size={12} />}
 				>
 					{card.label}
 				</Badge>
@@ -94,9 +95,9 @@ const ResultCardContent = memo(function ResultCardContent({
 						<Elapsed since={event.at} prefix="running · " />
 					</span>
 				) : (
-					card.status && <span className={cx("muted", streaming && "streaming-label")}>{card.status}</span>
+					!streaming && card.status && <span className="muted">{card.status}</span>
 				)}
-				{card.thoughtMs !== undefined && <ThoughtFor ms={card.thoughtMs} />}
+				{!hasThought && card.thoughtMs !== undefined && <ThoughtFor ms={card.thoughtMs} />}
 				<time dateTime={new Date(event.at).toISOString()} title={stamp(event.at)}>
 					{clock(event.at)}
 				</time>
@@ -115,7 +116,6 @@ const ResultCardContent = memo(function ResultCardContent({
 				<ContentBlocks
 					content={message.content}
 					streaming={streaming}
-					thoughtMs={card.thoughtMs}
 					tools={event.tools}
 					loadAsset={loadAsset}
 					decorate={message.role === "assistant" ? withTitles : undefined}

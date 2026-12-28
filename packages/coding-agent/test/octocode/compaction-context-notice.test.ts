@@ -88,6 +88,28 @@ describe("context usage notice", () => {
 	});
 });
 
+describe("backlog hint", () => {
+	it("tells a session with the backlog to file unfinished parts from three quarters on, never at half", () => {
+		const noticed = (tokens: number, backlogTool: boolean) => {
+			const sent: Array<{ content: string }> = [];
+			noticeContextUsage(
+				asSetup({ sendMessage: (message: { content: string }) => sent.push(message) }) as never,
+				{ model, getContextUsage: () => ({ tokens, contextWindow: 200_000, percent: tokens / 2_000 }) } as never,
+				[],
+				undefined,
+				false,
+				undefined,
+				BANDS,
+				backlogTool,
+			);
+			return sent[0].content;
+		};
+		expect(noticed(100_000, true)).not.toContain("`backlogPlan`");
+		expect(noticed(145_000, true)).toContain("`backlogPlan`");
+		expect(noticed(145_000, false)).not.toContain("`backlogPlan`");
+	});
+});
+
 describe("compact hint", () => {
 	it("is only in the last band's notice, near automatic compaction, never at half", () => {
 		const usage = (tokens: number) => ({

@@ -12,18 +12,17 @@ static GH_API_WRITES: LazyLock<Regex> = LazyLock::new(|| {
     static_regex(r"^(?:-X|--method|-f|-F|--field|--raw-field|--input)(?:=|$)|^-[XfF].")
 });
 static TAR_EXEC: LazyLock<Regex> = LazyLock::new(|| {
-    static_regex(r"^(?:--to-command|--use-compress-program|--checkpoint-action|--info-script|--new-volume-script|--rsh-command|--rmt-command)(?:=|$)|^-[IF]")
+    static_regex(
+        r"^(?:--to-command|--use-compress-program|--checkpoint-action|--info-script|--new-volume-script|--rsh-command|--rmt-command)(?:=|$)|^-[IF]",
+    )
 });
 static MAN: LazyLock<Regex> =
     LazyLock::new(|| static_regex(r"^(?:-P|--pager|-H|--html)(?:=|$)|^-[PH]."));
-static BASE64: LazyLock<Regex> =
-    LazyLock::new(|| static_regex(r"^(?:-o|--output)(?:=|$)|^-o."));
+static BASE64: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^(?:-o|--output)(?:=|$)|^-o."));
 static CTAGS: LazyLock<Regex> =
     LazyLock::new(|| static_regex(r"^(?:-[fo]|--output)(?:=|$)|^-[fo]."));
-static SEGMENTS: LazyLock<Regex> =
-    LazyLock::new(|| static_regex(r"&&|\|\||[;|&\n()`]|\$\("));
-static GH_METHOD_INLINE: LazyLock<Regex> =
-    LazyLock::new(|| static_regex(r"^(?:-X|--method=)"));
+static SEGMENTS: LazyLock<Regex> = LazyLock::new(|| static_regex(r"&&|\|\||[;|&\n()`]|\$\("));
+static GH_METHOD_INLINE: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^(?:-X|--method=)"));
 
 fn option(rest: &[String], pattern: &LazyLock<Regex>) -> bool {
     rest.iter().any(|w| pattern.is_match(w))
@@ -42,27 +41,27 @@ pub(crate) fn touch_static_regexes() {
     );
 }
 
+/// How a `gh api` call changes something: its method, or the fields that make it a POST.
+fn gh_api_change(rest: &[String]) -> Option<String> {
+    let method = rest.iter().position(|w| w == "-X" || w == "--method");
+    let inline = rest
+        .iter()
+        .find(|w| GH_METHOD_INLINE.is_match(w) && w.len() > 2);
+    let verb = match method {
+        Some(at) => rest.get(at + 1).cloned(),
+        None => inline.map(|w| GH_METHOD_INLINE.replace(w, "").into_owned()),
+    }
+    .map(|v| v.to_uppercase());
+    match verb {
+        Some(verb) => (verb != "GET").then(|| format!("gh api -X {verb}")),
+        None => option(rest, &GH_API_WRITES).then(|| "gh api with fields (a POST)".to_owned()),
+    }
+}
+
 fn gh_change(rest: &[String]) -> Option<String> {
     let plain: Vec<&String> = rest.iter().filter(|w| !w.starts_with('-')).collect();
     if plain.first().is_some_and(|w| w.as_str() == "api") {
-        let method = rest.iter().position(|w| w == "-X" || w == "--method");
-        let inline = rest
-            .iter()
-            .find(|w| GH_METHOD_INLINE.is_match(w) && w.len() > 2);
-        let verb = match method {
-            Some(at) => rest.get(at + 1).cloned(),
-            None => inline.map(|w| GH_METHOD_INLINE.replace(w, "").into_owned()),
-        }
-        .map(|v| v.to_uppercase());
-        if let Some(verb) = &verb
-            && verb != "GET"
-        {
-            return Some(format!("gh api -X {verb}"));
-        }
-        if verb.is_none() && option(rest, &GH_API_WRITES) {
-            return Some("gh api with fields (a POST)".to_owned());
-        }
-        return None;
+        return gh_api_change(rest);
     }
     if plain.first().is_some_and(|w| w.as_str() == "search") {
         return None;

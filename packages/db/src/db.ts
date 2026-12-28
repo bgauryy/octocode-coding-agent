@@ -3,8 +3,16 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { isMainThread } from "node:worker_threads";
 import { privateDir } from "../../common/src/file-mode.ts";
+import type { DatabaseLocations } from "./db-locations.ts";
 import { clearStampMemo, dbStamp, isNotADatabase, tightenDbFiles } from "./db-stamp.ts";
-import { beginImmediate, forgetBusyTimeout, loadSqlite, setBusyTimeout, threadBusyMs } from "./sqlite.ts";
+import {
+	beginImmediate,
+	forgetBusyTimeout,
+	loadSqlite,
+	retryWhileBusy,
+	setBusyTimeout,
+	threadBusyMs,
+} from "./sqlite.ts";
 import * as agentEvents from "./queries/agent-events.ts";
 import { AgentDbError, COORDINATION_FILE, type FileKind, prepareSchema, WORKSPACE_FILE } from "./schema.ts";
 import * as meta from "./queries/meta.ts";
@@ -13,6 +21,7 @@ import * as archiveIndex from "./queries/archive-index.ts";
 import { createMirrorSchema, MIRROR_APPLICATION_ID } from "./schema-mirror.ts";
 
 export { dbStamp };
+export type { DatabaseLocations };
 
 /** The open SQLite handle of an agent database; features pass it to `api.ts` functions and never call it themselves. */
 export type Db = DatabaseSync;
@@ -66,36 +75,6 @@ export interface AgentDb {
 	hasListeners(): boolean;
 	withActor<T>(actor: { id: string; kind?: string; surface?: string }, fn: () => T): T;
 	close(): void;
-}
-
-export interface DatabaseLocations {
-	file: string;
-	/** The transcript mirror's file: the host's path helper puts it beside the machine file. */
-	mirrorFile: string;
-	archiveDir: string;
-	privateParent: boolean;
-	/** Opens `file` as the workspace file of this key (`WORKSPACE_FILE`); a file stamped with another key is refused. */
-	workspace?: string;
-	/** `AgentDb.historySource`; `file` when unset. */
-	historySource?: string;
-	/**
-	 * The machine file's folder of workspace files, named by a host with workspace files on: with it a split machine file
-	 * (`schema-split.ts`) opens; without it one is refused, since this host would write workspace rows into it.
-	 */
-	workspaceDir?: string;
-	/**
-	 * Given with `workspaceDir`: an open that finds the split pending runs it first, refused while a session row names
-	 * another process `running` says still runs (its pid and recorded start time). Without it a pending split is left
-	 * for another opener (a writer thread). Not passed to a writer thread: it cannot be cloned.
-	 */
-	split?: {
-		running(pid: number, started: string | null): boolean;
-		/**
-		 * Given: a split refused because another session's process runs is put off instead. The open keeps the un-split
-		 * layout (its `workspaceDir` is unset) and this hears why; without it the refusal is thrown.
-		 */
-		deferred?(reason: string): void;
-	};
 }
 
 /** The transcript mirror file: its own header id and schema. */
@@ -157,8 +136,14 @@ const mirrorOpeners = new WeakMap<AgentDb, (waitMs: number) => MirrorDb>();
 export const openMirror = (agent: AgentDb, waitMs: number): MirrorDb => mirrorOpeners.get(agent)!(waitMs);
 
 /** A connection on the workspace file of `key`: created and stamped when empty, refused when stamped for another key. */
-function connectWorkspace(file: string, privateParent: boolean, key: string, waitMs: number): Connection {
-	const opened = connect(file, privateParent, WORKSPACE_FILE, waitMs);
+function connectWorkspace(
+	file: string,
+	privateParent: boolean,
+	key: string,
+	waitMs: number,
+	settled = true,
+): Connection {
+	const opened = connect(file, privateParent, WORKSPACE_FILE, waitMs, false, false);
 	try {
 		// Read without a lock: a stamped file (every open after the first) must open while another process writes.
 		const stamped =
@@ -170,6 +155,7 @@ function connectWorkspace(file: string, privateParent: boolean, key: string, wai
 			});
 		if (stamped !== key)
 			throw new AgentDbError(`${file} is the workspace database of ${stamped}, not of ${key}; nothing in it changed.`);
+		if (settled) opened.settle();
 		return opened;
 	} catch (error) {
 		opened.close();
@@ -190,8 +176,8 @@ export function openWithTimeout(locations: DatabaseLocations, kind: FileKind, wa
 	} = locations;
 	const coordination =
 		workspace === undefined
-			? connect(file, privateParent, kind, waitMs, workspaceDir !== undefined)
-			: connectWorkspace(file, privateParent, workspace, waitMs);
+			? connect(file, privateParent, kind, waitMs, workspaceDir !== undefined, false)
+			: connectWorkspace(file, privateParent, workspace, waitMs, false);
 	let layoutDir = workspaceDir;
 	if (workspaceDir !== undefined && split && workspace === undefined && needsSplit(coordination.db)) {
 		try {
@@ -213,6 +199,7 @@ export function openWithTimeout(locations: DatabaseLocations, kind: FileKind, wa
 			layoutDir = undefined;
 		}
 	}
+	coordination.settle();
 	let mirror: Connection | undefined;
 	let refused: AgentDbError | undefined;
 	const mirrorDb = (mirrorWaitMs = 5000): MirrorDb => {
@@ -263,6 +250,8 @@ interface Connection {
 	db: Db;
 	fts: boolean;
 	transaction<T>(fn: () => T): T;
+	/** Ends the opening phase, in which `transaction` waits for a peer's write lock; call once the file is ready. */
+	settle(): void;
 	withActor<T>(actor: { id: string; kind?: string; surface?: string }, fn: () => T): T;
 	onEvents(listener: (from: number, to: number) => void): () => void;
 	onCommit(listener: () => void): () => void;
@@ -277,6 +266,7 @@ function connect(
 	kind: FileKind,
 	waitMs: number,
 	takesStep = false,
+	settled = true,
 ): Connection {
 	// Private to this user: it holds prompts, notes and memories. SQLite gives its -wal and -shm files the same mode.
 	// Our own folder is tightened when it already exists; a folder named by OCTOCODE_AGENT_DB is only created.
@@ -305,9 +295,16 @@ function connect(
 	const committed = new Set<() => void>();
 	const appended = new Set<(from: number, to: number) => void>();
 	let depth = 0;
+	// While the file is opened, a peer process creating or migrating it holds the write lock: wait `waitMs` for it.
+	let opening = true;
+	const settle = () => {
+		opening = false;
+		// Opening and migrating waited `waitMs`; statements from here on wait at most a frame on the main thread.
+		setBusyTimeout(db, threadBusyMs(5000));
+	};
 	const transaction = <T>(fn: () => T): T => {
 		if (depth > 0) return fn();
-		beginImmediate(db);
+		beginImmediate(db, opening);
 		depth += 1;
 		let result: T;
 		// The write lock is held from here to the commit, so the events between the two reads are this transaction's own.
@@ -355,15 +352,17 @@ function connect(
 			isMainThread && typeof process.versions.bun !== "string" && kind !== ARCHIVE_INDEX_FILE
 				? " PRAGMA wal_autocheckpoint=0;"
 				: "";
-		db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;${mmap}${autocheckpoint}`);
-		// Opening and migrating waited `waitMs`; statements from here on wait at most a frame on the main thread.
-		setBusyTimeout(db, threadBusyMs(5000));
+		// SQLite refuses the switch of a new file to WAL at once while a peer uses it, whatever the `busy_timeout`.
+		retryWhileBusy(waitMs, () => db.exec("PRAGMA journal_mode=WAL"));
+		db.exec(`PRAGMA synchronous=NORMAL;${mmap}${autocheckpoint}`);
+		if (settled) settle();
 		tightenDbFiles(target);
 		let open = true;
 		return {
 			db,
 			fts,
 			transaction,
+			settle,
 			withActor,
 			onEvents: (listener) => {
 				appended.add(listener);

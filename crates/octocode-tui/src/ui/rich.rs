@@ -29,6 +29,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::ViewState;
 use super::component::Ctx;
+use crate::protocol::DisplayBlock;
 use crate::text::truncate;
 use crate::theme::Token;
 
@@ -49,6 +50,59 @@ pub enum RichBlock {
     Gauge(gauge::GaugeBlock),
     Canvas(canvas::CanvasBlock),
     Tree(tree::TreeBlock),
+}
+
+impl DisplayBlock {
+    /// The block as this terminal draws it; `None` for line-based blocks.
+    pub fn to_rich_block(&self) -> Option<RichBlock> {
+        match self {
+            Self::Table(block) => Some(RichBlock::Table(table::TableBlock {
+                text: block.text.clone(),
+                header: block.header.clone(),
+                rows: block.rows.clone(),
+                align: block.align.clone(),
+                selected: block.selected,
+            })),
+            Self::Tree(block) => Some(RichBlock::Tree(tree::TreeBlock {
+                text: block.text.clone(),
+                nodes: block.nodes.clone(),
+            })),
+            Self::Gauge(block) => Some(RichBlock::Gauge(gauge::GaugeBlock {
+                text: block.text.clone(),
+                label: block.label.clone(),
+                ratio: block.ratio,
+                tone: block.tone.clone(),
+                line: block.line,
+            })),
+            Self::Sparkline(block) => Some(RichBlock::Sparkline(chart::SparklineBlock {
+                text: block.text.clone(),
+                values: block.values.clone(),
+                max: block.max,
+                tone: block.tone.clone(),
+            })),
+            Self::BarChart(block) => Some(RichBlock::BarChart(chart::BarChartBlock {
+                text: block.text.clone(),
+                horizontal: block.horizontal,
+                groups: block.groups.clone(),
+            })),
+            Self::Chart(block) => Some(RichBlock::Chart(chart::ChartBlock {
+                text: block.text.clone(),
+                kind: block.kind,
+                series: block.series.clone(),
+                x: block.x.clone(),
+                y: block.y.clone(),
+                marker: block.marker.clone(),
+            })),
+            Self::Canvas(block) => Some(RichBlock::Canvas(canvas::CanvasBlock {
+                text: block.text.clone(),
+                x: block.x,
+                y: block.y,
+                shapes: block.shapes.clone(),
+                marker: block.marker.clone(),
+            })),
+            _ => None,
+        }
+    }
 }
 
 impl RichBlock {
@@ -379,6 +433,26 @@ mod tests {
             "type": "table", "text": "t", "header": ["name", "note"],
             "rows": rows.iter().map(|row| vec![row[0], row[1]]).collect::<Vec<_>>(),
         }))
+    }
+
+    #[test]
+    fn every_rich_display_block_converts_and_line_blocks_do_not() {
+        for value in [
+            serde_json::json!({"type": "table", "text": "t", "header": ["Name"], "rows": [["alpha"]]}),
+            serde_json::json!({"type": "tree", "text": "r", "nodes": [{"label": "root"}]}),
+            serde_json::json!({"type": "gauge", "text": "g", "label": "cpu", "ratio": 0.5}),
+            serde_json::json!({"type": "sparkline", "text": "s", "values": [1, null, 3]}),
+            serde_json::json!({"type": "barChart", "text": "b", "groups": [{"bars": [{"label": "a", "value": 2}]}]}),
+            serde_json::json!({"type": "chart", "text": "c", "series": [{"name": "s", "points": [[0, 1]]}]}),
+            serde_json::json!({"type": "canvas", "text": "v", "shapes": [{"shape": "line", "x1": 0, "y1": 0, "x2": 1, "y2": 1}]}),
+        ] {
+            let block: DisplayBlock = serde_json::from_value(value).unwrap();
+            let rich = block.to_rich_block().unwrap_or_else(|| panic!("{block:?}"));
+            assert_eq!(rich.text(), block.text());
+        }
+        let line: DisplayBlock =
+            serde_json::from_value(serde_json::json!({"type": "text", "text": "x"})).unwrap();
+        assert!(line.to_rich_block().is_none());
     }
 
     #[test]

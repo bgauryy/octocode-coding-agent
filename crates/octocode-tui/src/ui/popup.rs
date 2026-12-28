@@ -34,7 +34,8 @@ use crate::keymap::{KeyContext, cmd};
 use crate::protocol::CommandEntry;
 #[cfg(test)]
 use crate::protocol::CommandSource;
-use crate::store::{Action, EditorAction, ExtensionAction, Store, SubmitKind};
+use crate::store::editor::paste::quote_if_needed;
+use crate::store::{Action, EditorAction, EditorMode, ExtensionAction, Store, SubmitKind};
 use crate::text::fuzzy::{self, PathMatcher};
 use crate::text::{clip, grapheme_width, str_width, truncate};
 use crate::theme::{Theme, Token};
@@ -94,31 +95,60 @@ pub struct PopupItem {
     pub matches: Vec<usize>,
 }
 
-/// Built-in commands offered before the host sends its catalog (`--demo`, lazy startup, an older bridge).
-pub(crate) const FALLBACK_COMMANDS: &[(&str, &str)] = &[
-    ("commands", "Browse commands and skills"),
-    ("compact", "Compact the conversation"),
-    ("effort", "Set thinking level"),
-    ("fork", "Fork from a message"),
-    ("help", "Show commands"),
-    ("hotkeys", "Show keyboard shortcuts"),
-    ("links", "Open a transcript link"),
-    ("model", "Pick a model"),
-    ("new", "Start a new session"),
-    ("quit", "Exit"),
-    ("resume", "Resume a session"),
-    ("settings", "Settings"),
-    ("tree", "Session tree"),
+/// Built-in commands offered before the host sends its catalog (`--demo`, lazy startup, an older bridge),
+/// ordered like `SLASH_MENU_ORDER` with their canonical aliases.
+pub(crate) const FALLBACK_COMMANDS: &[(&str, &str, &[&str])] = &[
+    ("help", "Show commands", &[]),
+    ("commands", "Browse commands and skills", &[]),
+    ("model", "Pick a model", &[]),
+    ("models", "Manage enabled models", &[]),
+    ("providers", "Manage model providers and login", &["login"]),
+    ("effort", "Set thinking level", &["thinking"]),
+    ("new", "Start a new session", &["clear", "reset"]),
+    ("resume", "Resume a session", &["continue"]),
+    ("compact", "Compact the conversation", &[]),
+    ("context", "Context window and prompt usage", &[]),
+    ("status", "Show session status", &[]),
+    ("usage", "Show token and cost usage", &["cost"]),
+    ("btw", "Ask a side question without changing history", &[]),
+    ("plan", "Toggle or manage plan mode", &[]),
+    ("diff", "Review git changes", &[]),
+    ("rewind", "Rewind files and conversation", &[]),
+    ("tree", "Session tree", &[]),
+    ("fork", "Fork from a message", &[]),
+    ("clone", "Clone the current session", &[]),
+    ("queue", "View or manage queued messages", &[]),
+    ("copy", "Copy the last reply", &[]),
+    ("links", "Open a transcript link", &[]),
+    ("agents", "Inspect running and recent agents", &[]),
+    ("backlog", "Inspect backlog items", &["todos"]),
+    ("permissions", "Manage tool permissions", &["allowed-tools"]),
+    ("settings", "Settings", &["config", "configuration"]),
+    ("keys", "Show keyboard shortcuts", &["hotkeys"]),
+    ("reload", "Reload skills, hooks, and configuration", &[]),
+    ("octocode", "Run the Octocode research CLI", &[]),
+    ("export", "Export session to HTML or file", &[]),
+    ("import", "Import a session file", &[]),
+    ("share", "Share session transcript", &[]),
+    ("debug", "Diagnostics and terminal checks", &["doctor"]),
+    ("quit", "Exit", &["exit"]),
 ];
 
 /// Rows an `@` list holds (`MAX_PATH_SUGGESTIONS`).
 pub const MAX_PATH_SUGGESTIONS: usize = 50;
-/// The key hint under an `@` list.
-fn file_hint() -> String {
-    format!(
-        "tab/enter insert{}esc close",
-        crate::theme::glyphs::set().sep
-    )
+/// The key hint under an `@` list; `enter_runs` when Enter runs the `!` line instead (`PopupState::enter_runs_line`).
+fn file_hint(enter_runs: bool) -> String {
+    let sep = crate::theme::glyphs::set().sep;
+    if enter_runs {
+        format!("tab insert{sep}enter run{sep}esc close")
+    } else {
+        format!("tab/enter insert{sep}esc close")
+    }
+}
+
+/// A `!` or `!!` draft: its text goes to the shell, so it takes files, never commands or skills.
+fn is_shell_draft(store: &Store) -> bool {
+    store.editor.mode() != EditorMode::Prompt
 }
 /// Slash-list label column bounds (`SLASH_COMMAND_SELECT_LIST_LAYOUT`); other lists use the fixed default.
 const COLUMN_MIN: usize = 12;
@@ -142,11 +172,50 @@ struct SyncKey {
     /// Bumps whenever the popup adopts another index (the store's, or a background refresh).
     index_gen: u64,
     landed: u64,
-    commands: usize,
-    models: usize,
+    commands_stamp: u64,
+    models_stamp: u64,
     max_visible: usize,
     indexing: bool,
     count: usize,
+}
+
+fn catalog_stamp(store: &Store) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    store.session.commands.len().hash(&mut hasher);
+    for entry in &store.session.commands {
+        entry.name.hash(&mut hasher);
+        entry.aliases.hash(&mut hasher);
+        entry.description.hash(&mut hasher);
+        std::mem::discriminant(&entry.source).hash(&mut hasher);
+        entry.argument_hint.hash(&mut hasher);
+        entry.argument_kind.hash(&mut hasher);
+        entry.argument_values.hash(&mut hasher);
+        entry.source_tag.hash(&mut hasher);
+        entry.triggers.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+fn models_stamp(store: &Store) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    if let Some(active) = &store.session.model {
+        true.hash(&mut hasher);
+        active.provider.hash(&mut hasher);
+        active.id.hash(&mut hasher);
+        active.name.hash(&mut hasher);
+    } else {
+        false.hash(&mut hasher);
+    }
+    store.session.models.len().hash(&mut hasher);
+    for model in &store.session.models {
+        model.provider.hash(&mut hasher);
+        model.id.hash(&mut hasher);
+        model.name.hash(&mut hasher);
+        model.badges.len().hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,6 +267,8 @@ pub struct PopupState {
     pub empty_text: Option<String>,
     /// The placeholder shows file index progress: Enter waits.
     pub indexing: bool,
+    /// Whether the user explicitly moved selection inside the current open list.
+    pub(super) navigated: bool,
     forced: bool,
     /// The next editor change may open a closed list (a trigger key, or a completion that continues).
     armed: bool,
@@ -205,6 +276,12 @@ pub struct PopupState {
     keyed: bool,
     /// An `@` query matched nothing while the index rebuilds: re-rank when the rebuild lands.
     awaiting_refresh: bool,
+    /// A typed `/command` or `/skill` draft had no catalog rows yet (e.g. cold `warmCliHelp` or lazy startup):
+    /// re-open once `host.commands` or `host.models` lands unless dismissed or replaced by paste/recall.
+    pub(super) slash_waiting: bool,
+    /// The word typed last names a folder at the root of the disk (`names_root_folder`): the list stays closed, and a
+    /// `/` typed next lists that folder.
+    root_folder: bool,
     dismissed: Option<Dismissed>,
     synced: Option<SyncKey>,
     /// The editor text at the last change, to tell a paste from a cursor move.
@@ -242,8 +319,18 @@ impl PopupState {
         self.prefix.clear();
         self.empty_text = None;
         self.indexing = false;
+        self.navigated = false;
         self.forced = false;
         self.awaiting_refresh = false;
+    }
+
+    /// Enter runs a `!` line although its `@` list is open, until the user chose a row or asked for the list with Tab:
+    /// a shell line may hold an `@` that names no file (`npm i @types/node`).
+    pub(super) fn enter_runs_line(&self, store: &Store) -> bool {
+        self.kind == Some(PopupKind::File)
+            && !self.navigated
+            && !self.forced
+            && is_shell_draft(store)
     }
 
     /// Rows the open list takes under the editor box (the root layout reserves them, pushing the footer down as Node
@@ -268,6 +355,7 @@ impl PopupState {
         let len = self.items.len() as i64;
         let next = (self.selected as i64 + i64::from(delta)).rem_euclid(len);
         self.selected = usize::try_from(next).unwrap_or(0);
+        self.navigated = true;
     }
 
     /// The wheel: one row per notch in its direction, stopping at the ends (`ListView.handleMouse`).
@@ -280,6 +368,7 @@ impl PopupState {
         } else {
             (self.selected + 1).min(self.items.len() - 1)
         };
+        self.navigated = true;
     }
 
     /// Whether the last sync asked for a refresh (the index is stale), taken by the loop.
@@ -313,6 +402,7 @@ impl PopupState {
                     Mode::Force,
                     &store.session.commands,
                     !store.session.models.is_empty(),
+                    is_shell_draft(store),
                 ) {
                     Some(context) => self.apply(context, store, status, cursor, true),
                     None => self.close(),
@@ -363,9 +453,9 @@ impl PopupState {
 
     fn sync_with(&mut self, store: &Store, status: IndexStatus) {
         self.adopt_index(store);
-        // Only a first build shows progress (`indexingStatus` is `building` until an index exists); a refresh keeps
-        // ranking the old index.
-        let indexing = self.index.is_empty() && status.first_build;
+        // Only an active first build shows progress (`indexingStatus` is `building` until an index exists); a refresh
+        // keeps ranking the old index, and `--demo` or an unstarted index never hangs on `Indexing…`.
+        let indexing = self.index.is_empty() && status.first_build && status.building;
         let text = store.editor.text();
         let cursor = char_floor(text, store.editor.buffer.cursor());
         if self.sync_shell(store, status, cursor) {
@@ -376,24 +466,34 @@ impl PopupState {
             cursor,
             index_gen: self.index_gen,
             landed: files::slow::landed(),
-            commands: store.session.commands.len(),
-            models: store.session.models.len(),
+            commands_stamp: catalog_stamp(store),
+            models_stamp: models_stamp(store),
             max_visible: max_visible(store),
             indexing,
             count: if indexing { status.count } else { 0 },
         };
-        // What the last key armed applies to the change that key made, never to a later one.
-        let from_key = std::mem::take(&mut self.keyed);
-        let armed = std::mem::take(&mut self.armed);
         if self.synced.as_ref() == Some(&key) {
             return;
         }
+        // What the last key armed applies to the change that key made, never consumed by a no-op sync before the edit.
+        let from_key = std::mem::take(&mut self.keyed);
+        let armed = std::mem::take(&mut self.armed);
         let rev_changed = self
             .synced
             .as_ref()
             .is_none_or(|prev| prev.rev != key.rev || prev.cursor != key.cursor);
+        let catalog_changed = self.synced.as_ref().is_some_and(|prev| {
+            prev.commands_stamp != key.commands_stamp || prev.models_stamp != key.models_stamp
+        });
         self.synced = Some(key);
         let was_open = self.is_open();
+        let line_start = text[..cursor].rfind('\n').map_or(0, |at| at + 1);
+        let before = &text[line_start..cursor];
+        let shell = is_shell_draft(store);
+        let in_slash_draft = !shell
+            && ((line_start == 0 && before.trim_start().starts_with('/'))
+                || ends_in_slash_token(before).is_some());
+        let in_root_folder = rev_changed && std::mem::take(&mut self.root_folder);
         if rev_changed {
             // `isDismissed`: the mark clears once the cursor has left the closed token.
             if self
@@ -408,17 +508,23 @@ impl PopupState {
                 self.seen_text.push_str(text);
             }
             // A paste (or the host replacing the draft) closes the list and does not reopen it.
-            if was_open && text_changed && !from_key {
-                self.close();
-                return;
+            if text_changed && !from_key {
+                self.slash_waiting = false;
+                if was_open {
+                    self.close();
+                    return;
+                }
+            } else if from_key || was_open {
+                self.slash_waiting = in_slash_draft && self.dismissed.is_none();
+            } else if !in_slash_draft {
+                self.slash_waiting = false;
             }
         }
-        if !was_open && !(rev_changed && from_key && armed) {
+        let catalog_woke = catalog_changed && self.slash_waiting && in_slash_draft;
+        if !was_open && !(rev_changed && from_key && armed) && !catalog_woke {
             return;
         }
-        let line_start = text[..cursor].rfind('\n').map_or(0, |at| at + 1);
-        let before = &text[line_start..cursor];
-        let mode = match (was_open, self.forced) {
+        let mode = match (was_open || catalog_woke || in_root_folder, self.forced) {
             (true, true) => Mode::Force,
             (true, false) => Mode::Open,
             _ => Mode::Natural,
@@ -429,6 +535,7 @@ impl PopupState {
             mode,
             &store.session.commands,
             !store.session.models.is_empty(),
+            shell,
         ) else {
             self.close();
             return;
@@ -459,13 +566,20 @@ impl PopupState {
         self.empty_text = built.empty_text;
         self.indexing = built.indexing;
         self.items = built.items;
-        let best = best_match(&self.items, &built.prefix);
+        // The rows of a `!` line carry no `@`.
+        let typed = built
+            .prefix
+            .strip_prefix('@')
+            .filter(|_| is_shell_draft(store))
+            .unwrap_or(&built.prefix);
+        let best = best_match(&self.items, typed);
         self.prefix = built.prefix;
-        self.selected = if same {
-            self.selected.min(self.items.len().saturating_sub(1))
+        if same {
+            self.selected = self.selected.min(self.items.len().saturating_sub(1));
         } else {
-            best.unwrap_or(0)
-        };
+            self.selected = best.unwrap_or(0);
+            self.navigated = false;
+        }
     }
 
     fn build(&mut self, context: &Context, store: &Store, status: IndexStatus) -> Option<Built> {
@@ -518,6 +632,10 @@ impl PopupState {
             }
             Context::CommandName(prefix) => {
                 let menu = menu_commands(store);
+                if names_root_folder(&menu, prefix) {
+                    self.root_folder = true;
+                    return None;
+                }
                 let items = command_rows(&menu, &prefix[1..])
                     .into_iter()
                     .map(|index| command_item(&menu[index]))
@@ -536,6 +654,10 @@ impl PopupState {
                     .filter(|row| row.skill)
                     .cloned()
                     .collect();
+                if names_root_folder(&menu, prefix) {
+                    self.root_folder = true;
+                    return None;
+                }
                 let items = command_rows(&menu, &prefix[1..])
                     .into_iter()
                     .map(|index| command_item(&menu[index]))
@@ -549,11 +671,7 @@ impl PopupState {
                 })
             }
             Context::Argument { command, text } => {
-                let entry = store
-                    .session
-                    .commands
-                    .iter()
-                    .find(|entry| &entry.name == command);
+                let entry = find_command(&store.session.commands, command);
                 let wants_path =
                     entry.and_then(|entry| entry.argument_kind.as_deref()) == Some("path");
                 let items = if wants_path {
@@ -612,7 +730,7 @@ impl PopupState {
         store: &Store,
         status: IndexStatus,
     ) -> Result<(Vec<PopupItem>, bool), RankStatus> {
-        let indexing = self.index.is_empty() && status.first_build;
+        let indexing = self.index.is_empty() && status.first_build && status.building;
         let (raw, _, quoted) = files::parse_path_prefix(prefix);
         let cwd = cwd_path(store);
         let home = home_dir(store);
@@ -665,6 +783,7 @@ impl PopupState {
         };
         let ranked = self.ranking.get(&input, &mut self.narrow)?;
         let mut matcher = PathMatcher::default();
+        let shell = is_shell_draft(store);
         let items: Vec<PopupItem> = ranked
             .into_iter()
             .filter_map(|index| {
@@ -696,7 +815,11 @@ impl PopupState {
                     .collect();
                 let name = path.rsplit('/').next().unwrap_or(path);
                 Some(PopupItem {
-                    value: files::completion_value(&completion, true, quoted),
+                    value: if shell {
+                        shell_path(&completion)
+                    } else {
+                        files::completion_value(&completion, true, quoted)
+                    },
                     label: format!("{}{}", clean_line(name), if dir { "/" } else { "" }),
                     description: clean_line(&display),
                     kind: if dir {

@@ -1,0 +1,19 @@
+---
+source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
+assertion_line: 64
+expression: text
+---
+| ◐ Edit crates/octocode-core-loop/src/cache_ledger.rs                        2s|
+|   ↳ Ignore a request the provider never answered.|
+||
+| ◐ Bash rg -n -B4 'pub struct TokenUsage' crates/octocode-core-contracts/s…  2s|
+|   ↳ Confirm both types can be compared.|
+| Plan 1/3 ▰▰▰▱▱▱▱▱ · Fix the cache ledger|
+|╭─── ◐ Working · 3 tools (2s) ─────────────────────────────────────────────────╮|
+|│                                                                              │|
+|╰──────────────────────────────────────────────────────────────────────────────╯|
+| ◐ glossy-otter  Audit TUI components, sticky layout, indicators  $0.61 · 1m52s|
+| ◐ bash-5  Run the agent suite · npx vitest run                           4m21s|
+| ◐ bash-7  cargo test --release -p octocode-tui --bin octocode-tui acti…  1m25s|
+| ~/…/crates/octocode-tui ⎇ main · workspace · shift+tab         ctx 65% of 271k|
+| demo-model:medium · demo                     demo mode · 518k tok · 97% cached|

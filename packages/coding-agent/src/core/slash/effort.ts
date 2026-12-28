@@ -51,6 +51,32 @@ export function selectThinkingLevel(host: SlashPort, level: ThinkingLevel, flags
 	}
 }
 
+const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/**
+ * `/effort <level> --set-default [--local]` on a model with no selectable effort: the level is saved as the global or
+ * project default (any valid level), and this chat only changes when its model offers the level.
+ */
+export function saveThinkingDefaultOnly(host: SlashPort, levelTerm: string, flags: DefaultFlags): void {
+	const level = THINKING_LEVELS.find((candidate) => candidate === levelTerm.toLowerCase());
+	if (!level) {
+		host.showWarning(`Unknown thinking level "${levelTerm}". Levels: ${THINKING_LEVELS.join(", ")}.`);
+		return;
+	}
+	const available = host.session.getAvailableThinkingLevels();
+	if (available.includes(level)) return selectThinkingLevel(host, level, flags);
+	try {
+		if (flags.scope === "project") assertProjectWritable(host.settingsManager);
+		host.settingsManager.setDefaultThinkingLevel(level, flags.scope);
+		host.modelChanged();
+		host.showStatus(
+			`${defaultTarget(flags)} default thinking level: ${level} (this model offers no selectable effort, so this chat is unchanged).`,
+		);
+	} catch (error) {
+		host.showError(errorMessage(error));
+	}
+}
+
 /** `/effort reset --set-default [--local] [--model]`: remove the saved default the flags name. */
 export function clearThinkingDefault(host: SlashPort, flags: DefaultFlags): void {
 	try {

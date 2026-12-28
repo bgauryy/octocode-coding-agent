@@ -3,7 +3,7 @@ import fs from "node:fs";
 import type { FeatureSetup } from "../../core/features/index.ts";
 import { claimSuffix } from "../shared/claims.ts";
 import { onSecond } from "../shared/clock.ts";
-import { rewriteClaim } from "./handoff/claim-file.ts";
+import { archiveStaleClaim, rewriteClaim } from "./handoff/claim-file.ts";
 import { markSuperseded } from "./handoff/supersede.ts";
 import { wakeGateOf } from "../wake/gate.ts";
 import { CLAIM_MARKER, claims, type Report, savePendingReport } from "./handoff/pending.ts";
@@ -165,6 +165,8 @@ export class ReportQueue {
 			this.settle(report);
 			return;
 		}
+		// A new receipt ID cannot reopen a stopped execution or contribute a wake to its batch.
+		if (claims.has(report) && this.receipts.wasStopped(report.details)) return archiveStaleClaim(report);
 		const existing = this.pending.get(report.reportId);
 		if (existing) {
 			const claim = claims.get(report);

@@ -6,6 +6,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { prepareAgentDb } from "../../storage/database.ts";
 import { hostTrust } from "../../../../mcp/src/api.ts";
@@ -14,6 +15,8 @@ import { contextSizeWarnings } from "../../core/context-budget.ts";
 import { skillListingBudgetChars } from "../../core/skills/listing-budget.ts";
 import { loadProjectContextFiles } from "../../core/resource-loader/context-files.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
+import { USAGE_FILE_NAME } from "@octocodeai/octocode-common/usage-counts";
+import { canonicalSkillPath, SKILL_MIN_LISTED, skillUsage } from "@octocodeai/octocode-common/usage-skills";
 import { contextOptimizationDirs } from "../shared/home.ts";
 import {
 	applySkillOverrides,
@@ -81,7 +84,15 @@ function sizeWarnings(options: ContextCommandOptions): string[] {
 	});
 }
 
-function skillRows(store: SkillsStore) {
+/** Sessions that loaded and listed a skill over 30 days; `unused` once 20 listed it and none loaded it. */
+function loadsOf(usage: ReturnType<typeof skillUsage>, file: string) {
+	const counts = usage.get(canonicalSkillPath(file));
+	const loads = counts?.loaded ?? 0;
+	const listed = counts?.listed ?? 0;
+	return { loads, listed, unused: loads === 0 && listed >= SKILL_MIN_LISTED };
+}
+
+function skillRows(store: SkillsStore, usage: ReturnType<typeof skillUsage>) {
 	return Object.entries(store.skills)
 		.sort(([a], [b]) => a.localeCompare(b))
 		.map(([name, entry]) => ({
@@ -92,16 +103,18 @@ function skillRows(store: SkillsStore) {
 			file: entry.file,
 			// The skill's SKILL.md is gone (the skill was removed or moved): the record only costs store space.
 			stale: !existsSync(entry.file),
+			...loadsOf(usage, entry.file),
 			source: entry.source,
 			...(entry.description ? { description: entry.description } : {}),
 		}));
 }
 
 function list(options: ContextCommandOptions, json: boolean, log: (line: string) => void): number {
+	const usage = skillUsage(join(options.agentDir, USAGE_FILE_NAME));
 	const rows = scopes(options).map((scope) => ({
 		scope: scope.name,
 		dir: scope.dir,
-		skills: skillRows(scope.store),
+		skills: skillRows(scope.store, usage),
 	}));
 	if (json) {
 		log(JSON.stringify({ scopes: rows }, null, 2));
@@ -120,7 +133,7 @@ function list(options: ContextCommandOptions, json: boolean, log: (line: string)
 		log(`\n${row.scope === "project" ? "Project" : "User"}: ${row.dir}`);
 		for (const skill of row.skills)
 			log(
-				`  skill ${skill.name}  ${skill.optimized ? "optimized" : "source"}  ${skill.sourceChars} → ${skill.chars}${skill.stale ? "  stale (skill file no longer exists)" : ""}`,
+				`  skill ${skill.name}  ${skill.optimized ? "optimized" : "source"}  ${skill.sourceChars} → ${skill.chars}  ${skill.loads} ${skill.loads === 1 ? "load" : "loads"}${skill.unused ? "  unused" : ""}${skill.stale ? "  stale (skill file no longer exists)" : ""}`,
 			);
 		if (!row.skills.length) log("  (nothing recorded)");
 	}

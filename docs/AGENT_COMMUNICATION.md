@@ -67,13 +67,12 @@ A working child with no message to or from its coordinator for `monitor.checkInS
 
 ### Memory and subagents
 
-| Source            | Main session                                          | Subagent                              |
-| ----------------- | ----------------------------------------------------- | ------------------------------------- |
-| Pinned memories   | Injected before each prompt, within the pinned budget | Not injected                          |
-| Relevant memories | Up to five, matched to the prompt                     | Up to three, matched to its goal      |
-| Saving            | Allowed (global and pinned changes ask permission)    | Read-only: proposals go in its report |
+| Source      | Main session                                                          | Subagent                                                                                    |
+| ----------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Saved notes | Those matching a backlog item, when it is claimed; others on a search | Searched on demand; with `memory.recall` `"all"`, also those matching its item at the start |
+| Saving      | Allowed (global and pinned changes ask permission)                    | Read-only: proposals go in its report                                                       |
 
-`AGENTS.md` and project files are in both prompts. Put a rule that must bind a child in its task; write a memory's title as the rule itself (recall can cut the body); put rules for everyone in `AGENTS.md`; treat a recalled memory as a lead to check. Budgets: [automatic recall](../packages/coding-agent/docs/memory.md#user-commands-and-automatic-recall).
+`AGENTS.md` and project files are in both prompts. Put a rule that must bind a child in its task; write a memory's title as the rule itself (recall can cut the body); put rules for everyone in `AGENTS.md`; treat a recalled memory as a lead to check. Budgets: [recall](../packages/coding-agent/docs/memory.md#user-commands-and-recall).
 
 ## Channels and what an acknowledgment proves
 

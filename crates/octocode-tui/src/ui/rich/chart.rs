@@ -19,6 +19,7 @@ use ratatui::widgets::{
 use serde::Deserialize;
 
 use crate::protocol::Tone;
+use crate::protocol::display::rich::{AxisSpec, BarGroupData, ChartKind, Series};
 use crate::text::{str_width, truncate};
 use crate::theme::Token;
 use crate::ui::component::Ctx;
@@ -33,29 +34,6 @@ const PALETTE: [Token; 5] = [
     Token::MdLink,
     Token::Error,
 ];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ChartKind {
-    #[default]
-    Line,
-    Scatter,
-}
-
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[serde(default)]
-pub struct Series {
-    pub name: String,
-    pub points: Vec<(f64, f64)>,
-    pub tone: Option<Tone>,
-}
-
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[serde(default)]
-pub struct AxisSpec {
-    pub title: Option<String>,
-    pub bounds: Option<[f64; 2]>,
-}
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]
@@ -243,21 +221,6 @@ impl ChartBlock {
             .hidden_legend_constraints((Constraint::Ratio(1, 2), Constraint::Ratio(1, 2)));
         Widget::render(chart, area, buf);
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[serde(default)]
-pub struct BarData {
-    pub label: String,
-    pub value: u64,
-    pub tone: Option<Tone>,
-}
-
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[serde(default)]
-pub struct BarGroupData {
-    pub label: Option<String>,
-    pub bars: Vec<BarData>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -482,6 +445,7 @@ impl SparklineBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::display::rich::BarData;
     use crate::store::Store;
     use crate::theme::Theme;
     use std::time::Instant;

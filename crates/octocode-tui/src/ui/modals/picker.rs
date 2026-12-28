@@ -863,6 +863,8 @@ pub struct PickerLayer<S> {
     /// Bumped whenever the source may have changed (any call that takes it mutably).
     epoch: u64,
     built: RefCell<Option<Built>>,
+    /// The theme and its revision at the last draw, so key handling builds rows exactly as the next frame will.
+    last_theme: RefCell<Option<(crate::theme::Theme, u64)>>,
     /// The last draw left no row for the body: a dialog the user cannot see takes no key but the cancel key.
     body_hidden: Cell<bool>,
 }
@@ -878,6 +880,7 @@ impl<S: PickSource> PickerLayer<S> {
             window: Window::default(),
             epoch: 0,
             built: RefCell::new(None),
+            last_theme: RefCell::new(None),
             body_hidden: Cell::new(false),
         }
     }
@@ -905,7 +908,25 @@ impl<S: PickSource> PickerLayer<S> {
         f: impl FnOnce(Option<&[Entry]>, &[PickRow]) -> R,
     ) -> R {
         let stamp = self.source.stamp(store);
-        let theme_rev = ctx.map(|ctx| ctx.store.app.theme_rev);
+        if let Some(ctx) = ctx {
+            let rev = ctx.store.app.theme_rev;
+            let mut last = self.last_theme.borrow_mut();
+            if last.as_ref().is_none_or(|(_, seen)| *seen != rev) {
+                *last = Some((ctx.theme.clone(), rev));
+            }
+        }
+        // Key handling reuses the drawn theme while it is current; before the first draw it builds with the plain one.
+        let remembered = self
+            .last_theme
+            .borrow()
+            .as_ref()
+            .filter(|(_, rev)| *rev == store.app.theme_rev)
+            .cloned();
+        let theme_rev = match (ctx, &remembered) {
+            (Some(ctx), _) => Some(ctx.store.app.theme_rev),
+            (None, Some((_, rev))) => Some(*rev),
+            (None, None) => None,
+        };
         let fresh = {
             let built = self.built.borrow();
             match (built.as_ref(), stamp) {
@@ -922,7 +943,10 @@ impl<S: PickSource> PickerLayer<S> {
             let entries = match ctx {
                 Some(ctx) => self.source.entries(ctx, &self.query),
                 None => {
-                    let theme = crate::theme::Theme::plain(crate::theme::ColorMode::NoColor);
+                    let theme = remembered.map_or_else(
+                        || crate::theme::Theme::plain(crate::theme::ColorMode::NoColor),
+                        |(theme, _)| theme,
+                    );
                     let ctx = Ctx::new(store, &theme, store.now, 0.0);
                     self.source.entries(&ctx, &self.query)
                 }
@@ -1133,9 +1157,7 @@ impl<S: PickSource> Component for PickerLayer<S> {
     fn next_frame_in(&self, ctx: &Ctx<'_>, _view: &ViewState) -> Option<std::time::Duration> {
         let loading = self.with_built(ctx.store, None, |entries, _| entries.is_none());
         loading
-            .then(|| {
-                crate::ui::design::brand_loader_frame_in(ctx, crate::theme::glyphs::Family::Braille)
-            })
+            .then(|| crate::ui::design::loader_frame_in(ctx, crate::theme::glyphs::Family::Braille))
             .flatten()
     }
 }

@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { selectInjection } from "../../src/octocode/memory/inject.ts";
-import { recallNotice } from "../../src/octocode/memory/recall-notice.ts";
 import { MemoryStore } from "../../src/octocode/memory/store.ts";
 import { openAgentDb } from "../../src/storage/database.ts";
 import { registeredWorkspace } from "../../src/storage/workspace-database.ts";
@@ -32,22 +31,10 @@ function seedCommon(store: MemoryStore, words: string[]): void {
 		store.set({ title: `${words.join(" ")} ${filler} ${SECOND[i]} ${THIRD[i]}`, author: "agent" });
 }
 
-const recall = (store: MemoryStore, query: string, extra: { goal?: string; pinned?: boolean } = {}) =>
-	selectInjection(store, { query, scope: "all", seen: new Set(), topK: 5, pinned: false, ...extra });
+const recall = (store: MemoryStore, query: string) =>
+	selectInjection(store, { query, scope: "all", seen: new Set(), topK: 5 });
 
 describe("recall gate", () => {
-	it("keeps matching pins within the pinned budget even when they qualify by title", () => {
-		withStore((store) => {
-			for (const [i, title] of ["Parquet exporter", "Balance transaction", "Hearth fires"].entries())
-				store.set({ title, body: (title + " ").repeat(48), author: "user", pinned: true }, 1000 + i);
-			const pins = recall(store, "", { pinned: true });
-			expect(pins?.ids).toHaveLength(1);
-			const held = { id: 1, title: "Parquet exporter" };
-			expect(pins?.ids).not.toContain(held.id);
-			expect(recall(store, held.title, { pinned: true })?.ids).toEqual(pins?.ids);
-		});
-	});
-
 	it("1. recalls nothing for a vague prompt whose words are common in the corpus", () => {
 		withStore((store) => {
 			seedCommon(store, ["build", "packages"]);
@@ -61,22 +48,6 @@ describe("recall gate", () => {
 			const target = store.set({ title: "Run yarn oxfmt from the repo root", author: "agent" }).memory;
 			const injection = recall(store, "fix the oxfmt run in yarn check");
 			expect(injection?.ids[0]).toBe(target.id);
-		});
-	});
-
-	it("3. searches the item goal only when the prompt has no content terms, and says so", () => {
-		withStore((store) => {
-			seedCommon(store, ["fix", "run", "check"]);
-			const goalNote = store.set({ title: "Engine wave failures triage", author: "agent" }).memory;
-			const goal = "Triage engine wave failures in provider config";
-			const specific = recall(store, "fix the oxfmt run in yarn check", { goal });
-			expect(specific?.ids ?? []).not.toContain(goalNote.id);
-			const bare = recall(store, "continue", { goal });
-			expect(bare?.ids).toEqual([goalNote.id]);
-			expect(bare?.fromGoal).toBe(true);
-			expect(specific?.fromGoal).not.toBe(true);
-			expect(recallNotice([goalNote.id], undefined, 100, true)).toContain("for the active item's goal");
-			expect(recallNotice([goalNote.id], undefined, 100)).not.toContain("goal");
 		});
 	});
 
@@ -125,7 +96,7 @@ describe("recall gate", () => {
 		});
 	});
 
-	it("6. keeps pinned notes and anchor matches on a vague prompt", () => {
+	it("6. keeps anchor matches on a vague prompt, and a pinned note is no more than an ordinary hit", () => {
 		withStore((store, workspace) => {
 			const file = path.join(workspace, "db/x.ts");
 			fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -146,13 +117,12 @@ describe("recall gate", () => {
 				topK: 5,
 				cwd: workspace,
 			});
-			expect(injection?.ids).toContain(pinned.id);
-			expect(injection?.ids).toContain(anchored.id);
-			expect(injection?.ids).toHaveLength(2);
+			expect(injection?.ids).toEqual([anchored.id]);
+			expect(injection?.ids).not.toContain(pinned.id);
 		});
 	});
 
-	it("7. recalls the note a short specific prompt matches in its title on one word", () => {
+	it("7. recalls a note on one rare title word only when it covers half of the text", () => {
 		withStore((store) => {
 			seedCommon(store, ["fix", "run"]);
 			// A title word shared by a few notes is not rare enough to recall them alone.
@@ -163,11 +133,12 @@ describe("recall gate", () => {
 				body: "Use sed -i '' on macOS.",
 				author: "agent",
 			}).memory;
-			expect(recall(store, "sed -i fails on my mac")?.ids).toEqual([target.id]);
+			expect(recall(store, "sed -i fails")?.ids).toEqual([target.id]);
+			expect(recall(store, "sed -i fails on my mac")).toBeUndefined();
 		});
 	});
 
-	it("8. does not call anchor hits a goal recall", () => {
+	it("8. finds the note anchored to a file the query names, and nothing by a vague word alone", () => {
 		withStore((store, workspace) => {
 			const file = path.join(workspace, "db/x.ts");
 			fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -180,12 +151,9 @@ describe("recall gate", () => {
 			).memory;
 			store.finalizeSources(anchored);
 			store.set({ title: "Triage overdraft failures in the ledger", author: "agent" });
-			const byStep = recall(store, "continue", { goal: "inspect db/x.ts" });
-			expect(byStep?.ids).toEqual([anchored.id]);
-			expect(byStep?.fromGoal).toBe(true);
-			const injection = recall(store, "continue db/x.ts", { goal: "Triage overdraft failures in the ledger" });
-			expect(injection?.ids).toEqual([anchored.id]);
-			expect(injection?.fromGoal).not.toBe(true);
+			expect(recall(store, "continue")).toBeUndefined();
+			expect(recall(store, "inspect db/x.ts")?.ids).toEqual([anchored.id]);
+			expect(recall(store, "continue db/x.ts")?.ids).toEqual([anchored.id]);
 		});
 	});
 });

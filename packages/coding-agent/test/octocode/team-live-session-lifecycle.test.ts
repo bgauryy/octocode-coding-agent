@@ -15,9 +15,9 @@ it("shuts native activity down before invalidating a live session", async () => 
 	try {
 		await live.session.featureHost.emit({ type: "agent_start" });
 		// One repeating timer serves everything that ticks: the animation clock, which the working line's indicator,
-		// activity's silence check and the tab title's busy mark all subscribe to. The other timer is the title painter's
-		// one-shot 250 ms paint, which coalesces the light's first change. Closing clears both.
-		expect(vi.getTimerCount()).toBe(2);
+		// activity's silence check and the tab title's busy mark all subscribe to. (The terminal client paints the tab
+		// title itself, so no one-shot paint timer runs here.) Closing clears it.
+		expect(vi.getTimerCount()).toBe(1);
 		await Promise.all([live.close(), live.close()]);
 		expect(() => vi.advanceTimersByTime(2_000)).not.toThrow();
 		expect(vi.getTimerCount()).toBe(0);

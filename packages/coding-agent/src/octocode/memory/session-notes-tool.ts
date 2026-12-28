@@ -129,12 +129,22 @@ export function noteForPromotion(ctx: NoteContext, id: number): SessionNote {
 /** The session notes a list (all of them) or a search (`query` regex, or `keywords` by word overlap) shows, at most `limit`. */
 export function readNotes(
 	ctx: NoteContext,
-	params: { query?: string | undefined; keywords?: string | undefined; limit?: number | undefined },
+	params: {
+		query?: string | undefined;
+		keywords?: string | undefined;
+		/** Files, folders or URLs, looked for as words: a session note has no anchors. */
+		paths?: readonly string[];
+		kind?: MemoryKind | undefined;
+		/** A session note is never pinned, so this finds none. */
+		pinned?: boolean | undefined;
+		limit?: number | undefined;
+	},
 ): { text: string; hits: number } {
 	const limit = Math.min(50, Math.max(1, Math.floor(params.limit ?? 10)));
 	const filter = params.query?.trim() ? compileQuery(params.query.trim()) : undefined;
-	const words = params.keywords?.trim() ? params.keywords.toLowerCase().split(/\s+/).filter(Boolean) : [];
+	const words = [params.keywords ?? "", ...(params.paths ?? [])].join(" ").toLowerCase().split(/\s+/).filter(Boolean);
 	const scored = noteList(sessionNotes(ctx.sessionManager)).flatMap((note) => {
+		if (params.pinned || (params.kind && note.kind !== params.kind)) return [];
 		const text = `${note.title}\n${note.body}`;
 		if (filter && !filter.test(searchable(text))) return [];
 		const lower = text.toLowerCase();

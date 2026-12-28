@@ -104,7 +104,7 @@ describe("toolHeader", () => {
 		expect(rendered(toolHeader(theme, row(), "Bash", "ls"))).toBe("○ Bash(ls)");
 	});
 
-	it("draws each phase as its light: dim, warning, accent while running, success when done, error", () => {
+	it("draws each phase as its light: dim, warning, running while it runs, success when done, error", () => {
 		vi.useFakeTimers();
 		const mark = (context: ReturnType<typeof row>, options?: { state: "waiting" }) =>
 			rendered(toolHeader(tagged, context, "Bash", "ls", options)).match(/^<(\w+)>[○◐◇●✗⊘]/);
@@ -113,7 +113,7 @@ describe("toolHeader", () => {
 			expect(mark(row({ executionStarted: true, toolCallId: "call-phase" }))?.[1]).toBe("warning");
 			void timed(async (_id: string) => ({ content: [] }))("call-phase");
 			const running = rendered(toolHeader(tagged, row({ executionStarted: true }), "Bash", "ls"));
-			expect(running).toMatch(new RegExp(`^<accent>${STILL_RUN} `));
+			expect(running).toMatch(new RegExp(`^<running>${STILL_RUN} `));
 			const done = rendered(
 				toolHeader(tagged, row({ executionStarted: true, isPartial: false, durationMs: 1_500 }), "Bash", "ls"),
 			);
@@ -787,13 +787,13 @@ describe("tool row motion", () => {
 		expect(rendered(toolHeader(theme, context, "Bash", "ls"))).toBe("◇ Bash(ls) · waiting");
 	});
 
-	it("shows a row that waits for its checks or approval as a still yellow light, then the accent running light when its run begins", () => {
+	it("shows a row that waits for its checks or approval as a still yellow light, then the running light when its run begins", () => {
 		vi.useFakeTimers();
 		const context = row({ executionStarted: true, toolCallId: "call-breathe" });
 		expect(rendered(toolHeader(tagged, context, "Bash", "ls"))).toContain("<warning>◇");
 		void timed(async (_id: string) => ({ content: [] }))("call-breathe");
 		expect(rendered(toolHeader(tagged, context, "Bash", "ls"))).toBe(
-			`<accent>${STILL_RUN} <toolTitle>Bash<muted>(<muted>ls<muted>)<dim> · 0ms`,
+			`<running>${STILL_RUN} <toolTitle>Bash<muted>(<muted>ls<muted>)<dim> · 0ms`,
 		);
 	});
 

@@ -106,8 +106,12 @@ export class SessionManager extends SessionReader implements SessionManagerApi {
 		persistence.materializeSession(this.state);
 	}
 
-	appendMessage(message: Message | CustomMessage | BashExecutionMessage, origin?: InputOrigin): string {
-		return appends.appendMessage(this.state, message, origin);
+	appendMessage(
+		message: Message | CustomMessage | BashExecutionMessage,
+		origin?: InputOrigin,
+		receipt?: EntryReceipt,
+	): string {
+		return appends.appendMessage(this.state, message, origin, receipt);
 	}
 
 	appendThinkingLevelChange(thinkingLevel: string): string {

@@ -7,7 +7,7 @@ export const BacklogSettingsSchema = Type.Object(
 		qa: Type.Optional(
 			Type.Union([Type.Literal("important"), Type.Literal("all"), Type.Literal("off")], {
 				description:
-					"Which items a small reviewer model checks before `backlog done` completes them. `important`: p0 and p1 features and bugs. `all`: every item except epics. `off`: none. A reviewer that finds a defect returns the item to ongoing, or to the backlog when evidence is missing, with its findings noted; without a priced small model the item completes with a note. Each review costs a small-model run.",
+					"Which items a small reviewer model checks when `backlog done` completes them. `important`: p0 and p1 features and bugs. `all`: every item except epics. `off`: none. The review never blocks the completion: it runs in the background, except for p0 items and print or JSON runs, where `done` waits for it. Findings are noted on the item and told to the agent; without a priced small model the review stays owed. Each review costs a small-model run.",
 				default: SETTINGS_DEFAULTS.backlog.qa,
 			}),
 		),

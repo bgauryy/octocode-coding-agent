@@ -25,6 +25,8 @@ import { getUserAgent } from "../../utils/user-agent.ts";
 import { openAIEnvironmentHeaders } from "../openai-environment-headers.ts";
 import { failStreamTask } from "../lazy.ts";
 import { assertStreamCompleted } from "../stream-finalize.ts";
+import { parseResponsesUsage } from "../openai-responses-shared/response-result.ts";
+import { calculateCost } from "../../models/model-helpers.ts";
 import { parseChunkUsage } from "../openai-completions/usage.ts";
 import { normalizeCompletionsResponse, type CompletionsState } from "./completions.ts";
 import { applySdkUsage, sdkEventProcessor } from "./events.ts";
@@ -249,6 +251,17 @@ export function streamSdk(
 					model as Model<"openai-completions">,
 					completions.longCacheWrites,
 				);
+			if (completions.failed) {
+				output.rawStopReason = "failed";
+				// Usage the failed response reports is billed all the same.
+				if (completions.failed.usage) {
+					output.usage = parseResponsesUsage(completions.failed.usage);
+					calculateCost(model, output.usage);
+				}
+			}
+			// The request was accepted but the stream dropped before its terminal event: the usage seen is a floor.
+			if (model.api.endsWith("responses") && completions.streamStarted && !completions.terminal)
+				output.usage.lowerBound = true;
 			output.stopReason =
 				options.signal?.aborted || (error instanceof Error && error.name === "AbortError") ? "aborted" : "error";
 			output.errorMessage =

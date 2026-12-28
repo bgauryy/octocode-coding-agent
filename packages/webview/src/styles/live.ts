@@ -82,9 +82,7 @@ a.metric:hover { border-color: var(--accent-line); text-decoration: none; }
 .result-card.is-recorded :is(.mark-waiting, .mark-done, .mark-failed, .reasoning-block.is-streaming > summary) { animation: none; }
 .result-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
 .result-meta time { margin-left: auto; color: var(--text-3); font-variant-numeric: tabular-nums; }
-.streaming-label { color: var(--accent); font-weight: 600; }
-.is-streaming .markdown-body > :last-child:not(ul, ol, pre, div, table)::after, .is-streaming .markdown-body > :is(ul, ol):last-child > li:last-child::after { content: "▍"; margin-left: 2px; color: var(--accent); animation: blink 1s steps(2, start) infinite; }
-@keyframes blink { to { visibility: hidden; } }
+.streaming-text .markdown-body > :last-child:not(ul, ol, pre, div, table)::after, .streaming-text .markdown-body > :is(ul, ol):last-child > li:last-child::after { content: "▍"; margin-left: 2px; color: var(--accent); }
 .result-files { display: grid; gap: 6px; padding: 10px 12px; border-radius: var(--radius); background: var(--surface-2); font-size: 12px; }
 .result-files ul { display: flex; flex-wrap: wrap; gap: 6px; }
 .result-files code { padding: 2px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); }
@@ -141,13 +139,19 @@ a.metric:hover { border-color: var(--accent-line); text-decoration: none; }
 .content-citations { padding-left: 22px; list-style: decimal; }
 .message-metadata { display: flex; flex-wrap: wrap; gap: 10px; }
 .reasoning-block { padding: 10px 12px; border-left: 2px solid var(--accent-line); background: var(--surface-2); border-radius: var(--radius-sm); transition: border-color var(--motion-fast) var(--ease); }
+/* Let the inline disclosure carry the phase while the status stays available to assistive technology. */
+.activity-view:has(.reasoning-block.is-streaming) .phase-thinking .run-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.activity-view:has(.reasoning-block.is-streaming) .phase-thinking { padding: 0; border: 0; background: none; }
 .reasoning-block.is-streaming { border-left-color: var(--accent); }
 .reasoning-block > summary { cursor: pointer; color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
-.reasoning-block.is-streaming > summary { display: inline-block; background: linear-gradient(90deg, var(--text-2) 15%, var(--accent) 50%, var(--text-2) 85%); background-size: 220% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: thinking-shimmer 2.1s linear infinite; }
-@keyframes thinking-shimmer { from { background-position: 120% 50%; } to { background-position: -80% 50%; } }
-@media (prefers-reduced-motion: reduce) { .reasoning-block.is-streaming > summary { background: none; color: var(--accent); } }
+.reasoning-block.is-streaming > summary { color: var(--accent); font-weight: 600; }
+@media (prefers-reduced-motion: no-preference) {
+  .reasoning-block.is-streaming > summary { animation: thinking-start 220ms ease-out; }
+  @keyframes thinking-start { from { opacity: .7; } to { opacity: 1; } }
+}
 .reasoning-block[open] > summary { margin-bottom: 8px; }
-.reasoning-preview { margin: 0; max-height: 4.5em; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; white-space: pre-wrap; color: var(--text-3); font-size: 12px; overflow-wrap: anywhere; }
+.reasoning-preview > span { flex: none; }
+.reasoning-preview { margin: 0; line-height: 1.5; max-height: 4.5em; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; white-space: pre-wrap; color: var(--text-3); font-size: 12px; overflow-wrap: anywhere; }
 .explore-group > summary .tool-group-title { font-weight: 500; color: var(--text-2); }
 .explore-list > li { font-size: 12px; }
 .raw-collapsed > summary { color: var(--text-3); font-size: 12px; cursor: pointer; }

@@ -14,10 +14,9 @@ import { adoptTree, prepareTree } from "./process-tree.ts";
 export interface ShellConfig {
 	shell: string;
 	args: string[];
-	commandTransport?: "argv" | "stdin";
 }
 
-function isLegacyWslBashPath(path: string): boolean {
+function isWindowsBashLauncher(path: string): boolean {
 	const normalized = win32.normalize(path).toLowerCase();
 	const systemRoot = process.env.SystemRoot;
 	if (systemRoot) {
@@ -31,7 +30,9 @@ function isLegacyWslBashPath(path: string): boolean {
 }
 
 function getBashShellConfig(shell: string): ShellConfig {
-	return isLegacyWslBashPath(shell) ? { shell, args: ["-s"], commandTransport: "stdin" } : { shell, args: ["-c"] };
+	if (process.platform === "win32" && isWindowsBashLauncher(shell))
+		throw new Error("The Windows bash.exe launcher is unsupported. Configure Git Bash or MSYS2 in shellPath.");
+	return { shell, args: ["-c"] };
 }
 
 // On Unix this is identical to existsSync() (both are access(F_OK)), just
@@ -129,7 +130,7 @@ function resolveShellConfig(customShellPath?: string): ShellConfig {
 			}
 		}
 
-		// 3. Fallback: search bash.exe on PATH (Cygwin, MSYS2, WSL, etc.)
+		// 3. Fallback: search bash.exe on PATH (Cygwin, MSYS2, etc.)
 		const bashOnPath = findExecutableOnPath("bash.exe");
 		if (bashOnPath) {
 			return getBashShellConfig(bashOnPath);
@@ -232,19 +233,18 @@ export async function spawnShell(
 		registerGroup,
 	}: { cwd: string; env: NodeJS.ProcessEnv; unsandboxed?: boolean; registerGroup?: (pid: number) => void },
 ): Promise<ChildProcess> {
-	const viaStdin = shell.commandTransport === "stdin";
 	const sandbox = unsandboxed ? undefined : activeCommandSandbox();
-	const launch = await sandbox?.wrap({ shell: shell.shell, shellArgs: shell.args, viaStdin, command, cwd });
+	const launch = await sandbox?.wrap({ shell: shell.shell, shellArgs: shell.args, command, cwd });
 	await prepareTree();
 	let child: ChildProcess;
 	try {
 		const file = launch?.file ?? shell.shell;
-		const args = launch?.args ?? (viaStdin ? shell.args : [...shell.args, command]);
+		const args = launch?.args ?? [...shell.args, command];
 		const options = {
 			cwd,
 			detached: leadsProcessGroup(),
 			env: launch ? { ...env, ...launch.env } : env,
-			stdio: [viaStdin ? "pipe" : "ignore", "pipe", "pipe"] as Array<"pipe" | "ignore">,
+			stdio: ["ignore", "pipe", "pipe"] as Array<"pipe" | "ignore">,
 			windowsHide: true,
 		};
 		child =
@@ -260,17 +260,13 @@ export async function spawnShell(
 		child.once("exit", launch.release);
 		child.once("error", launch.release);
 	}
-	if (viaStdin) {
-		// The shell may exit before reading its stdin; its exit code is reported, a broken pipe is not news.
-		child.stdin?.on("error", () => undefined);
-		child.stdin?.end(command);
-	}
 	adoptTree(child.pid);
 	return child;
 }
 
 let keepProviderKeys = false;
 let extraPathEntries: () => readonly string[] = () => [];
+let extraVariables: (cwd: string) => Readonly<Record<string, string>> = () => ({});
 
 /**
  * Folders every shell command finds before Octocode's `bin`: `octocode/index.ts` installs the shim folder
@@ -281,6 +277,14 @@ export function setShellPathEntries(entries: () => readonly string[]): void {
 	extraPathEntries = entries;
 }
 
+/**
+ * Variables every shell command started in `cwd` gets, over inherited ones: `octocode/index.ts` installs what the shim
+ * folder's `rm` protects (`octocode/cli/rm-guard-env.ts`).
+ */
+export function setShellVariables(variables: (cwd: string) => Readonly<Record<string, string>>): void {
+	extraVariables = variables;
+}
+
 /** The `bash.inheritProviderKeys` setting: `octocode/files/bash-env.ts` applies it when a session starts. */
 export function setShellKeepsProviderKeys(keep: boolean): void {
 	keepProviderKeys = keep;
@@ -288,7 +292,7 @@ export function setShellKeepsProviderKeys(keep: boolean): void {
 
 /**
  * The environment every shell command (and command hook) started in `cwd` starts from: this process's, with the
- * `setShellPathEntries` folders and then Octocode's `bin` first on the path, and without the provider API keys it found,
+ * `setShellPathEntries` folders and then Octocode's `bin` first on the path, the `setShellVariables`, and without the provider API keys it found,
  * including those custom providers in a `models.json` name (the project's in `cwd` too), and provider tokens that are no
  * API key (`PROVIDER_TOKEN_ENV_VARS`: Bedrock's bearer token) (`bash.inheritProviderKeys` keeps them). A command's output
  * reaches the model and a build script reads its environment, while the session itself already holds what it needs.
@@ -298,11 +302,13 @@ export function setShellKeepsProviderKeys(keep: boolean): void {
 export function getShellEnv(cwd: string = process.cwd()): NodeJS.ProcessEnv {
 	const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === "path") ?? "PATH";
 	const currentPath = process.env[pathKey] ?? "";
-	const pathEntries = currentPath.split(delimiter).filter(Boolean);
-	const missing = [...new Set([...extraPathEntries(), getBinDir()])].filter((dir) => !pathEntries.includes(dir));
-	const updatedPath = [...missing, currentPath].filter(Boolean).join(delimiter);
+	// A shell started from another agent's shell may hold the first folders behind the system's: they move to the front.
+	const first = [...new Set(extraPathEntries())];
+	const rest = currentPath === "" ? [] : currentPath.split(delimiter).filter((dir) => !first.includes(dir));
+	const bin = rest.includes(getBinDir()) ? [] : [getBinDir()];
+	const updatedPath = [...first, ...bin, ...rest].join(delimiter);
 
-	const env: NodeJS.ProcessEnv = { ...process.env, [pathKey]: updatedPath };
+	const env: NodeJS.ProcessEnv = { ...process.env, [pathKey]: updatedPath, ...extraVariables(cwd) };
 	if (!keepProviderKeys)
 		for (const name of [...providerKeyNames(env, cwd), ...PROVIDER_TOKEN_ENV_VARS]) delete env[name];
 	return env;
@@ -318,7 +324,7 @@ export function providerKeyNames(env: NodeJS.ProcessEnv, cwd: string = process.c
 	for (const provider of builtinProviders())
 		for (const name of findEnvKeys(provider.id, env as Record<string, string>) ?? []) names.add(name);
 	// A custom provider's key comes from the variable its `apiKey` or a header names (`$NAME`), in every models.json
-	// the session merges: Octocode's own, the read-only legacy and Pi folders, and the project's (an approved
+	// the session merges: Octocode's own, the read-only Pi folders, and the project's (an approved
 	// project-only provider sends that variable). The project's is read whatever the folder's trust, which this module
 	// does not know: leaving a variable out of a command only narrows what the command gets.
 	const global = [getAgentDir(), ...providerFallbackDirs()].map((dir) => join(dir, "models.json"));

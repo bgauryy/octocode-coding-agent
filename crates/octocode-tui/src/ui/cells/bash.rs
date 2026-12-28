@@ -631,16 +631,8 @@ fn loader_rows(bash: &UserBash, ctx: &Ctx<'_>, width: u16) -> Vec<Line<'static>>
         .unwrap_or_default();
     let message = format!("Running{}{elapsed}{hint}", glyphs::set().ellipsis);
     let spin_text = spinner(ctx);
-    let spin_style = if accessibility::motion_allowed(ctx) && !ctx.screen_reader {
-        let frames = glyphs::set().spinner;
-        let step_ms = glyphs::SPINNER_INTERVAL.as_secs_f64() * 1000.0;
-        let idx = (ctx.wall_ms.max(0.0) / step_ms) as usize % frames.len().max(1);
-        ctx.theme.brand_spinner_style(idx, frames.len())
-    } else {
-        ctx.theme.style(Token::Accent)
-    };
     let line = Line::from(vec![
-        Span::styled(spin_text, spin_style),
+        Span::styled(spin_text, ctx.theme.style(Token::Running)),
         Span::styled(message, ctx.theme.style(Token::Muted)),
     ]);
     let mut rows = vec![Line::default()];
@@ -681,7 +673,7 @@ pub fn message_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16)
     // Saved-output paths drawn in the card, as click targets: (the rows of their text, path).
     let mut paths: Vec<(std::ops::Range<usize>, String)> = Vec::new();
 
-    // Header: `<mark> ! cmd · you · 4.2s`; a running card has no mark and no time.
+    // Header: `<mark> ! cmd · you   4.2s`; a running card has no mark and no time.
     let mut head: Vec<Span<'static>> = Vec::new();
     head.extend(state_mark(bash.run, ctx));
     head.push(Span::styled(
@@ -694,16 +686,11 @@ pub fn message_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16)
         format!("{}you", glyphs::set().sep),
         theme.style(Token::Dim),
     ));
-    if !running && let Some(ms) = time_ms {
-        head.push(Span::styled(
-            format!(
-                "{}{}",
-                glyphs::set().sep,
-                format_duration_precise(ms_duration(ms))
-            ),
-            theme.style(Token::Dim),
-        ));
-    }
+    let time = time_ms
+        .filter(|_| !running)
+        .map(|ms| format_duration_precise(ms_duration(ms)));
+    let inner = usize::from(width).saturating_sub(2 * pad);
+    let head = crate::ui::design::with_time(ctx, head, time.as_deref(), inner);
     lines.extend(padded(Line::from(head), pad, width));
 
     if !running {
@@ -1045,7 +1032,7 @@ mod tests {
             Line::from(format!("  {marker}indented")),
         ]);
         mark_gutters(&mut layout, 1);
-        assert_eq!(layout.chrome_cols, vec![0, 6, 6]);
+        assert_eq!(layout.chrome_cols, vec![0, 5, 5]);
     }
 
     #[test]
@@ -1198,11 +1185,12 @@ mod tests {
             json!({ "details": { "exitCode": 0, "header": "[exit 0 · 4.2s · 30 lines]" }, "durationMs": 4200.0 }),
         ));
         let rows = render(&cell, 60, 0.0);
-        assert_eq!(rows[0], " ✓ ! cargo test · you · 4.2s");
+        // The time ends at the card's right edge, column 59 of 60.
+        assert_eq!(rows[0], format!(" ✓ ! cargo test · you{:>38}", "4.2s"));
         assert_eq!(rows[1], " ".to_string() + &gutter() + "exit 0 · 30 lines");
         assert!(rows[2].contains("… +10 earlier lines"), "{rows:?}");
-        assert!(rows[2].contains("to expand"), "{rows:?}");
-        assert_eq!(rows.last().map(String::as_str), Some("      line 30"));
+        assert!(rows[2].ends_with(" ▸"), "{rows:?}");
+        assert_eq!(rows.last().map(String::as_str), Some("     line 30"));
         assert_eq!(rows.iter().filter(|r| r.contains("line ")).count(), 20);
     }
 
@@ -1247,8 +1235,8 @@ mod tests {
         ));
         let rows = render(&cell, 60, 13_400.0);
         assert_eq!(rows[0], " ! cargo test · you");
-        assert_eq!(rows[1], "      building");
-        assert_eq!(rows[2], "      linking");
+        assert_eq!(rows[1], "     building");
+        assert_eq!(rows[2], "     linking");
         assert_eq!(rows[3], "");
         assert!(rows[4].starts_with(" "), "{rows:?}");
         assert!(rows[4].contains("Running… 12s · esc cancel"), "{rows:?}");

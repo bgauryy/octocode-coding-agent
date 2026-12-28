@@ -79,8 +79,12 @@ function readParsed<T>(file: string, parse: (value: unknown) => T | undefined, p
 	try {
 		stat = fs.statSync(file);
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT" && !unsaved.has(problemFile))
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code !== "ENOENT" && !unsaved.has(problemFile))
 			problems.set(problemFile, `index unreadable: ${errorMessage(error)}`);
+		if (code === "ENOENT") {
+			parsedCache.set(file, { stamp: "", value: undefined });
+		}
 		return undefined;
 	}
 	const stamp = `${stat.ino}:${stat.size}:${stat.mtimeMs}`;

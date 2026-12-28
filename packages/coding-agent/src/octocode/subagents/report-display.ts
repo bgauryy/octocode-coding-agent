@@ -12,7 +12,7 @@ const FAILED_FOLLOW_UP = "(A later follow-up turn failed:";
  */
 export function withoutOutcome(report: string): string {
 	const found = reportOutcome(report);
-	if (!found) return report;
+	if (!found || found.source === "lead-in") return report;
 	const body = report.trim();
 	if (found.source === "last") return body.slice(0, Math.max(0, body.lastIndexOf("\n"))).trimEnd();
 	const lead = body.replace(OUTCOME_LABEL, "");

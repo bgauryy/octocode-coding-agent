@@ -17,3 +17,17 @@ export function rewriteClaim(report: Report): void {
 		// Keep live delivery working if recovery storage became unavailable.
 	}
 }
+
+/** Preserve the original bytes outside the pending scan. Never send a stale report, even if the rename fails. */
+export function archiveStaleClaim(report: Report): void {
+	const claim = claims.get(report);
+	if (!claim) return;
+	try {
+		fs.renameSync(claim.claim, claim.file + ".stale");
+	} catch (error) {
+		// A failed rename leaves the claim intact for dead-claim recovery after this process exits.
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+			process.stderr.write(`Could not archive a stale subagent report: ${claim.claim}\n`);
+	}
+	claims.delete(report);
+}

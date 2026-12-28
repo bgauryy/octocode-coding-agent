@@ -54,9 +54,13 @@ describe("backlog write replies", () => {
 		const reply = await text({ op: "note", id: "B2", note: "looked" });
 		const version = Number(reply.match(/^Updated B2 \[todo p2 bug\] v(\d+)$/)?.[1]);
 		expect(version).toBeGreaterThan(0);
-		await expect(text({ op: "note", id: "B2", note: "stale", version: version - 1 })).rejects.toThrow();
-		expect(await text({ op: "note", id: "B2", note: "fresh", version })).toMatch(
-			new RegExp(`^Updated B2 \\[todo p2 bug\\] v${version + 1}$`),
+		// Contract change: a note on a stale version applies with a Warning (advancing the version); a conflicting write still refuses.
+		const stale = await text({ op: "note", id: "B2", note: "stale", version: version - 1 });
+		expect(stale).toContain("Warning:");
+		expect(stale).toMatch(new RegExp(`^Updated B2 \\[todo p2 bug\\] v${version + 1}\n`));
+		await expect(text({ op: "claim", id: "B2", version: 99 })).rejects.toThrow();
+		expect(await text({ op: "note", id: "B2", note: "fresh", version: version + 1 })).toMatch(
+			new RegExp(`^Updated B2 \\[todo p2 bug\\] v${version + 2}$`),
 		);
 	});
 });

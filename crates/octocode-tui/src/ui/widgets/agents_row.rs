@@ -7,13 +7,14 @@ use std::time::Duration;
 use ratatui::text::{Line, Span};
 
 use crate::protocol::{AgentRow, AgentRowState, UiState};
-use crate::text::{format_duration, str_width, truncate_line};
+use crate::text::{format_duration, truncate_line};
 use crate::theme::effects::state_token;
 use crate::theme::glyphs::{self, session_decor_every};
 use crate::theme::{Theme, Token};
-use crate::ui::design::{Emphasis, Stress, space};
+use crate::ui::design::{self, Emphasis, Stress, space};
 
-/// Widths from which the right column shows tokens, cost and time; from `MEDIUM` short tokens and time; below, time.
+/// Widths from which the right column shows role, model, tokens, cost and time; from `MEDIUM` cost and time; below,
+/// time. A click opens the row, whose detail lines name them all at any width.
 const WIDE: usize = 104;
 const MEDIUM: usize = 72;
 /// The role a subagent has unless told otherwise: not named once its model shows.
@@ -71,7 +72,7 @@ pub(super) fn state_mark(state: AgentRowState, moving: bool, wall_ms: f64) -> &'
 
 /// The row's time: counting up from `started_at` while it runs, else its final `duration_ms`.
 pub(super) fn format_row_duration(row: &AgentRow, wall_ms: f64) -> Option<String> {
-    if row.state == AgentRowState::Running
+    if matches!(row.state, AgentRowState::Running | AgentRowState::Waiting)
         && let Some(started) = row.started_at
         && wall_ms.is_finite()
         && started.is_finite()
@@ -108,16 +109,19 @@ pub(super) fn compact_tokens(tokens: u64) -> String {
     }
 }
 
-/// The right column for `max_width`: wide `142k tok · $0.84 · 6m39s`, medium `142k · 6m39s`, narrow `6m39s`.
+/// The right column for `max_width`: wide `opus-5.5:med · 142k tok · $0.84 · 6m39s`, medium `$0.84 · 6m39s`, narrow
+/// `6m39s`.
 pub(super) fn right_telemetry(row: &AgentRow, wall_ms: f64, max_width: usize) -> String {
     let tokens = row.tokens.filter(|tokens| *tokens > 0);
     let duration = format_row_duration(row, wall_ms);
+    let cost = row
+        .cost
+        .filter(|cost| cost.is_finite() && *cost >= 0.01)
+        .map(|cost| format!("${cost:.2}"));
     let parts: Vec<String> = if max_width >= WIDE {
-        let cost = row
-            .cost
-            .filter(|cost| cost.is_finite() && *cost >= 0.01)
-            .map(|cost| format!("${cost:.2}"));
         [
+            shown_role(row).map(str::to_string),
+            row.model.clone().filter(|model| !model.is_empty()),
             tokens.map(|n| format!("{} tok", compact_tokens(n))),
             cost,
             duration,
@@ -126,10 +130,7 @@ pub(super) fn right_telemetry(row: &AgentRow, wall_ms: f64, max_width: usize) ->
         .flatten()
         .collect()
     } else if max_width >= MEDIUM {
-        [tokens.map(compact_tokens), duration]
-            .into_iter()
-            .flatten()
-            .collect()
+        [cost, duration].into_iter().flatten().collect()
     } else {
         duration.into_iter().collect()
     };
@@ -162,7 +163,6 @@ pub(super) fn row_line(
     wall_ms: f64,
     max_width: usize,
 ) -> Line<'static> {
-    let g = glyphs::set();
     let flashing = moving && done_flash_remaining(row, wall_ms).is_some();
     let settled = matches!(row.state, AgentRowState::Done | AgentRowState::Stopped) && !flashing;
     let (name_token, detail_token) = if settled {
@@ -182,35 +182,17 @@ pub(super) fn row_line(
     };
     spans.push(Span::styled(format!("{mark} "), mark_style));
     spans.push(Span::styled(row.name.clone(), theme.style(name_token)));
-    if let Some(model) = row.model.as_deref().filter(|model| !model.is_empty()) {
-        spans.push(Span::styled(g.sep.to_string(), theme.style(Token::Dim)));
-        spans.push(Span::styled(model.to_string(), theme.style(Token::Accent)));
-    }
-    if let Some(role) = shown_role(row) {
-        spans.push(Span::styled(
-            format!(" ({role})"),
-            theme.style(Token::Muted),
-        ));
-    }
     if let Some(detail) = row.detail.as_deref().filter(|detail| !detail.is_empty()) {
-        spans.push(Span::styled(
-            format!("{}{detail}", g.sep),
-            theme.style(detail_token),
-        ));
+        spans.push(Span::raw(" ".repeat(space::GAP)));
+        spans.push(Span::styled(detail.to_string(), theme.style(detail_token)));
     }
     let right = right_telemetry(row, wall_ms, max_width);
     if right.is_empty() {
         return truncate_line(&Line::from(spans), max_width);
     }
     // The right column keeps its room: the left side is clipped before it, never the time.
-    let right_cols = str_width(&right);
-    let mut line = truncate_line(
-        &Line::from(spans),
-        max_width.saturating_sub(right_cols + space::GAP).max(1),
-    );
-    let fill = max_width.saturating_sub(line.width() + right_cols);
-    line.spans.push(Span::raw(" ".repeat(fill)));
-    line.spans
-        .push(Span::styled(right, theme.style(Token::Dim)));
+    let left = truncate_line(&Line::from(spans), design::beside(&right, max_width).max(1));
+    let right = Span::styled(right, theme.style(Token::Dim));
+    let line = Line::from(design::right_column(left.spans, right, max_width));
     truncate_line(&line, max_width)
 }

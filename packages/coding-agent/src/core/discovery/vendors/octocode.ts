@@ -1,4 +1,6 @@
-import { basename, join, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
+import { basename, join } from "node:path";
 import { globalPaths } from "../../../storage/state-paths.ts";
 import { repoKey } from "../../../utils/git-repository.ts";
 import { productDirectories, productFiles } from "./product-sources.ts";
@@ -26,8 +28,8 @@ import type { Vendor } from "./types.ts";
 const roots = (input: DiscoverInput) => productRoots(input, "octocode");
 
 /**
- * `.octocode/skills` (and the repository root's from a subdirectory), the global directory's, Octocode's legacy home
- * and shared custom skills, then the collection. Existing locations keep their precedence over the shared folder.
+ * `.octocode/skills` (and the repository root's from a subdirectory), the global directory's
+ * and shared custom skills, then the collection.
  */
 function skills(input: DiscoverInput): ConfigItem[] {
 	const project = roots(input).find((root) => root.scope === "project");
@@ -36,16 +38,22 @@ function skills(input: DiscoverInput): ConfigItem[] {
 	const env = input.env ?? process.env;
 	const home = globalPaths(env, input.home);
 	if (externalSkillsEnabled(env)) {
-		for (const dir of [join(home.home, "skills"), home.skills]) {
-			if (!globalDirs.some((existing) => resolve(existing) === resolve(dir))) globalDirs.push(dir);
+		const extraCandidates = [join(home.home, "skills"), home.skills];
+		for (const dir of extraCandidates) {
+			if (!globalDirs.some((existing) => canonicalPath(existing) === canonicalPath(dir))) globalDirs.push(dir);
 		}
 	}
+	const projectDirs = project
+		? [
+				join(project.dir, "skills"),
+
+				...collectAncestorProjectSkillDirs(input.cwd),
+			].filter((dir, idx, arr) => arr.findIndex((other) => canonicalPath(other) === canonicalPath(dir)) === idx)
+		: [];
 	return [
 		...(project
 			? skillItemsIn(
-					[join(project.dir, "skills"), ...collectAncestorProjectSkillDirs(input.cwd)].filter((dir) =>
-						withinTrust(input, dir),
-					),
+					projectDirs.filter((dir) => withinTrust(input, dir)),
 					project,
 					input,
 				)
@@ -59,13 +67,23 @@ function skills(input: DiscoverInput): ConfigItem[] {
 	];
 }
 
-/** `<home>/hooks.json`, the project's `.octocode/hooks.json`, then the hook files of the configured plugins. */
+/** Read the configured home and trusted project hook files, then plugins. */
 function hooks(input: DiscoverInput): ConfigItem[] {
+	const env = input.env ?? process.env;
+	const globalHookFiles = [globalPaths(env, input.home).hooks];
+	const repoRoot = repoKey(input.cwd).root;
+	const hooksIn = (dir: string, always: boolean) =>
+		[join(dir, ".octocode", "hooks.json")].filter((file) => always || existsSync(file));
+	const projectHookCandidates = [
+		...(canonicalPath(repoRoot) !== canonicalPath(input.cwd) ? hooksIn(input.cwd, false) : []),
+		...hooksIn(repoRoot, true),
+	].filter(
+		(file, idx, arr) =>
+			withinTrust(input, file) && arr.findIndex((other) => canonicalPath(other) === canonicalPath(file)) === idx,
+	);
 	const items = [
-		...hookFileItems([globalPaths(input.env ?? process.env, input.home).hooks], "octocode", "global", input),
-		...(listsProject(input) && withinTrust(input, repoKey(input.cwd).root)
-			? hookFileItems([join(repoKey(input.cwd).root, ".octocode", "hooks.json")], "octocode", "project", input)
-			: []),
+		...hookFileItems(globalHookFiles, "octocode", "global", input),
+		...(listsProject(input) ? hookFileItems(projectHookCandidates, "octocode", "project", input) : []),
 	];
 	for (const entry of configuredPlugins(input.plugins, () => undefined)) {
 		for (const definition of inspectPluginHooks(entry).definitions) {

@@ -1,9 +1,10 @@
 import type { FeatureContext } from "../../core/features/index.ts";
 import type { Item } from "./item.ts";
+import type { QaTrees } from "./qa-baseline.ts";
 import type { QaItemContext } from "./qa-context.ts";
 import { type CompletionReceipt, QA_OWED_PREFIX, QA_SKIPPED_PREFIX } from "./receipts.ts";
 
-/** `backlog.qa`: which items a reviewer checks before `done` completes them. */
+/** `backlog.qa`: which completions a reviewer checks. */
 export type QaMode = "important" | "all" | "off";
 
 /** What the reviewer answers, in the words of the `octocode-code-review` skill: ready, changes required, verification incomplete. */
@@ -21,8 +22,11 @@ interface QaVerdict {
 	notes?: string;
 }
 
-/** What the reviewer is given of the completion a holder reports. */
-export interface QaRequest {
+/**
+ * What the reviewer is given of the completion a holder reports. It judges what changed from `baseline` (the working tree
+ * at the claim) to `reported` (the one at `done`), not what was there before or came later.
+ */
+export interface QaRequest extends QaTrees {
 	ref: string;
 	title: string;
 	goal: string;
@@ -33,8 +37,6 @@ export interface QaRequest {
 	files: string[];
 	/** The pull request the item links, when it links one: the review then follows the pull-request skill. */
 	pullRequest?: string;
-	/** The working tree (a git tree id) when the item was claimed: the review judges what changed since, not what was there before. */
-	baseline?: string;
 	/** The item's plan, evidence, links, paths and latest notes: the reviewer cannot read the backlog itself. */
 	context?: QaItemContext;
 }
@@ -103,10 +105,8 @@ export function qaCoverage(
 	if (mode === "off") return { review: false, reason: "QA: off (backlog.qa)" };
 	if (item.type === "epic") return { review: false, reason: "QA: not required (epic)" };
 	if (mode === "all" || gap || RISKY_STATUSES.includes(verificationStatus)) return { review: true };
-	if (item.size === "quick")
-		return touchesCode(files)
-			? { review: true }
-			: { review: false, reason: "QA: not required (quick, no code changed)" };
+	if (item.size === "quick" && !touchesCode(files))
+		return { review: false, reason: "QA: not required (quick, no code changed)" };
 	if (IMPORTANT_TYPES.includes(item.type) && item.priority <= 1) return { review: true };
 	const check = STATUS_WORDS[verificationStatus] ?? verificationStatus;
 	return { review: false, reason: `QA: not required (p${item.priority} ${item.type}, ${check})` };

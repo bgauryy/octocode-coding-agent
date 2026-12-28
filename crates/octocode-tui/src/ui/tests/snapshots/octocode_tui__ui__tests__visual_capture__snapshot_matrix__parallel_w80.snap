@@ -1,0 +1,45 @@
+---
+source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
+assertion_line: 64
+expression: text
+---
+||
+|▄██▄ █▀█ █▀▀ ▀█▀ █▀█ █▀▀ █▀█ █▀▄ █▀▀|
+|▀▌▐▀ █▄█ █▄▄  █  █▄█ █▄▄ █▄█ █▄▀ ██▄|
+|v1.3.0 beta · demo-model · report issues: github.com/bgauryy/octocodecode/issues|
+| ↑ Earlier entries not shown · scroll up or alt+pageup to load earlier|
+| ● Edit crates/octocode-core-loop/src/cache_ledger.rs|
+|   ↳ Add the failing test for a cancelled, unsent request.|
+|   ⎿ +11 ▸|
+||
+| ● Bash cd packages/agent && npx vitest run test/abort-ends-turn.test.ts …  13s|
+|   ↳ Rerun only the failing files, away from the parallel compile, to separate…|
+|   … +22 chars|
+|   ⎿ exit 0 · 13 lines ▸|
+||
+| ◐ Bash git diff HEAD --stat -- packages/coding-agent/src/core | tail -30;…  2s|
+|   ↳ Find what the failing sessions have in common and whether local changes c…|
+|   … +7 chars ▸|
+||
+| ◐ Edit crates/octocode-core-loop/src/cache_ledger.rs                        2s|
+|   ↳ Ignore a request the provider never answered.|
+||
+| ◐ Bash rg -n -B4 'pub struct TokenUsage' crates/octocode-core-contracts/s…  2s|
+|   ↳ Confirm both types can be compared.|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+|╭─── ◐ Working · 3 tools (2s) ─────────────────────────────────────────────────╮|
+|│                                                                              │|
+|╰──────────────────────────────────────────────────────────── ctrl+o expand ───╯|
+| ◐ glossy-otter  Audit TUI components, sticky layout, indicators  $0.61 · 1m52s|
+| ◐ bash-5  Run the agent suite · npx vitest run                           4m21s|
+| ◐ bash-7  cargo test --release -p octocode-tui --bin octocode-tui acti…  1m25s|
+| ~/…/crates/octocode-tui ⎇ main · workspace · shift+tab         ctx 65% of 271k|
+| demo-model:medium · demo                     demo mode · 518k tok · 97% cached|

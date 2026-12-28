@@ -99,7 +99,7 @@ interface ResponseOutputMessage {
 	phase?: "commentary" | "final_answer" | null;
 	content: Array<ResponseOutputText | { type: "refusal"; refusal: string }>;
 }
-export interface ResponseReasoningItem {
+interface ResponseReasoningItem {
 	type: "reasoning";
 	id: string;
 	encrypted_content?: string | null;

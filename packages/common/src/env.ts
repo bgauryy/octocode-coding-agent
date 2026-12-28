@@ -74,7 +74,7 @@ export const DESKTOP_APPS_ENV = "OCTOCODE_DESKTOP_APPS";
 /** Disables startup network operations; `--offline` sets it for the process and its children. */
 export const OFFLINE_ENV = "OCTOCODE_OFFLINE";
 
-/** `0` turns automatic memory injection off for this process (`/memory auto off` turns it off everywhere). */
+/** `0` stops adding saved notes at a backlog claim in this process (`memory.recall` "off" does so everywhere). */
 export const MEMORY_AUTO_ENV = "OCTOCODE_MEMORY_AUTO";
 
 /**

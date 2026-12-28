@@ -1,24 +1,11 @@
-import type { Api, AssistantMessage, Model, RequestLayer, RequestTrace, Usage } from "@octocodeai/octocode-ai";
+import type { AssistantMessage, RequestLayer, RequestTrace, Usage } from "@octocodeai/octocode-ai";
 import { getBuiltinModel } from "@octocodeai/octocode-ai/providers/all";
 import { describe, expect, it } from "vitest";
 import { getPromptCacheTtlMs } from "../../src/core/cache-warmer/economics.ts";
 import { firstChangedArea, formatLayerChange } from "../../src/core/cache-warmer/first-change.ts";
 import { turnCosts } from "../../src/core/cache-warmer/turn-costs.ts";
-import { usageRecord } from "../../src/core/cache-warmer/usage-record.ts";
 import type { SessionEntry } from "../../src/core/session-manager.ts";
 import { formatSessionReport } from "../../src/octocode/shared/session-report.ts";
-
-// RFC F6's worked example: Opus 5.5 list prices per MTok.
-const opus: Model<Api> = {
-	...getBuiltinModel("anthropic", "claude-opus-5-5"),
-	baseUrl: "https://api.anthropic.com",
-	cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-};
-const gateway: Model<Api> = {
-	...opus,
-	baseUrl: "https://gateway.example.com",
-	compat: { supportsLongCacheRetention: false },
-};
 
 function usage(fields: Partial<Usage>): Usage {
 	return {
@@ -60,28 +47,6 @@ function entry(message: AssistantMessage | { role: "user"; content: string; time
 	return { type: "message", id: `e${id}`, parentId: null, timestamp: "", message };
 }
 const user = () => entry({ role: "user", content: "go", timestamp: 0 });
-
-describe("usage record", () => {
-	it("splits writes by lifetime, OpenAI 30m beside 12h, and files the unsplit rest under the resolved short tier", () => {
-		const openai = assistant(0.01, undefined, { cacheWrite: 7000, cacheWrite12h: 4000, cacheWrite30m: 3000 });
-		expect(usageRecord(openai).cacheWrite.byTtl).toEqual({ "12h": 4000, "30m": 3000 });
-		const record = usageRecord(assistant(0.02, undefined, { cacheWrite: 900, cacheWrite1h: 400, cacheRead: 5 }), opus);
-		expect(record).toMatchObject({
-			provider: "anthropic",
-			transport: "changes",
-			tier: { mechanism: "markers", short: "5m", long: "1h", controllable: true },
-			cacheRead: 5,
-			cacheWrite: { total: 900, byTtl: { "1h": 400, "5m": 500 } },
-			cost: 0.02,
-			lowerBound: false,
-		});
-		expect(usageRecord(assistant(0, undefined, { cacheWrite: 10 }), gateway).tier).toEqual({
-			mechanism: "markers",
-			short: "5m",
-			controllable: true,
-		});
-	});
-});
 
 describe("first changed area", () => {
 	const base = trace(

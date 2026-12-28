@@ -29,6 +29,9 @@ export function taskBlock(tasks: readonly BacklogTask[]): string[] {
 		: [
 				"",
 				`Steps (${tasks.length}):`,
-				...tasks.flatMap((task) => [`- ${taskLine(task, { owner: false })}${callbackNext(task)}`, ...taskWhy(task)]),
+				...tasks.flatMap((task) => [
+					`- ${taskLine(task, { owner: false })} · v${task.version}${callbackNext(task)}`,
+					...taskWhy(task),
+				]),
 			];
 }

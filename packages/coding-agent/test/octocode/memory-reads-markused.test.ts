@@ -19,7 +19,9 @@ function failingStore(error: Error = new DbWriterBusyError("writer queue full"))
 	return {
 		get: (id: number) => (id === 7 ? memory : undefined),
 		sourcesOf: () => [],
-		searchPage: () => undefined,
+		search: () => [memory],
+		mentioning: () => [],
+		belowFolders: () => [],
 		scan: () => [memory],
 		markUsed: () => Promise.reject(error),
 	} as unknown as MemoryStore;

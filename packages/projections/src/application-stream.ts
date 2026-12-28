@@ -1,6 +1,7 @@
 import {
 	appendApplicationMessage,
 	type ApplicationCursor,
+	type ApplicationEvent,
 	type ApplicationActivity,
 	type ApplicationMessage,
 	type ApplicationTool,
@@ -10,6 +11,48 @@ import {
 } from "@octocodeai/octocode-contracts";
 
 type FrameResult = "applied" | "ignored" | "resync" | "invalid";
+
+/** A run can settle without a final message. Close only its unfinished
+ * assistant rows, leaving shell and background activity independent. */
+function closeReplies(
+	messages: ApplicationMessage[],
+	event?: Extract<ApplicationEvent, { type: "run.settled" }>,
+): ApplicationMessage[] {
+	return messages.map((message) => {
+		if (message.role !== "assistant" || message.complete) return message;
+		const closed = { ...message, complete: true };
+		if (message.status && message.status !== "streaming") return closed;
+		const outcome = event?.outcome;
+		if (event?.aborted || outcome?.status === "aborted") return { ...closed, status: "aborted", stopReason: "aborted" };
+		if (outcome?.status === "failed")
+			return {
+				...closed,
+				status: "failed",
+				stopReason: "error",
+				errorMessage: message.errorMessage ?? outcome.errorMessage,
+			};
+		return { ...closed, status: "interrupted", ...(outcome?.status === "truncated" && { stopReason: "length" }) };
+	});
+}
+
+/** A reconnect can repeat an old partial alongside a live reply. Keep
+ * confirmed cancellations and allow only a live tail to resume streaming. */
+function restoredReplies(
+	messages: ApplicationMessage[],
+	live: boolean,
+	previous?: ApplicationSnapshot,
+): ApplicationMessage[] {
+	const cancelled = new Set(
+		previous?.messages.filter((m) => m.role === "assistant" && m.status === "aborted").map((m) => m.id),
+	);
+	return messages.map((message, index) => {
+		if (message.role !== "assistant") return message;
+		if (cancelled.has(message.id)) return { ...message, complete: true, status: "aborted", stopReason: "aborted" };
+		if (!message.complete && message.status === "streaming" && (!live || index !== messages.length - 1))
+			return { ...message, complete: true, status: "interrupted" };
+		return message;
+	});
+}
 
 /** A view-local projection. Losing a delta invalidates the cursor until a fresh snapshot arrives. */
 export class ApplicationStream {
@@ -24,7 +67,11 @@ export class ApplicationStream {
 			if (frame.snapshot.sessionId !== frame.cursor.sessionId) return "invalid";
 			this.snapshot = {
 				...frame.snapshot,
-				messages: [...frame.snapshot.messages],
+				messages: restoredReplies(
+					frame.snapshot.messages,
+					frame.snapshot.streaming,
+					this.snapshot?.sessionId === frame.snapshot.sessionId ? this.snapshot : undefined,
+				),
 				receipts: [...frame.snapshot.receipts],
 				...(frame.snapshot.activities
 					? retainActivities(frame.snapshot.activities, frame.snapshot.hasMoreActivities)
@@ -74,10 +121,14 @@ export class ApplicationStream {
 				break;
 			case "message.started":
 			case "message.completed": {
-				const found = next.messages.some((message) => message.id === event.message.id);
-				const messages = found
-					? next.messages.map((message) => (message.id === event.message.id ? event.message : message))
-					: [...next.messages, event.message];
+				const previous = next.messages.find((message) => message.id === event.message.id);
+				const incoming =
+					previous?.status === "aborted" && previous.role === "assistant"
+						? { ...event.message, complete: true, status: "aborted" as const, stopReason: "aborted" }
+						: event.message;
+				const messages = previous
+					? next.messages.map((message) => (message === previous ? incoming : message))
+					: [...next.messages, incoming];
 				next = { ...next, ...retainTranscript(messages, next.tools) };
 				break;
 			}
@@ -103,10 +154,17 @@ export class ApplicationStream {
 				break;
 			}
 			case "run.started":
-				next = { ...next, runId: event.runId, streaming: true };
+				next = {
+					...next,
+					runId: event.runId,
+					streaming: true,
+					messages:
+						next.runId === undefined || next.runId === event.runId ? next.messages : closeReplies(next.messages),
+				};
 				break;
 			case "run.settled":
-				next = { ...next, runId: undefined, streaming: false };
+				if (next.runId !== undefined && event.runId !== next.runId) break;
+				next = { ...next, runId: undefined, streaming: false, messages: closeReplies(next.messages, event) };
 				break;
 			case "queue.changed":
 				next = { ...next, steering: event.steering, followUp: event.followUp };
@@ -165,7 +223,7 @@ export class ApplicationStream {
 			case "session.reset":
 				next = {
 					...next,
-					messages: event.messages,
+					messages: restoredReplies(event.messages, next.streaming, next),
 					tools: event.tools,
 					errors: (event.errors ?? []).slice(-10),
 					...retainActivities(event.activities ?? [], event.hasMoreActivities),

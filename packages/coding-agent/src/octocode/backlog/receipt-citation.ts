@@ -1,7 +1,13 @@
 import { escapeRegExp as escape } from "@octocodeai/octocode-common/regexp";
 import { clip } from "../shared/text.ts";
 import type { CompletionArgument } from "./completion-key.ts";
-import { type Entry, type FreshReceipt, editsSincePassingCheck, freshPassingReceipts } from "./receipts.ts";
+import {
+	type Entry,
+	type FreshReceipt,
+	editsSincePassingCheck,
+	freshPassingReceipts,
+	receiptOfJob,
+} from "./receipts.ts";
 
 /** A `receipt` value that says why no check applies: `none: <reason>`. The completion then stays text-only. */
 const NONE = /^none\s*:\s*(\S[\s\S]*)$/i;
@@ -46,7 +52,15 @@ export function citeReceipt<C extends { receipt?: unknown; verification: Complet
 	const given = typeof completion.receipt === "string" ? completion.receipt.trim() : undefined;
 	if (given !== undefined) {
 		const none = NONE.exec(given);
-		if (!none) return { completion, notes: [] };
+		if (!none) {
+			const resolved = receiptOfJob(entries, given);
+			if (resolved)
+				return {
+					completion: { ...completion, receipt: resolved },
+					notes: [`Warning: resolved job id ${given} to receipt ${resolved}.`],
+				};
+			return { completion, notes: [] };
+		}
 		const { receipt: _none, ...rest } = completion;
 		return { completion: rest as C, notes: [`Receipt: none, by choice (${clip(none[1].trim(), 160)})`] };
 	}

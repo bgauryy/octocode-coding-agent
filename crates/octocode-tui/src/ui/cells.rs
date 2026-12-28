@@ -469,10 +469,30 @@ pub fn text_rows(layout: &CellLayout) -> RowText {
 /// the fold mark (a zero-width mark): `No matches · collapsed blocks not searched`.
 pub const FOLD_MARK: &str = "to expand)";
 
-/// Whether a row carries an expand hint (`… N lines hidden (ctrl+o to expand)`, a collapsed card's or summary's
-/// `(click to expand)`). A hint wrapped over two rows is found in the joined search corpus instead.
+/// Whether a row carries an expand hint (`… N lines hidden ▸`, a collapsed card's or summary's `(ctrl+o to expand)`) or
+/// is a hidden thinking run. A hint wrapped over two rows is found in the joined search corpus instead.
 pub fn is_fold_row(text: &str) -> bool {
-    text.contains(FOLD_MARK) || text.contains(BUDGET_MARK)
+    text.contains(FOLD_MARK)
+        || text.contains(BUDGET_MARK)
+        || ends_in_fold_mark(text)
+        || is_hidden_thought(text)
+}
+
+/// Whether a row ends in the mark of a folded card.
+pub fn ends_in_fold_mark(text: &str) -> bool {
+    text.trim_end()
+        .strip_suffix(notice::fold_mark())
+        .is_some_and(|before| before.ends_with(' '))
+}
+
+/// Whether a row is the header of a hidden thinking run (`▸ ∴ Thought for 3s`).
+pub fn is_hidden_thought(text: &str) -> bool {
+    let mut words = text.split_whitespace();
+    words.next() == Some(crate::theme::glyphs::set().collapsed)
+        && words.next().is_some()
+        && words
+            .next()
+            .is_some_and(|word| word.starts_with("Thought") || word.starts_with("Thinking"))
 }
 
 /// The text a body clipped to the per-frame budget ends its notice in: the clipped part is not laid out, so search
@@ -489,6 +509,10 @@ mod tests {
         assert!(is_fold_row(
             " [compaction] summary (ctrl+o or click to expand)"
         ));
+        assert!(is_fold_row("   ⎿ 42 passed ▸   "));
+        assert!(is_fold_row(" ▸ ∴ Thought for 3s · 4 lines"));
+        assert!(!is_fold_row(" ▾ ∴ Thought for 3s"));
+        assert!(!is_fold_row("File ▸ Open"));
         assert!(!is_fold_row("plain text about expanding"));
         assert!(is_fold_row(
             "… +12 later lines (3 KiB) omitted for frame budget"

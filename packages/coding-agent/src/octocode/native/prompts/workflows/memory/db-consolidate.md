@@ -5,7 +5,7 @@ Choose operations, in order of value, only when the notes show they are needed:
 - `supersede`: a newer note makes an older one false or obsolete: `old` and `by` ids and the reason. Use it only when the newer note explicitly contradicts or replaces the older one; never on a hunch.
 - `promote`: a candidate is a durable rule backed by other notes or repeated evidence: its id and the `evidence` (what shows it holds beyond one task). A candidate about one task's details stays out.
 - `split`: a note listed under "Long notes" covers several unrelated topics: its `id` and 2 to 4 `parts`, each with one topic (title, short body, optional keywords). The original is archived, not deleted. A long note about one topic stays whole.
-- `add`: a new note (scope `project` or `workspace`, kind, title, body, optional keywords) only when a cluster implies a durable fact no note states.
+- `add`: a new note (scope `project` or `workspace`, kind (one of {{kinds}}), title, body, optional keywords) only when a cluster implies a durable fact no note states.
 - `noop`: nothing to change. This is a good answer when the notes are already clean.
 
 Every note you write holds one topic and a short body (a few sentences, under {{longBody}} characters): one fact, rule or decision, with its reason. Several topics are several notes.

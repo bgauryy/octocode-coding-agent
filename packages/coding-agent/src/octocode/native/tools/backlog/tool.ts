@@ -12,15 +12,15 @@ import { backlogRenderers } from "../../../backlog/tool-render.ts";
 import { endedSignal } from "../../../backlog/ended-signal.ts";
 import { runBacklog } from "../../../backlog/tool-run.ts";
 import { AUDIT_SHOWN } from "../../../backlog/audit-text.ts";
-import { type CompletionGate, completionInfo } from "../../../backlog/completion-gate.ts";
+import { type CompletionGate, completionInfo, type FinishItem } from "../../../backlog/completion-gate.ts";
 import { doneRefusal, type Holdings } from "../../../backlog/done-guard.ts";
-import { dropBaseline, recordBaseline } from "../../../backlog/qa-baseline.ts";
-import { reviewBeforeDone } from "../../../backlog/qa-run.ts";
+import * as doneReview from "../../../backlog/done-review.ts";
+import { recordBaseline } from "../../../backlog/qa-baseline.ts";
 import { startReviews } from "../../../backlog/qa-prefetch.ts";
 import { announceDone } from "../../../backlog/done-signal.ts";
 import { citeReceipt } from "../../../backlog/receipt-citation.ts";
-import { doneReply, type EpicProgress } from "../../../backlog/done-reply.ts";
-import type { QaReview, QaReviewer } from "../../../backlog/qa-gate.ts";
+import { doneReply, epicProgress } from "../../../backlog/done-reply.ts";
+import type { QaReview } from "../../../backlog/qa-gate.ts";
 import { completeStep } from "../../../backlog/tool-step.ts";
 import { SETTINGS_DEFAULTS } from "../../../../core/settings-defaults.ts";
 import {
@@ -101,29 +101,31 @@ function progressTo(onUpdate: Parameters<ToolDefinition["execute"]>[3]): ((text:
 	return onUpdate && ((text) => onUpdate({ content: [{ type: "text", text }], details: {} }));
 }
 
-/** `backlog`: the operations every task runs on the item it works on. Planning and triage are `backlogPlan`'s (`plan-tool.ts`). */
+/**
+ * `backlog`: the operations every task runs on the item it works on. Planning and triage are `backlogPlan`'s, which gets
+ * the returned `done` for an item it records as finished.
+ */
 export function registerBacklogTool(
 	api: FeatureSetup,
-	options: BacklogOptions & {
-		changed?: (ctx: FeatureContext) => void;
-		completing?: CompletionGate;
-		/** What this session still runs: `done` is refused while it runs or holds anything for the item. */
-		holdings?: Holdings;
-		/** Reviews an important item's completion before `done` writes it (`backlog.qa`); a session without it completes as the hooks allow. */
-		review?: QaReviewer;
-	},
-): void {
+	options: BacklogOptions &
+		doneReview.Reviewers & {
+			changed?: (ctx: FeatureContext) => void;
+			completing?: CompletionGate;
+			/** What this session still runs: `done` is refused while it runs or holds anything for the item. */
+			holdings?: Holdings;
+		},
+): FinishItem {
 	const subagent = options.isSubagent;
 	const { ops, ...prompt } = backlogPrompt(subagent);
 	const parameters = Type.Object(
 		{
 			op: StringEnum(OPS, { description: ops }),
-			id: Type.Optional(Type.String({ description: "get: B12/T12 or many; step: T12" })),
-			note: Type.Optional(Type.String({ description: "step: evidence" })),
+			id: Type.Optional(Type.String({ description: "B12/T12; get: many" })),
+			note: Type.Optional(Type.String({ description: "evidence" })),
 			...stepFields,
 			why: Type.Optional(Type.String({ description: "claim: if unset" })),
 			goal: Type.Optional(Type.String({ description: "claim: checkable" })),
-			completion: completionField("done: the result"),
+			completion: completionField("done: result"),
 			close: Type.Optional(closeField),
 			...backlogReadFields,
 			version: backlogVersionField,
@@ -132,7 +134,7 @@ export function registerBacklogTool(
 				Type.Unsafe<Record<string, unknown>[]>({
 					type: "array",
 					items: { type: "object" },
-					description: "Batch: single-write entries (no op)",
+					description: "Batch entries",
 				}),
 			),
 		},
@@ -168,6 +170,21 @@ export function registerBacklogTool(
 				// `reason` is every native call's purpose (`shared/reason.ts`), never the item's why.
 				const { reason: _reason, ...args } = parseJsonStrings(params as Params & { reason?: string });
 				const op = args.op;
+				const loose = args as Record<string, unknown>;
+				let mapped: string | undefined;
+				// `verify` is a bash field models carry over: on a done with a completion lacking verification it is that field.
+				if (op === "done" && typeof loose.verify === "string") {
+					const completion = loose.completion;
+					if (
+						completion &&
+						typeof completion === "object" &&
+						(completion as Record<string, unknown>).verification === undefined
+					) {
+						loose.completion = { ...completion, verification: loose.verify };
+						delete loose.verify;
+						mapped = "Warning: mapped top-level verify to completion.verification.";
+					}
+				}
 				const given = Object.keys(args).filter((key) => key !== "op" && args[key as keyof Params] !== undefined);
 				const unknown = given.filter((key) => !Object.hasOwn(accepted.properties, key));
 				if (unknown.length)
@@ -189,6 +206,7 @@ export function registerBacklogTool(
 									options.review,
 									ctx,
 									signal,
+									(item) => doneReview.doneWaits(options, item, ctx),
 								)
 							: undefined;
 					try {
@@ -244,15 +262,18 @@ export function registerBacklogTool(
 				}
 				const result = await write(args, op, ctx, signal, { progress: progressTo(onUpdate) });
 				options.changed?.(ctx);
-				return result;
+				return mapped ? withText(result, mapped) : result;
 			},
 			...backlogRenderers("Backlog"),
 		}),
 	);
+	return async (id, completion, ctx, signal) =>
+		(await write({ op: "done", id, completion }, "done", ctx, signal)).content[0]?.text ?? "";
 
 	/**
 	 * One write: the done guard, git's merge check and a rehearsal of the store write (its own refusals), then the
-	 * TaskCompleted hooks and the QA review, then the store write, alone in its transaction.
+	 * TaskCompleted hooks and the QA review (or its start, when it runs in the background), then the store write, alone in
+	 * its transaction.
 	 */
 	async function write(
 		call: Params,
@@ -262,10 +283,8 @@ export function registerBacklogTool(
 		run: EntryRun = {},
 	) {
 		let args = call;
-		/** The QA note recorded with the completion, when a review ran or was skipped. */
-		let qa: string | undefined;
-		/** Why no review ran, for the done reply: the gate's reason, or that this session runs none. */
-		let qaReason = "QA: no reviewer in this session";
+		/** The outcome of the QA step of a done, when it ran. */
+		let qa: Awaited<ReturnType<typeof doneReview.reviewStep>> | undefined;
 		/** The isolated-change refs git found merged, checked before (never inside) the write's transaction. */
 		let merged: readonly string[] | undefined;
 		/** What the done reply says of the receipt it attached, or of the checks it could not name. */
@@ -299,15 +318,11 @@ export function registerBacklogTool(
 					);
 				const reviewing = () =>
 					run.progress?.(`reviewing ${item.ref}${run.place ? ` (${run.place.n} of ${run.place.of})` : ""}…`);
-				const reviewed =
-					op === "done" && options.review
-						? await reviewBeforeDone(backlog, item, args.completion, qaMode(), options.review, ctx, signal, {
-								started: run.started,
-								reviewing,
-							})
-						: undefined;
-				if (reviewed && "note" in reviewed) qa = reviewed.note;
-				else if (reviewed) qaReason = reviewed.reason;
+				if (op === "done")
+					qa = await doneReview.reviewStep(backlog, item, args.completion, qaMode(), options, ctx, signal, {
+						started: run.started,
+						reviewing,
+					});
 			}
 		}
 		// A done on an item already done changes nothing, so it is not announced (no second compaction at the boundary).
@@ -318,30 +333,23 @@ export function registerBacklogTool(
 		const written = await oneWrite(async () => {
 			signal?.throwIfAborted();
 			const backlog = await openBacklogWhenReady(ctx, options, signal);
-			// The version was checked by the rehearsal just before the review, which can run for minutes and whose own
-			// notes move it: the write follows the item as it is now, so a paid review is not wasted on a stale refusal.
-			const now = qa && args.id && args.version !== undefined ? backlog.store.get(args.id)?.version : undefined;
+			// `work` resolves a stale `args.version` inside the write: non-conflicting note bumps advance with a warning,
+			// while a goal/state change during the review is refused without losing the caller's requested version.
 			const given = {
 				...args,
-				...(qa ? { note: [args.note, qa].filter(Boolean).join("\n\n") } : {}),
-				...(now === undefined ? {} : { version: now }),
+				...(qa?.note ? { note: [args.note, qa.note].filter(Boolean).join("\n\n") } : {}),
 			};
 			return backlog.store.transactionWhenReady(() => work(backlog, given, op, merged), signal);
 		});
-		// The baseline QA later judges the item's own changes against: taken at the claim, dropped when the item ends.
+		// The trees QA compares: one taken at the claim, one at `done` while the review is owed, dropped when none is needed.
 		if (op === "claim" && args.id) await recordBaseline(ctx.cwd, args.id);
-		else if ((op === "done" || op === "close") && args.id) await dropBaseline(ctx.cwd, args.id);
+		else if (qa?.later) await qa.later.start();
+		else if ((op === "done" || op === "close") && args.id && !wasDone)
+			await doneReview.settleTrees(await openBacklogWhenReady(ctx, options, signal), args.id, ctx.cwd);
 		// Compute epic progress once for both the signal and the reply.
 		const done = op === "done" && args.completion !== undefined;
-		let epic: EpicProgress | undefined;
-		if (done && args.id) {
-			const b = await openBacklogWhenReady(ctx, options, signal);
-			const item = b.store.get(args.id);
-			if (item?.parentId) {
-				const siblings = b.store.list({ parentId: item.parentId }).items;
-				epic = { epic: item.parentId, done: siblings.filter((s) => s.state === "done").length, total: siblings.length };
-			}
-		}
+		const epic =
+			done && args.id ? epicProgress((await openBacklogWhenReady(ctx, options, signal)).store, args.id) : undefined;
 		if (op === "done" && args.id && args.completion !== undefined && !wasDone)
 			announceDone(api, await openBacklogWhenReady(ctx, options, signal), args.id, args.completion, epic);
 		// A done tells what was finished: the summary, how it was verified and the QA outcome.
@@ -349,7 +357,16 @@ export function registerBacklogTool(
 			done && args.id ? (await openBacklogWhenReady(ctx, options, signal)).store.get(args.id) : undefined;
 		// A quick item is small by its coordinator's word: its done reply skips the signature rates.
 		const rates = finished && finished.size !== "quick" && (await signatureRates(finished, ctx.cwd, signal));
-		const reply = [done ? [doneReply(args.completion, qa ?? qaReason, epic), ...receiptNotes].join("\n") : qa, rates]
+		const released =
+			finished &&
+			!wasDone &&
+			doneReview.freeReservations(await openBacklogWhenReady(ctx, options, signal), finished, options.holdings);
+		const reply = [
+			done &&
+				[doneReply(args.completion, qa?.note ?? qa?.reason ?? doneReview.NO_REVIEW, epic), ...receiptNotes].join("\n"),
+			released,
+			rates,
+		]
 			.filter(Boolean)
 			.join("\n");
 		return reply ? withText(written, reply) : written;

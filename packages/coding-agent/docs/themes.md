@@ -133,7 +133,7 @@ Theme colors describe interface roles rather than individual components. Use the
 
 | Area                     | Color names                                                                              |
 | ------------------------ | ---------------------------------------------------------------------------------------- |
-| General interface        | `accent`, `border*`, `text`, `muted`, `dim`, `success`, `error`, `warning`               |
+| General interface        | `accent`, `border*`, `text`, `muted`, `dim`, `success`, `error`, `warning`, `running`    |
 | Selection and fullscreen | `selectedBg`, `searchMatch*`, `scrollbar*`                                               |
 | Messages                 | `userMessage*`, `customMessage*`, `thinkingText`                                         |
 | Tool execution           | `toolPendingBg`, `toolSuccessBg`, `toolErrorBg`, `toolTitle`, `toolOutput`, `toolReason` |
@@ -145,10 +145,11 @@ Theme colors describe interface roles rather than individual components. Use the
 
 The schema is the format reference. The built-in themes provide complete values that you can copy and adjust.
 
-Six colors are optional and inherit another color when omitted:
+Seven colors are optional and inherit another color when omitted:
 
 | Optional color    | Fallback        |
 | ----------------- | --------------- |
+| `running`         | `accent`        |
 | `scrollbarTrack`  | `muted`         |
 | `scrollbarThumb`  | `text`          |
 | `searchMatchBg`   | `selectedBg`    |

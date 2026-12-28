@@ -3,7 +3,7 @@ import { parseCommandArgs } from "../../core/prompt-templates.ts";
 import { hintText, interruptKey } from "../../theme/theme-tui-helpers.ts";
 import { type Subcommand, type Subcommands, say } from "../shared/commands.ts";
 import { isStaleSessionError } from "../shared/util.ts";
-import { completeCliArgs, isCliCommand } from "./help.ts";
+import { completeCliArgsNonBlocking, isCliCommand } from "./help.ts";
 import { GITHUB_LOGIN_NOTICE, githubLoginMissing } from "./login-check.ts";
 import { resolveOctocodeCli } from "./resolve.ts";
 import { captureCli, ownsTerminal, runCliInTerminal } from "./run.ts";
@@ -72,7 +72,7 @@ export const createOctocodeCommand = (
 	description: "Run the Octocode research CLI",
 	argumentHint: "[octocode arguments]",
 	dialog: "interaction",
-	complete: completeCliArgs,
+	complete: completeCliArgsNonBlocking,
 	handler: async (args, ctx) => {
 		const cli = resolveOctocodeCli();
 		if (!cli) return say(ctx, MISSING, "warning");

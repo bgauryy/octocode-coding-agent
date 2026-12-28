@@ -84,7 +84,29 @@ describe("octocode-agent via gateway", () => {
 		const { gw } = await drive([{ text: "ok" }], "hi");
 		const listed = parseSkillListing(skillToolDescription(gw.trace.requests[0].raw)).map((s) => s.name);
 		expect(listed.length).toBeGreaterThan(0);
+		// A core skill sits in a `root:` group, listed by folder name: a parser that skips such a group fails here.
+		expect(listed).toContain("octocode-local-research");
+		expect(listed.filter((name) => !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name))).toEqual([]);
 		expect(listed.filter((name) => !PROMPTS[name])).toEqual([]);
+	});
+
+	it("parseSkillListing reads rooted groups by folder name and unrooted groups by path", () => {
+		const text = [
+			"Skills, as `path: description`:",
+			"<core_skills>",
+			"root: /pkg/skills",
+			"alpha: Does a.",
+			"beta-two: Does b: with a colon.",
+			"</core_skills>",
+			"<workspace_skills>",
+			"/ws/.octocode/skills/gamma/SKILL.md: Does c.",
+			"</workspace_skills>",
+		].join("\n");
+		expect(parseSkillListing(text)).toEqual([
+			{ name: "alpha", description: "Does a." },
+			{ name: "beta-two", description: "Does b: with a colon." },
+			{ name: "gamma", description: "Does c." },
+		]);
 	});
 
 	it("an unknown tool call gets an error result and the run still finishes", async (ctx) => {

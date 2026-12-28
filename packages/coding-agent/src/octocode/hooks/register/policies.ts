@@ -9,6 +9,8 @@ import {
 	userPromptSubmitPolicy,
 } from "./events.ts";
 import { notificationPolicy, preMessageSendPolicy } from "./messages.ts";
+import { configChangePolicy } from "./config-change.ts";
+import { permissionDeniedPolicy } from "./permission-denied.ts";
 import { pathChangedPolicy } from "./path-changed.ts";
 import { permissionRequestPolicy } from "./permission-request.ts";
 import { postToolUsePolicy } from "./post-tool-use.ts";
@@ -18,9 +20,11 @@ import { stopPolicy } from "./stop.ts";
 import { subagentStartPolicy } from "./subagent.ts";
 
 const POLICIES: Partial<Record<HookEvent, EventPolicy>> = {
+	ConfigChange: configChangePolicy,
 	Interrupt: interruptPolicy,
 	Notification: notificationPolicy,
 	PathChanged: pathChangedPolicy,
+	PermissionDenied: permissionDeniedPolicy,
 	PermissionRequest: permissionRequestPolicy,
 	PostCompact: postCompactPolicy,
 	PostToolBatch: postToolBatchPolicy,

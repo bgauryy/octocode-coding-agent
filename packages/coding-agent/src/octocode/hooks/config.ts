@@ -1,6 +1,7 @@
 import { HOOK_EVENTS } from "./catalog.ts";
 import type { HookSource, HookHandler, HookConfig } from "./contracts.ts";
 import { applyHttpPolicy, type HttpPolicySource } from "./http.ts";
+import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
 import fs from "node:fs";
 import { parseConfigDocument } from "../../utils/config-document.ts";
 import { pluginContext } from "../../core/plugin-context.ts";
@@ -64,20 +65,22 @@ function hookSourcesFromDiscovery(
 		agentDir: globalPaths(process.env, home).home,
 		home,
 		projectTrusted,
-		piRoots: [],
 		toggles,
 	});
 	return (
 		configDiscovery
 			.discover("hook", input)
-			// A switched-off Claude or Codex file is still read: its handlers answer to narrower keys (`applyHookToggles`).
+			// A switched-off Claude, Codex or Pi JSON hook file is still read: its handlers answer to narrower keys (`applyHookToggles`).
 			.filter(
 				(item) => (item.loaded || item.provenance.notLoaded === "switched-off") && item.provenance.origin !== "plugin",
 			)
 			.map((item) => ({
 				source: {
 					path: item.provenance.path,
-					dialect: item.provenance.origin as HookSource["dialect"],
+					dialect:
+						item.provenance.origin === "claude" || item.provenance.origin === "codex"
+							? item.provenance.origin
+							: "octocode",
 					scope: item.provenance.scope === "project" ? "project" : "user",
 				},
 				off: item.provenance.notLoaded === "switched-off",
@@ -105,8 +108,9 @@ export function loadHooks(
 	const seen = new Set<string>();
 	for (const { source: origin, off } of hookSourcesFromDiscovery(cwd, projectTrusted, home, errors, options.toggles)) {
 		const file = origin.path;
-		if (seen.has(file)) continue;
-		seen.add(file);
+		const key = canonicalPath(file);
+		if (seen.has(key)) continue;
+		seen.add(key);
 		let text: string;
 		try {
 			text = fs.readFileSync(file, "utf8");

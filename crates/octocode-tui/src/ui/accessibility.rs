@@ -183,6 +183,9 @@ pub fn keyboard_route(target: &Target) -> Route {
             (super::footer::target::OWNER, super::footer::target::BACKLOG) => {
                 Route::Slash("/backlog")
             }
+            (super::footer::target::OWNER, super::footer::target::PERMISSION) => {
+                Route::Keys(&[cmd::PERMISSION_CYCLE])
+            }
             _ => Route::Missing,
         },
     }
@@ -822,7 +825,7 @@ mod tests {
         let mut rig = Rig::new(plain, 120, 12);
         rig.draw();
         assert!(
-            rig.screen().contains("ctx ▰"),
+            rig.screen().contains("ctx 34%"),
             "the gauge draws without a reader\n{}",
             rig.screen()
         );

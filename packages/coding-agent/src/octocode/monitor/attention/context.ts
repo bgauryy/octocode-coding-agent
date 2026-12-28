@@ -54,8 +54,17 @@ const COMPACT_HINT_BAND = 0.9;
 const compactHintDue = (band: number, tokens: number, limit: number, window: number): boolean =>
 	band >= COMPACT_HINT_BAND && tokens > limit - prewarmLeadTokens(window);
 
+/** From this band on, a session with the backlog is told to file unfinished parts: the turns that hold them go soon. */
+const FILE_HINT_BAND = 0.75;
+
 /** Octocode always compacts automatically at the limit (`getCompactionEnabled`). */
-export function contextNoticeText(tokens: number, limit: number, window: number, compactHint = false): string {
+export function contextNoticeText(
+	tokens: number,
+	limit: number,
+	window: number,
+	compactHint = false,
+	fileHint = false,
+): string {
 	const left = Math.max(0, limit - tokens);
 	const percent = Math.round((tokens / limit) * 100);
 	return renderPrompt("notices/monitor/context-usage.md", {
@@ -65,6 +74,7 @@ export function contextNoticeText(tokens: number, limit: number, window: number,
 		left: kilo(left),
 		window: kilo(window),
 		compactHint,
+		fileHint,
 	});
 }
 
@@ -105,6 +115,7 @@ export function noticeContextUsage(
 	compactTool = false,
 	compactionId?: string,
 	bands: readonly number[] = MONITOR_DEFAULTS.contextBands,
+	backlogTool = false,
 ): Promise<boolean> | undefined {
 	const model = ctx.model;
 	const usage = ctx.getContextUsage();
@@ -124,7 +135,7 @@ export function noticeContextUsage(
 		{ rule: "context", value: Math.round((tokens / limit) * 100), threshold: Math.round(band * 100) },
 		{
 			customType: CONTEXT_NOTICE_TYPE,
-			content: contextNoticeText(tokens, limit, window, hint),
+			content: contextNoticeText(tokens, limit, window, hint, backlogTool && band >= FILE_HINT_BAND),
 			details: { band, tokens, limit, compactHint: hint, compactionId: compactionId ?? null },
 		},
 		{ how: "note" },

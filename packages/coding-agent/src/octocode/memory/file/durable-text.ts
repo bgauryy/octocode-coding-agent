@@ -1,4 +1,4 @@
-import { normalizeTitle } from "../query.ts";
+import { normalizeTitle, stem, terms } from "../query.ts";
 
 /**
  * Which extracted bullets are worth queueing as memory candidates: a whole sentence that states a decision, a standing
@@ -60,6 +60,23 @@ export function lessonWords(text: string): Set<string> {
 			.filter((word) => word && !FILLER.has(word)),
 	);
 }
+
+/** Meaningful words a rewrite must share with each line it replaces; a line with fewer must keep them all. */
+const MIN_KEPT_WORDS = 2;
+
+/** Whether `text` still speaks of what `line` says: a shorter or combined line does, a placeholder or another rule does not. */
+export function keepsSubject(text: string, line: string): boolean {
+	const kept = new Set(terms(text).map(stem));
+	const said = new Set(terms(line).map(stem));
+	return [...said].filter((word) => kept.has(word)).length >= Math.min(MIN_KEPT_WORDS, said.size);
+}
+
+/** A word that forbids: without it a rule says the opposite. `without` and `unless` only qualify (`Always push without asking`). */
+const FORBIDS = /\b(?:never|not|no|none|nor|cannot|avoid|refuse[sd]?|\w+n['’]t)\b/i;
+
+/** Whether `text` forbids something exactly when one of `lines` does. A rule turned round another way still passes. */
+export const keepsProhibition = (text: string, lines: readonly string[]): boolean =>
+	FORBIDS.test(text) === lines.some((line) => FORBIDS.test(line));
 
 /** Whether two lessons share most of their meaningful words (Jaccard overlap of at least 0.7). */
 export function sameLesson(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {

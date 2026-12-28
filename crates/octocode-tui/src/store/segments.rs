@@ -31,7 +31,9 @@ fn draws(block: &ContentBlock) -> bool {
     match block {
         ContentBlock::ToolCall(_) => false,
         ContentBlock::Text(text) => !text.text.trim().is_empty(),
-        ContentBlock::Thinking(thought) => !thought.text.trim().is_empty(),
+        ContentBlock::Thinking(thought) => {
+            thought.redacted != Some(true) && !thought.text.trim().is_empty()
+        }
         _ => true,
     }
 }
@@ -119,8 +121,8 @@ pub fn plan(message: &Message) -> Vec<SegmentPlan> {
         .map(|(index, (call_id, range))| SegmentPlan {
             segment_id: segment_id(&message.id, &call_id),
             call_id,
+            is_last: index == last && range.end == content.len(),
             range,
-            is_last: index == last,
         })
         .collect()
 }

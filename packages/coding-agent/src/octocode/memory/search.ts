@@ -76,7 +76,7 @@ export function searchMemories(
 	if (pathTokens.length > 0) {
 		for (const hit of withSources) {
 			if (anchorIds.has(hit.id)) continue;
-			if (anchorMatchesQueryPaths(hit.sources ?? [], pathTokens)) anchorIds.add(hit.id);
+			if (hit.scope !== "global" && anchorMatchesQueryPaths(hit.sources ?? [], pathTokens)) anchorIds.add(hit.id);
 			else if (hit.score > bestUnanchored) bestUnanchored = hit.score;
 		}
 	}
@@ -128,36 +128,6 @@ export function documentFrequencies(
 		}
 	}
 	return new Map(words.map((word, i) => [word, counts.get(wanted[i])!]));
-}
-
-/** One page of ranked matches from the full-text index for the `memory` tool; undefined when the database has none. */
-export function searchMemoryPage(
-	agentDb: AgentDb,
-	context: memories.MemoryContext,
-	query: string,
-	page: { scope: ScopeFilter; offset: number; limit: number },
-): MemoryHit[] | undefined {
-	if (!agentDb.fts) return undefined;
-	const match = ftsQuery(query);
-	const pathTokens = extractQueryPathTokens(query);
-	if (!match && pathTokens.length === 0) return [];
-	if (pathTokens.length === 0) {
-		const rows = memories
-			.searchFts(agentDb.db, context, match!, page.scope, new Set(), page.limit, page.offset, {
-				recalls: IGNORED_RECALLS,
-				factor: IGNORED_DISCOUNT,
-			})
-			.map((row) => ({ ...toMemory(row), score: -Number(row.bm25_score) }));
-		return attachSources(agentDb, rows);
-	}
-	const windowLimit = page.offset + page.limit;
-	const ranked = searchMemories(agentDb, context, query, {
-		scope: page.scope,
-		limit: windowLimit,
-		exclude: new Set(),
-		now: Date.now(),
-	});
-	return ranked.slice(page.offset, page.offset + page.limit);
 }
 
 /** BM25-like without FTS5: per-column weights (5/3/1) times each term's inverse document frequency; `words` are stems. */

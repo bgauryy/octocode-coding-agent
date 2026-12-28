@@ -135,6 +135,7 @@ export interface SessionPublic {
 	readonly isStreaming: boolean;
 	readonly isIdle: boolean;
 	readonly isCompacting: boolean;
+	readonly isManualCompactionRunning: boolean;
 	readonly systemPrompt: string;
 	readonly pendingMessageCount: number;
 	getActiveToolNames(): string[];

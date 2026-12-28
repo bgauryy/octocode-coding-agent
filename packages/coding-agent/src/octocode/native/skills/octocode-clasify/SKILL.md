@@ -20,11 +20,11 @@ Use it when the question is a determinable fact about the text (does this log sh
 
 ## Ask
 
-| Type     | Question shape                                         | Reading                                                                   |
-| -------- | ------------------------------------------------------ | ------------------------------------------------------------------------- |
-| `noul`   | One observable yes/no naming the action and the object | Probability of yes; 0.5 and above counts as yes. Low is not proof of no   |
-| `choice` | `criteria`: 2-255 labels, with `unknown`               | The most confident label; use `unknown` for absence, never a "none" label |
-| `score`  | `criteria`: 2-10 ordered levels from 0                 | Expected level, possibly fractional                                       |
+| Type     | Question shape                                         | Reading                                                                                                      |
+| -------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `noul`   | One observable yes/no naming the action and the object | Probability of yes: 0.7 and above is yes, below 0.3 is no, between is uncertain. Low is not proof of absence |
+| `choice` | `criteria`: 2-255 labels, with `unknown`               | The most confident label; use `unknown` for absence, never a "none" label                                    |
+| `score`  | `criteria`: 2-10 ordered levels from 0                 | Expected level, possibly fractional                                                                          |
 
 Each question stands alone: the provider sees no conversation and no sibling answers, so put the context and the near misses to exclude in the `instructions`. Several questions about one source go in one call; name the deciding mechanism, and separate implementation from declaration or reporting.
 

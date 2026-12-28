@@ -1,6 +1,6 @@
 import type { ProviderOptions } from "@ai-sdk/provider-utils";
 import type { ToolChoice, ToolSet } from "ai";
-import type { TranscriptContext } from "../../types.ts";
+import type { AssistantMessage, TranscriptContext } from "../../types.ts";
 import type { ResponsesModel } from "./responses-model.ts";
 import { responsesMessages } from "./responses-messages.ts";
 import { responsesRich } from "./responses-rich.ts";
@@ -28,13 +28,43 @@ export function responsesMapping(
 	// event's own status is kept: `completed`, or `incomplete.<reason>`.
 	let terminalStatus: string | undefined;
 	const reasoningSignatures = new Map<string, string>();
+	// A namespace can arrive only on `output_item.done`; the SDK's tool-call part does not carry it.
+	const namespaces = new Map<string, string>();
+	// Tool calls added but not yet finished by `output_item.done`: their arguments may be cut off.
+	const openCalls = new Map<string, string>();
+	const applyNamespaces = (output: AssistantMessage) => {
+		for (const block of output.content) {
+			const namespace = block.type === "toolCall" ? namespaces.get(block.id) : undefined;
+			if (block.type === "toolCall" && namespace !== undefined) block.namespace = namespace;
+		}
+	};
 	const rich = responsesRich(context);
+	const trackToolCalls = (raw: unknown) => {
+		const event = raw as {
+			type?: string;
+			item?: { type?: string; id?: string; call_id?: string; name?: string; namespace?: string };
+		};
+		const item = event.item;
+		if (!item || (item.type !== "function_call" && item.type !== "custom_tool_call")) return;
+		const id = `${item.call_id}|${item.id}`;
+		if (event.type === "response.output_item.added") openCalls.set(id, item.name ?? "");
+		else if (event.type === "response.output_item.done") {
+			openCalls.delete(id);
+			if (item.namespace !== undefined) namespaces.set(id, item.namespace);
+		}
+	};
 	const onPart: NonNullable<SdkMapping["onPart"]> = (part, output, stream) => {
+		if (part.type === "raw") trackToolCalls(part.rawValue);
 		if (rich(part, output, stream)) return true;
 		if (part.type === "raw") {
 			const event = part.rawValue as {
 				type?: string;
-				response?: { id?: string; status?: string; incomplete_details?: { reason?: string } | null };
+				response?: {
+					id?: string;
+					status?: string;
+					incomplete_details?: { reason?: string } | null;
+					output?: { type?: string; id?: string; encrypted_content?: string | null }[];
+				};
 				item?: {
 					type?: string;
 					id?: string;
@@ -46,6 +76,16 @@ export function responsesMapping(
 			if ((event.type === "response.completed" || event.type === "response.incomplete") && event.response?.status) {
 				const reason = event.response.incomplete_details?.reason;
 				terminalStatus = reason ? `${event.response.status}.${reason}` : event.response.status;
+			}
+			if (event.type === "response.completed" || event.type === "response.incomplete") {
+				// A reasoning item whose `output_item.done` omitted encrypted_content gets it from the final response.
+				for (const item of event.response?.output ?? []) {
+					const known = item.type === "reasoning" && item.id ? reasoningSignatures.get(item.id) : undefined;
+					if (!item.id || !known || !item.encrypted_content) continue;
+					const parsed = JSON.parse(known) as { encrypted_content?: string | null };
+					if (!parsed.encrypted_content)
+						reasoningSignatures.set(item.id, JSON.stringify({ ...parsed, encrypted_content: item.encrypted_content }));
+				}
 			}
 			if (event.type === "response.output_item.done" && event.item?.type === "reasoning" && event.item.id) {
 				const item = event.item;
@@ -98,6 +138,13 @@ export function responsesMapping(
 			return true;
 		}
 		if (part.type !== "finish") return false;
+		// The agent runs every tool call of the final message: refuse calls whose output_item.done never arrived,
+		// e.g. a non-compliant server that sent arguments without closing the item.
+		if (terminalStatus === "completed" && openCalls.size > 0) {
+			const [id, name] = [...openCalls.entries()][0];
+			throw new Error(`OpenAI Responses stream completed with an unfinished tool call: ${name} (${id})`);
+		}
+		applyNamespaces(output);
 		for (const block of output.content) {
 			if (block.type !== "thinking" || !block.thinkingSignature) continue;
 			const id = (JSON.parse(block.thinkingSignature) as { id?: string }).id;

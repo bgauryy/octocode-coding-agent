@@ -8,22 +8,13 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use serde::Deserialize;
 
+use crate::protocol::display::rich::Align;
 use crate::text::str_width;
 use crate::text::wrap::wrap_text;
 use crate::theme::Token;
 use crate::ui::component::Ctx;
 use crate::ui::design::space;
 use crate::ui::widgets::table::level_fill;
-
-/// Column alignment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Align {
-    #[default]
-    Left,
-    Center,
-    Right,
-}
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]

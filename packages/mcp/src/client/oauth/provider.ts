@@ -10,7 +10,7 @@ import type {
 
 export interface McpOAuthState {
 	serverUrl: string;
-	clientInformation?: OAuthClientInformationMixed;
+	clientId?: string;
 	tokens?: OAuthTokens;
 	/** When the access token expires, in milliseconds since the epoch, from `expires_in` at the time it was saved. */
 	tokensExpireAt?: number;
@@ -90,13 +90,8 @@ export class McpOAuthProvider implements OAuthClientProvider {
 		return state;
 	}
 
-	async clientInformation(): Promise<OAuthClientInformationMixed | undefined> {
-		return this.configuredClient ?? (await this.load()).clientInformation;
-	}
-
-	async saveClientInformation(information: OAuthClientInformationMixed): Promise<void> {
-		if (this.configuredClient) return;
-		await this.update((value) => ({ ...value, clientInformation: information }));
+	clientInformation(): OAuthClientInformationMixed | undefined {
+		return this.configuredClient;
 	}
 
 	async tokens(): Promise<OAuthTokens | undefined> {
@@ -106,7 +101,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
 	async saveTokens(tokens: OAuthTokens): Promise<void> {
 		const expiresAt = tokens.expires_in === undefined ? undefined : Date.now() + tokens.expires_in * 1000;
 		await this.update((value) => {
-			const next: McpOAuthState = { ...value, tokens };
+			const next: McpOAuthState = { ...value, tokens, clientId: this.configuredClient?.client_id };
 			// The SDK stamps an issuer on pre-migration credentials before a refresh. That bookkeeping
 			// write must not extend the old access token's lifetime if the refresh then fails.
 			const keys = new Set([...Object.keys(value.tokens ?? {}), ...Object.keys(tokens)]);
@@ -140,7 +135,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
 	async invalidateCredentials(kind: "all" | "client" | "tokens" | "verifier" | "discovery"): Promise<void> {
 		await this.update((value) => {
 			const next = { ...value };
-			if (kind === "all" || kind === "client") delete next.clientInformation;
+			if (kind === "all" || kind === "client") delete next.clientId;
 			if (kind === "all" || kind === "tokens") {
 				delete next.tokens;
 				delete next.tokensExpireAt;

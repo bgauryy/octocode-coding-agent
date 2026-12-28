@@ -73,7 +73,7 @@ describe("daemon HTTP rules", () => {
 		const page = await get("/");
 		expect(page.status).toBe(200);
 		const csp = page.headers.get("content-security-policy") ?? "";
-		expect(csp).toContain(`script-src '${daemonPage().scriptHash}'`);
+		expect(csp).toContain(`script-src '${(await daemonPage()).scriptHash}'`);
 		expect(csp).toMatch(/default-src 'none'/);
 		expect(csp).toMatch(/frame-ancestors 'none'/);
 		expect(csp).toMatch(/connect-src 'self'/);

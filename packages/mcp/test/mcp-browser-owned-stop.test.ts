@@ -106,6 +106,8 @@ describe("stopOwnedBrowsers", () => {
 
 	it("leaves a Chrome a running peer session also uses, and stops it once the peer is gone", async () => {
 		const { cwd, pid } = await fakeChrome("39873");
+		const portFile = join(browserStateDir(cwd), "session-tmp-39873.json");
+		writeFileSync(portFile, "{}");
 		const peer = spawn("sleep", ["60"], { stdio: "ignore" });
 		const peerPid = peer.pid as number;
 		const record = join(browserStateDir(cwd), "octocode-proxy-39873.json");
@@ -114,6 +116,7 @@ describe("stopOwnedBrowsers", () => {
 		await stopOwnedBrowsers(cwd, () => undefined);
 		expect(alive(pid)).toBe(true);
 		expect(existsSync(join(browserStateDir(cwd), "cdp-session-meta-39873.json"))).toBe(true);
+		expect(existsSync(portFile)).toBe(true);
 		expect(JSON.parse(readFileSync(record, "utf8")).owners).toEqual([peerPid]);
 		peer.kill("SIGKILL");
 		await until(() => !alive(peerPid));
@@ -121,5 +124,6 @@ describe("stopOwnedBrowsers", () => {
 		await stopOwnedBrowsers(cwd, () => undefined);
 		expect(alive(pid)).toBe(false);
 		expect(existsSync(join(browserStateDir(cwd), "cdp-session-meta-39873.json"))).toBe(false);
+		expect(existsSync(portFile)).toBe(false);
 	}, 20_000);
 });

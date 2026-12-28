@@ -1,69 +1,65 @@
 ---
 source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
+assertion_line: 61
 expression: style_runs(&harness)
 ---
- 0   0..11  fg=lightyellow bg=- NONE
- 0  11..41  fg=darkgray bg=- NONE
- 0  42..80  fg=lightblue bg=- NONE
+ 0   0..1   fg=lightmagenta bg=black NONE
+ 0   1..100 fg=- bg=black NONE
  1   0..1   fg=lightmagenta bg=black NONE
  1   1..100 fg=- bg=black NONE
  2   0..1   fg=lightmagenta bg=black NONE
  2   1..100 fg=- bg=black NONE
- 3   0..1   fg=lightmagenta bg=black NONE
- 3   1..100 fg=- bg=black NONE
- 5   1..40  fg=darkgray bg=- NONE
- 7   1..16  fg=lightblue bg=- BOLD | UNDERLINED
- 9  13..17  fg=- bg=- BOLD
+ 4   1..12  fg=darkgray bg=- NONE
+ 6   1..16  fg=lightblue bg=- BOLD | UNDERLINED
+ 8  13..17  fg=- bg=- BOLD
+ 9   1..3   fg=lightmagenta bg=- NONE
 10   1..3   fg=lightmagenta bg=- NONE
-11   1..3   fg=lightmagenta bg=- NONE
-13   3..7   fg=darkgray bg=- NONE
-13   8..92  fg=darkgray bg=- NONE
-13  93..99  fg=darkgray bg=- NONE
-14   3..5   fg=lightred bg=- NONE
-14   6..10  fg=lightblue bg=- NONE
-14  10..12  fg=darkgray bg=- NONE
-14  13..14  fg=darkgray bg=- NONE
-15   7..15  fg=cyan bg=- NONE
-15  15..16  fg=darkgray bg=- NONE
-15  16..23  fg=green bg=- NONE
-15  23..25  fg=darkgray bg=- NONE
-16   3..4   fg=darkgray bg=- NONE
-18   7..40  fg=lightblue bg=- UNDERLINED
-20   1..2   fg=lightmagenta bg=- NONE
-20   3..57  fg=darkgray bg=- NONE
-22   1..2   fg=lightgreen bg=- NONE
-22   3..7   fg=lightmagenta bg=- BOLD
-22   7..27  fg=darkgray bg=- NONE
-23   1..6   fg=darkgray bg=- NONE
-23   6..22  fg=lightgreen bg=- NONE
-23  22..50  fg=darkgray bg=- NONE
-25   1..2   fg=lightgreen bg=- NONE
-25   3..7   fg=lightmagenta bg=- BOLD
-25   7..56  fg=darkgray bg=- NONE
-26   3..4   fg=lightcyan bg=- NONE
-26   4..41  fg=darkgray bg=- ITALIC
-27   1..6   fg=darkgray bg=- NONE
-27   6..15  fg=lightgreen bg=- NONE
-27  15..43  fg=darkgray bg=- NONE
-29   1..2   fg=lightgreen bg=- NONE
-29   3..7   fg=lightmagenta bg=- BOLD
-29   7..19  fg=darkgray bg=- NONE
-30   1..44  fg=darkgray bg=- NONE
-31   0..3   fg=lightblue bg=- NONE
-31   3..13  fg=lightmagenta bg=- NONE
-31  13..100 fg=lightblue bg=- NONE
-32   0..1   fg=lightblue bg=- NONE
+12   3..7   fg=darkgray bg=- NONE
+12   8..92  fg=darkgray bg=- NONE
+12  93..99  fg=darkgray bg=- NONE
+13   3..5   fg=lightred bg=- NONE
+13   6..10  fg=lightblue bg=- NONE
+13  10..12  fg=darkgray bg=- NONE
+13  13..14  fg=darkgray bg=- NONE
+14   7..15  fg=cyan bg=- NONE
+14  15..16  fg=darkgray bg=- NONE
+14  16..23  fg=green bg=- NONE
+14  23..25  fg=darkgray bg=- NONE
+15   3..4   fg=darkgray bg=- NONE
+17   7..40  fg=lightblue bg=- UNDERLINED
+19   1..2   fg=lightmagenta bg=- NONE
+19   3..57  fg=darkgray bg=- NONE
+21   1..2   fg=lightgreen bg=- NONE
+21   3..7   fg=- bg=- BOLD
+21   8..19  fg=darkgray bg=- NONE
+21  95..99  fg=darkgray bg=- NONE
+22   1..5   fg=darkgray bg=- NONE
+22   5..21  fg=lightgreen bg=- NONE
+22  21..23  fg=darkgray bg=- NONE
+24   1..2   fg=lightgreen bg=- NONE
+24   3..7   fg=- bg=- BOLD
+24   8..48  fg=darkgray bg=- NONE
+24  95..99  fg=darkgray bg=- NONE
+25   3..4   fg=darkgray bg=- NONE
+25   4..41  fg=darkgray bg=- ITALIC
+26   1..5   fg=darkgray bg=- NONE
+26   5..14  fg=lightgreen bg=- NONE
+26  14..16  fg=darkgray bg=- NONE
+28   1..2   fg=lightgreen bg=- NONE
+28   3..7   fg=- bg=- BOLD
+28   8..18  fg=darkgray bg=- NONE
+29   1..17  fg=darkgray bg=- NONE
+31   0..100 fg=darkgray bg=- NONE
+32   0..1   fg=darkgray bg=- NONE
 32   2..3   fg=- bg=- REVERSED
-32  99..100 fg=lightblue bg=- NONE
-33   0..100 fg=lightblue bg=- NONE
-34  25..43  fg=darkgray bg=- NONE
-34  47..50  fg=darkgray bg=- NONE
-34  51..59  fg=lightgreen bg=- NONE
-34  60..63  fg=lightgreen bg=- NONE
-34  63..87  fg=darkgray bg=- NONE
-34  91..99  fg=darkgray bg=- NONE
-35   1..2   fg=darkgray bg=- NONE
-35   3..20  fg=lightmagenta bg=- NONE
-35  20..27  fg=darkgray bg=- NONE
-35  59..68  fg=lightmagenta bg=- NONE
-35  68..99  fg=darkgray bg=- NONE
+32  99..100 fg=darkgray bg=- NONE
+33   0..100 fg=darkgray bg=- NONE
+34  41..71  fg=darkgray bg=- NONE
+34  73..76  fg=darkgray bg=- NONE
+34  77..80  fg=darkgray bg=- NONE
+34  81..99  fg=darkgray bg=- NONE
+35   1..11  fg=darkgray bg=- NONE
+35  11..18  fg=lightblue bg=- NONE
+35  18..25  fg=darkgray bg=- NONE
+35  66..75  fg=lightmagenta bg=- NONE
+35  75..99  fg=darkgray bg=- NONE

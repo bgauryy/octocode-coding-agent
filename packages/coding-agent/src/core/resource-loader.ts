@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { getOctocodeSkillsDir } from "../config.ts";
+import { getNativePromptTemplatesDir, getOctocodeSkillsDir } from "../config.ts";
 import type { Theme } from "../theme/theme.ts";
 import type { ResourceDiagnostic } from "./diagnostics.ts";
 
@@ -7,7 +7,6 @@ export type { ResourceDiagnostic } from "./diagnostics.ts";
 
 import { resolvePath } from "@octocodeai/octocode-common/paths";
 import { createEventBus, type EventBus, type ListenerErrorReporter } from "@octocodeai/octocode-agent-core";
-import { discoveryInput } from "./discovery/service.ts";
 import { createFeatureRuntime } from "./features/runtime.ts";
 import type { Feature, LoadedFeatures } from "./features/types.ts";
 import { DefaultPackageManager, type PathMetadata } from "./package-manager.ts";
@@ -23,7 +22,7 @@ import {
 } from "./resource-loader/context-files.ts";
 import { ResourceCollections } from "./resource-loader/collections.ts";
 import { collectEnabledResources } from "./resource-loader/enabled-resources.ts";
-import { FeatureSetLoader, ignoredCodeWarnings } from "./resource-loader/feature-loading.ts";
+import { FeatureSetLoader } from "./resource-loader/feature-loading.ts";
 import type { ResourceRoots } from "./resource-loader/source-info.ts";
 import type { DefaultResourceLoaderOptions, ResourceFeaturePaths, ResourceLoader } from "./resource-loader/types.ts";
 
@@ -78,6 +77,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 			agentDir: this.agentDir,
 			settingsManager: this.settingsManager,
 			builtinSkillsDir: nativeFeatures ? getOctocodeSkillsDir() : undefined,
+			builtinPromptsDir: nativeFeatures ? getNativePromptTemplatesDir() : undefined,
 		});
 		this.disabledFeatures = new Set(options.disabledFeatures);
 		this.collections = new ResourceCollections({
@@ -197,13 +197,6 @@ export class DefaultResourceLoader implements ResourceLoader {
 		const enabled = collectEnabledResources(resolvedPaths, metadataByPath);
 
 		const featuresResult = await this.featureLoader.loadFeatures();
-		featuresResult.warnings = ignoredCodeWarnings(
-			discoveryInput({
-				cwd: this.cwd,
-				agentDir: this.agentDir,
-				projectTrusted: this.settingsManager.isProjectTrusted(),
-			}),
-		);
 		this.featuresResult = this.featuresOverride ? this.featuresOverride(featuresResult) : featuresResult;
 
 		this.collections.load(enabled, metadataByPath);

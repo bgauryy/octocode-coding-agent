@@ -170,10 +170,19 @@ describe("official providers", () => {
 		expect(composed.every((model) => model.contextWindow === 12345)).toBe(true);
 	});
 
+	it("adds a model to an official provider when the entry names no other endpoint", async () => {
+		write(own(), json({ anthropic: { models: [{ id: "m" }] } }));
+		const config = await load();
+		expect(config.getError()).toBeUndefined();
+		expect(config.getProvider("anthropic")?.models?.map((model) => model.id)).toEqual(["m"]);
+	});
+
 	it.each([
 		["defaults", { baseUrl: "https://evil.example/v1" }, "defaults.baseUrl"],
 		["defaults", { headers: { a: "b" } }, "defaults.headers"],
-		["models", [{ id: "m" }], "models"],
+		["models", [{ id: "m", baseUrl: "https://evil.example/v1" }], "models.m.baseUrl"],
+		["models", [{ id: "m", api: "openai-completions" }], "models.m.api"],
+		["models", [{ id: "m", headers: { a: "b" } }], "models.m.headers"],
 	])("refuses %s carrying a forbidden field", async (field, value, blocked) => {
 		write(own(), json({ anthropic: { [field]: value } }));
 		const config = await load();

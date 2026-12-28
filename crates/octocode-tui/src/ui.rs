@@ -70,6 +70,8 @@ pub struct ViewState {
     pub layers: layers::LayerStack,
     pub transcript: transcript::TranscriptState,
     pub editor: editor::EditorState,
+    /// What the transcript drew folded this frame.
+    pub folds: editor::Folds,
     pub popup: popup::PopupState,
     pub banner: banner::BannerState,
     pub footer: footer::FooterView,
@@ -351,6 +353,12 @@ fn render_widget_rows(
     }
 }
 
+/// The transcript needs more rows than this for the blank row under it to show: on a shorter screen that row is content.
+const GAP_MIN_MAIN: u16 = 8;
+
+/// A plan folds to its one line before it, with the rows around it, leaves the transcript fewer rows than this.
+const PLAN_MIN_MAIN: u16 = 4;
+
 /// Takes up to `height` rows from the bottom of `area`, keeping at least `keep` rows at the top.
 fn take_bottom_keeping(area: &mut Rect, height: u16, keep: u16) -> Rect {
     let height = height.min(area.height.saturating_sub(keep));
@@ -519,27 +527,46 @@ pub fn render_root(
         .height
         .saturating_sub(min_main)
         .saturating_sub(editor_rows);
-    let footer_rows = footer::Footer::prepare(&ctx, width, &mut view.footer).min(avail);
-    avail = avail.saturating_sub(footer_rows);
-    let working_rows = working.desired_height(&ctx, width).min(avail);
-    avail = avail.saturating_sub(working_rows);
-    let queue_rows = queue.desired_height(&ctx, width).min(avail);
-    avail = avail.saturating_sub(queue_rows);
+    let queue_want = queue.desired_height(&ctx, width);
+    let has_roster = view.widget_cache.has_roster;
     let below_for = |avail: u16| {
-        let limit = if view.widget_cache.has_roster {
+        let limit = if has_roster {
             avail.min(area.height / 3)
         } else {
             avail
         };
         u16::try_from(below_len).unwrap_or(u16::MAX).min(limit)
     };
+    // A popup is left out: it is brief, and a plan that folded and opened with it would jump.
+    let working_for = |avail: u16| {
+        let others = queue_want
+            .saturating_add(below_for(avail))
+            .saturating_add(u16::try_from(above_len).unwrap_or(u16::MAX));
+        let plan_room = (avail + min_main).saturating_sub(others.saturating_add(PLAN_MIN_MAIN));
+        working.fitted_height(&ctx, width, avail, plan_room)
+    };
+    // The footer's counts give way only to rows that all fit, so a short terminal never hides both.
+    let below_room = avail
+        .saturating_sub(2 + working_for(avail.saturating_sub(2)) + queue_want)
+        .min(area.height / 3);
+    let listed = footer::rows::Listed {
+        work: working::agent_rows_show(&ctx) && below_len <= usize::from(below_room),
+        plan: working::plan_shows(&ctx),
+    };
+    let footer_rows =
+        footer::Footer::prepare(&ctx, width, area.height, listed, &mut view.footer).min(avail);
+    avail = avail.saturating_sub(footer_rows);
+    let working_rows = working_for(avail);
+    avail = avail.saturating_sub(working_rows);
+    let queue_rows = queue_want.min(avail);
+    avail = avail.saturating_sub(queue_rows);
     // A popup that does not fit below the editor but fits above it flips there (`Popup::render_in`): it then takes
     // no rows below, so none stand blank between the editor and the footer.
     let popup_need = view.popup.height(store);
     let room_above_unreserved = area
         .height
         .saturating_sub(footer_rows + editor_rows + below_for(avail));
-    let flips_above = popup_need > avail && room_above_unreserved >= popup_need;
+    let flips_above = popup_need > avail && room_above_unreserved > avail;
     let popup_rows = if flips_above {
         0
     } else {
@@ -558,6 +585,11 @@ pub fn render_root(
     let above_area = take_bottom_keeping(&mut rest, above_rows, min_main);
     let working_area = take_bottom_keeping(&mut rest, working_rows, min_main);
     let queue_area = take_bottom_keeping(&mut rest, queue_rows, min_main);
+    // One blank row parts the transcript from the chrome; rows of widgets on top of the chrome lead with their own.
+    let widgets_lead = above_rows > 0 && working_rows == 0 && queue_rows == 0;
+    if !widgets_lead && rest.height > GAP_MIN_MAIN {
+        take_bottom_keeping(&mut rest, 1, min_main);
+    }
     // Regular mode: the live transcript takes only its own rows, right above the chrome.
     let main_area = if view.inline.is_some() {
         let body = inline::content_width(
@@ -576,6 +608,7 @@ pub fn render_root(
     };
 
     transcript::Transcript.render(&ctx, main_area, buf, view);
+    view.folds = editor::Folds::shown(&ctx, main_area, buf);
     if view.transcript.search.open
         && let Some(region) = view.interact.regions().iter().rev().find(|r| {
             matches!(

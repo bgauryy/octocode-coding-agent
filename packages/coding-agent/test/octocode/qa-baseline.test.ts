@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { dropBaseline, readBaseline, recordBaseline } from "../../src/octocode/backlog/qa-baseline.ts";
+import { dropTrees, readBaseline, recordBaseline } from "../../src/octocode/backlog/qa-baseline.ts";
 import { admitsGap } from "../../src/octocode/backlog/qa-run.ts";
 import { diffOf } from "../../src/octocode/subagents/qa-review.ts";
 
@@ -83,7 +83,7 @@ describe("the QA baseline taken at the claim", () => {
 		write("b.ts", "b2-own\n");
 		await recordBaseline(repo, "B1");
 		expect(await readBaseline(repo, "B1")).toBe(first);
-		await dropBaseline(repo, "B1");
+		await dropTrees(repo, "B1");
 		expect(await readBaseline(repo, "B1")).toBeUndefined();
 		expect(git("for-each-ref", "refs/octocode")).toBe("");
 	});

@@ -66,7 +66,7 @@ describe.runIf(Boolean(addon))("rust napi addon in-process", () => {
 					type: "start_run",
 					run: {
 						runId,
-						lease: { runId, agentId: "a", cwd: dir, hooks: "off" },
+						agentId: "a",
 						// Nothing listens here: a run that got past the refusal would fail to connect, not settle as refused.
 						endpoint: { api: "anthropic-messages", url: "http://127.0.0.1:9/v1/messages", model, provider: "p" },
 						hostModel: { provider: "p", id: model, api: "anthropic-messages" },
@@ -98,7 +98,7 @@ describe.runIf(Boolean(addon))("rust napi addon in-process", () => {
 			pool.startRun(
 				JSON.stringify({
 					runId,
-					lease: { runId, agentId: "a", cwd: dir, hooks: "off" },
+					agentId: "a",
 					endpoint: { model: "m", provider: "faux" },
 					hostModel: { provider: "faux", id: "m", api: "faux" },
 					hostTurns: { input: [] },

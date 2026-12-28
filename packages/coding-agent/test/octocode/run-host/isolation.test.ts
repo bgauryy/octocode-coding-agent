@@ -33,7 +33,7 @@ afterEach(async () => {
 describe("two child sessions in one process", () => {
 	it("a read-only role and a writer do not see each other's role, in either order or at once", async () => {
 		const reader = await prepareChild("reviewer", "reviewer");
-		const writer = await prepareChild("implementer", "implementer");
+		const writer = await prepareChild("implementer", "implementer", undefined, { id: "child-writer" });
 		const [readerChild, writerChild] = await Promise.all([childHost(reader), childHost(writer)]);
 		open.push({ prepared: reader, host: readerChild.host }, { prepared: writer, host: writerChild.host });
 
@@ -120,7 +120,7 @@ describe("process-wide state a child session keeps per run", () => {
 
 	it("two children with different sandbox settings each get their own command sandbox, and the parent's is unchanged", async () => {
 		const sandboxed = await prepareChild("implementer", "implementer");
-		const plain = await prepareChild("implementer", "implementer");
+		const plain = await prepareChild("implementer", "implementer", undefined, { id: "child-plain" });
 		const parentSandbox = { allowsUnsandboxed: false, wrap: async () => undefined };
 		setCommandSandbox(parentSandbox);
 		try {

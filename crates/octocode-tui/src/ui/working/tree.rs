@@ -1,6 +1,7 @@
-//! The live activity tree: while a subagent or several tools run, each one gets a row above the status, nested under
-//! its parent, with its own spinner and elapsed time. It is derived from the transcript's running tool cells, takes no
-//! rows when nothing runs, and ticks only to turn the clock each second (and the spinner while motion is allowed).
+//! The live activity tree: a running call the transcript shows no card for (one made inside another call) gets a row
+//! above the status, nested under its parent, with its own spinner and elapsed time. A call with a card is not repeated
+//! here, except to a screen reader. The tree is derived from the transcript's running tool cells, takes no rows when
+//! nothing runs, and ticks only to turn the clock each second (and the spinner while motion is allowed).
 
 use std::borrow::Cow;
 use std::time::Duration;
@@ -9,19 +10,23 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
-use super::{SpinnerPaint, decor_moves, plain_tool_words, rising_wait, spinner_span};
+use super::flash::{self, Flash};
+use super::{decor_moves, plain_tool_words, rising_wait, spinner_span};
 use crate::protocol::{ChecklistItem, ChecklistKind, Phase, Tool, ToolStatus, UiState};
 use crate::store::transcript::CellBody;
 use crate::text::{format_duration, str_width, truncate_line};
 use crate::theme::Token;
+use crate::theme::effects::state_token;
 use crate::theme::glyphs::{self, Family};
 use crate::ui::component::Ctx;
-use crate::ui::design::{space, state_token};
+use crate::ui::design::{self, space};
 
 /// Rows the running-tool tree takes at most, its overflow line included.
 const MAX_ROWS: usize = 6;
 /// Item rows the checklist takes at most under its header, its overflow summary included.
 const MAX_ITEM_ROWS: usize = 7;
+/// Half a pulse beat of a running row.
+const PULSE_HALF_MS: f64 = 500.0;
 
 struct Node<'a> {
     depth: usize,
@@ -84,9 +89,15 @@ fn push_descendants<'a>(
     }
 }
 
-/// The running tools in display order: each root, then its running descendants recursively. Empty unless a subagent
-/// runs, a call runs inside another, or 2+ parallel tools run (a lone running tool is already the working line's words).
-/// While the agents widget shows, top-level `agent` calls and their subtrees are its rows, not the tree's.
+/// Whether the transcript draws a card for this call: it draws none for a call made inside another.
+fn has_card(tool: &Tool) -> bool {
+    tool.data.parent_tool_call_id.is_none()
+}
+
+/// The running tools in display order: each root, then its running descendants recursively. A root with a card is here
+/// only to head its descendants; a screen reader, which hears these rows as announcements, gets every root once a
+/// subagent or 2+ tools run. While the agents widget shows, top-level `agent` calls and their subtrees are its rows,
+/// not the tree's.
 fn nodes<'a>(ctx: &Ctx<'a>) -> Vec<Node<'a>> {
     let mut out = running_nodes(ctx);
     if agents_widget_shows(ctx) {
@@ -97,7 +108,10 @@ fn nodes<'a>(ctx: &Ctx<'a>) -> Vec<Node<'a>> {
             }
             !in_agent
         });
-        if out.len() < 2 && out.iter().all(|node| node.depth == 0) {
+        // One tool left beside the agents is the working line's own words.
+        if let [only] = out.as_slice()
+            && has_card(only.tool)
+        {
             out.clear();
         }
     }
@@ -124,11 +138,8 @@ fn running_nodes<'a>(ctx: &Ctx<'a>) -> Vec<Node<'a>> {
             .as_deref()
             .is_some_and(|id| running.iter().any(|other| other.tool_call_id == id))
     };
-    let nested = running.iter().any(|tool| parent_runs(tool));
-    let agent = running.iter().any(|tool| tool.tool_name == "agent");
-    if !nested && !agent && running.len() < 2 {
-        return Vec::new();
-    }
+    let announce_all = ctx.screen_reader
+        && (running.len() > 1 || running.iter().any(|tool| tool.tool_name == "agent"));
     let mut visited = Vec::with_capacity(running.len());
     let mut out = Vec::with_capacity(running.len());
     for (idx, root) in running.iter().enumerate() {
@@ -140,7 +151,11 @@ fn running_nodes<'a>(ctx: &Ctx<'a>) -> Vec<Node<'a>> {
             depth: 0,
             tool: root,
         });
+        let head = out.len();
         push_descendants(&root.tool_call_id, 1, &running, &mut visited, &mut out);
+        if out.len() == head && has_card(root) && !announce_all {
+            out.pop();
+        }
     }
     out
 }
@@ -163,7 +178,7 @@ fn elapsed(tool: &Tool, ctx: &Ctx<'_>) -> Option<Duration> {
     elapsed_since(tool.data.started_at, ctx)
 }
 
-/// A checklist row's mark (`design.rs`, spinner and mark rule): a running subagent spins the brand orbit; a running
+/// A checklist row's mark (`design.rs`, spinner and mark rule): a running subagent spins the orbit; a running
 /// step holds the still running light; every other state draws its outcome mark in its state colour.
 fn item_mark(item: &ChecklistItem, ctx: &Ctx<'_>) -> Span<'static> {
     let state = &item.state;
@@ -171,10 +186,87 @@ fn item_mark(item: &ChecklistItem, ctx: &Ctx<'_>) -> Span<'static> {
     let set = glyphs::set();
     match state {
         UiState::Running if item.kind == ChecklistKind::Subagent && decor_moves(ctx) => {
-            spinner_span(ctx, SpinnerPaint::Brand, Family::Orbit)
+            spinner_span(ctx, token, Family::Orbit)
         }
-        UiState::Running => Span::styled(set.light(state).to_string(), ctx.theme.style(token)),
+        UiState::Running => {
+            // Not the finished light `●`: only its colour would tell the two apart.
+            Span::styled(set.light(state), pulse_style(ctx, token))
+        }
+        UiState::Done => {
+            let style = match flash::of(ctx, &item.id) {
+                Some(Flash::Bright) => ctx.theme.bold(token),
+                _ => ctx.theme.style(token),
+            };
+            Span::styled(set.state(state).to_string(), style)
+        }
         _ => Span::styled(set.state(state).to_string(), ctx.theme.style(token)),
+    }
+}
+
+/// Cells of the header's progress bar.
+const BAR_CELLS: usize = 8;
+
+/// The header's progress bar: done steps fill it in the success colour, the step in progress is one accent cell that
+/// shimmers while decoration moves, the rest is dim. Empty when no step counts.
+pub(super) fn progress_bar(ctx: &Ctx<'_>, items: &[ChecklistItem]) -> Vec<Span<'static>> {
+    let steps: Vec<&ChecklistItem> = items
+        .iter()
+        .filter(|item| counted(item, ChecklistKind::Step))
+        .collect();
+    if steps.is_empty() {
+        return Vec::new();
+    }
+    let done = steps
+        .iter()
+        .filter(|item| item.state == UiState::Done)
+        .count();
+    let active = steps.iter().any(|item| item.state == UiState::Running);
+    let filled = done * BAR_CELLS / steps.len();
+    let set = glyphs::set();
+    let (full, live, rest) = if set.is_ascii() {
+        (set.bar_full, "=", set.bar_empty)
+    } else {
+        (set.bar_full, set.bar_full, set.bar_empty)
+    };
+    let mut spans = Vec::new();
+    for cell in 0..BAR_CELLS {
+        let span = if cell < filled {
+            Span::styled(full, ctx.theme.style(Token::Success))
+        } else if cell == filled && active {
+            Span::styled(live, pulse_style(ctx, Token::Running))
+        } else {
+            Span::styled(rest, ctx.theme.style(Token::Dim))
+        };
+        spans.push(span);
+    }
+    spans
+}
+
+/// Whether the live pulse is in its bright half (two beats a second); always bright while decoration is still.
+pub(super) fn pulse_bright(ctx: &Ctx<'_>) -> bool {
+    !decor_moves(ctx) || ((ctx.wall_ms / PULSE_HALF_MS) as u64).is_multiple_of(2)
+}
+
+/// A running row's mark style: bold while the pulse is bright, plain in its dim half.
+fn pulse_style(ctx: &Ctx<'_>, token: Token) -> ratatui::style::Style {
+    if pulse_bright(ctx) {
+        ctx.theme.bold(token)
+    } else {
+        ctx.theme.style(token)
+    }
+}
+
+/// A checklist row's label style: a running row is bold (and pulses while decoration moves), a freshly done one
+/// flashes, the rest take [`label_token`].
+fn label_style(ctx: &Ctx<'_>, item: &ChecklistItem) -> ratatui::style::Style {
+    match item.state {
+        UiState::Running => ctx.theme.bold(Token::Text),
+        UiState::Done => match flash::of(ctx, &item.id) {
+            Some(Flash::Bright) => ctx.theme.bold(Token::Success),
+            Some(Flash::Settling) => ctx.theme.style(Token::Success),
+            None => ctx.theme.style(Token::Dim),
+        },
+        _ => ctx.theme.style(label_token(&item.state)),
     }
 }
 
@@ -192,8 +284,8 @@ fn counted(item: &ChecklistItem, kind: ChecklistKind) -> bool {
     item.kind == kind && item.state != UiState::Stopped
 }
 
-/// `N/M steps`, the subagents' `N active` / `A/B done`, or both joined: steps and subagents are counted apart and a
-/// stopped row is in neither denominator. `None` when nothing counts.
+/// `Plan N/M`, the subagents' `Agents N active` / `Agents A/B done`, or both joined: steps and subagents are counted
+/// apart and a stopped row is in neither denominator. `None` when nothing counts.
 pub(super) fn checklist_counts(items: &[ChecklistItem]) -> Option<String> {
     let tally = |kind: ChecklistKind| {
         let total = items.iter().filter(|item| counted(item, kind)).count();
@@ -205,12 +297,12 @@ pub(super) fn checklist_counts(items: &[ChecklistItem]) -> Option<String> {
     };
     let (steps_done, steps) = tally(ChecklistKind::Step);
     let (agents_done, agents) = tally(ChecklistKind::Subagent);
-    let steps_text = (steps > 0).then(|| format!("{steps_done}/{steps} steps"));
+    let steps_text = (steps > 0).then(|| format!("Plan {steps_done}/{steps}"));
     let agents_text = match (agents_done, agents) {
         (_, 0) => None,
-        (0, _) => Some(format!("{agents} active")),
-        (done, total) if done == total => Some(format!("{total} done")),
-        (done, total) => Some(format!("{done}/{total} done")),
+        (0, _) => Some(format!("Agents {agents} active")),
+        (done, total) if done == total => Some(format!("Agents {total} done")),
+        (done, total) => Some(format!("Agents {done}/{total} done")),
     };
     match (steps_text, agents_text) {
         (Some(steps), Some(agents)) => Some(format!("{steps}{}{agents}", glyphs::set().sep)),
@@ -233,16 +325,6 @@ pub(super) fn checklist_action(items: &[ChecklistItem]) -> Option<&str> {
         (ChecklistKind::Subagent, Some(detail)) => detail,
         _ => item.label.as_str(),
     })
-}
-
-/// The current row's clock, else the job's.
-pub(super) fn checklist_clock(ctx: &Ctx<'_>, items: &[ChecklistItem]) -> Option<Duration> {
-    elapsed_since(
-        current_item(items)
-            .and_then(|item| item.started_at)
-            .or(ctx.store.session.job_started_at),
-        ctx,
-    )
 }
 
 /// The order rows claim the capped slots: running, waiting and failed rows first, then pending rows in list order
@@ -305,85 +387,60 @@ fn overflow_text(items: &[ChecklistItem], shown: &[usize]) -> String {
         .join(glyphs::set().sep)
 }
 
-/// The lead of checklist row `row` of `total` (the overflow row included) under the working line's mark: `├─` on
-/// every row but the last, which closes the branch with `└─`.
-fn item_lead(row: usize, total: usize) -> String {
-    let set = glyphs::set();
-    let guide = if row + 1 >= total {
-        set.tree_elbow
-    } else {
-        set.tree_tee
-    };
-    format!("{}{guide}", " ".repeat(space::PAD + space::INDENT))
-}
-
-/// One checklist row: `├─ ✓ <label> · <detail>`, and a live subagent's `<clock>`; the label clips before the clock.
-fn item_line(ctx: &Ctx<'_>, item: &ChecklistItem, lead: String, width: usize) -> Line<'static> {
+/// One checklist row, its mark under the title: ` ✓ <label> · <detail>`, and a live row's time in the right column; the
+/// label clips before the time.
+fn item_line(ctx: &Ctx<'_>, item: &ChecklistItem, width: usize) -> Line<'static> {
     let mark = item_mark(item, ctx);
-    // A step's clock is the working line's; a subagent keeps its own.
-    let clock = if item.kind == ChecklistKind::Subagent
-        && matches!(item.state, UiState::Running | UiState::Waiting)
-    {
-        elapsed_since(item.started_at, ctx).map(format_duration)
-    } else {
-        None
-    };
-    let clock_w = clock.as_deref().map_or(0, |clock| str_width(clock) + 1);
-    let room = width.saturating_sub(str_width(&lead) + str_width(&mark.content) + 1 + clock_w);
+    let width = width.saturating_sub(space::PAD);
+    let clock = matches!(item.state, UiState::Running | UiState::Waiting)
+        .then(|| elapsed_since(item.started_at, ctx).map(format_duration))
+        .flatten();
+    let room = clock
+        .as_deref()
+        .map_or(width, |clock| design::beside(clock, width))
+        .saturating_sub(space::PAD + str_width(&mark.content) + 1);
     let text = match item.detail.as_deref().filter(|detail| !detail.is_empty()) {
         Some(detail) => format!("{}{}{detail}", item.label, glyphs::set().sep),
         None => item.label.clone(),
     };
-    let mut spans = vec![
-        Span::styled(lead, ctx.theme.style(Token::Dim)),
+    let spans = vec![
+        Span::raw(" ".repeat(space::PAD)),
         mark,
         Span::raw(" "),
         Span::styled(
             crate::text::truncate(&text, room).into_owned(),
-            ctx.theme.style(label_token(&item.state)),
+            label_style(ctx, item),
         ),
     ];
-    if let Some(clock) = clock {
-        spans.push(Span::styled(
-            format!(" {clock}"),
-            ctx.theme.style(Token::Dim),
-        ));
-    }
+    let spans = design::with_time(ctx, spans, clock.as_deref(), width);
     truncate_line(&Line::from(spans), width)
 }
 
 /// The overflow summary row, aligned with the item rows.
-fn overflow_line(ctx: &Ctx<'_>, lead: String, text: String, width: usize) -> Line<'static> {
-    let line = Line::from(vec![
-        Span::styled(lead, ctx.theme.style(Token::Dim)),
-        Span::styled(text, ctx.theme.style(Token::Dim)),
-    ]);
+fn overflow_line(ctx: &Ctx<'_>, text: &str, width: usize) -> Line<'static> {
+    let line = Line::from(Span::styled(
+        format!("{}{text}", " ".repeat(space::PAD)),
+        ctx.theme.style(Token::Dim),
+    ));
     truncate_line(&line, width)
 }
 
 /// The checklist's rows under the working line (which carries its counts, action and clock): the rows the cap
 /// keeps by [`priority`], in list order, then the overflow summary.
 fn render_checklist(ctx: &Ctx<'_>, items: &[ChecklistItem], area: Rect, buf: &mut Buffer) {
+    flash::observe(ctx, items);
     if area.width == 0 || area.height == 0 {
         return;
     }
     let width = usize::from(area.width);
     let shown = visible_indices(items);
     let overflow = shown.len() < items.len();
-    let total = shown.len() + usize::from(overflow);
     let mut lines: Vec<Line<'static>> = shown
         .iter()
-        .enumerate()
-        .map(|(row, &at)| item_line(ctx, &items[at], item_lead(row, total), width))
+        .map(|&at| item_line(ctx, &items[at], width))
         .collect();
     if overflow {
-        let lead = item_lead(total - 1, total);
-        lines.push(overflow_line(
-            ctx,
-            lead,
-            overflow_text(items, &shown),
-            width,
-        ));
+        lines.push(overflow_line(ctx, &overflow_text(items, &shown), width));
     }
     for (row, line) in lines.iter().enumerate() {
         let Ok(offset) = u16::try_from(row) else {
@@ -393,6 +450,15 @@ fn render_checklist(ctx: &Ctx<'_>, items: &[ChecklistItem], area: Rect, buf: &mu
             break;
         }
         buf.set_line(area.x, area.y + offset, line, area.width);
+    }
+}
+
+/// A running tool row's words: they pulse between text and muted while decoration moves; others stay muted.
+fn tool_words_style(ctx: &Ctx<'_>, state: &UiState) -> ratatui::style::Style {
+    if *state == UiState::Running && decor_moves(ctx) && pulse_bright(ctx) {
+        ctx.theme.style(Token::Text)
+    } else {
+        ctx.theme.style(Token::Muted)
     }
 }
 
@@ -419,11 +485,7 @@ pub fn render(ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer) {
         }
         let state = crate::ui::cells::tool::shown_state(node.tool, ctx);
         let mark = if state == UiState::Running && decor_moves(ctx) {
-            spinner_span(
-                ctx,
-                SpinnerPaint::Tone(state_token(&state)),
-                Family::Braille,
-            )
+            spinner_span(ctx, state_token(&state), Family::Braille)
         } else {
             Span::styled(
                 glyphs::set().light(&state).to_string(),
@@ -451,7 +513,7 @@ pub fn render(ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer) {
             Span::raw(" ".repeat(lead)),
             mark,
             Span::raw(" "),
-            Span::styled(words, ctx.theme.style(crate::theme::Token::Muted)),
+            Span::styled(words, tool_words_style(ctx, &state)),
             Span::raw(" ".repeat(pad)),
             Span::styled(clock, ctx.theme.style(crate::theme::Token::Dim)),
         ]);
@@ -484,6 +546,7 @@ pub fn render(ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer) {
 pub fn next_frame_in(ctx: &Ctx<'_>) -> Option<Duration> {
     let checklist = checklist_items(ctx);
     if !checklist.is_empty() {
+        flash::observe(ctx, &checklist);
         let shown = visible_indices(&checklist);
         let mut spins = false;
         let mut clock_wait: Option<Duration> = None;
@@ -492,7 +555,7 @@ pub fn next_frame_in(ctx: &Ctx<'_>) -> Option<Duration> {
         };
         for &idx in &shown {
             let item = &checklist[idx];
-            if item.state == UiState::Running && item.kind == ChecklistKind::Subagent {
+            if item.state == UiState::Running {
                 spins = true;
             }
             if matches!(item.state, UiState::Running | UiState::Waiting)
@@ -500,9 +563,6 @@ pub fn next_frame_in(ctx: &Ctx<'_>) -> Option<Duration> {
             {
                 want_clock(rising_wait(time.as_secs_f64() * 1000.0));
             }
-        }
-        if let Some(time) = elapsed_since(ctx.store.session.job_started_at, ctx) {
-            want_clock(rising_wait(time.as_secs_f64() * 1000.0));
         }
         let moving = spins && decor_moves(ctx);
         let mut next: Option<Duration> = clock_wait.map(|wait| {
@@ -522,6 +582,9 @@ pub fn next_frame_in(ctx: &Ctx<'_>) -> Option<Duration> {
                 ),
             );
             next = Some(next.map_or(step, |current| current.min(step)));
+        }
+        if let Some(settle) = flash::next_frame_in(ctx) {
+            next = Some(next.map_or(settle, |current| current.min(settle)));
         }
         return next;
     }
@@ -634,10 +697,10 @@ mod tests {
         }
     }
 
-    /// The item rows hang under the working line (no header of their own): `├─` leads every row but the last,
-    /// which closes the branch with `└─`, and every mark takes its state colour (`design.rs`, spinner and mark rule).
+    /// Every row's mark sits in the title's column and takes its state colour (`design.rs`, spinner and mark rule); a
+    /// live row's time ends one cell inside the edge, as every pinned row's does.
     #[test]
-    fn checklist_rows_hang_under_the_working_line_with_state_marks() {
+    fn checklist_rows_sit_on_the_grid_with_state_marks() {
         let mut store = Store::new();
         store.session.streaming = true;
         store.session.footer.state.checklist = vec![
@@ -661,9 +724,12 @@ mod tests {
         let mut buf = Buffer::empty(area);
         render(&ctx, area, &mut buf);
 
-        assert_eq!(row_text(&buf, 0), "   ├─ ✓ Inspect diff");
-        assert_eq!(row_text(&buf, 1), "   ├─ ◐ Implement checklist · B602");
-        assert_eq!(row_text(&buf, 5), "   └─ ○ Later");
+        assert_eq!(row_text(&buf, 0), " ✓ Inspect diff");
+        assert_eq!(
+            row_text(&buf, 1),
+            format!("{:<57}3s", " ◐ Implement checklist · B602")
+        );
+        assert_eq!(row_text(&buf, 5), " ○ Later");
         let expected: [(u16, &str, UiState, Token); 6] = [
             (0, "✓", UiState::Done, Token::Dim),
             (1, "◐", UiState::Running, Token::Text),
@@ -673,14 +739,14 @@ mod tests {
             (5, "○", UiState::Pending, Token::Muted),
         ];
         for (row, glyph, state, label) in expected {
-            assert_eq!(buf[(6, row)].symbol(), glyph, "mark col on row {row}");
+            assert_eq!(buf[(1, row)].symbol(), glyph, "mark col on row {row}");
             assert_eq!(
-                buf[(6, row)].fg,
+                buf[(1, row)].fg,
                 theme.style(state_token(&state)).fg.unwrap_or_default(),
                 "mark colour for {state:?} on row {row}"
             );
             assert_eq!(
-                buf[(8, row)].fg,
+                buf[(3, row)].fg,
                 theme.style(label).fg.unwrap_or_default(),
                 "label colour for {state:?} on row {row}"
             );
@@ -717,13 +783,13 @@ mod tests {
         assert_eq!(
             rows,
             [
-                "   ├─ ✓ Step 4",
-                "   ├─ ✓ Step 5",
-                "   ├─ ✓ Step 6",
-                "   ├─ ◐ Run release gates",
-                "   ├─ ○ Write report",
-                "   ├─ ◐ bold-lynx · Audit TS theme 12s",
-                "   └─ +3 done",
+                " ✓ Step 4".to_string(),
+                " ✓ Step 5".to_string(),
+                " ✓ Step 6".to_string(),
+                " ◐ Run release gates".to_string(),
+                " ○ Write report".to_string(),
+                format!("{:<56}12s", " ◐ bold-lynx · Audit TS theme"),
+                " +3 done".to_string(),
             ]
         );
 
@@ -744,7 +810,7 @@ mod tests {
             "{:?}",
             row_text(&buf, 5)
         );
-        assert_eq!(row_text(&buf, 6), "   └─ +1 done · +3 pending");
+        assert_eq!(row_text(&buf, 6), " +1 done · +3 pending");
     }
 
     /// C3: steps and subagents are counted apart; stopped (dropped) rows are in neither denominator.
@@ -756,25 +822,31 @@ mod tests {
             step("T3", "c", UiState::Running),
             step("T4", "dropped", UiState::Stopped),
         ];
-        assert_eq!(checklist_counts(&steps).as_deref(), Some("2/3 steps"));
+        assert_eq!(checklist_counts(&steps).as_deref(), Some("Plan 2/3"));
         let mut both = steps.clone();
         both.push(agent("a1", "a1", UiState::Done, None));
         both.push(agent("a2", "a2", UiState::Running, None));
         both.push(agent("a3", "a3", UiState::Stopped, None));
         assert_eq!(
             checklist_counts(&both).as_deref(),
-            Some("2/3 steps · 1/2 done")
+            Some("Plan 2/3 · Agents 1/2 done")
         );
         let agents: Vec<ChecklistItem> = ["a1", "a2", "a3", "a4"]
             .iter()
             .map(|id| agent(id, id, UiState::Running, Some("read")))
             .collect();
-        assert_eq!(checklist_counts(&agents).as_deref(), Some("4 active"));
+        assert_eq!(
+            checklist_counts(&agents).as_deref(),
+            Some("Agents 4 active")
+        );
         let mut finished = agents.clone();
         for item in &mut finished {
             item.state = UiState::Done;
         }
-        assert_eq!(checklist_counts(&finished).as_deref(), Some("4 done"));
+        assert_eq!(
+            checklist_counts(&finished).as_deref(),
+            Some("Agents 4 done")
+        );
         assert_eq!(checklist_counts(&[step("T1", "x", UiState::Stopped)]), None);
     }
 
@@ -829,7 +901,7 @@ mod tests {
     }
 
     #[test]
-    fn recursive_depth_two_and_parallel_top_level_tools_render() {
+    fn nested_calls_render_to_depth_two_and_parallel_tools_with_cards_do_not() {
         let mut store = Store::new();
         store.session.streaming = true;
         for (at, value) in [
@@ -877,7 +949,7 @@ mod tests {
             vec![0, 1, 2]
         );
 
-        // Two parallel top-level non-agent tools also render.
+        // Two parallel top-level tools each have a card in the transcript: no row repeats it.
         let mut parallel = Store::new();
         parallel.session.streaming = true;
         for (at, value) in [
@@ -906,8 +978,34 @@ mod tests {
                 .transcript
                 .upsert(id, SortKey::activity(at as u64), tool(value));
         }
-        let ctx = Ctx::new(&parallel, &theme, Instant::now(), 2000.0);
+        let mut ctx = Ctx::new(&parallel, &theme, Instant::now(), 2000.0);
+        assert!(nodes(&ctx).is_empty());
+        assert_eq!(height(&ctx), 0);
+
+        // A screen reader hears the running tools as words, which a card's light is not.
+        ctx.screen_reader = true;
         assert_eq!(nodes(&ctx).len(), 2);
+        let area = Rect::new(0, 0, 40, 2);
+        let mut buf = Buffer::empty(area);
+        render(&ctx, area, &mut buf);
+        assert!(row_text(&buf, 1).contains("Running BashB"), "{buf:?}");
+    }
+
+    /// A nested call has no card of its own, so it keeps its row when the call that made it no longer runs.
+    #[test]
+    fn a_call_without_a_card_keeps_its_row_when_its_parent_has_ended() {
+        let store = running_store(vec![serde_json::json!({
+            "toolCallId": "c1",
+            "parentToolCallId": "gone",
+            "toolName": "bash",
+            "status": "running",
+            "startedAt": 1000.0,
+            "text": ""
+        })]);
+        let theme = Theme::octocode_dark(ColorMode::TrueColor);
+        let ctx = Ctx::new(&store, &theme, Instant::now(), 2000.0);
+        assert_eq!(nodes(&ctx).len(), 1);
+        assert_eq!(height(&ctx), 1);
     }
 
     /// While the agents widget lists subagents below the editor, the rows above it leave them out: the checklist keeps
@@ -931,6 +1029,7 @@ mod tests {
             call("a1-read", "read", Some("a1")),
             call("a2", "agent", None),
             call("b1", "bash", None),
+            call("b1-read", "read", Some("b1")),
             call("b2", "read", None),
         ]);
         store.session.footer.state.checklist = vec![
@@ -943,7 +1042,13 @@ mod tests {
         let ctx = Ctx::new(&store, &theme, Instant::now(), 2000.0);
         assert!(!agents_widget_shows(&ctx));
         assert_eq!(checklist_items(&ctx).len(), 4);
-        assert_eq!(nodes(&ctx).len(), 5);
+        let ids = |ctx: &Ctx<'_>| -> Vec<String> {
+            nodes(ctx)
+                .iter()
+                .map(|node| node.tool.tool_call_id.clone())
+                .collect()
+        };
+        assert_eq!(ids(&ctx), ["a1", "a1-read", "b1", "b1-read"]);
 
         store.status.apply_structured_widgets(HostWidgets {
             agents: Some(AgentsWidget {
@@ -962,12 +1067,8 @@ mod tests {
         let items = checklist_items(&ctx);
         assert!(items.iter().all(|item| item.kind == ChecklistKind::Step));
         assert_eq!(items.len(), 2);
-        assert_eq!(checklist_counts(&items).as_deref(), Some("1/2 steps"));
-        let shown: Vec<&str> = nodes(&ctx)
-            .iter()
-            .map(|node| node.tool.tool_call_id.as_str())
-            .collect();
-        assert_eq!(shown, ["b1", "b2"]);
+        assert_eq!(checklist_counts(&items).as_deref(), Some("Plan 1/2"));
+        assert_eq!(ids(&ctx), ["b1", "b1-read"]);
 
         // One tool left beside the agents is the working line's own words: no tree.
         store.session.footer.state.checklist.clear();
@@ -1036,6 +1137,7 @@ mod tests {
             .map(|at| {
                 serde_json::json!({
                     "toolCallId": format!("p{at}"),
+                    "parentToolCallId": (at > 0).then_some("p0"),
                     "toolName": "bash",
                     "status": "running",
                     "startedAt": 1000.0,

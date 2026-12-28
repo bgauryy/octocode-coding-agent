@@ -133,7 +133,10 @@ describe("backlog step completion reporting", () => {
 		const retry = await t.call(args);
 		expect(retry.details).toEqual(first.details);
 		expect(t.store.audit(task.ref)).toEqual(audit);
-		await expect(t.call({ ...args, version: task.version })).rejects.toThrow(/changed elsewhere/);
+		// Contract change: an identical retry naming an older version resolves with a Warning instead of throwing.
+		const old = await t.call({ ...args, version: task.version });
+		expect(old.content[0].text).toContain("Warning:");
+		expect(t.store.audit(task.ref)).toEqual(audit);
 	});
 
 	it("requires a single task reference and nonempty result evidence without creating tasks", async () => {

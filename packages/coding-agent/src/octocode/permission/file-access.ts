@@ -101,7 +101,7 @@ const agentStates = (none: NodeJS.ProcessEnv): string[] => [
  * variables and for one started without them (which reads the default places, so a file planted there reaches it): the
  * Octocode home and the agent directory (`OCTOCODE_CODING_AGENT_DIR`), apart from an isolated child's own worktree
  * (`homes`, listed first); the global agent state and the agents-communication database; and the credential, model and
- * settings files of the fallback folders (`providerFallbackDirs`: Pi's).
+ * settings files of the fallback folders (`providerFallbackDirs`: Pi's) and of the folder above the default home.
  */
 function spelledStores(): { paths: string[]; homes: number; always: number } {
 	const none: NodeJS.ProcessEnv = {};
@@ -111,9 +111,11 @@ function spelledStores(): { paths: string[]; homes: number; always: number } {
 			agentState,
 			peerCommunication,
 		]),
-		...providerFallbackDirs(getOctocodeHome(none), os.homedir(), none).flatMap((dir) =>
-			FALLBACK_STORE_FILES.map((name) => path.join(dir, name)),
-		),
+		...[
+			...providerFallbackDirs(getOctocodeHome(none), os.homedir(), none),
+			// The folder above the default home: other Octocode products keep their sign-ins there.
+			path.dirname(getOctocodeHome(none)),
+		].flatMap((dir) => FALLBACK_STORE_FILES.map((name) => path.join(dir, name))),
 	];
 	const stores = [...new Set(always)];
 	return { paths: [...homes, ...stores, ...agentStates(none)], homes: homes.length, always: stores.length };

@@ -273,16 +273,23 @@ struct Found {
     index: usize,
     match_length: usize,
     occurrences: usize,
+    /// Offsets in `content` of the first `SHOWN_MATCHES` matches.
+    starts: Vec<usize>,
 }
 
-fn count_from(haystack: &[u16], needle: &[u16], first: usize) -> usize {
+/// Every non-overlapping match from `first` on: how many, and where the first `SHOWN_MATCHES` start.
+fn count_from(haystack: &[u16], needle: &[u16], first: usize) -> (usize, Vec<usize>) {
+    let mut starts = vec![first];
     let mut count = 1;
     let mut at = index_of(haystack, needle, first + needle.len());
     while let Some(found) = at {
         count += 1;
+        if starts.len() < SHOWN_MATCHES {
+            starts.push(found);
+        }
         at = index_of(haystack, needle, found + needle.len());
     }
-    count
+    (count, starts)
 }
 
 /// Locate `old_text`: spelled exactly, else equal after normalization, mapped back to offsets of `content`.
@@ -293,10 +300,12 @@ fn find_text(
     normalized: &mut Option<Normalized>,
 ) -> Option<Found> {
     if let Some(exact) = index_of(content, old_text, 0) {
+        let (occurrences, starts) = count_from(content, old_text, exact);
         return Some(Found {
             index: exact,
             match_length: old_text.len(),
-            occurrences: count_from(content, old_text, exact),
+            occurrences,
+            starts,
         });
     }
     let normalized = normalized.get_or_insert_with(|| normalize_content(content));
@@ -306,27 +315,36 @@ fn find_text(
     }
     let at = index_of(&normalized.text, &needle, 0)?;
     let index = normalized.starts[at];
+    let (occurrences, starts) = count_from(&normalized.text, &needle, at);
     Some(Found {
         index,
         match_length: normalized.ends[at + needle.len() - 1] - index,
-        occurrences: count_from(&normalized.text, &needle, at),
+        occurrences,
+        starts: starts.iter().map(|at| normalized.starts[*at]).collect(),
     })
 }
 
 const SHOWN_UNITS: usize = 160;
+const SHOWN_MATCH_UNITS: usize = 120;
+const SHOWN_MATCHES: usize = 5;
 const REGION_LINES: usize = 12;
 const MIN_SIMILARITY: f64 = 0.6;
 
 fn show(line: &[u16]) -> String {
-    if line.len() > SHOWN_UNITS {
-        let end = if (0xd800..=0xdbff).contains(&line[SHOWN_UNITS - 1])
+    show_to(line, SHOWN_UNITS)
+}
+
+/// `line` as a JSON string, cut after `limit` UTF-16 units (never inside a surrogate pair) with an ellipsis.
+fn show_to(line: &[u16], limit: usize) -> String {
+    if line.len() > limit {
+        let end = if (0xd800..=0xdbff).contains(&line[limit - 1])
             && line
-                .get(SHOWN_UNITS)
+                .get(limit)
                 .is_some_and(|next| (0xdc00..=0xdfff).contains(next))
         {
-            SHOWN_UNITS - 1
+            limit - 1
         } else {
-            SHOWN_UNITS
+            limit
         };
         let mut cut = line[..end].to_vec();
         cut.push(0x2026);
@@ -539,14 +557,57 @@ fn not_found(path: &str, index: usize, total: usize, hint: Option<String>) -> St
     }
 }
 
-fn duplicate(path: &str, index: usize, total: usize, occurrences: usize) -> String {
+/// Where each match starts: its line number, the line before it and its own line.
+fn match_lines(content: &[u16], starts: &[usize]) -> Vec<String> {
+    starts
+        .iter()
+        .map(|&start| {
+            let line_start = content[..start]
+                .iter()
+                .rposition(|unit| *unit == LF)
+                .map_or(0, |at| at + 1);
+            let line_end = content[start..]
+                .iter()
+                .position(|unit| *unit == LF)
+                .map_or(content.len(), |at| start + at);
+            let number = content[..line_start]
+                .iter()
+                .filter(|unit| **unit == LF)
+                .count()
+                + 1;
+            let line = show_to(&content[line_start..line_end], SHOWN_MATCH_UNITS);
+            if line_start == 0 {
+                return format!("line {number}: {line}");
+            }
+            let before_start = content[..line_start - 1]
+                .iter()
+                .rposition(|unit| *unit == LF)
+                .map_or(0, |at| at + 1);
+            let before = show_to(&content[before_start..line_start - 1], SHOWN_MATCH_UNITS);
+            format!("line {number}: {before} | {line}")
+        })
+        .collect()
+}
+
+fn duplicate(content: &[u16], path: &str, index: usize, total: usize, found: &Found) -> String {
+    let occurrences = found.occurrences;
+    let more = occurrences.saturating_sub(found.starts.len());
+    let more = if more == 0 {
+        String::new()
+    } else {
+        format!(" and {more} more")
+    };
+    let matches = format!(
+        " Matches (line before | matching line): {}{more}. To change every match send replaceAll; to change one, send line (1-based) with the sourceSha256 of your last read of this file.",
+        match_lines(content, &found.starts).join("; ")
+    );
     if total == 1 {
         format!(
-            "Found {occurrences} occurrences of the text in {path}. The text must be unique. Please provide more context to make it unique."
+            "Found {occurrences} occurrences of the text in {path}. The text must be unique. Please provide more context to make it unique.{matches}"
         )
     } else {
         format!(
-            "Found {occurrences} occurrences of edits[{index}] in {path}. Each oldText must be unique. Please provide more context to make it unique."
+            "Found {occurrences} occurrences of edits[{index}] in {path}. Each oldText must be unique. Please provide more context to make it unique.{matches}"
         )
     }
 }
@@ -618,7 +679,7 @@ pub fn apply_edits(content: &[u16], edits: &[Edit], path: &str) -> Result<Applie
             ));
         };
         if found.occurrences > 1 {
-            return Err(duplicate(path, index, total, found.occurrences));
+            return Err(duplicate(content, path, index, total, &found));
         }
         matched.push(Replacement {
             edit_index: index,
@@ -835,5 +896,92 @@ mod tests {
         let huge = vec![b'a' as u16; super::MAX_EDITABLE_UTF16_UNITS + 1];
         let err = apply_edits(&huge, &[edit("a", "b")], "huge.log").unwrap_err();
         assert!(err.contains("too large"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod duplicate_tests {
+    use super::{Edit, apply_edits, normalize_to_lf, to_units};
+
+    fn refusal(file: &str, old: &str) -> String {
+        let content = normalize_to_lf(&to_units(file));
+        let edit = Edit {
+            old_text: to_units(old),
+            new_text: to_units("new"),
+            replace_all: false,
+        };
+        apply_edits(&content, &[edit], "f.ts").err().unwrap()
+    }
+
+    const WAYS_OUT: &str = "replaceAll";
+
+    #[test]
+    fn whole_line_duplicates_list_lines_and_both_ways_out() {
+        let message = refusal("y\nx = 1\nx = 1\n", "x = 1");
+        assert!(message.starts_with(
+            "Found 2 occurrences of the text in f.ts. The text must be unique. Please provide more context to make it unique."
+        ));
+        assert!(message.contains("line 2: \"y\" | \"x = 1\""), "{message}");
+        assert!(
+            message.contains("line 3: \"x = 1\" | \"x = 1\""),
+            "{message}"
+        );
+        assert!(message.contains(WAYS_OUT) && message.contains("sourceSha256"));
+        assert!(!message.contains("more."));
+    }
+
+    #[test]
+    fn crlf_input_shows_lines_without_carriage_returns() {
+        let message = refusal("a\r\nx\r\nb\r\nx\r\n", "x");
+        assert!(message.contains("line 2: \"a\" | \"x\""), "{message}");
+        assert!(message.contains("line 4: \"b\" | \"x\""), "{message}");
+        assert!(!message.contains('\r') && !message.contains("\\r"));
+    }
+
+    #[test]
+    fn multi_byte_text_is_cut_on_a_character_boundary() {
+        for pad in [118, 119, 120] {
+            let line = format!("{}𐐀 dup", "é".repeat(pad));
+            let message = refusal(&format!("{line}\n{line}\n"), "dup");
+            let cut = format!("{}𐐀", "é".repeat(pad));
+            let expected = if pad == 120 {
+                format!("\"{}…\"", "é".repeat(120))
+            } else if pad == 119 {
+                format!("\"{}…\"", "é".repeat(119))
+            } else {
+                format!("\"{cut}")
+            };
+            assert!(message.contains(&expected), "pad {pad}: {message}");
+        }
+    }
+
+    #[test]
+    fn a_match_on_the_first_line_has_no_line_before() {
+        let message = refusal("x\nz\nx\n", "x");
+        assert!(message.contains("line 1: \"x\";"), "{message}");
+        assert!(message.contains("line 3: \"z\" | \"x\""), "{message}");
+    }
+
+    #[test]
+    fn more_than_five_matches_show_five_and_count_the_rest() {
+        let file: String = (1..=8).map(|n| format!("k{n}\nx\n")).collect();
+        let message = refusal(&file, "x");
+        assert!(message.starts_with("Found 8 occurrences"), "{message}");
+        assert!(message.contains("line 10: \"k5\" | \"x\""), "{message}");
+        assert!(!message.contains("line 12:"), "{message}");
+        assert!(message.contains(" and 3 more."), "{message}");
+    }
+
+    #[test]
+    fn a_multi_line_old_text_points_at_its_first_line() {
+        let message = refusal("p\nfn a() {\n}\nq\nfn a() {\n}\n", "fn a() {\n}");
+        assert!(
+            message.contains("line 2: \"p\" | \"fn a() {\""),
+            "{message}"
+        );
+        assert!(
+            message.contains("line 5: \"q\" | \"fn a() {\""),
+            "{message}"
+        );
     }
 }

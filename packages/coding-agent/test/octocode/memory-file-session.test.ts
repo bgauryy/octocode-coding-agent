@@ -27,6 +27,7 @@ import { nativeFeatureSet } from "../helpers/native-features.ts";
 import { createTestSession } from "../helpers/session.ts";
 import { fakeCtx, fakeHost, fakePermission } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
+import { addItem, claimSetup, textOf } from "./memory-claim-helpers.ts";
 
 let cwd: string;
 
@@ -306,17 +307,20 @@ describe("the memory tool and MEMORY.md", () => {
 		expect(fileMemberIds(store, keys)).not.toContain(foreign.id);
 	});
 
-	it("does not recall a pinned note whose line the prompt already carries", async () => {
-		const { fake, ctx } = setup();
+	it("does not recall, at a claim, a note whose line the prompt already carries", async () => {
+		const { start, claim, ctx } = claimSetup(cwd);
 		const store = memoryStore(cwd);
-		const inFile = store.set({ title: "Indent with tabs", pinned: true, author: "user" }).memory;
-		const elsewhere = store.set({ title: "Release from the tarball check", pinned: true, author: "user" }).memory;
+		store.set({ title: "Indent with tabs", author: "user" });
+		store.set({ title: "Release from the tarball check", author: "user" });
 		writeWorkspace("## Preferences\n- ! Indent with tabs (user 2026-11-01)\n");
-		const event = startEvent();
-		const result = (await fake.fire("before_agent_start", event, ctx)) as { message: { details: { ids: number[] } } };
-		expect(event.systemPromptOptions.sections[MEMORY_SECTION]).toContain("Indent with tabs");
-		expect(result.message.details.ids).toEqual([elsewhere.id]);
-		expect(result.message.details.ids).not.toContain(inFile.id);
+		await start("hello");
+		const ref = addItem(ctx, {
+			title: "Style and release",
+			goal: "Indent with tabs and release from the tarball check",
+		});
+		const text = textOf(await claim(ref));
+		expect(text).toContain("Release from the tarball check");
+		expect(text).not.toContain("Indent with tabs");
 	});
 
 	it("refuses a note that repeats AGENTS.md before saving anything", async () => {

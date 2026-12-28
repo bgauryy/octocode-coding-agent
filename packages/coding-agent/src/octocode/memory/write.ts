@@ -21,7 +21,7 @@ import {
 
 /** Why an agent's global or pinned change asks: the system's reason line on the card. */
 const WIDE_REASON =
-	"Global memories reach every workspace; pinned memories are recalled automatically within their scope.";
+	"Global memories reach every workspace; a pinned memory's MEMORY.md line stays until you approve a change to it.";
 
 /** Characters of a body in a save line; a longer body ends its line with the call that reads it whole. */
 const SAVED_BODY_CHARS = 60;

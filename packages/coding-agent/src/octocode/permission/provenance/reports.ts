@@ -11,16 +11,35 @@ import { pruneSnapshots } from "../snapshot.ts";
  * Session start for the permission state: a later start (new, resume, fork, reload) keeps a narrower mode the user
  * chose, so `full` never comes back silently, and the provenance index begins empty.
  */
+const snapshotPruneTimers = new WeakMap<Permission, ReturnType<typeof setTimeout>>();
+
+export function stopPermissionState(permission: Permission): void {
+	const prev = snapshotPruneTimers.get(permission);
+	if (prev) {
+		clearTimeout(prev);
+		snapshotPruneTimers.delete(permission);
+	}
+}
+
 export function startPermissionState(
 	permission: Permission,
 	provenance: ReturnType<typeof createProvenance>,
 	ctx: FeatureContext,
 	reason: Parameters<Permission["start"]>[1],
+	skipSnapshotPrune = false,
 ): void {
+	stopPermissionState(permission);
 	permission.start(ctx, reason);
 	provenance.clear();
-	// Restore points older than a week go; off the start path, and never an error for the session.
-	void pruneSnapshots(ctx.cwd);
+	if (skipSnapshotPrune) return;
+	// Restore points older than a week go; deferred off the cold start path so `git for-each-ref` never competes with initial UI hydration.
+	const cwd = ctx.cwd;
+	const timer = setTimeout(() => {
+		snapshotPruneTimers.delete(permission);
+		void pruneSnapshots(cwd);
+	}, 2_500);
+	timer.unref();
+	snapshotPruneTimers.set(permission, timer);
 }
 
 /**

@@ -588,7 +588,9 @@ describe("peer leases in the team reservation gate", () => {
 		expect(team.reservation(target, "src/a.ts")).toBeUndefined();
 	});
 
-	const entry = path.join(PACKAGE, "dist/communication.js");
+	// The checked-in fixture contains the schema. Use the matching sibling build when present.
+	const fixtureEntry = path.join(PACKAGE, "dist/communication.js");
+	const entry = fs.existsSync(fixtureEntry) ? fixtureEntry : path.join(SIBLING, "dist/communication.js");
 
 	const runnable = fs.existsSync(entry);
 

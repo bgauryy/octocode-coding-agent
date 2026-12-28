@@ -51,7 +51,7 @@ export function registerPhaseFeed(api: FeatureSetup, openItemsOf: (ctx: FeatureC
 	const publishActivity = () => {
 		const names = [...tools.values()];
 		phase.setActivity(
-			names.length === 0 ? "Thinking" : names.length === 1 ? `Running ${names[0]}` : `Running ${names.length} tools`,
+			names.length === 0 ? "Thinking" : names.length === 1 ? `Running ${names[0]}` : `Working · ${names.length} tools`,
 		);
 	};
 	api.bus.on("session_start", async () => {

@@ -105,8 +105,14 @@ export async function pickModelEffort(
 	const choice = await host.showSelectorDialog(title, [...levels, inherit]);
 	if (!choice) return;
 	const level = levels.find((candidate) => candidate === choice);
-	if (level) settings.setModelThinkingLevel(provider, modelId, level, scope);
-	else settings.removeModelThinkingLevel(provider, modelId, scope);
+	if (level) {
+		settings.setModelThinkingLevel(provider, modelId, level, scope);
+		if (host.session.model?.provider === provider && host.session.model?.id === modelId) {
+			host.session.setThinkingLevel?.(level);
+		}
+	} else {
+		settings.removeModelThinkingLevel(provider, modelId, scope);
+	}
 	host.showStatus(`${title}: ${choice === inherit ? "inherited" : choice}.`);
 }
 
@@ -116,6 +122,7 @@ const CONTEXT_CHOICES: readonly [string, number | "full"][] = [
 	["200k", 200_000],
 	["300k", 300_000],
 	["500k", 500_000],
+	["1m", 1_000_000],
 	["full", "full"],
 ];
 
@@ -131,12 +138,18 @@ export async function pickModelContext(
 ): Promise<void> {
 	const { session } = host;
 	requireTrustedProject(session.settingsManager, scope, "model context");
+	const model = session.modelRuntime.getModel(provider, modelId);
+	const capacity =
+		typeof model?.contextWindow === "number" && model.contextWindow > 0 ? model.contextWindow : undefined;
+	const offered = capacity
+		? CONTEXT_CHOICES.filter(([, value]) => value === "full" || value < capacity)
+		: CONTEXT_CHOICES;
 	const inherit = "inherit (use the default context)";
-	const labels = [...CONTEXT_CHOICES.map(([label]) => label), inherit];
+	const labels = [...offered.map(([label]) => label), inherit];
 	const title = `${scopeLabel(scope)} context for ${key(provider, modelId)}`;
 	const choice = await host.showSelectorDialog(title, labels);
 	if (!choice) return;
-	const budget = CONTEXT_CHOICES.find(([label]) => label === choice)?.[1];
+	const budget = offered.find(([label]) => label === choice)?.[1];
 	if (budget === undefined) session.settingsManager.removeModelContextBudget(provider, modelId, scope);
 	else session.settingsManager.setModelContextBudget(provider, modelId, budget, scope);
 	if (session.model?.provider === provider && session.model.id === modelId) session.reapplyContextBudget();

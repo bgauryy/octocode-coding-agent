@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { processAlive } from "@octocodeai/octocode-common/process-identity";
 import { allRows } from "../rows.ts";
 import { keptStatement } from "../statements.ts";
 
@@ -131,16 +132,6 @@ export function bySessionJob(db: DatabaseSync, sessionId: string, job: string): 
 		| undefined;
 }
 
-/** The process `pid` exists (signal 0 only probes). A permission error means it exists under another user. */
-function pidExists(pid: number): boolean {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === "EPERM";
-	}
-}
-
 /**
  * Retention: drops ended jobs that ended before `cutoff`, and jobs still marked running but untouched since then whose
  * process is gone (their session died without recording the end). A running job is not touched while it runs, so one
@@ -154,6 +145,7 @@ export function purgeBefore(db: DatabaseSync, cutoff: number): number {
 		host: string | null;
 	}[];
 	const remove = db.prepare("DELETE FROM jobs WHERE id = ?");
-	for (const job of stale) if (job.host !== null || !pidExists(job.pid)) removed += Number(remove.run(job.id).changes);
+	for (const job of stale)
+		if (job.host !== null || !processAlive(job.pid)) removed += Number(remove.run(job.id).changes);
 	return removed;
 }

@@ -1,3 +1,4 @@
+import { noItemText } from "./item.ts";
 import { visibleControls } from "@octocodeai/octocode-common/sanitize";
 import { formatSourcesDetail } from "../shared/anchors.ts";
 import { textResult } from "../shared/util.ts";
@@ -35,7 +36,7 @@ export function getResult(backlog: Backlog, params: GetParams, audits?: BacklogA
 		return textResult(`${taskLine(task)} · v${task.version}${lastReceipt(task)}${callbackNext(task)}`, { task });
 	}
 	const item = store.get(params.id);
-	if (!item) throw new Error(`No backlog item ${visibleControls(params.id)}.`);
+	if (!item) throw new Error(noItemText(visibleControls(params.id)));
 	const offset = Math.max(0, Math.floor(params.offset ?? 0));
 	const limit = Math.min(MAX_LIST_LIMIT, Math.max(1, Math.floor(params.limit ?? DEFAULT_NOTES)));
 	const kind = params.changes ? undefined : "note";

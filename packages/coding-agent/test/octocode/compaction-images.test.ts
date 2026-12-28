@@ -73,6 +73,7 @@ function register(percent = 10) {
 		},
 		getSettings: () => ({}),
 		getThinkingLevel: () => "off",
+		getActiveTools: () => [],
 	}) as unknown as FeatureSetup;
 	const notify = vi.fn();
 	registerCompaction(api, { restore: vi.fn(), forget: vi.fn() } as unknown as FileGuard);

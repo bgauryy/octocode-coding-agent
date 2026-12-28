@@ -32,11 +32,11 @@ describe("stateMark", () => {
 		expect(states.map((state) => markMoves(state))).toEqual(states.map(() => false));
 	});
 
-	it("shows a running outcome mark as a still ◐ in accent with or without reduced motion", () => {
+	it("shows a running outcome mark as a still ◐ in the running colour with or without reduced motion", () => {
 		animationClock.setReducedMotion(true);
-		expect(stateMark(tagged, "running")).toBe("<accent>◐");
+		expect(stateMark(tagged, "running")).toBe("<running>◐");
 		animationClock.setReducedMotion(false);
-		expect(stateMark(tagged, "running")).toBe("<accent>◐");
+		expect(stateMark(tagged, "running")).toBe("<running>◐");
 		expect(GLYPH.running).toBe("◐");
 	});
 
@@ -51,7 +51,7 @@ describe("stateMark", () => {
 
 	it("holds outcome marks still while running and waiting, and flashes done and failed for 450 ms", () => {
 		for (const now of [0, MOTION.spinnerMs, 800, 5_000]) {
-			expect(stateMark(tagged, "running", { now })).toBe("<accent>◐");
+			expect(stateMark(tagged, "running", { now })).toBe("<running>◐");
 			expect(stateMark(tagged, "waiting", { now, since: 0 })).toBe(`<warning>${GLYPH.waiting}`);
 		}
 		expect(stateMark(tagged, "done", { now: 100, since: 100 })).toMatch(/^<rgb .*>✓$/);
@@ -103,16 +103,16 @@ describe("the state light", () => {
 		expect(STATE_COLOR.stopped).toBe("muted");
 	});
 
-	it("steps a running light through SPINNER.phase (◐◓◑◒) every 120ms in accent, and holds ◐ in reduced motion", () => {
+	it("steps a running light through SPINNER.phase (◐◓◑◒) every 120ms in the running colour, and holds ◐ in reduced motion", () => {
 		animationClock.setReducedMotion(false);
 		const frameMs = MOTION.spinnerMs;
 		expect(frameMs).toBe(120);
 		const steps = Array.from({ length: 4 }, (_, i) => light("running", { now: i * frameMs }));
-		expect(steps).toEqual(["<accent>◐", "<accent>◓", "<accent>◑", "<accent>◒"]);
-		expect(light("running", { now: 4 * frameMs })).toBe("<accent>◐");
-		expect(light("running", { now: 50 })).toBe("<accent>◐");
+		expect(steps).toEqual(["<running>◐", "<running>◓", "<running>◑", "<running>◒"]);
+		expect(light("running", { now: 4 * frameMs })).toBe("<running>◐");
+		expect(light("running", { now: 50 })).toBe("<running>◐");
 		animationClock.setReducedMotion(true);
-		for (let i = 0; i < 4; i++) expect(light("running", { now: i * frameMs })).toBe("<accent>◐");
+		for (let i = 0; i < 4; i++) expect(light("running", { now: i * frameMs })).toBe("<running>◐");
 	});
 
 	it("flares fresh done and failed lights once over flashMs (450ms) and settles to role colour", () => {

@@ -74,6 +74,8 @@ export interface PackageManagerOptions {
 	settingsManager: SettingsManager;
 	/** The Octocode skill collection (`getOctocodeSkillsDir`), resolved as skills with source `builtin`. */
 	builtinSkillsDir?: string;
+	/** The prompt templates Octocode ships (`getNativePromptTemplatesDir`), resolved as prompts with source `builtin`. */
+	builtinPromptsDir?: string;
 }
 
 export type SourceScope = "user" | "project" | "temporary";
@@ -147,6 +149,7 @@ export interface PackageManagerHost {
 	readonly agentDir: string;
 	readonly settingsManager: SettingsManager;
 	readonly builtinSkillsDir: string | undefined;
+	readonly builtinPromptsDir: string | undefined;
 	withProgress(
 		action: ProgressEvent["action"],
 		source: string,

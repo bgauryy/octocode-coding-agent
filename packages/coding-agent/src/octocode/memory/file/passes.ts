@@ -12,6 +12,7 @@ import { queueCandidates } from "./candidates.ts";
 import { quarantineReason, type Taint } from "./quarantine.ts";
 import { type MemoryOp, parseMemoryOps } from "./consolidate.ts";
 import { type Defect, parseDefects } from "./defects.ts";
+import { isDurable, keepsProhibition, keepsSubject } from "./durable-text.ts";
 import {
 	countedLines,
 	lineCap,
@@ -148,6 +149,16 @@ export function passOp(op: MemoryOp): MemoryOp {
 	return { ...op, text, source: "reflection" };
 }
 
+/** Why a pass may not write `op`'s text: a placeholder, or a rewrite or merge that drops or reverses what a line said. The file keeps no copy of a line it replaces. */
+function losesMeaning(op: Exclude<MemoryOp, { op: "evict" | "flag" }>): string | undefined {
+	if (!isDurable(op.text)) return "not a whole rule";
+	if (op.op === "add") return undefined;
+	const lines = op.op === "rewrite" ? [op.target] : op.targets;
+	const dropped = lines.find((line) => !keepsSubject(op.text, line));
+	if (dropped !== undefined) return `drops what "${dropped.slice(0, 80)}" says`;
+	return keepsProhibition(op.text, lines) ? undefined : "adds or drops a prohibition";
+}
+
 /** What one pass did to one file, as the session entry records it. */
 export interface PassFileOutcome {
 	scope: MemoryFileScope;
@@ -197,14 +208,15 @@ export async function applyPassOps(
 	const unfit: string[] = [];
 	const kept = ops.filter((op) => {
 		if (op.op === "evict" || op.op === "flag") return true;
-		// One line the writer would refuse (too long, a secret) must not cost the pass its other ops.
-		const problem = lineProblem({
-			section: "Reflections",
-			pinned: false,
-			text: op.text,
-			source: "reflection",
-			date: "2000-01-01",
-		});
+		// One line the writer would refuse (too long, a secret), or that loses a saved rule, must not cost the pass its other ops.
+		const problem =
+			lineProblem({
+				section: "Reflections",
+				pinned: false,
+				text: op.text,
+				source: "reflection",
+				date: "2000-01-01",
+			}) ?? losesMeaning(op);
 		if (problem) unfit.push(`${op.text.slice(0, 80)}: ${problem}`);
 		const reason = problem ? undefined : quarantineReason(op.text, deps.taint, source.quarantined);
 		if (reason) held.push({ text: op.text, reason });

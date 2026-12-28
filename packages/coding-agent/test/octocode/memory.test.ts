@@ -11,7 +11,6 @@ import {
 	MEMORY_HEADER,
 	memoryMessageText,
 	MEMORY_MESSAGE_TYPE,
-	PINNED_BUDGET,
 	selectInjection,
 	TOTAL_BUDGET,
 } from "../../src/octocode/memory/inject.ts";
@@ -30,6 +29,7 @@ import { initTheme } from "../../src/theme/theme.ts";
 import { stripAnsi } from "../../src/utils/ansi.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
 import { fakeCtx, fakePermission, fakeHost, rendered, theme } from "./fake-host.ts";
+import { addItem, claimChild, claimSetup, textOf } from "./memory-claim-helpers.ts";
 
 let root: string;
 let cwd: string;
@@ -314,9 +314,9 @@ describe("MemoryStore", () => {
 });
 
 describe("memory injection selection", () => {
-	it("injects pinned memories plus relevant hits above the relative threshold", () => {
+	it("injects the relevant hits above the relative threshold, a pinned note only when it is one", () => {
 		const store = new MemoryStore(freshDb(), "repo-a");
-		const pinned = add(store, { title: "Always answer tersely", pinned: true, scope: "global", kind: "preference" });
+		add(store, { title: "Always answer tersely", pinned: true, scope: "global", kind: "preference" });
 		const strong = add(store, {
 			title: "Checkpoint rewind flow",
 			keywords: "rewind undo checkpoint",
@@ -329,14 +329,14 @@ describe("memory injection selection", () => {
 			seen: new Set(),
 			topK: 5,
 		})!;
-		expect(injection.ids).toEqual([pinned.id, strong.id]);
+		expect(injection.ids).toEqual([strong.id]);
 		expect(injection.content.split("\n")[0]).toBe(MEMORY_HEADER);
 		expect(injection.content).toContain(
 			`M${strong.id} (project, fact, 0d) (agent-written) "Checkpoint rewind flow" — "Rewind restores`,
 		);
 	});
 
-	it("injects a hit only with two matched words or a title/keyword match, ignoring short words", () => {
+	it("injects a hit only for words in its title or keywords, ignoring short words and body-only matches", () => {
 		const store = new MemoryStore(freshDb(), "repo-a");
 		const wal = add(store, {
 			title: "WAL mode",
@@ -347,7 +347,8 @@ describe("memory injection selection", () => {
 		const inject = (query: string) => selectInjection(store, { query, scope: "all", seen: new Set(), topK: 5 })?.ids;
 		expect(inject("write a haiku about autumn")).toBeUndefined();
 		expect(inject("rename variable foo in utils.ts")).toBeUndefined();
-		expect(inject("why do readers keep going during writes")).toEqual([wal.id]);
+		// Words only the body shares recall nothing.
+		expect(inject("why do readers keep going during writes")).toBeUndefined();
 		expect(inject("enable wal")).toEqual([wal.id]);
 	});
 
@@ -360,26 +361,24 @@ describe("memory injection selection", () => {
 		expect(selectInjection(store, { query: "   ", scope: "all", seen: new Set(), topK: 5 })).toBeUndefined();
 	});
 
-	it("keeps pinned and total text within their budgets and honors topK", () => {
+	it("keeps the total text within its budget and honors topK", () => {
 		const store = new MemoryStore(freshDb(), "repo-a");
 		for (let i = 0; i < 6; i++)
 			add(
 				store,
-				{ title: `Pinned rule ${WORDS[i]}`, body: `${WORDS[i + 10]} `.repeat(60), pinned: true, scope: "global" },
+				{ title: `Style note ${WORDS[i]}`, body: `${WORDS[i + 10]} `.repeat(60), pinned: true, scope: "global" },
 				1000 + i,
 			);
 		for (let i = 0; i < 5; i++)
-			add(store, { title: `Parser ${WORDS[i + 20]}`, body: `parser ${`${WORDS[i + 30]} `.repeat(40)}` }, 2000 + i);
-		const injection = selectInjection(store, { query: "parser checkpoints", scope: "all", seen: new Set(), topK: 3 })!;
-		// The memory lines; the last line says how many pinned memories were held back.
-		const lines = injection.content.split("\n").slice(1, -1);
-		expect(injection.content.split("\n").at(-1)).toMatch(/^\[\d+ more pinned memories did not fit here/);
-		const pinnedLines = lines.filter((line) => line.includes("pinned"));
-		expect(pinnedLines.join("\n").length).toBeLessThanOrEqual(PINNED_BUDGET);
+			add(store, { title: `Parser rule ${WORDS[i + 20]}`, body: `parser ${`${WORDS[i + 30]} `.repeat(40)}` }, 2000 + i);
+		const injection = selectInjection(store, { query: "parser rule", scope: "all", seen: new Set(), topK: 3 })!;
+		const lines = injection.content.split("\n").slice(1);
 		expect(lines.join("\n").length).toBeLessThanOrEqual(TOTAL_BUDGET);
-		expect(lines.length - pinnedLines.length).toBeLessThanOrEqual(3);
-		expect(lines.length - pinnedLines.length).toBeGreaterThan(0);
+		expect(lines.length).toBeLessThanOrEqual(3);
+		expect(lines.length).toBeGreaterThan(0);
+		expect(lines.every((line) => line.includes('"Parser rule '))).toBe(true);
 		expect(lines.every((line) => line.length <= 600)).toBe(true);
+		expect(injection.content).not.toContain("more pinned");
 	});
 
 	it("reads injected ids and the last injection from the branch, reset by a compaction", () => {
@@ -396,7 +395,7 @@ describe("memory injection selection", () => {
 		];
 		expect([...injectedIds(entries).keys()]).toEqual([1, 2, 3]);
 		expect([...injectedIds([...entries, { type: "compaction" }, message([4])]).keys()]).toEqual([4]);
-		expect(lastInjection(entries)).toBe("second");
+		expect(lastInjection(entries)).toEqual({ content: "second", ids: [3] });
 		expect(lastInjection([null, 5])).toBeUndefined();
 	});
 });
@@ -655,80 +654,51 @@ describe("memory auto-injection", () => {
 		return { store, project, global };
 	};
 
-	it("injects a hidden octocode-memory message once per branch and bumps usage", async () => {
-		const fake = setup();
+	it("adds the recalled notes to a claim's reply once per branch and bumps their usage", async () => {
 		const { store, project, global } = seed();
-		const { ctx, branch } = ctxFor();
-		const result = (await fake.fire(
-			"before_agent_start",
-			{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: "rewind checkpoints" },
-			ctx,
-		)) as any;
-		expect(result.message).toMatchObject({ customType: MEMORY_MESSAGE_TYPE, display: false });
-		expect(result.message.details.ids.sort((x: number, y: number) => x - y)).toEqual(
+		const { ctx, branch, claim } = claimSetup(cwd);
+		const ref = addItem(ctx, { title: "Rewind checkpoints", goal: "rewind checkpoints" });
+		const result = await claim(ref);
+		expect(result.details.recalledMemories.recallKey).toBe(ref);
+		expect(result.details.recalledMemories.ids.sort((x: number, y: number) => x - y)).toEqual(
 			[project.id, global.id].sort((x, y) => x - y),
 		);
-		expect(result.message.content.startsWith(memoryMessageText(MEMORY_HEADER))).toBe(true);
-		// Offered, not yet committed: not used.
-		expect(store.get(project.id)?.useCount).toBe(0);
-		await fake.fire("message_end", { message: { role: "custom", ...result.message } }, ctx);
+		expect(textOf(result)).toContain(memoryMessageText(MEMORY_HEADER));
 		expect(store.get(project.id)?.useCount).toBe(1);
 		expect(store.get(global.id)?.useCount).toBe(1);
-		branch.push({ type: "custom_message", ...result.message });
-		expect(
-			await fake.fire(
-				"before_agent_start",
-				{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: "checkpoints again" },
-				ctx,
-			),
-		).toBeUndefined();
+		branch.push({
+			type: "message",
+			id: "c1",
+			message: { role: "toolResult", toolName: "backlog", content: result.content, details: result.details },
+		});
+		expect(await claim(ref)).toBeUndefined();
 	});
 
 	it("is off with OCTOCODE_MEMORY_AUTO=0 or memory.recall off, and survives a broken DB", async () => {
-		const fake = setup();
 		seed();
+		const on = claimSetup(cwd);
+		const ref = addItem(on.ctx, { title: "Rewind", goal: "rewind checkpoints" });
 		vi.stubEnv("OCTOCODE_MEMORY_AUTO", "0");
-		expect(
-			await fake.fire(
-				"before_agent_start",
-				{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: "rewind" },
-				ctxFor().ctx,
-			),
-		).toBeUndefined();
+		expect(await claimSetup(cwd).claim(ref)).toBeUndefined();
 		vi.stubEnv("OCTOCODE_MEMORY_AUTO", "");
-		const off = setup(false, { memory: { recall: "off" } });
-		expect(
-			await off.fire(
-				"before_agent_start",
-				{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: "rewind" },
-				ctxFor().ctx,
-			),
-		).toBeUndefined();
+		expect(await claimSetup(cwd, { recall: "off" }).claim(ref)).toBeUndefined();
+		expect(await on.claim(ref)).toBeDefined();
 		closeSharedAgentDb();
 		const foreign = path.join(root, "foreign.db");
 		fs.writeFileSync(foreign, "not a database");
 		vi.stubEnv("OCTOCODE_AGENT_DB", foreign);
-		expect(
-			await fake.fire(
-				"before_agent_start",
-				{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: "rewind" },
-				ctxFor().ctx,
-			),
-		).toBeUndefined();
+		expect(await claimSetup(cwd).claim(ref)).toBeUndefined();
 	});
 
-	it("gives a subagent at most 3 hits and no pinned fact (only pinned preferences reach it)", async () => {
-		const fake = setup(true, { memory: { recall: "all" } });
+	it("gives a subagent at most topK hits and no pinned note that matches nothing", async () => {
 		const store = memoryStore(cwd);
 		const pinned = add(store, { title: "Always on", body: "unrelated", pinned: true });
 		for (let i = 0; i < 5; i++)
-			add(store, { title: `Parser ${WORDS[i]}`, body: `parser ${WORDS[i + 10]} ${WORDS[i + 20]}` });
-		const result = (await fake.fire(
-			"before_agent_start",
-			{ systemPromptOptions: { sections: {}, contextFiles: [] }, prompt: "parser checkpoints" },
-			ctxFor().ctx,
-		)) as any;
-		expect(result.message.details.ids).toHaveLength(3);
+			add(store, { title: `Parser rewrite ${WORDS[i]}`, body: `parser ${WORDS[i + 10]} ${WORDS[i + 20]}` });
+		const parent = claimSetup(cwd);
+		const ref = addItem(parent.ctx, { title: "Parser rewrite", goal: "Rewrite the parser" });
+		const result = await claimChild(cwd, parent.ctx, ref, "all").start("You are a subagent.");
+		expect(result.message.details.ids).toHaveLength(4);
 		expect(result.message.details.ids).not.toContain(pinned.id);
 	});
 
@@ -835,7 +805,7 @@ describe("/memory", () => {
 		});
 		await command.handler("auto", ctx);
 		expect(ctx.ui.notes.at(-1)!.message).toContain(
-			"Automatic recall is main. Change it with /settings set memory.recall",
+			"Recall at a backlog claim is main. Change it with /settings set memory.recall",
 		);
 		vi.stubEnv("OCTOCODE_MEMORY_AUTO", "off");
 		await command.handler("auto", ctx);
@@ -857,7 +827,7 @@ describe("/memory", () => {
 		const { command } = setup();
 		const { ctx, branch } = ctxFor();
 		await command.handler("last", ctx);
-		expect(ctx.ui.notes.at(-1)!.message).toMatch(/No memories were injected/);
+		expect(ctx.ui.notes.at(-1)!.message).toMatch(/No memories were recalled/);
 		branch.push({
 			type: "custom_message",
 			customType: MEMORY_MESSAGE_TYPE,
@@ -866,6 +836,19 @@ describe("/memory", () => {
 		});
 		await command.handler("last", ctx);
 		expect(ctx.ui.notes.at(-1)!.message).toBe(`${MEMORY_HEADER}\nM4 x`);
+		// A claim's reply that carried notes is the later injection.
+		branch.push({
+			type: "message",
+			id: "claim",
+			message: {
+				role: "toolResult",
+				toolName: "backlog",
+				content: [{ type: "text", text: `ok\n\n${MEMORY_HEADER}\nM5 y` }],
+				details: { recalledMemories: { ids: [5], updated: [1] } },
+			},
+		});
+		await command.handler("last", ctx);
+		expect(ctx.ui.notes.at(-1)!.message).toContain("M5 y");
 	});
 
 	it("adds through the editor and edits, pins, moves and deletes from the picker", async () => {

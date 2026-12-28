@@ -1,0 +1,130 @@
+---
+source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
+assertion_line: 65
+expression: style_runs(harness)
+---
+ 1   0..1   fg=#5b21b6 bg=- BOLD
+ 1   1..2   fg=#5c21b8 bg=- BOLD
+ 1   2..3   fg=#5d22ba bg=- BOLD
+ 1   3..4   fg=#5e22bc bg=- BOLD
+ 1   5..7   fg=#6123c1 bg=- BOLD
+ 1   7..8   fg=#6224c3 bg=- BOLD
+ 1   9..10  fg=#6424c7 bg=- BOLD
+ 1  10..11  fg=#6525ca bg=- BOLD
+ 1  11..12  fg=#6625cc bg=- BOLD
+ 1  13..14  fg=#6826d0 bg=- BOLD
+ 1  14..15  fg=#6a27d2 bg=- BOLD
+ 1  15..16  fg=#6b27d5 bg=- BOLD
+ 1  17..19  fg=#6d28d9 bg=- BOLD
+ 1  19..20  fg=#6f2cdb bg=- BOLD
+ 1  21..22  fg=#7234de bg=- BOLD
+ 1  22..23  fg=#7437e0 bg=- BOLD
+ 1  23..24  fg=#763be2 bg=- BOLD
+ 1  25..26  fg=#7a41e6 bg=- BOLD
+ 1  26..27  fg=#7c44e8 bg=- BOLD
+ 1  27..28  fg=#7e48e9 bg=- BOLD
+ 1  29..31  fg=#814eed bg=- BOLD
+ 1  31..32  fg=#8351ef bg=- BOLD
+ 1  33..34  fg=#8756f2 bg=- BOLD
+ 1  34..35  fg=#8959f4 bg=- BOLD
+ 1  35..36  fg=#8b5cf6 bg=- BOLD
+ 2   0..1   fg=#5b21b6 bg=- BOLD
+ 2   1..2   fg=#5c21b8 bg=- BOLD
+ 2   2..3   fg=#5d22ba bg=- BOLD
+ 2   3..4   fg=#5e22bc bg=- BOLD
+ 2   5..7   fg=#6123c1 bg=- BOLD
+ 2   7..8   fg=#6224c3 bg=- BOLD
+ 2   9..10  fg=#6424c7 bg=- BOLD
+ 2  10..11  fg=#6525ca bg=- BOLD
+ 2  11..12  fg=#6625cc bg=- BOLD
+ 2  14..15  fg=#6a27d2 bg=- BOLD
+ 2  17..19  fg=#6d28d9 bg=- BOLD
+ 2  19..20  fg=#6f2cdb bg=- BOLD
+ 2  21..22  fg=#7234de bg=- BOLD
+ 2  22..23  fg=#7437e0 bg=- BOLD
+ 2  23..24  fg=#763be2 bg=- BOLD
+ 2  25..26  fg=#7a41e6 bg=- BOLD
+ 2  26..27  fg=#7c44e8 bg=- BOLD
+ 2  27..28  fg=#7e48e9 bg=- BOLD
+ 2  29..31  fg=#814eed bg=- BOLD
+ 2  31..32  fg=#8351ef bg=- BOLD
+ 2  33..34  fg=#8756f2 bg=- BOLD
+ 2  34..35  fg=#8959f4 bg=- BOLD
+ 2  35..36  fg=#8b5cf6 bg=- BOLD
+ 3   0..11  fg=#855c00 bg=- NONE
+ 3  11..41  fg=#4b5563 bg=- NONE
+ 3  42..80  fg=#4f46e5 bg=- NONE
+ 4   0..70  fg=#5b6472 bg=- NONE
+ 5   1..2   fg=#166534 bg=- NONE
+ 5   3..7   fg=- bg=- BOLD
+ 5   8..53  fg=#4b5563 bg=- NONE
+ 6   3..4   fg=#5b6472 bg=- NONE
+ 6   4..58  fg=#4b5563 bg=- ITALIC
+ 7   1..5   fg=#5b6472 bg=- NONE
+ 7   5..8   fg=#166534 bg=- NONE
+ 7   8..10  fg=#5b6472 bg=- NONE
+ 9   1..2   fg=#166534 bg=- NONE
+ 9   3..7   fg=- bg=- BOLD
+ 9   8..74  fg=#4b5563 bg=- NONE
+ 9  76..79  fg=#5b6472 bg=- NONE
+10   3..4   fg=#5b6472 bg=- NONE
+10   4..79  fg=#4b5563 bg=- ITALIC
+11   3..14  fg=#4b5563 bg=- NONE
+12   1..5   fg=#5b6472 bg=- NONE
+12   5..22  fg=#166534 bg=- NONE
+12  22..24  fg=#5b6472 bg=- NONE
+14   1..2   fg=#075fa8 bg=- NONE
+14   3..7   fg=- bg=- BOLD
+14   8..75  fg=#4b5563 bg=- NONE
+14  77..79  fg=#5b6472 bg=- NONE
+15   3..4   fg=#5b6472 bg=- NONE
+15   4..79  fg=#4b5563 bg=- ITALIC
+16   3..13  fg=#4b5563 bg=- NONE
+16  14..15  fg=#5b6472 bg=- NONE
+18   1..2   fg=#075fa8 bg=- NONE
+18   3..7   fg=- bg=- BOLD
+18   8..53  fg=#4b5563 bg=- NONE
+18  77..79  fg=#5b6472 bg=- NONE
+19   3..4   fg=#5b6472 bg=- NONE
+19   4..50  fg=#4b5563 bg=- ITALIC
+21   1..2   fg=#075fa8 bg=- NONE
+21   3..7   fg=- bg=- BOLD
+21   8..75  fg=#4b5563 bg=- NONE
+21  77..79  fg=#5b6472 bg=- NONE
+22   3..4   fg=#5b6472 bg=- NONE
+22   4..40  fg=#4b5563 bg=- ITALIC
+32   0..5   fg=#5f6b78 bg=- NONE
+32   5..6   fg=#075fa8 bg=- NONE
+32   7..24  fg=#4b5563 bg=- NONE
+32  24..29  fg=#5b6472 bg=- NONE
+32  29..80  fg=#5f6b78 bg=- NONE
+33   0..1   fg=#5f6b78 bg=- NONE
+33   2..3   fg=- bg=- REVERSED
+33  79..80  fg=#5f6b78 bg=- NONE
+34   0..61  fg=#5f6b78 bg=- NONE
+34  61..76  fg=#5b6472 bg=- NONE
+34  76..80  fg=#5f6b78 bg=- NONE
+35   1..3   fg=#075fa8 bg=- NONE
+35  17..64  fg=#4b5563 bg=- NONE
+35  66..79  fg=#5b6472 bg=- NONE
+36   1..3   fg=#075fa8 bg=- NONE
+36  11..47  fg=#4b5563 bg=- NONE
+36  74..79  fg=#5b6472 bg=- NONE
+37   1..3   fg=#075fa8 bg=- NONE
+37  11..72  fg=#4b5563 bg=- NONE
+37  74..79  fg=#5b6472 bg=- NONE
+38  25..31  fg=#4b5563 bg=- NONE
+38  31..34  fg=#5b6472 bg=- NONE
+38  34..43  fg=#4b5563 bg=- NONE
+38  43..55  fg=#5b6472 bg=- NONE
+38  64..67  fg=#4b5563 bg=- NONE
+38  68..71  fg=#4b5563 bg=- NONE
+38  72..79  fg=#5b6472 bg=- NONE
+39   1..11  fg=#4b5563 bg=- NONE
+39  11..18  fg=#4f46e5 bg=- NONE
+39  18..25  fg=#5b6472 bg=- NONE
+39  46..55  fg=#6d28d9 bg=- NONE
+39  55..58  fg=#5b6472 bg=- NONE
+39  58..66  fg=#4b5563 bg=- NONE
+39  66..69  fg=#5b6472 bg=- NONE
+39  69..79  fg=#4b5563 bg=- NONE

@@ -37,5 +37,6 @@ export function isTerminalActivityRow(activity: Pick<ApplicationActivity, "kind"
 	if (activity.kind === "compaction_end") return field(data, "aborted") === true;
 	if (activity.kind !== "custom") return false;
 	const customType = field(data, "customType");
-	return typeof customType === "string" && TERMINAL_ROW_CUSTOM_TYPES.includes(customType);
+	if (typeof customType !== "string" || !TERMINAL_ROW_CUSTOM_TYPES.includes(customType)) return false;
+	return field(data, "privateDataStored") === undefined;
 }

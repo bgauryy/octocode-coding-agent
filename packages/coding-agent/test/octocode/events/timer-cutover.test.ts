@@ -48,6 +48,11 @@ const KINDS: { name: string; event: (tag: string) => PayloadEvent; once: boolean
 		once: true,
 		event: (tag) => ({ kind: "item.peer", ref: "B1", change: "done", by: "p", relation: "dep", id: tag.length }),
 	},
+	{
+		name: "qa.findings",
+		once: true,
+		event: (tag) => ({ kind: "qa.findings", ref: "B1", verdict: "Changes required", version: tag.length }),
+	},
 ];
 
 const send = (rig: Rig, kind: (typeof KINDS)[number], tag: string) =>
@@ -67,7 +72,7 @@ const PER_CLASS = [
 ];
 
 describe("the timer, notify and backlog-feed cut-over", () => {
-	it("lists each topic as delivered by the loop and durable, and drops repeats only of time.due and item.peer", () => {
+	it("lists each topic as delivered by the loop and durable, and drops repeats of every topic but check.result", () => {
 		for (const kind of KINDS) {
 			const event = kind.event("x");
 			expect([kind.name, recordsEvent(event), isDurable(event), isDeduped(event)]).toEqual([

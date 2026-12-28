@@ -1,7 +1,7 @@
 import { renderPrompt } from "../../../core/prompt-template.ts";
 import { clipText, DAY_MS } from "../../shared/util.ts";
 import { jaccard, memoryLabel, stem, terms } from "../query.ts";
-import type { Memory } from "../record.ts";
+import { MEMORY_KINDS, type Memory } from "../record.ts";
 import type { MemoryStore } from "../store.ts";
 import { listCandidates, pendingCandidates } from "../file/candidates.ts";
 import { MAX_DB_OPS, type ShownNotes } from "./ops.ts";
@@ -145,6 +145,7 @@ export function dbPassPrompt(selection: Selection, now: number): string {
 	const candidate = new Set(selection.candidates.map((memory) => memory.id));
 	const shown = new Set(selection.clusters.flat().map((memory) => memory.id));
 	return renderPrompt("workflows/memory/db-consolidate.md", {
+		kinds: MEMORY_KINDS.join(", "),
 		longBody: LONG_BODY,
 		maxOps: MAX_DB_OPS,
 		date: new Date(now).toISOString().slice(0, 10),

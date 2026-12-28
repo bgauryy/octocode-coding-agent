@@ -203,8 +203,9 @@ export async function deliverRuntimeEvent(run: RunState, request: HostRequest<"e
 			return await deliver(run, request);
 		} catch (error) {
 			// Preserve the host's error, including a listener that rejects the runtime's failure report. The wire
-			// carries only its message, and a cancelled stream may settle before its reply is read.
-			run.listenerFailure ??= { error };
+			// carries only its message, and a cancelled stream may settle before its reply is read. The run rethrows
+			// the latest acked failure (the failure report's own), but never replaces a streaming delta's.
+			if (!run.listenerFailure || run.listenerFailure.acked) run.listenerFailure = { error, acked: true };
 			throw error;
 		}
 	});

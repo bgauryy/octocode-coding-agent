@@ -18,5 +18,7 @@ export type ParseScript = (script: string) => Promise<ScriptCommand[] | undefine
 /** `parsed: false` means no verdict could be reached (parse error, no helper, unwrapping impossible): treat it as destructive. */
 export interface Classification {
 	destructive?: string;
+	/** Set when the destructive command wipes a protected folder (`wipesRoot`) or a disk. */
+	catastrophic?: true;
 	parsed: boolean;
 }

@@ -16,14 +16,14 @@ const sourceGrantListing = (grant: SourceGrant): string => `${grantReason(grant)
 export const isGranted = (permission: { grants(): readonly string[] }, grant: SourceGrant): boolean =>
 	permission.grants().includes(sourceGrantListing(grant));
 
-/** The `allowed` argument of `Provenance.check` and `sent`: a subagent whose text the user allowed for this session is no hit. */
+/** The `allowed` argument of `Provenance.check` and `sent`: a subagent whose text the user allowed for this session is no hit, except in a write to an instruction file. */
 export const grantedSource =
 	(permission: { grants(): readonly string[] }) =>
 	(agent: string): boolean =>
 		isGranted(permission, sourceGrant(agent));
 
-/** The source grant `request` names, when the reason it answers is the request's only forcing reason. */
-export const grantableSource = (request: PermissionRequest, forcing: readonly string[]): SourceGrant | undefined =>
-	request.sourceGrant && forcing.length === 1 && forcing[0] === grantReason(request.sourceGrant)
-		? request.sourceGrant
-		: undefined;
+/** The source grant `request` names, when it answers every forcing reason of the request. */
+export function grantableSource(request: PermissionRequest, forcing: readonly string[]): SourceGrant | undefined {
+	const grant = request.sourceGrant;
+	return grant && forcing.length > 0 && forcing.every((reason) => reason === grantReason(grant)) ? grant : undefined;
+}

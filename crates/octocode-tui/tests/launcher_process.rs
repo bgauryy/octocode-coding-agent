@@ -371,7 +371,7 @@ if (mode === "hang") {
     }
 
     #[test]
-    fn lazy_start_draws_first_frame_before_node_and_spawns_node_only_on_service() {
+    fn lazy_start_draws_first_frame_then_warms_host_on_start_and_honors_on_demand() {
         let dir = std::env::temp_dir().join(format!("octocode-launch-lazy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap_or_else(|error| panic!("{error}"));
@@ -407,57 +407,104 @@ socket.on("data", (chunk) => {{
             meta_file(),
         );
         std::fs::write(&host, lazy_host_js).unwrap_or_else(|error| panic!("{error}"));
-        let mut master = 0;
-        let mut slave = 0;
-        let mut size = libc::winsize {
-            ws_row: 40,
-            ws_col: 120,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
+        let spawn_pty = |extra_env: Option<(&str, &str)>, sub: &str| -> Run {
+            let sub_dir = dir.join(sub);
+            std::fs::create_dir_all(&sub_dir).unwrap_or_else(|error| panic!("{error}"));
+            let mut master = 0;
+            let mut slave = 0;
+            let mut size = libc::winsize {
+                ws_row: 40,
+                ws_col: 120,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            };
+            // SAFETY: `openpty` writes two descriptors into the given ints.
+            let opened = unsafe {
+                libc::openpty(
+                    &mut master,
+                    &mut slave,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    &mut size,
+                )
+            };
+            assert_eq!(opened, 0);
+            for fd in [master, slave] {
+                // SAFETY: `openpty` returned valid descriptors; setting `FD_CLOEXEC` is safe.
+                unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+            }
+            // SAFETY: `openpty` returned two newly allocated descriptors owned by this test.
+            let (master, slave) =
+                unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+            let stdio = |fd: &OwnedFd| {
+                Stdio::from(fd.try_clone().unwrap_or_else(|error| panic!("{error}")))
+            };
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_octocode-tui"));
+            cmd.arg("--trust")
+                .env("OCTOCODE_CLI", &host)
+                .env("OCTOCODE_NODE", "node")
+                .env("OCTOCODE_HOME", sub_dir.join("home"))
+                .env("OCTOCODE_TUI_DEBUG_LOG", sub_dir.join("debug.log"))
+                .env("TERM", "xterm-256color")
+                .env_remove("OCTOCODE_NO_INPUT")
+                .env_remove("OCTOCODE_LAZY_NODE")
+                .env_remove("TMUX")
+                .current_dir(&sub_dir)
+                .stdin(stdio(&slave))
+                .stdout(stdio(&slave))
+                .stderr(stdio(&slave));
+            if let Some((k, v)) = extra_env {
+                cmd.env(k, v);
+            }
+            let child = cmd.spawn().unwrap_or_else(|error| panic!("{error}"));
+            Run {
+                child,
+                master: std::fs::File::from(master),
+                dir: sub_dir,
+                log: Vec::new(),
+            }
         };
-        // SAFETY: `openpty` writes two descriptors into the given ints.
-        let opened = unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &mut size,
-            )
-        };
-        assert_eq!(opened, 0);
-        for fd in [master, slave] {
-            // SAFETY: `openpty` returned valid descriptors; setting `FD_CLOEXEC` is safe.
-            unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+
+        // 1. Default start: draws first frame in Rust before spawning Node, then immediately warms the host on start!
+        let _ = std::fs::remove_file(dir.join("out.pid"));
+        let _ = std::fs::remove_file(dir.join("out.frames"));
+        let _ = std::fs::remove_file(dir.join("out"));
+        let mut warm = spawn_pty(None, "warm");
+        warm.wait_drawn();
+        let warm_first = warm.read_until(Duration::from_secs(10), |bytes| {
+            contains(bytes, b"no model") || contains(bytes, b"/model")
+        });
+        assert!(
+            contains(&warm_first, b"no model") || contains(&warm_first, b"/model"),
+            "warm first frame did not render editor/footer"
+        );
+        let warm_deadline = Instant::now() + Duration::from_secs(10);
+        while !dir.join("out.pid").exists() && Instant::now() < warm_deadline {
+            let _ = warm.read_until(Duration::from_millis(50), |_| false);
         }
-        // SAFETY: `openpty` returned two newly allocated descriptors owned by this test.
-        let (master, slave) =
-            unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-        let stdio =
-            |fd: &OwnedFd| Stdio::from(fd.try_clone().unwrap_or_else(|error| panic!("{error}")));
-        let child = Command::new(env!("CARGO_BIN_EXE_octocode-tui"))
-            .arg("--trust")
-            .env("OCTOCODE_CLI", &host)
-            .env("OCTOCODE_NODE", "node")
-            .env("OCTOCODE_HOME", dir.join("home"))
-            .env("OCTOCODE_TUI_DEBUG_LOG", dir.join("debug.log"))
-            .env("TERM", "xterm-256color")
-            .env_remove("OCTOCODE_NO_INPUT")
-            .env_remove("TMUX")
-            .current_dir(&dir)
-            .stdin(stdio(&slave))
-            .stdout(stdio(&slave))
-            .stderr(stdio(&slave))
-            .spawn()
-            .unwrap_or_else(|error| panic!("{error}"));
-        let mut run = Run {
-            child,
-            master: std::fs::File::from(master),
-            dir,
-            log: Vec::new(),
-        };
+        assert!(
+            dir.join("out.pid").exists(),
+            "Default start must warm the host right after frame 0 so the model loads on start!"
+        );
+        warm.send(b"hi");
+        warm.read_until(Duration::from_millis(80), |_| false);
+        warm.send(b"\r");
+        let warm_status = warm.wait_exit(Duration::from_secs(15)).expect("warm exit");
+        assert_eq!(warm_status.code(), Some(0));
+        let debug_log = std::fs::read_to_string(warm.dir.join("debug.log")).unwrap_or_default();
+        let first_at = debug_log.find("startup.firstFrame");
+        let spawned_at = debug_log.find("startup.nodeSpawned");
+        assert!(
+            matches!((first_at, spawned_at), (Some(f), Some(s)) if f < s),
+            "startup.firstFrame must precede startup.nodeSpawned: {debug_log}"
+        );
+
+        // 2. Explicit `OCTOCODE_LAZY_NODE=on-demand`: holds Node until a service action.
+        let _ = std::fs::remove_file(dir.join("out.pid"));
+        let _ = std::fs::remove_file(dir.join("out.frames"));
+        let _ = std::fs::remove_file(dir.join("out"));
+        let mut run = spawn_pty(Some(("OCTOCODE_LAZY_NODE", "on-demand")), "ondemand");
         run.wait_drawn();
-        // Wait for the actual first frame (after terminal capability probes finish and the editor is reading keys).
         let first_frame = run.read_until(Duration::from_secs(10), |bytes| {
             contains(bytes, b"no model") || contains(bytes, b"/model")
         });
@@ -465,13 +512,11 @@ socket.on("data", (chunk) => {{
             contains(&first_frame, b"no model") || contains(&first_frame, b"/model"),
             "first frame did not render editor/footer"
         );
-        // Give the event loop 300ms after first frame draw — Node must NOT be spawned yet!
         run.read_until(Duration::from_millis(300), |_| false);
         assert!(
-            !run.dir.join("out.pid").exists(),
-            "Node host spawned before any service action!"
+            !dir.join("out.pid").exists(),
+            "Node host spawned before service under OCTOCODE_LAZY_NODE=on-demand!"
         );
-        // Typing plain text into the editor also stays in Rust without spawning Node.
         run.send(b"hello");
         let typed = run.read_until(Duration::from_secs(2), |bytes| contains(bytes, b"hello"));
         assert!(
@@ -479,26 +524,24 @@ socket.on("data", (chunk) => {{
             "editor did not render typed text; typed={:?}",
             String::from_utf8_lossy(&typed),
         );
-        // Pause past the 40 ms paste-burst hold window so Enter submits instead of inserting a newline.
         run.read_until(Duration::from_millis(80), |_| false);
         assert!(
-            !run.dir.join("out.pid").exists(),
+            !dir.join("out.pid").exists(),
             "Node host spawned on plain editor keystrokes before submit!"
         );
-        // Pressing Enter submits the prompt -> Effect::Send(Submit) lazily spawns Node, sends hello + submit!
         run.send(b"\r");
         let status = run.wait_exit(Duration::from_secs(15)).unwrap_or_else(|| {
             panic!(
                 "the launcher did not exit after submit; pid={:?} frames={:?} out={:?}",
-                std::fs::read_to_string(run.dir.join("out.pid")),
-                std::fs::read_to_string(run.dir.join("out.frames")),
-                std::fs::read_to_string(run.dir.join("out")),
+                std::fs::read_to_string(dir.join("out.pid")),
+                std::fs::read_to_string(dir.join("out.frames")),
+                std::fs::read_to_string(dir.join("out")),
             )
         });
         assert_eq!(status.code(), Some(0));
-        let submitted = std::fs::read_to_string(run.dir.join("out")).expect("host received submit");
+        let submitted = std::fs::read_to_string(dir.join("out")).expect("host received submit");
         assert_eq!(submitted, "hello");
-        let frames = run.frames();
+        let frames = std::fs::read_to_string(dir.join("out.frames")).unwrap_or_default();
         assert!(
             frames.starts_with("hello\n"),
             "hello must arrive first: {frames:?}"

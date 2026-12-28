@@ -132,9 +132,43 @@ pub(super) fn wire_cells(
     cells
 }
 
+/// Only the tail of a live window can still be streaming. A resync may
+/// repeat a partial that the local view already saw cancelled.
+pub(super) fn reconcile_replies(
+    store: &Store,
+    messages: &mut [Message],
+    live: bool,
+    same_session: bool,
+) {
+    let count = messages.len();
+    for (index, message) in messages.iter_mut().enumerate() {
+        if message.role != "assistant" {
+            continue;
+        }
+        let aborted = same_session
+            && store
+                .transcript
+                .get(&CellId::Message(message.id.clone()))
+                .and_then(|cell| cell.message())
+                .is_some_and(|old| old.status == Some(MessageStatus::Aborted));
+        if aborted {
+            message.complete = true;
+            message.status = Some(MessageStatus::Aborted);
+            message.stop_reason = Some("aborted".into());
+        } else if (!live || index + 1 < count)
+            && !message.complete
+            && message.status == Some(MessageStatus::Streaming)
+        {
+            super::super::thinking::finish_reply(message, false, None);
+        }
+    }
+}
+
 pub(super) fn apply_snapshot(store: &mut Store, frame: SnapshotFrame) -> Vec<Effect> {
     let SnapshotFrame {
-        cursor, snapshot, ..
+        cursor,
+        mut snapshot,
+        ..
     } = frame;
     if snapshot.session_id != cursor.session_id {
         store.notice(
@@ -144,6 +178,12 @@ pub(super) fn apply_snapshot(store: &mut Store, frame: SnapshotFrame) -> Vec<Eff
         return request_resync(store, "snapshot session mismatch");
     }
     let same_session = store.session.session_id == snapshot.session_id;
+    reconcile_replies(
+        store,
+        &mut snapshot.messages,
+        snapshot.streaming,
+        same_session,
+    );
     let prev_wait_started_at = store.session.wait_started_at;
     let run_started_wall = snapshot_run_started_wall(
         &snapshot.messages,
@@ -168,6 +208,7 @@ pub(super) fn apply_snapshot(store: &mut Store, frame: SnapshotFrame) -> Vec<Eff
         // What the old session's features and run put on screen goes with it; the new session sets its own. The first
         // snapshot has no old session: what the host sent before it is kept.
         if !store.session.session_id.is_empty() {
+            store.transcript.clear_locals();
             clear_session_indicators(&mut store.status);
             store.session.footer = Default::default();
             store.overlay.close_ui_dialogs();

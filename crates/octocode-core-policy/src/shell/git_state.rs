@@ -4,6 +4,8 @@
 //! TypeScript it reads the command's words (quotes masked), past wrappers, chains, `eval` and the scripts of `sh -c`,
 //! a heredoc or `echo … | sh`; the lists come from `tables.rs`.
 
+use super::destructive::past_keywords;
+use super::forms::takes_option_name;
 use super::tables::{LISTS, TABLES};
 use super::words::{base, mask, split_separators, unhide, words};
 use crate::static_regex;
@@ -16,11 +18,12 @@ const WORKTREE_ADD: &str = "git worktree add";
 static BODY: LazyLock<Regex> = LazyLock::new(|| static_regex("^\u{2}(\\d+)$"));
 static SHELL_SCRIPT_FLAG: LazyLock<Regex> =
     LazyLock::new(|| static_regex(r"^-[a-zA-Z]*c[a-zA-Z]*$"));
-static SHELL_STDIN_FLAG: LazyLock<Regex> =
-    LazyLock::new(|| static_regex(r"^-[a-zA-Z]*s"));
-static OPTION_VALUE: LazyLock<Regex> =
-    LazyLock::new(|| static_regex(r"^(?:[-+][oO]|\d*(?:<<<|<|>>?|&>))$"));
+static SHELL_STDIN_FLAG: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^-[a-zA-Z]*s"));
+static REDIRECTS_NEXT: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^\d*(?:<<<|<|>>?|&>)$"));
 static SIGNED: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^[-+]"));
+static ECHO_FLAG: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^-[neE]+$"));
+/// Programs that start a shell as another user, with its script after `-c`.
+const USER_SHELLS: &[&str] = &["su", "runuser"];
 static REDIRECTION: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^\d*[<>&]"));
 
 fn is(re: &LazyLock<Regex>, text: &str) -> bool {
@@ -33,18 +36,15 @@ pub(crate) fn touch_static_regexes() {
         &*BODY,
         &*SHELL_SCRIPT_FLAG,
         &*SHELL_STDIN_FLAG,
-        &*OPTION_VALUE,
+        &*REDIRECTS_NEXT,
         &*SIGNED,
+        &*ECHO_FLAG,
         &*REDIRECTION,
     );
 }
 
 fn body_index(token: &str) -> Option<usize> {
-    BODY.captures(token)?
-        .get(1)?
-        .as_str()
-        .parse()
-        .ok()
+    BODY.captures(token)?.get(1)?.as_str().parse().ok()
 }
 
 /// Text a command feeds to the next one's standard input: its heredoc or herestring.
@@ -66,7 +66,11 @@ pub(super) fn stdin_of(tokens: &[String], bodies: &[String]) -> Vec<String> {
 pub(super) fn fed_to_pipe(tokens: &[String], bodies: &[String]) -> Vec<String> {
     let name = base(&unhide(tokens.first().map_or("", String::as_str))).to_owned();
     if name == "echo" || name == "printf" {
-        return vec![unhide(&tokens[1..].join(" "))];
+        let flags = tokens[1..]
+            .iter()
+            .take_while(|token| name == "echo" && is(&ECHO_FLAG, token))
+            .count();
+        return vec![unhide(&tokens[1 + flags..].join(" "))];
     }
     if name == "cat" {
         return stdin_of(tokens, bodies)
@@ -75,6 +79,36 @@ pub(super) fn fed_to_pipe(tokens: &[String], bodies: &[String]) -> Vec<String> {
             .collect();
     }
     Vec::new()
+}
+
+/// The script after a shell's `-c`: the first word past the options that may follow it.
+fn script_after_flag(tokens: &[String], flag: usize) -> String {
+    // `-ceuo pipefail 'script'`: the cluster's own value comes first.
+    let width = |token: &str| if takes_option_name(token) { 2 } else { 1 };
+    let mut at = flag + width(&tokens[flag]);
+    while let Some(token) = tokens.get(at) {
+        if token == "--" {
+            at += 1;
+            break;
+        }
+        if !is(&SIGNED, token) {
+            break;
+        }
+        at += width(token);
+    }
+    tokens.get(at).cloned().unwrap_or_default()
+}
+
+/// The script `su -c` runs.
+fn user_shell_script(tokens: &[String]) -> Option<String> {
+    tokens.iter().enumerate().find_map(|(at, token)| {
+        if let Some(script) = token.strip_prefix("--command=") {
+            return Some(script.to_owned());
+        }
+        (token == "-c" || token == "--command")
+            .then(|| tokens.get(at + 1).cloned())
+            .flatten()
+    })
 }
 
 /// For a shell command: the script it runs from `-c` (`Some`), or whether it reads its script from standard input.
@@ -86,13 +120,13 @@ fn shell_script(tokens: &[String]) -> (Option<String>, bool) {
             return (None, at + 1 >= tokens.len());
         }
         if is(&SHELL_SCRIPT_FLAG, token) {
-            return (Some(tokens.get(at + 1).cloned().unwrap_or_default()), false);
+            return (Some(script_after_flag(tokens, at)), false);
         }
         if is(&SHELL_STDIN_FLAG, token) {
             return (None, true);
         }
         // Option values and redirection targets (`-o pipefail`, `> log`, `<<< text`) are not a script file.
-        if is(&OPTION_VALUE, token) {
+        if takes_option_name(token) || is(&REDIRECTS_NEXT, token) {
             at += 1;
         } else if !is(&SIGNED, token) && body_index(token).is_none() && !is(&REDIRECTION, token) {
             return (None, false);
@@ -102,8 +136,9 @@ fn shell_script(tokens: &[String]) -> (Option<String>, bool) {
     (None, true)
 }
 
-/// The scripts one simple command runs in a nested shell: `eval`'s arguments, and a shell's `-c` script or, when it reads
-/// standard input, its heredoc, herestring and `from_pipe` (what the previous command in a pipe emitted).
+/// The scripts one simple command runs in a nested shell: `eval`'s arguments, the script of `su -c`, and a shell's `-c`
+/// script or, when it reads standard input, its heredoc, herestring and `from_pipe` (what the previous command in a
+/// pipe emitted).
 pub(super) fn nested_scripts(
     name: &str,
     tokens: &[String],
@@ -114,6 +149,9 @@ pub(super) fn nested_scripts(
     if name == "eval" {
         let joined: Vec<String> = tokens[1..].iter().map(|t| unhide(t)).collect();
         scripts.push(joined.join(" "));
+    }
+    if USER_SHELLS.contains(&name) {
+        scripts.extend(user_shell_script(tokens).map(|script| unhide(&script)));
     }
     if TABLES.shells.contains(name) {
         let (script, stdin) = shell_script(tokens);
@@ -220,7 +258,7 @@ fn git_state_mutation_in(command: &str, depth: usize) -> Option<String> {
     let parts = split_separators(&masked);
     let mut piped: Vec<String> = Vec::new();
     for at in (0..parts.len()).step_by(2) {
-        let tokens = words(&parts[at], false);
+        let tokens = words(past_keywords(&parts[at]), false);
         let from_pipe: Vec<String> = if at > 0 && parts[at - 1] == "|" {
             piped.clone()
         } else {
@@ -284,6 +322,30 @@ mod tests {
                 Some(wanted),
                 "{command}"
             );
+        }
+    }
+
+    #[test]
+    fn mutations_are_found_after_shell_keywords() {
+        for (command, wanted) in [
+            ("if true; then git stash; fi", "git stash"),
+            ("! git reset --hard", "git reset"),
+            ("for x in a; do git stash; done", "git stash"),
+            ("while ! git commit -m x; do sleep 1; done", "git commit"),
+            ("{ git stash; }", "git stash"),
+            ("if true; then bash -c 'git stash'; fi", "git stash"),
+        ] {
+            assert!(
+                git_state_mutation(command).is_some_and(|found| found.starts_with(wanted)),
+                "{command}"
+            );
+        }
+        for command in [
+            "if git status; then git log; fi",
+            "for x in a; do git diff; done",
+            "echo then git stash",
+        ] {
+            assert_eq!(git_state_mutation(command), None, "{command}");
         }
     }
 

@@ -1,4 +1,4 @@
-import { type ContextView, PI_CODE_HINT, activeEntries, problemSummary } from "./context-view.ts";
+import { type ContextView, activeEntries, problemSummary } from "./context-view.ts";
 import { homeTilde } from "@octocodeai/octocode-common/home-tilde";
 
 /** `…/deep/folder/SKILL.md`: the end of a path, cut from the left to fit `room` cells. */
@@ -28,12 +28,9 @@ export function formatContextText(view: ContextView, home: string, width?: numbe
 				`${indent}${width ? fitPath(path, width - indent.length) : path}`,
 			];
 		});
-		const hint = group.id === "extension" ? [`  ${PI_CODE_HINT}`] : [];
-		return [
-			`${group.title} (${activeEntries(group).length})${problems ? ` \u2014 ${problems}` : ""}`,
-			...lines,
-			...hint,
-		].join("\n");
+		return [`${group.title} (${activeEntries(group).length})${problems ? ` \u2014 ${problems}` : ""}`, ...lines].join(
+			"\n",
+		);
 	});
 	if (blocks.length === 0) return "Nothing is loaded from configuration folders.";
 	const warnings = view.warnings.map((warning) =>

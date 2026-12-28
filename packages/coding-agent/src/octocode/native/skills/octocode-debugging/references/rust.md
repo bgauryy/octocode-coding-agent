@@ -4,7 +4,7 @@ Load when profiling a Rust program. Breakpoints and crashes: [native](native.md)
 
 ## Build
 
-Keep production features, optimization, allocator and workload; add symbols (`[profile.release] debug = "line-tables-only"`, `strip = "none"`, or env `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_STRIP=none cargo build --release --bin <bin>`). Full debug info is needed only for locals. If unwinding fails use `perf --call-graph dwarf` or `RUSTFLAGS="-C force-frame-pointers=yes"` (keep existing RUSTFLAGS, disclose the change). Never compare a debug baseline with a release candidate. Match binary, symbols and source revision with the capture.
+Keep production features, optimization, allocator and workload; add symbols (`[profile.release] debug = "line-tables-only"`, `strip = "none"`, or env `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_STRIP=none cargo build --release --bin <bin>`). Full debug info is needed only for locals. If unwinding fails use `perf record --call-graph dwarf` or `RUSTFLAGS="-C force-frame-pointers=yes"` (keep existing RUSTFLAGS, disclose the change). Never compare a debug baseline with a release candidate. Match binary, symbols and source revision with the capture.
 
 | Question       | First capture                                              | Next                                         |
 | -------------- | ---------------------------------------------------------- | -------------------------------------------- |

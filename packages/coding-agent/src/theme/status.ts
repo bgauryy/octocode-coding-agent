@@ -20,7 +20,7 @@ export type { UiState };
  */
 export const STATE_COLOR = {
 	pending: "dim",
-	running: "accent",
+	running: "running",
 	waiting: "warning",
 	done: "success",
 	failed: "error",
@@ -50,7 +50,7 @@ export interface Light {
 
 /**
  * The one owner of a state's light (`crates/octocode-tui/src/theme/state.rs` + `effects.rs`). A running light steps
- * `SPINNER.phase` (`◐ ◓ ◑ ◒`) every `MOTION.spinnerMs` (120 ms) in `accent` (reduced motion: still `◐`); a `done`
+ * `SPINNER.phase` (`◐ ◓ ◑ ◒`) every `MOTION.spinnerMs` (120 ms) in `running` (reduced motion: still `◐`); a `done`
  * light settles from bright green and a `failed` light flares from bright error once over `MOTION.flashMs` (450 ms).
  */
 export function lightOf(state: UiState, options: LightOptions = {}): Light {

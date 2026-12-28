@@ -28,7 +28,7 @@ pub(super) fn progress(
             break;
         }
         let token = if rows.is_empty() {
-            Token::Accent
+            Token::Muted
         } else {
             Token::Dim
         };

@@ -12,7 +12,7 @@ import {
 	type DocsIndex,
 	type DocSummary,
 } from "@octocodeai/octocode-contracts/docs";
-import { mermaidScript } from "@octocodeai/octocode-webview";
+import { loadWebview } from "../../utils/webview.ts";
 import { redactValue } from "../../core/session-manager/codec.ts";
 import { AGENT_FOLDERS } from "../../storage/agent-layout.ts";
 import { workspaceAgentDir } from "../shared/home.ts";
@@ -200,6 +200,7 @@ export async function handleDocsRequest(
 		return true;
 	}
 	if (route === DOCS_ROUTES.mermaid) {
+		const { mermaidScript } = await loadWebview();
 		reply(200, { script: await mermaidScript() });
 		return true;
 	}

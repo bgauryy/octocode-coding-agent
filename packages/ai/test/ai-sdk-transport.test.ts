@@ -5,6 +5,7 @@ import {
 	prepareSdkRequest,
 	resolveHeaderTimeoutMs,
 } from "../src/api/ai-sdk/transport.ts";
+import { setProviderTextRedactor } from "../src/utils/error-body.ts";
 import { getBuiltinModel } from "../src/providers/all.ts";
 
 const model = getBuiltinModel("google", "gemini-2.5-flash");
@@ -164,5 +165,25 @@ describe("SDK transport policy", () => {
 			'data: {"candidates":[{"content":{"parts":[{"text":"a"}]}}]}\n\n' +
 				'data: {"candidates":[{"finishReason":"CONTINUATION"}]}\n\n',
 		);
+	});
+
+	it("labels, redacts and bounds a frame that is not JSON", async () => {
+		setProviderTextRedactor((text) => text.replaceAll("sk-secret", "[redacted]"));
+		try {
+			const body = `event: delta\ndata: not json sk-secret ${"x".repeat(5000)}\n\n`;
+			const observed = observeSdkResponse(new Response(body), {}, model, {});
+			const failure = await observed.text().then(
+				() => undefined,
+				(error: unknown) => error as Error,
+			);
+			expect(failure).toBeInstanceOf(Error);
+			expect(failure?.message).toMatch(/^Could not parse google-generative-ai SSE event delta: /);
+			expect(failure?.message).toContain("data=not json [redacted]");
+			expect(failure?.message).not.toContain("sk-secret");
+			expect(failure?.message.length).toBeLessThan(1000);
+			expect(failure?.cause).toBeInstanceOf(SyntaxError);
+		} finally {
+			setProviderTextRedactor(undefined);
+		}
 	});
 });

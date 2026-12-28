@@ -13,7 +13,6 @@ import {
 	createAgentSessionServices,
 } from "../core/agent-session-services.ts";
 import { createSessionFromServices } from "../core/agent-session/create-session.ts";
-import { warningsBesideListing } from "../core/resource-loader/feature-loading.ts";
 import { resolveModelScope, unattendedUseNotice } from "../core/model-resolver.ts";
 import type { FolderTrustResolver } from "../core/folder-trust.ts";
 import type { NativeFeatureSet } from "../core/resource-loader/types.ts";
@@ -147,11 +146,7 @@ export function createCliRuntimeFactory(options: CliRuntimeFactoryOptions): Crea
 				type: "error" as const,
 				message: `Failed to register feature "${path}": ${error}`,
 			})),
-			// The interactive listing names code that is not loaded in its own row; the other modes have only this line.
-			...(getAppMode() === "interactive"
-				? warningsBesideListing(resourceLoader.getFeatures().warnings)
-				: (resourceLoader.getFeatures().warnings ?? [])
-			).map(({ path, warning }) => ({
+			...(resourceLoader.getFeatures().warnings ?? []).map(({ path, warning }) => ({
 				type: "warning" as const,
 				message: `${path}: ${warning}`,
 			})),
@@ -164,8 +159,10 @@ export function createCliRuntimeFactory(options: CliRuntimeFactoryOptions): Crea
 				? resolveModelScope(modelPatterns, modelRuntime, { signal: scopeLimit.signal })
 				: Promise.resolve([])
 		).finally(scopeLimit.clear);
+		// A resumed or forked session restores its own saved model and thinking level: startup flags do not override them.
+		const restoring = sessionStartEvent?.reason === "resume" || sessionStartEvent?.reason === "fork";
 		const { options: sessionOptions, diagnostics: sessionOptionDiagnostics } = buildSessionOptions(
-			parsed,
+			restoring ? { ...parsed, model: undefined, provider: undefined, thinking: undefined } : parsed,
 			scopedModels,
 			sessionManager.buildSessionContext().messages.length > 0,
 			modelRuntime,
@@ -173,7 +170,7 @@ export function createCliRuntimeFactory(options: CliRuntimeFactoryOptions): Crea
 		);
 		diagnostics.push(...sessionOptionDiagnostics);
 
-		if (parsed.apiKey) {
+		if (parsed.apiKey && !(restoring && !sessionOptions.model)) {
 			if (!sessionOptions.model) {
 				diagnostics.push({
 					type: "error",

@@ -71,8 +71,8 @@ describe("a leftover settings extensions key", () => {
 		);
 		writeSettings(sandbox, { extensions: [code] });
 		const result = await runCli(sandbox, PRINT);
-		expect(result.code).toBe(0);
-		expect(result.stderr).toContain('Setting "extensions" is ignored');
+		expect(result.code, result.stderr).toBe(0);
+		expect(result.stderr).toContain("1 ignored key (extensions)");
 		expect(result.stdout).toContain("still answering");
 		expect(existsSync(ran)).toBe(false);
 	}, 90_000);
@@ -81,7 +81,7 @@ describe("a leftover settings extensions key", () => {
 		await scripted("mcp off");
 		writeSettings(sandbox, { extensions: ["-builtin:mcp"] });
 		const result = await runCli(sandbox, PRINT);
-		expect(result.code).toBe(0);
+		expect(result.code, result.stderr).toBe(0);
 		expect(result.stdout).toContain("mcp off");
 	}, 90_000);
 });

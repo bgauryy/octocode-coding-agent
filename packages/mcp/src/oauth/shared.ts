@@ -6,7 +6,6 @@ import {
 	type AuthorizationServerMetadata,
 	McpOAuthProvider,
 	type McpOAuthStateStore,
-	type OAuthClientInformationMixed,
 	type OAuthClientMetadataDocument,
 } from "../client/oauth/index.ts";
 import { hostIdentity } from "../host.ts";
@@ -31,10 +30,8 @@ export interface McpOAuthSettings {
 	callbackUrl?: string;
 	/** Scopes to request, separated by spaces. */
 	scope?: string;
-	/** `client_name` for dynamic client registration. Default: `APP_NAME`. */
-	clientName?: string;
 	/** See `McpOAuthConfig.clientRegistration`. */
-	clientRegistration?: "dcr" | "cimd";
+	clientRegistration?: "cimd";
 	authServerMetadataUrl?: URL;
 }
 
@@ -85,10 +82,6 @@ export function timedFetch(fetch: McpFetch = globalThis.fetch): McpFetch {
 	};
 }
 
-export function registeredRedirectUrls(client: OAuthClientInformationMixed | undefined): string[] {
-	return client && "redirect_uris" in client ? client.redirect_uris : [];
-}
-
 /** 12 characters identifying an MCP server URL in callback paths. */
 export function callbackId(serverUrl: string): string {
 	const url = new URL(serverUrl);
@@ -110,14 +103,14 @@ function clientMetadataDocument(
 	const clientMetadataBaseUrl = process.env.OCTOCODE_MCP_CLIENT_METADATA_URL?.replace(/\/+$/, "");
 	if (!clientMetadataBaseUrl)
 		throw new Error(
-			"Client metadata registration requires OCTOCODE_MCP_CLIENT_METADATA_URL; use dynamic registration or a configured client ID instead.",
+			"Client metadata registration requires OCTOCODE_MCP_CLIENT_METADATA_URL; configure a client ID to sign in without a document.",
 		);
 	if (
 		!metadata?.client_id_metadata_document_supported ||
 		!metadata.token_endpoint_auth_methods_supported?.includes("none")
 	) {
 		throw new Error(
-			'The authorization server does not support Client ID Metadata Documents for public clients; remove oauth.clientRegistration "cimd"',
+			"The authorization server does not support Client ID Metadata Documents for public clients; configure oauth.clientId",
 		);
 	}
 	if (metadata.authorization_response_iss_parameter_supported) {
@@ -139,7 +132,7 @@ export function createProvider(
 	return new McpOAuthProvider({
 		serverUrl,
 		redirectUrl,
-		clientMetadata: { client_name: settings.clientName ?? hostIdentity().appName },
+		clientMetadata: { client_name: hostIdentity().appName },
 		clientMetadataDocument:
 			settings.clientRegistration === "cimd"
 				? (metadata) => clientMetadataDocument(serverUrl, redirectUrl, metadata)

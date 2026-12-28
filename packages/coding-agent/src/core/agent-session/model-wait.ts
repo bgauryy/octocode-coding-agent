@@ -118,17 +118,25 @@ export class ModelWaitWatch {
 		this.requestSent();
 	}
 
-	/** A stream event of the request proves it is answering; a finished message, turn or run ends the wait. */
-	observe(event: AgentEvent): void {
+	/** Records wire-level HTTP/SSE response activity (e.g. `onResponse` headers) while a request is out. */
+	recordActivity(): void {
+		if (this.lastActivity > 0) this.active();
+	}
+
+	/** A stream event of the request proves it is answering; retry, compaction, tools, or a finished message/turn/run ends the wait. */
+	observe(event: AgentEvent | { type: string; message?: { role?: string } }): void {
 		switch (event.type) {
 			case "message_start":
 			case "message_update":
 				// A delta delivered after its run ended finds no request out and starts nothing.
-				if (event.message.role === "assistant" && this.lastActivity > 0) this.active();
+				if (event.message?.role === "assistant" && this.lastActivity > 0) this.active();
 				break;
 			case "message_end":
-				if (event.message.role === "assistant") this.stop();
+				if (event.message?.role === "assistant") this.stop();
 				break;
+			case "auto_retry_start":
+			case "compaction_start":
+			case "tool_execution_start":
 			case "turn_end":
 			case "agent_end":
 				this.stop();

@@ -9,6 +9,10 @@
 //! (the host's multiplexer facts), as is otherwise; inside GNU screen in screen's own DCS pieces. Nothing is copied
 //! past `NATIVE_CLIPBOARD_BYTES`. Image paste for `asset.upload` is the editor's (`ui/editor.rs`).
 
+mod paste_image;
+
+pub use paste_image::{ImageRead, read as read_image};
+
 use std::time::Duration;
 
 use crate::protocol::{MultiplexerFacts, MultiplexerKind};

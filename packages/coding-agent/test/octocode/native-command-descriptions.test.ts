@@ -59,7 +59,7 @@ it("gives every native and bundled extension command a short description with it
 		expect(hints.get("resume")).toBe("[all] [<query>|B<n>]");
 		expect(hints.get("archive")).toBe("[<n> | search <words> | open <anchor>]");
 		expect(hints.get("trust")).toBe("[list|add|remove]");
-		expect(hints.get("modelsettings")).toBe("[check]");
+		expect(hints.get("modelsettings")).toBe("[web|--cli|check]");
 		expect(hints.get("backlog")).toContain("add <title>");
 		expect(session.featureHost.getCommand("resume")?.argumentHint).toBe("[all] [<query>|B<n>]");
 	} finally {

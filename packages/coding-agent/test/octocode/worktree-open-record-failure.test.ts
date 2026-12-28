@@ -18,4 +18,16 @@ describe("openInTmux", () => {
 		expect(text).toContain("Opened Octocode in tmux");
 		expect(text).toContain("could not record");
 	});
+
+	it("opens a worktree in cmux when CMUX_WORKSPACE_ID is present outside tmux", async () => {
+		const notices: string[] = [];
+		const ctx = { hasUI: true, ui: { notify: (t: string) => void notices.push(t) } } as unknown as CommandContext;
+		await openInTmux("feat", "/tmp/feat", { placement: "window" }, ctx, {
+			inTmux: false,
+			env: { CMUX_WORKSPACE_ID: "workspace:1" },
+			invocation: () => ({ command: "octocode", prefix: [] }),
+			cmux: { runner: async () => "OK workspace:9\n" },
+		});
+		expect(notices.join("\n")).toContain("Opened Octocode in cmux workspace workspace:9");
+	});
 });

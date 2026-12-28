@@ -304,6 +304,9 @@ pub fn route_pointer(view: &mut ViewState, event: &PointerEvent, store: &Store) 
                 super::footer::target::BACKLOG => {
                     vec![Action::Send(Outgoing::command("/backlog"))]
                 }
+                super::footer::target::PERMISSION => {
+                    vec![Action::Send(Outgoing::command("/permissions"))]
+                }
                 _ => Vec::new(),
             },
             Target::PopupItem(index) => super::popup::click_index(view, *index, store),

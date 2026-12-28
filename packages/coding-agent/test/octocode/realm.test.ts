@@ -115,7 +115,9 @@ describe("/realm", () => {
 
 	it("shows this session, its place, live children with item and place, and refs to merge", async () => {
 		addWorktree("hotfix");
-		sh(repo.root, "update-ref", "refs/octocode/gone-ref", "HEAD");
+		// A saved result with changes of its own: a ref already merged into HEAD, or with no diff, is pruned.
+		const result = sh(repo.root, "commit-tree", "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "-m", "isolated result");
+		sh(repo.root, "update-ref", "refs/octocode/gone-ref", result);
 		const members = [
 			member("calm-prawn", { role: "main", status: "idle", cwd: repo.root, checkout: repo.root, branch: "main" }),
 			member("busy-eel", { parentId: "calm-prawn", cwd: repo.root, checkout: repo.root }),

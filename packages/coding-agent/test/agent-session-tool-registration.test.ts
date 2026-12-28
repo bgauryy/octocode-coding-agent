@@ -31,7 +31,13 @@ describe("AgentSession tool registration", () => {
 		mkdirSync(agentDir, { recursive: true });
 	});
 
-	afterEach(() => rmSync(tempDir, { recursive: true, force: true }));
+	const created: Array<{ dispose(): void }> = [];
+
+	afterEach(() => {
+		// Sessions share the id "registration": the registry refuses a second live session with one id.
+		for (const live of created.splice(0)) live.dispose();
+		rmSync(tempDir, { recursive: true, force: true });
+	});
 
 	async function session(register: (api: FeatureSetup) => void) {
 		const settingsManager = SettingsManager.create(tempDir, agentDir);
@@ -51,6 +57,7 @@ describe("AgentSession tool registration", () => {
 			sessionManager: SessionManager.create(tempDir, join(agentDir, "sessions"), { id: "registration" }),
 			resourceLoader,
 		});
+		created.push(session);
 		await session.bindFeatures({});
 		return session;
 	}

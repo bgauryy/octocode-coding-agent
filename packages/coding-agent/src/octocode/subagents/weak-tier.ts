@@ -18,7 +18,8 @@ export interface WeakTier {
 	/** `subagents.models.small`, or `profile researcher` for a profile that pins its own model. */
 	origin: string;
 	model: string;
-	asked: string;
+	/** Every level asked of this route, in the order found. */
+	asked: string[];
 	applied: string;
 	/** Who asked for `asked`: profiles, or `tasks that name no level` / `the setting` for the purpose itself. */
 	askedBy: string[];
@@ -53,20 +54,27 @@ export function weakTiers(routing: Routing, profiles: Iterable<AgentProfile>): W
 		if (!asked || !applied || asked === applied) return;
 		const base = route.model.slice(0, route.model.length - thinkingSuffix(route.model).length);
 		const model = routedModel(route.model, available);
-		const key = `${origin}\0${base}\0${asked}\0${applied}`;
+		const key = `${origin}\0${base}\0${applied}`;
 		const known = found.get(key);
-		if (known) return void (known.askedBy.includes(askedBy) || known.askedBy.push(askedBy));
+		if (known) {
+			if (!known.asked.includes(asked)) {
+				known.asked.push(asked);
+				if (model?.reasoning) known.why = `does not support ${known.asked.join(" or ")}`;
+			}
+			if (!known.askedBy.includes(askedBy)) known.askedBy.push(askedBy);
+			return;
+		}
 		const pinned = tier ? thinkingSuffix(configured[tier as keyof ConfiguredModels]) : "";
 		found.set(key, {
 			origin,
 			model: base,
-			asked,
+			asked: [asked],
 			applied,
 			askedBy: [askedBy],
 			why: model?.reasoning ? `does not support ${asked}` : "has no reasoning",
 			fix: [
 				...(model?.reasoning ? [] : [`set \`reasoning: true\` for it in models.json`]),
-				...(pinned ? [`remove the \`${pinned}\` suffix`] : []),
+				...(pinned && model?.reasoning ? [`remove the \`${pinned}\` suffix`] : []),
 				origin.startsWith("profile ") ? "pin another model in the profile" : "choose another model for the setting",
 			]
 				.join(", ")
@@ -103,6 +111,6 @@ export function weakTiers(routing: Routing, profiles: Iterable<AgentProfile>): W
 export function weakTierLines(weak: readonly WeakTier[]): string[] {
 	return weak.map(
 		({ origin, model, asked, applied, askedBy, why, fix }) =>
-			`${origin} runs ${model} at ${applied}, not ${asked} (asked by ${askedBy.join(", ")}): it ${why}. Fix: ${fix}.`,
+			`${origin} runs ${model} at ${applied}, not ${asked.join(" or ")} (asked by ${askedBy.join(", ")}): it ${why}. Fix: ${fix}.`,
 	);
 }

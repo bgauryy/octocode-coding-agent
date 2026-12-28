@@ -2,10 +2,7 @@ import type { ResponseOutputItem, ResponseOutputText } from "../ai-sdk/openai-wi
 import type { AssistantContent, ContentAnnotation } from "../../types.ts";
 import { responseNativeOutput } from "./native-output.ts";
 
-export function responseAnnotation(
-	annotation: ResponseOutputText["annotations"][number],
-	offset = 0,
-): ContentAnnotation {
+function responseAnnotation(annotation: ResponseOutputText["annotations"][number], offset = 0): ContentAnnotation {
 	return {
 		type: annotation.type,
 		...("url" in annotation ? { url: annotation.url } : {}),

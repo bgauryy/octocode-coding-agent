@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { parseJsonlLine } from "@octocodeai/octocode-common/jsonl";
 import type { ReadonlySessionManager } from "../../../core/session-manager.ts";
+import type { ResultDetails } from "../run-types.ts";
 import { EntryCursor } from "../../shared/entry-cursor.ts";
 import { AGENT_RESULT_TYPE } from "../../shared/messages.ts";
 
@@ -12,6 +13,8 @@ export type ReceiptSession = Pick<ReadonlySessionManager, "getEntries" | "getSes
 export class ReportReceipts {
 	/** Ids recorded in the parent session. */
 	private readonly known = new Set<string>();
+	/** A queue starts a new receipt index for each parent. Resuming a child gives it a new run ID. */
+	private readonly stopped = new Set<string>();
 	/** The transcript file being scanned for receipts, and how many bytes of it end in a complete line already read. */
 	private scanned: { file: string; offset: number } | undefined;
 	private readonly entries = new EntryCursor();
@@ -19,6 +22,10 @@ export class ReportReceipts {
 
 	has(id: string): boolean {
 		return this.known.has(id);
+	}
+
+	wasStopped({ id, runId }: ResultDetails): boolean {
+		return typeof runId === "string" && this.stopped.has(JSON.stringify([id, runId]));
 	}
 
 	scan(session: ReceiptSession): void {
@@ -58,14 +65,25 @@ export class ReportReceipts {
 		}
 	}
 
+	private rememberStop(details: unknown): void {
+		if (!isRecord(details) || details.status !== "stopped" || details.requested !== true) return;
+		const { id, runId } = details;
+		// Legacy receipts without an execution identity cannot safely rule out a later resume.
+		if (typeof id === "string" && id && typeof runId === "string" && runId)
+			this.stopped.add(JSON.stringify([id, runId]));
+	}
+
 	private receipt(entry: unknown): void {
 		if (!isRecord(entry) || entry.type !== "custom_message" || entry.customType !== AGENT_RESULT_TYPE) return;
 		if (!isRecord(entry.details)) return;
+		this.rememberStop(entry.details);
 		const id = entry.details.reportId;
 		if (typeof id === "string") this.known.add(id);
 		if (Array.isArray(entry.details.waveReports)) {
 			for (const member of entry.details.waveReports) {
-				if (isRecord(member) && typeof member.reportId === "string") this.known.add(member.reportId);
+				if (!isRecord(member)) continue;
+				if (typeof member.reportId === "string") this.known.add(member.reportId);
+				this.rememberStop(member.details);
 			}
 		}
 	}

@@ -1,6 +1,5 @@
 import type * as PageModule from "../../src/octocode/shared/page.ts";
 import { describe, expect, it, vi } from "vitest";
-import { KeybindingsManager } from "../../src/core/keybindings.ts";
 import { Permission } from "../../src/octocode/permission/ask.ts";
 import { registerPermissionCommand } from "../../src/octocode/permission/command.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
@@ -62,7 +61,8 @@ function setup(options: { trusted?: boolean; env?: NodeJS.ProcessEnv; confirms?:
 		await new Promise((resolve) => setImmediate(resolve));
 		return taken;
 	};
-	const cycle = () => ctx.ui.editor({} as never, {} as never, new KeybindingsManager()).handleInput?.("\u001b[Z");
+	// The terminal client sends `permission.cycle` for its shortcut; `editor.test.ts` covers that wiring.
+	const cycle = () => permission.cycle(ctx);
 	return { fake, permission, ctx, run, tab, cycle };
 }
 

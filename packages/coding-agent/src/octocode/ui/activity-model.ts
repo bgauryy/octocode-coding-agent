@@ -72,9 +72,9 @@ function toolLabel(name: string): string {
 }
 
 /** The first `BATCH_NAMES` distinct tool names of a parallel batch with their counts (`web ×2`). */
-function batchNames(running: readonly RunningTool[], label: (tool: RunningTool) => string): string {
+function batchNames(running: readonly RunningTool[]): string {
 	const counts = new Map<string, number>();
-	for (const tool of running) counts.set(label(tool), (counts.get(label(tool)) ?? 0) + 1);
+	for (const tool of running) counts.set(tool.name, (counts.get(tool.name) ?? 0) + 1);
 	return [...counts]
 		.slice(0, BATCH_NAMES)
 		.map(([name, count]) => (count > 1 ? `${name} ×${count}` : name))
@@ -223,12 +223,7 @@ export class Activity {
 		if (checking) return call("Checking", checking);
 		if (running.length === 1) return call("Running", running[0]);
 		if (running.length > 1)
-			return fitLine(
-				`Running ${running.length} tools`,
-				": ",
-				batchNames(running, (tool) => tool.name),
-				batchRest(running),
-			);
+			return fitLine(`Running ${running.length} tools`, ": ", batchNames(running), batchRest(running));
 		if (this.phase === "thinking") return fitLine("Thinking", ": ", this.thought.gist ?? "", "");
 		if (this.phase === "writing") return "Writing";
 		if (this.phase === "calling") return "Preparing tool calls";
@@ -237,7 +232,8 @@ export class Activity {
 
 	/**
 	 * The working line: what the agent is doing, with no clock (the indicator shows the run's elapsed time in a fixed
-	 * place). A single tool is named without its command, which its own row already shows; a subagent shows its goal;
+	 * place). A single tool is named without its command and several are only counted: their own cards show the rest. A
+	 * subagent shows its goal;
 	 * permission class ids (`shell`, `agent.spawn`) stay out of it. A ⚠ call keeps its warning and its target.
 	 */
 	working(queuedDialogs = 0): string | undefined {
@@ -261,13 +257,7 @@ export class Activity {
 		const checking = running.find((tool) => tool.checkingSince !== undefined);
 		if (checking) return one("Checking", checking);
 		if (running.length === 1) return one("Running", running[0]);
-		if (running.length > 1)
-			return fit(
-				`${mark}Running ${running.length} tools`,
-				": ",
-				batchNames(running, (tool) => toolLabel(tool.name)),
-				batchRest(running),
-			);
+		if (running.length > 1) return `${mark}Working · ${running.length} tools`;
 		if (this.phase === "thinking") return fit("Thinking", ": ", this.thought.gist ?? "");
 		if (this.phase === "writing") return "Writing";
 		if (this.phase === "calling") return "Preparing tool calls";

@@ -20,7 +20,7 @@ async function siblings(staggers: boolean, ready?: () => Promise<void>) {
 	const owners = new WeakMap<ChildRun, PreparedChild>();
 	const runs: ChildRun[] = [];
 	for (let n = 0; n < 2; n++) {
-		const one = await prepareChild("lean", "lean");
+		const one = await prepareChild("lean", "lean", undefined, { id: `child-example-${n}` });
 		prepared.push(one);
 		const run = childRunOf(one, { identity: { staggers, cacheTtlMs: 300_000, promptCacheKey: "shard-stagger" } });
 		if (ready) run.ready = ready;

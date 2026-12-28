@@ -34,6 +34,7 @@ describe("fullscreen theme colors", () => {
 	it.each([
 		["scrollbarTrack", "muted"],
 		["scrollbarThumb", "text"],
+		["running", "accent"],
 	] as const)("falls back to %s when omitted", (token, fallback) => {
 		const themeJson = loadDarkTheme();
 		themeJson.name = `missing-${token}-theme`;

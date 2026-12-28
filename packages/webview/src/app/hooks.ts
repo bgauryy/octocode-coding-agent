@@ -298,13 +298,14 @@ const toPageEnd = (behavior: ScrollBehavior) =>
  */
 export function useFollowLatest(content: unknown, latest: string | undefined, count: number, enabled = true) {
 	const pinned = useRef(true);
-	const [unseen, setUnseen] = useState(0);
+	// Zero means the current entry grew. Only new entries increase the count.
+	const [pending, setPending] = useState<number | null>(null);
 	const last = useRef({ latest, count });
 	useEffect(() => {
 		if (!enabled) return;
 		const onScroll = () => {
 			pinned.current = pageGap() <= BOTTOM_SLACK;
-			if (pinned.current) setUnseen(0);
+			if (pinned.current) setPending(null);
 		};
 		onScroll();
 		window.addEventListener("scroll", onScroll, { passive: true });
@@ -318,12 +319,16 @@ export function useFollowLatest(content: unknown, latest: string | undefined, co
 			toPageEnd("auto");
 			return;
 		}
-		if (latest !== undefined && latest !== before.latest) setUnseen((n) => n + Math.max(1, count - before.count));
+		setPending((current) => {
+			if (latest === undefined) return null;
+			if (latest === before.latest) return current ?? 0;
+			return (current ?? 0) + Math.max(1, count - before.count);
+		});
 	}, [enabled, content, latest, count]);
 	const jump = useCallback(() => {
 		pinned.current = true;
-		setUnseen(0);
+		setPending(null);
 		toPageEnd(jumpBehavior());
 	}, []);
-	return { unseen, jump };
+	return { unseen: pending ?? 0, updated: pending === 0, jump };
 }

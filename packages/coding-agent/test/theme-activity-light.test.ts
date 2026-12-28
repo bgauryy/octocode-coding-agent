@@ -16,16 +16,16 @@ const strip = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, "");
 describe("activity lights", () => {
 	afterEach(() => animationClock.setReducedMotion(false));
 
-	it("are accent while working, yellow when waiting, green when done, red on failure, muted when stopped, dim when pending", () => {
+	it("are the running colour while working, yellow when waiting, green when done, red on failure, muted when stopped, dim when pending", () => {
 		expect(STATE_COLOR).toEqual({
-			running: "accent",
+			running: "running",
 			waiting: "warning",
 			done: "success",
 			failed: "error",
 			stopped: "muted",
 			pending: "dim",
 		});
-		expect(stateLight(tagged(), "running", { now: 0 })).toBe("<accent>◐");
+		expect(stateLight(tagged(), "running", { now: 0 })).toBe("<running>◐");
 		expect(stateLight(tagged(), "waiting")).toBe("<warning>◇");
 		expect(stateLight(tagged(), "done")).toBe("<success>●");
 		expect(stateLight(tagged(), "failed")).toBe("<error>✗");
@@ -44,10 +44,10 @@ describe("activity lights", () => {
 		expect(stateMark(none, "waiting", { light: true, now: 0, since: 0 })).toBe("<warning>◇");
 		expect(
 			[0, 120, 240, 360].map((now) => stateMark(none, "running", { light: true, now, reducedMotion: false })),
-		).toEqual(["<accent>◐", "<accent>◓", "<accent>◑", "<accent>◒"]);
+		).toEqual(["<running>◐", "<running>◓", "<running>◑", "<running>◒"]);
 		animationClock.setReducedMotion(true);
 		for (const now of [0, 120, 240, 1_234]) {
-			expect(stateMark(none, "running", { light: true, now })).toBe("<accent>◐");
+			expect(stateMark(none, "running", { light: true, now })).toBe("<running>◐");
 		}
 	});
 
@@ -69,7 +69,7 @@ describe("activity lights", () => {
 		animationClock.setReducedMotion(true);
 		expect(activityMark(tagged(), activity({ awaiting: true }))).toBe("<warning>◇ <warning>needs you");
 		expect(activityMark(tagged(), activity({ phase: { state: "failed", error: "x" } }))).toBe("<error>✗ <error>failed");
-		expect(activityMark(tagged(), activity({ status: "retrying" }))).toBe("<accent>◐ <muted>retrying");
+		expect(activityMark(tagged(), activity({ status: "retrying" }))).toBe("<running>◐ <muted>retrying");
 		expect(activityMark(tagged(), activity({}))).toBe("<dim>○ <dim>idle");
 		expect(activityMark(tagged(), activity({}), false)).toBe("<dim>○");
 	});
@@ -78,7 +78,7 @@ describe("activity lights", () => {
 		const tones = ["working", "waiting", "error", "idle"] as const;
 		const badges = tones.map((tone) => activityBadge(tone));
 		expect(badges.map((badge) => badge.text)).toEqual(["◐ working", "◇ needs you", "✗ failed", "○ idle"]);
-		expect(badges.map((badge) => badge.tone)).toEqual(["accent", "warning", "error", "muted"]);
+		expect(badges.map((badge) => badge.tone)).toEqual(["running", "warning", "error", "muted"]);
 		expect(activityBadge("error", "stopped").text).toBe("✗ stopped");
 		expect(() => activityBadge("nope" as never)).toThrow("Unknown activity");
 	});

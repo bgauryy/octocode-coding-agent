@@ -5,19 +5,16 @@ import { notify } from "../shared/commands.ts";
 import { type QueuedWork, RunningWork, type WorkRow, workCounts } from "../shared/running-work.ts";
 import { terminalMainMark } from "../shared/entity.ts";
 import { STATUS } from "../shared/status.ts";
+import { isStaleSessionError } from "../shared/util.ts";
 import { type ChecklistStore, createChecklistStore } from "../shared/checklist.ts";
 import { createLiveAgentsStore, type LiveAgentsStore, publishLiveAgents } from "../shared/team-spend.ts";
 import { refreshLiveMembers, unlistedSubagents, WaveChecklist } from "./panel/checklist.ts";
 import { FINISHED_MS, safe } from "./panel/compact.ts";
-import { createPanelWidgetFactory } from "./panel/component.ts";
 import { FinishedTracker } from "./panel/finished.ts";
 import { ActivityHold } from "./panel/hold.ts";
 import { widgetLines } from "./panel/layout.ts";
-import { teamMarks } from "./panel/marks.ts";
-import { type Moving, PanelMotion } from "./panel/motion.ts";
 import { buildStructuredWidget, indexStructuredRows } from "./panel/structured.ts";
 import { PanelTelemetryCache } from "./panel/telemetry.ts";
-import { nextMinuteDelay } from "./panel/work.ts";
 import { TeamOutage } from "./panel/outage.ts";
 import { withEndpoints } from "./endpoint.ts";
 import { trafficRow } from "./panel/traffic.ts";
@@ -26,7 +23,8 @@ import type { Team } from "./session.ts";
 export { trafficRow, widgetLines };
 
 const WIDGET_KEY = "octocode-agents";
-const drawsWidget = (ctx: FeatureContext): boolean => ctx.mode === "tui" || ctx.mode === "terminal-client";
+const drawsWidget = (ctx: FeatureContext): boolean =>
+	!!ctx.ui.setStatusWidgets && (ctx.mode === "tui" || ctx.mode === "terminal-client");
 
 /** Syncs the below-editor `octocode-agents` widget, running-work rows, and footer status with the team ticker. */
 export class AgentsView {
@@ -37,34 +35,13 @@ export class AgentsView {
 	private readonly hold = new ActivityHold();
 	private readonly telemetry = new PanelTelemetryCache();
 	private readonly outage = new TeamOutage();
+	/** The last paint failure reported: one that repeats each tick is said once. */
+	private paintError: string | undefined;
 	private shown = false;
 	private readonly expanded = new Set<string>();
 	private rowIds = new Map<number, string>();
 	private unclick: (() => void) | undefined;
 	private status: string | undefined;
-	private render: (() => void) | undefined;
-	private revision = 0;
-	private readonly motion = new PanelMotion(
-		(now) => [
-			...teamMarks(this.members, this.traffic, this.team.id, this.finished.finished, now),
-			// Running work counts too: its second clock shows it is alive while the main agent idles.
-			...this.workItems()
-				.filter((row) => !row.mark)
-				.map((): Moving => ({ state: "running" })),
-		],
-		() => {
-			if (
-				!this.team.ticking &&
-				(this.liveIds.size > 0 || this.work.background().length > 0 || this.work.foreground().length > 0)
-			) {
-				this.team.poll();
-			}
-			this.render?.();
-		},
-		// With no row running, work that still has a clock repaints once a minute, on the oldest row's boundary.
-		(now) => nextMinuteDelay(this.workItems(), now),
-		() => this.ctx?.mode !== "terminal-client",
-	);
 	private liveIds = new Set<string>();
 	private liveSnapshot: Member[] = [];
 	private runningStatus: string | undefined;
@@ -101,7 +78,7 @@ export class AgentsView {
 			if (this.painting) return;
 			this.showRunning(ctx);
 			// A change of work mounts or repaints the widget now; without a widget, publish unlisted subagent changes directly.
-			if (drawsWidget(ctx)) this.paint(ctx, true);
+			if (drawsWidget(ctx)) this.paint(ctx);
 			else this.publishChecklist(Date.now());
 		});
 		// A terminal widget: RPC/json/print clients ignore component factories, so there the ticker only keeps the live agents and the footer count.
@@ -223,7 +200,6 @@ export class AgentsView {
 		this.unclick?.();
 		this.unclick = undefined;
 		this.rowIds = new Map();
-		this.motion.dispose();
 		this.ctx = undefined;
 		this.liveIds = new Set();
 		this.liveSnapshot = [];
@@ -239,8 +215,6 @@ export class AgentsView {
 			}
 		}
 		if (ctx && (this.shown || this.status !== undefined)) this.clear(ctx);
-		this.render = undefined;
-		this.revision++;
 		this.members = [];
 		this.traffic = [];
 		this.finished.clear();
@@ -259,11 +233,9 @@ export class AgentsView {
 
 	private clear(ctx: FeatureContext): void {
 		this.shown = false;
-		this.motion.dispose();
 		this.status = undefined;
 		try {
-			if (ctx.ui.setStatusWidgets) ctx.ui.setStatusWidgets({ agents: null });
-			else ctx.ui.setWidget(WIDGET_KEY, undefined);
+			ctx.ui.setStatusWidgets?.({ agents: null });
 			ctx.ui.setStatus(STATUS.team, undefined);
 		} catch {
 			// The session was replaced.
@@ -293,50 +265,16 @@ export class AgentsView {
 		const id = this.rowIds.get(line);
 		if (id === undefined) return;
 		if (!this.expanded.delete(id)) this.expanded.add(id);
-		this.revision++;
 		this.paint(ctx);
 	}
 
-	/** Mounts the widget when it is not shown; true when this call mounted it. */
-	private mount(ctx: FeatureContext): boolean {
-		if (this.shown) return false;
-		this.shown = true;
-		ctx.ui.setWidget(
-			WIDGET_KEY,
-			createPanelWidgetFactory(
-				ctx,
-				{
-					teamId: this.team.id,
-					members: () => this.members,
-					traffic: () => this.traffic,
-					finished: () => this.finished.finished,
-					workItems: () => this.workItems(),
-					holdApply: (members, now) => this.hold.apply(members, now),
-					revision: () => this.revision,
-					bumpRevision: () => {
-						this.revision++;
-					},
-					motionPrecise: () => this.motion.precise,
-					expanded: this.expanded,
-				},
-				(fn) => {
-					this.render = fn;
-				},
-			),
-			{ placement: "belowEditor" },
-		);
-		return true;
-	}
-
-	/** `force`: the work rows changed, so repaint even when the team shows nothing new. */
-	private paint(ctx: FeatureContext, force = false): void {
+	private paint(ctx: FeatureContext): void {
 		this.painting = true;
 		try {
 			const { members, traffic, error, retrying } = this.team.view;
 			const said = this.outage.next(error, retrying);
 			if (said) notify(ctx.ui, said.text, said.level);
 			this.members = members;
-			this.revision++;
 			const self = this.team.id;
 			const root = members.find((member) => member.id === self)?.checkout;
 			// Each message names its recipients with role and marks (live members only: the panel never reads the database).
@@ -351,12 +289,8 @@ export class AgentsView {
 				// Keep widget state across transient DB locks; running work that needs no team still renders.
 				this.setStatus(ctx, retrying ? "team retrying" : "team off", retrying ? "warning" : "error");
 				if (hasWork) {
-					if (ctx.ui.setStatusWidgets) {
-						this.shown = true;
-						this.sendStructured(ctx, now);
-					} else if (this.mount(ctx)) {
-						this.render?.();
-					}
+					this.shown = true;
+					this.sendStructured(ctx, now);
 				}
 				return;
 			}
@@ -366,20 +300,17 @@ export class AgentsView {
 				this.setStatus(ctx, named, "muted");
 				return;
 			}
-			// The panel's root row names this session; the footer would repeat it.
-			this.setStatus(ctx, undefined);
-			if (ctx.ui.setStatusWidgets) {
-				this.shown = true;
-				this.motion.dispose();
-				this.sendStructured(ctx, now);
-				return;
+			// The widget names the workers. Keep the coordinator's own id in the footer.
+			this.setStatus(ctx, named, "muted");
+			this.shown = true;
+			this.sendStructured(ctx, now);
+		} catch (error) {
+			// A session replaced while painting has no screen left. Anything else is a defect: say so, but let the ticker live.
+			const text = String(error);
+			if (!isStaleSessionError(error) && text !== this.paintError) {
+				this.paintError = text;
+				process.stderr.write(`octocode: the agents panel could not be drawn: ${text}\n`);
 			}
-			const mounted = this.mount(ctx);
-			// The team's rows repaint with its one-second read; work-only rows repaint when their owner says so.
-			this.motion.sync();
-			if (teamVisible || force || mounted) this.render?.();
-		} catch {
-			// The session was replaced while painting.
 		} finally {
 			this.painting = false;
 		}

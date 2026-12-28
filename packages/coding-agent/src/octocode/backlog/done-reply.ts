@@ -1,4 +1,5 @@
 import { clip, oneLine } from "../shared/text.ts";
+import type { BacklogStore } from "./store.ts";
 import { completionInput } from "./tool-arguments.ts";
 
 /** Epic progress line appended to the done reply when the item belongs to an epic. */
@@ -6,6 +7,14 @@ export interface EpicProgress {
 	epic: string;
 	done: number;
 	total: number;
+}
+
+/** How far the epic of item `ref` is, or undefined when it has none. */
+export function epicProgress(store: Pick<BacklogStore, "get" | "list">, ref: string): EpicProgress | undefined {
+	const epic = store.get(ref)?.parentId;
+	if (!epic) return undefined;
+	const siblings = store.list({ parentId: epic }).items;
+	return { epic, done: siblings.filter((item) => item.state === "done").length, total: siblings.length };
 }
 
 /**

@@ -23,7 +23,7 @@ import { runningPid, sessionRunningPid } from "../shared/session-liveness.ts";
 import { type Row, toItem } from "./row.ts";
 import { enrichItems } from "./entities.ts";
 import { type BacklogCounts, summarizeCounts } from "./counts.ts";
-import { type Item, BacklogError, parseRef } from "./item.ts";
+import { type Item, BacklogError, noItemText, parseRef } from "./item.ts";
 import type { ListQuery } from "./inputs.ts";
 
 type TextSnippet = backlog.TextSnippet;
@@ -294,7 +294,7 @@ export function notes(db: Db, item: Item, limit = 10, offset = 0, kind?: NoteKin
 /** An item's comments, oldest first, marked with the item's ref. */
 export function comments(db: Db, repo: string, ref: string): BacklogComment[] {
 	const item = getItem(db, repo, ref);
-	if (!item) throw new BacklogError(`No backlog item ${ref}.`);
+	if (!item) throw new BacklogError(noItemText(ref));
 	return backlog.commentsOf(db, item.rowId).map((row) => ({ ...row, backlogId: item.ref }));
 }
 

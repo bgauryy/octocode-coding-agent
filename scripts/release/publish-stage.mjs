@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
-import { BUNDLE_CODE_FILES } from "../build/bundle-layout.mjs";
+import { BUNDLE_CODE_FILES, LAZY_CHUNKS } from "../build/bundle-layout.mjs";
 import { SANDBOX_VENDOR_FILES } from "../build/sandbox-vendor.mjs";
 import { execNpmSync } from "../lib/npm-command.mjs";
 import { stageRegistryManifest } from "./registry-release.mjs";
@@ -186,6 +186,7 @@ export function findPackageProblems(packageDirectory) {
 		"dist/bundle/db-writer-worker.js",
 		"dist/bundle/archive-index-worker.js",
 		"dist/bundle/dir-watch-worker.js",
+		...LAZY_CHUNKS.map((file) => `dist/bundle/${file}`),
 		"dist/licenses/THIRD_PARTY_NOTICES.md",
 		...SANDBOX_VENDOR_FILES.map((file) => `dist/bundle/vendor/${file}`),
 	]) {

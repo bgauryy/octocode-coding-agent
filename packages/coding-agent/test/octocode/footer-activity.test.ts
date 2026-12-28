@@ -50,7 +50,7 @@ describe("the footer's activity light", () => {
 			/^<warning>◇ <warning>needs you<dim> · <accent>claude/,
 		);
 		expect(bottom({ ...base, activity: activity({ streaming: true }) }, 120, tagged)).toMatch(
-			/^<accent>◐ <muted>working<dim> · <accent>claude/,
+			/^<running>◐ <muted>working<dim> · <accent>claude/,
 		);
 		expect(bottom({ ...base, activity: activity({}) }, 120, tagged)).toMatch(/^<dim>○ <accent>claude/);
 	});

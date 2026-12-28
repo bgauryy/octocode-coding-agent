@@ -36,6 +36,7 @@ describe("early start policy of the tool gates", () => {
 			hooks: {
 				preToolUse: async () => (checks.ask ? { ask: checks.ask } : undefined),
 				hasPreToolUse: (toolName: string) => toolName === checks.hooked,
+				permissionDenied: () => undefined,
 			},
 			sourcePolicy: { refresh: async () => undefined },
 			activity: { checking: () => undefined },

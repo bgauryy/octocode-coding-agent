@@ -31,6 +31,7 @@ pub const fn pinned(token: Token, appearance: Appearance) -> Option<u8> {
         Token::Error | Token::ToolDiffRemoved => (9, 1),
         Token::Warning => (11, 3),
         Token::Accent | Token::BorderAccent => (13, 5),
+        Token::Running => (14, 6),
         Token::MdLink => (12, 4),
         _ => return None,
     };

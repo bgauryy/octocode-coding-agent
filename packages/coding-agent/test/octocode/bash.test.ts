@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from "vitest";
 import { getAgentDir } from "../../src/config.ts";
 import { registerBashTool } from "../../src/octocode/native/tools/bash/tool.ts";
 import { BashJobs } from "../../src/octocode/files/bash-jobs.ts";
-import { RERUN_HINT } from "../../src/octocode/files/outcome.ts";
 import { recordMutation } from "../../src/octocode/files/feedback/revisions.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
 import { runningWorkOf } from "../../src/octocode/shared/running-work.ts";
@@ -837,7 +836,7 @@ describe("bash rendering", () => {
 		expect(
 			rendered(
 				tool.renderResult(
-					{ content: [{ type: "text", text: "(no output)" }] },
+					{ content: [{ type: "text", text: "[exit 0 · no output]" }], details: { exitCode: 0, output: "" } },
 					{ expanded: false, isPartial: false },
 					theme,
 					done(),
@@ -877,35 +876,22 @@ describe("bash rendering", () => {
 
 	it("draws failures as errors and keeps the spill path", () => {
 		const { tool } = setup();
-		const text = "a\nb\n\n[Showing lines 1-2 of 900. Full output: /tmp/out.log]\n\nCommand exited with code 2";
+		const result = {
+			content: [{ type: "text", text: "[exit 2]\na\nb" }],
+			details: { output: "a\nb", exitCode: 2, truncation: { totalLines: 900 }, fullOutputPath: "/tmp/out.log" },
+		};
 		const lines = rendered(
-			tool.renderResult(
-				{ content: [{ type: "text", text }] },
-				{ expanded: false, isPartial: false },
-				theme,
-				done({ isError: true }),
-			),
+			tool.renderResult(result, { expanded: false, isPartial: false }, theme, done({ isError: true })),
 		).split("\n");
 		expect(lines).toEqual(["  ⎿  Error: exit 2 · 900 lines (ctrl+o to expand)", "     a", "     b"]);
 		expect(
-			rendered(
-				tool.renderResult(
-					{ content: [{ type: "text", text }] },
-					{ expanded: true, isPartial: false },
-					theme,
-					done({ isError: true }),
-				),
-			),
+			rendered(tool.renderResult(result, { expanded: true, isPartial: false }, theme, done({ isError: true }))),
 		).toMatch(/\n {5}saved: \/tmp\/out\.log$/);
 		const timeout = rendered(
 			tool.renderResult(
 				{
-					content: [
-						{
-							type: "text",
-							text: `Command timed out after 120 seconds.\n${RERUN_HINT} with a longer timeout, or with background: true and check its log.`,
-						},
-					],
+					content: [{ type: "text", text: "[timed out after 2m]" }],
+					details: { output: "", termination: "timeout", timeoutSeconds: 120 },
 				},
 				{ expanded: false, isPartial: false },
 				theme,
@@ -915,7 +901,10 @@ describe("bash rendering", () => {
 		expect(timeout).toBe("  ⎿  Error: timed out after 2m · no output");
 		const killed = rendered(
 			tool.renderResult(
-				{ content: [{ type: "text", text: "build line\n\nCommand terminated without an exit code" }] },
+				{
+					content: [{ type: "text", text: "build line" }],
+					details: { output: "build line", termination: "terminated" },
+				},
 				{ expanded: false, isPartial: false },
 				theme,
 				done({ isError: true }),

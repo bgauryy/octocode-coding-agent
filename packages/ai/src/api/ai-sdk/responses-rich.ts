@@ -54,6 +54,7 @@ export function responsesRich(context: TranscriptContext | undefined): NonNullab
 					output.content.push(block);
 					stream.push({ type: "toolcall_start", contentIndex: entry.index, partial: output });
 				}
+				if (item.namespace !== undefined) entry.block.namespace = item.namespace;
 				const close = event.type === "response.output_item.done";
 				const delta = appendGrammarToolInputJsonDelta(entry, entry.property, item.input ?? entry.input, close);
 				entry.block.arguments = { [entry.property]: entry.input };

@@ -9,15 +9,6 @@ pub(super) fn decor_moves(ctx: &Ctx<'_>) -> bool {
     crate::ui::accessibility::motion_allowed(ctx) && ctx.focused
 }
 
-/// How a spinner frame is painted.
-#[derive(Debug, Clone, Copy)]
-pub(super) enum SpinnerPaint {
-    /// The brand ramp, out and back across the frames.
-    Brand,
-    /// One token.
-    Tone(Token),
-}
-
 /// The step of a calm wait (on subagents or background work): twice the motion grid, so waiting reads as calm.
 pub(super) const CALM_STEP: Duration =
     Duration::from_millis(2 * glyphs::MOTION_STEP.as_millis() as u64);
@@ -41,20 +32,20 @@ pub(super) fn model_every(model: &Model) -> Duration {
     }
 }
 
-/// The spinner frame of a row at its own cadence ([`model_every`]).
-pub(super) fn model_spinner(ctx: &Ctx<'_>, paint: SpinnerPaint, model: &Model) -> Span<'static> {
-    spinner_span_every(ctx, paint, model.family, model_every(model))
+/// The spinner frame of a row at its own cadence ([`model_every`]), in `token`.
+pub(super) fn model_spinner(ctx: &Ctx<'_>, token: Token, model: &Model) -> Span<'static> {
+    spinner_span_every(ctx, token, model.family, model_every(model))
 }
 
 /// The spinner frame of the shared decoration clock (ASCII `|/-\` in an ASCII locale).
-pub(super) fn spinner_span(ctx: &Ctx<'_>, paint: SpinnerPaint, family: Family) -> Span<'static> {
-    spinner_span_every(ctx, paint, family, family.interval())
+pub(super) fn spinner_span(ctx: &Ctx<'_>, token: Token, family: Family) -> Span<'static> {
+    spinner_span_every(ctx, token, family, family.interval())
 }
 
 /// The spinner frame of `family` stepping every `step` on the shared decoration clock.
 fn spinner_span_every(
     ctx: &Ctx<'_>,
-    paint: SpinnerPaint,
+    token: Token,
     family: Family,
     step: Duration,
 ) -> Span<'static> {
@@ -68,11 +59,7 @@ fn spinner_span_every(
         0
     };
     let glyph = frames.get(index).copied().unwrap_or("");
-    let style = match paint {
-        SpinnerPaint::Brand => ctx.theme.brand_spinner_style(index, count),
-        SpinnerPaint::Tone(token) => ctx.theme.style(token),
-    };
-    Span::styled(glyph.to_string(), style)
+    Span::styled(glyph.to_string(), ctx.theme.style(token))
 }
 
 /// The still mark of reduced motion: the running light `◐` (ASCII `*`) in `token`.
@@ -112,7 +99,7 @@ pub(super) fn decor_cadence(ctx: &Ctx<'_>, model: &Model) -> Option<Duration> {
         return None;
     }
     let moves = match model.kind {
-        Kind::Working => working_animated(ctx),
+        Kind::Working => !model.inline_reply && working_animated(ctx),
         Kind::Compaction | Kind::Retry => !ctx.screen_reader,
         Kind::Phase => model.phase_mark == PhaseMark::Running,
         Kind::Offline => false,

@@ -5,7 +5,7 @@
  * the model as a prompt.
  */
 
-import { DEFAULT_MODEL, MOUSE_USAGE } from "../../core/session-ops/outcomes.ts";
+import { MOUSE_USAGE } from "../../core/session-ops/outcomes.ts";
 import type { TerminalSubmitOutcome } from "@octocodeai/octocode-contracts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { cacheWarmingReport } from "../../core/cache-warmer/report.ts";
@@ -13,7 +13,7 @@ import { BUILTIN_SLASH_COMMANDS } from "../../core/slash-commands.ts";
 import { splitConfigWords, runConfigWords } from "../../configuration/command.ts";
 import { formatSessionReport } from "../../octocode/shared/session-report.ts";
 import { findCommand } from "./host/command-menu.ts";
-import { projectDefaultOverrideWarning } from "./host/default-model.ts";
+import { saveGlobalDefaultModel, saveProjectDefaultModel } from "./host/default-model.ts";
 import { statusReportLine } from "./host/status-report-line.ts";
 import { formatResumeCommand } from "./host/helpers.ts";
 import { handleModelCommand, handleThinkingCommand } from "../../core/slash/model.ts";
@@ -86,22 +86,25 @@ async function runNativeByName(bridge: Bridge, name: string, args: string): Prom
 async function saveCurrentModelAsDefault(bridge: Bridge, scope: "global" | "project" = "global"): Promise<Outcome> {
 	const { model } = bridge.session;
 	if (!model) return { kind: "refused", message: "No model is selected yet: choose one with /model first." };
+	const host = {
+		session: bridge.session,
+		showStatus: (message: string) => bridge.status(message),
+		showWarning: (message: string) => bridge.notice(message, "warning"),
+		showError: (message: string) => bridge.notice(message, "error"),
+		updateAvailableProviderCount: () => {
+			bridge.footer.countProviders(bridge.session);
+			bridge.commands.refresh(bridge.session);
+		},
+	};
 	try {
-		await bridge.port.invoke("setModel", model, { persist: true, scope });
+		// The model already runs: save the default without re-switching it (no auth check, no effort reset).
+		if (scope === "project") await saveProjectDefaultModel(host, model.provider, model.id);
+		else await saveGlobalDefaultModel(host, model.provider, model.id);
 	} catch (error) {
 		return { kind: "refused", message: errorMessage(error) };
 	}
 	bridge.settingsChanged();
-	if (scope === "global") {
-		const override = projectDefaultOverrideWarning(bridge.session.settingsManager, model.provider, model.id);
-		if (override) bridge.notice(override, "warning");
-	}
-	return {
-		kind: "ran",
-		command: "model",
-		message: scope === "project" ? `Project default model: ${model.id}.` : DEFAULT_MODEL(model.id),
-		owner: STATUS_OWNER,
-	};
+	return { kind: "ran", command: "model", owner: STATUS_OWNER };
 }
 
 /** The session's statistics, as `/status` shows them without the native features (`handleSessionCommand`). */
@@ -276,7 +279,9 @@ const TABLE: Record<string, Row> = {
 		const command = nativeCommand(bridge, "modelsettings");
 		const options = command ? { runNative: (name: string, more: string) => runNativeByName(bridge, name, more) } : {};
 		const terminal = () => openProviders(bridge, rest || undefined, options);
-		return cli ? viaTerminal(bridge, "providers", terminal) : viaWeb(bridge, "providers", "providers", terminal);
+		return cli || rest
+			? viaTerminal(bridge, "providers", terminal)
+			: viaWeb(bridge, "providers", "providers", terminal);
 	},
 	models: (bridge, args) => {
 		bridge.run(() => openModels(bridge, args));
@@ -285,7 +290,7 @@ const TABLE: Record<string, Row> = {
 	logout: (bridge, args) => {
 		const { cli, rest } = splitCliFlag(args);
 		const terminal = () => openLogout(bridge, rest || undefined);
-		return cli ? viaTerminal(bridge, "logout", terminal) : viaWeb(bridge, "logout", "providers", terminal);
+		return cli || rest ? viaTerminal(bridge, "logout", terminal) : viaWeb(bridge, "logout", "providers", terminal);
 	},
 	share: (bridge) => share(bridge),
 	bug: (bridge, args) => bug(bridge, args.trim() || undefined),

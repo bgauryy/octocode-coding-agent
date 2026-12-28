@@ -79,6 +79,20 @@ export function busyTimeout(db: Sqlite.DatabaseSync): number {
 	return current;
 }
 
+/** Runs `work` until no other connection's lock refuses it, sleeping between tries; after `ms` its busy error is thrown. */
+export function retryWhileBusy<T>(ms: number, work: () => T): T {
+	const deadline = performance.now() + ms;
+	for (;;) {
+		try {
+			return work();
+		} catch (error) {
+			const left = deadline - performance.now();
+			if (!isBusy(error) || left <= 0) throw error;
+			Atomics.wait(nap, 0, 0, Math.min(RETRY_MS, left));
+		}
+	}
+}
+
 /**
  * `BEGIN IMMEDIATE` within the connection's own `busy_timeout`, retried every millisecond instead of through SQLite's
  * busy handler. That handler sleeps 1, 2, 5, 10 … 100 ms between tries, so a thread that meets a peer's short
@@ -86,37 +100,25 @@ export function busyTimeout(db: Sqlite.DatabaseSync): number {
  * once), at most `MAIN_THREAD_WAIT_MS` on the main thread; when it runs out the last SQLITE_BUSY error is thrown, as SQLite's handler would. Only the BEGIN waits this way:
  * the statements inside the transaction keep the connection's timeout, which is restored before this returns.
  */
-export function beginImmediate(db: Sqlite.DatabaseSync): void {
+export function beginImmediate(db: Sqlite.DatabaseSync, patient = false): void {
 	// Raw owner SQL may have set a longer timeout: even then admission must not block the host event loop.
-	if (isMainThread) return withBusyTimeout(db, 0, () => db.exec("BEGIN IMMEDIATE"));
+	// `patient` is for opening a file, before the host serves anything: it waits the connection's `busy_timeout` here too.
+	if (isMainThread && !patient) return withBusyTimeout(db, 0, () => db.exec("BEGIN IMMEDIATE"));
 	const configured = busyTimeout(db);
-	const budget = configured;
-	if (budget <= 0) {
-		db.exec("BEGIN IMMEDIATE");
-		return;
-	}
-	const deadline = performance.now() + budget;
 	setBusyTimeout(db, 0);
-	let began = false;
-	let failure: unknown;
-	while (!began && failure === undefined) {
-		try {
-			db.exec("BEGIN IMMEDIATE");
-			began = true;
-		} catch (error) {
-			const left = deadline - performance.now();
-			if (!isBusy(error) || left <= 0) failure = error ?? new Error("BEGIN IMMEDIATE failed");
-			else Atomics.wait(nap, 0, 0, Math.min(RETRY_MS, left));
-		}
+	try {
+		retryWhileBusy(configured, () => db.exec("BEGIN IMMEDIATE"));
+	} catch (error) {
+		setBusyTimeout(db, configured);
+		throw error;
 	}
 	try {
 		setBusyTimeout(db, configured);
 	} catch (error) {
 		// The caller only rolls back a transaction it knows it holds.
-		if (began) db.exec("ROLLBACK");
+		db.exec("ROLLBACK");
 		throw error;
 	}
-	if (!began) throw failure;
 }
 
 /** Runs `work` with a bounded wait. Its callback may restore the original wait early; it is also restored on exit. */

@@ -28,16 +28,16 @@ The footer names the mode, marked by how much runs without asking: `⏸ permissi
 
 An invalid `OCTOCODE_PERMISSION` starts in `manual` and says so once (a notice in the terminal, a stderr line in a run with no UI). In a session: `/permissions manual|workspace|full`; `/permissions` shows the state; `/permissions grants` lists session grants, `/permissions grants clear` removes them, `/permissions grants clear messages` removes only external-message grants; `/permissions log` shows decisions; `/permissions plan` and `/permissions plan off` enter and leave [plan mode](#plan-mode).
 
-| Action class                                                                                                                                                                                                                                                                                           | `manual` | `workspace` | `full` |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- | ----------- | ------ |
-| Reads outside the workspace (`read.outside`), file changes in the repository (`file.workspace`), shell commands (`shell`), web requests (`web`), browser actions (`browser`), MCP tool calls (`mcp.write`), starting a subagent (`agent.spawn`)                                                        | asks     | allows      | allows |
-| File changes outside the workspace (`file.outside`), destructive shell commands (`shell.destructive`), taking control of the browser (`browser.control`), private or local addresses (`net.private`), uploads from outside the workspace (`upload.outside`), destructive MCP tools (`mcp.destructive`) | asks     | asks        | allows |
-| A message from another process (`message.external`, [below](#external-messages))                                                                                                                                                                                                                       | asks     | asks        | allows |
-| Browser cookie access (`browser.cookies`), desktop control (`desktop.control`, and `desktop.sensitive` for its clipboard, kill, recording and replay tools; [below](#desktop-control)), landing commits on the default branch of the main checkout (`worktree.merge`, [below](#worktree-merges))       | asks     | asks        | asks   |
+| Action class                                                                                                                                                                                                                                                                                                                                                                                                                   | `manual` | `workspace` | `full` |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- | ----------- | ------ |
+| Reads outside the workspace (`read.outside`), file changes in the repository (`file.workspace`), shell commands (`shell`), web requests (`web`), browser actions (`browser`), MCP tool calls (`mcp.write`), starting a subagent (`agent.spawn`)                                                                                                                                                                                | asks     | allows      | allows |
+| File changes outside the workspace (`file.outside`), destructive shell commands (`shell.destructive`), publishing or persistence (`shell.publish`, [below](#catastrophic-and-publishing-commands)), taking control of the browser (`browser.control`), private or local addresses (`net.private`), uploads from outside the workspace (`upload.outside`), destructive MCP tools (`mcp.destructive`)                            | asks     | asks        | allows |
+| A message from another process (`message.external`, [below](#external-messages))                                                                                                                                                                                                                                                                                                                                               | asks     | asks        | allows |
+| Shell commands that wipe a protected folder or a disk (`shell.catastrophic`, [below](#catastrophic-and-publishing-commands)), browser cookie access (`browser.cookies`), desktop control (`desktop.control`, and `desktop.sensitive` for its clipboard, kill, recording and replay tools; [below](#desktop-control)), landing commits on the default branch of the main checkout (`worktree.merge`, [below](#worktree-merges)) | asks     | asks        | asks   |
 
 Raw browser CDP commands, including `cdp` steps inside a `run` plan, ask for `browser.cookies`: they can execute arbitrary browser code or access cookies. This includes apparently harmless CDP reads; the permission gate does not inspect programs to guess their effects. Dismissing the dialog stops the whole call before any plan step runs. Ordinary typed DOM actions, extraction, snapshots and protocol/schema discovery keep their existing permissions. One cookie-access approval can cover the session; profiles cannot grant it.
 
-Also asking in every mode, `full` included, and refused where nobody can be asked: hook asks, source-policy asks, an agent's save of a global or pinned memory, and a read of another coding agent's credential store ([below](#credential-files)). Provenance hits, credential-file reads and the peer-session git ask ask only in `manual` and `workspace`; in `full` they run and are recorded, except a provenance hit on a destructive shell or MCP call, a write outside the workspace, an upload, an external message or a memory save (its note reaches every later session), which asks in `full` too.
+Also asking in every mode, `full` included, and refused where nobody can be asked: hook asks, source-policy asks, an agent's save of a global or pinned memory, text from outside the workspace written into an instruction file, or somewhere that could be one ([below](#provenance)), and a read of another coding agent's credential store ([below](#credential-files)). Provenance hits, credential-file reads and the peer-session git ask ask only in `manual` and `workspace`; in `full` they run and are recorded, except a provenance hit on a destructive shell or MCP call, a write outside the workspace, an upload, an external message or a memory save (its note reaches every later session), which asks in `full` too.
 
 ### Start mode, `bypass` and mode changes
 
@@ -56,17 +56,18 @@ flowchart LR
 
 ### Always refused or asked, whatever the mode
 
-| Rule                     | Behavior                                                                                  |
-| ------------------------ | ----------------------------------------------------------------------------------------- |
-| Cloud metadata addresses | `169.254.169.254`, `fd00:ec2::254`, `168.63.129.16` (or a name resolving to one): refused |
-| Credential store reads   | Ask in `manual`/`workspace`; run and recorded in `full`. Writes refused in every mode     |
-| Other agents' stores     | Reads ask in every mode, `full` included; once per store with the session answer          |
-| Browser cookies          | Ask in every mode; dialog offers "Allow all browser cookie access for this session"       |
-| Destructive shell        | Asks outside `full`; always takes a restore point. Applies to `!` commands you type       |
-| Octocode state folder    | Known writes into Octocode's state and credential files are refused (list below)          |
-| MEMORY.md files          | `file` and known shell writes refuse the global and workspace files; `memory` writes them |
-| Reservations             | Another agent's reserved paths are refused ([below](#reservations-and-the-shell))         |
-| Provider keys            | `bash` starts without them; `bash.inheritProviderKeys` (global settings) keeps them       |
+| Rule                     | Behavior                                                                                          |
+| ------------------------ | ------------------------------------------------------------------------------------------------- |
+| Cloud metadata addresses | `169.254.169.254`, `fd00:ec2::254`, `168.63.129.16` (or a name resolving to one): refused         |
+| Credential store reads   | Ask in `manual`/`workspace`; run and recorded in `full`. Writes refused in every mode             |
+| Other agents' stores     | Reads ask in every mode, `full` included; once per store with the session answer                  |
+| Browser cookies          | Ask in every mode; dialog offers "Allow all browser cookie access for this session"               |
+| Destructive shell        | Asks outside `full`; always takes a restore point. Applies to `!` commands you type               |
+| Catastrophic shell       | Asks in `full` too, each time; only `bypass` or your own `PermissionRequest` hook runs it unasked |
+| Octocode state folder    | Known writes into Octocode's state and credential files are refused (list below)                  |
+| MEMORY.md files          | `file` and known shell writes refuse the global and workspace files; `memory` writes them         |
+| Reservations             | Another agent's reserved paths are refused ([below](#reservations-and-the-shell))                 |
+| Provider keys            | `bash` starts without them; `bash.inheritProviderKeys` (global settings) keeps them               |
 
 - Octocode state folder: writes into the Octocode home, the agent directory, the global agent state, the agents-communication folder and a workspace's `.octocode/agent/` state, and to the `auth.json`, `mcp-auth.json`, `models.json` and `settings.json` of `~/.octocode` and Pi's folders, are refused for `file` and for the writes a shell command names, under every spelling the file system treats as the same name (letter case, NFKC, `ſ`, `ß`, the Kelvin sign). An isolated subagent's own worktree is the one exception.
 - Credential store: Octocode's and Pi's `auth.json`, `mcp-auth.json`, OS keychain print commands and `octocode auth print-api-key`/`print-bearer-token`, read through `bash`, `powershell` or an MCP tool naming the file. A computed path is not seen.
@@ -176,6 +177,37 @@ flowchart LR
 
 The command is read through wrappers (`env`, `timeout`, `sudo`), `git -c`, lists, `if`/`for` bodies, substitutions, `sh -c`, `eval`, heredoc and `echo … | sh` scripts, and `find -exec`. A destructive line that also lands stays `shell.destructive` (with its restore point) and offers no session answer. Hooks run first, so a `PreToolUse` deny refuses before any dialog. The guard fails open when the command, checkout or default branch cannot be determined, and does not see an interpreter running `git merge`, a git alias, `cd ..`/`cd "$X"` or a `powershell` command. Server-side branch protection is the strongest backstop.
 
+## Catastrophic and publishing commands
+
+`full` runs destructive commands without asking, because git or a restore point can usually bring the work back. It cannot bring back a wiped home folder or a published package, so two classes of shell command are judged on their own.
+
+| Class                | Matches                                                                                                                                                                                                                                                                                                                                                                   | Asks in                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| `shell.catastrophic` | A recursive `rm`, or a `find` that deletes with nothing before the deletion to narrow it, on `/`, the home folder, `~/.ssh`, `~/.gnupg`, a system folder, the workspace root, or a folder that holds one of them; a recursive `chmod`, `chown` or `chgrp` on the same places except the workspace root; formatting, repartitioning or overwriting a disk                  | `manual`, `workspace`, `full` |
+| `shell.publish`      | `npm`, `yarn npm`, `pnpm`, `bun`, `cargo`, `uv` and `poetry publish`, `npm`, `pnpm` and `bun unpublish`, `twine upload`, `gem push`, `docker push` and `docker build --push`; `gh` commands that change something, and `gh api` with a write method or fields; `git remote add` and `set-url`; `crontab`, `at`, `launchctl load`/`bootstrap`/`enable`, `systemctl enable` | `manual`, `workspace`         |
+
+- **What narrows a `find`.** A test before the deletion, such as `-name '*.pyc'`, `-mtime +7` or `-exec grep -q old {} \;`. `! -name keep`, `-name '*'`, `-type f` and a test after `-delete` do not: nearly everything would still go.
+- **Where it looks.** Inside `if`, `for`, subshells, `sh -c`, `su -c` and text piped or fed to a shell. After `cd X` the command is judged in X; when X is a variable, it is left to the check below.
+- **What stays as it was.** A path below a protected folder (`rm -rf build`, `rm -rf ~/.cache/x`), a filtered `find . -name '*.pyc' -delete`, `chmod -R u+w .` and `git reset --hard` run in `full`. An isolated subagent may clear its own worktree.
+- **Not publishing.** Dry runs, `--help`, and reads such as `gh pr view`, `git remote -v` and `crontab -l`. A `gh api graphql` call is a read when the command spells out its query and the query has no `mutation`.
+- **Answers.** Neither class has a session answer, so each call asks. A Claude `Bash` allow rule answers `shell.publish`, not `shell.catastrophic`. A `PermissionRequest` hook you configured can answer both, because its answer is yours. With no one to ask, the call is refused.
+- **Commands you type.** `!npm publish` is your consent and runs; `!rm -rf ~` still asks.
+- **PowerShell.** `Remove-Item -Recurse`, `rd /s` and `format` on a drive, a profile, a system folder or the current folder count as catastrophic.
+
+The command is read as text, so a path built at run time (`rm -rf "$DIR"`) or a script that deletes is not seen here. The check below covers `rm` in those cases. Both catch mistakes; neither is a security boundary.
+
+### Recursive deletes as they run
+
+In the shells Octocode starts, `rm` looks at a recursive delete once more, after the shell has filled in variables and wildcards. So `rm -rf "$DIR"/*` with an empty `DIR`, or an `rm -rf` inside a script, is stopped before it wipes your home folder.
+
+- **What it refuses.** A delete that would take one of the protected folders in the table above, a folder that holds one, or everything visible in one (`~/*`). One such name refuses the whole command: nothing is deleted, and the message names the folder.
+- **What runs as usual.** Every other `rm`, with its own questions, output and exit code. A link to a protected folder can be removed; `link/`, which means the folder behind it, cannot. An isolated subagent may clear its own worktree.
+- **When it does not check.** In `bypass`, and for the one command whose `shell.catastrophic` question you, or a `PermissionRequest` hook, answered with yes. That covers everything the command starts, a server left in the background included, for as long as it runs. The next command is checked again.
+- **Commands you type.** `!` commands are checked the same way.
+- **If the check cannot run**, for example in a damaged installation, recursive deletes are refused with the cause. Other deletes still work. If Octocode cannot write its own `rm`, for example because its agent folder is read-only, the session warns at the start and recursive deletes are not checked.
+
+It does not see `/bin/rm` or another program called by its full path, `find -delete`, a program that deletes files itself, a command run with a cleaned environment or another `PATH`, a login shell (`bash -l`) that puts the system folders first on the path, `cmd.exe`, or PowerShell. It also does not see `rm -rf */` when that leaves a file behind, or a loop that deletes a folder's entries one at a time.
+
 ## Credential files
 
 A shell or research-tool call that names a file holding API keys or tokens asks in `manual` and `workspace`, because what it prints enters the model context. In `full` it runs and is recorded. The check reads the paths a call spells; a path built at run time (`cat $X`, a glob) is not seen.
@@ -270,7 +302,7 @@ The role alone decides a read: a call's arguments belong to the server and are n
 
 ### Provenance
 
-A tripwire for prompt injection: text from an untrusted source that reappears in a consequential call asks (in `manual` and `workspace`; `full` records it, and asks only when the call is destructive, writes outside the workspace, uploads or messages outside).
+A tripwire for prompt injection: text from an untrusted source that reappears in a consequential call asks (in `manual` and `workspace`; `full` records it, and asks only when the call is destructive, writes outside the workspace (a shell redirect included), writes an instruction file, saves a memory, uploads or messages outside).
 
 | Source                                                                                                         | Treated as                                                                                                                                                                           |
 | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -281,7 +313,19 @@ A tripwire for prompt injection: text from an untrusted source that reappears in
 | A subagent whose harness reports it read nothing untrusted (signed with the child's secret)                    | Clean; its report is trusted                                                                                                                                                         |
 | `git clone`/`fetch`, package managers, `docker pull`, `python -c`, `node -e` output                            | Not untrusted (a known limit of a text tripwire, not a safety claim)                                                                                                                 |
 
-Consequential: every MCP call's arguments, an `agent` call (a `message` as a `task`), a subagent's task, and text written into an instruction file a later session loads (`AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md`). Echoes of supplied arguments, an existing workspace path, the working folder, a model id, or what the task itself said are no hit. Output a background `bash` job delivers is indexed like a foreground result (only the tail the report carries). A provenance ask from one subagent offers **Allow text from `<agent>` for this session**, revoked with other grants.
+Consequential: every MCP call's arguments, an `agent` call (a `message` as a `task`), a subagent's task, and text written into an instruction file a later session loads ([below](#instruction-files)). Text the agent wrote itself is no hit. Echoes of supplied arguments, an existing workspace path, the working folder, a model id, or what the task itself said are no hit. Output a background `bash` job delivers is indexed like a foreground result (only the tail the report carries). A provenance ask from one subagent offers **Allow text from `<agent>` for this session**, revoked with other grants. It does not cover a write to an instruction file, which offers no session answer.
+
+#### Instruction files
+
+Later sessions follow what is in `AGENTS.override.md`, `AGENTS.md` and `CLAUDE.md` (any folder), and in `SYSTEM.md` and `APPEND_SYSTEM.md` (a config folder such as `.octocode/`). Outside text written into one asks in every mode but `bypass`. The ask covers:
+
+- `file`, `edit` and shell writes, also through a link;
+- `git apply`, `git am` and `patch`, when the command or its patch text names the file;
+- an MCP call with an argument that names the file;
+- a shell write whose target cannot be read from the command (`> "$F"`, `tee AGENTS.{md,txt}`), because it could be one;
+- a command that both downloads something and writes the file (`curl -o AGENTS.md`, `curl … > CLAUDE.md`, `wget -O`), even when nothing was read before. Octocode does not follow what was downloaded through the line, so a download that only shares the line with the write asks too: run them as two commands.
+
+Not covered: a write made by a script the command runs (Python, Node), and a file that received outside text under another name and is renamed later.
 
 ### Hook-initiated MCP calls
 

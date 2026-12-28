@@ -69,11 +69,11 @@ describe("ConfigView settings editing", () => {
 	});
 
 	it("tells where hosts and custom providers are defined", async () => {
-		const snapshot = { ...base, modelsPath: "/home/u/.octocode/agent/models.json" };
+		const snapshot = { ...base, modelsPath: "/home/u/.octocode/octocodecode/models.json" };
 		render(<ConfigView load={async () => snapshot} save={vi.fn()} />);
 		await screen.findByRole("heading", { name: "Settings" });
 		expect(editor("defaultModel").getByText(/defined in models\.json/)).toHaveTextContent(
-			"/home/u/.octocode/agent/models.json",
+			"/home/u/.octocode/octocodecode/models.json",
 		);
 	});
 

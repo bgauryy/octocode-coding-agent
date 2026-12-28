@@ -1,18 +1,16 @@
 import type { ChildProcess } from "node:child_process";
-import { psFieldsSync } from "@octocodeai/octocode-common/process-start";
-import { keepOwnStart, keptOwnStart, ownStartAsync } from "@octocodeai/octocode-common/own-start";
+import { keptOwnStart, ownStartAsync } from "@octocodeai/octocode-common/own-start";
+import { askablePid, compareProcessStart, processAlive } from "@octocodeai/octocode-common/process-identity";
 import { validPid } from "../../utils/process-id.ts";
 import { killWindowsTree, signalTree, taskkillTree } from "../../utils/process-tree.ts";
 import {
 	memoTable,
 	type ProcessTable,
 	type ProcessRow,
-	PS_UTC_ENV,
 	readProcessTable,
 	refreshProcessTable,
 	startSeconds,
 	TABLE_TTL_MS,
-	utcSeconds,
 } from "./process-table.ts";
 import { descendantRows } from "./process-descendants.ts";
 
@@ -23,16 +21,7 @@ export { adoptTree, prepareTree, reapWithParent, signalTree } from "../../utils/
 /** How long a stopped process tree gets after SIGTERM before SIGKILL. */
 export const KILL_GRACE_MS = 500;
 
-/** Whether a process with this pid exists (EPERM: it exists but belongs to someone else). Non-positive or non-integer pids are not alive. */
-export function processAlive(pid: unknown): boolean {
-	if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return false;
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === "EPERM";
-	}
-}
+export { processAlive, processStartTime } from "@octocodeai/octocode-common/process-identity";
 
 /** This process's parent when the module loaded. */
 const loadedPpid = process.ppid;
@@ -49,32 +38,6 @@ export function parentGone(parentPid: number): boolean {
 /** Reads of other processes' start times in flight, shared by concurrent askers. This process's is `own-start.ts`'s. */
 const starting = new Map<number, Promise<string | undefined>>();
 
-export { PS_UTC_ENV, utcSeconds } from "./process-table.ts";
-
-/** `ps -o lstart=` of one process on the calling thread (undefined: no `ps`, a timeout, or no such process). */
-function psStart(pid: number, env: NodeJS.ProcessEnv): string | undefined {
-	return psFieldsSync(pid, "lstart=", env)?.trim().replace(/\s+/g, " ") || undefined;
-}
-
-/** A pid `ps` can be asked about: POSIX, a positive integer. */
-const askable = (pid: number): boolean => process.platform !== "win32" && Number.isInteger(pid) && pid > 0;
-
-/**
- * When the process with this pid started, as whole seconds since the epoch in a decimal string (time-zone free, so
- * two Octocode processes in different zones agree), or undefined when unknown (Windows, no `ps`, no such process). A
- * pid alone proves nothing once the system reuses it; the pid plus this value names one process. One `ps` on the
- * calling thread: for this process (read once and kept) or a one-off; timers and exit paths use `processStartTimeAsync`.
- */
-export function processStartTime(pid: number): string | undefined {
-	if (!askable(pid)) return undefined;
-	const kept = pid === process.pid ? keptOwnStart() : undefined;
-	if (kept) return kept.started;
-	const lstart = psStart(pid, PS_UTC_ENV());
-	const started = lstart === undefined ? undefined : utcSeconds(lstart);
-	if (pid === process.pid) keepOwnStart(started);
-	return started;
-}
-
 /**
  * Starts reading this process's start time in the background, so the first `processStartTime(process.pid)` (a session
  * start records it) finds the value kept instead of running `ps` on the calling thread. The read is the one
@@ -86,7 +49,7 @@ export function warmProcessStartTime(): Promise<string | undefined> {
 
 /** `processStartTime` without blocking: one asynchronous `ps` (this process's own value is read once and kept). */
 export async function processStartTimeAsync(pid: number): Promise<string | undefined> {
-	if (!askable(pid)) return undefined;
+	if (!askablePid(pid)) return undefined;
 	if (pid === process.pid) return ownStartAsync();
 	let pending = starting.get(pid);
 	if (!pending) {
@@ -152,12 +115,6 @@ function knownVerdict(pid: number, started: string, now: number): "same" | "othe
 	return undefined;
 }
 
-/** The start-time comparison of a live `pid` against a recorded `started`: one `ps` on the calling thread. */
-function compareStart(pid: number, started: string): "same" | "other" | "unknown" {
-	const now = /^\d+$/.test(started) ? processStartTime(pid) : psStart(pid, { ...process.env, LC_ALL: "C" });
-	return now === undefined ? "unknown" : now === started ? "same" : "other";
-}
-
 /**
  * Whether `pid` may still be the process that recorded `started` (its `processStartTime`): alive, and not a later
  * process that got the pid. Lenient, for liveness: without a recorded or readable start time it is just `processAlive`
@@ -172,7 +129,7 @@ export function sameProcess(pid: unknown, started: string | null | undefined, no
 	const known = knownVerdict(pid as number, started, now);
 	if (known) return known !== "other";
 	const key = `${pid as number} ${started}`;
-	const verdict = { at: now, match: compareStart(pid as number, started) };
+	const verdict = { at: now, match: compareProcessStart(pid as number, started) };
 	verdicts.delete(key);
 	verdicts.set(key, verdict);
 	if (verdicts.size > VERDICT_LIMIT) verdicts.delete(verdicts.keys().next().value!);

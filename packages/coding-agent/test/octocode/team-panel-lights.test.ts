@@ -33,7 +33,7 @@ const hidden: PanelEntry[] = [
 describe("agents panel lights", () => {
 	afterEach(() => animationClock.setReducedMotion(false));
 
-	it("draws done green, failures red, stopped muted, waiting yellow, idle dim, and a working child stepping phase in accent", () => {
+	it("draws done green, failures red, stopped muted, waiting yellow, idle dim, and a working child stepping phase in the running colour", () => {
 		const at = (entry: PanelEntry, now = NOW) => panelMark(tagged(), panelState(entry, now), now);
 		const [working, needs, failed, done, idle] = hidden;
 		const stopped: PanelEntry = { member: member("f"), depth: 1, doneAt: NOW, end: { outcome: "stopped" } };
@@ -56,15 +56,15 @@ describe("agents panel lights", () => {
 			`<dim>${LIGHT_GLYPH.pending}`,
 			`<dim>${LIGHT_GLYPH.pending}`,
 		]);
-		// Steady lights do not change from one second to the next; the working light steps SPINNER.phase in accent.
+		// Steady lights do not change from one second to the next; the working light steps SPINNER.phase in `running`.
 		for (const entry of [needs, failed, done, idle]) expect(at(entry, NOW + 1_000)).toBe(at(entry, NOW));
 		for (const step of [0, 1, 2, 3])
-			expect(at(working, 480_000 + step * 120)).toBe(`<accent>${["◐", "◓", "◑", "◒"][step]}`);
-		// Reduced motion holds still ◐ in accent.
+			expect(at(working, 480_000 + step * 120)).toBe(`<running>${["◐", "◓", "◑", "◒"][step]}`);
+		// Reduced motion holds still ◐ in `running`.
 		animationClock.setReducedMotion(true);
 		expect([0, 1].map((second) => at(working, NOW + second * 1_000))).toEqual([
-			`<accent>${LIGHT_GLYPH.running}`,
-			`<accent>${LIGHT_GLYPH.running}`,
+			`<running>${LIGHT_GLYPH.running}`,
+			`<running>${LIGHT_GLYPH.running}`,
 		]);
 	});
 

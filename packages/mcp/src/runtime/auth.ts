@@ -81,7 +81,6 @@ export function mcpOAuthSettings(entry: McpServerEntry): McpOAuthSettings {
 		callbackPort: oauth.callbackPort,
 		callbackUrl: oauth.callbackUrl,
 		scope: oauth.scope,
-		clientName: oauth.clientName,
 		clientRegistration: oauth.clientRegistration,
 		authServerMetadataUrl: oauth.authServerMetadataUrl ? new URL(oauth.authServerMetadataUrl) : undefined,
 	};

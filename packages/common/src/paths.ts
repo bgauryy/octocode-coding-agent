@@ -18,6 +18,9 @@ interface PathInputOptions {
 	normalizeUnicodeSpaces?: boolean;
 }
 
+/** Microtask-scoped memo so repeated canonicalization of the same paths within one synchronous pass avoids redundant realpathSync syscalls. */
+let turnCanonicalCache: Map<string, string> | undefined;
+
 /**
  * Resolve a path to its canonical (real) form, following symlinks.
  * Falls back to the raw path if resolution fails (e.g. the target does
@@ -25,8 +28,20 @@ interface PathInputOptions {
  * entries.
  */
 export function canonicalizePath(path: string): string {
+	if (turnCanonicalCache) {
+		const cached = turnCanonicalCache.get(path);
+		if (cached !== undefined) return cached;
+	} else {
+		const cache = new Map<string, string>();
+		turnCanonicalCache = cache;
+		queueMicrotask(() => {
+			if (turnCanonicalCache === cache) turnCanonicalCache = undefined;
+		});
+	}
 	try {
-		return realpathSync(path);
+		const result = realpathSync(path);
+		turnCanonicalCache.set(path, result);
+		return result;
 	} catch {
 		return path;
 	}

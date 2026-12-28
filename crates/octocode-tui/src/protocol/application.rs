@@ -500,6 +500,15 @@ impl Message {
     pub fn is_displayed(&self) -> bool {
         self.display != Some(false)
     }
+
+    /// Whether the message holds nothing to draw, as the reply of a wake that had nothing to say does.
+    pub fn is_blank(&self) -> bool {
+        self.text.trim().is_empty()
+            && self.full.is_none()
+            && self.error_message.is_none()
+            && self.cards.as_ref().is_none_or(Vec::is_empty)
+            && self.content.as_ref().is_none_or(Vec::is_empty)
+    }
 }
 
 /// `ApplicationToolProgressSchema`.
@@ -658,9 +667,12 @@ impl Activity {
             "auto_retry_end" => field("success").and_then(Value::as_bool) != Some(true),
             // The user's own cancel; a finished compaction shows its summary instead.
             "compaction_end" => field("aborted").and_then(Value::as_bool) == Some(true),
-            "custom" => field("customType")
-                .and_then(Value::as_str)
-                .is_some_and(|custom| TERMINAL_ROW_CUSTOM_TYPES.contains(&custom)),
+            "custom" => {
+                field("privateDataStored").is_none()
+                    && field("customType")
+                        .and_then(Value::as_str)
+                        .is_some_and(|custom| TERMINAL_ROW_CUSTOM_TYPES.contains(&custom))
+            }
             _ => false,
         }
     }
@@ -673,12 +685,28 @@ impl Activity {
             .and_then(Value::as_str)
     }
 
+    /// Whether this is the line a job ends with (`octocode-turn`).
+    pub fn is_job_end(&self) -> bool {
+        self.custom_type() == Some("octocode-turn")
+    }
+
+    /// Whether a job's line reports a plain success: it neither failed nor was cancelled, and left no item open.
+    pub fn is_plain_job_end(&self) -> bool {
+        let field = |name: &str| self.data.as_ref().and_then(|data| data.get(name));
+        self.is_job_end()
+            && !matches!(
+                field("state").and_then(Value::as_str),
+                Some("failed" | "cancelled")
+            )
+            && !field("open")
+                .and_then(Value::as_array)
+                .is_some_and(|open| !open.is_empty())
+    }
+
     /// Whether the row stacks with its neighbours as one system block: a terminal row that is a line of text (not a
-    /// job's `Worked …` summary, not a user shell's live output).
+    /// job's `Done …` line, not a user shell's live output).
     pub fn is_system_line(&self) -> bool {
-        self.is_terminal_row()
-            && self.kind != "bash_execution_update"
-            && self.custom_type() != Some("octocode-turn")
+        self.is_terminal_row() && self.kind != "bash_execution_update" && !self.is_job_end()
     }
 
     /// Whether the same line twice in a row collapses into one with a count.
@@ -775,6 +803,8 @@ string_enum! {
         "default" => StartupDefault,
         "new" => New,
         "deprecated" => Deprecated,
+        "off" => Off,
+        "needs-key" => NeedsKey,
     }
 }
 

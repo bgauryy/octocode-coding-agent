@@ -67,9 +67,9 @@ describe("backlog schema", () => {
 		);
 	});
 
-	it("adds no finished work: an entry added as done or with a completion is refused with the backlog operation to use", async () => {
+	it("records an entry added with its completion, and refuses one added as done without it", async () => {
 		const { text } = await setup();
-		const add = text({
+		const added = await text({
 			op: "add",
 			why: "record finished work",
 			items: [
@@ -77,18 +77,16 @@ describe("backlog schema", () => {
 				{ title: "Missing result", goal: "missing done", state: "done" },
 			],
 		});
-		await expect(add).rejects.toThrow(/^Added 0 of 2; 2 refused\./);
-		await expect(add).rejects.toThrow(
-			/"Finished": refused - backlogPlan does not take completion: use backlog with op done\./,
-		);
-		await expect(add).rejects.toThrow(
+		expect(added).toMatch(/^Added 1 of 2; 1 refused\./);
+		expect(added).toMatch(
 			/"Missing result": refused - backlogPlan does not finish an item: use backlog with op done and its completion\./,
 		);
-		await expect(add).rejects.not.toThrow(/Unknown items fields/);
+		expect(added).not.toMatch(/Unknown items fields/);
+		expect(added).toMatch(/^Updated B4 \[done/m);
 		// Added, then finished: the store still asks every done for its completion.
-		await text({ op: "add", items: [{ why: "record finished work", title: "Finished", goal: "finished done" }] });
-		await expect(text({ op: "done", id: "B4" })).rejects.toThrow(/Done needs completion/);
-		expect(await text({ op: "done", id: "B4", completion: done() })).toMatch(/^Updated B4 \[done/);
+		await text({ op: "add", items: [{ why: "record finished work", title: "Later", goal: "later done" }] });
+		await expect(text({ op: "done", id: "B5" })).rejects.toThrow(/Done needs completion/);
+		expect(await text({ op: "done", id: "B5", completion: done() })).toMatch(/^Updated B5 \[done/);
 	});
 
 	it("refuses an add without why", async () => {

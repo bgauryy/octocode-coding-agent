@@ -69,7 +69,7 @@ export class RuntimeCredentials implements CredentialStore {
 		return isWatchable(this.store) ? this.store.watch(onChange) : () => {};
 	}
 
-	/** The fallback auth file (Pi's or a legacy one) that supplies the provider's saved credential, if it is one. */
+	/** The fallback auth file (Pi's) that supplies the provider's saved credential, if it is one. */
 	credentialOrigin(providerId: string): string | undefined {
 		const store = this.store as { credentialOrigin?: (providerId: string) => string | undefined };
 		return store.credentialOrigin?.(providerId);

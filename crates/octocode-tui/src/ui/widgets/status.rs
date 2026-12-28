@@ -12,10 +12,11 @@ use ratatui::text::{Line, Span};
 
 use crate::protocol::AgentRowState;
 use crate::store::{Store, status::WidgetPlacement};
-use crate::text::truncate_line;
+use crate::text::{str_width, truncate_line};
 use crate::theme::glyphs::{self, MOTION_STEP, session_decor_every};
 use crate::theme::{Theme, Token};
 use crate::ui::component::Ctx;
+use crate::ui::design::{self, space};
 
 #[path = "agents_row.rs"]
 mod agents_row;
@@ -40,9 +41,10 @@ fn has_running_agents(store: &Store) -> bool {
 
 fn has_timed_running_agents(store: &Store) -> bool {
     store.status.agents_widget.as_ref().is_some_and(|w| {
-        w.rows
-            .iter()
-            .any(|r| r.state == AgentRowState::Running && r.started_at.is_some())
+        w.rows.iter().any(|r| {
+            matches!(r.state, AgentRowState::Running | AgentRowState::Waiting)
+                && r.started_at.is_some()
+        })
     })
 }
 
@@ -189,15 +191,28 @@ pub fn append_rows(
             if agents.header.is_none() && agents.rows.is_empty() && agents.footer.is_none() {
                 return;
             }
+            // The rows end where the footer and the cards do, one cell inside the edge.
+            let max_width = max_width.saturating_sub(space::PAD).max(1);
             let moving = spinner_moves(store);
             if let Some(header) = agents.header.as_deref()
                 && !header.is_empty()
             {
-                let line = Line::from(vec![
+                let mut spans = vec![
                     Span::raw(pad.to_string()),
                     Span::styled(header.to_string(), theme.style(Token::Muted)),
-                ]);
-                out.push((truncate_line(&line, max_width), None));
+                ];
+                // Too narrow for all: the tokens go first, then the cost. The rows' own detail still has both.
+                let taken = str_width(pad) + str_width(header);
+                let totals = agents.totals.as_deref().unwrap_or_default();
+                let cost = totals.rsplit(g.sep).next().unwrap_or_default();
+                if let Some(shown) = [totals, cost]
+                    .into_iter()
+                    .find(|text| !text.is_empty() && taken <= design::beside(text, max_width))
+                {
+                    let shown = Span::styled(shown.to_string(), theme.style(Token::Dim));
+                    spans = design::right_column(spans, shown, max_width);
+                }
+                out.push((truncate_line(&Line::from(spans), max_width), None));
             }
 
             for (idx, row) in agents.rows.iter().take(MAX_AGENT_ROWS).enumerate() {
@@ -229,12 +244,34 @@ pub fn append_rows(
                 .saturating_sub(MAX_AGENT_ROWS)
                 .saturating_add(agents.more.unwrap_or(0) as usize);
             if overflow > 0 {
+                let hidden = agents.rows.iter().skip(MAX_AGENT_ROWS);
+                let mut waiting_hidden = 0usize;
+                let mut failed_hidden = 0usize;
+                for row in hidden {
+                    match row.state {
+                        AgentRowState::Waiting => waiting_hidden += 1,
+                        AgentRowState::Failed => failed_hidden += 1,
+                        _ => {}
+                    }
+                }
+                let (text, token) = if waiting_hidden > 0 || failed_hidden > 0 {
+                    let mut urgent = Vec::new();
+                    if waiting_hidden > 0 {
+                        urgent.push(format!("{waiting_hidden} waiting"));
+                    }
+                    if failed_hidden > 0 {
+                        urgent.push(format!("{failed_hidden} failed"));
+                    }
+                    (
+                        format!("+{overflow} more ({}{}/agents)", urgent.join(", "), g.sep),
+                        Token::Warning,
+                    )
+                } else {
+                    (format!("+{overflow} more (/agents)"), Token::Muted)
+                };
                 let line = Line::from(vec![
                     Span::raw(pad.to_string()),
-                    Span::styled(
-                        format!("+{overflow} more (/agents)"),
-                        theme.style(Token::Muted),
-                    ),
+                    Span::styled(text, theme.style(token)),
                 ]);
                 out.push((truncate_line(&line, max_width), None));
             }
@@ -257,7 +294,6 @@ mod tests {
 
     use super::*;
     use crate::protocol::{AgentRow, AgentsWidget, DeliveryItem, DeliveryWidget, HostWidgets};
-    use crate::text::str_width;
 
     #[test]
     fn renders_delivery_above_and_agents_below_and_schedules_clock_only_while_running() {
@@ -277,7 +313,8 @@ mod tests {
                 more: Some(2),
             }),
             agents: Some(AgentsWidget {
-                header: Some("coordinator · 1 agent".into()),
+                header: Some("Agents 2 active".into()),
+                totals: Some("30k tok · ≈$0.96".into()),
                 rows: vec![AgentRow {
                     id: "wily-hare".into(),
                     prefix: Some("└─ ".into()),
@@ -325,12 +362,14 @@ mod tests {
             &mut below,
         );
         assert_eq!(below.len(), 3);
-        assert!(below[0].0.to_string().contains("coordinator"));
+        let head = below[0].0.to_string();
+        assert!(head.starts_with(" Agents 2 active  "), "{head:?}");
+        assert!(head.ends_with("  30k tok · ≈$0.96"), "{head:?}");
+        assert_eq!(str_width(&head), 79, "the right edge of every pinned row");
         let row_text = below[1].0.to_string();
         assert!(row_text.contains("wily-hare"));
-        assert!(row_text.contains("(implementer)"), "{row_text:?}");
-        assert!(row_text.ends_with("12s"), "{row_text:?}");
-        assert_eq!(str_width(&row_text), 80);
+        assert!(row_text.ends_with("  12s"), "{row_text:?}");
+        assert_eq!(str_width(&row_text), 79);
         assert_eq!(below[1].1, Some((AGENTS_KEY.to_string(), 1)));
         assert!(below[2].0.to_string().contains("cargo test"));
 
@@ -375,8 +414,7 @@ mod tests {
     fn the_detail_is_set_off_once_and_clipped_before_the_clock() {
         let store = agents_store("editing decor.rs");
         let wall = 1_700_000_012_000.0;
-        let sep = glyphs::set().sep;
-        assert!(agent_row(&store, 80, wall).contains(&format!("wily-hare{sep}editing")));
+        assert!(agent_row(&store, 80, wall).contains("wily-hare  editing"));
         let long = agents_store(&"x".repeat(200));
         let row = agent_row(&long, 40, wall);
         assert!(row.ends_with("  12s"), "{row:?}");
@@ -440,7 +478,24 @@ mod tests {
         below.iter().map(|(line, _)| line.to_string()).collect()
     }
 
-    /// The model badge leads the detail and the spend and time sit flush right at every width, never clipped.
+    /// The group's totals give up their tokens before they would touch the counts.
+    #[test]
+    fn narrow_totals_drop_tokens_before_cost() {
+        let mut store = telemetry_store();
+        if let Some(widget) = store.status.agents_widget.as_mut() {
+            widget.header = Some("Agents 2 active · 1 done".into());
+            widget.totals = Some("412k tok · $1.94".into());
+        }
+        assert!(agent_rows(&store, 60)[0].ends_with("  412k tok · $1.94"));
+        let narrow = &agent_rows(&store, 40)[0];
+        assert!(
+            narrow.starts_with(" Agents 2 active · 1 done  "),
+            "{narrow:?}"
+        );
+        assert!(narrow.ends_with("  $1.94"), "{narrow:?}");
+    }
+
+    /// The name and what the agent does lead; its model, spend and time sit in one right column, never clipped.
     #[test]
     fn model_and_telemetry_align_flush_right_at_every_width() {
         let store = telemetry_store();
@@ -448,17 +503,20 @@ mod tests {
         let check = glyphs::set().outcomes[3];
         for (width, right) in [
             (60u16, "6m39s".to_string()),
-            (85, format!("142k{sep}6m39s")),
-            (120, format!("142k tok{sep}$0.84{sep}6m39s")),
+            (85, format!("$0.84{sep}6m39s")),
+            (
+                120,
+                format!("opus-5.5:med{sep}142k tok{sep}$0.84{sep}6m39s"),
+            ),
         ] {
             let rows = agent_rows(&store, width);
             assert_eq!(rows.len(), 2);
             for row in &rows {
                 assert!(row.ends_with(&format!("  {right}")), "{width}: {row:?}");
-                assert_eq!(str_width(row), usize::from(width), "{width}: {row:?}");
+                assert_eq!(str_width(row), usize::from(width) - 1, "{width}: {row:?}");
             }
             assert!(
-                rows[0].starts_with(&format!(" {check} wily-hare{sep}opus-5.5:med{sep}done")),
+                rows[0].starts_with(&format!(" {check} wily-hare  done")),
                 "{width}: {:?}",
                 rows[0]
             );
@@ -482,8 +540,17 @@ mod tests {
             widget.rows[1].model = None;
         }
         let rows = agent_rows(&store, 120);
-        assert!(rows[0].contains("opus-5.5:med (reviewer)"), "{:?}", rows[0]);
-        assert!(rows[1].contains("bold-lynx (implementer)"), "{:?}", rows[1]);
+        let sep = glyphs::set().sep;
+        assert!(
+            rows[0].contains(&format!("  reviewer{sep}opus-5.5:med{sep}142k tok")),
+            "{:?}",
+            rows[0]
+        );
+        assert!(
+            rows[1].contains(&format!("  implementer{sep}142k tok")),
+            "{:?}",
+            rows[1]
+        );
     }
 
     /// Each state draws its own mark in its own colour: braille while running and focused, lights while waiting

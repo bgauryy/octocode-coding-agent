@@ -132,6 +132,59 @@ export function tasksToChecklistItems(tasks: readonly BacklogTask[]): ChecklistI
 	return kept.map((task) => taskToChecklistItem(task, { includeOwnerRef }));
 }
 
+export interface BacklogItemChecklistSource {
+	readonly ref: string;
+	readonly title: string;
+	readonly state: "ongoing" | "todo" | "backlog" | "done";
+	readonly assignee?: string;
+	readonly startedAt?: number;
+	readonly updatedAt: number;
+}
+
+export interface BacklogItemChecklistMark {
+	readonly workers?: readonly string[];
+	readonly steps?: { readonly done: number; readonly total: number };
+	readonly blockedBy?: readonly string[];
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function compactOwner(id: string): string {
+	return UUID_RE.test(id) ? `session-${id.slice(-6)}` : id;
+}
+
+/** Maps active Epic/session backlog items (`B<n>`) into live checklist rows when no `T<n>` sub-steps exist. */
+export function backlogItemsToChecklistItems(
+	items: readonly BacklogItemChecklistSource[],
+	self?: string,
+	marks?: ReadonlyMap<string, BacklogItemChecklistMark>,
+): ChecklistItem[] {
+	return items.map((item) => {
+		const state: ChecklistItemState = item.state === "done" ? "done" : item.state === "ongoing" ? "running" : "pending";
+		const title = item.title.replace(/\s+/g, " ").trim();
+		const label = title ? `${item.ref}${SEPARATOR}${title}` : item.ref;
+		const mark = marks?.get(item.ref);
+		const parts: string[] = [];
+		if (state === "running") {
+			if (mark?.workers?.length) parts.push(`@${mark.workers[0]}`);
+			else if (item.assignee && item.assignee !== self) parts.push(`@${compactOwner(item.assignee)}`);
+			if (mark?.steps && mark.steps.total > 0) parts.push(`${mark.steps.done}/${mark.steps.total} steps`);
+		} else if (state === "pending" && mark?.blockedBy?.length) {
+			parts.push(`after ${mark.blockedBy.join(", ")}`);
+		}
+		const detail = parts.length > 0 ? parts.join(SEPARATOR) : undefined;
+		const startedAt = state === "running" ? clampStartedAt(item.startedAt ?? item.updatedAt) : undefined;
+		return {
+			id: item.ref,
+			label,
+			state,
+			kind: "step",
+			...(detail ? { detail } : {}),
+			...(startedAt !== undefined ? { startedAt } : {}),
+		};
+	});
+}
+
 export interface MemberChecklistOptions {
 	ended?: boolean;
 	outcome?: Member["outcome"];

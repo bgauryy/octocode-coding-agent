@@ -150,7 +150,7 @@ fn detects_every_trigger() {
         },
         entry("new", ""),
     ];
-    let go = |before: &str, first: bool, mode| detect(before, first, mode, &commands, false);
+    let go = |before: &str, first: bool, mode| detect(before, first, mode, &commands, false, false);
     assert_eq!(
         go("@src", true, Mode::Natural),
         Some(Context::At("@src".into()))
@@ -1339,4 +1339,417 @@ fn tab_then_enter_on_slash_model_opens_model_picker_modal_instead_of_inserting_f
         Some(&crate::store::OverlayKind::ModelPicker)
     );
     assert!(rig.store.editor.text().is_empty());
+}
+
+#[test]
+fn tab_down_up_enter_on_slash_model_selects_row_zero_when_explicitly_navigated() {
+    let mut rig = Rig::new(&[]);
+    rig.store.session.models = vec![
+        crate::protocol::ModelOption {
+            provider: "gemini-custom".into(),
+            id: "gemini-4-carbon".into(),
+            name: "Gemini 4 Carbon".into(),
+            ..crate::protocol::ModelOption::default()
+        },
+        crate::protocol::ModelOption {
+            provider: "anthropic-custom".into(),
+            id: "claude-sonnet-5-5".into(),
+            name: "Claude Sonnet 5.5".into(),
+            ..crate::protocol::ModelOption::default()
+        },
+    ];
+    rig.type_text("/mod");
+    rig.press(key(KeyCode::Tab));
+    rig.press(key(KeyCode::Down));
+    rig.press(key(KeyCode::Up));
+    assert_eq!(rig.view.popup.selected, 0);
+    rig.press(key(KeyCode::Enter));
+    assert_eq!(
+        rig.store.editor.text(),
+        "/model gemini-custom/gemini-4-carbon"
+    );
+    assert!(rig.store.overlay.stack().is_empty());
+}
+
+#[test]
+fn first_char_at_on_unstarted_index_never_hangs_on_indexing_and_apply_meta_starts_first_index() {
+    let mut store = Store::new();
+    // Simulate `has_lazy_host` pre-populating `cwd` before `host.meta` arrives.
+    store.session.meta.cwd = "/workspace".to_string();
+    let mut view = ViewState::new();
+    let _ = handle_key(&mut view, &key(KeyCode::Char('@')), &store);
+    reduce(&mut store, Action::Editor(EditorAction::Insert('@')));
+    view.popup.sync(&store);
+    assert!(view.popup.is_open());
+    assert!(
+        !view.popup.indexing,
+        "an unstarted index must not block Enter forever"
+    );
+    assert_eq!(view.popup.empty_text.as_deref(), Some("No files found"));
+    assert_eq!(confirm(&mut view, &store), KeyOutcome::Pass);
+
+    // When `host.meta` arrives with the same pre-seeded `cwd`, it still starts the missing first build.
+    let frame = crate::protocol::decode_host_line(
+        &serde_json::json!({ "type": "host.meta", "version": "1", "cwd": "/workspace" })
+            .to_string(),
+    )
+    .expect("decodes");
+    let effects = reduce(&mut store, Action::Host(frame));
+    assert!(store.session.files_status.building);
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        crate::store::Effect::IndexFiles { root } if root == std::path::Path::new("/workspace")
+    )));
+}
+
+#[test]
+fn empty_at_query_and_directory_drill_rank_synchronously_above_inline_limit() {
+    let mut paths: Vec<String> = (0..2_500).map(|n| format!("docs/file{n:04}.md")).collect();
+    paths.push("README.md".to_string());
+    paths.push("docs/".to_string());
+    paths.sort();
+    let mut rig = Rig::with_dirs(&[], &["docs"], "sync-empty-at");
+    let cwd = std::path::PathBuf::from(rig.store.session.cwd()).clone();
+    rig.store.session.files = Arc::new(paths);
+    rig.press(key(KeyCode::Char('@')));
+    assert!(
+        !rig.view.popup.indexing,
+        "bare `@` on >1024 files ranks synchronously on the first frame"
+    );
+    assert_eq!(rig.labels(), vec!["docs/", "README.md"]);
+    rig.type_text("docs/");
+    assert!(!rig.view.popup.indexing);
+    assert_eq!(rig.view.popup.items.len(), MAX_PATH_SUGGESTIONS);
+    let _ = std::fs::remove_dir_all(cwd);
+}
+
+#[test]
+fn noop_sync_and_modifier_keys_preserve_armed_trigger_on_first_char() {
+    let mut rig = Rig::new(&["src/lib.rs"]);
+    // Sync initial empty buffer so `synced` matches the pre-edit state.
+    rig.view.popup.sync(&rig.store);
+    let _ = handle_key(&mut rig.view, &key(KeyCode::Char('@')), &rig.store);
+    // An extra sync before the editor action reduces (or a Kitty Shift modifier event) must not
+    // clear `keyed`/`armed`.
+    rig.view.popup.sync(&rig.store);
+    let shift = KeyEvent {
+        code: KeyCode::Modifier(ratatui::crossterm::event::ModifierKeyCode::LeftShift),
+        modifiers: KeyModifiers::SHIFT,
+        kind: KeyEventKind::Press,
+        state: KeyEventState::NONE,
+    };
+    let _ = handle_key(&mut rig.view, &shift, &rig.store);
+    reduce(&mut rig.store, Action::Editor(EditorAction::Insert('@')));
+    rig.view.popup.sync(&rig.store);
+    assert!(rig.view.popup.is_open());
+    assert_eq!(rig.labels(), vec!["lib.rs"]);
+    assert_eq!(rig.view.popup.items[0].description, "src/lib.rs");
+}
+
+#[test]
+fn completing_at_or_slash_before_existing_space_avoids_double_spaces_and_handles_extra_spaces() {
+    let mut rig = Rig::new(&["README.md"]);
+    rig.store.editor.set_text(" explain this");
+    reduce(&mut rig.store, Action::Editor(EditorAction::SetCursor(0)));
+    rig.press(key(KeyCode::Char('@')));
+    assert_eq!(rig.labels(), vec!["README.md"]);
+    rig.press(key(KeyCode::Tab));
+    assert_eq!(rig.store.editor.text(), "@README.md explain this");
+
+    let mut rig = Rig::new(&[]);
+    rig.store.session.commands = vec![CommandEntry {
+        name: "effort".into(),
+        argument_values: vec!["low".into(), "high".into()],
+        ..CommandEntry::default()
+    }];
+    rig.type_text("/effort   h");
+    assert_eq!(rig.labels(), vec!["high"]);
+    rig.press(key(KeyCode::Tab));
+    assert_eq!(rig.store.editor.text(), "/effort   high");
+}
+
+#[test]
+fn comma_and_semicolon_allow_natural_at_triggers_and_end_dismissed_tokens() {
+    let mut rig = Rig::new(&["alpha.rs", "beta.rs"]);
+    rig.type_text("@alpha.rs");
+    rig.press(key(KeyCode::Esc));
+    assert!(!rig.view.popup.is_open());
+    rig.type_text(",@b");
+    assert!(rig.view.popup.is_open());
+    assert_eq!(rig.labels(), vec!["beta.rs"]);
+}
+
+#[test]
+fn same_length_catalog_update_refreshes_open_slash_argument_popup() {
+    let mut rig = Rig::new(&[]);
+    rig.store.session.commands = vec![CommandEntry {
+        name: "octocode".into(),
+        description: "Run CLI".into(),
+        argument_values: Vec::new(),
+        ..CommandEntry::default()
+    }];
+    rig.type_text("/octocode ");
+    assert!(!rig.view.popup.is_open());
+    // Warm CLI help finishes and updates `argument_values` without changing `commands.len()`.
+    rig.store.session.commands[0].argument_values =
+        vec!["status".into(), "backlog".into(), "context".into()];
+    rig.view.popup.sync(&rig.store);
+    assert_eq!(rig.view.popup.kind, Some(PopupKind::Argument));
+    assert_eq!(rig.labels(), vec!["status", "backlog", "context"]);
+}
+
+#[test]
+fn slash_aliases_complete_arguments_and_multi_alias_rows_never_cross_match() {
+    let mut rig = Rig::new(&[]);
+    rig.store.session.commands = vec![
+        CommandEntry {
+            name: "effort".into(),
+            aliases: vec!["thinking".into()],
+            argument_values: vec!["low".into(), "medium".into(), "high".into()],
+            ..CommandEntry::default()
+        },
+        CommandEntry {
+            name: "new".into(),
+            aliases: vec!["clear".into(), "reset".into()],
+            ..CommandEntry::default()
+        },
+    ];
+    rig.type_text("/thinking ");
+    assert_eq!(rig.view.popup.kind, Some(PopupKind::Argument));
+    assert_eq!(rig.labels(), vec!["low", "medium", "high"]);
+
+    rig.view.popup.close();
+    rig.store.editor.set_text("");
+    rig.type_text("/cert");
+    assert!(
+        !rig.labels().contains(&"new".to_string()),
+        "`cert` must not fuzzy-match across `clear` + `reset`"
+    );
+}
+
+#[test]
+fn enter_on_absolute_path_argument_or_required_arg_command_inserts_without_premature_submit() {
+    let dir = std::env::temp_dir().join(format!("octocode-popup-abs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(dir.join("session.jsonl"), "x").expect("file");
+    let mut rig = Rig::new(&[]);
+    rig.store.session.commands = vec![CommandEntry {
+        name: "import".into(),
+        argument_hint: Some("<path>".into()),
+        argument_kind: Some("path".into()),
+        ..CommandEntry::default()
+    }];
+    rig.type_text("/imp");
+    // Enter on `/import` (`<path>` required) inserts `/import ` and opens path completion instead of submitting bare.
+    let outcome = rig.press(key(KeyCode::Enter));
+    assert!(
+        matches!(&outcome, KeyOutcome::Consumed(a) if !a.contains(&Action::Submit(SubmitKind::Default)))
+    );
+    assert_eq!(rig.store.editor.text(), "/import ");
+
+    let abs_prefix = format!("{}/ses", dir.display());
+    rig.type_text(&abs_prefix);
+    assert_eq!(rig.view.popup.kind, Some(PopupKind::Path));
+    assert_eq!(rig.labels(), vec!["session.jsonl"]);
+    let outcome = rig.press(key(KeyCode::Enter));
+    assert!(
+        matches!(&outcome, KeyOutcome::Consumed(a) if !a.contains(&Action::Submit(SubmitKind::Default))),
+        "Enter on an absolute path argument must insert the path, not submit prematurely"
+    );
+    assert_eq!(
+        rig.store.editor.text(),
+        format!("/import {}/session.jsonl", dir.display())
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn slash_model_flags_and_trailing_space_arguments_preserve_prior_tokens() {
+    let mut rig = Rig::new(&[]);
+    rig.store.session.models = vec![
+        crate::protocol::ModelOption {
+            provider: "anthropic-custom".into(),
+            id: "claude-sonnet-5-5".into(),
+            name: "Claude Sonnet 5.5".into(),
+            ..crate::protocol::ModelOption::default()
+        },
+        crate::protocol::ModelOption {
+            provider: "gemini-custom".into(),
+            id: "gemini-4-carbon".into(),
+            name: "Gemini 4 Carbon".into(),
+            ..crate::protocol::ModelOption::default()
+        },
+    ];
+    rig.type_text("/model --set");
+    assert_eq!(rig.labels(), vec!["--set-default "]);
+    rig.press(key(KeyCode::Tab));
+    assert_eq!(rig.store.editor.text(), "/model --set-default ");
+    rig.type_text("claude");
+    assert_eq!(rig.labels(), vec!["anthropic-custom/claude-sonnet-5-5"]);
+    rig.press(key(KeyCode::Tab));
+    assert_eq!(
+        rig.store.editor.text(),
+        "/model --set-default anthropic-custom/claude-sonnet-5-5"
+    );
+    // Trailing space closes cleanly; starting a second flag offers remaining flags.
+    rig.type_text(" ");
+    assert!(!rig.view.popup.is_open());
+    rig.type_text("--l");
+    assert_eq!(
+        rig.labels(),
+        vec!["--set-default anthropic-custom/claude-sonnet-5-5 --local"]
+    );
+    // Multi-byte Unicode whitespace (U+3000 ideographic space, U+00A0 NBSP) splits on char boundaries without panicking.
+    rig.view.popup.close();
+    rig.store.editor.set_text("");
+    rig.type_text("/model --set-default\u{3000}gem");
+    assert_eq!(rig.labels(), vec!["gemini-custom/gemini-4-carbon"]);
+    rig.press(key(KeyCode::Tab));
+    assert_eq!(
+        rig.store.editor.text(),
+        "/model --set-default\u{3000}gemini-custom/gemini-4-carbon"
+    );
+
+    // Single-word `argument_values` close after a space instead of eating a second flag/word on Enter.
+    let mut rig = Rig::new(&[]);
+    rig.store.session.commands = vec![CommandEntry {
+        name: "effort".into(),
+        argument_values: vec!["low".into(), "medium".into(), "high".into()],
+        ..CommandEntry::default()
+    }];
+    rig.type_text("/effort medium ");
+    assert!(!rig.view.popup.is_open());
+    rig.type_text("--local");
+    assert!(!rig.view.popup.is_open());
+}
+
+#[test]
+fn fallback_commands_cover_slash_menu_order_aliases_and_help_before_host_catalog() {
+    let mut rig = Rig::new(&[]);
+    rig.press(key(KeyCode::Char('/')));
+    assert_eq!(rig.labels()[0], "help");
+    rig.type_text("thinking");
+    assert_eq!(rig.labels()[0], "effort");
+    rig.view.popup.close();
+    rig.store.editor.set_text("");
+    rig.type_text("/clear");
+    assert_eq!(rig.labels()[0], "new");
+    rig.view.popup.close();
+    rig.store.editor.set_text("");
+    rig.type_text("/octo");
+    assert_eq!(rig.labels()[0], "octocode");
+    rig.view.popup.close();
+    rig.store.editor.set_text("");
+    rig.type_text("/help st");
+    assert!(rig.labels().contains(&"status".to_string()));
+}
+
+#[test]
+fn short_terminal_popup_flip_leaves_no_dead_gap_below_editor() {
+    let names: Vec<String> = (0..8).map(|n| format!("file{n}.rs")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut rig = Rig::new(&refs);
+    rig.type_text("@");
+    let theme = Theme::default();
+    let area = Rect::new(0, 0, 60, 10);
+    let mut buf = Buffer::empty(area);
+    crate::ui::render_root(
+        &rig.store,
+        &theme,
+        &mut rig.view,
+        area,
+        &mut buf,
+        Instant::now(),
+        0.0,
+    );
+    // Editor sits directly above the 2-row footer with no dead gap row reserved below it,
+    // and the popup flips cleanly into the rows above the editor.
+    let footer_top = area.height.saturating_sub(2);
+    assert_eq!(
+        rig.view.editor.area.bottom(),
+        footer_top,
+        "editor area {:?} should sit flush against footer row {footer_top}",
+        rig.view.editor.area
+    );
+    assert!(rig.view.interact.by_target(&Target::PopupItem(0)).is_some());
+}
+
+fn with_skill(files: &[&str]) -> Rig {
+    let mut rig = Rig::new(files);
+    rig.store.session.commands = vec![
+        entry("review", "Review"),
+        CommandEntry {
+            name: "skill:messages-tmproxy".into(),
+            description: "Messages".into(),
+            source: CommandSource::Skill,
+            ..CommandEntry::default()
+        },
+    ];
+    rig
+}
+
+#[test]
+fn a_top_level_folder_is_not_taken_for_a_skill_or_a_command() {
+    for draft in ["what is in /tmp", "/tmp"] {
+        let mut rig = with_skill(&[]);
+        rig.type_text(draft);
+        assert!(!rig.view.popup.is_open(), "{draft}");
+        assert_eq!(rig.press(key(KeyCode::Enter)), KeyOutcome::Pass, "{draft}");
+        assert_eq!(rig.store.editor.text(), draft);
+    }
+    // A skill whose name starts with the word is still offered, whatever folders exist.
+    let mut rig = with_skill(&[]);
+    rig.store.session.commands[1].name = "skill:tmp-cleaner".into();
+    rig.type_text("use /tmp");
+    assert_eq!(rig.labels(), vec!["skill:tmp-cleaner"]);
+}
+
+#[test]
+fn a_shell_line_lists_no_skills_or_commands() {
+    for draft in ["!ls /", "!ls /mes", "!!ls /mes", "!cd x\n/rev"] {
+        let mut rig = with_skill(&[]);
+        rig.type_text(draft);
+        assert!(!rig.view.popup.is_open(), "{draft}");
+    }
+}
+
+#[test]
+fn a_file_accepted_in_a_shell_line_is_a_path_the_shell_can_open() {
+    for (files, draft, wanted) in [
+        (&["v20/notes.md"][..], "!cat @v20/no", "!cat v20/notes.md "),
+        (&["my file.txt"][..], "!cat @my", "!cat 'my file.txt' "),
+        (&["my file.txt"][..], "!cat @\"my", "!cat 'my file.txt' "),
+        (&["a$b.txt"][..], "!!cat @a", "!!cat 'a$b.txt' "),
+        (&["v20/", "v20/notes.md"][..], "!ls @v20", "!ls v20/"),
+    ] {
+        let mut rig = Rig::new(files);
+        rig.type_text(draft);
+        rig.press(key(KeyCode::Tab));
+        assert_eq!(rig.store.editor.text(), wanted, "{draft}");
+    }
+    // A prompt keeps its `@` mention.
+    let mut rig = Rig::new(&["v20/notes.md"]);
+    rig.type_text("read @v20/no");
+    rig.press(key(KeyCode::Tab));
+    assert_eq!(rig.store.editor.text(), "read @v20/notes.md ");
+}
+
+#[test]
+fn enter_runs_a_shell_line_until_a_row_is_chosen() {
+    let files = &["src/types/node.ts", "src/types/web.ts"];
+    let mut rig = Rig::new(files);
+    rig.type_text("!npm i @types/node");
+    assert!(rig.view.popup.is_open());
+    assert_eq!(rig.press(key(KeyCode::Enter)), KeyOutcome::Pass);
+    assert_eq!(rig.store.editor.text(), "!npm i @types/node");
+    assert!(!rig.view.popup.is_open());
+
+    // Moving to a row chooses it.
+    let mut rig = Rig::new(files);
+    rig.type_text("!cat @types");
+    rig.press(key(KeyCode::Down));
+    let row = rig.view.popup.items[rig.view.popup.selected].value.clone();
+    rig.press(key(KeyCode::Enter));
+    assert_eq!(rig.store.editor.text(), format!("!cat {row} "));
 }

@@ -3,7 +3,7 @@ import { getApplicationPort } from "../src/core/application/index.ts";
 import { selectThinking } from "../src/core/application/service/model-commands.ts";
 import { handleContextSize } from "../src/core/slash/context.ts";
 import { parseDefaultFlags } from "../src/core/slash/default-flags.ts";
-import { handleThinkingCommand } from "../src/core/slash/model.ts";
+import { handleModelCommand, handleThinkingCommand } from "../src/core/slash/model.ts";
 import type { Bridge } from "../src/modes/rust-tui/bridge.ts";
 import { contextPresets } from "../src/modes/rust-tui/host/context-window-picker.ts";
 import { parseModelsArgs, saveModelsDefault } from "../src/modes/rust-tui/host/models-quick.ts";
@@ -245,5 +245,29 @@ describe("configuration commands open the Local Web", () => {
 	it("keeps /settings in the terminal without web settings", async () => {
 		const { bridge } = bridgeWith();
 		expect(await runBuiltin(bridge, "settings", "", "/settings")).toEqual({ kind: "open", view: "settings" });
+	});
+});
+
+describe("/model defaults", () => {
+	it("saves the current model as global or project default when only default flags are typed", async () => {
+		const { session, host } = await setup();
+		const model = session.model!;
+		await handleModelCommand(host, "--set-default");
+		expect(session.settingsManager.getGlobalSettings().defaultProvider).toBe(model.provider);
+		expect(session.settingsManager.getGlobalSettings().defaultModel).toBe(model.id);
+
+		session.settingsManager.setProjectTrusted(true);
+		await handleModelCommand(host, "--local");
+		expect(session.settingsManager.getProjectSettings().defaultProvider).toBe(model.provider);
+		expect(session.settingsManager.getProjectSettings().defaultModel).toBe(model.id);
+	});
+
+	it("refuses --local in an untrusted folder before switching the chat", async () => {
+		const { session, host, errors } = await setup();
+		session.settingsManager.setProjectTrusted(false);
+		const before = session.model;
+		await handleModelCommand(host, `${before!.id} --local`);
+		expect(errors.join("\n")).toContain("not trusted");
+		expect(session.model).toBe(before);
 	});
 });

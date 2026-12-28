@@ -22,6 +22,19 @@ export const LAYER_RULES = [
 		baseline: [],
 	},
 	{
+		// Paths and database access: everything above opens its state through it.
+		name: "storage-must-not-import-app",
+		from: "coding-agent/src/storage/",
+		to: [
+			"coding-agent/src/core/",
+			"coding-agent/src/octocode/",
+			"coding-agent/src/modes/",
+			"coding-agent/src/main/",
+			"coding-agent/src/theme/",
+		],
+		baseline: [],
+	},
+	{
 		name: "core-must-not-import-mcp",
 		from: "coding-agent/src/core/",
 		to: ["@octocodeai/octocode-agent-mcp", "mcp/src/"],
@@ -103,7 +116,6 @@ export const LAYER_RULES = [
 		],
 		baseline: [
 			"coding-agent/src/utils/changelog.ts",
-			"coding-agent/src/utils/clipboard-image.ts",
 			"coding-agent/src/utils/clipboard.ts",
 			"coding-agent/src/utils/git-run.ts",
 			"coding-agent/src/utils/output-files.ts",

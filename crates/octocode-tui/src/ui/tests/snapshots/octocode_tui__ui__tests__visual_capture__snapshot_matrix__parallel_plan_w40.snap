@@ -1,0 +1,45 @@
+---
+source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
+assertion_line: 64
+expression: text
+---
+||
+|▄██▄ █▀█ █▀▀ ▀█▀ █▀█ █▀▀ █▀█ █▀▄ █▀▀|
+|▀▌▐▀ █▄█ █▄▄  █  █▄█ █▄▄ █▄█ █▄▀ ██▄|
+|v1.3.0 beta · github.com/bgauryy/octoco…|
+| ↑ Earlier entries not shown · scroll u…|
+| ● Edit …-core-loop/src/cache_ledger.rs|
+|   ↳ Add the failing test for a cancel…|
+|   … +19 chars|
+|   ⎿ +11 ▸|
+||
+| ● Bash cd packages/agent && npx …  13s|
+|   ↳ Rerun only the failing files, awa…|
+|   … +62 chars|
+|   ⎿ exit 0 · 13 lines ▸|
+||
+| ◐ Bash git diff HEAD --stat -- pa…  2s|
+|   ↳ Find what the failing sessions ha…|
+|   … +47 chars ▸|
+||
+| ◐ Edit …e-loop/src/cache_ledger.rs  2s|
+|   ↳ Ignore a request the provider nev…|
+|   … +11 chars ▸|
+||
+| ◐ Bash rg -n -B4 'pub struct Toke…  2s|
+|   ↳ Confirm both types can be compare…|
+|   … +1 char ▸|
+||
+||
+| Plan 1/3 ▰▰▰▱▱▱▱▱|
+| ✓ Reproduce the unsent request|
+| ◐ Fix the cache ledger|
+| ○ Run the focused suites|
+|╭─── ◐ Working · 3 tools (2s) ─────────╮|
+|│                                      │|
+|╰──────────────────── ctrl+o expand ───╯|
+| ◐ glossy-otter  Audit TUI comp…  1m52s|
+| ◐ bash-5  Run the agent suite …  4m21s|
+| ◐ bash-7  cargo test --release…  1m25s|
+| octocode-tui · workspace       ctx 65%|
+| demo-model:medium    518k · 97% cached|

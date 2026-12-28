@@ -81,11 +81,7 @@ export function stepChecklist(text: string): { list?: { items: StepItem[]; progr
 	};
 }
 
-/**
- * What a call names, for its row: operation, item, and the title or text it carries. It reads the arguments of both
- * tools and of calls stored before the split (`backlog` with `op` list, add or update and a `state`), so an old session
- * draws as it did.
- */
+/** Operation, item and title shared by backlog and backlogPlan rows. */
 function target(call: Record<string, unknown>, limit?: number): string {
 	const shown = (value: unknown, max: number) => (limit === undefined ? String(value) : clip(String(value), max));
 	// `backlogPlan` writes the entries of `items`: one entry is named like a single call, several by their count.
@@ -99,7 +95,7 @@ function target(call: Record<string, unknown>, limit?: number): string {
 		args.id,
 		items.length > 1 ? entryNames(items) : "",
 
-		args.state ? `${GLYPH.arrow} ${shown(args.state, 20)}` : "",
+		items.length === 1 && args.state ? `${GLYPH.arrow} ${shown(args.state, 20)}` : "",
 		origin ? `from ${shown(origin, 20)}` : "",
 		args.title ? `"${shown(args.title, 80)}"` : "",
 		words ? `"${shown(words, 80)}"` : "",

@@ -38,6 +38,7 @@ function setup(mode: "manual" | "workspace" | "full", options: { hit?: string } 
 				preToolUse.push(event.toolName);
 				return undefined;
 			},
+			permissionDenied: () => undefined,
 		},
 		sourcePolicy: { refresh: async () => undefined },
 		activity: { checking: () => undefined },

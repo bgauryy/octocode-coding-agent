@@ -3,7 +3,7 @@
 //! `· default`, the level name in a 10-column label with its muted description (the level is not tinted; the
 //! selected one is accent and bold), no search line. Enter sends `app setThinking` (`rpc set_thinking_level`,
 //! on the RPC allowlist, when the host lacks the capability) for this chat; `ctrl+s` also saves the highlighted level
-//! as the global default, `p` as this project's default and `m` as the default of the current model.
+//! as the global default (plain `g` too, for terminals that swallow it), `p` as this project's default and `m` as the default of the current model.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use ratatui::text::{Line, Span};
@@ -220,7 +220,11 @@ impl PickSource for ThinkingSource {
             hints.splice(
                 2..2,
                 [
-                    hint(key_text(store, cmd::THINKING_SAVE), "set default", 2),
+                    hint(
+                        format!("{}/g", key_text(store, cmd::THINKING_SAVE)),
+                        "set default",
+                        2,
+                    ),
                     hint("p", "project default", 3),
                     hint("m", "model default", 3),
                 ],
@@ -233,7 +237,7 @@ impl PickSource for ThinkingSource {
 /// The default a save key stores the level in.
 #[derive(Debug, Clone, Copy)]
 enum Save {
-    /// The `app.thinking.save` key (`ctrl+s`).
+    /// The `app.thinking.save` key (`ctrl+s`), or plain `g` for terminals that swallow it.
     Global,
     /// `p`.
     Project,
@@ -251,6 +255,7 @@ impl Save {
             return None;
         }
         match key.code {
+            KeyCode::Char('g') => Some(Self::Global),
             KeyCode::Char('p') => Some(Self::Project),
             KeyCode::Char('m') => Some(Self::Model),
             _ => None,
@@ -409,6 +414,32 @@ mod tests {
             text.contains("project default") && text.contains("model default"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn plain_g_saves_the_level_as_the_global_default() {
+        let mut store = store_with(vec![ThinkingLevel::Off, ThinkingLevel::High]);
+        store.session.capabilities = vec![Capability::SetThinking];
+        let mut layer = layer(&store);
+        layer.handle_key(&key(KeyCode::Char('j')), &store);
+        let crate::ui::component::KeyOutcome::Consumed(actions) =
+            layer.handle_key(&key(KeyCode::Char('g')), &store)
+        else {
+            panic!("g was not consumed");
+        };
+        assert_eq!(
+            actions,
+            vec![
+                Action::Send(Outgoing::App(CommandBody::SetThinking {
+                    level: ThinkingLevel::High,
+                    persist: true,
+                    scope: None,
+                })),
+                Action::Overlay(OverlayAction::CloseTop),
+            ]
+        );
+        let (rows, _) = draw(&layer, &store, 120, 14);
+        assert!(screen(&rows).contains("/g set default"));
     }
 
     #[test]

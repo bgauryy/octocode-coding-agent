@@ -157,6 +157,12 @@ describe.skipIf(!tmuxAvailable)("quitting a real interactive session", () => {
 	it("Ctrl+C twice exits 0, keeps the turn, restores the terminal and leaves no process", async () => {
 		const term = await session();
 		const prompt = await turn(term, "REPLY-CTRL-C");
+		// The API may already be idle while the terminal still consumes run.settled.
+		// In the busy editor Ctrl+C interrupts the run. Exercise the idle exit binding.
+		await term.until(
+			(screen) => screen.includes("REPLY-CTRL-C") && /╭─+ octocode ─+/.test(screen),
+			"the idle editor after the reply",
+		);
 		term.keys("C-c", "C-c");
 		await expectCleanExit(term, 0);
 		expectSaved(term, prompt, "REPLY-CTRL-C");

@@ -6,10 +6,10 @@ import { useFollowLatest } from "../src/app/hooks.ts";
 import { clock } from "../src/app/model/format.ts";
 
 function Feed({ items }: { items: readonly string[] }) {
-	const { unseen, jump } = useFollowLatest(items, items.at(-1), items.length);
-	return unseen > 0 ? (
+	const { unseen, updated, jump } = useFollowLatest(items, items.at(-1), items.length);
+	return unseen > 0 || updated ? (
 		<button type="button" onClick={jump}>
-			{unseen} new
+			{unseen > 0 ? `${unseen} new` : "Jump to latest"}
 		</button>
 	) : null;
 }
@@ -48,4 +48,20 @@ it.each([false, true])("counts new entries and honors reduced motion (%s) on jum
 
 it("clock is the time of day only", () => {
 	expect(clock(new Date(2026, 10, 29, 7, 5).getTime())).toBe("07:05");
+});
+
+it("offers a jump without counting every token as a new entry", async () => {
+	page(1200);
+	const { rerender } = render(<Feed items={["a"]} />);
+	vi.mocked(window.scrollTo).mockClear();
+	vi.stubGlobal("scrollY", 0);
+	act(() => {
+		window.dispatchEvent(new Event("scroll"));
+	});
+	rerender(<Feed items={["a"]} />);
+	rerender(<Feed items={["a"]} />);
+	expect(window.scrollTo).not.toHaveBeenCalled();
+	expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
+	rerender(<Feed items={["a", "b"]} />);
+	expect(screen.getByRole("button", { name: "1 new" })).toBeInTheDocument();
 });

@@ -1,7 +1,7 @@
 import type { Model, TranscriptContext } from "../../types.ts";
 import type { AnthropicOptions } from "../anthropic-messages/types.ts";
 import { getAnthropicCompat } from "../anthropic-messages/compat.ts";
-import { getCurrentTools, getInitialSystemMessage } from "../../utils/transcript.ts";
+import { getInitialSystemMessage } from "../../utils/transcript.ts";
 import { resolveToolLoadingMode } from "../../utils/tool-loading.ts";
 
 export function anthropicBetaHeader(
@@ -11,8 +11,6 @@ export function anthropicBetaHeader(
 ): string | null {
 	const compat = getAnthropicCompat(model);
 	const features: string[] = [];
-	if (getCurrentTools(context.messages).length && !compat.supportsEagerToolInputStreaming)
-		features.push("fine-grained-tool-streaming-2025-05-14");
 	if (
 		model.reasoning &&
 		(options.thinkingEnabled || (options.thinkingEnabled === false && model.thinkingLevelMap?.off === null)) &&

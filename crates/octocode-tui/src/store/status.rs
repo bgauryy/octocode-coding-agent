@@ -271,8 +271,21 @@ impl StatusSlice {
     pub fn note_outgoing(&mut self, outgoing: &Outgoing) {
         let text = match outgoing {
             Outgoing::App(CommandBody::SetModel {
-                provider, model_id, ..
-            }) => format!("Switching to {provider}/{model_id}…"),
+                provider,
+                model_id,
+                persist,
+                scope,
+            }) => {
+                if *persist {
+                    if scope.as_deref() == Some("project") {
+                        format!("Saving project default {provider}/{model_id}…")
+                    } else {
+                        format!("Saving default {provider}/{model_id}…")
+                    }
+                } else {
+                    format!("Switching to {provider}/{model_id}…")
+                }
+            }
             Outgoing::App(CommandBody::SetThinking { level, .. })
             | Outgoing::Rpc(RpcCommand::SetThinkingLevel { level }) => {
                 format!("Thinking: {}…", level.as_str())
@@ -720,6 +733,28 @@ mod tests {
         assert_eq!(
             status.optimistic_text(),
             Some("Switching to anthropic/claude-opus-4-6…")
+        );
+
+        status.note_outgoing(&Outgoing::App(CommandBody::SetModel {
+            provider: "anthropic".into(),
+            model_id: "claude-opus-4-6".into(),
+            persist: true,
+            scope: None,
+        }));
+        assert_eq!(
+            status.optimistic_text(),
+            Some("Saving default anthropic/claude-opus-4-6…")
+        );
+
+        status.note_outgoing(&Outgoing::App(CommandBody::SetModel {
+            provider: "anthropic".into(),
+            model_id: "claude-opus-4-6".into(),
+            persist: true,
+            scope: Some("project".into()),
+        }));
+        assert_eq!(
+            status.optimistic_text(),
+            Some("Saving project default anthropic/claude-opus-4-6…")
         );
 
         status.note_outgoing(&Outgoing::App(CommandBody::SetThinking {

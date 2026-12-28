@@ -328,7 +328,7 @@ pub fn on_window(
     }
     state.activity_before = activity_before;
     state.more_activities = has_more_activities.unwrap_or(false);
-    state.more_messages = more_messages;
+    slice.set_more_messages(more_messages);
     sync_more(slice);
 }
 
@@ -433,7 +433,7 @@ fn merge(slice: &mut TranscriptSlice, page: History, asked: Asked) -> Merge {
         if before.is_some() {
             slice.history_before = before;
         }
-        slice.history.more_messages = has_more;
+        slice.set_more_messages(has_more);
     }
     let mut added: HashSet<CellId> = HashSet::new();
     if asked.activities {
@@ -552,7 +552,7 @@ fn block_assets(message: &Message) -> impl Iterator<Item = &Asset> {
         .flatten()
         .filter_map(|block| match block {
             ContentBlock::Text(block) => block.full.as_ref(),
-            ContentBlock::Thinking(block) => block.full.as_ref(),
+            ContentBlock::Thinking(block) if block.redacted != Some(true) => block.full.as_ref(),
             ContentBlock::Unsupported(block) => block.full.as_ref(),
             _ => None,
         })
@@ -591,7 +591,7 @@ pub(crate) fn tool_block_assets(tool: &Tool) -> Vec<&Asset> {
         .flatten()
         .filter_map(|block| match block {
             ContentBlock::Text(block) => block.full.as_ref(),
-            ContentBlock::Thinking(block) => block.full.as_ref(),
+            ContentBlock::Thinking(block) if block.redacted != Some(true) => block.full.as_ref(),
             ContentBlock::Unsupported(block) => block.full.as_ref(),
             _ => None,
         })
@@ -1129,6 +1129,138 @@ mod tests {
             json!({ "messages": [message("m2", 2, 10.0), message("m3", 3, 30.0)], "tools": [], "hasMore": false }),
         );
         assert_eq!(names(&slice), ["m2", "a1", "m3", "m5"]);
+    }
+
+    fn job(id: &str, at: f64, data: &Value) -> Value {
+        let mut entry = json!({ "customType": "octocode-turn", "state": "done", "ms": 9000 });
+        for (key, value) in data.as_object().expect("fields") {
+            entry[key] = value.clone();
+        }
+        json!({ "id": id, "kind": "custom", "at": at, "source": "session", "text": "Done 9s", "data": entry })
+    }
+
+    fn memory_line(id: &str, at: f64) -> Value {
+        json!({ "id": id, "kind": "custom", "at": at, "source": "session", "text": "Memory tidied",
+            "data": { "customType": "octocode-memory-pass" } })
+    }
+
+    fn said(id: &str, order: u64, at: f64, role: &str, text: &str) -> Value {
+        json!({ "id": id, "role": role, "text": text, "complete": true, "order": order, "timestamp": at })
+    }
+
+    fn drawn(slice: &TranscriptSlice) -> Vec<String> {
+        slice
+            .visible()
+            .map(|cell| match &cell.id {
+                CellId::Message(id) | CellId::Activity(id) => id.clone(),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_compaction_leaves_no_job_line_or_memory_line_of_the_messages_it_dropped() {
+        let mut slice = TranscriptSlice::default();
+        load(
+            &mut slice,
+            json!({ "messages": [said("summary", 0, 90.0, "compactionSummary", "Goal"), said("kept", 1, 50.0, "user", "go")],
+                "tools": [], "hasMore": false,
+                "activities": [memory_line("tidied", 1.0), job("old1", 10.0, &json!({})), job("old2", 20.0, &json!({ "open": ["B1"] })),
+                    job("old3", 30.0, &json!({ "state": "failed" })), job("own", 60.0, &json!({}))] }),
+        );
+        assert_eq!(drawn(&slice), ["summary", "kept", "own"]);
+    }
+
+    #[test]
+    fn a_job_line_returns_with_the_older_page_that_holds_its_messages() {
+        let mut slice = TranscriptSlice::default();
+        load(
+            &mut slice,
+            json!({ "messages": [said("m5", 5, 50.0, "user", "next")], "tools": [], "hasMore": true,
+                "activities": [job("j1", 20.0, &json!({}))] }),
+        );
+        assert_eq!(drawn(&slice), ["m5"]);
+        load(
+            &mut slice,
+            json!({ "messages": [said("m1", 1, 10.0, "user", "first")], "tools": [], "hasMore": false }),
+        );
+        assert_eq!(drawn(&slice), ["m1", "j1", "m5"]);
+    }
+
+    #[test]
+    fn a_job_that_said_nothing_adds_a_line_only_when_it_went_wrong_or_left_items_open() {
+        for (data, shown) in [
+            (json!({}), false),
+            (json!({ "open": [] }), false),
+            (json!({ "state": "failed" }), true),
+            (json!({ "state": "cancelled" }), true),
+            (json!({ "open": ["B1"] }), true),
+        ] {
+            let mut slice = TranscriptSlice::default();
+            load(
+                &mut slice,
+                json!({ "messages": [said("m1", 1, 10.0, "assistant", "Fixed."), said("wake", 2, 30.0, "assistant", "")],
+                    "tools": [], "hasMore": false,
+                    "activities": [job("j1", 20.0, &json!({})), job("j2", 40.0, &data)] }),
+            );
+            assert_eq!(drawn(&slice).contains(&"j2".to_owned()), shown, "{data}");
+            assert!(drawn(&slice).contains(&"j1".to_owned()));
+        }
+    }
+
+    #[test]
+    fn a_first_job_that_failed_before_any_message_keeps_its_line() {
+        let mut slice = TranscriptSlice::default();
+        load(
+            &mut slice,
+            json!({ "messages": [], "tools": [], "hasMore": false,
+                "activities": [job("ok", 10.0, &json!({})), job("bad", 20.0, &json!({ "state": "failed" }))] }),
+        );
+        assert_eq!(drawn(&slice), ["bad"]);
+    }
+
+    #[test]
+    fn notices_and_failures_stay_above_a_compaction_summary() {
+        let mut slice = TranscriptSlice::default();
+        let mut failed = memory_line("failed", 2.0);
+        failed["outcome"] = json!("failed");
+        let notice = json!({ "id": "notice", "kind": "custom", "at": 1.0, "source": "session", "text": "Lean prompt on",
+            "data": { "customType": "octocode-notice-line" } });
+        load(
+            &mut slice,
+            json!({ "messages": [said("summary", 0, 90.0, "compactionSummary", "Goal")], "tools": [], "hasMore": false,
+                "activities": [notice, failed, memory_line("tidied", 3.0)] }),
+        );
+        assert_eq!(drawn(&slice), ["notice", "failed", "summary"]);
+    }
+
+    #[test]
+    fn a_line_of_messages_not_loaded_yet_waits_for_them() {
+        let mut slice = TranscriptSlice::default();
+        load(
+            &mut slice,
+            json!({ "messages": [said("m5", 5, 50.0, "user", "next")], "tools": [], "hasMore": true,
+                "activities": [memory_line("tidied", 1.0), job("bad", 20.0, &json!({ "state": "failed" }))] }),
+        );
+        assert_eq!(drawn(&slice), ["m5"]);
+        let before = slice.structure();
+        load(
+            &mut slice,
+            json!({ "messages": [], "tools": [], "hasMore": false }),
+        );
+        assert_eq!(drawn(&slice), ["tidied", "bad", "m5"]);
+        assert_ne!(slice.structure(), before, "views rebuild");
+    }
+
+    #[test]
+    fn a_memory_line_before_the_first_prompt_of_a_new_session_stays() {
+        let mut slice = TranscriptSlice::default();
+        load(
+            &mut slice,
+            json!({ "messages": [said("m1", 0, 10.0, "user", "hi")], "tools": [], "hasMore": false,
+                "activities": [memory_line("tidied", 1.0)] }),
+        );
+        assert_eq!(drawn(&slice), ["tidied", "m1"]);
     }
 
     #[test]

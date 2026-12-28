@@ -466,7 +466,7 @@ describe("registerActivity", () => {
 		expect(ui.working).toBe("Checking Bash");
 		control.checking("a", false);
 		control.checking("missing", true);
-		expect(ui.working).toBe("Running 2 tools: Bash · Web");
+		expect(ui.working).toBe("Working · 2 tools");
 		let close!: () => void;
 		const open = withDialog(
 			() =>
@@ -515,7 +515,8 @@ describe("Activity: the working line", () => {
 		activity.consequential("shell", "sleep 6; echo done", false, 0);
 		expect(activity.working()).toBe("Running Bash");
 		activity.toolStart("2", "mcp__octocode__localSearch", { queries: [{ pattern: "x" }, {}] }, 0);
-		expect(activity.working()).toBe("Running 2 tools: Bash · localSearch");
+		// Each running tool's own card names it: the line only counts them.
+		expect(activity.working()).toBe("Working · 2 tools");
 		activity.toolEnd("1", 1);
 		expect(activity.working()).toBe("Running localSearch +1");
 	});

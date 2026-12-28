@@ -559,6 +559,14 @@ impl Client {
         self.render_error = Some(message);
     }
 
+    /// A panic after the render (regular mode's scrollback commit or encoding): noticed and logged like a contained render
+    /// panic. Whether the notice is a change to draw.
+    pub(super) fn pipeline_failed(&mut self, message: String, area: (u16, u16)) -> bool {
+        let mut drawn = Drawn::default();
+        self.render_failed(message, &mut drawn, area);
+        drawn.changed
+    }
+
     /// The first panic of a kind goes to the crash log (`recovered`, boundary `tui-render`); a failure to write it is said.
     fn record_render_panic(&self, message: &str) {
         let Some(path) = &self.crash_log else {

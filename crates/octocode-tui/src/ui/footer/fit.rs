@@ -232,10 +232,6 @@ pub fn layout(left: Spans, centre: Spans, right: Spans, width: usize) -> Spans {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fitted {
     pub line: Line<'static>,
-    /// A `details` part is not shown in full.
-    pub details_hidden: bool,
-    /// A `details` part is shown shortened or cut.
-    pub partly_hidden: bool,
     /// `details` parts out of the line whole, which another line may show instead.
     pub dropped: Vec<Part>,
 }
@@ -395,27 +391,12 @@ pub fn fit_zones(zones: [Vec<Part>; 3], width: u16, dim: Style) -> Fitted {
     let rendered = render(&entries, width, &dot);
     let spans = truncate_spans(&rendered, width, dim);
     let line = Line::from(spans);
-    let line_text = plain(&line.spans);
-    let hidden: Vec<&Entry> = entries
+    let dropped: Vec<Part> = entries
         .iter()
-        .filter(|entry| {
-            entry.part.details
-                && (entry.at != 0
-                    || entry.cut.is_some()
-                    || !line_text.contains(&plain(&entry.part.text)))
-        })
-        .collect();
-    let dropped: Vec<Part> = hidden
-        .iter()
-        .filter(|entry| entry.shown().is_none())
+        .filter(|entry| entry.part.details && entry.shown().is_none())
         .map(|entry| entry.part.clone())
         .collect();
-    Fitted {
-        line,
-        details_hidden: !hidden.is_empty(),
-        partly_hidden: hidden.len() > dropped.len(),
-        dropped,
-    }
+    Fitted { line, dropped }
 }
 
 /// A two-zone line: `left` from column 0, `right` ending at the last column.
@@ -552,9 +533,7 @@ mod tests {
             vec![part("2 agents · 1 bash", 40).details()],
         ];
         let fitted = fit_zones(zones, 12, Style::default());
-        assert!(fitted.details_hidden);
         assert_eq!(fitted.dropped.len(), 1);
-        assert!(!fitted.partly_hidden);
     }
 
     #[test]

@@ -1,7 +1,8 @@
 import type { ApplicationHandle } from "../../core/application/index.ts";
 import { appendWorkspaceEvent, createWorkspaceRuntimeState } from "../../core/application/workspace-state.ts";
 import { ApplicationCommands } from "./application-commands.ts";
-import { presentAgentReport } from "../subagents/presentation.ts";
+import { visibleToolResult } from "../../core/visible-tool-result.ts";
+import { presentAgentReport, projectAgentOutput } from "../subagents/presentation.ts";
 import { dbStamp, type AgentDb } from "../../../../db/src/api.ts";
 import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
 import { workingContextTokens } from "../../core/agent-session/model-control.ts";
@@ -79,11 +80,12 @@ export class WorkspaceRuntime {
 		});
 		api.bus.on("tool_execution_end", (event, ctx) => {
 			if (this.application(ctx)) return;
-			const result = asRecord(event.result);
+			const result = visibleToolResult(event.result);
+			const report = projectAgentOutput(event.toolName, result);
 			this.publish(
 				"tool.result",
-				`${event.toolName}${event.isError ? " failed" : ""}\n${contentText(result.content)}`,
-				result.details,
+				`${event.toolName}${event.isError ? " failed" : ""}\n${report ?? contentText(result.content)}`,
+				report === undefined ? result.details : undefined,
 				event.isError ? "failed" : "succeeded",
 			);
 		});
@@ -114,17 +116,7 @@ export class WorkspaceRuntime {
 	private application(ctx: FeatureContext): ApplicationHandle | undefined {
 		const application = this.operations.application?.(ctx);
 		if (application && !this.projectedApplications.has(application)) {
-			application.setToolOutputProjector((toolName, result) => {
-				if (
-					(toolName !== "agent" && toolName !== AGENT_RESULT_TYPE) ||
-					!isRecord(result) ||
-					!isRecord(result.details) ||
-					!result.details.structured
-				)
-					return undefined;
-				const report = presentAgentReport(result.content, result.details);
-				return `${report.summary}\n${report.body}`;
-			});
+			application.setToolOutputProjector(projectAgentOutput);
 			this.projectedApplications.add(application);
 		}
 		return application;

@@ -32,7 +32,7 @@ fn header_row(
     let running = done < total;
     let theme = ctx.theme;
     let reduced_motion = !crate::ui::accessibility::motion_allowed(ctx);
-    let (mark, mark_style, tail, header_moves) = if running {
+    let (mark, mark_style, tail, time, header_moves) = if running {
         let opts = LightOptions {
             now_ms: ctx.wall_ms,
             since_ms: None,
@@ -41,8 +41,9 @@ fn header_row(
         let every = glyphs::decor_every(ctx.focused, glyphs::PHASE_FRAME);
         (
             effects::light_glyph_at(&UiState::Running, opts, every),
-            theme.style(Token::Accent),
-            running_tail(tools, done, total, ctx.wall_ms),
+            theme.style(Token::Running),
+            format!("{done}/{total} calls{}", glyphs::set().ellipsis),
+            running_time(tools, ctx.wall_ms),
             effects::light_moves(&UiState::Running, opts),
         )
     } else {
@@ -63,15 +64,8 @@ fn header_row(
             (Some(start), Some(end)) if end >= start => end - start,
             _ => tools.iter().filter_map(|tool| tool.data.duration_ms).sum(),
         };
-        let sep = glyphs::set().sep;
-        let timing = if ms >= 500.0 {
-            format!(
-                "{sep}{}",
-                format_duration_precise(Duration::from_secs_f64(ms / 1000.0))
-            )
-        } else {
-            String::new()
-        };
+        let timing =
+            (ms >= 500.0).then(|| format_duration_precise(Duration::from_secs_f64(ms / 1000.0)));
         let arrow = if open {
             glyphs::set().expanded
         } else {
@@ -85,43 +79,40 @@ fn header_row(
         (
             glyphs::set().state(&UiState::Done),
             effects::light_style(theme, &UiState::Done, opts),
-            format!("({total} calls{timing}) {arrow}"),
+            format!("{total} calls {arrow}"),
+            timing,
             effects::light_moves_in(&UiState::Done, opts, theme.mode),
         )
     };
-    let header = Line::from(vec![
+    let left = vec![
         Span::raw(" ".repeat(pad)),
         Span::styled(mark.to_string(), mark_style),
-        Span::styled(format!(" {LABEL} "), theme.style(Token::Text)),
-        Span::styled(tail, theme.style(Token::Dim)),
-    ]);
+        Span::styled(format!(" {LABEL}"), theme.style(Token::Text)),
+        Span::styled(
+            format!("{}{tail}", glyphs::set().sep),
+            theme.style(Token::Dim),
+        ),
+    ];
+    let header = Line::from(crate::ui::design::with_time(
+        ctx,
+        left,
+        time.as_deref(),
+        inner + pad,
+    ));
     (truncate_line(&header, inner + pad), header_moves)
 }
 
-/// The running header's tail: the call count and how long the group has run, from its earliest start.
-fn running_tail(
-    tools: &[&crate::protocol::Tool],
-    done: usize,
-    total: usize,
-    wall_ms: f64,
-) -> String {
+/// How long the running group has run, from its earliest start.
+fn running_time(tools: &[&crate::protocol::Tool], wall_ms: f64) -> Option<String> {
     let since = tools
         .iter()
         .filter_map(|tool| tool.data.started_at)
         .fold(None::<f64>, |acc, at| {
             Some(acc.map_or(at, |first| first.min(at)))
         });
-    let elapsed = since
+    since
         .filter(|at| wall_ms > *at)
-        .map(|at| {
-            format!(
-                "{}{}",
-                glyphs::set().sep,
-                format_duration(Duration::from_secs_f64((wall_ms - at) / 1000.0))
-            )
-        })
-        .unwrap_or_default();
-    format!("({done}/{total} calls{elapsed}){}", glyphs::set().ellipsis)
+        .map(|at| format_duration(Duration::from_secs_f64((wall_ms - at) / 1000.0)))
 }
 
 /// The batch `cell` heads, laid out; `None` when the cell opens no batch (the caller draws the tool itself).
@@ -449,7 +440,7 @@ mod tests {
         assert!(
             shown[0]
                 .trim_start()
-                .starts_with("✓ Read & Search (2 calls"),
+                .starts_with("✓ Read & Search · 2 calls"),
             "settled batch must draw Done mark ✓, not Pending ○: {shown:?}"
         );
         assert!(shown[0].trim_end().ends_with('▸'), "{shown:?}");
@@ -459,7 +450,7 @@ mod tests {
     fn a_running_member_opens_the_batch_with_branches() {
         let store = store_of(&[("r1", "completed", "read"), ("r2", "running", "read")]);
         let shown = rows(&store, "r1", 60);
-        assert!(shown[0].contains("(1/2 calls)"), "{shown:?}");
+        assert!(shown[0].contains(" · 1/2 calls"), "{shown:?}");
         assert!(
             shown.iter().any(|row| row.trim_start().starts_with('├')),
             "{shown:?}"
@@ -522,7 +513,8 @@ mod tests {
             .iter()
             .map(|s| s.content.as_ref())
             .collect();
-        assert!(head.contains("(1/2 calls · 5s)"), "{head:?}");
+        assert!(head.contains(" · 1/2 calls"), "{head:?}");
+        assert!(head.trim_end().ends_with("  5s"), "{head:?}");
     }
 
     #[test]

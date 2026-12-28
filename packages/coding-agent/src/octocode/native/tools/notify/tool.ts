@@ -142,6 +142,8 @@ export interface TimerHost {
 	jobs?: (ctx: FeatureContext) => readonly LiveJob[];
 	/** The names of the running children, for an `agent.ended` that names none. Omitted: none. */
 	children?: () => readonly string[];
+	/** Whether an agent or session of this name was ever seen, so its end can be: `agent.ended` refuses another. Omitted: every name. */
+	knownAgent?: (name: string) => boolean;
 	/** What wakes the session without a wait (its running children and background jobs), one line, or empty. */
 	implicit: () => string;
 	/** Before a cron wait is set: why it may not be (subagent, no screen to confirm, declined), or undefined; asks the user once per session. */
@@ -204,6 +206,13 @@ export function timerTool(host: TimerHost): ToolDefinition<typeof parameters, Ti
 			throw new Error(
 				`${condition.name} already ended (${ended.reason}), so there is nothing to ask for: you are already notified when it ends. Nothing was set.`,
 			);
+		if (condition?.kind === "agent") {
+			const running = host.children?.() ?? [];
+			if (!running.includes(condition.name) && host.knownAgent?.(condition.name) === false)
+				throw new Error(
+					`No agent ${condition.name} in this workspace${running.length ? ` (running: ${running.join(", ")})` : ""}, so its end would never come. Nothing was set.`,
+				);
+		}
 		const missing =
 			condition?.kind === "item" ? condition.ref.split(",").filter((ref) => host.deps.item(ref) === undefined) : [];
 		if (missing.length) throw new Error(`No backlog item ${missing.join(", ")} in this workspace. Nothing was set.`);

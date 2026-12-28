@@ -1,3 +1,4 @@
+import { panelCtx } from "./panel-host.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { visibleWidth } from "@octocodeai/octocode-tui";
@@ -16,7 +17,7 @@ import { TeamTicker } from "../../src/octocode/team/ticker.ts";
 import { Activity as LineModel } from "../../src/octocode/ui/activity-model.ts";
 import { RunningWork } from "../../src/octocode/shared/running-work.ts";
 import { stripAnsi } from "../../src/utils/ansi.ts";
-import { fakeCtx, theme } from "./fake-host.ts";
+import { theme } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
 import { openWidgetLines } from "./two-line-panel.ts";
 
@@ -262,7 +263,7 @@ describe("a child's activity stays on the screen", () => {
 				return () => undefined;
 			},
 		} as unknown as Team;
-		const base = fakeCtx({ cwd: tmp() });
+		const base = panelCtx({ cwd: tmp() });
 		const reaches: string[] = [];
 		const ctx = new Proxy(base, {
 			get(target, key, receiver) {
@@ -308,45 +309,18 @@ describe("a child's activity stays on the screen", () => {
 				return () => undefined;
 			},
 		} as unknown as Team;
-		const base = fakeCtx({ cwd: tmp() });
+		const base = panelCtx({ cwd: tmp() });
 		const view = new AgentsView(team, new RunningWork());
 		view.start(base);
 		tick?.();
-		const factory = base.ui.widgets.get("octocode-agents") as (
-			tui: { requestRender: () => void },
-			colors: unknown,
-		) => {
-			render: (width: number) => string[];
-			handleMouse: (event: typeof click) => { handled?: boolean } | undefined;
-		};
-		const component = factory({ requestRender: () => undefined }, theme);
-		const text = () => component.render(140).map(stripAnsi).join("\n");
-		expect(text()).toContain("kid-0001");
-		expect(text()).toContain("1.2k tok");
-		// Contract: the current thinking is the `⎿` row under the agent; a click adds the detail cells to that row.
-		expect(text()).toContain("⎿ Thinking: compare the footer rows");
-		expect(text()).not.toContain("claude-sonnet-5-5:medium");
-		const childRow = component.render(140).findIndex((line) => line.includes("kid-0001"));
-		expect(childRow).toBeGreaterThan(0);
-		const click = {
-			type: "click",
-			button: "left",
-			x: 1,
-			y: childRow,
-			screenX: 1,
-			screenY: 1,
-			width: 140,
-			height: component.render(140).length,
-			shift: false,
-			alt: false,
-			ctrl: false,
-		} as const;
-		expect(component.handleMouse(click)).toEqual({ handled: true });
-		expect(text()).toContain("claude-sonnet-5-5:medium");
-		expect(text()).toContain("⎿ Thinking: compare the footer rows");
-		expect(component.handleMouse(click)).toEqual({ handled: true });
-		expect(text()).not.toContain("claude-sonnet-5-5:medium");
-		expect(text()).toContain("⎿ Thinking: compare the footer rows");
+		const child = () => base.row("kid-0001");
+		expect(child()).toMatchObject({ clickable: true, id: "kid-0001" });
+		expect(child()?.sublines).toBeUndefined();
+		base.clickAgent("kid-0001");
+		expect(child()?.sublines?.length).toBeGreaterThan(0);
+		expect(JSON.stringify(child())).toContain("compare the footer rows");
+		base.clickAgent("kid-0001");
+		expect(child()?.sublines).toBeUndefined();
 		view.stop(base);
 	});
 });

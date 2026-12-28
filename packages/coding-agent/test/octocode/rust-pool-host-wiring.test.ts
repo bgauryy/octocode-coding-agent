@@ -320,7 +320,7 @@ describe("the runtime's host channel for one run", () => {
 		);
 		const run = await started;
 		expect(run.lane).toBeUndefined();
-		expect(run.lease.agentId).toBe("child-1");
+		expect(run.agentId).toBe("child-1");
 		expect(run.endpoint.promptCacheKey).toBe("shard-1");
 		expect(run.cache).toEqual({ lifetimeMs: 300_000 });
 		expect(run.prefixStagger).toEqual({ ttlMs: 300_000, maxWaitMs: 1_000 });

@@ -37,16 +37,20 @@ function setup() {
 async function client(bridge: Awaited<ReturnType<Team["runnerBridge"]>>) {
 	const { url, headers } = bridge.communication;
 	let id = 0;
+	// The server issues a session at `initialize`; every later request must carry it.
+	let session: string | undefined;
 	const send = async (method: string, params: unknown, auth = true) => {
 		const response = await fetch(url, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
+				...(session ? { "Mcp-Session-Id": session } : {}),
 				...(auth ? Object.fromEntries(headers.map(({ name, value }) => [name, value])) : {}),
 			},
 			body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }),
 		});
 		const text = await response.text();
+		session ??= response.headers.get("mcp-session-id") ?? undefined;
 		return {
 			status: response.status,
 			body: text ? JSON.parse(text.startsWith("event:") ? text.split("data: ")[1].trim() : text) : undefined,

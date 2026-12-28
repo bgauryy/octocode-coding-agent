@@ -152,6 +152,7 @@ export async function stopOwnedBrowsers(
 			if (await isChromeOn(session.pid, port)) await stopChrome(session.pid);
 			if (typeof session.profileDir === "string") removeProfile(session.profileDir);
 			rmSync(join(browserStateDir(cwd), `cdp-session-meta-${port}.json`), { force: true });
+			rmSync(join(browserStateDir(cwd), `session-tmp-${port}.json`), { force: true });
 			rmSync(sessionFile, { force: true });
 			rmSync(recordFile, { force: true });
 		} catch (error) {

@@ -39,8 +39,8 @@ describe.runIf(hostRuns)("two pooled children and their parent in one process", 
 			});
 		};
 		const children = await Promise.all([
-			pooledChild("implementer", { features: [feature], identity: { role: "role-alpha" } }),
-			pooledChild("implementer", { features: [feature], identity: { role: "role-beta" } }),
+			pooledChild("implementer", { id: "child-alpha", features: [feature], identity: { role: "role-alpha" } }),
+			pooledChild("implementer", { id: "child-beta", features: [feature], identity: { role: "role-beta" } }),
 		]);
 		open.push(...children);
 		for (const child of children) {

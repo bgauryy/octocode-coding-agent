@@ -260,17 +260,11 @@ describe("the board's header", () => {
 		// B1 is stored todo and its items say ongoing: it is one epic, not a todo item and not a backlog item.
 		expect(s.counts().items).toEqual({ backlog: 1, todo: 3, ongoing: 2, done: 1 });
 		expect(s.counts().epics).toEqual({ backlog: 0, todo: 0, ongoing: 1, done: 0 });
-		for (const [state, label] of [
-			["ongoing", "ongoing"],
-			["todo", "todo"],
-			["backlog", "backlog"],
-		] as const) {
-			const n = s.counts().items[state];
-			expect(header).toContain(`${n} ${state}`);
-			expect(footer).toContain(`${n} ${label}`);
-		}
+		for (const state of ["ongoing", "todo", "backlog"] as const)
+			expect(header).toContain(`${s.counts().items[state]} ${state}`);
+		// The footer shows only active and queued work (`tasks: 2 active · 3 todo`), counted from the same derived states.
+		expect(footer).toBe(`tasks: ${s.counts().items.ongoing} active · ${s.counts().items.todo} todo`);
 		expect(header).toContain("1 epic");
-		expect(footer).toContain("1 epic");
 	});
 
 	it("follows the epic's state when its items finish", () => {

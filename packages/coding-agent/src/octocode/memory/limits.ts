@@ -14,13 +14,11 @@ export const NOTE_WARN_CHARS = NOTE_CHARS - LINE_OVERHEAD;
 /** The longest body a session note keeps. */
 export const SESSION_NOTE_BODY_MAX = Math.floor((NOTE_CHARS * 10) / 3);
 /**
- * Characters of memory lines per injection, of the whole injected message, and of session-note lines: floors that grow
- * with the model's window (`shared/window-scale.ts`), so a large window carries more notes, each held to `NOTE_CHARS`.
+ * Characters of the whole injected message and of session-note lines: floors that grow with the model's window
+ * (`shared/window-scale.ts`), so a large window carries more notes, each held to `NOTE_CHARS`.
  */
-const PINNED_BUDGET_FLOOR = 1200;
 const TOTAL_BUDGET_FLOOR = 2400;
 const SESSION_BUDGET_FLOOR = 1600;
 
-export const pinnedBudget = (contextWindow?: number): number => scaledByWindow(PINNED_BUDGET_FLOOR, contextWindow);
 export const totalBudget = (contextWindow?: number): number => scaledByWindow(TOTAL_BUDGET_FLOOR, contextWindow);
 export const sessionBudget = (contextWindow?: number): number => scaledByWindow(SESSION_BUDGET_FLOOR, contextWindow);

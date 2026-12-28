@@ -1,6 +1,7 @@
+import { panelCtx } from "./panel-host.ts";
 import path from "node:path";
-import { animationClock, MOTION, visibleWidth } from "@octocodeai/octocode-tui";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { visibleWidth } from "@octocodeai/octocode-tui";
+import { describe, expect, it } from "vitest";
 import type { Member } from "@octocodeai/octocode-contracts/team";
 import type { TimerRow } from "../../../db/src/api.ts";
 import { RunningWork, type WorkRow, workCounts } from "../../src/octocode/shared/running-work.ts";
@@ -9,12 +10,11 @@ import { AgentsView } from "../../src/octocode/team/panel.ts";
 import { openWidgetLines as widgetLines } from "./two-line-panel.ts";
 import { collapsedRows } from "../../src/octocode/team/panel/rows.ts";
 import { liveMembers, roster } from "../../src/octocode/team/panel/roster.ts";
-import { PanelMotion, type Moving } from "../../src/octocode/team/panel/motion.ts";
-import { nextMinuteDelay, workRows } from "../../src/octocode/team/panel/work.ts";
+import { workRows } from "../../src/octocode/team/panel/work.ts";
 import { Team } from "../../src/octocode/team/session.ts";
 import { encodeCondition } from "../../src/octocode/timer/conditions/index.ts";
 import { timerWorkRows } from "../../src/octocode/timer/work.ts";
-import { fakeCtx, fakeHost, theme } from "./fake-host.ts";
+import { fakeHost, theme } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
 
 const NOW = 1_000_000;
@@ -252,7 +252,7 @@ describe("typed counts and the footer", () => {
 	it("counts a foreground subagent that has no team row in the footer's running status", () => {
 		const f = fakeHost();
 		const team = new Team(f.api, { OCTOCODE_AGENT_DB: path.join(tmp(), "none", "team.sqlite") });
-		const ctx = fakeCtx({ cwd: tmp() });
+		const ctx = panelCtx({ cwd: tmp() });
 		team.start(ctx);
 		const view = new AgentsView(team, new RunningWork());
 		view.start(ctx);
@@ -267,7 +267,7 @@ describe("typed counts and the footer", () => {
 	it("sets the footer's running status from the store, mounts the widget for work alone, and clears both at idle", () => {
 		const f = fakeHost();
 		const team = new Team(f.api, { OCTOCODE_AGENT_DB: path.join(tmp(), "none", "team.sqlite") });
-		const ctx = fakeCtx({ cwd: tmp() });
+		const ctx = panelCtx({ cwd: tmp() });
 		team.start(ctx);
 		const work = new RunningWork();
 		const view = new AgentsView(team, work);
@@ -304,7 +304,7 @@ describe("typed counts and the footer", () => {
 				return () => undefined;
 			},
 		} as unknown as Team;
-		const ctx = fakeCtx({ cwd: tmp() });
+		const ctx = panelCtx({ cwd: tmp() });
 		const work = new RunningWork();
 		const view = new AgentsView(team, work);
 		view.start(ctx);
@@ -324,7 +324,7 @@ describe("typed counts and the footer", () => {
 		expect(work.agents()).toBeUndefined();
 	});
 
-	it("clears the team status and leaves agents out of the running status while the panel shows, and publishes its live agents for the one total", () => {
+	it("keeps the team id and leaves agents out of the running status while the panel shows, and publishes its live agents for the one total", () => {
 		const stamp = () => ({ updatedAt: Date.now(), joinedAt: Date.now() });
 		const usage = { input: 10_000_000, cacheRead: 9_000_000, output: 200_000, cost: 1.5 };
 		const main = member("main-aaaaaa", { status: "idle", ...stamp(), ...usage });
@@ -341,7 +341,7 @@ describe("typed counts and the footer", () => {
 				return () => undefined;
 			},
 		} as unknown as Team;
-		const ctx = fakeCtx({ cwd: tmp() });
+		const ctx = panelCtx({ cwd: tmp() });
 		const work = new RunningWork();
 		// The session's store the footer reads for `Σ` (one per session, RFC app-state T5).
 		const liveAgentsStore = createLiveAgentsStore();
@@ -354,8 +354,7 @@ describe("typed counts and the footer", () => {
 		state.members = [main, child("a-0001"), child("b-0002")];
 		tick?.();
 		expect(ctx.ui.widgets.has("octocode-agents")).toBe(true);
-		// The root row names the session: the footer's own team status is gone, and the running status counts work only.
-		expect(ctx.ui.statuses.get("octocode-team")).toBeUndefined();
+		expect(ctx.ui.statuses.get("octocode-team")).toContain("main-aaaaaa");
 		expect(ctx.ui.statuses.get("octocode-running")).toMatch(/^1 bash · .+/);
 		// The tab title still counts the agents.
 		expect(work.agents()).toBe(2);
@@ -390,27 +389,19 @@ describe("typed counts and the footer", () => {
 	it("repaints the widget when the work changes, and not when it is published unchanged", () => {
 		const f = fakeHost();
 		const team = new Team(f.api, { OCTOCODE_AGENT_DB: path.join(tmp(), "none", "team.sqlite") });
-		const ctx = fakeCtx({ cwd: tmp() });
+		const ctx = panelCtx({ cwd: tmp() });
 		team.start(ctx);
 		const work = new RunningWork();
 		const view = new AgentsView(team, work);
 		view.start(ctx);
 		work.set("bash", [bash]);
-		let repaints = 0;
-		const factory = ctx.ui.widgets.get("octocode-agents") as (
-			tui: unknown,
-			theme: unknown,
-		) => {
-			render(width: number): string[];
-		};
-		const component = factory({ requestRender: () => repaints++, terminal: { rows: 24 } }, theme);
-		expect(component.render(100).join("\n")).toContain("bash-3");
-		const before = repaints;
+		expect(ctx.widget()?.rows.some((row) => row.name === "bash-3")).toBe(true);
+		const before = ctx.patches.length;
 		work.set("bash", [{ ...bash }]);
-		expect(repaints).toBe(before);
+		expect(ctx.patches).toHaveLength(before);
 		work.set("timer", [timer]);
-		expect(repaints).toBeGreaterThan(before);
-		expect(component.render(100).join("\n")).toContain("#4");
+		expect(ctx.patches.length).toBeGreaterThan(before);
+		expect(ctx.widget()?.rows.some((row) => row.name === "#4")).toBe(true);
 		view.stop(ctx);
 		team.stop();
 	});
@@ -472,179 +463,6 @@ describe("the work clock without motion", () => {
 		const lines = widgetLines([], undefined, NOW, theme, 100, [], 24, [], [long], false);
 		expect(lines[0]).toMatch(/3m\s*$/);
 	});
-
-	it("aims the next repaint at the minute boundary of the oldest row, and at nothing without a clock", () => {
-		const old: WorkRow = { ...bash, startedAt: NOW - 10 * 60_000 - 20_000 };
-		expect(nextMinuteDelay([old, bare], NOW)).toBe(40_000 + 50);
-		expect(nextMinuteDelay([{ ...timer, dueAt: NOW + 90_000 }], NOW)).toBe(30_000 + 50);
-		expect(nextMinuteDelay([unlisted], NOW)).toBeUndefined();
-		expect(nextMinuteDelay([], NOW)).toBeUndefined();
-	});
-});
-
-describe("repainting the work clock", () => {
-	afterEach(() => {
-		animationClock.setReducedMotion(false);
-		vi.useRealTimers();
-	});
-
-	const setup = () => {
-		vi.useFakeTimers({ now: NOW });
-		const f = fakeHost();
-		const team = new Team(f.api, { OCTOCODE_AGENT_DB: path.join(tmp(), "none", "team.sqlite") });
-		const ctx = fakeCtx({ cwd: tmp() });
-		team.start(ctx);
-		const work = new RunningWork();
-		const view = new AgentsView(team, work);
-		view.start(ctx);
-		let repaints = 0;
-		const mountView = () => {
-			const factory = ctx.ui.widgets.get("octocode-agents") as (
-				tui: unknown,
-				theme: unknown,
-			) => { render(width: number): string[] };
-			return factory({ requestRender: () => repaints++, terminal: { rows: 24 } }, theme);
-		};
-		return { work, view, team, ctx, mountView, repaints: () => repaints };
-	};
-
-	it("repaints once a second while a bash job and a timer run with the main agent idle: seconds, countdown; stops when they end", () => {
-		const { work, view, team, ctx, mountView, repaints } = setup();
-		work.set("bash", [{ ...bash, startedAt: NOW - 20_000 }]);
-		work.set("timer", [{ ...timer, dueAt: NOW + 30_000 }]);
-		const component = mountView();
-		const frame = () => component.render(100).join("\n");
-		expect(animationClock.isRunning()).toBe(true);
-		expect(frame()).toMatch(/20s\s*$/m);
-		expect(frame()).toMatch(/in 30s\s*$/m);
-		const before = repaints();
-		vi.advanceTimersByTime(3_000);
-		// Repaints on the running light's decoration ramp plus the one-second elapsed clock; stops once idle.
-		expect(repaints()).toBe(before + 3_000 / MOTION.spinnerMs + 3_000 / MOTION.tickMs);
-		expect(frame()).toMatch(/23s\s*$/m);
-		expect(frame()).toMatch(/in 27s\s*$/m);
-		work.set("bash", []);
-		work.set("timer", []);
-		expect(animationClock.isRunning()).toBe(false);
-		const after = repaints();
-		vi.advanceTimersByTime(5 * 60_000);
-		expect(repaints()).toBe(after);
-		view.stop(ctx);
-		team.stop();
-	});
-
-	it("repaints once a second in reduced motion too while only a bash job runs, showing seconds, and stops when it ends", () => {
-		animationClock.setReducedMotion(true);
-		const { work, view, team, ctx, mountView, repaints } = setup();
-		work.set("bash", [{ ...bash, startedAt: NOW - 20_000 }]);
-		const component = mountView();
-		// A running row's clock is information, not decoration: it counts seconds with motion reduced.
-		expect(component.render(100).join("\n")).toMatch(/ 20s\s*$/m);
-		const before = repaints();
-		expect(animationClock.isRunning()).toBe(true);
-		// One repaint per second, with no extra ones between.
-		vi.advanceTimersByTime(39_000);
-		expect(repaints()).toBe(before + 39);
-		expect(component.render(100).join("\n")).toMatch(/ 59s\s*$/m);
-		vi.advanceTimersByTime(2_000);
-		expect(repaints()).toBe(before + 41);
-		expect(component.render(100).join("\n")).toMatch(/ 1m01s\s*$/m);
-		vi.advanceTimersByTime(3 * 60_000);
-		expect(repaints()).toBe(before + 41 + 180);
-		expect(component.render(100).join("\n")).toMatch(/ 4m01s\s*$/m);
-		work.set("bash", []);
-		expect(animationClock.isRunning()).toBe(false);
-		const after = repaints();
-		vi.advanceTimersByTime(5 * 60_000);
-		expect(repaints()).toBe(after);
-		view.stop(ctx);
-		team.stop();
-	});
-
-	it("ticks once a second in reduced motion while any work runs, also work without elapsed or remaining time, and runs no clock once idle", () => {
-		animationClock.setReducedMotion(true);
-		const { work, view, team, ctx, mountView, repaints } = setup();
-		view.setBackground(["general-1a2b"]);
-		mountView();
-		// Running work keeps the second clock, which also looks for a child's new row.
-		expect(animationClock.isRunning()).toBe(true);
-		const before = repaints();
-		vi.advanceTimersByTime(5_000);
-		expect(repaints()).toBe(before + 5);
-		work.set("timer", [{ ...timer, dueAt: NOW + 10 * 60_000 }]);
-		expect(animationClock.isRunning()).toBe(true);
-		view.setBackground([]);
-		expect(animationClock.isRunning()).toBe(true);
-		work.set("timer", []);
-		expect(animationClock.isRunning()).toBe(false);
-		const after = repaints();
-		vi.advanceTimersByTime(5 * 60_000);
-		expect(repaints()).toBe(after);
-		view.stop(ctx);
-		team.stop();
-	});
-});
-
-describe("the motion clock and the minute clock share one subscription", () => {
-	afterEach(() => {
-		animationClock.setReducedMotion(false);
-		vi.useRealTimers();
-	});
-
-	it("shows seconds while a row runs, whole minutes once none does, and stops with nothing left", () => {
-		vi.useFakeTimers({ now: NOW });
-		let marks: Moving[] = [{ state: "running" }];
-		let rows: WorkRow[] = [{ ...bare, startedAt: NOW }];
-		let repaints = 0;
-		const motion = new PanelMotion(
-			() => marks,
-			() => repaints++,
-			(now) => nextMinuteDelay(rows, now),
-		);
-		motion.sync();
-		expect(motion.precise).toBe(true);
-		vi.advanceTimersByTime(3_000);
-		// A running row repaints on the light ramp and the one-second clock (3_000ms is an exact multiple of 120ms and 1_000ms).
-		expect(repaints).toBe(3_000 / MOTION.spinnerMs + 3_000 / MOTION.tickMs);
-		marks = [];
-		vi.advanceTimersByTime(1_000 + MOTION.spinnerMs);
-		expect(motion.precise).toBe(false);
-		expect(motion.active).toBe(true);
-		const still = repaints;
-		vi.advanceTimersByTime(30_000);
-		expect(repaints).toBe(still);
-		rows = [];
-		vi.advanceTimersByTime(60_000);
-		expect(motion.active).toBe(false);
-		expect(animationClock.isRunning()).toBe(false);
-		motion.dispose();
-	});
-
-	it("keeps both clocks in reduced motion: seconds while a row runs, minutes for still rows with a clock", () => {
-		vi.useFakeTimers({ now: NOW });
-		animationClock.setReducedMotion(true);
-		const rows: WorkRow[] = [{ ...bare, startedAt: NOW }];
-		let marks: Moving[] = [{ state: "running" }];
-		let repaints = 0;
-		const motion = new PanelMotion(
-			() => marks,
-			() => repaints++,
-			(now) => nextMinuteDelay(rows, now),
-		);
-		motion.sync();
-		expect(motion.precise).toBe(true);
-		expect(motion.active).toBe(true);
-		vi.advanceTimersByTime(3_000);
-		expect(repaints).toBe(3);
-		// Nothing runs: the next sync falls back to the minute clock, one repaint at the row's minute boundary.
-		marks = [{ state: "waiting" }];
-		motion.sync();
-		expect(motion.precise).toBe(false);
-		expect(motion.active).toBe(true);
-		vi.advanceTimersByTime(61_000);
-		expect(repaints).toBe(4);
-		motion.dispose();
-	});
 });
 
 describe("the panel's live agents", () => {
@@ -662,7 +480,7 @@ describe("the panel's live agents", () => {
 				return () => undefined;
 			},
 		} as unknown as Team;
-		const ctx = fakeCtx({ cwd: tmp(), mode });
+		const ctx = panelCtx({ cwd: tmp(), mode });
 		const work = new RunningWork();
 		const view = new AgentsView(team, work);
 		view.start(ctx);
@@ -706,57 +524,11 @@ describe("the panel's live agents", () => {
 		const s = setup("tui", [main()]);
 		s.work.set("bash", [bash]);
 		s.tick();
-		let renders = 0;
-		const mounted = s.ctx.ui.widgets.get("octocode-agents") as (
-			tui: unknown,
-			theme: unknown,
-		) => { render(width: number): string[] };
-		mounted({ requestRender: () => renders++, terminal: { rows: 24 } }, theme);
-		const before = renders;
+		const before = s.ctx.patches.length;
 		s.state.members = [main(), child("a-0001")];
 		s.tick();
 		expect(s.work.agents()).toBe(1);
-		expect(renders - before).toBe(1);
+		expect(s.ctx.patches.length - before).toBe(1);
 		s.view.stop(s.ctx);
-	});
-});
-
-describe("agents panel frames", () => {
-	it("computes its rows once per change and second, not once per frame", () => {
-		const now = Date.now();
-		const main = member("main-aaaaaa", { status: "idle", updatedAt: now, joinedAt: now });
-		const state = { members: [main], traffic: [] as never[] };
-		let tick: (() => void) | undefined;
-		const team = {
-			id: "main-aaaaaa",
-			view: state,
-			approvals: undefined,
-			poll: () => undefined,
-			watch: (cb: () => void) => {
-				tick = cb;
-				return () => undefined;
-			},
-		} as unknown as Team;
-		const ctx = fakeCtx({ cwd: tmp() });
-		const work = new RunningWork();
-		const all = vi.spyOn(work, "all");
-		const view = new AgentsView(team, work);
-		view.start(ctx);
-		work.set("bash", [bash]);
-		tick?.();
-		const factory = ctx.ui.widgets.get("octocode-agents") as (
-			tui: unknown,
-			theme: unknown,
-		) => { render(w: number): string[] };
-		const widget = factory({ requestRender: () => undefined, terminal: { rows: 40 } }, theme);
-		const first = widget.render(100);
-		const calls = all.mock.calls.length;
-		expect(widget.render(100)).toBe(first);
-		expect(all.mock.calls.length).toBe(calls);
-		// A change of the roster draws again.
-		state.members = [main, member("kid-0001", { parentId: "main-aaaaaa", updatedAt: now, joinedAt: now })];
-		tick?.();
-		expect(widget.render(100)).not.toBe(first);
-		view.stop(ctx);
 	});
 });

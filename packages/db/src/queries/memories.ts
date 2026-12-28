@@ -122,10 +122,22 @@ export function count(db: DatabaseSync, repoKey: MemoryContext, scope: ScopeFilt
 	return num(row.n);
 }
 
-/** Ranks agent-written, unpinned notes handed over `recalls` times and never read at `factor` of their score. */
-export interface IgnoredDemotion {
-	recalls: number;
-	factor: number;
+/** The notes `scope` sees whose title, keywords or body contain one of `texts` (letter case ignored), newest first. */
+export function mentioning(
+	db: DatabaseSync,
+	repoKey: MemoryContext,
+	texts: readonly string[],
+	scope: ScopeFilter,
+	limit: number,
+): Row[] {
+	if (texts.length === 0) return [];
+	const where = scopeSql(repoKey, scope);
+	const one = "instr(lower(m.title || ' ' || m.keywords || ' ' || m.body), ?) > 0";
+	return db
+		.prepare(
+			`SELECT m.* FROM memories m WHERE ${where.sql} AND ${showSql()} AND (${texts.map(() => one).join(" OR ")}) ORDER BY m.updated_at DESC, m.id DESC LIMIT ?`,
+		)
+		.all(...where.params, ...texts.map((text) => text.toLowerCase()), limit);
 }
 
 /** FTS5 matches of `match`, best first, each row carrying `bm25_score` (lower is better, negative for matches). */
@@ -136,20 +148,14 @@ export function searchFts(
 	scope: ScopeFilter,
 	exclude: ReadonlySet<number>,
 	limit: number,
-	offset = 0,
-	demotion?: IgnoredDemotion,
 ): Row[] {
 	const where = scopeSql(repoKey, scope);
-	// bm25() is negative and lower is better, so a factor below 1 moves a note down.
-	const score = demotion
-		? `bm25(memories_fts, ${BM25_WEIGHTS}) * CASE WHEN m.pinned = 0 AND m.author <> 'user' AND m.use_count >= ${Math.trunc(demotion.recalls)} AND m.read_count = 0 THEN ${demotion.factor} ELSE 1 END`
-		: `bm25(memories_fts, ${BM25_WEIGHTS})`;
 	return db
 		.prepare(
-			`SELECT m.*, ${score} AS bm25_score FROM memories_fts JOIN memories m ON m.id = memories_fts.rowid ` +
-				`WHERE memories_fts MATCH ? AND ${where.sql} AND ${showSql()} AND m.id NOT IN (SELECT value FROM json_each(?)) ORDER BY bm25_score, m.id DESC LIMIT ? OFFSET ?`,
+			`SELECT m.*, bm25(memories_fts, ${BM25_WEIGHTS}) AS bm25_score FROM memories_fts JOIN memories m ON m.id = memories_fts.rowid ` +
+				`WHERE memories_fts MATCH ? AND ${where.sql} AND ${showSql()} AND m.id NOT IN (SELECT value FROM json_each(?)) ORDER BY bm25_score, m.id DESC LIMIT ?`,
 		)
-		.all(match, ...where.params, JSON.stringify([...exclude]), limit, offset);
+		.all(match, ...where.params, JSON.stringify([...exclude]), limit);
 }
 
 /**

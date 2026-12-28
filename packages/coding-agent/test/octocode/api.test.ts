@@ -12,7 +12,7 @@ import { fenceUntrusted, withoutSourceHeader } from "../../src/octocode/shared/f
 import { nesting } from "../../src/octocode/api/bridge/contracts.ts";
 import { startupOptions } from "../../src/octocode/api/bridge/options.ts";
 import { spilledMessage } from "../../src/octocode/team/session/spilled-message.ts";
-import { fakeHost, rendered, theme } from "./fake-host.ts";
+import { fakeHost, theme } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
 
 const fakeCtx = (idle: { value: boolean }, extra: unknown[] = []) =>
@@ -435,15 +435,23 @@ describe("external API", () => {
 				external: { name: "octocode-agent-main-abcd", pid: 7, cwd: "/w" },
 			},
 		};
-		const collapsed = rendered(render(message, { expanded: false }, theme));
-		expect(collapsed).toMatch(/^\s*✉ external says it is ci bot · another process, not you · \d\d:\d\d:\d\d/);
-		expect(collapsed).toContain("octocode-agent-main-abcd · pid 7 · /w");
-		expect(collapsed).not.toContain("untrusted-");
-		expect(collapsed).toContain("**bold**");
-		expect(collapsed).not.toContain("\u001b[2J");
-		expect(collapsed).not.toContain("four");
-		expect(collapsed).toMatch(/… \+11 lines \(ctrl\+o to expand\)/);
-		expect(rendered(render(message, { expanded: true }, theme))).toContain("four");
+		// The renderer returns a view: the terminal client draws it and collapses long bodies itself.
+		const view = render(message, { expanded: false }, theme) as unknown as {
+			title: string;
+			summary: string;
+			meta: string[];
+			blocks: Array<{ text: string }>;
+		};
+		expect(view.title).toBe("✉ external");
+		expect(view.summary).toBe("says it is ci bot");
+		expect(view.meta[0]).toBe("another process, not you");
+		expect(view.meta[1]).toMatch(/^\d\d:\d\d:\d\d$/);
+		const [caller, body] = view.blocks.map((block) => block.text);
+		expect(caller).toContain("octocode-agent-main-abcd · pid 7 · /w");
+		expect(body).not.toContain("untrusted-");
+		expect(body).toContain("**bold**");
+		expect(body).not.toContain("\u001b[2J");
+		expect(body).toContain("four");
 	});
 
 	it("reports a failed run's reason from its outcome, which recovery cannot remove from the context", async () => {

@@ -12,7 +12,10 @@ const DECISION = /tell the user only if a decision is needed\.$/i;
 
 const fyi: Array<[string, TemplateValues]> = [
 	["notices/mail/no-reply-needed.md", {}],
-	["notices/monitor/context-usage.md", { used: 1, limit: 2, percent: 50, left: 1, window: 2, compactHint: true }],
+	[
+		"notices/monitor/context-usage.md",
+		{ used: 1, limit: 2, percent: 50, left: 1, window: 2, compactHint: true, fileHint: true },
+	],
 	["notices/compaction/restored-skills.md", {}],
 	["notices/backlog-events.md", { resync: false, events: "B1 closed" }],
 ];

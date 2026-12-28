@@ -65,3 +65,53 @@ function staleAudit(backlog: Backlog, current: Item, version: number): string {
 	const omitted = rows.length - shown.length;
 	return `\n${head}${lines.length ? ` Since version ${version}${omitted ? ` (latest ${shown.length} of ${rows.length})` : ""}:\n${lines.join("\n")}` : ""}\nRetry with version ${current.version}.`;
 }
+
+/** What moved on an item since a version the caller read: the basis for applying a write that does not conflict. */
+export interface StaleInspection {
+	/** The audit holds an unbroken run of versions from the caller's to the current one. */
+	withinWindow: boolean;
+	/** Item fields whose value differs between the caller's version and now (a note-only bump changes none). */
+	changedFields: string[];
+}
+
+const AUDIT_LIMIT = 100;
+const SKIPPED = new Set(["version", "updated_at", "started_at", "done_at"]);
+
+/** The fields an item changed in since `version`, read from its audit rows; a caller's version beyond the item's always conflicts. */
+export function inspectStaleItem(backlog: Pick<Backlog, "store">, current: Item, version: number): StaleInspection {
+	if (!Number.isInteger(version) || version < 1 || version > current.version)
+		return { withinWindow: false, changedFields: [] };
+	const events = backlog.store.audit(current.ref, AUDIT_LIMIT);
+	const rows = events
+		.filter((event) => {
+			const stamp = (event.after as { version?: unknown } | null)?.version;
+			return event.entity === "backlog" && typeof stamp === "number" && stamp > version;
+		})
+		.sort((a, b) => (a.after as { version: number }).version - (b.after as { version: number }).version);
+	const first = rows[0];
+	const last = rows.at(-1);
+	// A note bumps the version without an audit row of the item: versions with no row are notes, so no rows means notes only.
+	if (!first || !last) return { withinWindow: events.length < AUDIT_LIMIT, changedFields: [] };
+	const firstBefore = first.before as Record<string, unknown> | null;
+	const firstVersion = firstBefore?.version;
+	if (
+		typeof firstVersion !== "number" ||
+		firstVersion < version ||
+		(firstVersion > version && events.length >= AUDIT_LIMIT)
+	)
+		return { withinWindow: false, changedFields: [] };
+	const lastAfter = last.after as Record<string, unknown> | null;
+	const keys = new Set([...Object.keys(firstBefore ?? {}), ...Object.keys(lastAfter ?? {})]);
+	const changedFields = [...keys].filter(
+		(key) => !SKIPPED.has(key) && JSON.stringify(firstBefore?.[key]) !== JSON.stringify(lastAfter?.[key]),
+	);
+	return { withinWindow: true, changedFields };
+}
+
+/** The summary a warning on a stale write carries: what changed, or that only notes did. */
+export const movedSummary = (inspection: StaleInspection): string =>
+	inspection.changedFields.length ? inspection.changedFields.join(", ") : "notes only";
+
+/** The latest audit lines a warning shows, as the refusal would. */
+export const staleSince = (backlog: Backlog, current: Item, version: number): string =>
+	staleAudit(backlog, current, version).replace(/\nRetry with version \d+\.$/, "");

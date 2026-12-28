@@ -14,7 +14,9 @@ import { fileShapeError } from "../../tool-input/file-shape.ts";
 export const Edit = Type.Object({
 	oldText: Type.String({ description: "Exact; unique unless replaceAll; re-read after any edit" }),
 	newText: Type.String(),
-	line: Type.Optional(Type.Integer({ description: "1-based line; pair with sourceSha256 of the last read or write" })),
+	line: Type.Optional(
+		Type.Integer({ description: "1-based; oldText is that whole line; sourceSha256 from a full read or write" }),
+	),
 	sourceSha256: Type.Optional(Type.String()),
 	replaceAll: Type.Optional(Type.Boolean()),
 });

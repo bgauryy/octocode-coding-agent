@@ -102,6 +102,9 @@ export function buildGroups(resolved: ResolvedPaths, agentDir: string): Resource
 			let displayName: string;
 			if (resourceType === "skills" && fileName === "SKILL.md") {
 				displayName = parentFolder;
+			} else if (resourceType === "prompts") {
+				// The command name (`loadPromptTemplates`).
+				displayName = basename(path, ".md");
 			} else {
 				displayName = fileName;
 			}

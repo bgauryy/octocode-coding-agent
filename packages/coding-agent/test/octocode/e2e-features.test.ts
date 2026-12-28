@@ -14,10 +14,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type * as NativeConfig from "../../src/config.ts";
 import type { FeatureRegister } from "../../src/core/features/index.ts";
 import { DefaultResourceLoader } from "../../src/core/resource-loader.ts";
-import { createTestSession } from "../helpers/session.ts";
+import { createTestSession, endTestSession } from "../helpers/session.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { SettingsManager } from "../../src/core/settings-manager.ts";
 import { harnessToggles } from "./e2e-helpers/harness-toggles.ts";
+import { STALL_ENTRY, STALL_MS } from "../../src/octocode/profiler/stalls.ts";
 import { Team } from "../../src/octocode/team/session.ts";
 import { TEAM_ENTRY } from "../../src/octocode/team/session/rejoin.ts";
 import { RECENT_TOOLS_ENTRY } from "../../../mcp/src/recent-session.ts";
@@ -81,6 +82,7 @@ const say = (text: string) => () => fauxAssistantMessage(text);
 type Reply = () => ReturnType<typeof fauxAssistantMessage>;
 
 let session: Awaited<ReturnType<typeof createTestSession>>["session"];
+let services: Awaited<ReturnType<typeof createTestSession>>["services"];
 let faux: ReturnType<typeof createFauxCore>;
 const turns: Turn[] = [];
 /** A run started and Octocode has not emitted its `agent_settled` yet: a prompt sent now is deferred until the run settles, and may never reach the model. */
@@ -152,6 +154,8 @@ beforeAll(async () => {
 		OCTOCODE_HOME: path.join(home, ".octocode"),
 		OCTOCODE_AGENT_DB: path.join(root, "team.sqlite"),
 		OCTOCODE_MCP: "1",
+		// Do not retain the research daemon for this disposable project.
+		OCTOCODE_STORAGE_MODE: "memory",
 		OCTOCODE_PERMISSION: "workspace",
 	});
 	// Subagents re-run the current `octocode` script: point it at the scripted stand-in.
@@ -186,7 +190,7 @@ beforeAll(async () => {
 		noContextFiles: true,
 	});
 	await resourceLoader.reload();
-	({ session } = await createTestSession({
+	({ session, services } = await createTestSession({
 		cwd,
 		agentDir: path.join(root, "agent"),
 		resourceLoader,
@@ -202,7 +206,7 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
-	await session?.dispose?.();
+	if (session) await endTestSession(session, services);
 	process.env = savedEnv;
 	process.argv[1] = savedArgv!;
 });
@@ -238,13 +242,22 @@ describe("Native features through the SDK", () => {
 		expect(turn.skillCatalog).toContain("demo-skill");
 		expect(session.systemPrompt).not.toContain("demo-skill");
 		expect(turn.context).toContain("<delegation>");
-		// The banner is the TUI header (none over RPC), never a session entry. The only custom entry is the team name
-		// a top-level session records when it joins at start (`team/session/membership.ts` joinAtStart, design B36 O6).
-		const custom = session.sessionManager
-			.getEntries()
-			.flatMap((entry) => (entry.type === "custom" ? [entry.customType] : []));
-		// Session state, not banner or UI output: the team record and the MCP tool set a resume restores.
-		expect(custom.filter((type) => type !== TEAM_ENTRY && type !== RECENT_TOOLS_ENTRY)).toEqual([]);
+		// Only resume state and diagnostic stall records belong here. The banner stays in the TUI.
+		for (const entry of session.sessionManager.getEntries()) {
+			if (entry.type !== "custom" || entry.customType === TEAM_ENTRY || entry.customType === RECENT_TOOLS_ENTRY)
+				continue;
+			expect(entry.customType).toBe(STALL_ENTRY);
+			expect(entry.data).toEqual({
+				version: 1,
+				from: expect.any(Number),
+				at: expect.any(Number),
+				maxMs: expect.any(Number),
+				p99Ms: expect.any(Number),
+				during: expect.any(String),
+			});
+			expect((entry.data as { maxMs: number }).maxMs).toBeGreaterThanOrEqual(STALL_MS);
+		}
+		expect(turn.context).not.toContain(STALL_ENTRY);
 		expect((ui as { header?: unknown }).header).toBeUndefined();
 		expect((ui as { title?: string }).title).toBeUndefined();
 		// SessionStart hook output reaches the model once, as data.
@@ -258,7 +271,8 @@ describe("Native features through the SDK", () => {
 		expect(note(/^Octocode \d/)).toMatch(/Subagents: .*researcher/);
 		expect(note(/^Octocode \d/)).toMatch(/^Skills \([1-9]\d*\)$/m);
 		expect(note(/^Octocode \d/)).toMatch(/Hooks: (off|on)/);
-		await session.prompt("/harness hooks");
+		// Without `--cli`, a session with a screen opens the web settings instead.
+		await session.prompt("/harness hooks --cli");
 		expect(note(/^Hooks: /)).toMatch(/Hook files[\s\S]*settings\.json/);
 		const beforeRequests = turns.length;
 		// `/octocode` passes its arguments to the research CLI verbatim and never reaches the model; without a terminal the

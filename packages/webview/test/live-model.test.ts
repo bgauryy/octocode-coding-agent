@@ -144,7 +144,7 @@ describe("run phase and thinking", () => {
 		expect(
 			runPhase(session({ streaming: true, messages: [{ id: "u", role: "user", text: "go", complete: true }] })),
 		).toEqual({
-			kind: "thinking",
+			kind: "working",
 		});
 		expect(
 			runPhase(session({ streaming: true, messages: [{ id: "a", role: "assistant", text: "Hel", complete: false }] })),
@@ -378,4 +378,17 @@ describe("EventInterner", () => {
 		expect(spy).not.toHaveBeenCalled();
 		spy.mockRestore();
 	});
+});
+
+it("follows the latest typed block instead of the combined text", () => {
+	const phase = (content: NonNullable<ApplicationSnapshot["messages"][number]["content"]>, complete = false) =>
+		runPhase(
+			session({ streaming: true, messages: [{ id: "m", role: "assistant", text: "Checking", content, complete }] }),
+		).kind;
+	const summary = { type: "thinking", id: "b", text: "Checking" } as const;
+	expect(phase([summary])).toBe("thinking");
+	expect(phase([{ ...summary, redacted: true }])).toBe("working");
+	expect(phase([summary, { type: "text", id: "a", text: "" }])).toBe("working");
+	expect(phase([summary, { type: "text", id: "a", text: "5 seconds" }])).toBe("writing");
+	expect(phase([summary], true)).toBe("idle");
 });

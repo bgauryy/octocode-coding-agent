@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { processStartTime } from "../../src/octocode/shared/process.ts";
+import { readPsSnapshotWithRetry } from "../../src/octocode/shared/ps-snapshot.ts";
 import { refreshProcessTable } from "../../src/octocode/shared/process-table.ts";
 import type { Member } from "@octocodeai/octocode-contracts/team";
 import { Team } from "../../src/octocode/team/session.ts";
@@ -40,6 +41,14 @@ const other = (): Pick<Member, "pid" | "started"> => ({
 	pid: process.ppid,
 	...(processStartTime(process.ppid) ? { started: processStartTime(process.ppid)! } : {}),
 });
+
+// A missing process table deliberately keeps a live PID. Establish the real parent identity
+// before exercising the sweep, including when a previous asynchronous ps timed out under load.
+async function loadParentIdentity(): Promise<void> {
+	await readPsSnapshotWithRetry();
+	const table = await refreshProcessTable();
+	expect(table?.rows.get(process.ppid)?.started).toBeDefined();
+}
 
 const children: ChildProcess[] = [];
 afterEach(() => {
@@ -253,7 +262,7 @@ describe("who counts as gone", () => {
 			store.save(member("reused", { pid: process.ppid, started: "1", updatedAt: Date.now() - 120_000 }));
 			store.save(member("real", { ...other() }));
 			// The sweep runs on a timer and never waits for `ps`: it judges from the shared process table, read off-thread.
-			await refreshProcessTable();
+			await loadParentIdentity();
 			store.sweep();
 			expect(store.names().sort()).toEqual(["real"]);
 			expect(store.list().map((each) => each.id)).toEqual(["real"]);
@@ -267,7 +276,7 @@ describe("who counts as gone", () => {
 		try {
 			// The table names another start for this pid: a misread table must not retire a peer that is still beating.
 			store.save(member("beating", { pid: process.ppid, started: "1" }));
-			await refreshProcessTable();
+			await loadParentIdentity();
 			store.sweep();
 			expect(store.names()).toEqual(["beating"]);
 			store.sweep(Date.now() + 120_000);

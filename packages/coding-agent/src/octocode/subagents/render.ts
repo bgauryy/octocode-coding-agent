@@ -1,3 +1,5 @@
+import { displayText } from "../render/display.ts";
+import { taskReport } from "./presentation.ts";
 import { childCacheLabel } from "./cache-monitor.ts";
 import { type Component, Container } from "@octocodeai/octocode-tui";
 import type { AgentToolResult, ToolRenderResultOptions } from "../../core/features/index.ts";
@@ -7,7 +9,7 @@ import { fencedParts } from "../shared/fence.ts";
 import { formatSpend, formatTokens, formatTokenUsage, toolCallCount } from "../shared/format.ts";
 import { shortPath } from "../../utils/display-path.ts";
 import { resultBlock, toolHeader } from "../render/tool.ts";
-import { addReply, contentText, emptyTotals } from "../shared/util.ts";
+import { addReply, emptyTotals } from "../shared/util.ts";
 import { modelLabel, withoutProvider } from "./model.ts";
 import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
 import { noticeText } from "./notices.ts";
@@ -24,7 +26,7 @@ import { agentState, headerOverride } from "./render-state.ts";
 import { backgroundSummary } from "./background-summary.ts";
 import type { RunDetails, ResultDetails } from "./run-types.ts";
 import { bodyLines, clip, linkPath, plural } from "../shared/text.ts";
-import { itemTitle, withItemTitles } from "../render/item-titles.ts";
+import { itemTitle, withItemTitlesIn } from "../render/item-titles.ts";
 import type { RenderContext } from "../render/types.ts";
 import { ReportView } from "../render/report.ts";
 import { displayReport } from "./report-display.ts";
@@ -230,15 +232,15 @@ export function renderAgentResult(
 	context: RenderContext,
 ): Component {
 	const details = result.details as RunDetails | undefined;
-	const raw = contentText(result.content);
+	const raw = displayText(result);
 	const fenced = fencedParts(raw);
-	const body = fenced ? [fenced.body, withItemTitles(fenced.footer, itemTitle)].filter(Boolean).join("\n\n") : raw;
+	const body = withItemTitlesIn(taskReport(raw, details) ?? raw, fenced?.footer ?? "", itemTitle);
 	const task = argsOf(context).task;
 	if (context.isError || !details) {
 		const [head = "", ...rest] = raw.split("\n");
 		const more = fenced ? body : rest.join("\n");
 		return resultBlock(theme, context, {
-			summary: head,
+			summary: context.isError && fenced ? "Failed" : head,
 			body: more,
 			prefaceLabel: "prompt",
 			preface: promptPreface(theme, task, more.trim() ? "Output" : undefined),

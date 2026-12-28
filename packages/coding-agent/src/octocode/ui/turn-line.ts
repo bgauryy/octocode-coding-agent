@@ -31,6 +31,9 @@ export const TURN_LINE_TYPE = "octocode-turn";
 /** A turn shorter than this, with no tool and no dropped nudge, is not worth a line. */
 const MIN_TURN_MS = 3_000;
 
+/** The footer shows the cached share: the line says it only below this, when it explains the cost (also `ui/turn_end.rs`). */
+const LOW_CACHE_PERCENT = 80;
+
 /** Waiting shorter than this is not worth a part of the line. */
 const MIN_WAITED_MS = 1_000;
 
@@ -51,7 +54,7 @@ function filesText(files: unknown): string {
 /**
  * `● Done 4m02s · waited 10m49s · 7 tools · 3 files · 3 agents · ≈$4.12 · cache 61%`, or undefined when the entry holds no usable
  * duration; the fallback text of a client that composes the line itself from the entry's `state`, `files` and counts (the
- * terminal UI, `ui/turn_end.rs`). An entry with no `state` keeps the older `✻ Worked …` form. A part that is zero or unknown is left out.
+ * terminal UI, `ui/turn_end.rs`). An entry with no `state` keeps the older `✻ Worked …` form. A part that is zero or unknown is left out, and so is a high cached share.
  * `waited` is the job's time with no run of its own; `2 items still open` closes a job that stopped with items ongoing.
  */
 export function turnLineText(data: unknown): string | undefined {
@@ -71,7 +74,7 @@ export function turnLineText(data: unknown): string | undefined {
 		filesText(data.files),
 		agents ? `${agents} agent${agents === 1 ? "" : "s"}` : "",
 		cost === "cost n/a" ? "" : cost,
-		cache ? `cache ${cache}%` : "",
+		cache && cache < LOW_CACHE_PERCENT ? `cache ${cache}%` : "",
 		dropped ? `${dropped} nudge${dropped === 1 ? "" : "s"} dropped` : "",
 		open ? `${open} item${open === 1 ? "" : "s"} still open` : "",
 	];

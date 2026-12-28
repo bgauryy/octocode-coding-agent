@@ -176,7 +176,17 @@ describe("orphaned worktrees at session start", () => {
 	it("saves what it can under the actual ref name and warns about a worktree it had to keep", async () => {
 		const dir = repo();
 		const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-		git(dir, "update-ref", "refs/octocode/orphan-7", "HEAD");
+		// An earlier result nobody merged: its ref survives, so the name is taken. (A ref already inside HEAD is pruned and
+		// its name is free again.)
+		const main = git(dir, "rev-parse", "--abbrev-ref", "HEAD");
+		git(dir, "checkout", "-q", "-b", "unmerged-result");
+		fs.writeFileSync(path.join(dir, "unmerged.txt"), "earlier work\n");
+		git(dir, "add", "unmerged.txt");
+		git(dir, "commit", "-q", "-m", "earlier result");
+		const earlier = git(dir, "rev-parse", "HEAD");
+		git(dir, "checkout", "-q", main);
+		git(dir, "branch", "-q", "-D", "unmerged-result");
+		git(dir, "update-ref", "refs/octocode/orphan-7", earlier);
 		const dead = spawnSync(process.execPath, ["-e", "0"]).pid;
 		const yes = async () => true;
 		const [saved, stuck] = [
@@ -194,6 +204,9 @@ describe("orphaned worktrees at session start", () => {
 		await vi.waitFor(() => expect(s.ctx.ui.notes.some((note) => note.type === "warning")).toBe(true));
 		const note = s.ctx.ui.notes.find((entry) => entry.type === "warning")!.message;
 		expect(note).toContain("orphan-7 (changes on refs/octocode/orphan-7-2)");
+		// The earlier result is never overwritten.
+		expect(git(dir, "rev-parse", "refs/octocode/orphan-7")).toBe(earlier);
+		expect(git(dir, "rev-parse", "refs/octocode/orphan-7-2")).not.toBe(earlier);
 		expect(note).toContain(`Kept orphaned subagent worktree stuck-7`);
 		expect(note).toContain(stuck.path);
 		expect(fs.existsSync(path.join(stuck.path, "stuck-7.txt"))).toBe(true);

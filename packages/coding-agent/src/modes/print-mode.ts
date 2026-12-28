@@ -110,6 +110,8 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 
 		unsubscribe?.();
 		unsubscribeBackpressure?.();
+		let announcedCooldownUntil = 0;
+		let announcedStall = false;
 		unsubscribe = session.subscribe((event) => {
 			if (mode === "json") writeEvent(event);
 			else if (event.type === "auto_retry_start") {
@@ -121,6 +123,18 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 				} else {
 					const why = reason.replace(/\s+/g, " ");
 					console.error(`Retrying in ${inSeconds}s (attempt ${attempt} of ${maxAttempts}): ${why}`);
+				}
+			} else if (event.type === "model_wait") {
+				if (event.cooldown && event.cooldown.until !== announcedCooldownUntil) {
+					announcedCooldownUntil = event.cooldown.until;
+					const waitSeconds = Math.max(1, Math.ceil((event.cooldown.until - Date.now()) / 1000));
+					console.error(`Provider ${event.cooldown.provider} rate-limited; waiting ${waitSeconds}s...`);
+				} else if (!event.cooldown && event.idleMs > 0 && !announcedStall) {
+					announcedStall = true;
+					console.error(`Model not answering for ${Math.round(event.idleMs / 1000)}s; still waiting...`);
+				} else if (event.idleMs === 0 && !event.cooldown) {
+					announcedStall = false;
+					announcedCooldownUntil = 0;
 				}
 			}
 		});
@@ -136,6 +150,8 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 		}
 
 		await rebindSession();
+		// Binding a resumed session can start its recovered input before the command-line prompts.
+		if (session.isStreaming) await session.settled();
 
 		// Any prompt that did not complete fails the run, in either mode; text mode also reports it on stderr. The verdict
 		// comes from the run's recorded outcome: the context cannot give it, since recovery removes failed attempts.
@@ -167,6 +183,7 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 			await session.settled();
 			if (session.lastRunOutcome?.warning) console.error(`Warning: ${session.lastRunOutcome.warning}`);
 			report(session.lastRunOutcome, mode === "text" && index < prompts.length - 1);
+			if (session.lastRunOutcome?.status === "failed" || session.lastRunOutcome?.status === "aborted") break;
 		}
 
 		if (mode === "text") {

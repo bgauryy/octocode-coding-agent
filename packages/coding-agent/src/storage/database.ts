@@ -13,7 +13,7 @@ import {
 } from "../../../db/src/api.ts";
 /** Waits (bounded) for queued database writes: call before `process.exit`, which skips the exit drain. */
 export { drainDbWriters } from "../../../db/src/api.ts";
-import { sameProcess } from "../octocode/shared/process.ts";
+import { mayStillRun } from "@octocodeai/octocode-common/process-identity";
 import { agentDbPath, checkedAgentDbPath, globalPaths, transcriptDbPath, workspaceDbDir } from "./state-paths.ts";
 
 /**
@@ -42,7 +42,7 @@ export const deferredSplit = (env: NodeJS.ProcessEnv = process.env): string | un
 
 /** The split's test for another session's process (`DatabaseLocations.split`): its pid with its recorded start time. */
 const split = (file: string) => ({
-	running: (pid: number, started: string | null) => sameProcess(pid, started),
+	running: mayStillRun,
 	deferred: (reason: string) => void splitDeferred.set(file, reason),
 });
 

@@ -73,6 +73,7 @@ function collectEnvironment() {
 			programVersion: env("TERM_PROGRAM_VERSION"),
 			colorterm: env("COLORTERM"),
 			tmux: hasTmuxSession(),
+			cmux: Boolean(process.env.CMUX_WORKSPACE_ID),
 			ssh: Boolean(process.env.SSH_CONNECTION || process.env.SSH_CLIENT || process.env.SSH_TTY),
 			ci: Boolean(process.env.CI),
 		},

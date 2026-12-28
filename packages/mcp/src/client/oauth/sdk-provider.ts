@@ -64,18 +64,11 @@ export async function createSdkOAuthProvider(
 			const stored = await provider.clientInformation();
 			if (stored) return stored;
 			document = provider.clientMetadataDocument?.(discovery?.authorizationServerMetadata);
-			if (!document) return undefined;
+			if (!document) throw new Error("Configure an OAuth client ID or a Client ID Metadata Document.");
 			if (!document.url) throw new Error("Invalid OAuth client metadata URL");
 			validateClientMetadataUrl(document.url);
-			// Host-selected documents are never persisted as a dynamic registration.
 			return { client_id: document.url };
 		},
-		saveClientInformation:
-			provider.saveClientInformation &&
-			(async (information) => {
-				check();
-				if (!document) await provider.saveClientInformation!(information);
-			}),
 		tokens: async () => {
 			check();
 			const tokens = await provider.tokens();

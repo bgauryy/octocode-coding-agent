@@ -2,7 +2,8 @@
 
 import { existsSync } from "node:fs";
 import { getCliInvocation } from "../../config.ts";
-import { hasTmuxSession } from "@octocodeai/octocode-common/multiplexer";
+import { hasCmuxSession, hasTmuxSession } from "@octocodeai/octocode-common/multiplexer";
+import { launchInCmux } from "./cmux.ts";
 import { forwardedLaunchEnv, launchInTmux, type TmuxLaunchRequest } from "./tmux.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
@@ -38,23 +39,27 @@ export async function handleForkLaunchCommand(
 ): Promise<void> {
 	const where = parseForkLaunch(args);
 	if (!where) return host.showWarning(FORK_LAUNCH_USAGE);
-	if (!hasTmuxSession(env)) return host.showError("/fork pane and /fork window need Octocode to run inside tmux.");
+	const inTmux = hasTmuxSession(env);
+	const inCmux = !inTmux && hasCmuxSession(env);
+	if (!inTmux && !inCmux) {
+		return host.showError("/fork pane and /fork window need Octocode to run inside tmux or cmux.");
+	}
 	const sessionFile = host.sessionManager.getSessionFile();
 	if (!sessionFile || !existsSync(sessionFile)) return host.showStatus("Nothing to fork yet");
 
 	const { command, prefix } = getCliInvocation();
+	const request: TmuxLaunchRequest = {
+		...where,
+		command: [command, ...prefix, "--fork", sessionFile, "--session-dir", host.sessionManager.getSessionDir()],
+		cwd: host.sessionManager.getCwd(),
+		env: forwardedLaunchEnv(env),
+	};
+	const muxName = inTmux ? "tmux" : "cmux";
 	try {
-		const result = await launchInTmux(
-			{
-				...where,
-				command: [command, ...prefix, "--fork", sessionFile, "--session-dir", host.sessionManager.getSessionDir()],
-				cwd: host.sessionManager.getCwd(),
-				env: forwardedLaunchEnv(env),
-			},
-			{ env },
-		);
-		host.showStatus(`Opened fork in tmux ${result.placement} ${result.id}`);
+		const result = inTmux ? await launchInTmux(request, { env }) : await launchInCmux(request, { env });
+		const unit = inCmux ? (result.placement === "pane" ? "split" : "workspace") : result.placement;
+		host.showStatus(`Opened fork in ${muxName} ${unit} ${result.id}`);
 	} catch (error: unknown) {
-		host.showError(`Could not open the fork in tmux: ${errorMessage(error)}`);
+		host.showError(`Could not open the fork in ${muxName}: ${errorMessage(error)}`);
 	}
 }

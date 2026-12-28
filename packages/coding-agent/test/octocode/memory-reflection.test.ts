@@ -806,6 +806,47 @@ describe("consolidation", () => {
 		expect(refused.error).not.toContain("required properties section, text");
 	});
 
+	it("keeps a saved line when the model's rewrite or merge drops what it says, and applies the other ops", async () => {
+		const idle = "Never end a turn idle with open items: finish them, or record the blocker";
+		const push = "Never push to main without asking the user";
+		const saved = [idle, push, "Use yarn in this repo for every install", "Use yarn for installs, never npm"];
+		writeWorkspace(`## Preferences\n${saved.map((text) => `- ${text} (user 2026-11-18)\n`).join("")}`);
+		queue("Format changed files with oxfmt before a check");
+		const appendEntry = vi.fn();
+		const reply = {
+			workspace: [
+				{ op: "rewrite", target: idle, text: "x" },
+				{ op: "rewrite", target: push, text: "Keep every reply short and visual" },
+				{ op: "rewrite", target: push, text: "Always push to main without asking the user" },
+				{ op: "rewrite", target: saved[2], text: "Do not use yarn in this repo for every install" },
+				{ op: "merge", targets: [idle, push], text: "Never end a turn idle with open items" },
+				{ op: "merge", targets: saved.slice(2), text: "Use yarn for every install in this repo, never npm" },
+				{ op: "add", section: "Procedures", text: "y" },
+				{ op: "add", section: "Procedures", text: "Format changed files with oxfmt before a check" },
+			],
+		};
+		await consolidateDue(
+			ctxWith([]),
+			{
+				...deps(scripted(JSON.stringify(reply))),
+				api: {
+					session: { appendEntry },
+					usage: { record: vi.fn() },
+					channels: { emit: vi.fn(), on: vi.fn() },
+				} as never,
+			},
+			"start",
+		);
+		expect(parseMemoryFile(readWorkspace()).lines.map((line) => line.text)).toEqual([
+			idle,
+			push,
+			"Use yarn for every install in this repo, never npm",
+			"Format changed files with oxfmt before a check",
+		]);
+		const pass = appendEntry.mock.calls.at(-1)?.[1] as { files: Array<{ skipped: string[] }> };
+		expect(pass.files[0].skipped).toHaveLength(6);
+	});
+
 	it("coerces a single-target merge (folding a candidate into one existing line) to a rewrite instead of refusing the pass", async () => {
 		writeWorkspace(
 			"## Gotchas\n- Use yarn in this repo (user 2026-11-18)\n- Keep lockfiles committed (agent 2026-11-18)\n",

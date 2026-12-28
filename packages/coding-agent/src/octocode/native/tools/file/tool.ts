@@ -38,7 +38,7 @@ export { projectEditHunk } from "../../../files/tool/patch-projection.ts";
  * tools, that changed on disk since then must be read again before a write or delete; an edit re-validates each oldText
  * against the current content and applies when each still matches exactly once, also for a file never read (the match proves the content is known). A file whose earlier read left the
  * context (compaction, a branch switch, a rewind that restored it) must be read again before
- * it is changed, even if the disk did not move.
+ * it is overwritten, even if the disk did not move. A delete of a file the context does not show needs a checkpoint of it.
  *
  * Paths are checked against the workspace first: Octocode's own state folder (the Octocode home, holding trust
  * decisions, memory and sessions) and the curated MEMORY.md files (the `memory` tool's) are never changed, and a path

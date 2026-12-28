@@ -21,6 +21,8 @@ export interface PermissionRequest {
 	action?: ActionClass;
 	/** Other classes the same call is, each of which must also be allowed (an upload from outside the workspace is browser control and an outside upload): one prompt names them all, and no session grant answers it. */
 	also?: readonly ActionClass[];
+	/** Every class the call's command and its places add, also those the mode allows: `also` holds the ones that ask, and a reason is judged by all of them. */
+	targetClasses?: readonly ActionClass[];
 	/** Reasons that can apply to this call. A reason only tightens: it never loosens the effect's own rule. In full none asks, but each is recorded. */
 	reasons?: readonly AskReason[];
 	/** A verb and the action: "Run this command?". */

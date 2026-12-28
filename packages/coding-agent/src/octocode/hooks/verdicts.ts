@@ -27,6 +27,17 @@ export function reducePermission(verdicts: readonly HookVerdict[]): HookVerdict 
 export const firstRewrite = (verdicts: readonly HookVerdict[]): HookVerdict | undefined =>
 	verdicts.find((verdict) => verdict.updatedInput);
 
+/** The `updatedToolOutput` the hooks agree on, or the note that they do not (the original result is then kept). */
+function toolOutputOf(verdicts: readonly HookVerdict[]): { replacement?: string; note?: string } {
+	const outputs = verdicts.flatMap((verdict) =>
+		verdict.updatedToolOutput === undefined ? [] : [verdict.updatedToolOutput],
+	);
+	if (outputs.length === 0) return {};
+	return outputs.some((output) => output !== outputs[0])
+		? { note: "Hooks returned different updatedToolOutput values; the original result is kept." }
+		: { replacement: outputs[0] };
+}
+
 /** Whether two hooks rewrote the same input differently (equal rewrites agree). */
 export function conflictingRewrites(verdicts: readonly HookVerdict[]): boolean {
 	const rewrites = verdicts.flatMap((verdict) => (verdict.updatedInput ? [JSON.stringify(verdict.updatedInput)] : []));
@@ -55,7 +66,8 @@ export function combineVerdicts(verdicts: readonly HookVerdict[], options: Combi
 		return { block: "Conflicting hook input rewrites; call not executed" };
 	const rewrite = firstRewrite(verdicts);
 	const block = joined(verdicts, (verdict) => verdict.block);
-	const context = joined(verdicts, (verdict) => verdict.context);
+	const toolOutput = toolOutputOf(verdicts);
+	const context = [joined(verdicts, (verdict) => verdict.context), toolOutput.note].filter(Boolean).join("\n\n");
 	const ask = joined(verdicts, (verdict) => verdict.ask);
 	const continueReason = joined(verdicts, (verdict) => verdict.continueReason);
 	return {
@@ -63,6 +75,7 @@ export function combineVerdicts(verdicts: readonly HookVerdict[], options: Combi
 		...(verdicts.some((verdict) => verdict.continueReason) ? { continueReason: capContext(continueReason) } : {}),
 		...(verdicts.some((verdict) => verdict.replaceResult) ? { replaceResult: true as const } : {}),
 		...(verdicts.some((verdict) => verdict.rejectNested) ? { rejectNested: true as const } : {}),
+		...(toolOutput.replacement === undefined ? {} : { updatedToolOutput: toolOutput.replacement }),
 		...(options.keepStop && verdicts.some((verdict) => verdict.stop) ? { stop: true as const } : {}),
 		...(verdicts.some((verdict) => verdict.cancelCompaction) ? { cancelCompaction: true as const } : {}),
 		...(block ? { block: capContext(block) } : {}),

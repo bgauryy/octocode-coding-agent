@@ -105,7 +105,7 @@ fn content_asset(block: &crate::protocol::ContentBlock) -> Option<&crate::protoc
     use crate::protocol::ContentBlock as Block;
     match block {
         Block::Text(block) => block.full.as_ref(),
-        Block::Thinking(block) => block.full.as_ref(),
+        Block::Thinking(block) if block.redacted != Some(true) => block.full.as_ref(),
         Block::Image(block) => Some(&block.asset),
         Block::Media(block) => block.asset.as_ref(),
         Block::Resource(block) => block.full.as_ref(),
@@ -259,6 +259,8 @@ pub enum TranscriptAction {
 /// How one thinking run shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThinkingView {
+    /// Last three wrapped lines of an active run.
+    Preview,
     /// One header row.
     Hidden,
     /// The header and the whole text.
@@ -347,9 +349,9 @@ pub struct TranscriptSlice {
     /// Ids of failed assistant messages that were sent again (they read `Retried after error:`): marked when a retry
     /// starts, unmarked when it is cancelled before it ran (`markRetriedAttempt`).
     pub retried: HashSet<String>,
-    /// Thinking runs the user showed (`false`) or hid (`true`) with a click, by message and run index
+    /// Thinking runs the user showed (`false`) or hid (`true`) with a click, by message and first visible block
     /// (`thinkingVisibilityOverrides`): a run's own choice wins over `hideThinkingBlock`; Ctrl+T clears them.
-    thinking_runs: HashMap<CellId, HashMap<usize, bool>>,
+    thinking_runs: HashMap<CellId, HashMap<String, bool>>,
     /// How long each thinking block took, timed by the reducer as messages stream.
     pub thinking_spans: super::thinking::ThinkingSpans,
     /// The notice cell a notice owner last wrote, while it is the transcript's last row: the owner's next notice
@@ -398,11 +400,61 @@ pub const MAX_LIVE_CELLS: usize = 2_000;
 /// Maximum evicted asset ids retained in `HistoryState.evicted`.
 const MAX_EVICTED_ASSETS: usize = 4_096;
 
+/// Which lines outlived what they speak of, walking the drawn cells in order. The host keeps a session's activities when a
+/// compaction (or a window onto a long session) drops the messages around them, so without this they pile up at the top.
+struct Endings {
+    /// Something a job's line can end was drawn since the last such line.
+    since: bool,
+    /// The messages these first cells belong to are not here: a compaction summary replaced them, or they are not loaded.
+    detached: bool,
+}
+
+impl Endings {
+    fn of(cells: &[Cell], more_messages: bool) -> Self {
+        let first = cells.iter().find_map(Cell::message);
+        Self {
+            since: false,
+            detached: more_messages
+                || first.is_some_and(|message| message.role == "compactionSummary"),
+        }
+    }
+
+    /// Whether the drawn `cell` is such a line. A job that drew nothing adds its line only to report a failure, a cancel
+    /// or open items, and not for messages that are not here. Of the host's other lines about those, a failure and a
+    /// notice stay.
+    fn orphans(&mut self, cell: &Cell) -> bool {
+        match &cell.body {
+            CellBody::Activity(activity) if activity.is_job_end() => {
+                !std::mem::take(&mut self.since) && (self.detached || activity.is_plain_job_end())
+            }
+            CellBody::Activity(activity) => {
+                self.detached
+                    && activity.source == crate::protocol::ActivitySource::Session
+                    && activity.outcome.as_deref() != Some("failed")
+                    && activity.custom_type() != Some("octocode-notice-line")
+            }
+            CellBody::Message(message) => {
+                self.detached = false;
+                self.since |= !message.is_blank();
+                false
+            }
+            CellBody::Tool(_) | CellBody::Error(_) => {
+                self.detached = false;
+                self.since = true;
+                false
+            }
+            _ => false,
+        }
+    }
+}
+
 /// What decides a cell's place in the visible list and the gaps around it; content that leaves it alone changes only
 /// the cell's own height.
 #[derive(Debug, PartialEq)]
 struct Shape {
     visible: bool,
+    /// What `Endings` reads: a reply without text yet, or a job's line that reports a plain success.
+    silent: bool,
     notice: bool,
     toggled: bool,
     repeat: Option<(String, String)>,
@@ -414,6 +466,11 @@ impl Shape {
     fn of(cell: &Cell) -> Self {
         Self {
             visible: cell.is_visible(),
+            silent: match &cell.body {
+                CellBody::Message(message) => message.is_blank(),
+                CellBody::Activity(activity) => activity.is_plain_job_end(),
+                _ => false,
+            },
             notice: cell.is_system_row(),
             toggled: cell.toggled,
             repeat: cell
@@ -437,7 +494,8 @@ impl TranscriptSlice {
     }
 
     /// Cells that draw something. A system row that repeats the one drawn just before it (hidden cells between them
-    /// do not count) is folded into that row, which shows the count (`repeat_count`).
+    /// do not count) is folded into that row, which shows the count (`repeat_count`). A line that outlived what it
+    /// speaks of is left out (`Endings`).
     pub fn visible(&self) -> impl Iterator<Item = &Cell> {
         self.visible_indices().map(|index| &self.cells[index])
     }
@@ -447,6 +505,7 @@ impl TranscriptSlice {
         let mut previous: Option<(&str, &str)> = None;
         let mut in_group = false;
         let mut in_batch = false;
+        let mut endings = Endings::of(&self.cells, self.history.more_messages);
         self.cells
             .iter()
             .enumerate()
@@ -454,6 +513,7 @@ impl TranscriptSlice {
                 if !cell.is_visible() {
                     return None;
                 }
+                let orphan = endings.orphans(cell);
                 let key = cell.repeat_key();
                 let repeat = key.is_some() && key == previous;
                 previous = key;
@@ -465,7 +525,7 @@ impl TranscriptSlice {
                 let batch = cell.batch_member();
                 let absorbed = batch && in_batch;
                 in_batch = batch;
-                (!repeat && !folded && !absorbed).then_some(index)
+                (!orphan && !repeat && !folded && !absorbed).then_some(index)
             })
     }
 
@@ -695,6 +755,14 @@ impl TranscriptSlice {
     }
 
     /// The shape of the transcript changed: views must rebuild what they derived from the cell list.
+    /// Whether older messages exist that are not loaded; it decides which lines are drawn above the first one.
+    pub fn set_more_messages(&mut self, more: bool) {
+        if self.history.more_messages != more {
+            self.history.more_messages = more;
+            self.restructure();
+        }
+    }
+
     fn restructure(&mut self) {
         self.structural_rev += 1;
         self.content_log.clear();
@@ -864,6 +932,26 @@ impl TranscriptSlice {
             .collect();
         for id in retired {
             self.remove(&id);
+        }
+    }
+
+    /// A run can end before the final assistant frame arrives. Only mutate base
+    /// replies: update_message refreshes their derived segment cells as well.
+    pub fn settle_incomplete_messages(
+        &mut self,
+        now: Instant,
+        aborted: bool,
+        outcome: Option<&crate::protocol::RunOutcome>,
+    ) {
+        let ids: Vec<_> = self.cells.iter().filter(|cell| {
+            matches!(&cell.id, CellId::Message(id) if super::segments::segment_call(id).is_none())
+                && cell.message().is_some_and(|m| m.role == "assistant" && !m.complete)
+        }).map(|cell| cell.id.clone()).collect();
+        for id in ids {
+            let _ = self.update_message(&id, now, |msg| -> Result<(), ()> {
+                super::thinking::finish_reply(msg, aborted, outcome);
+                Ok(())
+            });
         }
     }
 
@@ -1310,7 +1398,7 @@ impl TranscriptSlice {
         // Mark history as having earlier items and move `history_before` to the oldest remaining message id so
         // `earlier()` transparently reloads paged-out cells.
         self.has_more_before = true;
-        self.history.more_messages = true;
+        self.set_more_messages(true);
         if let Some(oldest_msg_id) = self.cells.iter().find_map(|c| match &c.body {
             CellBody::Message(m) if super::segments::segment_call(&m.id).is_none() => {
                 Some(m.id.clone())
@@ -1372,11 +1460,15 @@ impl TranscriptSlice {
         self.born.clear();
         // A cell the snapshot leaves as it was keeps its `rev`, so its cached layout stays valid.
         let mut old: HashMap<CellId, Cell> = HashMap::with_capacity(self.cells.len());
-        let mut locals: Vec<Cell> = Vec::new();
+        // Each local with how many wire cells stood before it, and those wire cells' ids in display order: where the
+        // local goes again once the snapshot has renumbered the wire.
+        let mut locals: Vec<(Cell, usize)> = Vec::new();
+        let mut wire_ids: Vec<CellId> = Vec::new();
         for cell in self.cells.drain(..) {
             if matches!(cell.id, CellId::Local(_)) {
-                locals.push(cell);
+                locals.push((cell, wire_ids.len()));
             } else {
+                wire_ids.push(cell.id.clone());
                 old.insert(cell.id.clone(), cell);
             }
         }
@@ -1390,7 +1482,11 @@ impl TranscriptSlice {
             .filter(|(_, _, body)| match body {
                 CellBody::Activity(activity) => {
                     (!drop_hidden_activities || activity.is_terminal_row())
-                        && !notice_repeated(locals.iter().rev().take(8), links, activity)
+                        && !notice_repeated(
+                            locals.iter().rev().take(8).map(|(cell, _)| cell),
+                            links,
+                            activity,
+                        )
                 }
                 _ => true,
             })
@@ -1409,8 +1505,8 @@ impl TranscriptSlice {
                 body,
             });
         }
-        self.cells.extend(locals);
         self.cells.sort_by_key(|cell| cell.key);
+        self.place_locals(locals, &wire_ids);
         self.reindex_from(0);
         self.rescan_shell_cards();
         self.segment_cells.clear();
@@ -1425,6 +1521,62 @@ impl TranscriptSlice {
         for reply in replies {
             self.sync_segments(&reply);
         }
+    }
+
+    /// Puts the local cells back among the new wire cells in `self.cells` (sorted). A snapshot renumbers the wire, so a
+    /// local keeps its place by what it followed, not by its old key: it goes right after the nearest wire cell that stood
+    /// before it and is still there (taking that cell's key, so it stays there as cells come and go), or, when every one
+    /// of those is gone (compacted away) but others remain, right before the first remaining old cell: it is older than
+    /// all that is left. A local with no wire cell before it, or with no old wire cell left, keeps its key. `locals`
+    /// hold each cell's count of wire cells before it, in display order; `wire_ids` the old wire cells' ids in order.
+    fn place_locals(&mut self, locals: Vec<(Cell, usize)>, wire_ids: &[CellId]) {
+        if locals.is_empty() {
+            return;
+        }
+        let at: HashMap<&CellId, usize> = self
+            .cells
+            .iter()
+            .enumerate()
+            .map(|(index, cell)| (&cell.id, index))
+            .collect();
+        // For each old wire cell: the index (into `self.cells`) of the nearest one at or before it that is still there.
+        let mut nearest: Vec<Option<usize>> = Vec::with_capacity(wire_ids.len());
+        let mut last = None;
+        let mut first_left = None;
+        for id in wire_ids {
+            if let Some(&index) = at.get(id) {
+                last = Some(index);
+                first_left.get_or_insert(index);
+            }
+            nearest.push(last);
+        }
+        let mut after: HashMap<usize, Vec<Cell>> = HashMap::new();
+        let mut before: HashMap<usize, Vec<Cell>> = HashMap::new();
+        let mut kept: Vec<Cell> = Vec::new();
+        for (mut local, preceding) in locals {
+            let anchor = preceding.checked_sub(1).and_then(|last| nearest[last]);
+            match (anchor, first_left) {
+                (Some(index), _) => {
+                    local.key = self.cells[index].key;
+                    after.entry(index).or_default().push(local);
+                }
+                (None, Some(index)) if preceding > 0 => {
+                    local.key = self.cells[index].key;
+                    before.entry(index).or_default().push(local);
+                }
+                _ => kept.push(local),
+            }
+        }
+        let wire = std::mem::take(&mut self.cells);
+        self.cells = Vec::with_capacity(wire.len() + after.len() + before.len() + kept.len());
+        for (index, cell) in wire.into_iter().enumerate() {
+            self.cells.extend(before.remove(&index).unwrap_or_default());
+            self.cells.push(cell);
+            self.cells.extend(after.remove(&index).unwrap_or_default());
+        }
+        self.cells.extend(kept);
+        // Equal keys keep their order (the sort is stable): a local sits where it was put beside the cell it shares a key with.
+        self.cells.sort_by_key(|cell| cell.key);
     }
 
     /// Appends a local notice after the last cell.
@@ -1543,6 +1695,22 @@ impl TranscriptSlice {
         }
     }
 
+    /// When the reply already says Thinking or Writing, the border only needs the clock.
+    pub fn has_inline_progress(&self) -> bool {
+        let Some(cell) = self.streaming_reply() else {
+            return false;
+        };
+        let blocks = match self.segment_view(&cell.id) {
+            Some(view) => view.slice(),
+            None => cell
+                .message()
+                .and_then(|m| m.content.as_deref())
+                .unwrap_or_default(),
+        };
+        super::thinking::writing_in(true, blocks)
+            || super::thinking::active_run_in(true, blocks).is_some()
+    }
+
     /// The assistant message whose reply streams now: the newest message cell, when it is an incomplete assistant one.
     fn streaming_reply(&self) -> Option<&Cell> {
         self.cells
@@ -1645,30 +1813,66 @@ impl TranscriptSlice {
         }
     }
 
-    /// How thinking run `run` of message `id` shows: the run's own click choice (`Hidden` or `Full`), else the global
-    /// state. Hidden by the host's `hideThinkingBlock` as Ctrl+T flipped it; shown in full when Ctrl+T flipped a
-    /// hiding setting; otherwise automatic: every run, streaming or finished, folds to its
-    /// one-line header.
-    pub fn thinking_run_view(&self, id: &CellId, run: usize, host_hidden: bool) -> ThinkingView {
-        if let Some(hidden) = self.thinking_run_explicit(id, run) {
-            return if hidden {
-                ThinkingView::Hidden
-            } else {
-                ThinkingView::Full
-            };
+    /// The global preference controls automatic previews. A click overrides it
+    /// for this run only, including after the block finishes.
+    pub fn thinking_run_view(
+        &self,
+        id: &CellId,
+        run: usize,
+        host_hidden: bool,
+        active: bool,
+    ) -> ThinkingView {
+        match self.thinking_run_explicit(id, run) {
+            Some(true) => ThinkingView::Hidden,
+            Some(false) => ThinkingView::Full,
+            None if host_hidden != self.thinking_hidden => ThinkingView::Hidden,
+            None if active => ThinkingView::Preview,
+            None => ThinkingView::Hidden,
         }
-        if host_hidden != self.thinking_hidden {
-            ThinkingView::Hidden
-        } else if self.thinking_hidden {
-            ThinkingView::Full
-        } else {
-            ThinkingView::Hidden
-        }
+    }
+
+    fn active_thinking_run(&self, id: &CellId) -> Option<usize> {
+        let message = self.get(id)?.message()?;
+        let blocks = match self.segment_view(id) {
+            Some(view) if view.is_last => view.slice(),
+            Some(_) => return None,
+            None if super::segments::head_len(message).is_none() => message.content.as_deref()?,
+            None => return None,
+        };
+        super::thinking::active_run_in(!message.complete, blocks)
+    }
+
+    // Run positions shift when a preceding placeholder gains content. Preserve
+    // a choice only for the group whose first displayable block was clicked.
+    fn thinking_key(&self, id: &CellId, run: usize) -> String {
+        use crate::protocol::ContentBlock;
+        let blocks = self
+            .segment_view(id)
+            .map(|view| view.slice())
+            .or_else(|| self.get(id)?.message()?.content.as_deref())
+            .unwrap_or_default();
+        let key = blocks
+            .split(|b| !matches!(b, ContentBlock::Thinking(_)))
+            .filter_map(|group| {
+                group.iter().find_map(|block| match block {
+                    ContentBlock::Thinking(t)
+                        if t.redacted != Some(true) && !t.text.trim().is_empty() =>
+                    {
+                        Some(&t.id)
+                    }
+                    _ => None,
+                })
+            })
+            .nth(run);
+        key.map_or_else(|| format!("position:{run}"), |id| format!("block:{id}"))
     }
 
     /// The run's own click choice, `true` when it chose to hide.
     pub fn thinking_run_explicit(&self, id: &CellId, run: usize) -> Option<bool> {
-        self.thinking_runs.get(id)?.get(&run).copied()
+        self.thinking_runs
+            .get(id)?
+            .get(&self.thinking_key(id, run))
+            .copied()
     }
 
     /// Shows `text` for `ttl` from `now`.
@@ -1876,12 +2080,14 @@ pub fn reduce(store: &mut Store, action: TranscriptAction) -> Vec<Effect> {
                 &id,
                 run,
                 store.session.meta.settings.hide_thinking_block,
+                transcript.active_thinking_run(&id) == Some(run),
             );
+            let key = transcript.thinking_key(&id, run);
             transcript
                 .thinking_runs
                 .entry(id.clone())
                 .or_default()
-                .insert(run, view != ThinkingView::Hidden);
+                .insert(key, view != ThinkingView::Hidden);
             transcript.update(&id, |_| ());
         }
         TranscriptAction::ToggleCell(id) => {
@@ -2070,6 +2276,118 @@ mod tests {
             notice("x"),
         )]);
         assert_eq!(texts(&slice), vec!["local", "x"]);
+    }
+
+    fn wire(slice: &mut TranscriptSlice, items: &[(&str, u64)]) {
+        slice.replace_wire(
+            items
+                .iter()
+                .map(|(id, order)| (CellId::Message((*id).to_string()), Some(*order), notice(id)))
+                .collect(),
+        );
+    }
+
+    /// A snapshot that renumbers the wire (a compaction rewrites the host's transcript from 0) must not leave a local
+    /// notice below newer replies.
+    #[test]
+    fn a_local_notice_keeps_the_cell_it_followed_when_the_wire_is_renumbered() {
+        let mut slice = TranscriptSlice::default();
+        wire(
+            &mut slice,
+            &[("a", 0), ("b", 1), ("c", 2), ("d", 3), ("e", 4)],
+        );
+        slice.push_notice(NoticeLevel::Info, "after e");
+        wire(
+            &mut slice,
+            &[("a", 0), ("b", 1), ("c", 2), ("d", 3), ("e", 4), ("f", 5)],
+        );
+        assert_eq!(texts(&slice), vec!["a", "b", "c", "d", "e", "after e", "f"]);
+        // Renumbered: the same replies, now with lower orders.
+        wire(&mut slice, &[("d", 0), ("e", 1), ("f", 2), ("g", 3)]);
+        assert_eq!(texts(&slice), vec!["d", "e", "after e", "f", "g"]);
+    }
+
+    #[test]
+    fn a_local_notice_with_no_old_cell_left_keeps_its_place() {
+        let mut slice = TranscriptSlice::default();
+        wire(&mut slice, &[("a", 0), ("b", 1), ("c", 2), ("d", 3)]);
+        slice.push_notice(NoticeLevel::Info, "after d");
+        wire(&mut slice, &[("e", 0), ("f", 1)]);
+        assert_eq!(
+            texts(&slice),
+            vec!["e", "f", "after d"],
+            "no old cell is left: it keeps today's placement"
+        );
+    }
+
+    #[test]
+    fn a_local_notice_whose_cells_were_compacted_away_goes_before_the_first_one_left() {
+        let mut slice = TranscriptSlice::default();
+        wire(
+            &mut slice,
+            &[("a", 0), ("b", 1), ("c", 2), ("d", 3), ("e", 4)],
+        );
+        slice.push_notice(NoticeLevel::Info, "after e");
+        // `a`..`d` are summarised away; only `e` and new cells remain, renumbered from 0.
+        wire(&mut slice, &[("e", 0), ("f", 1), ("g", 2)]);
+        assert_eq!(texts(&slice), vec!["e", "after e", "f", "g"]);
+        let mut slice = TranscriptSlice::default();
+        wire(&mut slice, &[("a", 0), ("b", 1), ("c", 2)]);
+        slice.push_notice(NoticeLevel::Info, "after c");
+        wire(&mut slice, &[("a", 0), ("x", 1), ("y", 2)]);
+        assert_eq!(
+            texts(&slice),
+            vec!["a", "after c", "x", "y"],
+            "b and c are gone: the notice follows `a`"
+        );
+        let mut slice = TranscriptSlice::default();
+        wire(&mut slice, &[("a", 0), ("b", 1), ("c", 2)]);
+        slice.push_notice(NoticeLevel::Info, "after c");
+        wire(&mut slice, &[("x", 0), ("y", 1), ("a", 2)]);
+        assert_eq!(texts(&slice), vec!["x", "y", "a", "after c"]);
+    }
+
+    #[test]
+    fn locals_at_one_spot_keep_their_order_and_later_cells_land_after_them() {
+        let mut slice = TranscriptSlice::default();
+        wire(&mut slice, &[("a", 0), ("b", 1)]);
+        slice.push_notice(NoticeLevel::Info, "one");
+        slice.push_notice(NoticeLevel::Info, "two");
+        wire(&mut slice, &[("b", 0), ("c", 1)]);
+        assert_eq!(texts(&slice), vec!["b", "one", "two", "c"]);
+        slice.push_notice(NoticeLevel::Info, "three");
+        let key = slice.key_for_order(Some(2));
+        slice.upsert(CellId::Message("d".to_string()), key, notice("d"));
+        assert_eq!(texts(&slice), vec!["b", "one", "two", "c", "three", "d"]);
+    }
+
+    #[test]
+    fn a_notice_before_any_wire_cell_keeps_its_key_and_repeating_a_snapshot_changes_nothing() {
+        let mut slice = TranscriptSlice::default();
+        slice.push_notice(NoticeLevel::Info, "startup");
+        wire(&mut slice, &[("a", 0), ("b", 1)]);
+        slice.push_notice(NoticeLevel::Info, "after b");
+        wire(&mut slice, &[("a", 0), ("b", 1), ("c", 2)]);
+        let once = (
+            texts(&slice),
+            slice
+                .cells()
+                .iter()
+                .map(|cell| cell.key)
+                .collect::<Vec<_>>(),
+        );
+        wire(&mut slice, &[("a", 0), ("b", 1), ("c", 2)]);
+        let twice = (
+            texts(&slice),
+            slice
+                .cells()
+                .iter()
+                .map(|cell| cell.key)
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(once, twice);
+        // A notice with no wire cell before it keeps its own key, as it always did.
+        assert_eq!(once.0, vec!["a", "startup", "b", "after b", "c"]);
     }
 
     fn reply(id: &str, text: &str) -> CellBody {

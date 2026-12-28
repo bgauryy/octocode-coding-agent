@@ -128,6 +128,25 @@ describe("tool displays", () => {
 		});
 	});
 
+	it("does not repeat an Edit card's title as a verb, and keeps every other verb", () => {
+		const head = (toolName: string, queries: Record<string, unknown>[]) =>
+			fileDisplay({ toolName, args: { queries }, status: "running" });
+		const edit = (path: string) => ({ path, edits: [{}] });
+		expect(head("edit", [edit("a.ts")])).toMatchObject({
+			title: "Edit",
+			summary: "a.ts",
+			meta: ["1 edit"],
+			locations: [{ path: "a.ts" }],
+		});
+		expect(head("edit", [edit("a.ts"), edit("b.ts")])).toMatchObject({
+			summary: "2 changes",
+			subjects: ["a.ts · 1 edit", "b.ts · 1 edit"],
+		});
+		expect(head("edit", [{ ...edit("a.ts"), movePath: "b.ts" }]).summary).toBe("a.ts → b.ts");
+		expect(head("edit", [{ type: "delete", path: "a.ts" }]).summary).toBe("delete a.ts");
+		expect(head("file", [{ type: "edit", ...edit("a.ts") }]).summary).toBe("edit a.ts");
+	});
+
 	it("shows file changes as per-file diffs and failed changes as a list", () => {
 		const diff = "--- a.ts\n+++ a.ts\n@@ -1 +1 @@\n-old\n+new\n+more";
 		const display = fileDisplay({

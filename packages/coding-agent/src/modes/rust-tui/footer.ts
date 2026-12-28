@@ -57,6 +57,9 @@ function boundCounts(state: Record<string, unknown>): void {
 			if (typeof record[field] === "number") record[field] = whole(record[field], max);
 	}
 	if (typeof state.compactions === "number") state.compactions = whole(state.compactions, U32_MAX);
+	// `SessionTally.state(cwd)` names the one changed file; the wire carries counts only.
+	if (typeof state.changes === "object" && state.changes !== null)
+		delete (state.changes as Record<string, unknown>).only;
 	if (Array.isArray(state.live)) {
 		for (const item of state.live) {
 			if (typeof item === "object" && item !== null) {

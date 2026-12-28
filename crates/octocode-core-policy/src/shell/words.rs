@@ -32,10 +32,19 @@ fn shifted(c: char) -> char {
     char::from_u32((HIDDEN_BASE + c as u32) & 0xffff).unwrap_or(c)
 }
 
-/// Whitespace and operators shifted into the private-use block so a quoted string stays one word.
+/// A `~` that was quoted or escaped: a file name, not the home folder.
+pub(crate) const LITERAL_TILDE: char = '\u{e07e}';
+
+/// Whitespace, operators and `~` shifted into the private-use block so a quoted string stays one plain word.
 pub(crate) fn hide(text: &str) -> String {
     text.chars()
-        .map(|c| if is_operator(c) { shifted(c) } else { c })
+        .map(|c| {
+            if is_operator(c) || c == '~' {
+                shifted(c)
+            } else {
+                c
+            }
+        })
         .collect()
 }
 
@@ -291,9 +300,9 @@ fn mask_at(command: &str, bodies: &mut Vec<String>, depth: usize) -> String {
                 if !done.literal {
                     let body = bodies.get(done.index).cloned().unwrap_or_default();
                     for inner in substitutions_in(&body) {
-                        out.push(';');
+                        out.push('(');
                         out.push_str(&mask_at(&inner, bodies, depth + 1));
-                        out.push(';');
+                        out.push(')');
                     }
                 }
             }
@@ -366,9 +375,9 @@ fn mask_at(command: &str, bodies: &mut Vec<String>, depth: usize) -> String {
             let hidden = hide(&body);
             out.push_str(&if hidden.is_empty() { hide(" ") } else { hidden });
             for inner in substitutions {
-                out.push(';');
+                out.push('(');
                 out.push_str(&mask_at(&inner, bodies, depth + 1));
-                out.push(';');
+                out.push(')');
             }
             index = cursor + 1;
             continue;
@@ -402,8 +411,7 @@ fn set_body(bodies: &mut Vec<String>, index: usize, text: String) {
     bodies[index] = text;
 }
 
-static SEPARATOR: LazyLock<Regex> =
-    LazyLock::new(|| static_regex(r"\|\||&&|[;&|\n()`]|\$\("));
+static SEPARATOR: LazyLock<Regex> = LazyLock::new(|| static_regex(r"\|\||&&|[;&|\n()`]|\$\("));
 
 #[cfg(test)]
 pub(crate) fn touch_static_regexes() {
@@ -412,15 +420,131 @@ pub(crate) fn touch_static_regexes() {
 
 /// `text.split(SEPARATOR)` with the separators kept: parts at even indexes, separators at odd ones.
 pub(crate) fn split_separators(text: &str) -> Vec<String> {
+    split_at_separators(text, |_, _| true)
+}
+
+/// `split_separators` with redirections left whole: the `&` of `2>&1` and the `|` of `>|` separate nothing.
+pub(crate) fn split_commands(text: &str) -> Vec<String> {
+    split_at_separators(text, |before, separator| match separator {
+        "&" => !before.ends_with(['>', '<']),
+        "|" => !before.ends_with('>'),
+        _ => true,
+    })
+}
+
+fn split_at_separators(text: &str, separates: impl Fn(&str, &str) -> bool) -> Vec<String> {
     let mut parts = Vec::new();
     let mut last = 0;
     for found in SEPARATOR.find_iter(text) {
+        if !separates(&text[..found.start()], found.as_str()) {
+            continue;
+        }
         parts.push(text[last..found.start()].to_owned());
         parts.push(found.as_str().to_owned());
         last = found.end();
     }
     parts.push(text[last..].to_owned());
     parts
+}
+
+/// The most words one brace expansion is read as, and the longest word read for one; past either it stays as written.
+const MAX_BRACE_WORDS: usize = 64;
+const MAX_BRACE_TEXT: usize = 1024;
+
+/// The first `{a,b}` of `text`: where it starts and ends, and its alternatives.
+fn first_brace(text: &str) -> Option<(usize, usize, Vec<&str>)> {
+    let starts = text
+        .char_indices()
+        .filter(|(at, c)| *c == '{' && !text[..*at].ends_with(['$', shifted('$')]));
+    for (start, _) in starts {
+        let mut depth = 0usize;
+        let mut from = start + 1;
+        let mut words = Vec::new();
+        for (offset, c) in text[start..].char_indices() {
+            let at = start + offset;
+            match c {
+                '{' => depth += 1,
+                ',' if depth == 1 => {
+                    words.push(&text[from..at]);
+                    from = at + 1;
+                }
+                '}' if depth == 1 => {
+                    if words.is_empty() {
+                        break;
+                    }
+                    words.push(&text[from..at]);
+                    return Some((start, at + 1, words));
+                }
+                '}' => depth -= 1,
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// The words bash makes of the comma braces in `text` (`~/{a,b}` is `~/a ~/b`).
+pub(crate) fn expand_braces(text: &str) -> Vec<String> {
+    if text.len() > MAX_BRACE_TEXT {
+        return vec![text.to_owned()];
+    }
+    let mut pending = vec![text.to_owned()];
+    let mut done = Vec::new();
+    while let Some(next) = pending.pop() {
+        let Some((start, end, words)) = first_brace(&next) else {
+            done.push(next);
+            continue;
+        };
+        if pending.len() + done.len() + words.len() > MAX_BRACE_WORDS {
+            return vec![text.to_owned()];
+        }
+        for word in words.iter().rev() {
+            pending.push(format!("{}{word}{}", &next[..start], &next[end..]));
+        }
+    }
+    done
+}
+
+/// The words of one masked simple command, and apart from them its redirections wherever they stand: an operator
+/// without its descriptor (`>`, `>>`, `<`, `<<<`) and then its target, or the word of a heredoc. A copied or closed
+/// descriptor (`2>&1`, `<&-`) is neither.
+pub(crate) fn split_redirects(part: &str) -> (Vec<String>, Vec<String>) {
+    let mut argv = Vec::new();
+    let mut redirects: Vec<String> = Vec::new();
+    let mut pending: Option<(&str, bool)> = None;
+    for token in part.split(js_space).filter(|token| !token.is_empty()) {
+        if token.starts_with('\u{2}') {
+            redirects.push(token.to_owned());
+            continue;
+        }
+        let mut rest = token;
+        while !rest.is_empty() {
+            let operator = rest.find(['<', '>']);
+            let word = &rest[..operator.unwrap_or(rest.len())];
+            if let Some((name, copies)) = pending.take().filter(|_| !word.is_empty()) {
+                let descriptor = word.chars().all(|c| c.is_ascii_digit() || c == '-');
+                if !(copies && descriptor) {
+                    redirects.extend([name.to_owned(), word.to_owned()]);
+                }
+            } else if !word.is_empty()
+                && (operator.is_none() || !word.chars().all(|c| c.is_ascii_digit()))
+            {
+                argv.push(word.to_owned());
+            }
+            let Some(at) = operator else {
+                break;
+            };
+            let after = rest[at..].trim_start_matches(['<', '>']);
+            let signs = &rest[at..rest.len() - after.len()];
+            let name = match signs {
+                "<<<" | ">>" | ">" => signs,
+                _ => "<",
+            };
+            pending = Some((name, after.starts_with('&')));
+            rest = after.trim_start_matches(['&', '|']);
+        }
+    }
+    (argv, redirects)
 }
 
 /// The part of a word after its last `/`.

@@ -97,8 +97,8 @@ pub(crate) async fn stream_assistant(
     let mut started = false;
     // The message's text and thinking deltas go through the host's lane: the host said so when it started the message.
     let mut lane_message = false;
-    // When a delta last crossed as an event: the host's wait watch and replay guard read those (`LANE_CROSSING`).
-    let mut crossed: Option<Instant> = None;
+    // Whether a non-blank delta has crossed + when any delta last crossed (`LANE_CROSSING`).
+    let mut crossed: (bool, Option<Instant>) = (false, None);
     // Deltas the lane took since the last update that crossed: the host forwarded each, and drops those entries.
     let mut lane_skipped: u64 = 0;
     let mut responded = false;
@@ -224,7 +224,7 @@ const LANE_CROSSING: Duration = Duration::from_millis(250);
 
 /// Whether this delta may go to the lane: the first non-blank text delta, and one in every [`LANE_CROSSING`], cross to
 /// the host as events (`crossed` records when).
-fn lane_due(crossed: &mut Option<Instant>, event: &Value) -> bool {
+fn lane_due(crossed: &mut (bool, Option<Instant>), event: &Value) -> bool {
     let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
     if !matches!(kind, "text_delta" | "thinking_delta") {
         return true;
@@ -233,12 +233,16 @@ fn lane_due(crossed: &mut Option<Instant>, event: &Value) -> bool {
         .get("delta")
         .and_then(Value::as_str)
         .is_none_or(|delta| delta.trim().is_empty());
-    let due = match crossed {
-        None => !blank,
-        Some(at) => at.elapsed() >= LANE_CROSSING,
-    };
-    if due {
-        *crossed = Some(Instant::now());
+    let (seen_non_blank, last_crossed) = crossed;
+    let first_non_blank = !*seen_non_blank && !blank;
+    let periodic = last_crossed.is_some_and(|at| at.elapsed() >= LANE_CROSSING);
+    let first_blank_heartbeat = last_crossed.is_none() && blank;
+    let due = first_non_blank || periodic;
+    if first_non_blank {
+        *seen_non_blank = true;
+    }
+    if due || first_blank_heartbeat {
+        *last_crossed = Some(Instant::now());
     }
     !due
 }

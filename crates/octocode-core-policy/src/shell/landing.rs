@@ -69,8 +69,7 @@ static COMMITISH: LazyLock<Regex> = LazyLock::new(|| {
     static_regex(r"^(?:(?:HEAD|@)(?:[~^]\d*|@\{.*\})|[0-9a-f]{7,40}|(?:ORIG|FETCH|MERGE)_HEAD)")
 });
 static SHORTS: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^-[a-zA-Z]+$"));
-static UPSTREAM_SHORT: LazyLock<Regex> =
-    LazyLock::new(|| static_regex(r"^-[a-zA-Z]*u$"));
+static UPSTREAM_SHORT: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^-[a-zA-Z]*u$"));
 
 fn is(re: &LazyLock<Regex>, text: &str) -> bool {
     re.is_match(text)
@@ -425,7 +424,7 @@ fn git_dirs(command: &Command, globals: &[Word], settings: &[String]) -> Option<
 }
 
 /// For each shell given no `-c`, in line order, the scripts it reads on standard input (`git_state.rs` reading).
-fn stdin_feeds(text: &str) -> Vec<Vec<String>> {
+pub(super) fn stdin_feeds(text: &str) -> Vec<Vec<String>> {
     let mut bodies = Vec::new();
     let parts = split_separators(&mask(text, &mut bodies));
     let mut feeds = Vec::new();

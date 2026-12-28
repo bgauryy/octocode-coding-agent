@@ -5,9 +5,9 @@ import { HOOK_LIFECYCLE_EVENTS, hookTopic } from "../../../src/octocode/events/h
 describe("the agent event catalog", () => {
 	it("gives every kind a label and a dedupe key, and lists the closed set", () => {
 		const lifecycle = HOOK_LIFECYCLE_EVENTS.map(hookTopic);
-		expect(EVENT_KINDS).toHaveLength(16 + lifecycle.length);
+		expect(EVENT_KINDS).toHaveLength(17 + lifecycle.length);
 		expect(EVENT_KINDS).toEqual(expect.arrayContaining(lifecycle));
-		expect(EVENT_KINDS).toEqual(expect.arrayContaining(["ticket.resolved", "ticket.rejected"]));
+		expect(EVENT_KINDS).toEqual(expect.arrayContaining(["ticket.resolved", "ticket.rejected", "qa.findings"]));
 		for (const kind of EVENT_KINDS) {
 			expect(typeof CATALOG[kind].label).toBe("function");
 			expect(typeof CATALOG[kind].key).toBe("function");

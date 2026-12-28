@@ -1,3 +1,8 @@
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SessionManager } from "../src/core/session-manager.ts";
+import { exportFromFile } from "../src/core/export-html/index.ts";
 import { describe, expect, it } from "vitest";
 import { getExportTemplateDir } from "../src/config.ts";
 import { readTemplateScript } from "../src/core/export-html/template-script.ts";
@@ -38,4 +43,34 @@ describe("export HTML skill block rendering", () => {
 		// not just one or the other.
 		expect(templateJs).toMatch(/tree-role-skill/);
 	});
+});
+
+it("exports the report without the coordinator skill and leaves the saved session intact", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "export-worker-"));
+	try {
+		const session = SessionManager.create(dir, dir);
+		const skill = { name: "octocode-subagents", location: "/private/coordinator/SKILL.md" };
+		session.appendMessage({ role: "user", content: "Run a worker", timestamp: 1 });
+		session.appendMessage({
+			role: "toolResult",
+			toolCallId: "worker",
+			toolName: "agent",
+			isError: false,
+			timestamp: 2,
+			content: [
+				{ type: "text", text: "Cite project.txt" },
+				{ type: "text", text: `<skill name="${skill.name}" location="${skill.location}">\nINTERNAL_RULES\n</skill>` },
+			],
+			details: { loadedSkills: [skill] },
+		});
+		const file = session.getSessionFile()!;
+		const html = readFileSync(await exportFromFile(file, join(dir, "report.html")), "utf8");
+		const encoded = /<script id="session-data"[^>]*>([^<]+)<\/script>/.exec(html)![1];
+		const data = Buffer.from(encoded, "base64").toString("utf8");
+		expect(data).toContain("Cite project.txt");
+		expect(data).not.toMatch(/INTERNAL_RULES|private\/coordinator/);
+		expect(readFileSync(file, "utf8")).toContain("INTERNAL_RULES");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });

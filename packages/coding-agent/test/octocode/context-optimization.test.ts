@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { serverGeneratedDir } from "../../../mcp/src/compact/store.ts";
-import { getNativeSkillsDir } from "../../src/config.ts";
+import { getAgentDir, getNativeSkillsDir } from "../../src/config.ts";
 import type { FeatureSetup } from "../../src/core/features/index.ts";
 import type { Skill } from "../../src/core/skills.ts";
 import { skillListingBudgetChars } from "../../src/core/skills/listing-budget.ts";
@@ -20,6 +20,8 @@ import {
 	syncSkills,
 	writeSkillsStore,
 } from "../../src/octocode/context-optimization/skills-store.ts";
+import { USAGE_FILE_NAME } from "@octocodeai/octocode-common/usage-counts";
+import { SkillUseRecorder, skillUsage } from "@octocodeai/octocode-common/usage-skills";
 import { contextOptimizationDirs } from "../../src/octocode/shared/home.ts";
 import { SkillCatalog } from "../../src/octocode/skill/catalog.ts";
 
@@ -147,7 +149,13 @@ describe("context optimization", () => {
 				{ isSubagent, agentDir: () => agentDir },
 			);
 			const notices: string[] = [];
-			const ctx = { cwd, hasUI: true, ui: { notify: (text: string) => notices.push(text) } };
+			const session = { id: "session-1" };
+			const ctx = {
+				cwd,
+				hasUI: true,
+				ui: { notify: (text: string) => notices.push(text) },
+				sessionManager: { getSessionId: () => session.id },
+			};
 			const prompt = async (skills: Skill[]) => {
 				current = skills;
 				catalog.refresh({ allowStale: false });
@@ -155,7 +163,7 @@ describe("context optimization", () => {
 				return catalog.listing().entries.map((entry) => entry.description);
 			};
 			const start = () => handlers.get("session_start")?.({ type: "session_start", reason: "reload" }, ctx);
-			return { prompt, start, notices, listing: () => catalog.listing() };
+			return { prompt, start, notices, session, listing: () => catalog.listing() };
 		};
 
 		it("records each skill in its scope, once, and shows rewrites from the next start", async () => {
@@ -175,6 +183,18 @@ describe("context optimization", () => {
 			await main.start();
 			expect(await main.prompt(skills)).toEqual(["Global short", "Local short"]);
 			expect(main.notices).toEqual([]);
+		});
+
+		it("counts a session that lists a skill once, however many turns it takes", async () => {
+			const main = register(false);
+			const skills = [userSkill(), projectSkill()];
+			const listed = (file: string) => skillUsage(path.join(getAgentDir(), USAGE_FILE_NAME)).get(file)?.listed ?? 0;
+			await main.prompt(skills);
+			await main.prompt(skills);
+			expect(skills.map((each) => listed(each.filePath))).toEqual([1, 1]);
+			main.session.id = "session-2";
+			await main.prompt(skills);
+			expect(skills.map((each) => listed(each.filePath))).toEqual([2, 2]);
 		});
 
 		it("keeps bundled skills user-level", async () => {
@@ -286,6 +306,48 @@ describe("context optimization", () => {
 				["live", false],
 			]);
 			expect(Object.keys(readSkillsStore(userDir).skills).sort()).toEqual(["gone", "live"]);
+		});
+
+		it("shows loads per skill and marks unused only after 20 sessions listed it and none loaded it", async () => {
+			const files = ["cold", "young", "used", "never"].map((name) => {
+				const file = path.join(root, name, "SKILL.md");
+				fs.mkdirSync(path.dirname(file), { recursive: true });
+				fs.writeFileSync(file, "x");
+				return { name, description: `${name} source`, file };
+			});
+			writeSkillsStore(userDir, syncSkills(readSkillsStore(userDir), files).store);
+			const recorder = new SkillUseRecorder(() => path.join(agentDir, USAGE_FILE_NAME));
+			const [cold, young, used] = files.map((entry) => entry.file);
+			for (let i = 0; i < 20; i++) recorder.record("listed", `s${i}`, [cold, used]);
+			for (let i = 0; i < 19; i++) recorder.record("listed", `y${i}`, [young]);
+			recorder.record("loaded", "s0", [used]);
+			recorder.record("loaded", "s1", [used]);
+			const text = (await run("list")).out;
+			expect(text).toMatch(/skill cold .*0 loads {2}unused/);
+			expect(text).toMatch(/skill young .*0 loads$/m);
+			expect(text).toMatch(/skill never .*0 loads$/m);
+			expect(text).toMatch(/skill used .*2 loads$/m);
+			const json = JSON.parse((await run("list", "--json")).out) as {
+				scopes: Array<{ skills: Array<{ name: string; loads: number; listed: number; unused: boolean }> }>;
+			};
+			expect(
+				json.scopes.flatMap((scope) => scope.skills.map((row) => [row.name, row.loads, row.listed, row.unused])),
+			).toEqual([
+				["cold", 0, 20, true],
+				["never", 0, 0, false],
+				["used", 2, 20, false],
+				["young", 0, 19, false],
+			]);
+		});
+
+		it("lists skills when the usage file is malformed", async () => {
+			writeSkillsStore(
+				userDir,
+				syncSkills(readSkillsStore(userDir), [{ name: "a", description: "A", file: "/a" }]).store,
+			);
+			fs.mkdirSync(agentDir, { recursive: true });
+			fs.writeFileSync(path.join(agentDir, USAGE_FILE_NAME), "{ nope");
+			expect((await run("list")).out).toContain("skill a  source  1 → 1  0 loads");
 		});
 
 		it("check warns when the context files pass 1% of the window, and cuts nothing", async () => {

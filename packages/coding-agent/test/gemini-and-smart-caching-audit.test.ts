@@ -241,12 +241,15 @@ describe("Gemini & smart-caching audit fixes (coding-agent)", () => {
 					role: "assistant",
 					provider: "vercel-ai-gateway",
 					api: "anthropic-messages",
-					model: "google/gemini-4-carbon",
+					model: "meta/llama-4",
 					usage: { input: 100, output: 10, cacheRead: 1000, cacheWrite: 0 },
 				},
 			});
 			const vercelPrepared = prepare(parseTranscript(vercelLines));
 			expect(cacheLifetimeMs(vercelPrepared, 0)).toBeUndefined();
+			// A Gemini upstream gets Gemini's implicit-cache default, not Anthropic's tier.
+			const geminiPrepared = prepare(parseTranscript(vercelLines.replace("meta/llama-4", "google/gemini-4-carbon")));
+			expect(cacheLifetimeMs(geminiPrepared, 0)).toBe(5 * 60_000);
 
 			const orLines = JSON.stringify({
 				type: "message",

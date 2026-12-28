@@ -365,6 +365,7 @@ impl StatusTracker {
     pub fn next(&mut self, event: &Value, shown: &Status, now: u64) -> Option<Value> {
         match str_at(event, "type")? {
             "compaction_start" => {
+                self.quiet = None;
                 self.compaction =
                     Some(json!({ "reason": event.get("reason").cloned().unwrap_or(Value::Null) }));
             }
@@ -388,6 +389,7 @@ impl StatusTracker {
             }
             "compaction_end" => self.compaction = None,
             "auto_retry_start" => {
+                self.quiet = None;
                 let attempt = int(event, "attempt");
                 let max = int(event, "maxAttempts");
                 let message = str_at(event, "errorMessage").unwrap_or("");

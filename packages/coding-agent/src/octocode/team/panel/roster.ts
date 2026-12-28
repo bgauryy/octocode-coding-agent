@@ -158,7 +158,10 @@ export function roster(
 	// children hang from the nearest agent that is still shown.
 	const goneIds = new Set(gone.map((entry) => entry.member.id));
 	const stale = new Map(
-		members.filter((member) => !liveIds.has(member.id) && !goneIds.has(member.id)).map((member) => [member.id, member]),
+		// The session itself is the tree root even if its heartbeat is stale.
+		members
+			.filter((member) => member.id !== selfId && !liveIds.has(member.id) && !goneIds.has(member.id))
+			.map((member) => [member.id, member]),
 	);
 	const reparented = (member: Member): Member => {
 		let parentId = member.parentId;

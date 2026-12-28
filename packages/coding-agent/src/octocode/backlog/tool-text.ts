@@ -9,8 +9,8 @@ export interface BacklogToolDetails {
 	total?: number;
 }
 
-/** The operations that change one item; `update` is the name calls stored before the tool was split carry. */
-const CHANGES = ["claim", "note", "done", "close", "edit", "update"];
+/** The operations that change one item. */
+const CHANGES = ["claim", "note", "done", "close", "edit"];
 
 /** The `⎿` line: `B12 → done · Title`, `Added B3 · todo · Title`, `3 items`. */
 export function backlogSummary(op: unknown, details: BacklogToolDetails, text: string): string {
@@ -41,10 +41,8 @@ export function backlogPrompt(subagent: boolean): {
 } {
 	return {
 		promptSnippet: renderPrompt("tools/backlog/snippet.md"),
-		description: "Item work; create/list: backlogPlan. Others' live claims: notes unless delegated. No deletion.",
-		ops: subagent
-			? "get: read; note: progress; step: finish a step"
-			: "get: read; claim: start; note: progress; step/done: finish; close: unneeded",
+		description: "Item work; create/list: backlogPlan.",
+		ops: subagent ? "get: read; note: progress; step: finish a step" : "step/done: finish; close: unneeded",
 		promptGuidelines: renderPrompt("tools/backlog/guidelines.md", { subagent }).split("\n"),
 	};
 }
@@ -63,6 +61,6 @@ export function backlogPlanPrompt(): {
 		promptSnippet: renderPrompt("tools/backlog-plan/snippet.md"),
 		description:
 			'add/edit use items: [{title, goal, why, parentId?, steps?}] or [{id, priority: "p0"-"p3"}]. list/stat filters (states, query, underEpic, touchingPaths, ofType) go top-level, never in items. Item work: backlog.',
-		ops: "add: propose items; edit: change fields; list: follow Next; stat: counts by state/priority/type",
+		ops: "add: propose; list: follow Next; stat: counts",
 	};
 }

@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { FeatureContext } from "../../core/features/index.ts";
 import { renderPrompt } from "../../core/prompt-template.ts";
-import { snapshotTree } from "../backlog/qa-baseline.ts";
+import { type ReportedTree, snapshotTree } from "../backlog/qa-baseline.ts";
 import { QA_VERDICTS, type QaRequest, type QaReview, type QaReviewer, type QaVerdictWord } from "../backlog/qa-gate.ts";
 import { smallModelLabel } from "./small-call.ts";
 import { spawnAgent } from "./spawn.ts";
@@ -64,28 +64,29 @@ export const QA_RESULT_SCHEMA = {
 };
 
 /**
- * What changed in the reported files since the item was claimed (`baseline`, a tree id), or against HEAD when none was
- * recorded or the tree cannot be read now; cut at `DIFF_BYTES`. `sinceClaim` says which range ran. The note says what the
- * text is when it is not the whole diff, and names files that changed since the claim but are not reported (other work in
- * the tree).
+ * What changed in the reported files from the claim (`baseline`, a tree id) to the completion (`reported`, or the tree
+ * as it is now), or against the commit checked out then when no baseline was recorded or no tree can be read; cut at
+ * `DIFF_BYTES`. `sinceClaim` says which range ran. The note says what the text is when it is not the whole diff, and
+ * names files that changed since the claim but are not reported (other work in the tree).
  */
 export async function diffOf(
 	cwd: string,
 	files: readonly string[],
 	baseline: string | undefined,
+	reported?: ReportedTree,
 ): Promise<{ diff: string; note: string; unreported: string; sinceClaim: boolean }> {
 	const none = { note: "", unreported: "", sinceClaim: false };
 	if (!files.length) return { diff: "(the completion names no files)", ...none };
 	try {
-		const now = baseline ? await snapshotTree(cwd) : undefined;
-		const sinceClaim = Boolean(baseline && now);
-		const range = baseline && now ? [baseline, now] : ["HEAD"];
+		const end = reported?.tree ?? (baseline ? await snapshotTree(cwd) : undefined);
+		const sinceClaim = Boolean(baseline && end);
+		const range = baseline && end ? [baseline, end] : [reported?.head ?? "HEAD", ...(reported ? [reported.tree] : [])];
 		const { stdout } = await run("git", ["-C", cwd, "diff", ...range, "--", ...files], {
 			maxBuffer: 16 * 1024 * 1024,
 		});
 		let unreported = "";
-		if (baseline && now) {
-			const all = await run("git", ["-C", cwd, "diff", "--name-only", baseline, now], { maxBuffer: 16 * 1024 * 1024 });
+		if (baseline && end) {
+			const all = await run("git", ["-C", cwd, "diff", "--name-only", baseline, end], { maxBuffer: 16 * 1024 * 1024 });
 			const others = all.stdout
 				.split("\n")
 				.filter(
@@ -103,7 +104,7 @@ export async function diffOf(
 		if (Buffer.byteLength(stdout) <= DIFF_BYTES) return { diff: stdout.trimEnd(), note: "", unreported, sinceClaim };
 		return {
 			diff: Buffer.from(stdout).subarray(0, DIFF_BYTES).toString("utf8"),
-			note: ` (cut at ${DIFF_BYTES / 1024} KB: read the rest with git diff)`,
+			note: ` (cut at ${DIFF_BYTES / 1024} KB: read the rest with git diff ${range.join(" ")})`,
 			unreported,
 			sinceClaim,
 		};
@@ -119,6 +120,9 @@ const spentOf = (cost: number | { total: number } | undefined): number =>
 const isVerdict = (value: unknown): value is (typeof QA_VERDICTS)[number] =>
 	typeof value === "string" && (QA_VERDICTS as readonly string[]).includes(value);
 
+/** Whether a review can start in this session: it runs only on a priced small model. */
+export const reviewerReady = (ctx: FeatureContext): boolean => smallModelLabel(ctx) !== undefined;
+
 /**
  * The QA reviewer: a read-only `reviewer` child on the small tier with the code-review skill, started through the
  * ordinary `agent` path (permissions, slots, cost counted in the session). The caller waits for its verdict. Whatever stops
@@ -130,7 +134,12 @@ export function qaReviewer(env: SpawnEnv, options: { timeoutMs?: number } = {}):
 	return async (request: QaRequest, ctx: FeatureContext, outer?: AbortSignal): Promise<QaReview> => {
 		const small = smallModelLabel(ctx);
 		if (!small) return { skipped: "no priced small model is connected" };
-		const { diff, note, unreported, sinceClaim } = await diffOf(ctx.cwd, request.files, request.baseline);
+		const { diff, note, unreported, sinceClaim } = await diffOf(
+			ctx.cwd,
+			request.files,
+			request.baseline,
+			request.reported,
+		);
 		const skill = request.pullRequest ? QA_PR_SKILL : QA_SKILL;
 		const task = renderPrompt("subagent/qa-review.md", {
 			ref: request.ref,
@@ -147,6 +156,7 @@ export function qaReviewer(env: SpawnEnv, options: { timeoutMs?: number } = {}):
 			cited: request.context?.cited,
 			diff,
 			diffNote: note,
+			tree: request.reported?.tree,
 			scope: sinceClaim
 				? "since the item was claimed"
 				: "against HEAD (no claim baseline: other agents' edits may be included)",

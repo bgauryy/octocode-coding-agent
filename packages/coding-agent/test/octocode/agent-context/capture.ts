@@ -130,7 +130,10 @@ export interface Fixture {
 	served: boolean;
 }
 
-export function fixture(served = false): Fixture {
+/** The id of a prepared child unless the caller asks for another. */
+export const CHILD_ID = "child-example";
+
+export function fixture(served = false, childId = CHILD_ID): Fixture {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "octocode-context-"));
 	const dir = (name: string) => {
 		const made = path.join(root, name);
@@ -141,7 +144,7 @@ export function fixture(served = false): Fixture {
 	const home = dir("home");
 	const agentDir = dir("agent");
 	const octocodeHome = dir("octocode-home");
-	const scratch = path.join(cwd, ".octocode", "agent", "temp", "agents", "child-example");
+	const scratch = path.join(cwd, ".octocode", "agent", "temp", "agents", childId);
 	fs.mkdirSync(scratch, { recursive: true });
 	fs.writeFileSync(path.join(cwd, "AGENTS.md"), PROJECT_INSTRUCTIONS);
 	fs.writeFileSync(path.join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: {} }));
@@ -455,16 +458,19 @@ export async function prepareChild(
 		settings,
 		parentSkills,
 		served = false,
+		id = CHILD_ID,
 	}: {
+		/** The child's id: the runtime pool keys its runs by it, so children run together need distinct ones. */
+		id?: string;
 		isolated?: boolean;
 		settings?: Record<string, unknown>;
 		parentSkills?: ParentSkillCatalog;
 		served?: boolean;
 	} = {},
 ): Promise<PreparedChild> {
-	const fx = fixture(served);
+	const fx = fixture(served, id);
 	try {
-		const worktree = isolated ? path.join(fx.root, "worktrees", "child-example") : undefined;
+		const worktree = isolated ? path.join(fx.root, "worktrees", id) : undefined;
 		if (worktree) {
 			fs.mkdirSync(worktree, { recursive: true });
 			fs.writeFileSync(path.join(worktree, "AGENTS.md"), PROJECT_INSTRUCTIONS);
@@ -503,7 +509,7 @@ export async function prepareChild(
 		const snapshotFile = path.join(fx.octocodeHome, "skills-snapshot.json");
 		fs.writeFileSync(snapshotFile, JSON.stringify(snapshot), { mode: 0o600 });
 		const identity: Identity = {
-			id: "child-example",
+			id,
 			role: profile?.name ?? GENERAL_PROFILE,
 			goal: parent.goal,
 			parentId: "parent-example",

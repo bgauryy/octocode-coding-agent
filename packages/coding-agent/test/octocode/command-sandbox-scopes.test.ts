@@ -74,7 +74,7 @@ function sandboxWith(answer: HostAnswer) {
 		asks,
 		sandbox,
 		async run(command: string) {
-			const launch = await sandbox.wrap({ shell: "/bin/sh", shellArgs: ["-c"], viaStdin: false, command, cwd: tmp() });
+			const launch = await sandbox.wrap({ shell: "/bin/sh", shellArgs: ["-c"], command, cwd: tmp() });
 			if (launch) launches.push(launch);
 			return launch;
 		},

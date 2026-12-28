@@ -21,6 +21,7 @@ import { reportSessionStartupWarnings } from "../../core/startup/session-warning
 import type { ApplicationHandle } from "../../core/application/handle.ts";
 import { KeybindingsManager } from "../../core/keybindings.ts";
 import { setItemClicksIntercepted } from "../../octocode/shared/item-ref.ts";
+import { warmCliHelp } from "../../octocode/cli/help.ts";
 import type { PendingUiRequests } from "../rpc/rpc-mode/ui-context.ts";
 import { setTheme as applyTheme } from "../../theme/theme.ts";
 import { HostCommandsFeed } from "./commands.ts";
@@ -132,6 +133,8 @@ export class Bridge {
 		this.rebindBeat();
 	}
 
+	/** Warnings and errors shown so far: a command that adds one gets no next-step hint. */
+	problems = 0;
 	private readonly size = new ClientSize();
 	private stopBeat: (() => void) | undefined;
 	private rebinding = false;
@@ -148,40 +151,32 @@ export class Bridge {
 	get columns(): number {
 		return this.size.columns;
 	}
-
 	get rows(): number {
 		return this.size.rows;
 	}
-
 	setSize(columns: number, rows: number): void {
 		this.size.set(columns, rows);
 	}
-
 	get session(): AgentSession {
 		return this.runtime.session;
 	}
-
 	get port(): ApplicationHandle {
 		return getApplicationPort(this.session);
 	}
-
 	/** The connection typed input and `app` commands run on; absent only while a rebind swaps it. */
 	get connection(): ApplicationConnection {
 		const connection = this.stream.current;
 		if (!connection) throw new Error("The session is being replaced; try again.");
 		return connection;
 	}
-
 	get ui(): ClientUi {
 		if (!this.clientUi) throw new Error("The terminal client is not bound yet.");
 		return this.clientUi;
 	}
-
 	/** The client has gone, or the bridge let it go: nothing more reaches it. */
 	get closed(): boolean {
 		return this.uiAbort.signal.aborted;
 	}
-
 	private write(frame: TerminalHostFrame): Promise<void> {
 		try {
 			assertHostFrame(frame);
@@ -192,14 +187,17 @@ export class Bridge {
 			return Promise.reject(error);
 		}
 	}
-
 	private sendOrThrow(frame: TerminalHostFrame): void {
 		assertHostFrame(frame);
 		this.sent.record(frame, this.runtime.cwd);
-		if (frame.type === "ui.request") this.asked.sent(frame.request);
+		if (frame.type === "ui.request") {
+			const { request } = frame;
+			this.asked.sent(request);
+			if (request.method === "notify" && (request.notifyType === "warning" || request.notifyType === "error"))
+				this.problems++;
+		}
 		this.tasks.track(this.client.send(frame));
 	}
-
 	send(frame: TerminalHostFrame): void {
 		if (this.closed) return;
 		try {
@@ -210,20 +208,16 @@ export class Bridge {
 			this.recovery.report("host frame", error);
 		}
 	}
-
 	notice(message: string, level: NoticeLevel = "info"): void {
 		recordNotice(message, level);
 		this.send(uiRequest({ method: "notify", message, notifyType: level }));
 	}
-
 	status(message: string): void {
 		this.send(statusRequest(message));
 	}
-
 	run(work: () => Promise<void>): void {
 		this.tasks.track(Promise.resolve().then(work));
 	}
-
 	/** A failure no handler expected: kept for the exit report and shown while the client runs. */
 	fault(error: unknown): void {
 		if (error instanceof TransportClosedError) return;
@@ -231,7 +225,6 @@ export class Bridge {
 		this.faults.push(error instanceof Error ? error : new Error(describeThrown(error).message));
 		this.recovery.report("bridge task", error);
 	}
-
 	settle(limitMs: number): Promise<void> {
 		return this.tasks.settle(limitMs);
 	}
@@ -245,6 +238,12 @@ export class Bridge {
 		this.greeted = true;
 		// Inside tmux, passthrough and the attached terminal come from tmux: `host.meta` goes again once they are known.
 		this.run(() => primeTmuxCaches().then(() => this.refreshMeta()));
+		// Populate `/octocode` subcommand completions asynchronously after greet instead of blocking startup on spawnSync.
+		this.run(() =>
+			warmCliHelp(this.uiAbort.signal).then((changed) => {
+				if (changed && !this.closed) this.commands.refresh(this.session);
+			}),
+		);
 	}
 
 	sendMeta(theme?: ClientTheme): void {

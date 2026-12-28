@@ -11,8 +11,8 @@ use std::sync::Arc;
 use super::paste::PasteStore;
 use super::undo::Snapshot;
 
-/// Most entries kept (`history.ts:7`).
-pub const HISTORY_LIMIT: usize = 5;
+/// Most entries kept in session prompt recall history.
+pub const HISTORY_LIMIT: usize = 100;
 
 /// A submitted prompt: its text (markers collapsed) and the paste text behind each marker.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -207,13 +207,13 @@ mod tests {
     }
 
     #[test]
-    fn keeps_five_entries() {
+    fn keeps_up_to_history_limit_entries() {
         let mut history = History::default();
-        for n in 0..8 {
+        for n in 0..(HISTORY_LIMIT + 5) {
             history.add(HistoryEntry::plain(format!("p{n}")));
         }
         assert_eq!(history.entries().len(), HISTORY_LIMIT);
-        assert_eq!(history.entries()[0].text, "p7");
+        assert_eq!(history.entries()[0].text, format!("p{}", HISTORY_LIMIT + 4));
     }
 
     #[test]

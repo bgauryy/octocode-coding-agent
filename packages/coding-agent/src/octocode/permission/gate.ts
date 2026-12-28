@@ -11,6 +11,7 @@ import type { Permission } from "./ask.ts";
 import type { AskReason } from "./mode.ts";
 import type { PermissionRequest, SourceGrant } from "./request.ts";
 import type { AllowedSource, CheckContext } from "./provenance/ignorable.ts";
+import { hitReasons, INSTRUCTION_WRITE_WHY } from "./provenance/arguments.ts";
 import { grantedSource, isGranted, sourceGrant } from "./provenance/grant.ts";
 import { credentialCheck } from "./credential-store.ts";
 import { args, callRequest, classify, reasonPurpose } from "./gate/classify.ts";
@@ -29,16 +30,22 @@ import { isChangeTool } from "../../core/tools/tool-names.ts";
 
 export type { GateVerdict };
 
+/** What a `powershell` command is beside `shell`: `shell.destructive`, or that and `shell.catastrophic`. */
+type PowershellDanger = "catastrophic" | "destructive" | false;
+
 /**
  * Whether a `powershell` command is `shell.destructive`: the helper flagged it, or could not parse it (no PowerShell, a
- * syntax error), which fails closed. A command it parsed cleanly and did not flag is an ordinary `shell` call.
+ * syntax error), which fails closed. A command it parsed cleanly and did not flag is an ordinary `shell` call. One the
+ * helper saw wipe a protected folder or a disk is `shell.catastrophic` too; an unparsed one is not, since `full` runs
+ * what only might be destructive.
  */
-export async function powershellDestructive(
+export async function powershellDanger(
 	command: string,
 	classifier: (command: string) => Promise<Classification> = classifyPowerShell,
-): Promise<boolean> {
+): Promise<PowershellDanger> {
 	const verdict = await classifier(command);
-	return !verdict.parsed || verdict.destructive !== undefined;
+	if (verdict.catastrophic) return "catastrophic";
+	return !verdict.parsed || verdict.destructive !== undefined ? "destructive" : false;
 }
 
 interface PermissionGateOptions {
@@ -51,8 +58,8 @@ interface PermissionGateOptions {
 			allowed?: AllowedSource,
 		): { why: string; agent?: string } | undefined;
 	};
-	/** Whether a PowerShell command is `shell.destructive`; the Windows helper's parse by default (replaceable in tests). */
-	powershell?: (command: string) => Promise<boolean>;
+	/** How dangerous a PowerShell command is; the Windows helper's parse by default (replaceable in tests). */
+	powershell?: (command: string) => Promise<PowershellDanger>;
 	/**
 	 * The request for a call whose class depends on the hosts it reaches or the arguments it carries (a browser MCP
 	 * navigation to a private address, an upload from outside `cwd`'s workspace), resolved before the call runs;
@@ -68,6 +75,15 @@ interface PermissionGateOptions {
 	replacement?: ReplacementOwner;
 	/** Where an early call's audit entries wait until the call is committed or discarded (`PermissionRequest.early`). */
 	early?: { park(toolCallId: string, record: () => void): void };
+	/** Told of each call the gate refused, with the text the model reads. It only observes. */
+	denied?: (denial: Denial, ctx: FeatureContext) => void;
+}
+
+interface Denial {
+	toolName: string;
+	toolCallId: string;
+	input: Record<string, unknown>;
+	reason: string;
 }
 
 /** What the steps of one call share: the call, and what the earlier steps worked out. */
@@ -91,7 +107,7 @@ const blockWith = (reason: string | undefined): Decision => ({ result: { block: 
 
 /** The `tool_call` gate: every call with an effect class (or a reason) reaches `Permission.check`, which applies the mode, records the call and asks when it must. A user's yes covers the call. */
 export function permissionGate(options: PermissionGateOptions) {
-	const { permission, provenance, powershell = powershellDestructive } = options;
+	const { permission, provenance, powershell = powershellDanger } = options;
 	// Text from a subagent the user allowed for this session is no provenance hit; the grant is revoked with the others.
 	const allowedSource = grantedSource(permission);
 	// A vendor credential store the user allowed for this session asks no more than Octocode's own (`credentialCheck`).
@@ -123,14 +139,22 @@ export function permissionGate(options: PermissionGateOptions) {
 		classify: async (state) => {
 			const { event, ctx, input } = state;
 			// PowerShell's grammar is parsed by the Windows helper (async); classify itself stays synchronous.
-			const forceDestructive =
+			const danger =
 				event.toolName === "bash" &&
 				input.type === "powershell" &&
 				(await powershell(optionalString(input.command) ?? ""));
 			const network = await options.network?.(event.toolName, input, ctx.cwd);
-			state.classified = network
+			const classified = network
 				? callRequest(network, event, ctx)
-				: classify(event, ctx, forceDestructive, options.annotations?.(event.toolName));
+				: classify(event, ctx, danger !== false, options.annotations?.(event.toolName));
+			state.classified =
+				classified && danger === "catastrophic"
+					? {
+							...classified,
+							also: [...(classified.also ?? []), "shell.catastrophic"],
+							targetClasses: ["shell.catastrophic"],
+						}
+					: classified;
 		},
 		landing: async (state) => {
 			state.request = options.protectedBranch
@@ -151,15 +175,18 @@ export function permissionGate(options: PermissionGateOptions) {
 			const credential = credentialCheck(event.toolName, input, state.ctx.cwd, granted);
 			// A step's ask the person already answered for the session (`askGrant`) asks no more.
 			const stepAsk = prior?.ask && !(prior.askGrant && granted(prior.askGrant)) ? prior : undefined;
+			// Outside text in an instruction file reaches every later session as instructions: it asks in `full` too.
+			const found = hit ? hitReasons(event.toolName, input, state.ctx.cwd) : [];
+			const instructions = found.includes("instruction.write") ? INSTRUCTION_WRITE_WHY : undefined;
 			const reasons: AskReason[] = [
-				...(hit ? (["provenance"] as const) : []),
+				...found,
 				// Outside text in a memory save (a `set`: `provenance/arguments.ts`) reaches every later session, a workspace
 				// note's title as a MEMORY.md line: it asks in `full` too, as a global or pinned save does.
 				...(hit && event.toolName === "memory" ? (["memory.wide"] as const) : []),
 				...(stepAsk ? [stepAsk.askReason ?? "hook.ask"] : []),
 				...(credential?.reasons ?? []),
 			];
-			const reason = [hit?.why, stepAsk?.ask, credential?.reason].filter(Boolean).join("\n");
+			const reason = [hit?.why, instructions, stepAsk?.ask, credential?.reason].filter(Boolean).join("\n");
 			const grant = hit?.agent ? sourceGrant(hit.agent) : (stepAsk?.askGrant ?? credential?.grant);
 			state.call =
 				reasons.length > 0
@@ -250,7 +277,7 @@ export function permissionGate(options: PermissionGateOptions) {
 		let active = true;
 		try {
 			const isActive = () => active;
-			return await runPermissionSteps(steps, {
+			const verdict = await runPermissionSteps(steps, {
 				event,
 				ctx,
 				input: event.input,
@@ -264,6 +291,14 @@ export function permissionGate(options: PermissionGateOptions) {
 					isActive,
 				),
 			});
+			if (verdict?.block && options.denied) {
+				const { toolName, toolCallId, input } = event;
+				const denial = { toolName, toolCallId, input, reason: verdict.reason ?? "" };
+				const report = () => options.denied?.(denial, ctx);
+				if (originalEvent.early && options.early) options.early.park(toolCallId, report);
+				else report();
+			}
+			return verdict;
 		} finally {
 			active = false;
 		}

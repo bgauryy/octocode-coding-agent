@@ -60,6 +60,8 @@ export interface VectorQueryOptions {
 	sessionIds?: ReadonlySet<string>;
 	summarySessionIds?: ReadonlySet<string>;
 	records?: boolean;
+	/** Only these stores. */
+	stores?: readonly Store[];
 	signal?: AbortSignal;
 }
 
@@ -80,7 +82,11 @@ export async function vectorHits(
 	const scope = {
 		workspace,
 		model: embedder.model,
-		...(options.records === false ? { stores: ["summary", "archive", "transcript"] } : {}),
+		...(options.stores
+			? { stores: options.stores }
+			: options.records === false
+				? { stores: ["summary", "archive", "transcript"] }
+				: {}),
 	};
 	try {
 		if (!recallVectors.hasVectors(sharedAgentDb().mirror.db, scope)) return [];

@@ -129,10 +129,11 @@ describe("the agent tool's goal", () => {
 			new RegExp(`^Background subagent ${id} \\(reviewer: ${GOAL}\\) finished \\(`),
 		);
 		expect(s.sent[0].message.details).toMatchObject({ id, goal: GOAL, profile: "reviewer" });
-		const shown = rendered(s.renderers.get("octocode-agent-result")(s.sent[0].message, { expanded: false }, theme));
-		expect(shown).toContain(`Agent(${id} · ${GOAL})`);
-		expect(shown.split("\n")[0]).not.toContain("reviewer");
-		expect(shown).toContain("Done · 1 tool call");
+		// The renderer describes the card as data; the terminal draws it from this.
+		const card = s.renderers.get("octocode-agent-result")(s.sent[0].message, { expanded: false }, theme);
+		expect(card).toMatchObject({ title: "Agent", summary: `${id} · ${GOAL}` });
+		expect(card.summary).not.toContain("reviewer");
+		expect(card.outcome.text).toContain("Done · 1 tool call");
 	});
 
 	it("names a live agent with a similar goal in the launch result, and nothing for an unrelated goal", async () => {

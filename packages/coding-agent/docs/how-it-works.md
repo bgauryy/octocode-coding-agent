@@ -45,6 +45,8 @@ flowchart TD
 
 A reply cut off at the output limit never runs its tool calls (their arguments may be incomplete): each gets an error result asking for smaller pieces, and three such turns in a row end the run. A plain-text reply cut off at the limit gets up to two automatic "continue exactly where you stopped" messages.
 
+A reply that ends normally with no text and no tool call (thinking alone counts as no text) is asked once more for an answer or a next step, when your own message is what it answers. If the next reply is empty too, the run ends as failed: the terminal shows a warning, and print, JSON and RPC runs report an error outcome. Nothing is retried when a timer, a finished job, a subagent's report or mail started or followed your last message (an agent may end such a turn quietly), while background work, a timer or a wake is still pending, when input is queued or a `Stop` hook already continued the run, after a failed, cut-off or stopped reply, or in a subagent, whose parent is told it ended without an answer. The request is a visible message added after the empty reply, so earlier history does not change.
+
 **Early start.** With `toolExecution.earlyStart` (default off) a call whose block has closed may start while the reply is still streaming, but only if it changes nothing, needs no approval in the current mode and matches no `PreToolUse` hook (a read-only tool or a trusted MCP read, such as an MCP tool whose server entry declares it read-only). If the reply then ends by error, abort or length limit, early calls are discarded.
 
 ### Permission gates
@@ -76,6 +78,7 @@ The closed list of event topics (`events/topics.ts`) includes:
 | `job.exit`                                   | A background `bash` job exited                               | sometimes           |
 | `time.due`, `check.result`, `machine.load`   | A `notify` timer, command or question check, load wait       | yes                 |
 | `item.ready`, `item.peer`, `qa.unavailable`  | Backlog changes you hold or wait on                          | yes, yes, sometimes |
+| `qa.findings`                                | A background review found a problem in finished work         | yes                 |
 | `monitor.alert`                              | A monitor rule tripped ([monitoring](monitoring.md))         | yes                 |
 | `hook.feedback`, `peer.notice`, `wake.retry` | A background hook, a peer note, a retry of a failed wake run | yes                 |
 | `ticket.resolved`, `ticket.rejected`         | A callback ticket settled                                    | sometimes           |
@@ -215,7 +218,7 @@ The section list, tiers and writers are one table: `octocode/native/prompts/sect
 Two things are not system sections:
 
 - **The skills listing** (`path: description` per skill) is the description of the `skill` tool, so it lives with the tool declarations; a skill's body loads only when the model calls `skill` (or you use `/skill:name`). Descriptions can be shortened with `octocode context`.
-- **Recalled memory and the backlog digest** arrive in history as hidden notices. Saved notes that match your prompt (a bounded, keyword-based recall, with a pinned-note allowance) are injected at prompt time and not repeated while still in context; a fresh session also gets a short backlog digest (items you hold, counts, the most urgent open titles). A subagent's task arrives in history as its first message.
+- **Recalled memory and the backlog digest** arrive in history. A prompt brings in no saved notes: those that match a backlog item end the reply to its claim, and are not repeated while still in context; the agent searches for others with the `memory` tool. A fresh session also gets, as a hidden notice, a short backlog digest (items you hold, counts, the most urgent open titles). A subagent's task arrives in history as its first message.
 
 Tool declarations are not all sent in full: see [Tool loadout](#tool-loadout).
 
@@ -232,7 +235,7 @@ Why something is in an agent's context, and the switch that removes it.
 | Skills               | The `skill` tool's description lists each skill's path and description; the body loads when the agent calls `skill` | `/harness` (per skill or harness); rewrite descriptions with `octocode context` ([skills](skills.md))                                       |
 | Hooks                | `hooks`: one line per event and matcher, never the command; plus hook output as context                             | `/settings enable` or `disable` `hook:<id>`; `disableAllHooks` ([hooks](hooks.md))                                                          |
 | Other harnesses      | Their MCP servers, skills, hooks and Claude Code's auto memory, merged into the rows above                          | `/settings enable` or `disable` `harness:<name>` for `claude`, `codex`, `cursor`, `pi`, `agents`, `mcp-json` (`--local` for one repository) |
-| Memory               | The `memory` section, plus a hidden notice with pinned notes and notes matching the user's prompt                   | `/memory`; Claude auto memory: `/harness` row `claude:memory`, off by default ([memory](memory.md))                                         |
+| Memory               | The `memory` section, plus notes matching a backlog item in the reply to its claim                                  | `memory.recall`, `/memory`; Claude auto memory: `/harness` row `claude:memory`, off by default ([memory](memory.md))                        |
 | Backlog digest       | A hidden notice with counts and the top open items                                                                  | The repository's backlog                                                                                                                    |
 | Child task           | The coordinator's brief, then `## You` and `## Report`                                                              | The `agent` call                                                                                                                            |
 

@@ -1,2 +1,2 @@
-- Explain consequential steps in order. Connect each goal to the tool's stated reason, the observed result, and the decision or correction that followed. Group repeated attempts and preserve the failure that changed the approach.
-- Cite exact paths, checks, exit codes or source IDs when available. Distinguish a tool returning from a verified outcome. If evidence is missing, say what remains unverified before repeating an action. Never infer a motive or invent an ID.
+- Tell consequential steps in order: goal, stated reason, observed result, decision that followed. Group retries; keep the failure that changed the approach.
+- Cite exact paths, commands, checks, exit codes or IDs. A tool returning is not a verified outcome: say what stays unverified. Never invent a motive or an ID.

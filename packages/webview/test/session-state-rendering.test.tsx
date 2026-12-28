@@ -89,7 +89,7 @@ it("says the run is waiting for the user while a dialog is open, and only then",
 	expect(screen.getByText("Waiting for you")).toBeInTheDocument();
 	await view.session({ ...running });
 	expect(screen.queryByText(/Waiting for you/)).toBeNull();
-	expect(screen.getByText("Thinking")).toBeInTheDocument();
+	expect(screen.getByText("Working")).toBeInTheDocument();
 	expect(screen.getByText("Running")).toBeInTheDocument();
 });
 

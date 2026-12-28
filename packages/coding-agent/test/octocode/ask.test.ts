@@ -1,62 +1,13 @@
-import { CURSOR_MARKER, visibleWidth } from "@octocodeai/octocode-tui";
+import type { Question, Reply } from "@octocodeai/octocode-contracts";
 import { describe, expect, it, vi } from "vitest";
-import { KeybindingsManager } from "../../src/core/keybindings.ts";
-import { showAskDialog } from "./ask-dialog-helper.ts";
 import { validateToolArguments } from "@octocodeai/octocode-ai";
+import { UIPromptTracker } from "../../src/core/features/runner/ui-prompt.ts";
+import { ask } from "../../src/octocode/ask/ask.ts";
+import { fromAskUser } from "../../src/octocode/ask/question.ts";
 import { formatAnswers, registerAskUser } from "../../src/octocode/native/tools/ask-user/tool.ts";
-import { promptTitle, withDialog } from "../../src/octocode/shared/locks.ts";
+import { withDialog } from "../../src/octocode/shared/locks.ts";
 import { fakeCtx, fakeHost, rendered, theme } from "./fake-host.ts";
 import type { AskQuestion, AskResult } from "../../src/octocode/ask/dialog/answers.ts";
-
-const KEY = {
-	enter: "\r",
-	escape: "\x1b",
-	tab: "\t",
-	shiftTab: "\x1b[Z",
-	up: "\x1b[A",
-	down: "\x1b[B",
-	right: "\x1b[C",
-	left: "\x1b[D",
-	space: " ",
-};
-const tui = { requestRender: () => undefined, terminal: { rows: 40, columns: 100 } };
-
-type Dialog = {
-	render(width: number): string[];
-	handleInput(data: string): void;
-	invalidate(): void;
-	dispose(): void;
-	focused: boolean;
-};
-
-/** Open the dialog in a fake TUI, feed it keys, and return the result plus the frames seen after each key. */
-async function drive(
-	questions: AskQuestion[],
-	keys: string[],
-	signal?: AbortSignal,
-	keybindings = new KeybindingsManager(),
-): Promise<{ result: AskResult; frames: string[] }> {
-	const frames: string[] = [];
-	const ctx = fakeCtx({
-		cwd: process.cwd(),
-		ui: {
-			custom: (factory) =>
-				new Promise((resolve) => {
-					const dialog = factory(tui, theme, keybindings, resolve) as Dialog;
-					dialog.focused = true;
-					expect(dialog.focused).toBe(true);
-					frames.push(dialog.render(80).join("\n"));
-					for (const key of keys) {
-						dialog.handleInput(key);
-						frames.push(dialog.render(80).join("\n"));
-					}
-					dialog.invalidate();
-				}),
-		},
-	});
-	const result = await showAskDialog(ctx, questions, signal);
-	return { result, frames };
-}
 
 const scope: AskQuestion = {
 	question: "Which scope?",
@@ -81,92 +32,23 @@ const extras: AskQuestion = {
 const { multiSelect: _multi, ...extrasArgs } = extras;
 
 describe("askUser", () => {
-	it("shows configured question navigation, toggles and cancel keys", async () => {
-		const keybindings = new KeybindingsManager({
-			"app.ask.next": "n",
-			"app.ask.previous": "p",
-			"app.ask.toggle": "x",
-			"tui.select.confirm": "y",
-			"tui.select.cancel": "q",
-		});
-		const { result, frames } = await drive(
-			[extras, scope],
-			["n", "p", "x", "5", "y", "y", "y"],
-			undefined,
-			keybindings,
-		);
-		expect(frames[0]).toContain("p/n questions");
-		expect(frames[0]).toContain("x/y toggle");
-		expect(frames[0]).toMatch(/q\s+cancel/);
-		expect(result.answers.map((answer) => answer.answer)).toEqual(["Docs", "Small (Recommended)"]);
-		keybindings.setUserBindings({ "app.ask.toggle": [], "tui.select.cancel": "q" });
-		const disabled = await drive([extras], ["q"], undefined, keybindings);
-		expect(disabled.frames[0]).toContain("unbound/enter toggle");
-		expect(disabled.result.cancelled).toBe(true);
-	});
-
-	it("uses configured navigation and confirmation keys", async () => {
-		const keybindings = new KeybindingsManager({ "tui.select.down": "j", "tui.select.confirm": "y" });
-		const { result, frames } = await drive([scope], [KEY.down, "j", "y"], undefined, keybindings);
-		expect(result.answers[0]?.answer).toBe("Large");
-		expect(frames[0]).toContain("up/j/1-9 move · y select");
-		expect(frames[0]).not.toContain("enter select");
-	});
-	it("rewraps on resize and strips terminal controls from question text", async () => {
-		const ctx = fakeCtx({
-			cwd: ".",
-			ui: {
-				custom: (factory) =>
-					new Promise((resolve) => {
-						const dialog = factory(tui, theme, new KeybindingsManager(), resolve) as Dialog;
-						const wide = dialog.render(80);
-						const narrow = dialog.render(12);
-						expect(narrow).not.toEqual(wide);
-						expect(narrow.every((line) => visibleWidth(line) <= 12)).toBe(true);
-						expect(narrow.join("\n")).not.toContain("\u001b]0;hidden");
-						dialog.handleInput(KEY.escape);
-					}),
-			},
-		});
-		await showAskDialog(ctx, [{ ...scope, question: "Which\u001b]0;hidden\u0007 scope?" }]);
-	});
-
-	it("titles its dialog with the question, the count first, for the working line and notifications", async () => {
-		const titles: Array<string | undefined> = [];
-		const ctx = fakeCtx({
-			cwd: ".",
-			ui: {
-				custom: async () => {
-					titles.push(promptTitle({ kind: "custom" }));
-					return [];
-				},
-			},
-		});
-		await showAskDialog(ctx, [scope]);
-		await showAskDialog(ctx, [scope, extras]);
+	it("titles its prompt with the question, the count first, for the working line and notifications", async () => {
+		const events: Array<Record<string, unknown>> = [];
+		const tracker = new UIPromptTracker(async (event) => void events.push(event as unknown as Record<string, unknown>));
+		const fake = fakeCtx({ cwd: ".", mode: "rpc" });
+		const hang = (_questions: Question[], opts?: { signal?: AbortSignal }) =>
+			new Promise<Reply[]>((resolve) => opts?.signal?.addEventListener("abort", () => resolve([])));
+		const ctx = { ...fake, ui: tracker.wrap({ ...fake.ui, ask: hang }) } as typeof fake;
+		const titles: unknown[] = [];
+		for (const questions of [fromAskUser([scope]), fromAskUser([scope, extrasArgs])]) {
+			const controller = new AbortController();
+			const pending = ask(ctx, questions, { signal: controller.signal });
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			titles.push(events.filter((e) => e.type === "ui_prompt_start").at(-1)?.title);
+			controller.abort();
+			await pending;
+		}
 		expect(titles).toEqual([scope.question, `2 questions: ${scope.question}`]);
-		expect(promptTitle({ kind: "custom" })).toBeUndefined();
-	});
-
-	it("redraws on a focus change, so the cursor marker follows focus", async () => {
-		const frames: string[] = [];
-		const ctx = fakeCtx({
-			cwd: ".",
-			ui: {
-				custom: (factory) =>
-					new Promise((resolve) => {
-						const dialog = factory(tui, theme, new KeybindingsManager(), resolve) as Dialog;
-						frames.push(dialog.render(80).join("\n"));
-						dialog.focused = true;
-						frames.push(dialog.render(80).join("\n"));
-						dialog.focused = false;
-						frames.push(dialog.render(80).join("\n"));
-						resolve([]);
-					}),
-			},
-		});
-		await showAskDialog(ctx, [{ question: "Your name?", header: "Name", options: [] }]);
-		expect(frames.map((frame) => frame.includes(CURSOR_MARKER))).toEqual([false, true, false]);
 	});
 
 	it("formats askUser answers and declines", () => {
@@ -196,158 +78,6 @@ describe("askUser", () => {
 			}),
 		).toBe('"Q?" → A, B + (typed) mine');
 	});
-
-	it("picks a single answer with the arrows and Enter, stopping at the ends", async () => {
-		const { result, frames } = await drive([scope], [KEY.down, KEY.up, KEY.up, KEY.down, KEY.enter]);
-		expect(result).toEqual({
-			cancelled: false,
-			answers: [{ question: "Which scope?", answer: "Large", custom: false }],
-		});
-		expect(frames[0]).toContain("Which scope?");
-		expect(frames[0]).toContain("› 1. Small (Recommended)");
-		expect(frames[0]).toContain("One file");
-		expect(frames[0]).toContain("3. Write an answer");
-		expect(frames[0]).toContain("up/down/1-9 move · enter select · esc/ctrl+c cancel");
-		expect(frames[0]).toContain("Choose one");
-		expect(frames[0]).not.toContain("Submit");
-	});
-
-	it("jumps with number keys, types a custom answer, and backs out of typing with Esc", async () => {
-		const typed = await drive([scope], ["9", "3", KEY.enter, "x", KEY.escape, KEY.enter, ..." my own", KEY.enter]);
-		expect(typed.result).toEqual({
-			cancelled: false,
-			answers: [{ question: "Which scope?", answer: "x my own", custom: true }],
-		});
-		expect(typed.frames[3]).toContain("enter submit · esc/ctrl+c back");
-		// An empty submission keeps the dialog open and leaves typing mode.
-		const empty = await drive([scope], ["3", KEY.enter, KEY.enter, KEY.escape]);
-		expect(empty.frames[3]).toContain("enter select");
-		const cancelled = await drive([scope], ["q", KEY.escape]);
-		expect(cancelled.result).toEqual({ cancelled: true, answers: [] });
-	});
-
-	it("opens the editor for a free-text question reached by Tab, with its draft", async () => {
-		const { result, frames } = await drive(
-			[scope, { question: "Why?", header: "Why", options: [] }],
-			[KEY.enter, ..."abc", KEY.escape, KEY.shiftTab, KEY.tab, KEY.enter, KEY.enter],
-		);
-		expect(frames[7]).toContain("enter submit · esc/ctrl+c back");
-		expect(frames[7]).toContain("abc");
-		expect(result.answers).toEqual([
-			{ question: "Which scope?", answer: "Small (Recommended)", custom: false },
-			{ question: "Why?", answer: "abc", custom: true },
-		]);
-	});
-
-	it("keeps a pasted draft whole when its free-text question is left and reopened", async () => {
-		const pasted = Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n");
-		const { result } = await drive(
-			[scope, { question: "Why?", header: "Why", options: [] }],
-			[KEY.enter, `\x1b[200~${pasted}\x1b[201~`, KEY.escape, KEY.shiftTab, KEY.tab, KEY.enter, KEY.enter],
-		);
-		expect(result.answers.at(-1)).toEqual({ question: "Why?", answer: pasted, custom: true });
-	});
-
-	it("opens the editor directly for free-text questions", async () => {
-		const { result, frames } = await drive([{ question: "Which region?", options: [] }], [..."eu-west-1", KEY.enter]);
-		expect(frames[0]).toContain("enter submit");
-		expect(result.answers).toEqual([{ question: "Which region?", answer: "eu-west-1", custom: true }]);
-	});
-
-	it("toggles several options, adds typed text, and submits a multi-question dialog", async () => {
-		const keys = [
-			KEY.enter, // Scope: Small → moves to Extras
-			KEY.space,
-			KEY.down,
-			KEY.down,
-			KEY.space,
-			KEY.space,
-			KEY.space, // toggle Docs and Bench (Bench twice off, then on)
-			"5",
-			KEY.enter, // Submit selection row: Extras → Docs, Bench → Submit tab
-			KEY.left,
-			KEY.right,
-			KEY.tab,
-			KEY.shiftTab, // wander between tabs and back to Submit
-			KEY.enter,
-		];
-		const { result, frames } = await drive([scope, extras], keys);
-		expect(result).toEqual({
-			cancelled: false,
-			answers: [
-				{ question: "Which scope?", answer: "Small (Recommended)", custom: false },
-				{ question: "Which extras?", answer: "Docs, Bench", custom: false },
-			],
-		});
-		expect(frames[0]).toContain("◇ Scope");
-		expect(frames[0]).toContain("✓ Submit");
-		expect(frames[2]).toContain("[x] Docs");
-		expect(frames[2]).toContain("space/enter toggle");
-		expect(frames[2]).toContain("Choose one or more, then Submit selection");
-		expect(frames[7]).toContain("✓ Submit selection (2 selected)");
-		expect(frames[9]).toContain("Scope: Small (Recommended)");
-		expect(frames[9]).toContain("enter to submit");
-
-		// Submit refuses until every question is answered; typed text joins the toggled options.
-		const typed = await drive(
-			[scope, extras],
-			[
-				KEY.tab,
-				KEY.tab,
-				KEY.enter,
-				KEY.shiftTab,
-				KEY.space,
-				"4",
-				KEY.enter,
-				..."CI",
-				KEY.enter,
-				KEY.tab,
-				KEY.enter,
-				KEY.tab,
-				KEY.enter,
-			],
-		);
-		expect(typed.frames[3]).toContain("Answer every question to submit");
-		expect(typed.frames[3]).toContain("(unanswered)");
-		expect(typed.result).toEqual({
-			cancelled: false,
-			answers: [
-				{ question: "Which scope?", answer: "Small (Recommended)", custom: false },
-				{ question: "Which extras?", answer: "Docs, CI", custom: true, picks: ["Docs"], typed: "CI" },
-			],
-		});
-
-		// Multi-select: Enter toggles instead of answering; Submit selection needs at least one pick.
-		const plain = await drive(
-			[extras],
-			[KEY.down, KEY.enter, KEY.enter, "5", KEY.enter, "1", KEY.enter, "3", KEY.enter, "5", KEY.enter],
-		);
-		expect(plain.frames[2]).toContain("[x] Tests");
-		expect(plain.frames[3]).toContain("[ ] Tests");
-		expect(plain.frames[5]).toContain("Select at least one option");
-		expect(plain.frames[6]).not.toContain("Select at least one option");
-		expect(plain.result).toEqual({
-			cancelled: false,
-			answers: [{ question: "Which extras?", answer: "Docs, Bench", custom: false }],
-		});
-	});
-
-	it("closes as cancelled when the turn is aborted", async () => {
-		const controller = new AbortController();
-		controller.abort();
-		const early = await drive([scope], [], controller.signal);
-		expect(early.result).toEqual({ cancelled: true, reason: "aborted", answers: [] });
-
-		const later = new AbortController();
-		const pending = drive([scope, extras], [KEY.enter], later.signal);
-		later.abort();
-		const { result } = await pending;
-		expect(result).toEqual({
-			cancelled: true,
-			reason: "aborted",
-			answers: [{ question: "Which scope?", answer: "Small (Recommended)", custom: false }],
-		});
-	});
 });
 
 describe("askUser tool", () => {
@@ -370,14 +100,19 @@ describe("askUser tool", () => {
 				}),
 		);
 		await vi.waitFor(() => expect(release).toBeTypeOf("function"));
-		const custom = vi.fn();
-		const ctx = fakeCtx({ cwd: ".", ui: { custom } });
+		// An aborted queued interaction runs at once; the host is handed its already aborted signal, so it shows nothing.
+		const shown: boolean[] = [];
+		const hostAsk = vi.fn(async (questions: Question[], opts?: { signal?: AbortSignal }) => {
+			shown.push(opts?.signal?.aborted !== true);
+			return questions.map((q) => ({ id: q.id, cancelled: "aborted" as const }));
+		});
+		const ctx = fakeCtx({ cwd: ".", ui: { ask: hostAsk } });
 		const controller = new AbortController();
 		try {
 			const pending = tool.execute("queued", params, controller.signal, undefined, ctx);
 			controller.abort();
 			expect((await pending).details).toMatchObject({ cancelled: true, reason: "aborted" });
-			expect(custom).not.toHaveBeenCalled();
+			expect(shown.every((visible) => !visible)).toBe(true);
 		} finally {
 			release();
 			await holder;
@@ -650,6 +385,41 @@ describe("askUser tool", () => {
 		const result = await tool.execute("c", params, undefined, undefined, ctx);
 		expect(seenHeader).toBe("A very long…");
 		expect(result.content[0].text).toMatch(/declined/);
+	});
+
+	it("strips terminal controls from the question text before any host draws it", async () => {
+		let seen = "";
+		const ctx = fakeCtx({
+			cwd: ".",
+			mode: "terminal-client",
+			ui: {
+				ask: async (questions) => {
+					seen = JSON.stringify(questions);
+					return questions.map((q) => ({ id: q.id, cancelled: "declined" as const }));
+				},
+			},
+		});
+		await tool.execute(
+			"c",
+			{
+				questions: [
+					{
+						...scope,
+						question: "Which\u001b]0;hidden\u0007 scope?",
+						options: [
+							{ label: "Sm\u001b[2Jall", description: "One file" },
+							{ label: "Large", description: "All" },
+						],
+					},
+				],
+			},
+			undefined,
+			undefined,
+			ctx,
+		);
+		expect(seen).not.toContain("\\u001b");
+		expect(seen).not.toContain("\\u0007");
+		expect(seen).toContain("scope?");
 	});
 
 	it("renders the call and the answers", () => {

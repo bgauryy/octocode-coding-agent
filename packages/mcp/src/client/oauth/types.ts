@@ -43,14 +43,12 @@ export interface OAuthClientProvider {
 	readonly redirectUrl: string | URL;
 	readonly clientMetadata: OAuthClientMetadata;
 	/**
-	 * Client ID Metadata Document to identify as instead of registering dynamically, or `undefined` to
-	 * register. Called when no client information is stored; the document is not stored. `metadata` is
+	 * Client ID Metadata Document used without a configured client ID. The metadata is
 	 * `undefined` when the authorization server has none; check `client_id_metadata_document_supported`.
 	 */
 	clientMetadataDocument?(metadata: AuthorizationServerMetadata | undefined): OAuthClientMetadataDocument | undefined;
 	state?(): string | Promise<string>;
 	clientInformation(): OAuthClientInformationMixed | undefined | Promise<OAuthClientInformationMixed | undefined>;
-	saveClientInformation?(information: OAuthClientInformationMixed): void | Promise<void>;
 	tokens(): OAuthTokens | undefined | Promise<OAuthTokens | undefined>;
 	saveTokens(tokens: OAuthTokens): void | Promise<void>;
 	redirectToAuthorization(url: URL): void | Promise<void>;

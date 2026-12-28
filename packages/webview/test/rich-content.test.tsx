@@ -682,3 +682,57 @@ it("enforces turnFilesLabel edge cases for empty paths, mismatched totals, and n
 		}),
 	).toBe("1 file (+0 -0)");
 });
+
+it("never offers an empty disclosure and retires the preview on the next block", () => {
+	const block = { type: "thinking", id: "r", text: "" } as const;
+	const loadAsset = vi.fn();
+	const show = (content: ApplicationContentBlock[]) => (
+		<ContentBlocks content={content} streaming loadAsset={loadAsset} />
+	);
+	const view = render(show([block]), { wrapper: Wrapper });
+	expect(view.container.querySelector("details")).toBeNull();
+	view.rerender(show([{ ...block, text: "private", redacted: true }]));
+	expect(view.container.querySelector("details")).toBeNull();
+	expect(view.container.textContent).not.toContain("private");
+	const summary = { ...block, text: "Checking" };
+	view.rerender(show([summary]));
+	const details = view.container.querySelector("details");
+	expect(details?.open).toBe(true);
+	const more = { ...summary, text: "Checking config" };
+	view.rerender(show([more]));
+	expect(view.container.querySelector("details")).toBe(details);
+	expect(view.container.querySelector(".reasoning-preview")).toHaveTextContent("Checking config");
+	view.rerender(show([more, { type: "text", id: "a", text: "5 seconds" }]));
+	expect(details?.open).toBe(false);
+	expect(view.container.querySelector(".is-streaming")).toBeNull();
+	expect(screen.getByText("5 seconds")).toBeInTheDocument();
+	expect(loadAsset).not.toHaveBeenCalled();
+});
+
+it("preserves an explicit collapse and an explicit expansion through the answer", async () => {
+	const first = { id: "b", type: "thinking", text: "Checking" } as const;
+	const loadAsset = vi.fn();
+	const show = (content: ApplicationContentBlock[]) => (
+		<ContentBlocks content={content} streaming loadAsset={loadAsset} />
+	);
+	const view = render(show([first]), { wrapper: Wrapper });
+	const summary = screen.getByText("Thinking…");
+	await userEvent.click(summary);
+	const more = { ...first, text: "Checking config" };
+	view.rerender(show([more]));
+	expect(summary.closest("details")?.open).toBe(false);
+	await userEvent.click(summary);
+	view.rerender(show([more, { type: "text", id: "a", text: "5 seconds" }]));
+	expect(summary.closest("details")?.open).toBe(true);
+	expect(view.container.querySelectorAll(".streaming-text")).toHaveLength(1);
+	expect(screen.getByText("Checking config")).toBeVisible();
+});
+
+it("bounds a live summary without displaying half an emoji or trailing blank lines", () => {
+	const text = "earlier🙂" + "x".repeat(599) + "\n\n";
+	const { container } = render(
+		<ContentBlocks streaming content={[{ type: "thinking", id: "r", text }]} loadAsset={vi.fn()} />,
+		{ wrapper: Wrapper },
+	);
+	expect(container.querySelector(".reasoning-preview")?.textContent).toBe("x".repeat(599));
+});

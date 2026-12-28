@@ -137,13 +137,14 @@ describe("a user `fixture` entry in the global mcp.json", () => {
 	);
 
 	it.each(["main", "researcher"] as const)(
-		"still declares them in the %s session when a leftover `extensions` key holds `-builtin:mcp`, which is migrated away without a warning",
+		"still declares them in the %s session when a leftover `extensions` key holds `-builtin:mcp`, which is no longer read and is reported as an ignored key",
 		async (role) => {
 			const { declared, settingsWarnings, settingsFile } = await startSession(role, OFF);
 			expect(declared).toContain("mcp");
 			expect(declared).toContain("mcp__fixture__lookup");
-			expect(settingsWarnings).toEqual([]);
-			expect(JSON.parse(fs.readFileSync(settingsFile, "utf8"))).not.toHaveProperty("extensions");
+			// Settings files are not migrated any more: the old switch is an unknown key, left in place and named once.
+			expect(settingsWarnings).toEqual([expect.stringContaining("1 ignored key (extensions)")]);
+			expect(JSON.parse(fs.readFileSync(settingsFile, "utf8"))).toHaveProperty("extensions");
 		},
 		60_000,
 	);

@@ -46,8 +46,10 @@ describe("MCP tool rows colour JSON results", () => {
 	});
 
 	it("keeps the server's compact layout collapsed and indents it expanded, without changing a value", () => {
-		expect(plain(rows(JSON_RESULT, false)).filter(Boolean)).toEqual([JSON_RESULT]);
+		// A search envelope gets a one-line tally ahead of the server's text (`presentation/envelope.ts`).
+		expect(plain(rows(JSON_RESULT, false)).filter(Boolean)).toEqual(["⎿ 3 matches", JSON_RESULT]);
 		expect(plain(rows(JSON_RESULT, true)).filter(Boolean)).toEqual([
+			"⎿ 3 matches",
 			"{",
 			'  "results": [',
 			"    {",

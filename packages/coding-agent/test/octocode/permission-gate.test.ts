@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { ToolCallEvent } from "../../src/core/features/index.ts";
 import { Permission } from "../../src/octocode/permission/ask.ts";
-import { permissionGate, powershellDestructive } from "../../src/octocode/permission/gate.ts";
+import { permissionGate, powershellDanger } from "../../src/octocode/permission/gate.ts";
 import { registerArchiveTool } from "../../src/octocode/native/tools/archive/tool.ts";
 import { bashSyntax } from "../../src/octocode/permission/bash-syntax.ts";
 import { shellParserReady } from "../../src/octocode/permission/shell/mutation.ts";
@@ -31,7 +31,7 @@ function setup(
 		hasUI?: boolean;
 		selects?: Array<string | undefined>;
 		hit?: string;
-		powershell?: (command: string) => Promise<boolean>;
+		powershell?: (command: string) => ReturnType<typeof powershellDanger>;
 	} = {},
 ) {
 	const cwd = tmp();
@@ -211,15 +211,17 @@ describe("permission gate", () => {
 			expect(classify(call("bash", { command }), { cwd })?.action, command).toBe("shell.destructive");
 		}
 		expect(classify(call("bash", { command: "rm -rf ./dist" }), { cwd })?.action).toBe("shell");
-		expect(classify(call("bash", { command: "rm -rf *" }), { cwd })?.action).toBe("shell");
+		// The workspace root needs no `.git` to be protected; a folder below it is ordinary.
+		expect(classify(call("bash", { command: "rm -rf *" }), { cwd })?.action).toBe("shell.destructive");
+		expect(classify(call("bash", { command: "cd dist && rm -rf *" }), { cwd })?.action).toBe("shell");
 	});
 
 	it("classifies a PowerShell command as shell.destructive when the helper flags it or cannot parse it, else shell", async () => {
 		const seen: string[] = [];
-		// `true` stands for a flagged or unparsed verdict (powershellDestructive folds both into one answer).
-		const verdicts: Record<string, boolean> = {
-			"rm -r -fo C:\\x": true,
-			"unparseable (": true,
+		// `destructive` stands for a flagged or unparsed verdict (powershellDanger folds both into one answer).
+		const verdicts: Record<string, "destructive" | false> = {
+			"rm -r -fo C:\\x": "destructive",
+			"unparseable (": "destructive",
 			"Get-ChildItem": false,
 		};
 		for (const [command, destructive] of Object.entries(verdicts)) {
@@ -239,7 +241,7 @@ describe("permission gate", () => {
 			selects: ["Deny"],
 			powershell: async () => {
 				seen.push("bash");
-				return true;
+				return "destructive";
 			},
 		});
 		await bash.gate(call("bash", { command: "ls" }), bash.ctx);
@@ -247,16 +249,18 @@ describe("permission gate", () => {
 		expect(bash.asked[0]).toMatch(/^Run this command\?/);
 	});
 
-	it("folds the PowerShell classifier into one answer: flagged and unparsed are destructive, parsed and clean is not", async () => {
-		const answers: Record<string, { destructive?: string; parsed: boolean }> = {
+	it("folds the PowerShell classifier into one answer: flagged and unparsed are destructive, a wipe is catastrophic, parsed and clean is neither", async () => {
+		const answers: Record<string, { destructive?: string; catastrophic?: true; parsed: boolean }> = {
+			"rm -r -fo C:\\": { destructive: "Remove-Item -Recurse on C:\\", catastrophic: true, parsed: true },
 			"rm -r -fo C:\\x": { destructive: "Remove-Item -Recurse on C:\\x", parsed: true },
 			"no pwsh here": { parsed: false },
 			"Get-ChildItem": { parsed: true },
 		};
 		const classifier = async (command: string) => answers[command];
-		expect(await powershellDestructive("rm -r -fo C:\\x", classifier)).toBe(true);
-		expect(await powershellDestructive("no pwsh here", classifier)).toBe(true);
-		expect(await powershellDestructive("Get-ChildItem", classifier)).toBe(false);
+		expect(await powershellDanger("rm -r -fo C:\\", classifier)).toBe("catastrophic");
+		expect(await powershellDanger("rm -r -fo C:\\x", classifier)).toBe("destructive");
+		expect(await powershellDanger("no pwsh here", classifier)).toBe("destructive");
+		expect(await powershellDanger("Get-ChildItem", classifier)).toBe(false);
 	});
 
 	it("asks for a write to ~/.zshrc when $HOME is the repository, and for nested hooks and workflows anywhere", async () => {
@@ -371,10 +375,18 @@ describe("permission gate", () => {
 		expect(runsLater(path.join(root, ".octocode/extensions/e.ts"), root)).toBe(false);
 	});
 
-	it("runs a catastrophic command in full and audits it as shell.destructive, and asks in workspace and manual", async () => {
+	it("runs a destructive command in full, asks for a catastrophic one, audits both as shell.destructive, and asks in workspace and manual", async () => {
+		const wipe = setup("full", { selects: ["Allow once", "Deny"] });
+		expect(await wipe.gate(call("bash", { command: "rm -rf ~" }), wipe.ctx)).toBeUndefined();
+		expect(await wipe.gate(call("powershell", { command: "rm -rf /" }), wipe.ctx)).toMatchObject({ block: true });
+		expect(wipe.asked).toHaveLength(2);
+		expect(wipe.fake.entries.map((entry) => entry.data)).toEqual([
+			expect.objectContaining({ action: "shell.destructive", allowed: true, via: "user", mode: "full" }),
+			expect.objectContaining({ action: "shell.destructive", allowed: false, via: "user", mode: "full" }),
+		]);
 		const full = setup("full");
-		expect(await full.gate(call("bash", { command: "rm -rf ~" }), full.ctx)).toBeUndefined();
-		expect(await full.gate(call("powershell", { command: "rm -rf /" }), full.ctx)).toBeUndefined();
+		expect(await full.gate(call("bash", { command: "rm -rf ~/.ssh/old" }), full.ctx)).toBeUndefined();
+		expect(await full.gate(call("powershell", { command: "git reset --hard" }), full.ctx)).toBeUndefined();
 		expect(full.asked).toEqual([]);
 		expect(full.fake.entries.map((entry) => entry.data)).toEqual([
 			expect.objectContaining({
@@ -382,8 +394,8 @@ describe("permission gate", () => {
 				allowed: true,
 				via: "mode",
 				mode: "full",
-				// The home directory is a write target outside the workspace; full allows it and the audit names it.
-				what: ["rm -rf ~", expect.stringContaining("cwd: "), "write ~"],
+				// The home directory holds a write target outside the workspace; full allows it and the audit names it.
+				what: ["rm -rf ~/.ssh/old", expect.stringContaining("cwd: "), "write ~/.ssh/old"],
 			}),
 			expect.objectContaining({ action: "shell.destructive", allowed: true, via: "mode", mode: "full" }),
 		]);
@@ -391,7 +403,7 @@ describe("permission gate", () => {
 			const strict = setup(mode, { selects: ["Deny"] });
 			expect(await strict.gate(call("bash", { command: "rm -rf /" }), strict.ctx), mode).toMatchObject({
 				block: true,
-				reason: expect.stringMatching(/denied the destructive shell command/),
+				reason: expect.stringMatching(/denied a command that wipes a protected folder or a disk/),
 			});
 			expect(strict.asked[0]).toMatch(/^Run this destructive command\?/);
 		}

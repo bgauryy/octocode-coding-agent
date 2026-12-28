@@ -52,7 +52,7 @@ async function setup() {
 	};
 	for (const title of ["first", "second", "third"])
 		await text({ op: "add", items: [{ title, goal: `${title} done`, why: `${title} needed`, state: "todo" }] });
-	return { text, tool };
+	return { text, tool, plan: fake.tools.get("backlogPlan") };
 }
 
 describe("E: several ids in one string", () => {
@@ -357,7 +357,7 @@ describe("P3: the served shape", () => {
 	});
 });
 
-describe("a call in the shape backlog had before backlogPlan", () => {
+describe("backlog and backlogPlan operation boundaries", () => {
 	/** The call as the agent loop runs it against `backlog`: validated, then executed. */
 	async function former() {
 		const { tool, text } = await setup();
@@ -406,39 +406,42 @@ describe("a call in the shape backlog had before backlogPlan", () => {
 		await expect(call({ op: "close", id: "B1" })).rejects.toThrow(/^close needs close: \{kind: obsolete, duplicate/);
 	});
 
-	it("still draws: a stored session replays the old arguments and result for display", async () => {
-		const { tool } = await former();
+	it("renders queued calls and stored results through the tool that owns each operation", async () => {
+		const { tool, plan } = await setup();
 		// A call not started yet draws the queued glyph: ⏺ means running only.
-		expect(rendered(tool.renderCall({ op: "list", query: "search", states: ["todo"] }, theme, {}))).toBe(
-			'○ Backlog(list "search")',
+		expect(rendered(plan.renderCall({ op: "list", query: "search", states: ["todo"] }, theme, {}))).toBe(
+			'○ Backlog plan(list "search")',
 		);
-		expect(rendered(tool.renderCall({ op: "add", title: "Old item", from: "B1" }, theme, {}))).toBe(
-			'○ Backlog(add from B1 "Old item")',
+		expect(rendered(plan.renderCall({ op: "add", items: [{ title: "New item", from: "B1" }] }, theme, {}))).toBe(
+			'○ Backlog plan(add from B1 "New item")',
 		);
-		expect(rendered(tool.renderCall({ op: "update", id: "B2", state: "ongoing" }, theme, {}))).toBe(
-			"○ Backlog(update B2 → ongoing)",
-		);
+		expect(rendered(tool.renderCall({ op: "claim", id: "B2" }, theme, {}))).toBe("○ Backlog(claim B2)");
 		const row = (args: Record<string, unknown>, text: string, details: Record<string, unknown> = {}) =>
 			rendered(
-				tool.renderResult({ content: [{ type: "text", text }], details }, { expanded: false }, theme, {
-					args,
-					isPartial: false,
-					expanded: false,
-				}),
+				(args.op === "claim" ? tool : plan).renderResult(
+					{ content: [{ type: "text", text }], details },
+					{ expanded: false },
+					theme,
+					{
+						args,
+						isPartial: false,
+						expanded: false,
+					},
+				),
 			);
 		expect(row({ op: "list" }, "B2 [todo p2] second\nB1 [todo p2] first", { shown: 2, total: 2 })).toBe(
 			"  ⎿  2 items (ctrl+o to expand)",
 		);
 		const item = { ref: "B2", state: "ongoing", title: "second" };
-		expect(row({ op: "update", id: "B2", state: "ongoing" }, "Updated B2 [ongoing p2] second (you)", { item })).toBe(
+		expect(row({ op: "claim", id: "B2" }, "Updated B2 [ongoing p2] second (you)", { item })).toBe(
 			"  ⎿  B2 → ongoing · second",
 		);
-		expect(row({ op: "add", title: "second" }, "Added B2 [backlog p2] second", { item })).toBe(
+		expect(row({ op: "add", items: [{ title: "second" }] }, "Added B2 [backlog p2] second", { item })).toBe(
 			"  ⎿  Added B2 · ongoing · second",
 		);
 		const shown = tool.display({
-			args: { op: "update", id: "B2", state: "done" },
-			result: { content: [{ type: "text", text: "Updated B2 [done p2] second" }], details: { item } },
+			args: { op: "claim", id: "B2" },
+			result: { content: [{ type: "text", text: "Updated B2 [ongoing p2] second" }], details: { item } },
 			status: "completed",
 		});
 		expect(shown).toMatchObject({ title: "Backlog", summary: "B2 → ongoing · second" });
@@ -492,7 +495,7 @@ describe("the declarations support history reads and versioned writes", () => {
 		expect(Value.Check(child.parameters, { ...receipt, stage: "skip" })).toBe(false);
 		for (const phase of ["before", "after"]) {
 			expect(Value.Check(child.parameters, { ...receipt, callback: { phase, index: 0 } })).toBe(true);
-			expect(Value.Check(child.parameters, { ...receipt, callback: { phase, index: -1 } })).toBe(false);
+			// A negative index is refused when the call runs (backlog-task-callbacks): `minimum` is not strict-safe.
 		}
 		expect(Value.Check(child.parameters, { ...receipt, callback: { phase: "during", index: 0 } })).toBe(false);
 		const args = validateToolArguments(child, {

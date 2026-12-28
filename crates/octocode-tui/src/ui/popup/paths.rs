@@ -153,7 +153,48 @@ pub(super) fn argument_items(
         matches: Vec::new(),
     };
     if command_name == "model" && !store.session.models.is_empty() {
-        let lower = text.trim().to_lowercase();
+        const MODEL_FLAGS: &[(&str, &str)] = &[
+            ("--set-default", "save model as startup default"),
+            ("--local", "save only for this workspace"),
+        ];
+        // Split completed whitespace-delimited tokens from the active token being typed.
+        let (head_prefix, active) = match text.rfind(char::is_whitespace) {
+            Some(ws) => {
+                let ws_end = ws + text[ws..].chars().next().map_or(1, char::len_utf8);
+                (&text[..ws_end], &text[ws_end..])
+            }
+            None => ("", text),
+        };
+        let prior_tokens: Vec<&str> = head_prefix.split_whitespace().collect();
+        let has_model_token = prior_tokens.iter().any(|tok| !tok.starts_with('-'));
+        // After a model is already chosen (`head_prefix` has a non-flag token), only offer remaining
+        // `--...` flags once the user starts typing `-`; a plain trailing space closes cleanly so Enter runs.
+        if has_model_token {
+            if !active.starts_with('-') {
+                return Vec::new();
+            }
+            let lower_flag = active.to_lowercase();
+            return MODEL_FLAGS
+                .iter()
+                .filter(|(flag, _)| {
+                    !prior_tokens.contains(flag) && flag.starts_with(lower_flag.as_str())
+                })
+                .map(|(flag, desc)| plain(&format!("{head_prefix}{flag}"), desc))
+                .collect();
+        }
+        // If typing a flag (`--set` / `--l`) before choosing a model, list only matching flags without
+        // polluting with unrelated models.
+        if active.starts_with('-') {
+            let lower_flag = active.to_lowercase();
+            return MODEL_FLAGS
+                .iter()
+                .filter(|(flag, _)| {
+                    !prior_tokens.contains(flag) && flag.starts_with(lower_flag.as_str())
+                })
+                .map(|(flag, desc)| plain(&format!("{head_prefix}{flag} "), desc))
+                .collect();
+        }
+        let lower = active.to_lowercase();
         let current = store
             .session
             .model
@@ -166,8 +207,7 @@ pub(super) fn argument_items(
                 || full.to_lowercase().contains(&lower)
                 || model.id.to_lowercase().contains(&lower)
                 || model.name.to_lowercase().contains(&lower)
-                || model.provider.to_lowercase().contains(&lower)
-                || "--set-default".starts_with(&lower);
+                || model.provider.to_lowercase().contains(&lower);
             if !matched {
                 continue;
             }
@@ -203,7 +243,10 @@ pub(super) fn argument_items(
             } else {
                 4
             };
-            ranked.push((idx, score, plain(&full, &desc)));
+            let value = format!("{head_prefix}{full}");
+            let mut row = plain(&value, &desc);
+            row.label = clean_line(&full);
+            ranked.push((idx, score, row));
         }
         let mut extra_from_entry: Vec<&str> = Vec::new();
         if let Some(entry) = entry {
@@ -222,45 +265,65 @@ pub(super) fn argument_items(
         let mut items: Vec<PopupItem> = ranked.into_iter().map(|(_, _, item)| item).collect();
         for extra in extra_from_entry {
             if lower.is_empty() || extra.to_lowercase().contains(&lower) {
-                items.push(plain(extra, ""));
+                let mut row = plain(&format!("{head_prefix}{extra}"), "");
+                row.label = clean_line(extra);
+                items.push(row);
             }
-        }
-        if !lower.is_empty() && "--set-default".starts_with(&lower) {
-            items.insert(0, plain("--set-default ", "save model as startup default"));
         }
         return items;
     }
-    let Some(entry) = entry else {
-        return Vec::new();
-    };
-    if entry.argument_values.is_empty() {
-        if entry.name != "help" {
-            return Vec::new();
-        }
+    if command_name == "help" && entry.is_none_or(|entry| entry.argument_values.is_empty()) {
         let menu = menu_commands(store);
         let names: Vec<&str> = menu.iter().map(|row| row.name.as_str()).collect();
         return fuzzy::fuzzy_filter(&names, text)
             .into_iter()
             .map(|index| {
-                let command = store.session.commands.get(menu[index].index);
-                plain(
-                    &menu[index].name,
-                    command.map_or("", |command| command.description.as_str()),
-                )
+                let desc = store
+                    .session
+                    .commands
+                    .get(menu[index].index)
+                    .map(|command| command.description.as_str())
+                    .unwrap_or_else(|| menu[index].detail.as_str());
+                plain(&menu[index].name, desc)
             })
             .collect();
     }
-    let starting: Vec<&String> = entry
+    let Some(entry) = entry else {
+        return Vec::new();
+    };
+    if entry.argument_values.is_empty() {
+        return Vec::new();
+    }
+    let has_ws = text.chars().any(char::is_whitespace);
+    let candidates: Vec<&String> = entry
         .argument_values
         .iter()
-        .filter(|value| value.starts_with(text))
+        .filter(|value| !has_ws || value.chars().any(char::is_whitespace))
         .collect();
-    if !starting.is_empty() {
-        return starting.into_iter().map(|value| plain(value, "")).collect();
+    if candidates.is_empty() {
+        return Vec::new();
     }
-    fuzzy::fuzzy_filter(&entry.argument_values, text)
+    let lower_text = text.to_lowercase();
+    let mut exact_prefix: Vec<&String> = Vec::new();
+    let mut folded_prefix: Vec<&String> = Vec::new();
+    for value in &candidates {
+        if value.starts_with(text) {
+            exact_prefix.push(value);
+        } else if value.to_lowercase().starts_with(&lower_text) {
+            folded_prefix.push(value);
+        }
+    }
+    if !exact_prefix.is_empty() || !folded_prefix.is_empty() {
+        return exact_prefix
+            .into_iter()
+            .chain(folded_prefix)
+            .map(|value| plain(value, ""))
+            .collect();
+    }
+    let candidate_strs: Vec<&str> = candidates.iter().map(|value| value.as_str()).collect();
+    fuzzy::fuzzy_filter(&candidate_strs, text)
         .into_iter()
-        .map(|index| plain(&entry.argument_values[index], ""))
+        .map(|index| plain(candidates[index], ""))
         .collect()
 }
 
@@ -283,7 +346,7 @@ pub(super) fn inside_token(text: &str, start: usize, cursor: usize) -> bool {
     let segment = &text[start..cursor];
     let ended = match segment.strip_prefix("@\"") {
         Some(rest) => rest.contains('"'),
-        None => segment.chars().any(char::is_whitespace),
+        None => segment[1..].chars().any(is_delimiter),
     };
     !ended
 }

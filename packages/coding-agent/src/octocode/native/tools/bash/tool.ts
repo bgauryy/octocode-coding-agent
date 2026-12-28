@@ -43,6 +43,7 @@ import { jobWorkRows } from "./work-rows.ts";
 import { bashDescription, bashOutputSchema, bashParameters } from "../../../files/bash/declaration.ts";
 import { capturePipeStatus } from "./pipe-status.ts";
 import { ownerSpawnHook, runOwner, withRunOwner } from "./owner-env.ts";
+import { withoutRmGuard } from "../../../shared/rm-guard-protocol.ts";
 import { agentNameOf } from "../../../shared/agent-name.ts";
 import { refuseUnsandboxed } from "./unsandboxed.ts";
 import { activeCommandSandbox } from "../../../../utils/command-sandbox.ts";
@@ -64,6 +65,8 @@ export function registerBashTool(
 	settingsFor: (ctx: FeatureContext) => ShellSettings = (ctx) => shellSettings(ctx.cwd, ctx.isProjectTrusted()),
 	/** What `/jobs` adds after each command (the item a job serves, the lock it holds); the composition root passes it. */
 	links: JobLinks = () => new Map(),
+	/** Whether this call's `rm` runs unchecked (`Permission.takeUncheckedDelete`); asked once, as the call starts. */
+	uncheckedDelete: (toolCallId: string) => boolean = () => false,
 ): BashJobs {
 	// Octocode's bash, for its output schema; each call builds its own with that call's settings and process handling.
 	const builtin = createBashToolDefinition(process.cwd());
@@ -213,6 +216,7 @@ export function registerBashTool(
 				signal?.throwIfAborted();
 				refuseUnsandboxed(params.sandbox);
 				current = ctx;
+				const unchecked = uncheckedDelete(toolCallId);
 				const settings = { ...settingsFor(ctx), type: params.type ?? "bash" };
 				const sessionId = ctx.sessionManager?.getSessionId?.() ?? "standalone:bash";
 				// Before the receipt begins: a command that changes files makes older checks stale, and its own check starts after its writes.
@@ -234,8 +238,9 @@ export function registerBashTool(
 						verify: params.verify,
 					});
 					if (joined) return backgroundJoined(joined, ctx.cwd, Date.now());
+					const env = withRunOwner(bashSessionEnv(ctx), owner);
 					const job = await jobs.start(params.command, ctx.cwd, params.timeout, onExit, {
-						env: withRunOwner(bashSessionEnv(ctx), owner),
+						env: unchecked ? withoutRmGuard(env) : env,
 						shell: settings,
 						verification,
 						reason: params.reason,
@@ -265,9 +270,13 @@ export function registerBashTool(
 				let movedFor = "deadline" as HandoffReason;
 				// A sleep, which cannot move, was stopped because a message is waiting.
 				let endedForMessage = false;
+				const owned = ownerSpawnHook(owner);
 				const run = createBashToolDefinition(process.cwd(), {
 					...settings,
-					spawnHook: ownerSpawnHook(owner),
+					spawnHook: (context) => {
+						const spawned = owned(context);
+						return unchecked ? { ...spawned, env: withoutRmGuard(spawned.env) } : spawned;
+					},
 					commandPrefix: undefined,
 					maxOutputBytes: settings.outputMaxBytes,
 					operations: foregroundOperations(

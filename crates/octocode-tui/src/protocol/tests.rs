@@ -696,7 +696,8 @@ fn decodes_host_widgets_with_defaults_and_full_payload() {
     let full: HostFrame = serde_json::from_value(json!({
         "type": "host.widgets",
         "agents": {
-            "header": "coordinator · 1 agent",
+            "header": "Agents 1 active",
+            "totals": "30k tok",
             "rows": [{
                 "id": "wily-hare",
                 "prefix": "└─ ",
@@ -722,6 +723,7 @@ fn decodes_host_widgets_with_defaults_and_full_payload() {
         panic!("expected HostWidgets");
     };
     let agents = widgets.agents.expect("agents");
+    assert_eq!(agents.totals.as_deref(), Some("30k tok"));
     assert_eq!(agents.rows.len(), 1);
     assert_eq!(agents.rows[0].state, AgentRowState::Running);
     assert_eq!(agents.rows[0].started_at, Some(1_700_000_000_000.0));

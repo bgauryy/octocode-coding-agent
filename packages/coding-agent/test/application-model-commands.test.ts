@@ -191,6 +191,8 @@ it("publishes the quota windows of the session's providers when a reply ends, re
 	const all = vi.spyOn(providerQuotas, "all").mockImplementation(() => readings);
 	vi.spyOn(providerQuotas, "providers").mockReturnValue([]);
 	readings = [reading("faux", 0.82), reading("elsewhere", 0.99)];
+	// The model refresh the session starts with publishes the facts too: let it end before counting this reply's reads.
+	await harness.session.modelRuntime.refresh({ allowNetwork: false });
 	all.mockClear();
 	harness.setResponses([fauxAssistantMessage("a long streamed answer ".repeat(40))]);
 	await harness.session.prompt("hello");

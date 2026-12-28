@@ -35,12 +35,14 @@ pub mod keys {
     pub const TIMERS: &str = "octocode-timers";
 }
 
-/// Commands worth knowing, shown last and only when the line has room.
-const HINTS_PRIORITY: u16 = 2;
-/// Line-1 details moved to line 2 rank just above the hints, below every detail of line 2's own.
-const MOVED: u16 = HINTS_PRIORITY + 1;
-/// The separator the host writes between the steps count and the current step (host protocol text, not a glyph choice).
-const HOST_STEP_SEPARATOR: &str = " · ▶ ";
+/// Line-1 details moved to line 2 rank below every detail of line 2's own.
+const MOVED: u16 = 3;
+/// Below this terminal height the footer is one row.
+const ONE_ROW_BELOW: u16 = 10;
+/// Below this terminal height only an alert keeps the footer.
+const ALERTS_ONLY_BELOW: u16 = 8;
+/// Host protocol label of the backlog's counts (`tasks: 4 active · 5 todo`).
+const BACKLOG_LABEL: &str = "tasks: ";
 /// Host protocol separator inside status strings (`2 agents · 1 bash`).
 const HOST_STATUS_SEPARATOR: &str = " · ";
 /// Host protocol warning mark inside `chip.counters` (`12 actions · 2 ⚠`).
@@ -54,7 +56,7 @@ pub(super) fn running_short(full: &str) -> &str {
 /// Compact `(middle, short)` forms of a `keys::BACKLOG` status (`tasks: 4 active · 5 todo` -> `tasks: 4 active`, `4 active`).
 pub(super) fn backlog_forms(full: &str) -> (Option<&str>, Option<&str>) {
     let first = full.split(HOST_STATUS_SEPARATOR).next().unwrap_or("");
-    let bare = first.strip_prefix("tasks: ").unwrap_or(first);
+    let bare = first.strip_prefix(BACKLOG_LABEL).unwrap_or(first);
     let middle = (first != full).then_some(first);
     let short = (bare != full && Some(bare) != middle).then_some(bare);
     (middle, short)
@@ -156,8 +158,97 @@ fn flag(part: Part, keep: bool) -> Part {
     if keep { part.keep() } else { part }
 }
 
-/// Line 2's left zone: the identity light and model, the agent kind, the session name and the compaction count.
+/// What other rows of this frame already list, so the footer leaves its counts out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Listed {
+    /// The rows under the editor list every running subagent and job.
+    pub work: bool,
+    /// The plan shows above the editor.
+    pub plan: bool,
+}
+
+impl Listed {
+    /// `text` of the status `key` without the counts the rows already show.
+    fn trim(self, key: &str, text: &str) -> String {
+        let kept = |keep: &dyn Fn(&str) -> bool, text: &str| {
+            text.split(HOST_STATUS_SEPARATOR)
+                .filter(|segment| keep(segment))
+                .collect::<Vec<_>>()
+                .join(HOST_STATUS_SEPARATOR)
+        };
+        match key {
+            // Queued work has no row of its own.
+            keys::RUNNING if self.work => kept(&|segment| segment.ends_with(" queued"), text),
+            keys::BACKLOG if self.work || self.plan => {
+                let (label, counts) = text
+                    .strip_prefix(BACKLOG_LABEL)
+                    .map_or(("", text), |counts| (BACKLOG_LABEL, counts));
+                let counts = kept(&|segment| !segment.ends_with(" active"), counts);
+                if counts.is_empty() {
+                    counts
+                } else {
+                    format!("{label}{counts}")
+                }
+            }
+            _ => text.to_string(),
+        }
+    }
+}
+
+/// The rows a terminal `height` rows tall has for the footer: both lines and the alerts, one row below
+/// [`ONE_ROW_BELOW`], none below [`ALERTS_ONLY_BELOW`]. An alert takes the one row, and keeps it at every height.
+pub fn rows_for_height(
+    lines: Vec<Line<'static>>,
+    statuses: &[StatusEntry],
+    height: u16,
+) -> Vec<Line<'static>> {
+    if height >= ONE_ROW_BELOW {
+        return lines;
+    }
+    let alerts: Vec<String> = statuses
+        .iter()
+        .filter(|entry| alerts_in_rows(entry))
+        .map(|entry| plain_row(&entry.text))
+        .filter(|text| !text.is_empty())
+        .collect();
+    let alert = lines
+        .iter()
+        .position(|line| {
+            let row = plain(&line.spans);
+            alerts.iter().any(|alert| row.contains(alert))
+        })
+        .or((!alerts.is_empty() && lines.len() > 2).then_some(2));
+    alert
+        .or((height >= ALERTS_ONLY_BELOW).then_some(0))
+        .and_then(|at| lines.into_iter().nth(at))
+        .into_iter()
+        .collect()
+}
+
+/// An alert that takes a row of its own when a line has no room for it.
+fn alerts_in_rows(entry: &StatusEntry) -> bool {
+    entry.key != keys::PERMISSION && entry.key != keys::PLAN && is_alert(Some(entry))
+}
+
+/// Line 2's left zone: the model, the agent kind, the session name and the compaction count.
 fn identity_parts(paint: &Paint<'_>, state: &FooterView, width: u16) -> Vec<Part> {
+    let name = state
+        .session_name
+        .as_deref()
+        .map(plain_row)
+        .unwrap_or_default();
+    let short_name = truncate(&name, usize::from(width / 3)).into_owned();
+    let named = |name: String| {
+        if name.is_empty() {
+            Vec::new()
+        } else {
+            vec![paint.span(Token::Dim, name)]
+        }
+    };
+    let mut name_part = Part::new(named(name.clone()), 11);
+    if short_name != name {
+        name_part = name_part.short(named(short_name)).later(50);
+    }
     vec![
         parts::identity_part(paint, state, &state.light, width),
         Part::new(
@@ -169,16 +260,7 @@ fn identity_parts(paint: &Paint<'_>, state: &FooterView, width: u16) -> Vec<Part
                 .unwrap_or_default(),
             5,
         ),
-        Part::new(
-            state
-                .session_name
-                .as_deref()
-                .map(plain_row)
-                .filter(|name| !name.is_empty())
-                .map(|name| vec![paint.span(Token::Muted, name)])
-                .unwrap_or_default(),
-            50,
-        ),
+        name_part,
         Part::new(
             if state.compactions > 0 {
                 vec![paint.span(
@@ -197,20 +279,9 @@ fn identity_parts(paint: &Paint<'_>, state: &FooterView, width: u16) -> Vec<Part
     ]
 }
 
-/// Line 2's right zone: steps, backlog, GitHub, speed, timers, every status the footer does not own, then hints.
+/// Line 2's right zone: backlog, GitHub, speed, timers, every status the footer does not own, then the tokens and the
+/// cached share.
 fn detail_parts(paint: &Paint<'_>, state: &FooterView, statuses: &Statuses<'_>) -> Vec<Part> {
-    let steps = statuses.text(keys::STEPS);
-    let steps_count = steps
-        .split(HOST_STEP_SEPARATOR)
-        .next()
-        .unwrap_or("")
-        .to_string();
-    let mut steps_part = Part::new(statuses.spans(keys::STEPS, None), 76)
-        .keep()
-        .details();
-    if steps_count != steps {
-        steps_part = steps_part.short(statuses.spans(keys::STEPS, Some(steps_count)));
-    }
     let backlog = statuses.text(keys::BACKLOG);
     let (backlog_mid, backlog_short) = backlog_forms(&backlog);
     let mut backlog_part = Part::new(statuses.spans(keys::BACKLOG, None), 25)
@@ -231,7 +302,6 @@ fn detail_parts(paint: &Paint<'_>, state: &FooterView, statuses: &Statuses<'_>) 
         .collect();
     others.sort_by(|a, b| a.key.cmp(&b.key));
     let mut details: Vec<Part> = vec![
-        steps_part,
         backlog_part,
         github,
         // The speed of the last run: hidden while the next one works.
@@ -247,23 +317,23 @@ fn detail_parts(paint: &Paint<'_>, state: &FooterView, statuses: &Statuses<'_>) 
     ];
     for entry in others {
         let alert = is_alert(Some(entry));
-        let priority = match entry.tone {
-            Some(StatusTone::Error) => 110,
-            Some(StatusTone::Warning) => 105,
-            _ => 20,
+        let optimistic = entry.key == crate::store::status::OPTIMISTIC_STATUS_KEY;
+        let priority = if optimistic {
+            95
+        } else {
+            match entry.tone {
+                Some(StatusTone::Error) => 110,
+                Some(StatusTone::Warning) => 105,
+                _ => 20,
+            }
         };
-        details.push(flag(
-            Part::new(statuses.spans(&entry.key, None), priority)
-                // An alert that does not fit whole gets the alert rows below instead of cutting the model.
-                .spills(alert)
-                .details(),
-            alert,
-        ));
+        let mut part = Part::new(statuses.spans(&entry.key, None), priority).spills(alert);
+        if !optimistic {
+            part = part.details();
+        }
+        details.push(flag(part, alert));
     }
-    details.push(Part::new(
-        vec![paint.span(Token::Dim, format!("/model{}/resume", glyphs::set().sep))],
-        HINTS_PRIORITY,
-    ));
+    details.extend(parts::spend_parts(paint, state));
     details
 }
 
@@ -314,7 +384,7 @@ pub fn build(
                 parts::chip_part(paint, state.chip.as_ref()),
                 Part::new(statuses.spans(keys::PLAN, None), priority::PLAN).keep(),
             ],
-            parts::health_parts(paint, state),
+            Vec::new(),
             vec![
                 running_part,
                 // `team off` or `team retrying` describes work state and stays; the routine count gives way.
@@ -358,6 +428,7 @@ pub fn build(
                     .spills(is_alert(statuses.get(keys::WAKE_RETRY)))
                     .details(),
                 parts::quota_part(paint, state),
+                parts::context_part(paint, state),
                 Part::new(
                     parts::sigma_spans(paint, state).unwrap_or_default(),
                     priority::SIGMA,
@@ -374,8 +445,8 @@ pub fn build(
     let identity = identity_parts(paint, state, width);
     let details = detail_parts(paint, state, &statuses);
 
-    // A detail line 1 dropped whole moves to line 2 into room only the hints held,
-    // preserving relative priority within `MOVED..=9` (above hints, below every line-2 detail).
+    // A detail line 1 dropped whole moves to line 2 where that has room, preserving relative priority within
+    // `MOVED..=9` (below every line-2 detail).
     let moved: Vec<Part> = top
         .dropped
         .iter()
@@ -390,20 +461,8 @@ pub fn build(
             part
         })
         .collect();
-    let right: Vec<Part> = moved.iter().cloned().chain(details).collect();
-    let mut bottom = fit_line_two(identity.clone(), right.clone(), width, dim);
-    let details_hidden = top.partly_hidden || bottom.details_hidden;
-    let route_text = if width < 9 {
-        "/status".to_string()
-    } else {
-        format!("{} /status", glyphs::set().ellipsis)
-    };
-    if details_hidden {
-        let mut with_route = right;
-        // Keep `/status` route below `identity_part` floor (94) so narrow viewports never cut the model name to `◐…`.
-        with_route.push(Part::new(vec![paint.span(Token::Dim, &route_text)], 85).keep());
-        bottom = fit_line_two(identity, with_route, width, dim);
-    }
+    let right: Vec<Part> = moved.into_iter().chain(details).collect();
+    let bottom = fit_line_two(identity, right, width, dim);
     let mut lines = vec![top.line, bottom.line];
 
     // Overflow alerts get two text rows and one explicit details route.
@@ -411,9 +470,7 @@ pub fn build(
         let mut alerts: Vec<&StatusEntry> = statuses
             .entries
             .iter()
-            .filter(|entry| {
-                entry.key != keys::PERMISSION && entry.key != keys::PLAN && is_alert(Some(entry))
-            })
+            .filter(|entry| alerts_in_rows(entry))
             .collect();
         alerts.sort_by_key(|entry| u8::from(entry.tone != Some(StatusTone::Error)));
         let alerts: Vec<&StatusEntry> = alerts
@@ -448,23 +505,13 @@ pub fn build(
                 omitted += 1;
             }
         }
-        let needs_route = width >= 7
-            && details_hidden
-            && !lines
-                .iter()
-                .any(|line| plain(&line.spans).contains("/status"));
-        if omitted > 0 || needs_route {
-            let route = if omitted > 0 {
-                format!("+{omitted} alerts{}/status", glyphs::set().sep)
-            } else {
-                route_text.to_string()
-            };
-            let token = if omitted > 0 {
-                Token::Warning
-            } else {
-                Token::Dim
-            };
-            let spans = truncate_spans(&[paint.span(token, route)], usize::from(width), dim);
+        if omitted > 0 {
+            let route = format!("+{omitted} alerts{}/status", glyphs::set().sep);
+            let spans = truncate_spans(
+                &[paint.span(Token::Warning, route)],
+                usize::from(width),
+                dim,
+            );
             lines.push(Line::from(spans));
         }
     }
@@ -494,8 +541,19 @@ pub fn effective_state_with_light(
             .and_then(|model| model.thinking_level.as_ref())
             .map(|level| level.as_str().to_string());
     }
-    // "off" is no effort to show, whoever said it: the one rule of the footer.
-    state.thinking = state.thinking.filter(|level| level != "off");
+    // "off" is no effort to show, whoever said it; and a non-reasoning model never displays a stale `:effort` badge.
+    let model_disables_reasoning = session.model.as_ref().is_some_and(|active| {
+        session
+            .models
+            .iter()
+            .find(|m| m.provider == active.provider && m.id == active.id)
+            .is_some_and(|m| m.reasoning == Some(false))
+    });
+    if model_disables_reasoning {
+        state.thinking = None;
+    } else {
+        state.thinking = state.thinking.filter(|level| level != "off");
+    }
     if state.kind.is_none() {
         state.kind = session
             .model
@@ -525,9 +583,12 @@ pub fn effective_state_with_light(
 }
 
 /// The statuses the host sent in `host.footer`, without the empty ones, plus any transient
-/// client-side optimistic status (e.g. model/thinking switch in flight).
-pub fn footer_statuses(ctx: &Ctx<'_>) -> Vec<StatusEntry> {
+/// client-side optimistic status (e.g. model/thinking switch in flight), less the counts other rows `listed`.
+pub fn footer_statuses(ctx: &Ctx<'_>, listed: Listed) -> Vec<StatusEntry> {
     let mut statuses = ctx.store.session.footer.statuses.clone();
+    for entry in &mut statuses {
+        entry.text = listed.trim(&entry.key, &entry.text);
+    }
     statuses.retain(|entry| !entry.text.is_empty());
     if let Some(text) = ctx.store.status.optimistic_text() {
         statuses.push(StatusEntry {
@@ -539,32 +600,20 @@ pub fn footer_statuses(ctx: &Ctx<'_>) -> Vec<StatusEntry> {
     statuses
 }
 
-/// The paint of a frame. Decoration moves unless reduced motion holds it; without focus it only steps slower
-/// (`Footer::next_frame_in`).
-pub fn paint_of_with_done<'a>(ctx: &'a Ctx<'a>, done_since_ms: Option<f64>) -> Paint<'a> {
+/// The paint of a frame; the footer is static, so nothing in it animates.
+pub fn paint_of<'a>(ctx: &'a Ctx<'a>) -> Paint<'a> {
     Paint {
         theme: ctx.theme,
         screen_reader: ctx.screen_reader,
-        animate: !ctx.reduced_motion,
-        focused: ctx.focused,
         wall_ms: ctx.wall_ms,
-        done_since_ms,
     }
 }
 
 /// The footer's lines at `width`.
 pub fn footer_lines(ctx: &Ctx<'_>, width: u16) -> Vec<Line<'static>> {
-    footer_lines_with_done(ctx, width, None)
-}
-
-/// The footer's lines at `width` with optional `done` light settle timestamp.
-pub fn footer_lines_with_done(
-    ctx: &Ctx<'_>,
-    width: u16,
-    done_since_ms: Option<f64>,
-) -> Vec<Line<'static>> {
     let light = ctx.store.session.light();
-    footer_lines_with_light(ctx, width, light, done_since_ms)
+    let statuses = footer_statuses(ctx, Listed::default());
+    footer_lines_with_light(ctx, width, light, &statuses)
 }
 
 /// The footer's lines at `width` using a precomputed activity `light` (avoids recomputing `session.light()` per frame).
@@ -572,12 +621,11 @@ pub fn footer_lines_with_light(
     ctx: &Ctx<'_>,
     width: u16,
     light: crate::protocol::ActivityLight,
-    done_since_ms: Option<f64>,
+    statuses: &[StatusEntry],
 ) -> Vec<Line<'static>> {
-    let paint = paint_of_with_done(ctx, done_since_ms);
+    let paint = paint_of(ctx);
     let state = effective_state_with_light(ctx, light);
-    let statuses = footer_statuses(ctx);
-    build(&paint, &state, ctx.store.session.branch(), &statuses, width)
+    build(&paint, &state, ctx.store.session.branch(), statuses, width)
 }
 
 /// Healthy GitHub auth stays silent; only a missing token (`Some(false)`) warns, in the active glyph set.
@@ -609,10 +657,7 @@ mod tests {
         Paint {
             theme,
             screen_reader: false,
-            animate: false,
-            focused: true,
             wall_ms: 1_000.0,
-            done_since_ms: None,
         }
     }
 
@@ -714,22 +759,83 @@ mod tests {
         let rows = text(&lines);
         assert_eq!(rows.len(), 2, "{rows:?}");
         assert!(rows[0].starts_with("~/code/octo/app ⎇ main"), "{rows:?}");
-        assert!(rows[0].contains("⏵⏵ permission: full · shift+tab"));
-        assert!(rows[0].contains("ctx ▰▰▰▱▱▱▱▱ 34% of 271k"));
-        assert!(rows[0].contains("49k tok (↑40k ↓9k)"));
-        assert!(rows[0].contains("67% cached"));
+        assert!(rows[0].contains("⏵⏵ full · shift+tab"));
         assert!(rows[0].contains("12 actions · 2 ⚠"));
-        assert!(rows[0].trim_end().ends_with("Σ ≈$1.24"), "{rows:?}");
-        assert!(
-            rows[1].starts_with("◐ working · claude-sonnet:high"),
-            "{rows:?}"
-        );
+        assert!(rows[0].ends_with("ctx 34% of 271k · Σ ≈$1.24"), "{rows:?}");
+        assert!(rows[1].starts_with("claude-sonnet:high"), "{rows:?}");
+        assert!(!rows[1].contains("working"), "{rows:?}");
+        // Both lines end in the same column.
+        assert!(lines.iter().all(|line| line_width(line) == 200), "{rows:?}");
         assert!(rows[1].contains("subscription"));
         assert!(rows[1].contains("fix login"));
         assert!(rows[1].contains("1 compaction"));
         assert!(!rows[1].contains("GitHub"));
         assert!(!rows[1].contains("/web"));
-        assert!(rows[1].trim_end().ends_with("/model · /resume"));
+        assert!(rows[1].ends_with("49k tok · 67% cached"), "{rows:?}");
+    }
+
+    #[test]
+    fn tokens_and_cached_share_end_line_two_at_every_working_width() {
+        let theme = Theme::octocode_dark(ColorMode::TrueColor);
+        for width in [40u16, 80, 120] {
+            let lines = build(&paint(&theme), &state(), Some("main"), &[], width);
+            let rows = text(&lines);
+            assert_eq!(rows.len(), 2, "{rows:?}");
+            assert!(rows[1].starts_with("claude-"), "{rows:?}");
+            assert!(rows[1].ends_with("67% cached"), "{rows:?}");
+            assert!(rows[1].contains("49k"), "{rows:?}");
+            assert!(rows[0].contains("ctx 34%"), "{rows:?}");
+            for line in &lines {
+                assert_eq!(line_width(line), usize::from(width), "{rows:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn counts_the_rows_show_leave_the_footer_and_come_back() {
+        let work = Listed {
+            work: true,
+            plan: false,
+        };
+        let plan = Listed {
+            work: false,
+            plan: true,
+        };
+        let none = Listed::default();
+        let running = "◈ 2 agents · 1 queued · 2 bash";
+        assert_eq!(work.trim(keys::RUNNING, running), "1 queued");
+        assert_eq!(plan.trim(keys::RUNNING, running), running);
+        assert_eq!(none.trim(keys::RUNNING, running), running);
+        let tasks = "tasks: 4 active · 5 todo";
+        assert_eq!(work.trim(keys::BACKLOG, tasks), "tasks: 5 todo");
+        assert_eq!(plan.trim(keys::BACKLOG, tasks), "tasks: 5 todo");
+        assert_eq!(plan.trim(keys::BACKLOG, "tasks: 3 active"), "");
+        assert_eq!(none.trim(keys::BACKLOG, tasks), tasks);
+    }
+
+    #[test]
+    fn a_short_terminal_keeps_one_row_then_only_an_alert() {
+        let theme = Theme::octocode_dark(ColorMode::TrueColor);
+        let rows = |statuses: &[StatusEntry], height: u16| {
+            let lines = build(&paint(&theme), &state(), None, statuses, 80);
+            text(&rows_for_height(lines, statuses, height))
+        };
+        assert_eq!(rows(&[], 10).len(), 2);
+        let one = rows(&[], 9);
+        assert_eq!(one.len(), 1, "{one:?}");
+        assert!(one[0].starts_with("~/code"), "{one:?}");
+        assert_eq!(rows(&[], 8).len(), 1);
+        assert!(rows(&[], 7).is_empty());
+        let alert = [status(
+            "octocode-a",
+            "disk almost full on /var/lib/very/long/path/that/never/ends/at/all",
+            Some(StatusTone::Error),
+        )];
+        for height in [7u16, 9] {
+            let shown = rows(&alert, height);
+            assert_eq!(shown.len(), 1, "{shown:?}");
+            assert!(shown[0].contains("disk almost full"), "{shown:?}");
+        }
     }
 
     #[test]
@@ -813,16 +919,12 @@ mod tests {
     }
 
     #[test]
-    fn dropped_details_route_to_status() {
+    fn a_narrow_footer_spends_no_cells_on_a_route() {
         let theme = Theme::octocode_dark(ColorMode::TrueColor);
         let statuses = vec![status(keys::RUNNING, "2 agents · 1 bash · 3 wait", None)];
         let rows = text(&build(&paint(&theme), &state(), None, &statuses, 24));
-        assert!(rows.iter().any(|row| row.contains("/status")), "{rows:?}");
-        let tiny = text(&build(&paint(&theme), &state(), None, &statuses, 8));
-        assert!(
-            tiny.iter().all(|row| !row.contains("… /status")),
-            "{tiny:?}"
-        );
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(rows.iter().all(|row| !row.contains("/status")), "{rows:?}");
     }
 
     #[test]
@@ -882,7 +984,6 @@ mod tests {
         let mut state = state();
         state.github_token = Some(false);
         let statuses = vec![
-            status(keys::STEPS, "2/5 · ▶ B-12 write the docs", None),
             status(
                 keys::BACKLOG,
                 "tasks: 4 active · 5 todo",
@@ -895,7 +996,6 @@ mod tests {
         ];
         let wide = text(&build(&paint(&theme), &state, None, &statuses, 240));
         for part in [
-            "2/5 · ▶ B-12 write the docs",
             "tasks: 4 active · 5 todo",
             "✗ no GitHub",
             "42 tok/s",
@@ -911,11 +1011,9 @@ mod tests {
         state.busy = true;
         let busy = text(&build(&paint(&theme), &state, None, &statuses, 240));
         assert!(!busy[1].contains("tok/s"), "{busy:?}");
-        // Narrow: the step in progress goes first, its count stays; the token warning keeps its short form.
+        // Narrow: the token warning keeps its short form.
         for width in [44u16, 36, 30] {
             let rows = text(&build(&paint(&theme), &state, None, &statuses, width));
-            assert!(!rows[1].contains("write the docs"), "{width}: {rows:?}");
-            assert!(rows[1].contains("2/5"), "{width}: {rows:?}");
             assert!(!rows[1].contains("no GitHub"), "{width}: {rows:?}");
         }
     }
@@ -951,7 +1049,7 @@ mod tests {
         let mut store = crate::store::Store::new();
         let ctx = Ctx::new(&store, &theme, std::time::Instant::now(), 0.0);
         assert!(effective_state(&ctx).chip.is_none());
-        assert!(!text(&footer_lines(&ctx, 120))[0].contains("permission"));
+        assert!(!text(&footer_lines(&ctx, 120))[0].contains("manual"));
         store.session.footer.state.chip = Some(PermissionChip {
             icon: "⏸".to_string(),
             mode: "manual".to_string(),
@@ -962,10 +1060,7 @@ mod tests {
         });
         let ctx = Ctx::new(&store, &theme, std::time::Instant::now(), 0.0);
         let rows = text(&footer_lines(&ctx, 120));
-        assert!(
-            rows[0].contains("⏸ permission: manual · ctrl+p"),
-            "{rows:?}"
-        );
+        assert!(rows[0].contains("⏸ manual · ctrl+p"), "{rows:?}");
     }
 
     #[test]

@@ -31,6 +31,8 @@ const MATRIX: Record<ActionClass, [string, string, string]> = {
 	"file.outside": ["ask", "ask", "allow"],
 	shell: ["ask", "allow", "allow"],
 	"shell.destructive": ["ask", "ask", "allow"],
+	"shell.catastrophic": ["ask", "ask", "ask"],
+	"shell.publish": ["ask", "ask", "allow"],
 	"shell.unsandboxed": ["ask", "ask", "ask"],
 	web: ["ask", "allow", "allow"],
 	browser: ["ask", "allow", "allow"],
@@ -53,6 +55,7 @@ const MATRIX: Record<ActionClass, [string, string, string]> = {
 const REASONS: Record<AskReason, [string, string, string]> = {
 	"source.ask": ["ask", "ask", "ask"],
 	"memory.wide": ["ask", "ask", "ask"],
+	"instruction.write": ["ask", "ask", "ask"],
 	"shell.target": ["ask", "ask", "allow"],
 	"credential.read": ["ask", "ask", "allow"],
 	// Another tool's credential store: the deliberate exception to "full asks nothing" among reads.
@@ -147,13 +150,17 @@ describe("permission modes", () => {
 			"desktop.control",
 			"desktop.sensitive",
 			"mcp.destructive",
+			"shell.catastrophic",
 			"shell.destructive",
+			"shell.publish",
 		]);
 		for (const action of [
 			"browser.control",
 			"desktop.control",
 			"desktop.sensitive",
 			"shell.destructive",
+			"shell.catastrophic",
+			"shell.publish",
 			"mcp.destructive",
 		] as const)
 			expect(kindOf(action)).toBeUndefined();

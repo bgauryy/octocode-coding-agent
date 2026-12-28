@@ -8,10 +8,17 @@ import {
 	MEMORY_HEADER_AGAIN,
 	MEMORY_MESSAGE_TYPE,
 	selectInjection,
+	TOTAL_BUDGET,
 	unchangedIds,
 } from "../../src/octocode/memory/inject.ts";
 import { MemoryStore } from "../../src/octocode/memory/store.ts";
 import { tmp } from "./helpers.ts";
+
+/** Notes about other things, so the words of a query are not common to the whole store. */
+function fillers(store: MemoryStore): void {
+	for (let i = 0; i < 30; i++)
+		store.set({ title: `Filler wq${i}a wq${i}b`, body: `wq${i}c wq${i}d wq${i}e`, author: "test" });
+}
 
 describe("bounded memory retrieval", () => {
 	it.each([true, false])("counts eligible words toward the recall query limit (FTS: %s)", (fts) => {
@@ -29,7 +36,6 @@ describe("bounded memory retrieval", () => {
 				scope: "all",
 				seen: new Set(),
 				topK: 5,
-				pinned: false,
 			});
 			expect(injection?.ids).toEqual([memory.id]);
 			expect(search.mock.calls[0][0]).toBe("postgresql rollback");
@@ -43,7 +49,7 @@ describe("bounded memory retrieval", () => {
 		const store = new MemoryStore({ ...db, fts }, "repo-a");
 		try {
 			for (const word of ["alpha", "bravo", "charlie", "delta", "echo"]) {
-				store.set({ title: `Rewind ${word}`, author: "test" });
+				store.set({ title: `Rewind checkpoints ${word}`, author: "test" });
 			}
 			const ranked = store.search("rewind", "all", 20);
 			expect(ranked).toHaveLength(5);
@@ -80,11 +86,11 @@ describe("relevance filtering of injected hits", () => {
 		const db = openAgentDb(path.join(tmp(), "memory.sqlite"));
 		try {
 			const store = new MemoryStore(db, "repo-a");
-			// One matched body word is not relevant; a title word is. The two body-only memories rank above the title match.
+			// One matched body word is not relevant; two title words are. The two body-only memories rank above the title match.
 			const noise = ["alpha", "bravo"].map(
 				(word) => store.set({ title: `Note ${word}`, body: "rewind", keywords: word, author: "test" }).memory,
 			);
-			const wanted = store.set({ title: "Rewind rule", keywords: "misc", author: "test" }).memory;
+			const wanted = store.set({ title: "Rewind checkpoints rule", keywords: "misc", author: "test" }).memory;
 			const ranked = [...noise, wanted].map((memory, index) => ({ ...memory, score: 3 - index }));
 			vi.spyOn(store, "search").mockImplementation((_query, _scope, limit = 10) => ranked.slice(0, limit));
 			const injection = selectInjection(store, { query: "rewind checkpoints", scope: "all", seen: new Set(), topK: 1 });
@@ -95,25 +101,30 @@ describe("relevance filtering of injected hits", () => {
 	});
 });
 
-describe("pinned memories beyond one injection", () => {
-	it("counts every held-back pinned memory, and reaches those past the first 50 once the rest were seen", () => {
+describe("notes beyond one injection", () => {
+	it("takes at most topK notes at a time and reaches the others once those were seen", () => {
 		const db = openAgentDb(path.join(tmp(), "memory.sqlite"));
 		try {
 			const store = new MemoryStore(db, "repo-a");
-			const ids = Array.from(
-				{ length: 55 },
-				(_, i) => store.set({ title: `Rule zq${i}x`, pinned: true, author: "test" }, 1000 + i).memory.id,
+			// Few enough that their words stay uncommon in the store (`contentWords`).
+			const names = ["alpha", "bravo", "charlie", "delta", "echo"];
+			fillers(store);
+			const ids = names.map(
+				(name, i) =>
+					store.set(
+						{ title: `Parquet exporter rule ${name}`, body: `${name} ${name}x ${name}y ${name}z`, author: "test" },
+						1000 + i,
+					).memory.id,
 			);
-			const first = selectInjection(store, { query: "", scope: "all", seen: new Set(), topK: 5 })!;
-			expect(first.ids.length).toBeGreaterThan(0);
-			expect(first.content.split("\n").at(-1)).toBe(
-				`[${55 - first.ids.length} more pinned memories did not fit here; call memory with op "list" to read them.]`,
-			);
-			// The 50 newest were injected earlier: the 5 oldest come now, and nothing is held back.
-			const seen = new Set(ids.slice(5));
-			const rest = selectInjection(store, { query: "", scope: "all", seen, topK: 5 });
-			expect(rest?.ids.sort((a, b) => a - b)).toEqual(ids.slice(0, 5));
-			expect(rest?.content).not.toMatch(/did not fit/);
+			const seen = new Set<number>();
+			for (let round = 0; round < 10 && seen.size < ids.length; round++) {
+				const next = selectInjection(store, { query: "parquet exporter rule", scope: "all", seen, topK: 2 });
+				if (!next) break;
+				expect(next.ids.length).toBeLessThanOrEqual(2);
+				expect(next.content).not.toMatch(/did not fit/);
+				for (const id of next.ids) seen.add(id);
+			}
+			expect([...seen].sort((x, y) => x - y)).toEqual(ids);
 		} finally {
 			db.close();
 		}
@@ -280,22 +291,27 @@ describe("edited and long memories", () => {
 	});
 });
 
-describe("pinned memories over the budget", () => {
-	it("says how many pinned memories it held back and how to read them, without cutting any", () => {
+describe("notes over the budget", () => {
+	it("leaves out the notes that do not fit, without cutting any, and brings them once the first were seen", () => {
 		const db = openAgentDb(path.join(tmp(), "memory.sqlite"));
 		try {
 			const store = new MemoryStore(db, "repo-a");
-			for (const name of ["one", "two", "three", "four"])
-				store.set({ title: `Pinned ${name}`, body: `${name} `.repeat(100), pinned: true, author: "test" });
-			const injection = selectInjection(store, { query: "", scope: "all", seen: new Set(), topK: 5 })!;
-			expect(injection.ids).toHaveLength(2);
-			expect(injection.content.split("\n").at(-1)).toBe(
-				'[2 more pinned memories did not fit here; call memory with op "list" to read them.]',
-			);
-			// Held-back memories are not recorded as injected, so a later prompt still brings them.
-			const later = selectInjection(store, { query: "", scope: "all", seen: new Set(injection.ids), topK: 5 })!;
-			expect(later.ids).toHaveLength(2);
-			expect(later.content).not.toContain("did not fit");
+			const names = ["one", "two", "three", "four", "five"];
+			fillers(store);
+			for (const name of names)
+				store.set({ title: `Budget memory ${name}`, body: `${name} ${name}x ${name}y `.repeat(40), author: "test" });
+			const injection = selectInjection(store, { query: "budget memory", scope: "all", seen: new Set(), topK: 5 })!;
+			expect(injection.ids.length).toBeGreaterThan(0);
+			expect(injection.ids.length).toBeLessThan(names.length);
+			expect(injection.content.length).toBeLessThanOrEqual(TOTAL_BUDGET);
+			expect(injection.content).not.toContain("did not fit");
+			// Left-out notes are not recorded as injected, so a later recall still brings them.
+			const seen = new Set(injection.ids);
+			for (let round = 0; round < names.length && seen.size < names.length; round++) {
+				const later = selectInjection(store, { query: "budget memory", scope: "all", seen, topK: 5 })!;
+				for (const id of later.ids) seen.add(id);
+			}
+			expect(seen.size).toBe(names.length);
 		} finally {
 			db.close();
 		}

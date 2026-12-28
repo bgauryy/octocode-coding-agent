@@ -134,7 +134,7 @@ export const SETTINGS_DEFAULTS = {
 	optimizePrompts: false,
 	remote: { transport: "ssh", autoStart: "off" },
 	sessions: { autoTitle: true },
-	/** The curated MEMORY.md files and per-prompt recall from the notes database (`octocode/memory/`). */
+	/** The curated MEMORY.md files, and recall from the notes database at a backlog claim (`octocode/memory/`). */
 	memory: {
 		file: true,
 		autoUpdate: "auto" as "off" | "explicit" | "auto",
@@ -143,7 +143,6 @@ export const SETTINGS_DEFAULTS = {
 		reflection: true,
 		embeddings: true,
 		embeddingModel: "Snowflake/snowflake-arctic-embed-s",
-		subagentPinnedKind: "preference" as "preference" | "fact" | "decision" | "gotcha" | "procedure" | "reference",
 	},
 	security: { enforce: ["hooks", "mcp", "skills"] },
 	// History is written every turn and read within minutes: the short tier is cheaper. Instructions are shared across

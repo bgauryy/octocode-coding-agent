@@ -83,6 +83,7 @@ export function interpret(event: HookEvent, run: HookRun, protocol: HookProtocol
 		error,
 		replaceResult,
 		rejectNested,
+		updatedToolOutput,
 		updatedInput,
 		updatedPermissions,
 	} = verdictOf(event, run, protocol);
@@ -94,6 +95,8 @@ export function interpret(event: HookEvent, run: HookRun, protocol: HookProtocol
 		...(updatedInput ? { updatedInput, updatedInputProtocol: protocol } : {}),
 		...(replaceResult ? { replaceResult } : {}),
 		...(rejectNested ? { rejectNested } : {}),
+		// A replacement reaches the model in place of the tool result: controls shown, size capped with the whole text saved to a file.
+		...(updatedToolOutput === undefined ? {} : { updatedToolOutput: capContext(visibleControls(updatedToolOutput)) }),
 		...(error ? { error: visibleControls(error) } : {}),
 		...(stop ? { stop } : {}),
 		...(haltTurn ? { haltTurn } : {}),
@@ -116,6 +119,26 @@ function blockingReason(stdout: string): string | undefined {
 				? specific.permissionDecisionReason
 				: undefined;
 	return typeof reason === "string" && reason.trim() ? reason : undefined;
+}
+
+/**
+ * Claude `hookSpecificOutput.updatedToolOutput`: a string on `PostToolUse` replaces the tool result. Any other use is
+ * said in `note`, which the result shows next to the original it keeps.
+ */
+function claudeToolOutput(
+	protocol: HookProtocol,
+	event: HookEvent,
+	specific: Record<string, unknown>,
+): { replacement?: string; note?: string } {
+	if (protocol !== "claude" || !("updatedToolOutput" in specific)) return {};
+	if (event === "PostToolUseFailure")
+		return {
+			note: "updatedToolOutput works on PostToolUse only, not PostToolUseFailure; the original result is kept.",
+		};
+	if (event !== "PostToolUse") return {};
+	return typeof specific.updatedToolOutput === "string"
+		? { replacement: specific.updatedToolOutput }
+		: { note: "updatedToolOutput must be a string; the original result is kept." };
 }
 
 function verdictOf(event: HookEvent, run: HookRun, protocol: HookProtocol): HookVerdict {
@@ -143,6 +166,8 @@ function verdictOf(event: HookEvent, run: HookRun, protocol: HookProtocol): Hook
 		run.timedOut ||
 		event === "Notification" ||
 		event === "PathChanged" ||
+		event === "PermissionDenied" ||
+		event === "ConfigChange" ||
 		event === "PostMessageReceive"
 	)
 		return {};
@@ -221,10 +246,16 @@ function verdictOf(event: HookEvent, run: HookRun, protocol: HookProtocol): Hook
 			: [json.reason, json.stopReason, specific.permissionDecisionReason]
 	).find((value): value is string => typeof value === "string" && value.trim() !== "");
 	const reason = protocol === "codex" && event === "PreToolUse" ? rawReason?.trim() : rawReason;
+	const toolOutput = claudeToolOutput(protocol, event, specific);
 	const context =
-		typeof specific.additionalContext === "string" && specific.additionalContext.trim()
-			? specific.additionalContext.trim()
-			: undefined;
+		[
+			typeof specific.additionalContext === "string" && specific.additionalContext.trim()
+				? specific.additionalContext.trim()
+				: undefined,
+			toolOutput.note,
+		]
+			.filter((part): part is string => part !== undefined)
+			.join("\n") || undefined;
 	// For Stop, `continue: false` means "stop for good", the opposite of blocking (which keeps the agent going).
 	const blocked =
 		(!codexSpecific && json.decision === "block") ||
@@ -250,6 +281,7 @@ function verdictOf(event: HookEvent, run: HookRun, protocol: HookProtocol): Hook
 		...(blocked && protocol === "codex" && event === "PostToolUse"
 			? ({ replaceResult: true, ...(json.decision === "block" ? ({ rejectNested: true } as const) : {}) } as const)
 			: {}),
+		...(toolOutput.replacement === undefined ? {} : { updatedToolOutput: toolOutput.replacement }),
 		...(halts ? { haltTurn: true as const } : {}),
 		...(blocked && (event !== "PostToolUseFailure" || halts) ? { block: reason ?? "Blocked by a hook." } : {}),
 		...(asks ? { ask: reason ?? `A ${event} hook asks you to confirm this call.` } : {}),

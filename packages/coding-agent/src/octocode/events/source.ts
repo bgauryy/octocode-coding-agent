@@ -51,6 +51,7 @@ const ORIGIN: { [K in Topic]: (event: PayloadEvent<K>) => Source } = {
 	"job.exit": (e) => makeSource("job", e.job, "in-process", "proven"),
 	"item.ready": () => makeSource("system", "backlog", "db", "proven"),
 	"item.peer": () => makeSource("system", "backlog", "db", "proven"),
+	"qa.findings": () => makeSource("system", "backlog", "in-process", "proven"),
 	"qa.unavailable": () => makeSource("system", "backlog", "in-process", "proven"),
 	"machine.load": () => makeSource("system", "machine", "db", "proven"),
 	"monitor.alert": () => makeSource("system", "monitor", "in-process", "proven"),

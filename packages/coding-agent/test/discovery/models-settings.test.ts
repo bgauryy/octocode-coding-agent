@@ -7,6 +7,7 @@ import { configDiscovery, discoveryInput } from "../../src/core/discovery/servic
 import { customModelsFiles } from "../../src/core/provider-sources/models-files.ts";
 import { ModelConfig } from "../../src/core/model-config.ts";
 import { SettingsManager } from "../../src/core/settings-manager.ts";
+import { seedTrust } from "../octocode/e2e-helpers/seed-trust.ts";
 import { createSandbox, type Sandbox, write } from "./fixtures.ts";
 
 /** Pi files an Octocode session reads: set only HOME, because an explicit OCTOCODE_HOME turns the Pi roots off. */
@@ -273,9 +274,9 @@ describe("settings through discovery", () => {
 	});
 });
 
-it("lists configured Pi models offline and includes nested workspace models only after trust", () => {
+it("lists configured Pi models offline and includes workspace models only after trust", () => {
 	write(join(sandbox.piAgentDir, "models.json"), provider("pi-fixture"));
-	write(join(sandbox.cwd, ".octocode", "agent", "models.json"), provider("workspace-fixture"));
+	write(join(sandbox.cwd, ".octocode", "models.json"), provider("workspace-fixture"));
 	const run = (...args: string[]) =>
 		execFileSync(process.execPath, ["--import", resolver, cli, ...args], {
 			cwd: sandbox.cwd,
@@ -300,7 +301,8 @@ it("lists configured Pi models offline and includes nested workspace models only
 	);
 	expect(catalog).toContainEqual(expect.objectContaining({ provider: "openai", configured: false }));
 	expect(catalog).not.toContainEqual(expect.objectContaining(workspace));
-	run("trust", "add", sandbox.cwd, "--yes");
+	// `octocode trust add` refuses inside an Octocode session's shell, where an agent runs this test.
+	seedTrust({ home: sandbox.home, env: { HOME: sandbox.home, USERPROFILE: sandbox.home }, project: sandbox.cwd });
 	expect(listed()).toEqual([pi, workspace]);
 	expect(JSON.parse(run("providers", "list", "--json")).providers).toContainEqual(
 		expect.objectContaining({ id: "workspace-fixture" }),

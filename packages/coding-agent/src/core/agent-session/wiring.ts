@@ -205,6 +205,13 @@ export function createSessionCollaborators(
 	);
 	// A turn's request that waits out its provider's rate-limit cool-down says so, instead of reading as a silent model.
 	if (config.cooldownWaitRef) config.cooldownWaitRef.current = (wait) => modelWait.cooldown(wait);
+	if (config.modelWaitRef) {
+		config.modelWaitRef.current = {
+			requestSent: () => modelWait.requestSent(),
+			recordActivity: () => modelWait.recordActivity(),
+			stop: () => modelWait.stop(),
+		};
+	}
 	return {
 		models,
 		tools,

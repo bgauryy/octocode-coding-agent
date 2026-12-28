@@ -38,7 +38,7 @@ use crate::text::{
     WrapOptions, format_duration, format_duration_precise, line_width, plural, spans_width,
     str_width, truncate, truncate_line, wrap_line, wrap_plain,
 };
-use crate::theme::effects::LightOptions;
+use crate::theme::effects::{LightOptions, state_token};
 use crate::theme::{ColorMode, Token, ToolBand, glyphs};
 use crate::ui::cells::bash::{
     gutter, join_hint, mark_gutters, ms_duration, overwrite_carriage_returns, sgr_lines_in,
@@ -522,9 +522,9 @@ impl ResultTone {
         let stopped = spec.stopped.unwrap_or(false);
         let error = spec.failed && !stopped;
         let body = if stopped {
-            design::state_token(&UiState::Stopped)
+            state_token(&UiState::Stopped)
         } else if error {
-            design::state_token(&UiState::Failed)
+            state_token(&UiState::Failed)
         } else {
             Token::ToolOutput
         };
@@ -819,23 +819,18 @@ fn collapsed_rows(rows: &mut Vec<Row>, body: ResultBody, spec: &CollapsedSpec, c
     if max == 0 && !spec.summary_empty {
         return;
     }
-    let hidden_text = match spec.preview {
-        Preview::Tail => format!(
-            "+{hidden} earlier {}",
-            if hidden == 1 { "line" } else { "lines" }
-        ),
-        Preview::Head => format!("+{}", plural(hidden, "line")),
-    };
+    let hidden_text = hidden_label(spec.preview, hidden);
+    let show_fold_row = !hidden_text.is_empty() || !hint.is_empty();
     let hint_row = |rows: &[Row]| Row {
         lead: Some(Row::lead(rows, ctx)),
         line: Line::from(Span::styled(
-            join_hint(&format!("{} {hidden_text}", glyphs::set().ellipsis), &hint),
+            join_hint(&format!("{}{hidden_text}", glyphs::set().ellipsis), &hint),
             theme.style(Token::Dim),
         )),
         wrap: false,
         link: None,
     };
-    if folded && spec.preview == Preview::Tail {
+    if folded && show_fold_row && spec.preview == Preview::Tail {
         let row = hint_row(rows);
         rows.push(row);
     }
@@ -854,11 +849,41 @@ fn collapsed_rows(rows: &mut Vec<Row>, body: ResultBody, spec: &CollapsedSpec, c
     }
 }
 
+/// The fold row's count (with its leading space): empty when nothing is hidden, so `+0 lines` is never drawn.
+fn hidden_label(preview: Preview, hidden: usize) -> String {
+    match (preview, hidden) {
+        (_, 0) => String::new(),
+        (Preview::Tail, _) => format!(
+            " +{hidden} earlier {}",
+            if hidden == 1 { "line" } else { "lines" }
+        ),
+        (Preview::Head, _) => format!(" +{}", plural(hidden, "line")),
+    }
+}
+
+/// A path link of a drawn row: the row, the link and the width of the row's lead.
+type RowLink = (usize, LinkSpan, u16);
+
 /// Draws rows at `width`: a row that does not wrap is cut with `…`; a wrapping row hangs under its lead. Returns the
 /// lines and per-row path link segments (splitting a link across wrapped rows when it wraps).
-fn draw_rows(rows: Vec<Row>, width: usize) -> (Vec<Line<'static>>, Vec<(usize, LinkSpan, u16)>) {
+fn draw_rows(rows: Vec<Row>, width: usize) -> (Vec<Line<'static>>, Vec<RowLink>) {
+    let (lines, links, _, _) = draw_rows_with_meta(rows, width);
+    (lines, links)
+}
+
+fn draw_rows_with_meta(
+    rows: Vec<Row>,
+    width: usize,
+) -> (
+    Vec<Line<'static>>,
+    Vec<RowLink>,
+    Vec<u16>,
+    Vec<crate::text::RowBreak>,
+) {
     let mut lines = Vec::new();
     let mut links = Vec::new();
+    let mut leads = Vec::new();
+    let mut breaks = Vec::new();
     let width_u16 = u16::try_from(width).unwrap_or(u16::MAX);
     for row in rows {
         let first = lines.len();
@@ -872,9 +897,10 @@ fn draw_rows(rows: Vec<Row>, width: usize) -> (Vec<Line<'static>>, Vec<(usize, L
                 ],
                 vec![Span::raw(design::space::hang())],
             );
-            let wrapped_rows = wrap_line(&row.line, width_u16, &options);
+            let wrapped_rows =
+                crate::text::wrap::wrap_line_with_breaks(&row.line, width_u16, &options);
             let mut row_metas = Vec::new();
-            for (idx, wrapped) in wrapped_rows.into_iter().enumerate() {
+            for (idx, (wrapped, row_break)) in wrapped_rows.into_iter().enumerate() {
                 // The wrapper can exceed a very narrow viewport by a single wide grapheme or indent.
                 // Otherwise keep its owned spans and only compute link coordinates for linked rows.
                 let measured = line_width(&wrapped);
@@ -883,12 +909,16 @@ fn draw_rows(rows: Vec<Row>, width: usize) -> (Vec<Line<'static>>, Vec<(usize, L
                 } else {
                     wrapped
                 };
-                if row.link.is_some() {
-                    let row_lead = if idx == 0 {
+                let row_lead = if idx == 0 {
+                    if row.lead.is_some() {
                         lead_width
                     } else {
                         design::space::gutter_width()
-                    };
+                    }
+                } else {
+                    design::space::gutter_width()
+                };
+                if row.link.is_some() {
                     let total = if measured > width {
                         line_width(&fitted)
                     } else {
@@ -897,6 +927,8 @@ fn draw_rows(rows: Vec<Row>, width: usize) -> (Vec<Line<'static>>, Vec<(usize, L
                     row_metas.push((lines.len(), row_lead, total.saturating_sub(row_lead)));
                 }
                 lines.push(fitted);
+                leads.push(u16::try_from(row_lead).unwrap_or(0));
+                breaks.push(row_break);
             }
             if let Some(link) = row.link {
                 if link.copy && link.width == 0 {
@@ -937,12 +969,14 @@ fn draw_rows(rows: Vec<Row>, width: usize) -> (Vec<Line<'static>>, Vec<(usize, L
             let mut spans: Vec<Span<'static>> = row.lead.iter().cloned().collect();
             spans.extend(row.line.spans);
             lines.push(truncate_line(&Line::from(spans), width));
+            leads.push(u16::try_from(lead_width).unwrap_or(0));
+            breaks.push(crate::text::RowBreak::Hard);
             if let Some(link) = row.link {
                 links.push((first, link, u16::try_from(lead_width).unwrap_or(0)));
             }
         }
     }
-    (lines, links)
+    (lines, links, leads, breaks)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1559,13 +1593,19 @@ fn band_style(tool: &Tool, ctx: &Ctx<'_>) -> Option<Style> {
 }
 
 /// One expand hint per card: the reason row, the sub-lines, the progress and the result each fold on their own and
-/// would each say `(ctrl+o to expand)`. Every copy but the last is cut (with the space before it), so the card reads as
+/// would each carry the hint. Every copy but the last is cut (with the space before it), so the card reads as
 /// one block with one hint at its foot. Rows are never removed: link and region rows keep their indices.
 fn keep_last_hint(lines: &mut [Line<'static>], hint: &str) {
     if hint.is_empty() {
         return;
     }
-    let holds = |line: &Line<'_>| line.spans.iter().any(|span| span.content.contains(hint));
+    let ends = |span: &Span<'_>| {
+        span.content
+            .trim_end()
+            .strip_suffix(hint)
+            .is_some_and(|text| text.is_empty() || text.ends_with(' '))
+    };
+    let holds = |line: &Line<'_>| line.spans.iter().any(ends);
     let Some(last) = lines.iter().rposition(holds) else {
         return;
     };
@@ -1574,12 +1614,12 @@ fn keep_last_hint(lines: &mut [Line<'static>], hint: &str) {
             continue;
         }
         for span in &mut line.spans {
-            if span.content.contains(hint) {
-                let cut = span
-                    .content
-                    .replace(&format!(" {hint}"), "")
-                    .replace(hint, "");
-                span.content = cut.trim_end().to_string().into();
+            if ends(span) {
+                let text = span.content.trim_end();
+                span.content = text[..text.len() - hint.len()]
+                    .trim_end()
+                    .to_string()
+                    .into();
             }
         }
         line.spans.retain(|span| !span.content.is_empty());
@@ -1667,7 +1707,9 @@ fn full_layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayou
         spill: Option<(String, String)>,
     }
 
-    let mut links: Vec<(usize, LinkSpan, u16)> = Vec::new();
+    let mut links: Vec<RowLink> = Vec::new();
+    let mut row_leads: Vec<u16> = Vec::new();
+    let mut row_breaks: Vec<crate::text::RowBreak> = Vec::new();
     let mut deferred_rich: Option<DeferredRich<'_>> = None;
     let mut output_loader_row: Option<usize> = None;
     if has_result(tool) {
@@ -1740,28 +1782,29 @@ fn full_layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayou
         }
         let spilled_whole = loading_output && tool.data.full.is_some();
         let mut loader_in_result: Option<usize> = None;
-        let (mut result_lines, mut result_links) = if spilled_whole {
-            let row = Row {
-                lead: Some(Span::styled(gutter(), ctx.theme.style(Token::Dim))),
-                line: Line::from(crate::ui::cells::notice::output_loader_spans(ctx)),
-                wrap: false,
-                link: None,
+        let (mut result_lines, mut result_links, mut result_leads, mut result_breaks) =
+            if spilled_whole {
+                let row = Row {
+                    lead: Some(Span::styled(gutter(), ctx.theme.style(Token::Dim))),
+                    line: Line::from(crate::ui::cells::notice::output_loader_spans(ctx)),
+                    wrap: false,
+                    link: None,
+                };
+                let built = draw_rows_with_meta(vec![row], inner);
+                if !built.0.is_empty() {
+                    loader_in_result = Some(0);
+                }
+                built
+            } else {
+                draw_rows_with_meta(result_rows(spec, ctx), inner)
             };
-            let built = draw_rows(vec![row], inner);
-            if !built.0.is_empty() {
-                loader_in_result = Some(0);
-            }
-            built
-        } else {
-            draw_rows(result_rows(spec, ctx), inner)
-        };
         if loading_output && !spilled_whole {
             let lead = if result_lines.is_empty() {
                 Span::styled(gutter(), ctx.theme.style(Token::Dim))
             } else {
                 Span::raw(design::space::hang())
             };
-            let (loader_lines, _) = draw_rows(
+            let (loader_lines, _, loader_leads, loader_breaks) = draw_rows_with_meta(
                 vec![Row {
                     lead: Some(lead),
                     line: Line::from(crate::ui::cells::notice::output_loader_spans(ctx)),
@@ -1774,6 +1817,8 @@ fn full_layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayou
                 loader_in_result = Some(result_lines.len());
             }
             result_lines.extend(loader_lines);
+            result_leads.extend(loader_leads);
+            result_breaks.extend(loader_breaks);
         }
         let emitted_result = !result_lines.is_empty();
         let offset = lines.len();
@@ -1786,6 +1831,10 @@ fn full_layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayou
                 .map(|(row, link, lead)| (row + offset, link, lead)),
         );
         lines.extend(result_lines);
+        row_leads.resize(offset, 0);
+        row_leads.extend(result_leads);
+        row_breaks.resize(offset, crate::text::RowBreak::Hard);
+        row_breaks.extend(result_breaks);
         if let Some((shown, draw_text, spill)) = deferred {
             deferred_rich = Some(DeferredRich {
                 shown,
@@ -1856,7 +1905,8 @@ fn full_layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayou
                         link: line.link,
                     });
                 }
-                let (block_lines, block_links) = draw_rows(rows, inner);
+                let (block_lines, block_links, block_leads, block_breaks) =
+                    draw_rows_with_meta(rows, inner);
                 let offset = layout.lines.len();
                 links.extend(
                     block_links
@@ -1868,6 +1918,16 @@ fn full_layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayou
                         .into_iter()
                         .map(|line| finish_line(line, pad, total, band)),
                 );
+                for (i, lead_cols) in block_leads.into_iter().enumerate() {
+                    if lead_cols > 0 {
+                        layout.set_chrome(
+                            offset + i,
+                            u16::try_from(pad).unwrap_or(0).saturating_add(lead_cols),
+                        );
+                    }
+                }
+                layout.breaks.resize(offset, crate::text::RowBreak::Hard);
+                layout.breaks.extend(block_breaks);
             }
         }
         if let Some((label, path)) = deferred_spill {
@@ -1889,7 +1949,8 @@ fn full_layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayou
                     width: u16::try_from(str_width(&shown_path)).unwrap_or(0),
                 }),
             };
-            let (spill_lines, spill_links) = draw_rows(vec![spill_row], inner);
+            let (spill_lines, spill_links, spill_leads, spill_breaks) =
+                draw_rows_with_meta(vec![spill_row], inner);
             let offset = layout.lines.len();
             links.extend(
                 spill_links
@@ -1901,6 +1962,16 @@ fn full_layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayou
                     .into_iter()
                     .map(|line| finish_line(line, pad, total, band)),
             );
+            for (i, lead_cols) in spill_leads.into_iter().enumerate() {
+                if lead_cols > 0 {
+                    layout.set_chrome(
+                        offset + i,
+                        u16::try_from(pad).unwrap_or(0).saturating_add(lead_cols),
+                    );
+                }
+            }
+            layout.breaks.resize(offset, crate::text::RowBreak::Hard);
+            layout.breaks.extend(spill_breaks);
         }
         if !notes.is_empty() {
             layout.lines.extend(
@@ -1911,6 +1982,26 @@ fn full_layout(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>, width: u16) -> CellLayou
         }
     }
     mark_gutters(&mut layout, pad);
+    for (row_idx, lead_cols) in row_leads.into_iter().enumerate() {
+        if lead_cols > 0 && row_idx < layout.lines.len() {
+            layout.set_chrome(
+                row_idx,
+                u16::try_from(pad).unwrap_or(0).saturating_add(lead_cols),
+            );
+        }
+    }
+    if !row_breaks.is_empty() {
+        if layout.breaks.len() < row_breaks.len() {
+            layout
+                .breaks
+                .resize(row_breaks.len(), crate::text::RowBreak::Hard);
+        }
+        for (row_idx, brk) in row_breaks.into_iter().enumerate() {
+            if row_idx < layout.breaks.len() {
+                layout.breaks[row_idx] = brk;
+            }
+        }
+    }
     layout.animated = if animated {
         Some(0..1)
     } else if loading_output && animation(tool, ctx).is_none() {
@@ -1966,7 +2057,7 @@ fn push_regions(
     cell: &Cell,
     pad: usize,
     toggles: bool,
-    links: Vec<(usize, LinkSpan, u16)>,
+    links: Vec<RowLink>,
     header_path: Option<LinkSpan>,
 ) {
     if toggles {
@@ -2063,12 +2154,14 @@ pub fn animated_rows(
     }
     let (spans, _) = header_parts(tool, ctx, expanded(cell, ctx), None, inner);
     // The clock changes width as it counts (`9.8s`, `10s`), and the summary is cut to what the clock leaves. Only the
-    // clock and the band's fill may differ from the row drawn last time, else the cell lays out again.
+    // clock, the padding before it and the band's fill may differ from the row drawn last time, else the cell lays
+    // out again.
     let rest_len = spans.len().checked_sub(1)?;
     let header_line = truncate_line(&Line::from(spans), inner);
     let line = finish_line(header_line, pad, total, band_style(tool, ctx));
     let kept = (rest_len + 1).min(line.spans.len()).min(old[0].spans.len());
     let phase = glyphs::set().phase;
+    let blank = |text: &str| text.bytes().all(|byte| byte == b' ');
     let unchanged = line.spans.len() == old[0].spans.len()
         && line.spans[..kept]
             .iter()
@@ -2076,6 +2169,7 @@ pub fn animated_rows(
             .all(|(new, old)| {
                 // The running light steps the phase circle: a new frame in the light's cell is the animation itself.
                 new.content == old.content
+                    || (blank(&new.content) && blank(&old.content))
                     || (phase.contains(&new.content.as_ref())
                         && phase.contains(&old.content.as_ref()))
             });

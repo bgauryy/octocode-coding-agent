@@ -356,6 +356,41 @@ fn reduced_motion_shows_a_new_cell_at_full_strength() {
     assert!(seen && !dim);
 }
 
+/// With a plan of three steps and three rows below the editor, the plan folds before the transcript has fewer than
+/// four rows, and it stays open where four are left.
+#[test]
+fn a_plan_folds_to_keep_four_transcript_rows_on_a_short_terminal() {
+    for inline in [false, true] {
+        for (height, folded) in [(13, true), (14, true), (15, true), (16, false), (24, false)] {
+            let mut harness = parallel_work_harness(80, height, true);
+            harness.view.inline = inline.then(crate::ui::inline::InlineView::default);
+            draw_at(&mut harness, Instant::now(), PARALLEL_WORK_NOW_MS);
+            let screen = harness.screen();
+            let rows: Vec<&str> = screen.lines().collect();
+            let plan = rows
+                .iter()
+                .position(|row| row.starts_with(" Plan 1/3 "))
+                .unwrap_or_else(|| panic!("inline {inline}, {height} rows: no plan\n{screen}"));
+            let case = format!("inline {inline}, {height} rows\n{screen}");
+            assert!(plan >= 4, "{case}");
+            assert!(
+                rows[plan - 1].contains("Confirm both types") || !folded,
+                "{case}"
+            );
+            // One line with the step it is on, or a title over every step.
+            assert_eq!(
+                rows[plan].contains("Fix the cache ledger"),
+                folded,
+                "{case}"
+            );
+            assert_eq!(screen.contains("Run the focused suites"), !folded, "{case}");
+            for row in ["glossy-otter", "bash-5", "bash-7", "518k tok"] {
+                assert!(screen.contains(row), "{row}: {case}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_cell_loaded_from_a_snapshot_never_fades() {
     let messages = json!([

@@ -122,7 +122,7 @@ describe("provenance: instruction files (F2)", () => {
 		expect(provenance.check(fileWrite("docs/AGENTS-notes.md", `The page says: "${SPAN}"`), ctx)).toBeUndefined();
 	});
 
-	function gated(mode: "workspace" | "full") {
+	function gated(mode: "workspace" | "full" | "bypass") {
 		const { cwd, ctx: _ctx, provenance } = session(true);
 		const fake = fakeHost();
 		const permission = new Permission({ api: fake.api, env: { [PERMISSION_ENV]: mode }, isSubagent: false });
@@ -148,13 +148,17 @@ describe("provenance: instruction files (F2)", () => {
 		}
 	});
 
-	it("asks about untrusted text in AGENTS.md in workspace mode and only records it in full", async () => {
+	it("asks about untrusted text in AGENTS.md in workspace and full, and runs it unasked only in bypass", async () => {
 		const workspace = gated("workspace");
 		expect(await workspace.gate(fileWrite("AGENTS.md", SPAN), workspace.ctx)).toMatchObject({ block: true });
 		expect(workspace.asked[0]).toMatch(/contains text from web/);
 		const full = gated("full");
-		expect(await full.gate(fileWrite("AGENTS.md", SPAN), full.ctx)).toBeUndefined();
-		expect(full.asked).toEqual([]);
+		expect(await full.gate(fileWrite("AGENTS.md", SPAN), full.ctx)).toMatchObject({ block: true });
+		expect(full.asked).toHaveLength(1);
+		expect(full.asked[0]).toMatch(/contains text from web/);
+		const bypass = gated("bypass");
+		expect(await bypass.gate(fileWrite("AGENTS.md", SPAN), bypass.ctx)).toBeUndefined();
+		expect(bypass.asked).toEqual([]);
 	});
 });
 

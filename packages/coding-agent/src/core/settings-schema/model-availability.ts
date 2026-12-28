@@ -16,7 +16,7 @@ export const ModelAvailabilitySettingsProperties = {
 	disabledProviders: Type.Optional(
 		Type.Array(Type.String(), {
 			description:
-				"Provider ids turned off in /providers. Their models leave the model selector, cycling and subagent routing; saved credentials stay. Global only.",
+				"Provider ids turned off in /providers. Their models leave cycling and subagent routing; the model selector marks them off, and picking one turns the provider on; saved credentials stay. Global only.",
 		}),
 	),
 	hiddenModels: Type.Optional(

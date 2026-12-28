@@ -46,9 +46,7 @@ mod tests {
     use crate::session_loop::NOT_HOST_BACKED;
     use octocode_core_contracts::host::ModelRef;
     use octocode_core_contracts::messages::ModelEndpointConfig;
-    use octocode_core_contracts::rpc::{
-        LoopTexts, PoolCommand, PoolEvent, RunCapabilityLease, StartRunRequest,
-    };
+    use octocode_core_contracts::rpc::{LoopTexts, PoolCommand, PoolEvent, StartRunRequest};
     use std::collections::BTreeMap;
     use tokio::sync::mpsc;
 
@@ -60,14 +58,7 @@ mod tests {
         assert!(pool.handle_command(PoolCommand::StartRun {
             run: Box::new(StartRunRequest {
                 run_id: "r-direct".to_owned(),
-                lease: RunCapabilityLease {
-                    run_id: "r-direct".to_owned(),
-                    agent_id: "child".to_owned(),
-                    cwd: std::env::temp_dir().to_string_lossy().into_owned(),
-                    permission_mode: "full".to_owned(),
-                    hooks: "off".to_owned(),
-                    ..RunCapabilityLease::default()
-                },
+                agent_id: "child".to_owned(),
                 endpoint: ModelEndpointConfig {
                     model: "m".to_owned(),
                     provider: "faux".to_owned(),

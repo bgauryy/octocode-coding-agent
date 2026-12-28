@@ -67,10 +67,31 @@ const instancesOf = (box: Sandbox) => listInstances(apiFolder(box));
 async function runningSession(box: Sandbox, extra: string[] = [], cwd?: string) {
 	const before = new Set(instancesOf(box).map((instance) => instance.id));
 	const run = box.start(["--mode", "rpc", ...extra], { stdin: "pipe", ...(cwd ? { cwd } : {}) });
-	await until(() => instancesOf(box).some((instance) => !before.has(instance.id)), "the API to come up", 60_000);
-	const instance = instancesOf(box).find((each) => !before.has(each.id)) as InstanceRecord;
-	const status = await new ApiClient(instance).call<{ sessionId: string }>("status");
-	await until(() => titleOf(instance.pid).startsWith("octocode-agent-rpc-"), "the process title", 30_000);
+	const started = performance.now();
+	const child = run.process;
+	const diagnostics = () =>
+		`PID ${child.pid}, exit ${child.exitCode}, signal ${child.signalCode}, elapsed ${Math.round(performance.now() - started)} ms, stderr ${run.stderr().slice(-1000)}`;
+	let instance: InstanceRecord | undefined;
+	await until(
+		() => {
+			if (child.exitCode !== null || child.signalCode !== null)
+				throw new Error(`RPC exited before API registration. ${diagnostics()}`);
+			instance = instancesOf(box).find((entry) => entry.pid === child.pid && !before.has(entry.id));
+			return instance !== undefined;
+		},
+		"the API to come up",
+		60_000,
+		diagnostics,
+	);
+	if (!instance) throw new Error(`Missing API registration. ${diagnostics()}`);
+	const registered = instance;
+	const status = await new ApiClient(registered).call<{ sessionId: string }>("status");
+	await until(
+		() => titleOf(registered.pid).startsWith("octocode-agent-rpc-"),
+		"the process title",
+		30_000,
+		diagnostics,
+	);
 	return { run, instance, sessionId: status.sessionId, name: titleOf(instance.pid) };
 }
 
@@ -436,7 +457,9 @@ describe("an external message", () => {
 			const shown = screen();
 			expect(shown).toContain("says it is release bot");
 			expect(shown).toContain("another process, not you");
-			expect(shown).toContain(`pid `);
+			// The card folds its details: who sent it stays in view, its process id is one key away.
+			call("send-keys", "-t", "0", "C-o");
+			await until(() => /\bpid \d+/.test(screen()), "the sender's process id once the card is open", 30_000);
 		} finally {
 			killPrivateTmuxServer(socket);
 		}

@@ -392,7 +392,7 @@ impl AgentPool {
             };
 
             let mut session_loop = AgentSessionLoop::new(
-                req.session_id.unwrap_or(req.lease.agent_id),
+                req.session_id.unwrap_or(req.agent_id),
                 req.endpoint.prompt_cache_key,
                 queues,
                 shared,
@@ -555,7 +555,7 @@ mod place_tests {
         PoolCommand::StartRun {
             run: Box::new(
                 serde_json::from_value(serde_json::json!({
-                    "runId":id, "lease":{"runId":id,"agentId":"a","cwd":".","hooks":"off"},
+                    "runId":id, "agentId":"a",
                     "endpoint":{"model":"m","provider":"faux"},
                     "hostModel":{"provider":"faux","id":"m","api":"faux"},
                     "hostTurns":{"input":[]}
@@ -701,7 +701,7 @@ mod place_tests {
             run: Box::new(
                 serde_json::from_value(serde_json::json!({
                     "runId": id,
-                    "lease": { "runId": id, "agentId": "a", "cwd": ".", "hooks": "off" },
+                    "agentId": "a",
                     "endpoint": { "model": "m", "provider": "faux" },
                     "hostModel": { "provider": "faux", "id": "m", "api": "faux" }
                 }))

@@ -4,7 +4,6 @@ import { normalizeContext } from "../src/compat.ts";
 import { getBuiltinModel } from "../src/providers/all.ts";
 import type { Model } from "../src/types.ts";
 import { setProviderTextRedactor } from "../src/utils/error-body.ts";
-import { requestJsonEventStream } from "../src/utils/json-event-stream.ts";
 
 const model = { ...getBuiltinModel("openai", "gpt-4o-mini"), api: "openai-completions" } as Model<"openai-completions">;
 const context = normalizeContext({ messages: [{ role: "user", content: "hello", timestamp: 1 }] });
@@ -74,35 +73,6 @@ describe("Vercel completion transport", () => {
 		);
 		finish.close();
 		expect((await result).stopReason).toBe("stop");
-	});
-	it("retains the whole-stream deadline for Responses", async () => {
-		vi.useFakeTimers();
-		let cancelled = false;
-		const request = await requestJsonEventStream(
-			new URL("https://provider.example/responses"),
-			{},
-			{},
-			{
-				timeoutMs: 20,
-				fetch: async () =>
-					new Response(
-						new ReadableStream<Uint8Array>({
-							cancel() {
-								cancelled = true;
-							},
-						}),
-					),
-			},
-		);
-		try {
-			const read = request.events.next();
-			const failure = expect(read).rejects.toThrow("timed out");
-			await vi.advanceTimersByTimeAsync(60);
-			await failure;
-			expect(cancelled).toBe(true);
-		} finally {
-			request.dispose();
-		}
 	});
 	it("cancels a stalled HTTP error body at the request deadline", async () => {
 		let cancelled!: () => void;

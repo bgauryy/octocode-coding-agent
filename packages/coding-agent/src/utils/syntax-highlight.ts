@@ -64,8 +64,16 @@ const eagerLanguages = {
 	makefile,
 };
 
-for (const [name, language] of Object.entries(eagerLanguages)) {
-	hljs.registerLanguage(name, language);
+let baseLanguagesRegistered = false;
+let activeHljs: typeof hljs = hljs;
+
+/** Register the common languages on first highlight/resolve call instead of at module load (saves ~8 ms on startup). */
+function ensureBaseLanguages(): void {
+	if (baseLanguagesRegistered) return;
+	baseLanguagesRegistered = true;
+	for (const [name, language] of Object.entries(eagerLanguages)) {
+		hljs.registerLanguage(name, language);
+	}
 }
 
 let allLanguagesPromise: Promise<boolean> | undefined;
@@ -98,7 +106,7 @@ export function loadAllHighlightLanguages(): Promise<boolean> {
 			const settle = (loaded: boolean) => {
 				allLanguagesLoaded = true;
 				const changed =
-					loaded && (unresolvedOverflow || [...unresolvedBeforeLoad].some((name) => hljs.getLanguage(name)));
+					loaded && (unresolvedOverflow || [...unresolvedBeforeLoad].some((name) => activeHljs.getLanguage(name)));
 				unresolvedBeforeLoad.clear();
 				resolve(changed);
 				if (!changed) return;
@@ -111,7 +119,10 @@ export function loadAllHighlightLanguages(): Promise<boolean> {
 				}
 			};
 			void import("highlight.js").then(
-				() => settle(true),
+				(mod) => {
+					if (mod?.default) activeHljs = mod.default;
+					settle(true);
+				},
 				() => settle(false),
 			);
 		});
@@ -306,8 +317,9 @@ export function resolveLanguage(name: string | undefined): string | undefined {
 	if (!first) {
 		return undefined;
 	}
+	ensureBaseLanguages();
 	const mapped = LANGUAGE_ALIASES[first] ?? first;
-	if (hljs.getLanguage(mapped)) return mapped;
+	if (activeHljs.getLanguage(mapped)) return mapped;
 	noteUnresolved(mapped);
 	return undefined;
 }
@@ -329,12 +341,13 @@ export function isHighlightable(code: string): boolean {
 }
 
 export function highlight(code: string, options: HighlightOptions = {}): string {
+	ensureBaseLanguages();
 	const language = options.language === undefined ? undefined : (resolveLanguage(options.language) ?? options.language);
 	const html = language
-		? hljs.highlight(code, {
+		? activeHljs.highlight(code, {
 				language,
 				ignoreIllegals: options.ignoreIllegals,
 			}).value
-		: hljs.highlightAuto(code, options.languageSubset).value;
+		: activeHljs.highlightAuto(code, options.languageSubset).value;
 	return renderHighlightedHtml(html, options.theme);
 }

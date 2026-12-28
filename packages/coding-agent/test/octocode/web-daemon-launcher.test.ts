@@ -103,11 +103,12 @@ describe("daemon launcher", () => {
 
 	it("reuses the fresh daemon when the install's page changed since this terminal started", async () => {
 		const { env } = isolatedEnv({ OCTOCODE_WEB_DAEMON_IDLE_MINUTES: "5" });
-		const build = `${VERSION}:earlier-page:${daemonPage().build.split(":")[2]}`;
+		const page = await daemonPage();
+		const build = `${VERSION}:earlier-page:${page.build.split(":")[2]}`;
 		const launch = () => ensureWebDaemon({ env, build, invocation: invocation() });
 		try {
 			const first = track(await launch());
-			expect(first.record.build).toBe(daemonPage().build);
+			expect(first.record.build).toBe(page.build);
 			expect((await launch()).record.nonce).toBe(first.record.nonce);
 		} finally {
 			const record = readDaemonRecord(webDaemonPaths(env).record);
@@ -117,7 +118,8 @@ describe("daemon launcher", () => {
 
 	it("drains a daemon of its own install and version that serves an older page", async () => {
 		const { env } = isolatedEnv({ OCTOCODE_WEB_DAEMON_IDLE_MINUTES: "5" });
-		const install = daemonPage().build.split(":")[2];
+		const page = await daemonPage();
+		const install = page.build.split(":")[2];
 		const stale = `${VERSION}:oldpage:${install}`;
 		const old = track(
 			await ensureWebDaemon({
@@ -129,7 +131,7 @@ describe("daemon launcher", () => {
 		expect(old.record.build).toBe(stale);
 		const current = track(await ensureWebDaemon({ env, invocation: invocation() }));
 		expect(current.record.pid).not.toBe(old.record.pid);
-		expect(current.record.build).toBe(daemonPage().build);
+		expect(current.record.build).toBe(page.build);
 		await expect.poll(() => processAlive(old.record.pid), { timeout: 15_000, interval: 100 }).toBe(false);
 	});
 

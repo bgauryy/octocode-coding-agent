@@ -11,7 +11,8 @@ afterEach(async () => {
 });
 
 const PIECE = 16;
-const body = "The quick brown fox jumps over the lazy dog. ".repeat(180);
+// Every sentence differs: the repeated-prose guard bound below stops a reply that repeats one.
+const body = Array.from({ length: 180 }, (_, at) => `The quick brown fox jumps over lazy dog ${at}. `).join("");
 
 /** One streamed reply through the real session, Rust runtime and a connected view, with the given features bound. */
 async function streamed(feature: (api: FeatureSetup, updates: { count: number }) => void) {

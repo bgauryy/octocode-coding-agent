@@ -124,7 +124,7 @@ export function registerArchiveTool(api: FeatureSetup, options: { isSubagent?: b
 		agentId: Type.Optional(
 			Type.String({ description: subagent ? "Profile: agent name" : "Events/profile: agent name" }),
 		),
-		limit: Type.Optional(Type.Integer({ description: "Records/source: 1–50, default 10" })),
+		limit: Type.Optional(Type.Integer({ description: "Records/source: 1–50, default 10 (all, compactions: 5)" })),
 		cursor: Type.Optional(Type.String({ description: "Returned cursor" })),
 	};
 	const main = Type.Object({

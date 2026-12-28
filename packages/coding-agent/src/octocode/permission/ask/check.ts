@@ -198,7 +198,7 @@ export async function checkPermission(
 		if (sourceAllows && [...targetClasses].every((each) => rule(each) === "allow"))
 			return { allowed: true, via: "policy", lasts: "call" };
 		// A class full asks about is allowed only in bypass: the audit says `bypass`, not `mode`.
-		const bypassOnly = classes.some((each) => decide("full", each) !== "allow");
+		const bypassOnly = [...classes, ...targetClasses].some((each) => decide("full", each) !== "allow");
 		if (classes.every((each) => rule(each) === "allow"))
 			return { allowed: true, via: bypassOnly ? "bypass" : "mode", lasts: "call" };
 		const covered = (each: ActionClass): boolean =>
@@ -278,7 +278,7 @@ export async function checkPermission(
 				// The per-call tripwires (a provenance hit, a hook ask) need a person even when a permission hook allows: the
 				// dialog or refusal follows. A source ask is the hook's to answer.
 				const tripwire = forcingReasons(host.mode(), request).some(
-					(each) => each === "provenance" || each === "hook.ask",
+					(each) => each === "provenance" || each === "instruction.write" || each === "hook.ask",
 				);
 				if (!tripwire) return completeAllowed({ allowed: true, via: "hook", lasts: "call" }, answer.updatedPermissions);
 			} else {

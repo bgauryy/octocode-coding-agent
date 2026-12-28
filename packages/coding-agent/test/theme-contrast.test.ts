@@ -43,6 +43,7 @@ const TEXT: ThemeToken[] = [
 	"toolTitle",
 	"toolOutput",
 	"toolReason",
+	"running",
 	"mdHeading",
 	"mdLink",
 	"mdLinkUrl",
@@ -162,6 +163,10 @@ describe.each(THEMES)("theme contrast: %s", (name) => {
 			["warning", "error"],
 			["success", "error"],
 			["warning", "dim"],
+			["running", "success"],
+			["running", "warning"],
+			["running", "error"],
+			["running", "dim"],
 		] as const;
 		const close = pairs.flatMap(([a, b]) => {
 			const gap = Math.hypot(...lab(a).map((value, index) => value - (lab(b)[index] ?? 0)));

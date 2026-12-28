@@ -35,10 +35,28 @@ pub fn spaces(count: u16) -> Span<'static> {
     Span::raw(" ".repeat(usize::from(count)))
 }
 
-/// The `expandHint`: `(ctrl+o or click to expand)`, `(ctrl+o to expand)`, `(click to expand)`, or empty. The key is
-/// the binding's `shortcutText` (every chord, joined by `/`); clicks count when the terminal reports the mouse
-/// (`mouse_capture`).
+/// Whether folded rows carry [`fold_mark`] alone, with the key named once in the editor's border: a click opens them.
+/// A screen reader, and a terminal that does not report the mouse (inline mode never does), get the words on the row.
+pub fn folds_are_marked(ctx: &Ctx<'_>) -> bool {
+    ctx.store.app.mouse_capture && !ctx.screen_reader
+}
+
+/// The mark that ends a folded row. Not a bare `>` in ASCII, which a row's own text may end in.
+pub fn fold_mark() -> &'static str {
+    if glyphs::set().collapsed == glyphs::COLLAPSED {
+        glyphs::COLLAPSED
+    } else {
+        "[+]"
+    }
+}
+
+/// The `expandHint`: [`fold_mark`] where [`folds_are_marked`], else `(ctrl+o or click to expand)`, `(ctrl+o to expand)`,
+/// `(click to expand)`, or empty. The key is the binding's `shortcutText` (every chord, joined by `/`); clicks count
+/// when the terminal reports the mouse (`mouse_capture`).
 pub fn expand_hint(ctx: &Ctx<'_>, verb: &str, command: &str) -> String {
+    if verb == "expand" && folds_are_marked(ctx) {
+        return fold_mark().to_string();
+    }
     let key = ctx.store.keymap.shortcut_text(command);
     let bound = !key.is_empty() && key != "unbound";
     let click = ctx.store.app.mouse_capture;
@@ -99,7 +117,7 @@ pub fn blank() -> Line<'static> {
 /// Styled spans (`<spinner> Loading full output…`) shown while an expanded or visible cell waits on `asset.read`.
 pub fn output_loader_spans(ctx: &Ctx<'_>) -> Vec<Span<'static>> {
     let mut spans = Vec::with_capacity(2);
-    if let Some(loader) = crate::ui::design::brand_loader_span(ctx, glyphs::Family::Snake) {
+    if let Some(loader) = crate::ui::design::loader_span(ctx, glyphs::Family::Snake) {
         spans.push(loader);
     }
     spans.push(Span::styled(
@@ -111,7 +129,7 @@ pub fn output_loader_spans(ctx: &Ctx<'_>) -> Vec<Span<'static>> {
 
 /// Decoration tick cadence while an output result's `asset.read` request is in flight.
 pub fn output_loader_animation(ctx: &Ctx<'_>) -> Option<(u64, std::time::Duration)> {
-    let next = crate::ui::design::brand_loader_frame_in(ctx, glyphs::Family::Snake)?;
+    let next = crate::ui::design::loader_frame_in(ctx, glyphs::Family::Snake)?;
     let wall = ctx.wall_ms.max(0.0);
     let interval = glyphs::Family::Snake.interval().as_millis() as f64;
     let tick = (wall / interval) as u64;
@@ -982,7 +1000,7 @@ mod tests {
         assert_eq!(rows[0], "");
         assert_eq!(rows[1], " • line 0");
         assert_eq!(rows[12], " line 11");
-        assert_eq!(rows[13], " … 62 lines hidden (ctrl+o or click to expand)");
+        assert_eq!(rows[13], " … 62 lines hidden ▸");
         assert_eq!(rows[14], " line 74");
         // Every kept row of a folded notice toggles; the spacer does not.
         let toggles: Vec<usize> = folded
@@ -1076,10 +1094,19 @@ mod tests {
     #[test]
     fn expand_hint_follows_keys_and_mouse() {
         let mut store = Store::new();
+        assert_eq!(with_ctx(&store, tools_expand_hint), "▸");
+        assert_eq!(
+            glyphs::with_ascii(|| with_ctx(&store, tools_expand_hint)),
+            "[+]"
+        );
+        // A screen reader hears the words.
+        store.session.meta.settings.screen_reader = true;
         assert_eq!(
             with_ctx(&store, tools_expand_hint),
             "(ctrl+o or click to expand)"
         );
+        store.session.meta.settings.screen_reader = false;
+        // Nothing to click, as in inline mode: the row names the key.
         store.app.mouse_capture = false;
         assert_eq!(with_ctx(&store, tools_expand_hint), "(ctrl+o to expand)");
     }

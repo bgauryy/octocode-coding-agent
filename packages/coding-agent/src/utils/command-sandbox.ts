@@ -7,8 +7,6 @@ export interface CommandSandboxRequest {
 	shell: string;
 	/** The shell's own arguments before the command (`-c`). */
 	shellArgs: readonly string[];
-	/** True when the shell reads the command from stdin instead of taking it as its last argument. */
-	viaStdin: boolean;
 	command: string;
 	cwd: string;
 }

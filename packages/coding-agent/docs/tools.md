@@ -289,7 +289,7 @@ A call may also be one change itself (`{ type, path, content }`); it is wrapped 
 
 ### Reading before editing
 
-`file` refuses to overwrite an existing file the model has not read completely, and a file changed since its read must be read again. `edit` needs no complete read: each `oldText` proves the text it replaces.
+`file` refuses to overwrite an existing file the model has not read completely, and a file changed since its read must be read again. A delete needs no read when a checkpoint holds the file for `/rewind`. `edit` needs no complete read: each `oldText` proves the text it replaces.
 
 Follow a reader's returned continuation to collect the remaining pages. Pages count toward the same complete read while the file stays unchanged. A changed file or expired continuation needs a fresh read.
 
@@ -435,7 +435,7 @@ Works the item the session holds. States are `backlog` (proposed), `todo` (accep
 | `version`     | Refused if the item changed since it was read                                                                          |
 | `items`       | Batch: per-entry op fields                                                                                             |
 
-**When the agent uses it:** an item only for work that outlives the session, is delegated or the user asks for; small finished work is recorded with one `done` and no claim (QA still runs when code changed). A subagent notes progress and step results only on its assigned item; its coordinator marks it done.
+**When the agent uses it:** an item only for work that outlives the session, is delegated or the user asks for; small finished work that needs a record takes one `backlogPlan` `add` with its `completion`, and no claim. A subagent notes progress and step results only on its assigned item; its coordinator marks it done.
 
 Turning the tool off also drops the delegation rules that plan on items and the start-up digest.
 
@@ -483,16 +483,18 @@ Short notes the model keeps: this session only, or for later sessions. See [memo
 | `scope`           | `session`, `workspace`, `project`, `global`; `search` and `list` also take `all`. `set` defaults to `workspace` |
 | `id`              | `get`, `delete`, and `set` to update                                                                            |
 | `query`           | `search`: case-insensitive regex (up to 200 characters)                                                         |
-| `keywords`        | `search`: topic words, ranked; `set`: retrieval terms                                                           |
+| `keywords`        | `search`: topic, by words and meaning; `set`: retrieval terms                                                   |
 | `title`           | `set`: one-line rule and why. A new note needs it                                                               |
-| `body`            | `set`: short text, possibly injected every session                                                              |
-| `kind`            | `set`: `preference`, `fact` (default), `decision`, `gotcha`, `procedure`, `reference`                           |
-| `pinned`          | `set`: always injected; keep pins few                                                                           |
+| `body`            | `set`: short text                                                                                               |
+| `kind`            | `preference`, `fact` (default), `decision`, `gotcha`, `procedure`, `reference`; a read keeps only that kind     |
+| `pinned`          | `set`: listed first; a read with `true` keeps only pinned notes                                                 |
 | `sources`         | `set`: up to 8 anchors                                                                                          |
 | `limit`, `cursor` | Paging (1–50, default 10)                                                                                       |
 | `items`           | `set`/`delete`: batch entries                                                                                   |
 
-**When the agent uses it:** to recall preferences and decisions before guessing, and to save a lasting rule. A session-scope note survives compaction.
+`search` also takes `paths`: files, folders or URLs, whose notes come first.
+
+**When the agent uses it:** before planning, research or deciding something again, and to save a lasting rule. A session-scope note survives compaction.
 
 **Gates:** a near-duplicate in the same scope is refused; update it. Global or pinned changes ask the user first. Secrets are refused. Reads run together; writes run one at a time. In a subagent memory is read-only: it reports what is worth remembering.
 
@@ -693,7 +695,7 @@ The events `on` accepts are a closed list. Any other name is refused with the ch
 | `item.changed`  | `ref` (comma-joined), `epic` or `path`; optional `change` (comma-joined: `created`, `claimed`, `released`, `reassigned`, `done`, `closed`, `reopened`, `paths_changed`, `blocked`, `unblocked`, `note`, `step`, `edited`) | another writer changed a matching item since the wait started; the wake names each change (a change this session wrote never counts)                                                                                 |
 | `peer.landed`   | `ref`; optional `path`, `agent`                                                                                                                                                                                           | the peer's item is `done` or `closed`, was released, its reservation on `path` was released (`path` must be reserved when the wait starts), or the peer (`agent`, else the item's holder) ended; the wake says which |
 | `path.unlocked` | `path`                                                                                                                                                                                                                    | no other agent's reservation covers the path; the path `full-run` means nobody holds the host's full-run lock, and the wake names the holder it waited on                                                            |
-| `agent.ended`   | `agent`                                                                                                                                                                                                                   | the named agent ended                                                                                                                                                                                                |
+| `agent.ended`   | `agent`                                                                                                                                                                                                                   | the named agent ended; a name no agent or session here ever had is refused                                                                                                                                           |
 | `machine.load`  | `perCoreBelow` or `perCoreAbove`, optional `for`                                                                                                                                                                          | the stored load per core is below or above the limit for `for` samples ([machine monitor](monitoring.md#machine-monitor))                                                                                            |
 | `check.result`  | `command`                                                                                                                                                                                                                 | the shell command exits 0                                                                                                                                                                                            |
 

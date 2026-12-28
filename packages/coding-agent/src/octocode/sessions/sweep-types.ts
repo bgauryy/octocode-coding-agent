@@ -50,6 +50,8 @@ export interface SweepPlan {
 	/** The time the plan judged ages at. */
 	at: number;
 	retention: Retention;
+	/** The `temp/agents` folder of each workspace this pass reads: a subagent deleted from one is gone, not out of reach. */
+	childRoots: string[];
 	candidates: SweepCandidate[];
 	/** Ownership at planning time. Absence means the session was unindexed. */
 	mirrorFiles: [id: string, file: string][];

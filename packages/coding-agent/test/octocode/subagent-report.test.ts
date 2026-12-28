@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { REPORT_MAX_BYTES } from "../../src/octocode/native/prompts/report.ts";
 import { capOutput } from "../../src/octocode/shared/util.ts";
 import { ReportTracker } from "../../src/octocode/subagents/report.ts";
+import { displayReport } from "../../src/octocode/subagents/report-display.ts";
 import { reportChecks, reportOutcome, reportStatus } from "../../src/octocode/subagents/report-outcome.ts";
 import { admitResultSchema } from "../../src/octocode/subagents/result-schema.ts";
 import { tmp } from "./helpers.ts";
@@ -55,6 +56,31 @@ describe("the outcome word a report starts with", () => {
 		["Partial matches were ignored"],
 		["**Blocked** requests are now logged"],
 	])("treats %j as unknown, never a failure", (text) => expect(reportStatus(text)).toBeUndefined());
+});
+
+describe("an outcome word after a lead-in paragraph", () => {
+	it.each([
+		["Those patterns match nothing else.\n\ndone. The build is green.", "done"],
+		["I checked both.\n\n**Blocked**: needs a decision", "blocked"],
+		["Two lines\nof lead-in.\n \n## Partial\ntwo of three", "partial"],
+	])("reads %j", (text, status) => expect(reportOutcome(text)).toEqual({ status, source: "lead-in" }));
+
+	it("yields to the first word and to a labelled last line", () => {
+		expect(reportOutcome("partial: two of three\n\ndone. the rest")?.status).toBe("partial");
+		expect(reportOutcome("Checked.\n\ndone. the first\n\noutcome: partial")?.status).toBe("partial");
+	});
+
+	it.each([
+		["Still going.\n\nDone with the audit, the build runs"],
+		["Still going.\n\nFailed login attempts now lock the account"],
+		["One.\n\nTwo.\n\ndone. too deep to be the report's outcome"],
+		["Waiting for the build.\ndone. same paragraph"],
+	])("treats %j as unknown", (text) => expect(reportOutcome(text)).toBeUndefined());
+
+	it("stays in the drawn report, whose first line it is not", () => {
+		const text = "Those patterns match.\n\ndone. The build is green.";
+		expect(displayReport(text, false).text).toBe(text);
+	});
 });
 
 describe("a trailing outcome line", () => {

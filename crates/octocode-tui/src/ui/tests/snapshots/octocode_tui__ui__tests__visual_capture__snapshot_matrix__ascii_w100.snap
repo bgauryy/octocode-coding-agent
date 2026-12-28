@@ -1,8 +1,8 @@
 ---
 source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
+assertion_line: 60
 expression: text
 ---
-||
 | Demo transcript|
 ||
 | This is the Rust terminal UI in demo mode:|
@@ -18,17 +18,18 @@ expression: text
 ||
 | * Demo mode: no host is connected; replies are scripted.|
 ||
-| + Edit(src/main.rs) | 1.2s|
-|   |  Applied 1 change (ctrl+o or click to expand)|
+| + Edit src/main.rs                                                                            1.2s|
+|   | Applied 1 change [+]|
 ||
-| + Bash(cargo test -p octocode-tui) | timeout 60s | 3.4s|
+| + Bash cargo test -p octocode-tui | timeout 60s                                               3.4s|
 |   L Check the change compiles and passes|
-|   |  42 passed (ctrl+o or click to expand)|
+|   | 42 passed [+]|
 ||
-| + Read(Cargo.toml)|
-|   |  ... +3 lines (ctrl+o or click to expand)|
+| + Read Cargo.toml|
+|   | ... +3 lines [+]|
+||
 |+-- octocode --------------------------------------------------------------------------------------+|
 ||                                                                                                  ||
-|+--------------------------------------------------------------------------------------------------+|
-| ~/.../crates/octocode-tui @ main | workspace  ctx #------- 12% | 8.9k tok | 33% cached  Sum ~$0.42|
-| o demo-model:medium | demo                              demo mode | /model | /resume | ... /status|
+|+-------------------------------------------------------------------------------- ctrl+o expand ---+|
+| ~/.../crates/octocode-tui @ main | workspace | shift+tab              ctx 12% of 200k | Sum ~$0.42|
+| demo-model:medium | demo                                         demo mode | 8.9k tok | 33% cached|

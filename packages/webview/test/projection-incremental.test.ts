@@ -130,8 +130,19 @@ it("keeps per-frame serialization proportional to the streamed message on a 2 MB
 		),
 	).toBe("applied");
 	const after = publish();
-	// Only the streaming row is rebuilt; every other row keeps its object, so memoized cards skip rendering.
-	expect(after.filter((row, index) => row !== before[index]).map((row) => row.text)).toEqual(["token"]);
+	// The empty placeholder has no row. Its first token enters the capped feed,
+	// evicting the oldest row and shifting the other 199 without rebuilding them.
+	expect(after).toHaveLength(200);
+	expect(after.at(-1)?.text).toBe("token");
+	expect(after.slice(0, -1).every((row, index) => row === before[index + 1])).toBe(true);
+	expect(serialized).toBeLessThan(10_000);
+	serialized = 0;
+	expect(
+		stream.accept(event(2, { type: "message.delta", messageId: "m199", delta: "s", block: { index: 0, length: 5 } })),
+	).toBe("applied");
+	const more = publish();
+	expect(more.filter((row, index) => row !== after[index]).map((row) => row.text)).toEqual(["tokens"]);
+	expect(more.at(-1)?.id).toBe(after.at(-1)?.id);
 	expect(serialized).toBeLessThan(10_000);
 });
 

@@ -24,7 +24,7 @@ use crate::ui::rich::image::ImageBlock;
 
 /// Whether the message is still streaming.
 pub fn is_streaming(message: &Message) -> bool {
-    message.status == Some(MessageStatus::Streaming) || !message.complete
+    !message.complete && matches!(message.status, None | Some(MessageStatus::Streaming))
 }
 
 /// How a turn ended.
@@ -42,6 +42,7 @@ pub fn stop_of(message: &Message) -> Option<Stop> {
         Some("aborted") => Some(Stop::Aborted),
         Some("error") => Some(Stop::Error),
         Some("length") => Some(Stop::Length),
+        Some("interrupted") => Some(Stop::Aborted),
         _ => None,
     }
 }
@@ -485,17 +486,6 @@ enum Piece<'a> {
     Plain(&'a str),
 }
 
-/// Whether a piece draws in the reply: a tool call is its own row and blank text is nothing.
-fn piece_draws(piece: &Piece<'_>) -> bool {
-    match piece {
-        Piece::Plain(text) => !text.trim().is_empty(),
-        Piece::Block(ContentBlock::ToolCall(_)) => false,
-        Piece::Block(ContentBlock::Text(text)) => !text.text.trim().is_empty(),
-        // A blank thinking block is the model thinking: the live end, though it shows no text yet.
-        Piece::Block(_) => true,
-    }
-}
-
 fn pieces(message: &Message) -> Vec<Piece<'_>> {
     match &message.content {
         Some(content) if !content.is_empty() => content.iter().map(Piece::Block).collect(),
@@ -537,16 +527,19 @@ pub fn layout(
     if let Some(head) = head {
         pieces.truncate(head);
     }
-    // The last piece that draws: only its block is still growing, so an earlier text block is final.
-    let tail = pieces.iter().rposition(piece_draws);
+    let tail = pieces.len().checked_sub(1);
+    let active_run = cell_active_run(cell, message, ctx);
 
     let has_tool_calls = pieces
         .iter()
         .any(|piece| matches!(piece, Piece::Block(ContentBlock::ToolCall(_))));
-    // `hasVisibleContent`: anything but a tool call or a blank text (a blank thinking block still counts).
+    // Empty and redacted blocks reserve no space or click targets.
     let visible = pieces.iter().any(|piece| match piece {
         Piece::Plain(text) => !text.trim().is_empty(),
         Piece::Block(ContentBlock::ToolCall(_)) => false,
+        Piece::Block(ContentBlock::Thinking(t)) => {
+            t.redacted != Some(true) && !t.text.trim().is_empty()
+        }
         Piece::Block(ContentBlock::Text(text)) => !text.text.trim().is_empty(),
         Piece::Block(_) => true,
     });
@@ -560,6 +553,7 @@ pub fn layout(
     let mut index = 0usize;
     // Thinking runs drawn so far: the next one's index (its click target and override key).
     let mut runs = 0usize;
+    let mut stopped_header = false;
     while index < pieces.len() {
         match &pieces[index] {
             Piece::Plain(text) => {
@@ -603,6 +597,10 @@ pub fn layout(
                 let mut ids: Vec<&str> = Vec::new();
                 let mut texts: Vec<&str> = Vec::new();
                 while let Some(Piece::Block(ContentBlock::Thinking(thought))) = pieces.get(index) {
+                    if thought.redacted == Some(true) {
+                        index += 1;
+                        continue;
+                    }
                     ids.push(thought.id.as_str());
                     let text = full_text(ctx, &thought.text, thought.full.as_ref());
                     let trimmed = text.trim();
@@ -611,16 +609,14 @@ pub fn layout(
                     }
                     index += 1;
                 }
-                let active = streaming && tail.is_none_or(|tail| tail < index);
-                // A run with no text (blank or redacted reasoning) draws nothing, unless it is the one the model is
-                // thinking now: its header says so.
-                if texts.is_empty() && !active {
+                if texts.is_empty() {
                     continue;
                 }
+                let active = active_run == Some(runs);
                 let has_visible_after = pieces[index..].iter().any(|piece| match piece {
                     Piece::Block(ContentBlock::Text(text)) => !text.text.trim().is_empty(),
                     Piece::Block(ContentBlock::Thinking(thought)) => {
-                        !thought.text.trim().is_empty()
+                        thought.redacted != Some(true) && !thought.text.trim().is_empty()
                     }
                     _ => false,
                 });
@@ -631,12 +627,13 @@ pub fn layout(
                     joined = texts.join("\n\n");
                     &joined
                 };
+                stopped_header = interrupted && index == pieces.len();
                 let run = thinking::Run {
                     index: runs,
                     ids: &ids,
                     text,
                     active,
-                    interrupted,
+                    interrupted: stopped_header,
                     has_visible_after,
                 };
                 runs += 1;
@@ -723,7 +720,9 @@ pub fn layout(
             layout.append(fold(rows, &cell.id, ctx, open, RESPONSE_FOLD_ROWS, width));
         }
         // An abort with tool calls shows on their rows.
-        Some(Stop::Aborted | Stop::Error) if !has_tool_calls => {
+        Some(Stop::Aborted | Stop::Error)
+            if !has_tool_calls && (!stopped_header || !is_abort_wording(error_text)) =>
+        {
             layout.lines.push(blank());
             layout.lines.extend(footer_rows(
                 &interrupted_text(error_text),
@@ -805,7 +804,7 @@ pub fn is_loading_output(message: &Message, ctx: &Ctx<'_>) -> bool {
         .flatten()
         .filter_map(|block| match block {
             ContentBlock::Text(block) => block.full.as_ref(),
-            ContentBlock::Thinking(block) => block.full.as_ref(),
+            ContentBlock::Thinking(block) if block.redacted != Some(true) => block.full.as_ref(),
             ContentBlock::Unsupported(block) => block.full.as_ref(),
             _ => None,
         })
@@ -828,7 +827,7 @@ fn cell_is_loading_output(cell: &Cell, message: &Message, ctx: &Ctx<'_>) -> bool
         .flatten()
         .filter_map(|block| match block {
             ContentBlock::Text(block) => block.full.as_ref(),
-            ContentBlock::Thinking(block) => block.full.as_ref(),
+            ContentBlock::Thinking(block) if block.redacted != Some(true) => block.full.as_ref(),
             ContentBlock::Unsupported(block) => block.full.as_ref(),
             _ => None,
         })
@@ -1038,16 +1037,15 @@ mod tests {
     }
 
     #[test]
-    fn blank_and_redacted_thinking_draw_nothing_but_keep_the_spacer() {
+    fn blank_and_redacted_thinking_draw_no_rows() {
         let store = Store::new();
         for block in [
             json!({"type": "thinking", "id": "th-z", "text": "  \n "}),
-            json!({"type": "thinking", "id": "th-r", "text": "", "redacted": true}),
+            json!({"type": "thinking", "id": "th-r", "text": "private", "redacted": true}),
         ] {
             let cell = assistant(json!([block]), json!({}));
             let rows = rows(&lay(&cell, &store, 40));
-            // `hasVisibleContent` counts a thinking block, so the spacer stays; the run itself draws nothing.
-            assert_eq!(rows, vec![String::new()], "{rows:?}");
+            assert!(rows.is_empty(), "{rows:?}");
         }
     }
 
@@ -1514,13 +1512,13 @@ mod tests {
             )
             .is_some()
         );
-        // The model thinking before its first words, or with a call after the thought, is still the live end.
+        // Blank or superseded thinking blocks never request animation frames.
         assert!(
             tick(
                 json!([{"type": "thinking", "id": "th1", "text": "  "}]),
                 streaming.clone()
             )
-            .is_some()
+            .is_none()
         );
         assert!(
             tick(
@@ -1531,7 +1529,7 @@ mod tests {
                 ]),
                 streaming
             )
-            .is_some()
+            .is_none()
         );
     }
 
@@ -1567,7 +1565,7 @@ mod tests {
     }
 
     #[test]
-    fn a_live_thought_stays_active_while_a_call_and_blank_text_follow() {
+    fn a_call_and_blank_text_retire_the_live_thought() {
         let store = Store::new();
         let cell = assistant(
             json!([
@@ -1579,7 +1577,8 @@ mod tests {
         );
         let shown = rows(&lay(&cell, &store, 60));
         assert!(
-            shown.iter().any(|row| row.contains("Thinking…")),
+            shown.iter().any(|row| row.contains("Thought"))
+                && !shown.iter().any(|row| row.contains("Thinking…")),
             "{shown:?}"
         );
     }

@@ -2,7 +2,6 @@ import { clip, firstLine } from "@octocodeai/octocode-common/clip";
 import type { TerminalAgentRow, TerminalAgentsWidget } from "@octocodeai/octocode-contracts";
 import type { Member, Traffic } from "@octocodeai/octocode-contracts/team";
 import { shortPath } from "../../../utils/display-path.ts";
-import { terminalMainMark } from "../../shared/entity.ts";
 import {
 	cachedPercent,
 	formatAgo,
@@ -150,6 +149,9 @@ function formatExpandedSublines(options: {
 	return lines;
 }
 
+/** A message nobody has to act on or wait for: `/messages` still lists it. */
+const settled = (msg: Traffic) => msg.state === "delivered" || msg.state === "answered";
+
 function formatWidgetFooter(
 	peers: readonly Member[],
 	traffic: readonly Traffic[],
@@ -173,7 +175,7 @@ function formatWidgetFooter(
 				? formatTrafficLine(firstUnanswered, now, undefined, 52)
 				: `${unanswered.length} awaiting reply · ${formatTrafficLine(firstUnanswered, now, undefined, 40)}`,
 		);
-	} else if (firstRelevant) {
+	} else if (firstRelevant && !settled(firstRelevant)) {
 		parts.push(formatTrafficLine(firstRelevant, now, undefined, 52));
 	}
 	if (peers.length > 0) {
@@ -206,6 +208,7 @@ export function buildStructuredWidget(
 	const { others, tree, doneAt } = roster(members, selfId, now, finished, needs);
 	const rows: TerminalAgentRow[] = [];
 	let header: string | undefined;
+	let totals: string | undefined;
 	let more: number | undefined;
 	let footer: string | undefined;
 	const shownIds = new Set<string>();
@@ -216,13 +219,15 @@ export function buildStructuredWidget(
 		const rowLimit = liveCount >= 4 ? Math.min(8, liveCount + 2) : 8;
 		const shown = keepRows(tree, rowLimit, now);
 		if (tree.length > shown.length) more = tree.length - shown.length;
+		// One agent's own row says all a head would, except that its cost has no price.
+		const headed = others.length > 1 || others.some((member) => member.unpriced);
 
-		for (const [idx, entry] of shown.entries()) {
+		for (const entry of shown) {
 			shownIds.add(entry.member.id);
 			const st = panelState(entry, now);
 			const isDone = entry.doneAt !== undefined;
-			const prefix =
-				entry.depth <= 1 ? (idx === shown.length - 1 ? "└─ " : "├─ ") : `${"  ".repeat(entry.depth - 1)}└─ `;
+			// Tree lines only where an agent hangs under another agent.
+			const prefix = entry.depth > 0 ? `${"  ".repeat(entry.depth - 1)}└─ ` : undefined;
 
 			const details = telemetry?.details?.get(entry.member.id);
 			const latestThought = telemetry?.thoughts?.get(entry.member.id);
@@ -271,7 +276,7 @@ export function buildStructuredWidget(
 
 			rows.push({
 				id: entry.member.id,
-				prefix,
+				...(prefix ? { prefix } : {}),
 				name: safe(entry.member.id, 48),
 				...(roleBadge ? { role: safe(roleBadge, 56) } : {}),
 				...(modelBadge ? { model: safe(modelBadge, 40) } : {}),
@@ -298,18 +303,18 @@ export function buildStructuredWidget(
 			if (member.cost > 0) waveCost += member.cost;
 			if (member.unpriced) waveUnpriced = true;
 		}
-		const headerParts = [`${terminalMainMark()} ${safe(selfId, 64)}`];
-		if (liveCount > 0) headerParts.push(`${liveCount} active`);
-		if (doneCount > 0) headerParts.push(`${doneCount} done`);
-		const waveSpend = formatCost({ cost: waveCost, unpriced: waveUnpriced });
-		if (waveTokens > 0 || waveSpend) {
-			const totals: string[] = [];
-			if (waveTokens > 0) totals.push(`${formatTokens(waveTokens)} tok`);
-			if (waveSpend) totals.push(waveSpend);
-			headerParts.push(`Σ ${totals.join(" · ")}`);
+		if (headed) {
+			const counts: string[] = [];
+			if (liveCount > 0) counts.push(`${liveCount} active`);
+			if (doneCount > 0) counts.push(`${doneCount} done`);
+			if (openAsks > 0) counts.push(`✉ ${openAsks} ask${openAsks === 1 ? "" : "s"}`);
+			header = `Agents ${counts.join(" · ")}`;
+			const spend: string[] = [];
+			if (waveTokens > 0) spend.push(`${formatTokens(waveTokens)} tok`);
+			const waveSpend = formatCost({ cost: waveCost, unpriced: waveUnpriced });
+			if (waveSpend) spend.push(waveSpend);
+			if (spend.length > 0) totals = spend.join(" · ");
 		}
-		if (openAsks > 0) headerParts.push(`✉ ${openAsks} ask${openAsks === 1 ? "" : "s"}`);
-		header = headerParts.join(" · ");
 
 		const peerMembers = peerSessions(members, selfId, now);
 		footer = formatWidgetFooter(peerMembers, traffic, selfId, shownIds, now);
@@ -318,12 +323,16 @@ export function buildStructuredWidget(
 	for (const item of work) {
 		const state =
 			item.mark === "queued" || item.mark === "held" ? "pending" : item.kind === "timer" ? "waiting" : "running";
-		const detail = item.detail?.trim() || item.title.trim();
+		// Why it runs, then what runs: `/jobs` cuts a long command, so the row keeps it.
+		const detail = [item.title, item.detail]
+			.map((part) => safe(part?.trim(), 120))
+			.filter(Boolean)
+			.join(" · ");
 		rows.push({
 			id: `${item.kind}:${item.id}`,
 			name: safe(item.id, 48),
 			state,
-			...(detail ? { detail: safe(detail, 120) } : {}),
+			...(detail ? { detail } : {}),
 			...(item.startedAt !== undefined && item.startedAt >= 0 ? { startedAt: item.startedAt } : {}),
 		});
 	}
@@ -332,6 +341,7 @@ export function buildStructuredWidget(
 	return {
 		...(header ? { header } : {}),
 		rows,
+		...(totals ? { totals } : {}),
 		...(more ? { more } : {}),
 		...(footer ? { footer } : {}),
 	};

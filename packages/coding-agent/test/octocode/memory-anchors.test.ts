@@ -248,7 +248,6 @@ describe("structured path:line RecordAnchors", () => {
 				scope: "workspace",
 				seen: new Set(),
 				topK: 3,
-				pinned: false,
 				cwd: workspace,
 			});
 			expect(injection).toBeDefined();
@@ -308,7 +307,6 @@ describe("structured path:line RecordAnchors", () => {
 				scope: "workspace",
 				seen: new Set(),
 				topK: 3,
-				pinned: false,
 				cwd: workspace,
 			});
 			expect(injection).toBeDefined();
