@@ -75,7 +75,8 @@ impl GaugeBlock {
         }
         let ratio = clamp_ratio(self.ratio);
         let style = ctx.theme.style(self.token(ratio));
-        if !self.line {
+        // The block gauge has no ASCII marks, so an ASCII terminal gets the line form.
+        if !self.line && !crate::theme::glyphs::set().is_ascii() {
             let gauge = Gauge::default()
                 .ratio(ratio)
                 .label(self.label.clone())

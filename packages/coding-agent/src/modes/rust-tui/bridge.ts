@@ -252,7 +252,7 @@ export class Bridge {
 		this.publishMeta(this.metaFrame(theme));
 	}
 
-	private refreshMeta(): void {
+	refreshMeta(): void {
 		const next = this.metaFrame();
 		if (JSON.stringify(next) !== JSON.stringify(this.lastMeta)) this.publishMeta(next);
 	}
@@ -311,10 +311,6 @@ export class Bridge {
 		this.sendCommands();
 		reportSessionStartupWarnings(this.session);
 	}
-	refreshTheme(): void {
-		const next = this.theme.resolve(this.session.settingsManager);
-		if (JSON.stringify(this.lastMeta?.theme) !== JSON.stringify(next)) this.sendMeta(next);
-	}
 	setTheme(name: string, save: boolean): { success: boolean; error?: string } {
 		const result = this.theme.apply(name, save ? this.session.settingsManager : undefined);
 		if (result.success) this.sendMeta();
@@ -351,7 +347,11 @@ export class Bridge {
 			this.rebindBeat();
 			syncMotionSettings(this.session);
 			this.footer.rebind(this.session, this.runtime.cwd);
+			// The client drops the old session's UI at the new name, so it comes before what the new features send. Those
+			// may bring a theme and change the startup facts: both are read again once bound.
+			this.sendMeta(this.lastMeta?.theme);
 			await this.bind();
+			this.startup = undefined;
 			reportSessionStartupWarnings(this.session);
 		} finally {
 			this.rebinding = false;
@@ -359,6 +359,7 @@ export class Bridge {
 		this.sendMeta();
 		this.sendCommands();
 		await this.connect();
+		this.send(this.footer.frame());
 		this.queue.follow(this.session);
 		this.queue.publish();
 	}
@@ -367,7 +368,8 @@ export class Bridge {
 		return this.stream.connect();
 	}
 
-	private readonly refreshClient = shareRunningTask(async () => {
+	/** Concurrent resync notices share one snapshot refresh and its backpressure. */
+	readonly resync = shareRunningTask(async () => {
 		await this.connect();
 		if (this.closed) return;
 		this.sendMeta();
@@ -376,10 +378,6 @@ export class Bridge {
 		this.queue.publish();
 		for (const request of this.asked.open()) this.send({ type: "ui.request", request });
 	});
-	/** Concurrent resync notices share one snapshot refresh and its backpressure. */
-	resync(): Promise<void> {
-		return this.refreshClient();
-	}
 
 	/** Ends what the bridge holds for the client: open dialogs close with their defaults, the stream and footer stop. */
 	close(): void {

@@ -209,7 +209,7 @@ async function serveRustTui(runtime: AgentSessionRuntime, options: RustTuiOption
 			live.greet();
 			await live.bind();
 			// A theme the features brought may be the one the setting names.
-			live.refreshTheme();
+			live.refreshMeta();
 			input.follow(runtime.session);
 			hooked = true;
 			// The outgoing session's queue would be discarded with it: it is carried.

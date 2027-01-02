@@ -516,6 +516,54 @@ fn literal_counts_only_go_down() {
     );
 }
 
+/// The design page states what ships: every state's marks and colour role, and every motion duration.
+#[test]
+fn the_design_page_states_the_shipped_marks_and_timings() {
+    use crate::protocol::UiState;
+    use crate::theme::{glyphs, state};
+
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/terminal-design-system/TOKENS.md");
+    let page = fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path:?}: {error}"));
+    // The formatter pads table columns; only the cells matter.
+    let page = page.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (name, ui) in [
+        ("Pending", UiState::Pending),
+        ("Running", UiState::Running),
+        ("Waiting", UiState::Waiting),
+        ("Done", UiState::Done),
+        ("Failed", UiState::Failed),
+        ("Stopped", UiState::Stopped),
+    ] {
+        let spec = state::spec(&ui);
+        let row = format!(
+            "| {name} | `{}` | `{}` | `{}` | `{}` |",
+            spec.light,
+            spec.outcome,
+            spec.light_ascii,
+            spec.token.name()
+        );
+        assert!(page.contains(&row), "TOKENS.md lacks the state row {row}");
+    }
+    for (name, value) in [
+        ("MOTION_STEP", glyphs::MOTION_STEP),
+        ("SPINNER_DELAY", glyphs::SPINNER_DELAY),
+        ("FLASH", glyphs::FLASH),
+        ("GLOW_FRAME", glyphs::GLOW_FRAME),
+        ("FADE_IN", glyphs::FADE_IN),
+        ("TOAST_CONFIRM", glyphs::TOAST_CONFIRM),
+        ("TOAST_HINT", glyphs::TOAST_HINT),
+        ("TOAST_ERROR", glyphs::TOAST_ERROR),
+        ("UNFOCUSED_DECOR", glyphs::UNFOCUSED_DECOR),
+        ("WAITING_STEP", glyphs::WAITING_STEP),
+        ("BANNER_REVEAL", glyphs::BANNER_REVEAL),
+        ("BANNER_FRAME", glyphs::BANNER_FRAME),
+    ] {
+        let row = format!("| `{name}` | {} ms |", value.as_millis());
+        assert!(page.contains(&row), "TOKENS.md lacks the motion row {row}");
+    }
+}
+
 #[test]
 fn unescapes_unicode_escapes_and_strips_block_comments() {
     assert_eq!(

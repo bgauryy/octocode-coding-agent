@@ -39,7 +39,7 @@ use crate::text::{
     str_width, truncate, truncate_line, wrap_line, wrap_plain,
 };
 use crate::theme::effects::{LightOptions, state_token};
-use crate::theme::{ColorMode, Token, ToolBand, glyphs};
+use crate::theme::{Token, ToolBand, glyphs};
 use crate::ui::cells::bash::{
     gutter, join_hint, mark_gutters, ms_duration, overwrite_carriage_returns, sgr_lines_in,
     shell_body,
@@ -174,10 +174,10 @@ pub(crate) fn shown_state(tool: &Tool, ctx: &Ctx<'_>) -> UiState {
     }
 }
 
-/// Whether lights may move: while motion is allowed and the theme has colour (a still light holds under reduced
-/// motion). An unfocused terminal only slows them.
+/// Whether lights may move: while motion is allowed (a still light holds under reduced motion). An unfocused terminal
+/// only slows them, and `NO_COLOR` drops the colour, not the motion.
 fn moves(ctx: &Ctx<'_>) -> bool {
-    crate::ui::accessibility::motion_allowed(ctx) && ctx.theme.mode != ColorMode::NoColor
+    crate::ui::accessibility::motion_allowed(ctx)
 }
 
 /// What the theme's light helpers need: the frame time, when a finished call's light came on (its start plus its
@@ -199,9 +199,8 @@ fn light_options(tool: &Tool, state: &UiState, ctx: &Ctx<'_>) -> LightOptions {
     }
 }
 
-/// The light's glyph and style (`stateLight`, `theme::effects::light_style`): a running light steps up a green ramp,
-/// one step per 200 ms, mixed in OKLCH from the theme's `success` toward a bright green; its first step is the plain
-/// `success`. A call that just finished settles from bright back to it. The glyph follows the active mark set (ASCII in
+/// The light's glyph and style (`stateLight`, `theme::effects::light_style`): a running light steps the phase circle in
+/// the theme's `running` colour. A call that just finished settles from bright back to its outcome colour. The glyph follows the active mark set (ASCII in
 /// an ASCII locale).
 fn light_span(tool: &Tool, state: &UiState, ctx: &Ctx<'_>) -> Span<'static> {
     design::state_light_for(
@@ -258,10 +257,7 @@ fn time_parts(tool: &Tool, ctx: &Ctx<'_>) -> Vec<String> {
         if let Some(ms) = duration
             && (!finished(tool) || ms >= SHOW_DURATION_MS)
         {
-            let coarse_live = !finished(tool)
-                && !(ctx.focused
-                    && crate::ui::accessibility::motion_allowed(ctx)
-                    && ctx.theme.mode != ColorMode::NoColor);
+            let coarse_live = !finished(tool) && !(ctx.focused && moves(ctx));
             parts.push(if coarse_live {
                 format_duration(ms_duration(ms))
             } else {
@@ -1176,20 +1172,21 @@ fn block_body(block: &DisplayBlock, ctx: &Ctx<'_>, markdown_width: u16) -> Vec<S
             }
             lines
         }
-        DisplayBlock::Path(_)
-        | DisplayBlock::Table(_)
-        | DisplayBlock::Tree(_)
-        | DisplayBlock::Gauge(_)
-        | DisplayBlock::Sparkline(_)
-        | DisplayBlock::BarChart(_)
-        | DisplayBlock::Chart(_)
-        | DisplayBlock::Canvas(_) => Vec::new(),
+        DisplayBlock::Path(_) => Vec::new(),
         DisplayBlock::Output(output) => plain_lines(
             resolved_text(&output.text, output.full.as_ref(), ctx),
             Token::ToolOutput,
             ctx,
         ),
-        DisplayBlock::Unknown { .. } => plain_lines(block.text(), Token::ToolOutput, ctx),
+        // A rich block is drawn as cells elsewhere; only a folded failed card reads it here, as its plain text.
+        DisplayBlock::Table(_)
+        | DisplayBlock::Tree(_)
+        | DisplayBlock::Gauge(_)
+        | DisplayBlock::Sparkline(_)
+        | DisplayBlock::BarChart(_)
+        | DisplayBlock::Chart(_)
+        | DisplayBlock::Canvas(_)
+        | DisplayBlock::Unknown { .. } => plain_lines(block.text(), Token::ToolOutput, ctx),
     }
 }
 
@@ -2185,7 +2182,7 @@ pub fn cell_animation(cell: &Cell, tool: &Tool, ctx: &Ctx<'_>) -> Option<(u64, D
     })
 }
 
-/// A running call's header changes on its own: the running light's phase circle every 110 ms while animation runs,
+/// A running call's header changes on its own: the running light's phase circle every `MOTION_STEP` while motion runs,
 /// else the clock once a second; nothing while it waits for its run to start (no clock). An unfocused terminal slows
 /// the light to `UNFOCUSED_DECOR` and keeps the clock counting. The tick joins the layout cache key.
 pub fn animation(tool: &Tool, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
@@ -2204,10 +2201,9 @@ pub fn animation(tool: &Tool, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
     };
     if tool.status != ToolStatus::Running {
         // A call that just finished: its done or failed light settles, then the layout stops changing. A finished
-        // call is never on the clock otherwise, whatever state its display names. Under NO_COLOR, colour-only settle
-        // flashes produce identical cells and schedule zero wakeups.
-        if ctx.theme.mode == ColorMode::NoColor || !matches!(light, UiState::Done | UiState::Failed)
-        {
+        // call is never on the clock otherwise, whatever state its display names. Without blends (`NO_COLOR`, 16
+        // colours) a settle produces identical cells and schedules no wakeups.
+        if !ctx.theme.mode.can_blend() || !matches!(light, UiState::Done | UiState::Failed) {
             return None;
         }
         let next = design::state_light_frame_in(&light, light_options(tool, &light, ctx))?;

@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::store::transcript::CellBody;
 use crate::store::{CellId, Store};
-use crate::theme::Theme;
+use crate::theme::{ColorMode, Theme};
 
 fn cell_of(tool: Value) -> Cell {
     let tool: Tool = serde_json::from_value(tool).unwrap_or_else(|error| panic!("tool: {error}"));
@@ -365,6 +365,49 @@ fn a_cut_reason_note_takes_one_row_whatever_the_width() {
             assert!(rows.len() <= 3, "width {width} cut {extra}: {rows:#?}");
         }
     }
+}
+
+/// A note is worth its row only when it hides more than it says: a shorter tail is drawn in that row instead.
+#[test]
+fn a_reason_with_a_short_tail_is_drawn_whole_and_needs_no_toggle() {
+    let reason = "Compare the two token usage types before editing";
+    let tool = |status: &str| {
+        cell_of(json!({
+            "toolCallId": "t11", "toolName": "bash", "status": status, "text": "", "startedAt": 1.0,
+            "display": { "title": "Bash", "reason": reason, "blocks": [] }
+        }))
+    };
+    let width = u16::try_from(str_width(reason) + 3).unwrap();
+    let running = render(&tool("running"), width);
+    assert_eq!(running.rows.len(), 3, "{:#?}", running.rows);
+    assert!(
+        running.rows.iter().all(|row| !row.contains('…')),
+        "{:#?}",
+        running.rows
+    );
+    assert!(running.rows[2].ends_with("editing"), "{:#?}", running.rows);
+    assert!(running.layout.regions.is_empty(), "nothing is hidden");
+}
+
+/// A failed card keeps what its rich blocks say: their plain text stands in while it is folded.
+#[test]
+fn a_failed_folded_card_shows_the_text_of_its_rich_blocks() {
+    let tool = json!({
+        "toolCallId": "t12", "toolName": "custom", "status": "failed", "text": "",
+        "display": {
+            "title": "Custom", "outcome": { "text": "2 checks failed", "tone": "error" },
+            "blocks": [{ "type": "table", "text": "lint: failed", "header": ["Check"],
+                "rows": [["lint: failed"]] }]
+        }
+    });
+    let cell = cell_of(tool);
+    let display = cell.tool().unwrap().data.display.as_ref().unwrap();
+    assert!(display.blocks[0].is_rich(), "the fixture is a real table");
+    let rows = render(&cell, 70).rows;
+    assert!(
+        rows.iter().any(|row| row.contains("lint: failed")),
+        "{rows:#?}"
+    );
 }
 
 /// With room, the note keeps its expand hint; without, the hint goes first and the note stays.
@@ -911,11 +954,32 @@ fn the_running_light_ramps_and_other_lights_tick_only_the_clock() {
         "a waiting light does not move: only the clock"
     );
     let plain = Theme::octocode_dark(ColorMode::NoColor);
+    let coloured = Ctx::new(&store, &theme, Instant::now(), 1450.0);
     let ctx = Ctx::new(&store, &plain, Instant::now(), 1450.0);
     assert_eq!(
         animation(tool_of(&running), &ctx),
-        Some((1, Duration::from_millis(550)))
+        animation(tool_of(&running), &coloured),
+        "NO_COLOR drops the colour, not the motion"
     );
+    let finished = cell_of(json!({
+        "toolCallId": "r3", "toolName": "bash", "status": "completed", "text": "", "startedAt": 0.0,
+        "durationMs": 1400.0, "display": { "title": "Bash", "blocks": [] }
+    }));
+    assert!(
+        animation(tool_of(&finished), &coloured).is_some(),
+        "the done light settles"
+    );
+    for mode in [ColorMode::NoColor, ColorMode::Ansi16] {
+        let flat = Theme::octocode_dark(mode);
+        assert_eq!(
+            animation(
+                tool_of(&finished),
+                &Ctx::new(&store, &flat, Instant::now(), 1450.0)
+            ),
+            None,
+            "a settle is only a blend, so it asks for no redraw where none shows: {mode:?}"
+        );
+    }
 }
 
 #[test]
@@ -2101,7 +2165,7 @@ fn running_tool_duration_cadence_and_json_spans_whitespace_batching() {
 
     let nocolor = Theme::octocode_dark(ColorMode::NoColor);
     let nocolor_ctx = Ctx::new(&store, &nocolor, Instant::now(), 2340.0);
-    assert_eq!(time_parts(tool_of(&cell), &nocolor_ctx), vec!["1s"]);
+    assert_eq!(time_parts(tool_of(&cell), &nocolor_ctx), vec!["1.3s"]);
 
     let lines = rows::json_spans("{\n    \"k\":   1\n}", &focused_ctx);
     assert!(

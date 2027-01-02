@@ -38,8 +38,9 @@ pub(super) use response::restore_withdrawn;
 use response::*;
 use snapshot::*;
 use ui_request::*;
-/// Whether applying `frame` would change nothing drawn: a beat while no `host busy` label shows, or a footer equal to
-/// the one held. A frame that would clear a decode fault changes what is drawn.
+/// Whether applying `frame` would change nothing drawn: a beat while no `host busy` label shows, a footer equal to the
+/// one held, a desktop notification, or an event other frames draw. A frame that would clear a decode fault changes what
+/// is drawn.
 pub fn changes_nothing_shown(store: &Store, frame: &HostFrame) -> bool {
     let session = &store.session;
     if !session.decode_faults.is_empty()
@@ -51,8 +52,29 @@ pub fn changes_nothing_shown(store: &Store, frame: &HostFrame) -> bool {
         HostFrame::HostTick(_) => true,
         HostFrame::HostFooter(footer) => **footer == session.footer,
         HostFrame::HostWidgets(widgets) => store.status.structured_widgets_unchanged(widgets),
+        HostFrame::Notify(notify) => crate::text::escape::is_notification(&notify.sequence),
+        HostFrame::Event(frame) => event_draws_nothing(store, frame),
         _ => false,
     }
+}
+
+/// Whether `frame` is the next event in order and its kind is not drawn: a quota or, once the host's footer is here, the
+/// usage it also carries, or a command that did not fail. An event out of order may ask for a new snapshot.
+fn event_draws_nothing(store: &Store, frame: &EventFrame) -> bool {
+    let in_order = store.session.cursor.as_ref().is_some_and(|cursor| {
+        frame.cursor.session_id == store.session.session_id
+            && frame.cursor.epoch == cursor.epoch
+            && frame.cursor.sequence == cursor.sequence + 1
+    });
+    in_order
+        && match &frame.event {
+            ApplicationEvent::SessionQuota(_) => true,
+            ApplicationEvent::SessionUsage(_) => store.session.footer != Default::default(),
+            ApplicationEvent::CommandReceipt(event) => {
+                event.receipt.status != crate::protocol::ReceiptStatus::Failed
+            }
+            _ => false,
+        }
 }
 
 /// Applies one host frame.
@@ -135,7 +157,10 @@ pub fn apply(store: &mut Store, frame: HostFrame) -> Vec<Effect> {
         }
         HostFrame::Unknown { type_name, raw } => {
             match crate::protocol::extension::ExtensionFrame::decode(&type_name, &raw) {
-                Ok(Some(frame)) => return super::extension::apply(store, frame),
+                Ok(Some(frame)) => {
+                    store.session.decode_faults.remove(&type_name);
+                    return super::extension::apply(store, frame);
+                }
                 Ok(None) => {}
                 Err(error) => return decode_failed(store, &error),
             }
@@ -269,11 +294,11 @@ pub fn request_resync(store: &mut Store, reason: &str) -> Vec<Effect> {
 fn apply_meta(store: &mut Store, meta: HostMeta) -> Vec<Effect> {
     let mut effects = Vec::new();
     if meta.session_id != store.session.meta.session_id && store.session.meta.session_id.is_some() {
-        // A rebind (`/new`, resume, fork): what the client drew for the old session goes (kitty images), and so do its
-        // local notices and reports, as a new session clears the chat; the new session's snapshot follows.
+        // A rebind (`/new`, resume, fork): what the client drew for the old session goes (kitty images). The host names
+        // the new session before its features start, so what they send from here on is the new session's and its
+        // snapshot, which follows, keeps it.
         store.app.session_rev += 1;
-        store.session.footer = Default::default();
-        store.transcript.clear_locals();
+        leave_session(store);
     }
     let needs_first_index =
         store.session.files_status.built_at.is_none() && !store.session.files_status.building;

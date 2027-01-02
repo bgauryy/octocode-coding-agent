@@ -242,7 +242,7 @@ pub enum TranscriptAction {
     /// A click on a cell's toggle target.
     ToggleCell(CellId),
     /// A transient message drawn top-right over the transcript.
-    Flash { text: String, ttl_ms: u64 },
+    Flash { text: String, ttl: Duration },
     /// Copy the selected text; the confirmation is a flash, not a transcript notice.
     CopySelection(String),
     /// Open the transcript search box (`/find`).
@@ -304,8 +304,8 @@ impl CellIndex {
     }
 }
 
-/// How long a cell added live takes to fade in: dim for the first half, then full strength.
-pub const FADE_IN: Duration = Duration::from_millis(240);
+pub use crate::theme::glyphs::FADE_IN;
+use crate::theme::glyphs::{TOAST_CONFIRM, TOAST_ERROR, TOAST_HINT};
 
 /// The transcript slice.
 #[derive(Debug, Clone, Default)]
@@ -1907,16 +1907,12 @@ impl TranscriptSlice {
             Some(PendingCopy::Flash(amount)) => {
                 match result {
                     Ok(()) => {
-                        self.flash(
-                            format!("Copied {amount}"),
-                            Duration::from_millis(1_000),
-                            now,
-                        );
+                        self.flash(format!("Copied {amount}"), TOAST_CONFIRM, now);
                         if let Some(hint) = hint
                             && !self.copy_hint_shown
                         {
                             self.copy_hint_shown = true;
-                            self.flash(hint, Duration::from_millis(4_000), now);
+                            self.flash(hint, TOAST_HINT, now);
                         }
                     }
                     Err(error) => {
@@ -1925,7 +1921,7 @@ impl TranscriptSlice {
                         } else {
                             format!("Copy failed: {error}")
                         };
-                        self.flash(text, Duration::from_millis(5_000), now);
+                        self.flash(text, TOAST_ERROR, now);
                     }
                 }
                 (true, None)
@@ -2093,12 +2089,12 @@ pub fn reduce(store: &mut Store, action: TranscriptAction) -> Vec<Effect> {
         TranscriptAction::ToggleCell(id) => {
             transcript.update(&id, |cell| cell.toggled = !cell.toggled);
         }
-        TranscriptAction::Flash { text, ttl_ms } => {
-            transcript.flash(text, Duration::from_millis(ttl_ms), now);
+        TranscriptAction::Flash { text, ttl } => {
+            transcript.flash(text, ttl, now);
         }
         TranscriptAction::CopySelection(text) => {
             if let Err(error) = crate::clipboard::check_size(&text) {
-                transcript.flash(error, Duration::from_millis(5_000), now);
+                transcript.flash(error, TOAST_ERROR, now);
             } else {
                 if transcript.pending_copies.len() >= MAX_PENDING_COPIES {
                     transcript.pending_copies.pop_front();

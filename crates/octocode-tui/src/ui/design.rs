@@ -20,9 +20,9 @@
 //!
 //! ## Spinners & State Marks
 //! - **Motion**: spinners step on the 120 ms motion grid (`glyphs::MOTION_STEP`), with calm waits at 240 ms. Thinking
-//!   steps Braille, streaming steps Sparkle, tool/checklist headers and waits step Orbit (`Family::Orbit`, painted
-//!   with the brand ramp), and running subagent rows step smooth Braille when focused; reduced motion or an unfocused
-//!   terminal holds the still running light `◐`, ASCII uses `| / - \`.
+//!   and streaming step Braille, tool/checklist headers and waits step Orbit (`Family::Orbit`, painted with the brand
+//!   ramp), and so do running subagent rows when focused; reduced motion or an unfocused terminal holds the still
+//!   running light `◐`, ASCII uses `| / - \`.
 //! - **Marks** come from the state table (`theme/state.rs`), never literals, and take [`state_token`]:
 //!   `✓` Done in `Success` (label `Dim`), `◐` Running in `Running` (label `Text`; `●` is Done's light, not
 //!   Running's), `◇` Waiting in `Warning`, `✗` Failed in `Error`, `⊘` Stopped in `Muted` (label `Muted`), `○`

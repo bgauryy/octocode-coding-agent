@@ -32,14 +32,19 @@ pub fn handle_key(view: &mut ViewState, key: &KeyEvent, store: &Store) -> KeyOut
             return KeyOutcome::consumed();
         }
     }
-    // Escape drops a visible selection before it reaches the app; not while the button is still down.
+    // Escape drops a visible selection, not while the button is still down. With work to stop the key goes on to the
+    // app too: a selection never costs an interrupt its first press.
     if key.code == KeyCode::Esc
         && key.modifiers.is_empty()
         && !st.selection.dragging
         && !st.selection.is_empty()
     {
         st.selection.clear();
-        return KeyOutcome::consumed();
+        return if crate::ui::editor::can_interrupt(store) {
+            KeyOutcome::Pass
+        } else {
+            KeyOutcome::consumed()
+        };
     }
     let Some(command) = command else {
         return KeyOutcome::Pass;
@@ -91,7 +96,7 @@ pub fn handle_key(view: &mut ViewState, key: &KeyEvent, store: &Store) -> KeyOut
         // `loadEarlierFromKey` with nothing before the first cell.
         cmd::LOAD_EARLIER => vec![Action::Transcript(TranscriptAction::Flash {
             text: "No earlier messages to load".to_string(),
-            ttl_ms: 1_000,
+            ttl: crate::theme::glyphs::TOAST_CONFIRM,
         })],
         _ => return KeyOutcome::Pass,
     };

@@ -39,6 +39,11 @@ fn has_running_agents(store: &Store) -> bool {
         .is_some_and(|w| w.rows.iter().any(|r| r.state == AgentRowState::Running))
 }
 
+/// Whether a row changes on its own: a running mark steps, and a waiting row's clock counts too.
+fn has_live_agents(store: &Store) -> bool {
+    has_running_agents(store) || has_timed_running_agents(store)
+}
+
 fn has_timed_running_agents(store: &Store) -> bool {
     store.status.agents_widget.as_ref().is_some_and(|w| {
         w.rows.iter().any(|r| {
@@ -80,10 +85,11 @@ fn done_flash_due(store: &Store, wall_ms: f64) -> Option<Duration> {
 /// Cache-busting tick bucket for `WidgetRowsCache`: `0` when static/idle so no cache invalidation occurs.
 pub fn tick_key(store: &Store, wall_ms: f64) -> u64 {
     let flash_mask = flashing_done_mask(store, wall_ms);
-    if has_running_agents(store) {
-        if spinner_moves(store) {
-            let step_ms =
-                session_decor_every(store.app.focused, false, MOTION_STEP).as_millis() as f64;
+    if has_live_agents(store) {
+        if has_running_agents(store)
+            && let Some(step) = spinner_step(store)
+        {
+            let step_ms = step.as_millis() as f64;
             if step_ms > 0.0 && wall_ms.is_finite() && wall_ms >= 0.0 {
                 let base = (wall_ms / step_ms).floor() as u64;
                 return if flash_mask == 0 {
@@ -105,6 +111,18 @@ fn spinner_moves(store: &Store) -> bool {
     !store.session.meta.settings.reduced_motion && store.app.focused
 }
 
+/// The step of running rows, `None` while they hold still: slowed while the session only waits on background work, so
+/// the rows keep the working line's calm cadence instead of waking the terminal on every motion step.
+fn spinner_step(store: &Store) -> Option<Duration> {
+    spinner_moves(store).then(|| {
+        session_decor_every(
+            store.app.focused,
+            store.session.background_only(),
+            MOTION_STEP,
+        )
+    })
+}
+
 /// Next animation/clock frame deadline for structured status widgets (`None` when idle).
 pub fn next_frame_in(ctx: &Ctx<'_>) -> Option<Duration> {
     let flash_due = if ctx.focused && !ctx.reduced_motion {
@@ -112,11 +130,11 @@ pub fn next_frame_in(ctx: &Ctx<'_>) -> Option<Duration> {
     } else {
         None
     };
-    if !has_running_agents(ctx.store) {
+    if !has_live_agents(ctx.store) {
         return flash_due;
     }
-    let grid = session_decor_every(ctx.store.app.focused, false, MOTION_STEP);
-    let spinner_due = spinner_moves(ctx.store).then(|| glyphs::next_step(ctx.wall_ms, grid));
+    let step = spinner_step(ctx.store).filter(|_| has_running_agents(ctx.store));
+    let spinner_due = step.map(|step| glyphs::next_step(ctx.wall_ms, step));
     let clock_due = has_timed_running_agents(ctx.store).then(|| {
         let rem = 1000.0 - ctx.wall_ms.rem_euclid(1000.0);
         let ms = if rem.is_finite() && rem >= 1.0 {
@@ -125,8 +143,9 @@ pub fn next_frame_in(ctx: &Ctx<'_>) -> Option<Duration> {
             1000
         };
         let raw = Duration::from_millis(ms);
-        if spinner_due.is_some() {
-            glyphs::snap_to_grid(ctx.wall_ms, raw, grid)
+        // On the motion grid even at the calm cadence, so a clock is never later than its next motion step.
+        if step.is_some() {
+            glyphs::snap_to_grid(ctx.wall_ms, raw, MOTION_STEP)
         } else {
             raw
         }
@@ -193,7 +212,7 @@ pub fn append_rows(
             }
             // The rows end where the footer and the cards do, one cell inside the edge.
             let max_width = max_width.saturating_sub(space::PAD).max(1);
-            let moving = spinner_moves(store);
+            let step = spinner_step(store);
             if let Some(header) = agents.header.as_deref()
                 && !header.is_empty()
             {
@@ -216,7 +235,7 @@ pub fn append_rows(
             }
 
             for (idx, row) in agents.rows.iter().take(MAX_AGENT_ROWS).enumerate() {
-                let line = agents_row::row_line(row, theme, pad, moving, wall_ms, max_width);
+                let line = agents_row::row_line(row, theme, pad, step, wall_ms, max_width);
                 let owner = if row.clickable.unwrap_or(false) {
                     Some((
                         AGENTS_KEY.to_string(),
@@ -437,6 +456,54 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_waiting_row_keeps_its_clock_without_a_running_sibling() {
+        let mut store = agents_store("needs an answer");
+        if let Some(widget) = store.status.agents_widget.as_mut() {
+            for row in &mut widget.rows {
+                row.state = AgentRowState::Waiting;
+            }
+        }
+        let theme = Theme::default();
+        let wall = 1_700_000_012_250.0;
+        let ctx = Ctx::new(&store, &theme, Instant::now(), wall);
+        assert_eq!(
+            next_frame_in(&ctx),
+            Some(Duration::from_millis(750)),
+            "the clock's next second; the mark holds still"
+        );
+        assert_ne!(tick_key(&store, wall), tick_key(&store, wall + 1000.0));
+        assert_ne!(
+            agent_row(&store, 80, wall),
+            agent_row(&store, 80, wall + 1000.0)
+        );
+    }
+
+    #[test]
+    fn rows_step_calmly_while_the_session_only_waits_on_background_agents() {
+        let mut store = agents_store("editing");
+        // On the calm grid, half a second into a second: nothing but the marks and the clock is due.
+        let wall = 1_700_000_012_400.0;
+        let theme = Theme::default();
+        let due = |store: &Store| next_frame_in(&Ctx::new(store, &theme, Instant::now(), wall));
+        assert!(due(&store).is_some_and(|wait| wait <= MOTION_STEP));
+        let phase = serde_json::from_value(serde_json::json!({
+            "state": "waiting", "agents": 1, "queued": 0, "bash": 0, "external": 0
+        }));
+        store.session.phase = phase.ok();
+        assert!(store.session.background_only());
+        assert!(
+            due(&store).is_some_and(|wait| wait > MOTION_STEP),
+            "{:?}",
+            due(&store)
+        );
+        assert_ne!(
+            agent_row(&store, 80, wall),
+            agent_row(&store, 80, wall + glyphs::WAITING_STEP.as_millis() as f64),
+            "slower, not still"
+        );
+    }
+
     fn telemetry_store() -> Store {
         let mut store = Store::default();
         let row = |name: &str, state, detail: &str| AgentRow {
@@ -553,14 +620,16 @@ mod tests {
         );
     }
 
-    /// Each state draws its own mark in its own colour: braille while running and focused, lights while waiting
+    /// Each state draws its own mark in its own colour: the orbit while running and focused, lights while waiting
     /// or pending, outcome marks once finished.
     #[test]
     fn each_state_draws_its_own_mark() {
         let g = glyphs::set();
         let wall = 1_700_000_012_000.0;
-        let mark = |state, moving| agents_row::state_mark(state, moving, wall);
-        assert!(g.spinner.contains(&mark(AgentRowState::Running, true)));
+        let mark = |state, moving: bool| {
+            agents_row::state_mark(state, moving.then_some(MOTION_STEP), wall)
+        };
+        assert!(g.orbit.contains(&mark(AgentRowState::Running, true)));
         assert_eq!(mark(AgentRowState::Running, false), g.lights[1]);
         assert_eq!(mark(AgentRowState::Waiting, true), g.lights[2]);
         assert_eq!(mark(AgentRowState::Pending, true), g.lights[0]);

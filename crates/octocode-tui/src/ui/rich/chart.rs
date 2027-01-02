@@ -10,7 +10,7 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Direction, Rect};
 use ratatui::style::Style;
-use ratatui::symbols::Marker;
+use ratatui::symbols::{Marker, bar};
 use ratatui::text::Span;
 use ratatui::widgets::{
     Axis, Bar, BarChart, BarGroup, Chart, Dataset, GraphType, LegendPosition, RenderDirection,
@@ -21,9 +21,10 @@ use serde::Deserialize;
 use crate::protocol::Tone;
 use crate::protocol::display::rich::{AxisSpec, BarGroupData, ChartKind, Series};
 use crate::text::{str_width, truncate};
-use crate::theme::Token;
+use crate::theme::{Token, glyphs};
 use crate::ui::component::Ctx;
 
+use super::draw_summary;
 use crate::ui::design::tone_token;
 
 /// The series palette (theme tokens only), cycled when a series names no tone.
@@ -117,18 +118,6 @@ pub fn axis_label(value: f64) -> String {
         text
     };
     format!("{text}{suffix}")
-}
-
-/// One dim line standing in for a block too small to draw (the plain `text`).
-fn draw_summary(ctx: &Ctx<'_>, text: &str, area: Rect, buf: &mut Buffer) {
-    let first = text.lines().next().unwrap_or_default();
-    buf.set_stringn(
-        area.x,
-        area.y,
-        truncate(first, usize::from(area.width)).as_ref(),
-        usize::from(area.width),
-        ctx.theme.style(Token::Muted),
-    );
 }
 
 impl ChartBlock {
@@ -234,7 +223,25 @@ pub struct BarChartBlock {
 /// Eighth-block glyphs for the partial last cell of a horizontal bar.
 const EIGHTHS: [&str; 7] = ["▏", "▎", "▍", "▌", "▋", "▊", "▉"];
 
+/// Sparkline levels in an ASCII locale, lowest to highest.
+const ASCII_LEVELS: bar::Set<'static> = bar::Set {
+    empty: " ",
+    one_eighth: "_",
+    one_quarter: "_",
+    three_eighths: "-",
+    half: "-",
+    five_eighths: "=",
+    three_quarters: "=",
+    seven_eighths: "#",
+    full: "#",
+};
+
 impl BarChartBlock {
+    /// Vertical bars have no ASCII marks, so an ASCII terminal gets rows.
+    fn is_horizontal(&self) -> bool {
+        self.horizontal || glyphs::set().is_ascii()
+    }
+
     fn bar_count(&self) -> usize {
         self.groups.iter().map(|group| group.bars.len()).sum()
     }
@@ -251,7 +258,7 @@ impl BarChartBlock {
         if self.bar_count() == 0 {
             return 0;
         }
-        if self.horizontal {
+        if self.is_horizontal() {
             u16::try_from(self.bar_count() + self.labelled_groups()).unwrap_or(u16::MAX)
         } else {
             8
@@ -262,7 +269,7 @@ impl BarChartBlock {
         if area.width == 0 || area.height == 0 || self.bar_count() == 0 {
             return;
         }
-        if self.horizontal {
+        if self.is_horizontal() {
             self.render_horizontal(ctx, area, buf);
         } else {
             self.render_vertical(ctx, area, buf);
@@ -338,11 +345,15 @@ impl BarChartBlock {
                         let scaled = bar.value as f64 / max as f64 * (bar_cells * 8) as f64;
                         (scaled.round() as usize).clamp(1, bar_cells * 8)
                     };
-                    let full = eighths / 8;
-                    let mut text = "█".repeat(full);
-                    if eighths % 8 > 0 {
-                        text.push_str(EIGHTHS[eighths % 8 - 1]);
-                    }
+                    let text = if glyphs::set().is_ascii() {
+                        glyphs::set().bar_full.repeat(eighths.div_ceil(8))
+                    } else {
+                        let mut text = "█".repeat(eighths / 8);
+                        if eighths % 8 > 0 {
+                            text.push_str(EIGHTHS[eighths % 8 - 1]);
+                        }
+                        text
+                    };
                     buf.set_stringn(x, y, &text, bar_cells, style);
                     x += u16::try_from(bar_cells + 1).unwrap_or(0);
                 }
@@ -429,12 +440,18 @@ impl SparklineBlock {
             .tone
             .as_ref()
             .map_or(Token::Accent, |tone| tone_token(Some(tone), Token::Accent));
+        let (levels, absent) = if glyphs::set().is_ascii() {
+            (ASCII_LEVELS, ".")
+        } else {
+            (bar::NINE_LEVELS, "·")
+        };
         let mut sparkline = Sparkline::default()
+            .bar_set(levels)
             .data(self.values[start..].iter().copied())
             .direction(RenderDirection::LeftToRight)
             .style(ctx.theme.style(token))
             .absent_value_style(ctx.theme.style(Token::Dim))
-            .absent_value_symbol("·");
+            .absent_value_symbol(absent);
         if let Some(max) = self.max {
             sparkline = sparkline.max(max.max(1));
         }

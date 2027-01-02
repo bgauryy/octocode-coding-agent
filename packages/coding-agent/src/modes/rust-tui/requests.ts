@@ -331,7 +331,7 @@ async function notification(bridge: Bridge, frame: Exclude<TerminalClientFrame, 
 		case "terminal.appearance":
 			// A new `host.meta` when the theme the appearance and colours resolve to differs.
 			bridge.theme.report(frame.appearance, frame.colors);
-			bridge.refreshTheme();
+			bridge.refreshMeta();
 			break;
 		case "resync":
 			await bridge.resync();

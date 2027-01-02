@@ -24,7 +24,7 @@ Transcript cells (`crates/octocode-tui/src/ui/cells/`) are cached per `(cell_id,
 | User message                | `cells/user.rs`                                            | Left `user_bar` (`▎`) accent, `userMessageBg` tint, wrapped body text, and image/file attachment badges.                                                                                                                                                                                          |
 | Assistant message           | `cells/assistant.rs`, `ui/markdown/`                       | Incremental Markdown layout (headings, lists, blockquotes, fenced code with syntax tokens, inline links) and Unicode Mermaid diagrams (`ui/mermaid/`).                                                                                                                                            |
 | Thinking block              | `cells/thinking.rs`                                        | Collapsible reasoning section (`▸` / `▾`) styled with `thinkingText`; respects `hideThinkingBlock` and `thinking.toggle`.                                                                                                                                                                         |
-| Tool execution              | `cells/tool.rs`, `cells/tool/`, `cells/diff.rs`            | Header with unified state light (`○ ⏺ ◐ ◉ ⊗ ⊘`), tool title, optional reason line (`↳`), collapsible output under `⎿` gutter, semantic background (`toolPendingBg` / `toolSuccessBg` / `toolErrorBg`), and unified syntax-tinted diffs (`toolDiffAdded` / `toolDiffRemoved` / `toolDiffContext`). |
+| Tool execution              | `cells/tool.rs`, `cells/tool/`, `cells/diff.rs`            | Header with unified state light (`○ ◐ ◇ ● ✗ ⊘`), tool title, optional reason line (`↳`), collapsible output under `⎿` gutter, semantic background (`toolPendingBg` / `toolSuccessBg` / `toolErrorBg`), and unified syntax-tinted diffs (`toolDiffAdded` / `toolDiffRemoved` / `toolDiffContext`). |
 | Bash / shell output         | `cells/bash.rs`                                            | ANSI SGR-preserving terminal output block with `bashMode` styling and collapsible truncation.                                                                                                                                                                                                     |
 | Notice / error              | `cells/notice.rs`                                          | Single mark per notice mapped through `ui::design::tone_token`; consecutive notices stack tightly without extra blank gaps.                                                                                                                                                                       |
 | Activity / summary / report | `cells/summary.rs`, `cells/roles.rs`, `cells/inventory.rs` | Compaction summaries, turn dividers (`✻`), and structured reports.                                                                                                                                                                                                                                |
@@ -75,3 +75,80 @@ All overlays implement `Layer` (`ui/component.rs`) and are built by `ui/modals.r
 | Links picker                   | `modals/links.rs`                                                 | `LinksLayer` (`/links`, keyboard access to all visible URLs and file paths) |
 | Queue list                     | `ui/queue.rs` (`QueueListLayer`)                                  | `QueueList` (Up in empty editor when messages are queued)                   |
 | Pointer context menu & tooltip | `ui/pointer/paint.rs`                                             | Right-click action menu (`frame_block`) and pointer-dwell tooltip           |
+
+## Command pages
+
+Pages such as `/security`, `/memory` and `/trust` share one layout (`packages/coding-agent/src/theme/manage-page.ts`).
+
+### Page template
+
+Every interactive command page follows the list→detail→action pattern:
+
+1. **Title**: accent bold, prefixed by a border rule line.
+2. **Facts**: label/value pairs (muted label, default value), scrollable on overflow.
+3. **Actions section** (top): bulk operations. Each action row has a name, detail (what it does), badge (count or state), and tone.
+4. **Item sections** (middle): items grouped by state or category. Each row has a name, detail, badge and tone.
+5. **Notes** (bottom): flow indication — what happens after a decision, what changes on close.
+6. **Footer**: key hints (Enter to review/open, page keys, Escape to close/back).
+
+### Row anatomy
+
+```
+› name                    detail                    badge
+```
+
+- **Cursor** (`›`): accent color, only on the selected row.
+- **Name**: default text, selected row uses accent gradient.
+- **Detail**: muted, after the name. On narrow terminals (<72 columns) or long rows, wraps under the name.
+- **Badge**: right-aligned, tone-colored (success/warning/error/muted).
+
+### Spacing and sizes
+
+- `space::GAP = 2` (between columns, zones and table cells), `space::PAD = 1` (inside frames and diagram boxes), `space::INDENT = 2` (nested/continuation content).
+- `Overlay` max widths: `Small = 60` (confirmations, compact prompts), `Medium = 84` (pickers, command menus), `Large = 110` (sessions, full management pages).
+- In `ManagePageComponent`: 1-space content indent, muted bold section headings, 3-space wrapped detail indent, maximum 14 visible rows (`MAX_ROWS`), and `<72`-column narrow wrap breakpoint.
+
+### When to use which UI
+
+| Situation                      | Use                                     | Example                          |
+| ------------------------------ | --------------------------------------- | -------------------------------- |
+| List of items to review/manage | `showCommandPage` (ManagePageComponent) | `/security`, `/memory`, `/trust` |
+| Pick one from a short list     | `ctx.ui.select`                         | Permission mode, priority        |
+| Confirm a destructive action   | `confirmAction` via `ctx.ui.select`     | Kill job, discard worktree       |
+| Free-form text input           | `ctx.ui.input`                          | Search, rename                   |
+| Complex custom layout          | `ctx.ui.custom`                         | Backlog board, harness picker    |
+| Session picker                 | `ctx.ui.pickSession`                    | `/resume`                        |
+
+### Keyboard contract
+
+| Key                      | Action                          | Where                              |
+| ------------------------ | ------------------------------- | ---------------------------------- |
+| `↑`/`↓`                  | Move cursor                     | Every list                         |
+| `Enter`                  | Open/review/confirm             | Every list                         |
+| `Escape`                 | Close (root) or back (nested)   | Every page                         |
+| `PgUp`/`PgDn`            | Scroll facts (when overflowing) | Detail pages                       |
+| Row keys (e.g. `a`, `d`) | Row-specific action             | Declared per-row in `PageRow.keys` |
+
+### Mouse contract
+
+Current implementation (`ManagePageComponent`): wheel moves the cursor, click selects a row, double-click opens it. `clickConfirms: false` means a single click never acts on a row.
+
+| Event            | Action                      | Where                 |
+| ---------------- | --------------------------- | --------------------- |
+| Wheel up/down    | Move cursor (scroll)        | Every scrollable view |
+| Click row        | Select (move cursor)        | Every list            |
+| Double-click row | Open/review (same as Enter) | Every list            |
+
+### Flow indication
+
+Every page that changes state must tell the user:
+
+1. **Before**: what each action does (in the action row's detail text).
+2. **After**: what happened and what happens next (via `say()`).
+3. **On close**: what reloads or applies (in the page notes).
+
+Example from `/security`:
+
+- Before: "approve 3 items at current content · 1 needs individual review"
+- After: "3 items approved. Close this page to reload and load them."
+- On close: "You changed decisions this visit: closing reloads hooks, MCP servers and skills once."

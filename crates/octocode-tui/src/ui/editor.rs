@@ -26,7 +26,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::clipboard::ImageRead;
 use crate::keymap::{KeyContext, cmd};
-use crate::protocol::RpcCommand;
+use crate::protocol::{RpcCommand, SessionStatus};
 use crate::store::{
     Action, EditorAction, EditorMode, NoticeLevel, Outgoing, OverlayAction, OverlayKind,
     PasteContext, Store,
@@ -278,9 +278,12 @@ impl Folds {
         folds
     }
 
-    /// ` ctrl+o expand · ctrl+t thoughts `, with the user's own keys; empty with nothing folded or no key bound.
-    fn label(self, ctx: &Ctx<'_>) -> String {
-        let parts: Vec<String> = [
+    /// ` esc interrupt · ctrl+o expand · ctrl+t thoughts ` in `width` columns, with the user's own keys: the interrupt
+    /// key while a run streams, the others while something is folded. Parts drop from the end until it fits; empty with
+    /// nothing to name or no key bound.
+    fn label(self, ctx: &Ctx<'_>, width: usize) -> String {
+        let mut parts: Vec<String> = [
+            (names_interrupt(ctx.store), cmd::INTERRUPT, "interrupt"),
             (self.cards, cmd::TOOLS_EXPAND, "expand"),
             (self.thoughts, cmd::THINKING_TOGGLE, "thoughts"),
         ]
@@ -290,13 +293,28 @@ impl Folds {
         .filter(|(key, _)| !key.is_empty() && key != "unbound")
         .map(|(key, word)| format!("{key} {word}"))
         .collect();
-        if parts.is_empty() {
-            String::new()
-        } else {
-            format!(" {} ", parts.join(glyphs::set().sep))
+        while !parts.is_empty() {
+            let label = format!(" {} ", parts.join(glyphs::set().sep));
+            if str_width(&label) + RIGHT_LABEL_RULE <= width {
+                return label;
+            }
+            parts.pop();
         }
+        String::new()
     }
 }
+
+/// Whether the border names the interrupt key: during a run. A retry or a compaction names it in its own status.
+fn names_interrupt(store: &Store) -> bool {
+    store.session.streaming
+        && !matches!(
+            store.session.status,
+            SessionStatus::Retrying | SessionStatus::Compacting
+        )
+}
+
+/// The rule columns a right-aligned label leaves around itself.
+const RIGHT_LABEL_RULE: usize = 4;
 
 /// A rule with a right-aligned dim/muted label (`───...─── label ──`).
 fn right_rule_line(
@@ -308,7 +326,7 @@ fn right_rule_line(
 ) -> Vec<Span<'static>> {
     let style = ctx.theme.style(border);
     let label_w = str_width(text);
-    if label_w + 4 > width {
+    if label_w + RIGHT_LABEL_RULE > width {
         return rule_line(ctx, border, width, None);
     }
     let after = 2;
@@ -482,7 +500,7 @@ impl Component for Editor {
             right_rule_line(ctx, border, inner, &hint, Token::Dim)
         } else {
             let label = if geometry.boxed {
-                folds.label(ctx)
+                folds.label(ctx, inner)
             } else {
                 String::new()
             };
@@ -722,6 +740,11 @@ fn restore_queued() -> Action {
 /// Esc stopped something: later Esc presses inside the window are no double-Esc.
 fn quiet_escapes(view: &mut ViewState, now: Instant) {
     view.editor.escape_quiet_until = Some(now + ESCAPE_WINDOW);
+}
+
+/// Whether Esc has something to stop: a run, or a running `!` command.
+pub(super) fn can_interrupt(store: &Store) -> bool {
+    store.session.is_busy() || bash_running(store)
 }
 
 /// What an interrupt stops: the run (restoring queued messages), else a running `!` command; `None` when idle.

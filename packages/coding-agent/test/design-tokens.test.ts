@@ -12,13 +12,14 @@ function escapeRegex(text: string): string {
 }
 
 /**
- * Every token in THEME_TOKENS must have a row in DESIGN.md. This test fails when a token is added
+ * Every token in THEME_TOKENS must have a row in TOKENS.md. This test fails when a token is added
  * to the source without a corresponding documentation row, keeping the design contract in sync.
  */
 
-describe("DESIGN.md token coverage", () => {
-	const designPath = path.resolve(__dirname, "../docs/DESIGN.md");
-	const design = fs.readFileSync(designPath, "utf-8");
+describe("design page coverage", () => {
+	const pages = path.resolve(__dirname, "../../../docs/terminal-design-system");
+	const design = fs.readFileSync(path.join(pages, "TOKENS.md"), "utf-8");
+	const components = fs.readFileSync(path.join(pages, "COMPONENTS.md"), "utf-8");
 	const tokenNames = Object.keys(THEME_TOKENS);
 
 	it("documents every theme token", () => {
@@ -36,31 +37,38 @@ describe("DESIGN.md token coverage", () => {
 	});
 
 	it("has the required sections", () => {
-		for (const section of ["Color tokens", "Glyph contract", "Motion contract", "Layout", "Interaction contract"]) {
-			expect(design).toContain(section);
+		for (const section of [
+			"Semantic color tokens",
+			"Unified state lights",
+			"Glyphs and ASCII fallback",
+			"Motion tokens",
+		]) {
+			expect(design).toContain(`## ${section}`);
+		}
+		for (const section of [
+			"Page template",
+			"Spacing and sizes",
+			"Keyboard contract",
+			"Mouse contract",
+			"Flow indication",
+		]) {
+			expect(components).toContain(`### ${section}`);
 		}
 	});
 
-	it("documents all LIGHT_GLYPH states with their source values in table rows", () => {
-		for (const [state, glyph] of Object.entries(LIGHT_GLYPH)) {
-			// Table row: | `glyph` | `ascii` | state | ... |
-			const rowPattern = new RegExp("\\|\\s*`" + escapeRegex(glyph) + "`\\s*\\|[^|]*\\|\\s*" + state + "\\s*\\|");
-			expect(design, `LIGHT_GLYPH ${state} (${glyph}) in a table row`).toMatch(rowPattern);
-		}
-	});
-
-	it("documents all GLYPH states with their source values in table rows", () => {
+	it("documents the light and the outcome mark of every state in one table row", () => {
 		for (const state of ["pending", "running", "waiting", "done", "failed", "stopped"] as const) {
-			const glyph = GLYPH[state];
-			const rowPattern = new RegExp("\\|\\s*`" + escapeRegex(glyph) + "`\\s*\\|[^|]*\\|\\s*" + state + "\\s*\\|");
-			expect(design, `GLYPH ${state} (${glyph}) in a table row`).toMatch(rowPattern);
+			// Table row: | State | `light` | `outcome` | ...
+			const cells = [LIGHT_GLYPH[state], GLYPH[state]].map((glyph) => "`" + escapeRegex(glyph) + "`");
+			const row = new RegExp("^\\|\\s*" + [state, ...cells].join("\\s*\\|\\s*") + "\\s*\\|", "im");
+			expect(design, `${state} (${cells.join(" ")}) in a table row`).toMatch(row);
 		}
 	});
 
 	it("documents all motion timings with their source values", () => {
 		for (const [timing, value] of Object.entries(MOTION)) {
-			expect(design).toContain(`\`${timing}\``);
-			expect(design).toContain(`${value}ms`);
+			const row = new RegExp("\\|\\s*`" + timing + "`\\s*\\|\\s*" + value + " ms\\s*\\|");
+			expect(design, timing).toMatch(row);
 		}
 	});
 });

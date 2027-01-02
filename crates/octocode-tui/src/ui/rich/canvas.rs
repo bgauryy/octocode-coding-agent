@@ -18,6 +18,7 @@ use crate::text::truncate;
 use crate::theme::Token;
 use crate::ui::component::Ctx;
 
+use super::draw_summary;
 use crate::ui::design::tone_token;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -59,6 +60,11 @@ impl CanvasBlock {
 
     pub fn render(&self, ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer) {
         if area.width == 0 || area.height == 0 {
+            return;
+        }
+        // Too small to read as a picture: the block's text says more than a few cramped cells (as a chart does).
+        if (area.width < 12 || area.height < 4) && !self.text.trim().is_empty() {
+            draw_summary(ctx, &self.text, area, buf);
             return;
         }
         let color = |tone: &Option<Tone>| {
@@ -170,6 +176,24 @@ mod tests {
             ]
         }));
         assert!(matches!(block.as_ref().map(|b| b.shapes.len()), Ok(2)));
+    }
+
+    #[test]
+    fn a_canvas_too_small_to_read_shows_its_text() {
+        let block = CanvasBlock {
+            text: "hub and spokes".to_string(),
+            shapes: vec![Shape::Line {
+                x1: 0.0,
+                y1: 0.0,
+                x2: 1.0,
+                y2: 1.0,
+                tone: None,
+            }],
+            ..CanvasBlock::default()
+        };
+        assert_eq!(draw(&block, 11, 6).lines().next(), Some("hub and sp…"));
+        assert!(draw(&block, 20, 3).starts_with("hub and spokes"));
+        assert!(!draw(&block, 12, 6).contains("hub"));
     }
 
     #[test]

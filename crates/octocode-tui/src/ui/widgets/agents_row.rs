@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 use crate::protocol::{AgentRow, AgentRowState, UiState};
 use crate::text::{format_duration, truncate_line};
 use crate::theme::effects::state_token;
-use crate::theme::glyphs::{self, session_decor_every};
+use crate::theme::glyphs;
 use crate::theme::{Theme, Token};
 use crate::ui::design::{self, Emphasis, Stress, space};
 
@@ -53,20 +53,23 @@ fn to_ui_state(state: AgentRowState) -> UiState {
     }
 }
 
-/// A row's mark: a running row steps the smooth braille spinner while `moving`, else holds the still running light;
-/// waiting and pending rows draw their lights, finished rows their outcome marks (`✓ ✗ ⊘`).
-pub(super) fn state_mark(state: AgentRowState, moving: bool, wall_ms: f64) -> &'static str {
+/// A row's mark: a running row steps the orbit every `step`, or holds the still running light without one; waiting and
+/// pending rows draw their lights, finished rows their outcome marks (`✓ ✗ ⊘`).
+pub(super) fn state_mark(
+    state: AgentRowState,
+    step: Option<Duration>,
+    wall_ms: f64,
+) -> &'static str {
     let g = glyphs::set();
     let ui = to_ui_state(state);
-    match state {
-        AgentRowState::Running if moving && !g.spinner.is_empty() => {
-            let step = session_decor_every(true, false, glyphs::MOTION_STEP)
-                .as_millis()
-                .max(1) as u64;
-            g.spinner[((wall_ms.max(0.0) as u64) / step) as usize % g.spinner.len()]
+    match (state, step) {
+        (AgentRowState::Running, Some(step)) => {
+            glyphs::Family::Orbit.frame_every(wall_ms, false, step)
         }
-        AgentRowState::Running | AgentRowState::Waiting | AgentRowState::Pending => g.light(&ui),
-        AgentRowState::Done | AgentRowState::Failed | AgentRowState::Stopped => g.state(&ui),
+        (AgentRowState::Running | AgentRowState::Waiting | AgentRowState::Pending, _) => {
+            g.light(&ui)
+        }
+        (AgentRowState::Done | AgentRowState::Failed | AgentRowState::Stopped, _) => g.state(&ui),
     }
 }
 
@@ -154,16 +157,17 @@ fn shown_role(row: &AgentRow) -> Option<&str> {
     (!clean.is_empty() && clean != DEFAULT_ROLE).then_some(clean)
 }
 
-/// One agent row, `max_width` wide at most, the right column flush right.
+/// One agent row, `max_width` wide at most, the right column flush right. `step` is the cadence of a running mark,
+/// `None` while marks hold still.
 pub(super) fn row_line(
     row: &AgentRow,
     theme: &Theme,
     pad: &str,
-    moving: bool,
+    step: Option<Duration>,
     wall_ms: f64,
     max_width: usize,
 ) -> Line<'static> {
-    let flashing = moving && done_flash_remaining(row, wall_ms).is_some();
+    let flashing = step.is_some() && done_flash_remaining(row, wall_ms).is_some();
     let settled = matches!(row.state, AgentRowState::Done | AgentRowState::Stopped) && !flashing;
     let (name_token, detail_token) = if settled {
         (Token::Muted, Token::Dim)
@@ -174,7 +178,7 @@ pub(super) fn row_line(
     if let Some(prefix) = row.prefix.as_deref().filter(|prefix| !prefix.is_empty()) {
         spans.push(Span::styled(prefix.to_string(), theme.style(Token::Dim)));
     }
-    let mark = state_mark(row.state, moving, wall_ms);
+    let mark = state_mark(row.state, step, wall_ms);
     let mark_style = if flashing {
         theme.style(Token::Success).emphasize(Emphasis::Strong)
     } else {

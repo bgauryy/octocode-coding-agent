@@ -38,7 +38,7 @@ Six states cover tools, agents, questions and runs. Each has one outcome mark an
 | `waiting` | `◇`  | `warning`  | Needs you; the mark holds still  |
 | `done`    | `✓`  | `success`  | Finished; the mark glows briefly |
 | `failed`  | `✗`  | `error`    | Ended with an error              |
-| `stopped` | `◼`  | `error`    | Interrupted or cancelled         |
+| `stopped` | `⊘`  | `muted`    | Interrupted or cancelled         |
 
 Motion applies in this order:
 
@@ -55,7 +55,7 @@ A still screen writes nothing: marks that no longer move stop requesting repaint
 
 ### One running idiom
 
-Running work looks one way: the braille spinner (one cell, in `running`) on the main working line, and a shimmer on its label when the working line has its own row (not when it sits in the editor border). Nothing else on screen spins: tool rows, agent rows and thinking blocks are still, and the waiting line draws the spinner only while it stands in for the working line. Every spinner reads its frame from the one animation clock, a new frame every 200 ms, so the terminal tab's and the working line's never drift apart.
+Running work is marked by one moving cell: braille on the working line while the model thinks or writes, an orbit while tools or subagents run (on the working line and on each running agent row), and a phase circle on running tool cards. The label shimmers when the working line has its own row (not when it sits in the editor border). Every mark reads its frame from the one animation clock, a new frame every 120 ms, so they never drift apart; while the session only waits on background agents they step slowly, and without focus the working line and agent rows hold still. `NO_COLOR` keeps the motion and drops the color; turn on reduced motion to hold every mark still.
 
 - The working spinner stays hidden for its first 200 ms, so a short run never flashes one; its cell stays blank so the label does not shift when it appears.
 - Every shimmer shares one epoch (the animation clock's time), so labels sweep in step. A band runs from the terminal's default foreground dimmed toward its background at rest up to the full foreground at its center; with 16 colors, where there is nothing to mix, the band is bold on dim text. With no color, a shimmer is plain text.
@@ -128,7 +128,7 @@ A mark has one meaning. Reuse the mark that already means what you need; do not 
 
 | Glyph     | Meaning                                            | Applies when                                              |
 | --------- | -------------------------------------------------- | --------------------------------------------------------- |
-| `●`       | Presence: a live session or connected server       | Never as a state                                          |
+| `●`       | Finished work, or a live session or server         | State lights; session and server lists                    |
 | `✉`       | A message between agents                           | Team panel                                                |
 | `⚠`       | A warning                                          | Notices and badges                                        |
 | `▸` / `▾` | Collapsed / expanded block                         | Foldable blocks such as reasoning                         |
@@ -265,5 +265,5 @@ A page (`/trust`, `/security`, `/memory`, `/mcp` lists, provider details) shows 
 ## Key hints
 
 - Show keys as you configured them; the interrupt key reads `esc`, not `escape`.
-- A hint is `key verb`: the key in `dim`, the verb in `muted`. Use `interrupt` on the working line of the agent run and `cancel` for a dialog or an operation that ends with no output (retry wait, compaction, shell command).
+- A hint is `key verb`: the key in `dim`, the verb in `muted`. Use `interrupt` for the agent run (the editor's bottom border names it) and `cancel` for a dialog or an operation that ends with no output (retry wait, compaction, shell command).
 - A page footer says what Enter does with one of ten verbs: `open`, `run`, `select`, `toggle`, `inspect`, `edit`, `confirm`, `review`, `submit` or `close`.

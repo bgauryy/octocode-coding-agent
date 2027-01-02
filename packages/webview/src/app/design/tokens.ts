@@ -207,7 +207,7 @@ const ROWS: readonly Row[] = [
 	["thinkingXhigh", "thinking", "purple", "purple", "purple", "purple", "Thinking level: xhigh"],
 	["thinkingMax", "thinking", "#E879F9", "#A21CAF", "#F0E442", "#8E2466", "Thinking level: max"],
 	["thinkingText", "thinking", "muted", "muted", "muted", "muted", "Thinking header & preview body"],
-	["bashMode", "mode", "dim", "dim", "dim", "dim", "Neutral shell (! bash) editor border"],
+	["bashMode", "mode", "", "", "", "", "Neutral shell (! bash) editor border: the text ink"],
 	["selectedBg", "background", "#241E38", "#EFE9FC", "#1D2633", "#F0EAFB", "Selected row & hover surface"],
 	["searchMatchBg", "background", "#46350E", "#FEF08A", "#4D3B14", "#FEF08A", "Transcript search match surface"],
 	["userMessageBg", "background", "#141923", "#F1F5F9", "#161B22", "#EFF3F6", "User prompt panel surface"],

@@ -36,6 +36,7 @@ const TEXT: ThemeToken[] = [
 	"muted",
 	"dim",
 	"text",
+	"bashMode",
 	"thinkingText",
 	"userMessageText",
 	"customMessageText",
@@ -81,7 +82,6 @@ const GLYPH: ThemeToken[] = [
 	"thinkingHigh",
 	"thinkingXhigh",
 	"thinkingMax",
-	"bashMode",
 ];
 
 /** The scrollbar track is a quiet fill behind the thumb: may be quiet, never invisible. */

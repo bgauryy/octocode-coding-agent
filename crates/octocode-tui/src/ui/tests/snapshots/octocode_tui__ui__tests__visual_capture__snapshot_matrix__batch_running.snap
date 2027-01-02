@@ -1,6 +1,5 @@
 ---
 source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
-assertion_line: 60
 expression: text
 ---
 ||
@@ -22,6 +21,6 @@ expression: text
 ||
 |╭─── ◐ Searching ToolBatchGroup · 2 tools ─────────────────────────────────────────────────────────╮|
 |│                                                                                                  │|
-|╰──────────────────────────────────────────────────────────────────────────────────────────────────╯|
+|╰──────────────────────────────────────────────────────────────────────────────── esc interrupt ───╯|
 | ~/code/octocodecode/crates/octocode-tui ⎇ main · workspace · shift+tab  ctx 12% of 200k · Σ ≈$0.42|
 | demo-model:medium · demo                                         demo mode · 8.9k tok · 33% cached|

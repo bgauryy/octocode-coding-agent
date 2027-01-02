@@ -2,7 +2,7 @@ use super::*;
 use crate::store::reduce;
 use crate::theme::Theme;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
-use ratatui::style::Modifier;
+use ratatui::style::{Color, Modifier};
 
 struct Fixture {
     store: Store,
@@ -207,8 +207,15 @@ fn shell_drafts_are_labelled_and_tinted() {
     fixture.text("!ls");
     let buf = fixture.render(60);
     assert!(rows(&buf)[0].contains(" ! shell "));
-    let expected = fixture.theme.style(Token::BashMode).fg;
-    assert_eq!(buf[(0, 0)].style().fg, expected);
+    // The text ink: a theme that keeps the terminal's own foreground sets no colour, which a cell holds as `Reset`.
+    let ink = |token| fixture.theme.style(token).fg.unwrap_or(Color::Reset);
+    assert_eq!(buf[(0, 0)].fg, ink(Token::BashMode));
+    assert_eq!(ink(Token::BashMode), ink(Token::Text));
+    assert_ne!(
+        ink(Token::BashMode),
+        ink(Token::Border),
+        "shell mode is told apart"
+    );
     fixture.text("!!ls");
     assert!(rows(&fixture.render(60))[0].contains(" !! shell · no context "));
     fixture.text("hi");
@@ -1419,6 +1426,31 @@ fn the_border_names_the_expand_key_once_while_something_is_folded() {
     fixture.store.app.mouse_capture = false;
     let folds = transcript(&fixture, &["   ⎿ 3 lines ▸"]);
     assert_eq!(folds, Folds::default());
+}
+
+#[test]
+fn the_border_names_the_interrupt_key_during_a_run_and_drops_other_keys_first() {
+    let mut fixture = Fixture::new(30);
+    let bottom = |fixture: &mut Fixture, width: u16| rows(&fixture.render(width))[2].clone();
+    assert!(!bottom(&mut fixture, 80).contains("interrupt"));
+    fixture.store.session.streaming = true;
+    fixture.view.folds = Folds {
+        cards: true,
+        thoughts: true,
+    };
+    let wide = bottom(&mut fixture, 80);
+    assert!(
+        wide.contains(" esc interrupt · ctrl+o expand · ctrl+t thoughts "),
+        "{wide:?}"
+    );
+    let narrow = bottom(&mut fixture, 40);
+    assert!(
+        narrow.contains(" esc interrupt · ctrl+o expand ") && !narrow.contains("thoughts"),
+        "{narrow:?}"
+    );
+    // A retry names the key in its own status.
+    fixture.store.session.status = SessionStatus::Retrying;
+    assert!(!bottom(&mut fixture, 80).contains("interrupt"));
 }
 
 #[test]

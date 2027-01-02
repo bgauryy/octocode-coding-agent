@@ -90,6 +90,30 @@ fn event(sequence: u64, event: serde_json::Value) -> Action {
         "event": event }))
 }
 
+/// An idle client draws once for a panel it opened: that one frame tells the host the panel's size, and so does the one
+/// frame after a resize.
+#[test]
+fn one_draw_tells_the_host_a_panels_size() {
+    let mut client = demo_client();
+    client.apply(vec![host(
+        json!({ "type": "panel.open", "id": "p1", "title": "Gallery", "lines": [] }),
+    )]);
+    client.effects.clear();
+    let sizes = |client: &mut Client, width: u16| -> usize {
+        let mut terminal = Terminal::new(TestBackend::new(width, 32)).unwrap();
+        let _ = terminal.draw(|frame| {
+            client.render(frame, Instant::now(), 0.0);
+        });
+        std::mem::take(&mut client.effects)
+            .iter()
+            .filter(|effect| matches!(effect, Effect::Send(ClientFrame::PanelSize { .. })))
+            .count()
+    };
+    assert_eq!(sizes(&mut client, 100), 1, "on open");
+    assert_eq!(sizes(&mut client, 100), 0, "unchanged");
+    assert_eq!(sizes(&mut client, 70), 1, "on resize");
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_assembled_ui_sleeps_when_idle_and_wakes_only_while_something_moves() {
     let clock = Clock::new();

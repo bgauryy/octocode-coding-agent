@@ -1,6 +1,5 @@
 ---
 source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
-assertion_line: 64
 expression: text
 ---
 ||
@@ -23,12 +22,12 @@ expression: text
 |   … +47 chars ▸|
 ||
 | ◐ Edit …e-loop/src/cache_ledger.rs  2s|
-|   ↳ Ignore a request the provider nev…|
-|   … +11 chars ▸|
+|   ↳ Ignore a request the provider|
+|   never answered.|
 ||
 | ◐ Bash rg -n -B4 'pub struct Toke…  2s|
-|   ↳ Confirm both types can be compare…|
-|   … +1 char ▸|
+|   ↳ Confirm both types can be|
+|   compared.|
 ||
 ||
 | Plan 1/3 ▰▰▰▱▱▱▱▱|
@@ -37,7 +36,7 @@ expression: text
 | ○ Run the focused suites|
 |╭─── ◐ Working · 3 tools (2s) ─────────╮|
 |│                                      │|
-|╰──────────────────── ctrl+o expand ───╯|
+|╰──── esc interrupt · ctrl+o expand ───╯|
 | ◐ glossy-otter  Audit TUI comp…  1m52s|
 | ◐ bash-5  Run the agent suite …  4m21s|
 | ◐ bash-7  cargo test --release…  1m25s|

@@ -60,6 +60,70 @@ fn plain_harness(store: Store) -> Harness {
     harness
 }
 
+/// Plots have no ASCII marks, so they fall back to their text; bars and sparklines draw with ASCII ones.
+#[test]
+fn rich_blocks_are_ascii_and_keep_their_data() {
+    use crate::protocol::DisplayBlock;
+    use ratatui::layout::Rect;
+
+    let bars =
+        json!([{ "bars": [{ "label": "unit", "value": 4 }, { "label": "pty", "value": 1 }] }]);
+    let blocks = [
+        (
+            "chart",
+            "tokens rose",
+            json!({ "type": "chart", "text": "tokens rose", "kind": "line",
+            "series": [{ "name": "tokens", "points": [[0.0, 1.0], [5.0, 3.0]] }], "x": {}, "y": {} }),
+        ),
+        (
+            "canvas",
+            "a square",
+            json!({ "type": "canvas", "text": "a square", "x": [0.0, 10.0], "y": [0.0, 10.0],
+            "shapes": [{ "shape": "line", "x1": 0.0, "y1": 0.0, "x2": 10.0, "y2": 10.0 }] }),
+        ),
+        (
+            "horizontal bars",
+            "#",
+            json!({ "type": "barChart", "text": "", "horizontal": true, "groups": bars }),
+        ),
+        (
+            "vertical bars",
+            "#",
+            json!({ "type": "barChart", "text": "", "horizontal": false, "groups": bars }),
+        ),
+        (
+            "sparkline",
+            "#",
+            json!({ "type": "sparkline", "text": "", "values": [1, null, 8] }),
+        ),
+        (
+            "gauge",
+            "#",
+            json!({ "type": "gauge", "text": "", "label": "half", "ratio": 0.5, "line": false }),
+        ),
+    ];
+    let store = Store::new();
+    let theme = plain_theme();
+    glyphs::with_ascii(|| {
+        for (surface, expected, block) in blocks {
+            let block: DisplayBlock = serde_json::from_value(block).unwrap();
+            let rich = block.to_rich_block().unwrap();
+            let ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
+            let area = Rect::new(0, 0, 40, rich.desired_height(&ctx, 40));
+            let mut buf = Buffer::empty(area);
+            rich.render(&ctx, area, &mut buf, &mut ViewState::default());
+            let rows: Vec<String> = (0..area.height)
+                .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol()).collect())
+                .collect();
+            assert_ascii_text(surface, &rows);
+            assert!(
+                rows.iter().any(|row| row.contains(expected)),
+                "{surface}: {rows:?}"
+            );
+        }
+    });
+}
+
 #[test]
 fn the_approval_modal_is_ascii_and_colourless() {
     glyphs::with_ascii(|| {
@@ -251,7 +315,7 @@ fn surface_actions(name: &str) -> Vec<Action> {
         "footer flash" => vec![Action::Transcript(
             crate::store::transcript::TranscriptAction::Flash {
                 text: "Copied".into(),
-                ttl_ms: 60_000,
+                ttl: std::time::Duration::from_secs(60),
             },
         )],
         other => panic!("no surface named {other}"),

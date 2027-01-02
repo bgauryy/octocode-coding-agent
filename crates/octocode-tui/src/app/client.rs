@@ -665,6 +665,13 @@ impl Client {
                 ]
             });
         }
+        // A layer learns its size by drawing (`panel.size`): without this an idle client would tell the host only at the
+        // next unrelated frame.
+        let measured = self.view.layers.tick(now, &self.store);
+        if !measured.is_empty() {
+            drawn.changed = true;
+            self.apply(measured);
+        }
         self.dispatch_requests();
         if let Some(dismiss) = self.view.take_retired_next_steps() {
             self.apply(vec![dismiss]);

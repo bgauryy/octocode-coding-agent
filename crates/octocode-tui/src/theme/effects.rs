@@ -382,10 +382,10 @@ pub fn light_frame_in(state: &UiState, options: LightOptions) -> Option<Duration
     }
 }
 
-/// Whether a light still moves in `mode`: under `NO_COLOR`, colour-only settle flashes (`Done` / `Failed`) produce
+/// Whether a light still moves in `mode`: without blends (`NO_COLOR`, 16 colours), colour-only settle flashes (`Done` / `Failed`) produce
 /// identical cells on every frame and therefore request zero wakeups.
 pub fn light_moves_in(state: &UiState, options: LightOptions, mode: ColorMode) -> bool {
-    if mode == ColorMode::NoColor && flashes(state) {
+    if !mode.can_blend() && flashes(state) {
         return false;
     }
     light_moves(state, options)

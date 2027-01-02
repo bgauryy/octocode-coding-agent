@@ -205,14 +205,11 @@ pub(super) fn apply_snapshot(store: &mut Store, frame: SnapshotFrame) -> Vec<Eff
         store
             .requests
             .forget(|purpose| matches!(purpose, Purpose::AssetRead(_)));
-        // What the old session's features and run put on screen goes with it; the new session sets its own. The first
-        // snapshot has no old session: what the host sent before it is kept.
-        if !store.session.session_id.is_empty() {
-            store.transcript.clear_locals();
-            clear_session_indicators(&mut store.status);
-            store.session.footer = Default::default();
-            store.overlay.close_ui_dialogs();
-            store.extension.drop_completions();
+        // The first snapshot has no old session, and a `host.meta` that named this one already left the old: what the
+        // host sent since is this session's and is kept.
+        let announced = store.session.meta.session_id.as_deref() == Some(&*snapshot.session_id);
+        if !store.session.session_id.is_empty() && !announced {
+            leave_session(store);
         }
     }
     let session = &mut store.session;
@@ -268,6 +265,15 @@ pub(super) fn apply_snapshot(store: &mut Store, frame: SnapshotFrame) -> Vec<Eff
 
 /// Drops what one session's features and run showed: widgets, queue marker, held and restoring messages, the
 /// compaction label and the working message, indicator and interval.
+/// What the old session's features and run put on screen goes with it; the new session sets its own.
+pub(super) fn leave_session(store: &mut Store) {
+    store.transcript.clear_locals();
+    clear_session_indicators(&mut store.status);
+    store.session.footer = Default::default();
+    store.overlay.close_ui_dialogs();
+    store.extension.drop_completions();
+}
+
 fn clear_session_indicators(status: &mut StatusSlice) {
     status.widgets = Default::default();
     status.queue_view = Default::default();

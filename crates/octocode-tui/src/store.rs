@@ -832,7 +832,7 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
             let now = store.now;
             store
                 .transcript
-                .flash(message, std::time::Duration::from_millis(4_000), now);
+                .flash(message, crate::theme::glyphs::TOAST_HINT, now);
             vec![Effect::SetMouseCapture(on)]
         }
         Action::Quit => {

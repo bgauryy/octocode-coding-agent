@@ -1,6 +1,5 @@
 ---
 source: crates/octocode-tui/src/ui/tests/snapshot_matrix.rs
-assertion_line: 65
 expression: style_runs(harness)
 ---
  1   0..1   fg=#8b5cf6 bg=- BOLD
@@ -87,17 +86,15 @@ expression: style_runs(harness)
 19   8..35  fg=#a7b0bc bg=- NONE
 19  37..39  fg=#8b949e bg=- NONE
 20   3..4   fg=#8b949e bg=- NONE
-20   4..39  fg=#a7b0bc bg=- ITALIC
-21   3..14  fg=#a7b0bc bg=- NONE
-21  15..16  fg=#8b949e bg=- NONE
+20   4..34  fg=#a7b0bc bg=- ITALIC
+21   3..18  fg=#a7b0bc bg=- ITALIC
 23   1..2   fg=#7dd3fc bg=- NONE
 23   3..7   fg=- bg=- BOLD
 23   8..35  fg=#a7b0bc bg=- NONE
 23  37..39  fg=#8b949e bg=- NONE
 24   3..4   fg=#8b949e bg=- NONE
-24   4..39  fg=#a7b0bc bg=- ITALIC
-25   3..12  fg=#a7b0bc bg=- NONE
-25  13..14  fg=#8b949e bg=- NONE
+24   4..30  fg=#a7b0bc bg=- ITALIC
+25   3..12  fg=#a7b0bc bg=- ITALIC
 28   1..9   fg=#a7b0bc bg=- NONE
 28  10..12  fg=#56d364 bg=- NONE
 28  12..13  fg=#7dd3fc bg=- BOLD

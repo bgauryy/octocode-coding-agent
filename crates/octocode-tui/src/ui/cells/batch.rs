@@ -1,6 +1,7 @@
 //! A batch of read-only tool calls: two or more consecutive reads, searches or fetches draw as one row,
-//! `✓ Read & Search (4 calls · 320ms) ▸`, anchored at the first call (the store folds the others into it, see
-//! `TranscriptSlice::tool_batch`). While a call runs, or once the batch is opened, each call shows under the header on
+//! `✓ Read & Search · 4 calls ▸`, anchored at the first call (the store folds the others into it, see
+//! `TranscriptSlice::tool_batch`). Its mark is the worst outcome of its calls, and failed or stopped calls are counted
+//! beside it. While a call runs, or once the batch is opened, each call shows under the header on
 //! a `├─` / `└─` branch with its own header and outcome, and clicking a call toggles that call alone.
 
 use std::time::Duration;
@@ -19,6 +20,36 @@ use crate::ui::interact::{HoverStyle, Target};
 
 const LABEL: &str = "Read & Search";
 
+/// Whether a call of the group still runs; one the run left behind is stopped, as on its own card.
+fn is_active(tool: &crate::protocol::Tool, ctx: &Ctx<'_>) -> bool {
+    tool.status == ToolStatus::Running
+        && crate::ui::cells::tool::shown_state(tool, ctx) != UiState::Stopped
+}
+
+/// The state of a settled group, its worst call, and what to say of the calls that did not finish well.
+fn settled_state(tools: &[&crate::protocol::Tool], ctx: &Ctx<'_>) -> (UiState, Vec<Span<'static>>) {
+    let mut state = UiState::Done;
+    let mut notes = Vec::new();
+    for (wanted, word) in [(UiState::Failed, "failed"), (UiState::Stopped, "stopped")] {
+        let calls = tools
+            .iter()
+            .filter(|tool| crate::ui::cells::tool::shown_state(tool, ctx) == wanted)
+            .count();
+        if calls == 0 {
+            continue;
+        }
+        notes.push(crate::ui::design::sep(ctx.theme));
+        notes.push(Span::styled(
+            format!("{calls} {word}"),
+            ctx.theme.style(effects::state_token(&wanted)),
+        ));
+        if state == UiState::Done {
+            state = wanted;
+        }
+    }
+    (state, notes)
+}
+
 /// Builds row `0` (the batch header line) for the current frame.
 fn header_row(
     tools: &[&crate::protocol::Tool],
@@ -32,6 +63,7 @@ fn header_row(
     let running = done < total;
     let theme = ctx.theme;
     let reduced_motion = !crate::ui::accessibility::motion_allowed(ctx);
+    let dim = theme.style(Token::Dim);
     let (mark, mark_style, tail, time, header_moves) = if running {
         let opts = LightOptions {
             now_ms: ctx.wall_ms,
@@ -42,7 +74,10 @@ fn header_row(
         (
             effects::light_glyph_at(&UiState::Running, opts, every),
             theme.style(Token::Running),
-            format!("{done}/{total} calls{}", glyphs::set().ellipsis),
+            vec![Span::styled(
+                format!("{done}/{total} calls{}", glyphs::set().ellipsis),
+                dim,
+            )],
             running_time(tools, ctx.wall_ms),
             effects::light_moves(&UiState::Running, opts),
         )
@@ -76,23 +111,25 @@ fn header_row(
             since_ms: finished_at,
             reduced_motion,
         };
+        let (state, notes) = settled_state(tools, ctx);
+        let mut tail = vec![Span::styled(format!("{total} calls"), dim)];
+        tail.extend(notes);
+        tail.push(Span::styled(format!(" {arrow}"), dim));
         (
-            glyphs::set().state(&UiState::Done),
-            effects::light_style(theme, &UiState::Done, opts),
-            format!("{total} calls {arrow}"),
+            glyphs::set().state(&state),
+            effects::light_style(theme, &state, opts),
+            tail,
             timing,
-            effects::light_moves_in(&UiState::Done, opts, theme.mode),
+            effects::light_moves_in(&state, opts, theme.mode),
         )
     };
-    let left = vec![
+    let mut left = vec![
         Span::raw(" ".repeat(pad)),
         Span::styled(mark.to_string(), mark_style),
         Span::styled(format!(" {LABEL}"), theme.style(Token::Text)),
-        Span::styled(
-            format!("{}{tail}", glyphs::set().sep),
-            theme.style(Token::Dim),
-        ),
+        crate::ui::design::sep(theme),
     ];
+    left.extend(tail);
     let header = Line::from(crate::ui::design::with_time(
         ctx,
         left,
@@ -129,10 +166,7 @@ pub fn layout(cell: &Cell, ctx: &Ctx<'_>, width: u16) -> Option<CellLayout> {
         })
         .collect();
     let total = tools.len();
-    let done = tools
-        .iter()
-        .filter(|tool| tool.status != ToolStatus::Running)
-        .count();
+    let done = tools.iter().filter(|tool| !is_active(tool, ctx)).count();
     let running = done < total;
     let open = expanded(cell, ctx);
     let theme = ctx.theme;
@@ -247,7 +281,7 @@ pub fn repaint(cell: &Cell, ctx: &Ctx<'_>, width: u16, layout: &mut CellLayout) 
     let tool_refs: Vec<&crate::protocol::Tool> = tools.iter().map(|(_, t)| *t).collect();
     let done = tool_refs
         .iter()
-        .filter(|tool| tool.status != ToolStatus::Running)
+        .filter(|tool| !is_active(tool, ctx))
         .count();
     let running = done < total;
     let open = expanded(cell, ctx);
@@ -444,6 +478,39 @@ mod tests {
             "settled batch must draw Done mark ✓, not Pending ○: {shown:?}"
         );
         assert!(shown[0].trim_end().ends_with('▸'), "{shown:?}");
+    }
+
+    /// A settled group is only as good as its worst call: a failure or a stop is named on the folded row.
+    #[test]
+    fn a_settled_batch_shows_its_failed_and_stopped_calls() {
+        let failed = store_of(&[
+            ("r1", "completed", "read"),
+            ("r2", "failed", "read"),
+            ("r3", "completed", "search"),
+        ]);
+        let shown = rows(&failed, "r1", 60);
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert!(
+            shown[0]
+                .trim_start()
+                .starts_with("✗ Read & Search · 3 calls · 1 failed ▸"),
+            "{shown:?}"
+        );
+
+        let mut stopped = store_of(&[("r1", "completed", "read")]);
+        let (id, mut body) = read("r2", "failed", "read");
+        if let CellBody::Tool(tool) = &mut body {
+            tool.data.not_run = Some(true);
+        }
+        let key = stopped.transcript.key_after_last();
+        stopped.transcript.upsert(id, key, body);
+        let shown = rows(&stopped, "r1", 60);
+        assert!(
+            shown[0]
+                .trim_start()
+                .starts_with("⊘ Read & Search · 2 calls · 1 stopped ▸"),
+            "{shown:?}"
+        );
     }
 
     #[test]

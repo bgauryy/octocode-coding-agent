@@ -316,7 +316,9 @@ describe("the Rust terminal UI bridge", () => {
 	}, 60_000);
 
 	it("rebinds to a new session: features, host frames and a fresh snapshot", async () => {
-		const { env, client, outcome } = await start();
+		const { env, client, outcome } = await start((api) => {
+			api.bus.on("session_start", (event, ctx) => ctx.ui.notify(`features started: ${event.reason}`, "info"));
+		});
 		client.send(helloFrame());
 		await client.wait((frame) => frame.type === "snapshot");
 		const first = env.runtime.session.sessionId;
@@ -340,6 +342,18 @@ describe("the Rust terminal UI bridge", () => {
 		expect(client.frames.indexOf(meta)).toBeLessThan(client.frames.indexOf(snapshot));
 		expect(client.frames.indexOf(commands)).toBeLessThan(client.frames.indexOf(snapshot));
 		expect((meta as { startup?: { reason: string } }).startup?.reason).toBe("new");
+		// The client drops the old session's footer and notices at the first frame naming the new one, so the name comes
+		// before what the new session's features say, and the footer is sent again after the snapshot.
+		const notice = await client.wait(
+			(frame) =>
+				frame.type === "ui.request" &&
+				frame.request.method === "notify" &&
+				frame.request.message === "features started: new",
+			since,
+		);
+		expect(client.frames.indexOf(meta)).toBeLessThan(client.frames.indexOf(notice));
+		expect(client.frames.indexOf(notice)).toBeLessThan(client.frames.indexOf(snapshot));
+		await client.wait((frame) => frame.type === "host.footer", client.frames.indexOf(snapshot));
 		expect(
 			env.recorded.lifecycle.filter((entry) => entry.type === "session_start").map((entry) => entry.runner),
 		).toEqual([1, 2]);

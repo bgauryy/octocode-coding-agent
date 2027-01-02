@@ -541,13 +541,15 @@ pub fn effective_state_with_light(
             .and_then(|model| model.thinking_level.as_ref())
             .map(|level| level.as_str().to_string());
     }
-    // "off" is no effort to show, whoever said it; and a non-reasoning model never displays a stale `:effort` badge.
+    // "off" is no effort to show, whoever said it; and a non-reasoning model never displays a stale `:effort` badge. Only
+    // for the model named here: after a switch the host's footer names the old one until its next frame, effort included.
     let model_disables_reasoning = session.model.as_ref().is_some_and(|active| {
-        session
-            .models
-            .iter()
-            .find(|m| m.provider == active.provider && m.id == active.id)
-            .is_some_and(|m| m.reasoning == Some(false))
+        state.model.as_deref() == Some(active.id.as_str())
+            && session
+                .models
+                .iter()
+                .find(|m| m.provider == active.provider && m.id == active.id)
+                .is_some_and(|m| m.reasoning == Some(false))
     });
     if model_disables_reasoning {
         state.thinking = None;
@@ -1090,6 +1092,38 @@ mod tests {
         store.session.streaming = false;
         let ctx = Ctx::new(&store, &theme, std::time::Instant::now(), 0.0);
         assert!(!effective_state(&ctx).busy);
+    }
+
+    /// After a switch to a model that cannot think, the footer still names the old one until the host's next frame: name
+    /// and effort stay a pair, and the new model never shows the old effort.
+    #[test]
+    fn the_effort_belongs_to_the_model_the_footer_names() {
+        let theme = Theme::octocode_dark(ColorMode::TrueColor);
+        let mut store = crate::store::Store::new();
+        store.session.model = Some(crate::protocol::Model {
+            provider: "p".to_string(),
+            id: "plain".to_string(),
+            name: "Plain".to_string(),
+            input: Vec::new(),
+            thinking_level: None,
+            thinking_levels: None,
+            billing: None,
+            kind: None,
+        });
+        store.session.models = vec![crate::protocol::ModelOption {
+            provider: "p".to_string(),
+            id: "plain".to_string(),
+            reasoning: Some(false),
+            ..Default::default()
+        }];
+        store.session.footer.state.thinking = Some("high".to_string());
+        let mut shown = |model: &str| {
+            store.session.footer.state.model = Some(model.to_string());
+            let ctx = Ctx::new(&store, &theme, std::time::Instant::now(), 0.0);
+            effective_state(&ctx).thinking.clone()
+        };
+        assert_eq!(shown("thinker").as_deref(), Some("high"));
+        assert_eq!(shown("plain"), None);
     }
 
     #[test]

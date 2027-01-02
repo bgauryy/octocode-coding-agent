@@ -10,11 +10,42 @@ use ratatui::text::{Line, Span};
 
 use crate::keymap::cmd;
 use crate::store::{Action, Store};
-use crate::text::{str_width, truncate};
+use crate::text::{WrapOptions, line_width, str_width, wrap_line};
 use crate::theme::Token;
 use crate::ui::component::{Ctx, Hint};
+use crate::ui::design::space;
 
 use super::picker::{Entry, PickSource, hint, inner_width, key_text, move_key};
+
+/// Columns the picker's row cursor takes.
+const ROW_CURSOR: usize = 2;
+
+/// One row of the table in `width` columns: the keys wrap in their own column, the action beside them, so no key and
+/// no word is cut.
+fn row_lines(
+    keys: Span<'static>,
+    action: Span<'static>,
+    column: usize,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let wrap = |span: Span<'static>, room: usize| {
+        let room = u16::try_from(room.max(1)).unwrap_or(u16::MAX);
+        wrap_line(&Line::from(span), room, &WrapOptions::default())
+    };
+    let keys = wrap(keys, column);
+    let actions = wrap(action, width.saturating_sub(column + space::GAP));
+    (0..keys.len().max(actions.len()))
+        .map(|index| {
+            let mut line = keys.get(index).cloned().unwrap_or_default();
+            if let Some(action) = actions.get(index) {
+                let pad = column.saturating_sub(line_width(&line)) + space::GAP;
+                line.spans.push(Span::raw(" ".repeat(pad)));
+                line.spans.extend(action.spans.iter().cloned());
+            }
+            line
+        })
+        .collect()
+}
 
 /// One row of the table: the actions whose keys share it, or a literal key text (`/`, `!`), and what they do.
 enum Keys {
@@ -252,10 +283,11 @@ impl PickSource for HotkeysSource {
                 }
             })
             .collect();
-        let max_col = if ctx.store.app.cols > 0 {
-            (inner_width(ctx.store.app.cols) / 3).clamp(14, 28)
+        let (max_col, width) = if ctx.store.app.cols > 0 {
+            let inner = inner_width(ctx.store.app.cols);
+            ((inner / 2).clamp(14, 40), inner.saturating_sub(ROW_CURSOR))
         } else {
-            28
+            (40, usize::from(u16::MAX))
         };
         let column = rows
             .iter()
@@ -269,16 +301,15 @@ impl PickSource for HotkeysSource {
             let heading = (last != Some(*section))
                 .then(|| Line::from(Span::styled(*section, ctx.theme.bold(Token::Accent))));
             last = Some(*section);
-            let shown_keys = truncate(keys, column).into_owned();
-            let pad = column.saturating_sub(str_width(&shown_keys));
             entries.push(Entry {
                 heading,
                 id: index,
-                lines: vec![Line::from(vec![
-                    Span::styled(shown_keys, ctx.theme.style(Token::Accent)),
-                    Span::raw(" ".repeat(pad + 2)),
+                lines: row_lines(
+                    Span::styled(keys.clone(), ctx.theme.style(Token::Accent)),
                     Span::styled((*action).to_string(), ctx.theme.style(Token::Text)),
-                ])],
+                    column,
+                    width,
+                ),
                 accent: Vec::new(),
                 anchor: 0,
             });
@@ -305,7 +336,15 @@ impl PickSource for HotkeysSource {
         true
     }
 
-    fn hints(&self, store: &Store, _has_rows: bool, _query: &str) -> Vec<Hint> {
+    fn hints(&self, store: &Store, _has_rows: bool, query: &str) -> Vec<Hint> {
+        // With a filter typed the cancel key only clears it, so the two keys part.
+        if !query.is_empty() {
+            return vec![
+                hint(move_key(store), "scroll", 2),
+                hint(key_text(store, cmd::SELECT_CONFIRM), "close", 1),
+                hint(key_text(store, cmd::SELECT_CANCEL), "clear", 0),
+            ];
+        }
         vec![
             hint(move_key(store), "scroll", 1),
             hint(
@@ -381,6 +420,34 @@ mod tests {
     }
 
     #[test]
+    fn no_key_and_no_action_is_cut() {
+        let mut store = Store::new();
+        store.app.cols = 60;
+        let theme = crate::theme::Theme::default();
+        let ctx = Ctx::new(&store, &theme, std::time::Instant::now(), 0.0);
+        let entries = HotkeysSource.entries(&ctx, "").unwrap();
+        let squash = |text: &str| text.split_whitespace().collect::<String>();
+        for (entry, (_, keys, action)) in entries.iter().zip(table(&store)) {
+            assert!(
+                entry
+                    .lines
+                    .iter()
+                    .all(|line| line_width(line) + ROW_CURSOR <= inner_width(60)),
+                "{entry:?}"
+            );
+            let mut shown: Vec<char> = entry
+                .lines
+                .iter()
+                .flat_map(|line| squash(&line.to_string()).chars().collect::<Vec<_>>())
+                .collect();
+            let mut whole: Vec<char> = squash(&format!("{keys}{action}")).chars().collect();
+            shown.sort_unstable();
+            whole.sort_unstable();
+            assert_eq!(shown, whole, "{keys}: {action}");
+        }
+    }
+
+    #[test]
     fn renders_headings_and_survives_narrow_widths() {
         let store = Store::new();
         let layer = layer(&store);
@@ -417,12 +484,13 @@ mod tests {
         let (drawn, _) = draw(&layer, &store, 60, 20);
         let text = screen(&drawn);
         assert!(text.contains("Undo"), "{text}");
-        assert!(!text.contains("Send message"), "{text}");
+        assert!(!text.contains("Move by word"), "{text}");
+        assert!(text.contains("esc/ctrl+c clear"), "{text}");
 
         let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
         assert_eq!(layer.handle_key(&esc, &store), KeyOutcome::consumed());
         let (after_clear, _) = draw(&layer, &store, 60, 20);
-        assert!(screen(&after_clear).contains("Send message"));
+        assert!(screen(&after_clear).contains("Move by word"));
 
         // Enter closes the modal.
         let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);

@@ -87,6 +87,28 @@ describe("an Octocode that a subagent's command starts", () => {
 	});
 });
 
+describe("the terminal channel", () => {
+	it("stays known to the host and is not inherited by the processes it starts", () => {
+		const channel = pathToFileURL(
+			fileURLToPath(new URL("../../src/modes/rust-tui/host-channel.ts", import.meta.url)),
+		).href;
+		const script = `
+const { setupCli } = await import(${JSON.stringify(pathToFileURL(setup).href)});
+const { hostChannelFd } = await import(${JSON.stringify(channel)});
+const { execFileSync } = await import("node:child_process");
+setupCli();
+const child = execFileSync("sh", ["-c", 'printf %s "\${OCTOCODE_TERMINAL_HOST_FD-unset}"'], { encoding: "utf8" });
+process.stdout.write(JSON.stringify({ host: hostChannelFd(), child }));
+`;
+		const run = spawnSync(process.execPath, ["--import", resolver, "--input-type=module", "-e", script], {
+			env: { PATH: process.env.PATH, OCTOCODE_TERMINAL_HOST_FD: "3" },
+			encoding: "utf8",
+		});
+		expect(run.stderr).toBe("");
+		expect(JSON.parse(run.stdout)).toEqual({ host: 3, child: "unset" });
+	});
+});
+
 describe("the nesting counter", () => {
 	it("counts the task, refuses a second level, and survives the clearing that makes a nested session top-level", () => {
 		const child = subagentProcessEnv(undefined, { PATH: "/bin" }, { id: "first" });

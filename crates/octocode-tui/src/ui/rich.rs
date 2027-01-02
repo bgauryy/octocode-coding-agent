@@ -31,7 +31,7 @@ use super::ViewState;
 use super::component::Ctx;
 use crate::protocol::DisplayBlock;
 use crate::text::truncate;
-use crate::theme::Token;
+use crate::theme::{Token, glyphs};
 
 /// Rendered blocks kept between frames.
 const CACHE_BLOCKS: usize = 32;
@@ -106,9 +106,10 @@ impl DisplayBlock {
 }
 
 impl RichBlock {
-    /// Rows the kind itself takes at `width` (0 when it has no data).
+    /// Rows the kind itself takes at `width` (0 when it has no data, or is a plot and the terminal has only ASCII).
     fn kind_height(&self, width: u16) -> u16 {
         match self {
+            Self::Chart(_) | Self::Canvas(_) if glyphs::set().is_ascii() => 0,
             Self::Table(block) => block.desired_height(width),
             Self::Image(_) => 1,
             Self::Chart(_) => chart::ChartBlock::height_for(width),

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use crate::protocol::UiState;
 
-/// The one animation step: every decoration (spinner, phase light, pulse, sparkle, snake, shimmer) advances on this
+/// The one animation step: every decoration (spinner, phase light, pulse, snake, shimmer) advances on this
 /// grid, so their redraw deadlines coincide.
 pub const MOTION_STEP: Duration = Duration::from_millis(120);
 /// Joins parts within a zone or a row: ` · `.
@@ -44,14 +44,10 @@ pub const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦"
 pub const PHASE: [&str; 4] = ["◐", "◓", "◑", "◒"];
 /// Step of the phase circle: the shared motion step.
 pub const PHASE_FRAME: Duration = MOTION_STEP;
-/// The pulse of waiting for a first token and of thinking.
+/// The pulse of a retry countdown.
 pub const PULSE: [&str; 6] = ["·", "∙", "•", "●", "•", "∙"];
 /// Step of the pulse.
 pub const PULSE_FRAME: Duration = MOTION_STEP;
-/// The sparkle of a streaming assistant header.
-pub const SPARKLE: [&str; 4] = ["·", "✦", "✧", "✦"];
-/// Step of the sparkle.
-pub const SPARKLE_FRAME: Duration = MOTION_STEP;
 /// The braille snake of indexing, LSP and background search.
 pub const SNAKE: [&str; 10] = ["⠋", "⠙", "⠚", "⠞", "⠖", "⠦", "⠴", "⠲", "⠳", "⠓"];
 /// Step of the snake.
@@ -69,6 +65,14 @@ pub const SPINNER_DELAY: Duration = Duration::from_millis(200);
 pub const FLASH: Duration = Duration::from_millis(450);
 /// `MOTION.glowFrameMs`: frame interval of the done flash (`2 * MOTION_STEP`, aligned to the 120 ms grid).
 pub const GLOW_FRAME: Duration = Duration::from_millis(240);
+/// How long a cell added live takes to fade in: dim for the first half, then full strength.
+pub const FADE_IN: Duration = GLOW_FRAME;
+/// How long a flash that only confirms an action stays (`Copied 3 lines`).
+pub const TOAST_CONFIRM: Duration = Duration::from_millis(1_000);
+/// How long a flash that explains something stays.
+pub const TOAST_HINT: Duration = Duration::from_millis(4_000);
+/// How long a flash that reports a failure stays.
+pub const TOAST_ERROR: Duration = Duration::from_millis(5_000);
 /// `MOTION.unfocusedDecorMs`: step of decoration while the terminal is unfocused.
 pub const UNFOCUSED_DECOR: Duration = Duration::from_millis(500);
 /// Step of decoration while the session only waits on background work (agents, jobs, a resume) and no reply streams:
@@ -142,10 +146,8 @@ pub struct GlyphSet {
     pub subagent: &'static str,
     /// The git branch mark in the footer: `⎇`.
     pub branch: &'static str,
-    /// Waiting for the first token and thinking: a pulse (`· ∙ • ● • ∙`).
+    /// A retry countdown: a pulse (`· ∙ • ● • ∙`).
     pub pulse: &'static [&'static str],
-    /// The streaming assistant header: a sparkle (`· ✦ ✧ ✦`).
-    pub sparkle: &'static [&'static str],
     /// Indexing, LSP and background search: a braille snake.
     pub snake: &'static [&'static str],
     /// The working header with a live checklist and running subagent rows: the braille orbit (`⣾⣽⣻⢿⡿⣟⣯⣷`).
@@ -260,7 +262,6 @@ impl GlyphSet {
             subagent: "◈",
             branch: "⎇",
             pulse: &PULSE,
-            sparkle: &SPARKLE,
             snake: &SNAKE,
             orbit: &ORBIT,
             search: "⌕",
@@ -347,7 +348,6 @@ impl GlyphSet {
             subagent: "&",
             branch: "@",
             pulse: &SPINNER_ASCII,
-            sparkle: &SPINNER_ASCII,
             snake: &SPINNER_ASCII,
             orbit: &SPINNER_ASCII,
             search: "?",
@@ -568,14 +568,13 @@ pub fn spinner_frame(now_ms: f64) -> &'static str {
         .unwrap_or("")
 }
 
-/// A spinner family: which motion a phase of work uses (spec: braille for tools, phase circle for plan steps, pulse
-/// while waiting for the first token or thinking, sparkle on the streaming header, snake for indexing and search).
+/// A spinner family: which motion a phase of work uses (braille while the model thinks or writes, orbit for tools, waits
+/// and subagents, phase circle for running lights, pulse for a retry, snake for compaction and loading saved output).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Family {
     Braille,
     Phase,
     Pulse,
-    Sparkle,
     Snake,
     Orbit,
 }
@@ -587,7 +586,6 @@ impl Family {
             Self::Braille => set.spinner,
             Self::Phase => set.phase,
             Self::Pulse => set.pulse,
-            Self::Sparkle => set.sparkle,
             Self::Snake => set.snake,
             Self::Orbit => set.orbit,
         }
@@ -599,7 +597,6 @@ impl Family {
             Self::Braille => SPINNER_INTERVAL,
             Self::Phase => PHASE_FRAME,
             Self::Pulse => PULSE_FRAME,
-            Self::Sparkle => SPARKLE_FRAME,
             Self::Snake => SNAKE_FRAME,
             Self::Orbit => SPINNER_INTERVAL,
         }
@@ -698,7 +695,6 @@ mod tests {
             Family::Braille,
             Family::Phase,
             Family::Pulse,
-            Family::Sparkle,
             Family::Snake,
             Family::Orbit,
         ] {
@@ -790,7 +786,6 @@ mod tests {
             Family::Braille,
             Family::Phase,
             Family::Pulse,
-            Family::Sparkle,
             Family::Snake,
             Family::Orbit,
         ] {
@@ -804,12 +799,11 @@ mod tests {
         }
         assert_eq!(Family::Pulse.frame(0.0, false), "·");
         assert_eq!(Family::Pulse.frame(420.0, false), "●");
-        assert_eq!(Family::Sparkle.frame(160.0, false), "✦");
         assert_eq!(Family::Snake.frame(240.0, false), "⠚");
         assert_eq!(Family::Orbit.frame(0.0, false), "⣾");
         assert_eq!(Family::Orbit.interval(), MOTION_STEP);
         let ascii = GlyphSet::ascii();
-        for family in [Family::Pulse, Family::Sparkle, Family::Snake, Family::Orbit] {
+        for family in [Family::Pulse, Family::Snake, Family::Orbit] {
             assert!(family.frames(&ascii).iter().all(|mark| mark.is_ascii()));
         }
     }
@@ -887,7 +881,7 @@ mod tests {
         for mark in marks.into_iter().chain(g.lights).chain(g.outcomes) {
             assert!(mark.is_ascii(), "{mark:?} is not ASCII");
         }
-        for frames in [g.phase, g.spinner, g.pulse, g.sparkle, g.snake] {
+        for frames in [g.phase, g.spinner, g.pulse, g.snake, g.orbit] {
             assert!(frames.iter().all(|mark| mark.is_ascii()));
         }
         assert_eq!(g.tree_stem(true), "`");
@@ -1083,7 +1077,6 @@ mod tests {
             Family::Braille,
             Family::Phase,
             Family::Pulse,
-            Family::Sparkle,
             Family::Snake,
             Family::Orbit,
         ] {

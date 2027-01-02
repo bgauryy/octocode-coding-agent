@@ -145,7 +145,7 @@ Theme colors describe interface roles rather than individual components. Use the
 
 The schema is the format reference. The built-in themes provide complete values that you can copy and adjust.
 
-Seven colors are optional and inherit another color when omitted:
+These colors are optional and inherit another color when omitted:
 
 | Optional color    | Fallback        |
 | ----------------- | --------------- |
@@ -156,6 +156,10 @@ Seven colors are optional and inherit another color when omitted:
 | `searchMatchText` | `text`          |
 | `toolReason`      | `muted`         |
 | `thinkingMax`     | `thinkingXhigh` |
+| `brandStart`      | `accent`        |
+| `brandMid`        | `borderAccent`  |
+| `brandEnd`        | `mdLink`        |
+| `brandGlow`       | `accent`        |
 
 If `export` colors are omitted, Octocode derives HTML page and panel backgrounds from `userMessageBg`.
 

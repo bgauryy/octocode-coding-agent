@@ -252,10 +252,10 @@ fn capture_terminal_visuals() {
     )]);
     capture(root, "tools-expanded", &mut expanded);
 
-    // 3. Stage-aware loader strip (`Pulse`, `Sparkle`, `Braille`, `Snake`, `Retrying`).
-    let mut pulse_h = timeline_harness_phase(
+    // 3. Stage-aware loader strip (`Braille`, `Orbit`, `Snake`, `Pulse`).
+    let mut first_token_h = timeline_harness_phase(
         true,
-        json!({ "state": "working", "startedAt": 1_699_999_998_500.0 }),
+        json!({ "phase": { "state": "working", "startedAt": 1_699_999_998_500.0 } }),
         json!([{ "id": "u1", "role": "user", "complete": true, "order": 0, "timestamp": 1.0,
             "text": "Explain how BrandRamp cosine easing avoids sawtooth corners.",
             "content": [{ "id": "c1", "type": "text", "text": "Explain how BrandRamp cosine easing avoids sawtooth corners." }] }]),
@@ -266,13 +266,13 @@ fn capture_terminal_visuals() {
     );
     capture_at(
         root,
-        "loader-first-token-pulse",
-        &mut pulse_h,
+        "loader-first-token",
+        &mut first_token_h,
         t0,
         1_700_000_000_000.0,
     );
 
-    let mut sparkle_h = timeline_harness(
+    let mut streaming_h = timeline_harness(
         true,
         json!([{
             "id": "m-spk", "role": "assistant", "complete": false, "order": 1,
@@ -287,8 +287,8 @@ fn capture_terminal_visuals() {
     );
     capture_at(
         root,
-        "loader-streaming-sparkle",
-        &mut sparkle_h,
+        "loader-streaming",
+        &mut streaming_h,
         t0,
         1_700_000_000_160.0,
     );
@@ -318,7 +318,7 @@ fn capture_terminal_visuals() {
 
     let mut snake_h = timeline_harness_phase(
         false,
-        json!({ "state": "compacting", "startedAt": 1_699_999_996_000.0 }),
+        json!({ "status": "compacting", "statusCompaction": { "reason": "threshold", "elapsedMs": 4000 } }),
         json!([]),
         json!([]),
         json!([]),
@@ -336,12 +336,10 @@ fn capture_terminal_visuals() {
     let mut retry_h = timeline_harness_phase(
         false,
         json!({
-            "state": "retrying",
-            "attempt": 2,
-            "maxAttempts": 4,
-            "delayMs": 6000,
-            "startedAt": 1_699_999_998_000.0,
-            "errorMessage": "HTTP 429 rate_limit_exceeded"
+            "status": "retrying",
+            "statusDetail": "HTTP 429 rate_limit_exceeded",
+            "statusUntil": 1_700_000_004_000.0,
+            "statusRetry": { "kind": "attempt", "attempt": 2, "max": 4, "label": "Retrying (2/4)" }
         }),
         json!([]),
         json!([]),
@@ -591,7 +589,7 @@ fn timeline_harness(
 ) -> Harness {
     timeline_harness_phase(
         streaming,
-        json!({ "state": if streaming { "working" } else { "idle" } }),
+        json!({ "phase": { "state": if streaming { "working" } else { "idle" } } }),
         messages,
         tools,
         activities,
@@ -600,9 +598,10 @@ fn timeline_harness(
     )
 }
 
+/// `state`: the snapshot fields that say what the session does (`phase`, `status`, …).
 fn timeline_harness_phase(
     streaming: bool,
-    phase: Value,
+    state: Value,
     messages: Value,
     tools: Value,
     activities: Value,
@@ -610,7 +609,7 @@ fn timeline_harness_phase(
     height: u16,
 ) -> Harness {
     let mut store = demo_store();
-    let frame = json!({
+    let mut frame = json!({
         "type": "snapshot",
         "protocolVersion": 1,
         "cursor": { "sessionId": "demo-session", "epoch": "demo", "sequence": 1 },
@@ -630,10 +629,12 @@ fn timeline_harness_phase(
                 "thinkingLevel": "medium", "thinkingLevels": ["off", "low", "medium", "high"]
             },
             "models": [],
-            "usage": { "metered": 0.42, "planEstimate": 0.0, "unpriced": 0, "contextPercent": 12.0, "contextWindow": 200000 },
-            "phase": phase
+            "usage": { "metered": 0.42, "planEstimate": 0.0, "unpriced": 0, "contextPercent": 12.0, "contextWindow": 200000 }
         }
     });
+    if let (Some(snapshot), Value::Object(state)) = (frame["snapshot"].as_object_mut(), state) {
+        snapshot.extend(state);
+    }
     reduce(
         &mut store,
         Action::Host(decode_host_line(&frame.to_string()).unwrap()),
@@ -828,9 +829,9 @@ fn running_bash_harness() -> Harness {
         "order": 1,
         "status": "streaming",
         "timestamp": 1_700_000_000_000.0,
-        "text": "! cargo test -p octocode-tui",
+        "text": "$ cargo test -p octocode-tui",
         "content": [
-            { "id": "bc0", "type": "text", "text": "! cargo test -p octocode-tui" },
+            { "id": "bc0", "type": "text", "text": "$ cargo test -p octocode-tui" },
             { "id": "bc1", "type": "text", "text": "   Compiling octocode-tui v1.3.0\n    Running unittests src/main.rs" }
         ]
     }]);

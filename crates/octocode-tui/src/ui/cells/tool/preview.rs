@@ -86,7 +86,7 @@ pub(super) fn activity(
             && list.items.len() <= 8
             && list.items.iter().all(|item| item.state.is_some())
         {
-            return running_subagent_tree(tool, list, ctx, spec);
+            return running_subagent_tree(list, ctx, spec);
         }
         return checklist(list, ctx, spec);
     }
@@ -122,12 +122,7 @@ pub(super) fn activity(
 
 /// Renders a running multi-subagent batch as nested, indented tree branches (`├─ ◐ name · action`) with live state
 /// lights so parallel subagents stay legible without expanding the whole card.
-fn running_subagent_tree(
-    tool: &Tool,
-    list: &ListBlock,
-    ctx: &Ctx<'_>,
-    spec: &mut ResultSpec<'_>,
-) -> bool {
+fn running_subagent_tree(list: &ListBlock, ctx: &Ctx<'_>, spec: &mut ResultSpec<'_>) -> bool {
     let set = glyphs::set();
     let total = list.items.len();
     let done = list
@@ -137,7 +132,8 @@ fn running_subagent_tree(
         .count();
     let opts = crate::theme::effects::LightOptions {
         now_ms: ctx.wall_ms,
-        since_ms: tool.data.started_at,
+        // The list carries no finish time per item, so a finished one holds still instead of glowing at the parent's start.
+        since_ms: None,
         reduced_motion: !crate::ui::accessibility::motion_allowed(ctx),
     };
     let mut lines = Vec::with_capacity(total);

@@ -3212,6 +3212,113 @@ fn a_malformed_extension_frame_is_a_decode_failure_not_a_silent_drop() {
     assert!(!effects.is_empty() || !store.transcript.cells().is_empty());
 }
 
+#[test]
+fn an_extension_frame_that_decodes_again_ends_its_fault() {
+    let mut store = Store::new();
+    reduce(
+        &mut store,
+        host(json!({ "type": "input.watch", "on": "yes" })),
+    );
+    assert!(!store.session.decode_faults.is_empty());
+    reduce(
+        &mut store,
+        host(json!({ "type": "input.watch", "on": true })),
+    );
+    assert!(
+        store.session.decode_faults.is_empty(),
+        "a fault left behind redraws an idle screen at every beat"
+    );
+}
+
+/// An event that draws nothing asks for no frame, but still moves the cursor; the same kind asks for one when it has
+/// something to show or arrives out of order.
+#[test]
+fn events_that_draw_nothing_ask_for_no_frame() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    let mut drawn = |sequence: u64, value: Value| {
+        let before = store.visual_rev;
+        reduce(&mut store, event(sequence, value));
+        let at = store.session.cursor.as_ref().map(|cursor| cursor.sequence);
+        (store.visual_rev != before, at)
+    };
+    let receipt = |status: &str| json!({ "type": "command.receipt", "receipt": { "id": "c1", "status": status } });
+    let quota = json!({ "type": "session.quota", "quota": [] });
+    assert_eq!(drawn(1, quota.clone()), (false, Some(1)));
+    assert_eq!(drawn(2, receipt("accepted")), (false, Some(2)));
+    assert_eq!(drawn(3, receipt("completed")), (false, Some(3)));
+    assert_eq!(drawn(4, receipt("failed")), (true, Some(4)));
+    assert_eq!(drawn(9, quota), (true, None), "a gap asks for a snapshot");
+}
+
+#[test]
+fn a_failed_command_without_a_message_is_still_said() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    let before = store.transcript.cells().len();
+    reduce(
+        &mut store,
+        event(
+            1,
+            json!({ "type": "command.receipt", "receipt": { "id": "c1", "status": "failed" } }),
+        ),
+    );
+    assert_eq!(store.transcript.cells().len(), before + 1);
+}
+
+/// A switch to another session: `host.meta` names it, its features send their footer, status and notices, and its
+/// snapshot follows. The old session's go at the name; the new one's stay through the snapshot.
+#[test]
+fn a_new_sessions_footer_and_notices_survive_its_first_snapshot() {
+    let meta = |id: &str| {
+        host(
+            json!({ "type": "host.meta", "protocolVersion": 1, "sessionId": id, "cwd": "",
+            "version": "0", "settings": {}, "keybindings": {}, "terminal": {} }),
+        )
+    };
+    let footer = |branch: &str| {
+        host(
+            json!({ "type": "host.footer", "branch": branch, "statuses": [],
+            "state": { "cwd": "/w", "reported": [], "live": [],
+                "usage": { "input": 0, "cacheRead": 0, "output": 0, "cost": 0, "unpriced": false } } }),
+        )
+    };
+    let notice = |id: &str, text: &str| {
+        host(
+            json!({ "type": "ui.request", "request": { "type": "extension_ui_request", "id": id,
+            "method": "notify", "message": text, "notifyType": "warning" } }),
+        )
+    };
+    let (mut store, _) = store_with(vec![
+        meta("s1"),
+        snapshot(json!([message("m1", "user", 0, "old")]), json!([])),
+        footer("old-branch"),
+        notice("n1", "from the old session"),
+        meta("s2"),
+    ]);
+    assert_eq!(store.session.footer.branch, None, "the old footer goes");
+    reduce(&mut store, footer("new-branch"));
+    reduce(&mut store, notice("n2", "from the new session"));
+    reduce(
+        &mut store,
+        host(json!({
+            "type": "snapshot", "protocolVersion": 1,
+            "cursor": { "sessionId": "s2", "epoch": "e2", "sequence": 0 }, "at": 0,
+            "snapshot": { "sessionId": "s2", "streaming": false, "steering": [], "followUp": [], "receipts": [],
+                "capabilities": [], "messages": [], "tools": [] }
+        })),
+    );
+    assert_eq!(store.session.footer.branch.as_deref(), Some("new-branch"));
+    let drawn = format!("{:?}", store.transcript.cells());
+    assert!(drawn.contains("from the new session"), "{drawn}");
+    assert!(!drawn.contains("from the old session"), "{drawn}");
+    assert!(
+        store
+            .transcript
+            .get(&CellId::Message("m1".to_string()))
+            .is_none(),
+        "the old session's messages go with the snapshot"
+    );
+}
+
 fn thinking_text(store: &Store, id: &str) -> String {
     let cell = store
         .transcript

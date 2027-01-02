@@ -921,6 +921,19 @@ fn a_drag_selects_highlights_and_copies_the_text() {
 }
 
 #[test]
+fn escape_with_a_selection_still_reaches_a_run() {
+    let mut rig = Rig::new(0);
+    rig.push("alpha beta gamma");
+    let rows = rig.rows(50, 10);
+    let (x, y) = position_of(&rows, "beta").unwrap_or_default();
+    drag(&mut rig, (x, y), (x + 3, y));
+    assert!(!rig.view.transcript.selection.is_empty());
+    rig.store.session.streaming = true;
+    assert_eq!(rig.key(KeyCode::Esc, KeyModifiers::NONE), KeyOutcome::Pass);
+    assert!(rig.view.transcript.selection.is_empty());
+}
+
+#[test]
 fn a_drag_across_rows_and_cells_copies_whole_lines_between() {
     let mut rig = Rig::new(0);
     rig.push("first line here");
@@ -1162,7 +1175,7 @@ fn flashes_draw_top_right_in_reverse_video_and_expire() {
         &mut rig.store,
         Action::Transcript(TranscriptAction::Flash {
             text: "Copied 4 chars".to_string(),
-            ttl_ms: 1_000,
+            ttl: Duration::from_millis(1_000),
         }),
     );
     rig.store.now = now;
@@ -1177,7 +1190,7 @@ fn flashes_draw_top_right_in_reverse_video_and_expire() {
         &mut rig.store,
         Action::Transcript(TranscriptAction::Flash {
             text: "Mouse off: select, copy and scroll with your terminal".to_string(),
-            ttl_ms: 4_000,
+            ttl: Duration::from_millis(4_000),
         }),
     );
     let buf = rig.draw_at(20, 8, rig.store.now);
@@ -1945,7 +1958,7 @@ fn tiny_areas_with_every_overlay_never_panic() {
         &mut rig.store,
         Action::Transcript(TranscriptAction::Flash {
             text: "Copied 3 lines · 1,204 chars".to_string(),
-            ttl_ms: 5_000,
+            ttl: Duration::from_millis(5_000),
         }),
     );
     rig.view.transcript.search.open();

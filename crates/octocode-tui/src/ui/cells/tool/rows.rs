@@ -64,9 +64,28 @@ pub(super) fn reason_text(reason: &str) -> Option<String> {
     (!flat.is_empty()).then(|| format!("{} {flat}", glyphs::set().reason))
 }
 
-/// Whether the one-line reason row at `width` cuts its text, so expanding shows more of it.
+/// Whether the reason at `width` hides some of its text while folded, so expanding shows more of it.
 pub(super) fn reason_is_cut(reason: &str, width: usize) -> bool {
-    reason_text(reason).is_some_and(|text| str_width(&text) > width.saturating_sub(2))
+    let room = width.saturating_sub(2);
+    reason_text(reason).is_some_and(|text| {
+        str_width(&text) > room && short_tail(&Line::from(text), room).is_none()
+    })
+}
+
+/// What a folded reason says of the `cut` columns it hides.
+fn cut_note(cut: usize) -> String {
+    format!("{} +{}", glyphs::set().ellipsis, plural(cut, "char"))
+}
+
+/// The two rows of a reason whose tail is no wider than the note that would stand for it: the text takes that row.
+fn short_tail(line: &Line<'static>, room: usize) -> Option<Vec<Line<'static>>> {
+    let cut = line_width(line).saturating_sub(room);
+    if room == 0 || cut == 0 || cut > str_width(&cut_note(cut)) {
+        return None;
+    }
+    let room = u16::try_from(room).unwrap_or(u16::MAX);
+    let rows = wrap_line(line, room, &WrapOptions::default());
+    (rows.len() == 2).then_some(rows)
 }
 
 /// The secondary tier of a reason line: the `↳` mark keeps the `toolReason` hue as a quiet pointer, the words read in
@@ -94,7 +113,8 @@ fn reason_line(text: String, detail: Option<String>, ctx: &Ctx<'_>) -> Line<'sta
     Line::from(spans)
 }
 
-/// The reason row: `↳ reason` (see [`reason_line`]); one line collapsed with a count of what was cut, wrapped open.
+/// The reason row: `↳ reason` (see [`reason_line`]); wrapped open, else one line with a count of what was cut, or two
+/// lines when the rest fits the row of that count.
 pub(super) fn reason_rows(
     reason: &str,
     ctx: &Ctx<'_>,
@@ -104,7 +124,12 @@ pub(super) fn reason_rows(
     let Some(text) = reason_text(reason) else {
         return Vec::new();
     };
-    reason_lines(vec![reason_line(text, None, ctx)], 0, ctx, open, width)
+    let line = reason_line(text, None, ctx);
+    if !open && let Some(rows) = short_tail(&line, width.saturating_sub(2)) {
+        let indent = Span::raw("  ");
+        return rows.into_iter().map(|row| prefixed(&indent, row)).collect();
+    }
+    reason_lines(vec![line], 0, ctx, open, width)
 }
 
 /// The block the host puts first in a call's preface for a call with several queries (`reasonListBlock`): a `list`
@@ -212,11 +237,7 @@ pub(super) fn reason_lines(
                 ell = crate::theme::glyphs::set().ellipsis
             )
         } else {
-            format!(
-                "{ell} +{}",
-                plural(cut, "char"),
-                ell = crate::theme::glyphs::set().ellipsis
-            )
+            cut_note(cut)
         };
         // One row at most: the hint goes first when it does not fit beside the note, then the note itself is cut
         // (it ends in an ellipsis). A wrapped hint would take rows to save a few columns.

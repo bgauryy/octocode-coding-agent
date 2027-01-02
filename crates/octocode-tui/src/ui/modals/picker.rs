@@ -1140,7 +1140,14 @@ impl<S: PickSource> Component for PickerLayer<S> {
                     view,
                 );
             }
-            let hints = self.source.hints(ctx.store, total > 0, &self.query);
+            let mut hints = self.source.hints(ctx.store, total > 0, &self.query);
+            // With a filter typed the first cancel press only clears it.
+            if !editing && !self.query.is_empty() {
+                let cancel = key_text(ctx.store, cmd::SELECT_CANCEL);
+                for hint in hints.iter_mut().filter(|hint| hint.key == cancel) {
+                    hint.label = "clear".to_string();
+                }
+            }
             draw_lines(
                 areas.hint,
                 &[hint_line(

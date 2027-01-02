@@ -900,8 +900,13 @@ impl Component for Banner {
         let Reveal::Running(started) = view.banner.reveal else {
             return None;
         };
+        let elapsed = ctx.now.saturating_duration_since(started);
+        // The shimmer is only a blend: once the art is whole, a terminal that shows no blends has nothing left to draw.
+        if phases(elapsed).1.is_some() && !Ramp::of(ctx.theme).brand.blends() {
+            return None;
+        }
         REVEAL
-            .checked_sub(ctx.now.saturating_duration_since(started))
+            .checked_sub(elapsed)
             .filter(|left| !left.is_zero())
             .map(|left| left.min(glyphs::decor_every(ctx.focused, FRAME)))
     }
@@ -1102,6 +1107,24 @@ mod tests {
 
     fn frame(store: &Store, view: &ViewState, now: Instant) -> Option<Duration> {
         Banner.next_frame_in(&Ctx::new(store, &Theme::default(), now, 0.0), view)
+    }
+
+    #[test]
+    fn the_shimmer_asks_for_no_frames_where_no_blend_shows() {
+        let store = Store::default();
+        let now = Instant::now();
+        let mut view = ViewState::new();
+        view.banner.reveal = Reveal::Running(now);
+        let due = |mode, at: Duration| {
+            let theme = Theme::octocode_dark(mode);
+            Banner.next_frame_in(&Ctx::new(&store, &theme, now + at, 0.0), &view)
+        };
+        let (typing, shimmer) = (REVEAL.mul_f32(0.5), REVEAL.mul_f32(0.9));
+        assert!(due(ColorMode::TrueColor, shimmer).is_some());
+        for mode in [ColorMode::NoColor, ColorMode::Ansi16] {
+            assert!(due(mode, typing).is_some(), "{mode:?}: the art still types");
+            assert_eq!(due(mode, shimmer), None, "{mode:?}");
+        }
     }
 
     fn height(store: &Store) -> [u16; 3] {

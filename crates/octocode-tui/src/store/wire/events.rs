@@ -205,12 +205,13 @@ fn apply_event(store: &mut Store, event: ApplicationEvent) -> Result<Vec<Effect>
             sync_working(store, None);
         }
         ApplicationEvent::CommandReceipt(event) => {
-            if event.receipt.status == crate::protocol::ReceiptStatus::Failed
-                && let Some(message) = event.receipt.message.as_deref()
-                && !message.is_empty()
-            {
+            if event.receipt.status == crate::protocol::ReceiptStatus::Failed {
                 let _ = store.requests.take(&event.receipt.id);
-                store.notice(NoticeLevel::Error, message);
+                let message = event.receipt.message.filter(|message| !message.is_empty());
+                store.notice(
+                    NoticeLevel::Error,
+                    message.as_deref().unwrap_or("The command failed"),
+                );
             }
         }
         ApplicationEvent::SessionUsage(event) => store.session.usage = Some(event.usage),

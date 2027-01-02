@@ -92,16 +92,11 @@ function StateLights({ palette, variant }: StoryContext) {
 }
 
 const LOADER_FAMILIES = [
-	["Pulse", "140 ms", ["·", "∙", "•", "●", "•", "∙"], "Waiting for first token & retry countdown"],
-	["Sparkle", "160 ms", ["·", "✦", "✧", "✦"], "Streaming assistant reply in editor border"],
-	[
-		"Braille",
-		"200 ms",
-		["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"],
-		"Running tool execution (BrandRamp cosine loop)",
-	],
-	["Phase", "110 ms", ["◐", "◓", "◑", "◒"], "Active state light on rows & checklists"],
-	["Snake", "80 ms", ["⠋", "⠙", "⠚", "⠞", "⠖", "⠦", "⠴", "⠲", "⠳", "⠓"], "Context compaction & background indexing"],
+	["Pulse", "120 ms", ["·", "∙", "•", "●", "•", "∙"], "Retry countdown"],
+	["Orbit", "120 ms", ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"], "Running tools, waits & subagent rows"],
+	["Braille", "120 ms", ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], "Model thinking or writing"],
+	["Phase", "120 ms", ["◐", "◓", "◑", "◒"], "Active state light on rows & checklists"],
+	["Snake", "120 ms", ["⠋", "⠙", "⠚", "⠞", "⠖", "⠦", "⠴", "⠲", "⠳", "⠓"], "Context compaction & loading saved output"],
 ] as const;
 
 function LoadersAndBrand({ palette }: StoryContext) {
@@ -266,16 +261,12 @@ function PageLayout({ palette, variant }: StoryContext) {
 	);
 }
 
-/** Matches `MOTION` in `packages/common/src/terminal-design.ts`. */
+/** Matches `MOTION` in `packages/common/src/terminal-design.ts`; every spinner family steps on `spinnerMs`. */
 const TIMINGS = [
 	["fadeFrameMs", 40, "Border/tone fade frame"],
 	["bannerFrameMs", 64, "Startup banner reveal frame"],
-	["snakeFrameMs", 80, "Compaction / indexing snake"],
-	["phaseFrameMs", 110, "Running light ◐◓◑◒"],
+	["spinnerMs", 120, "Shared step of every spinner and running light"],
 	["shimmerFrameMs", 120, "Thinking label light sweep"],
-	["pulseFrameMs", 140, "First-token pulse ·∙•●•∙"],
-	["sparkleFrameMs", 160, "Streaming border sparkle"],
-	["spinnerMs", 200, "Braille tool spinner & glow step"],
 	["spinnerDelayMs", 200, "Hide spinner on <200ms work"],
 	["fadeMs", 240, "State color transition"],
 	["flashMs", 450, "Done/failed quadratic settle glow"],

@@ -17,15 +17,15 @@ flowchart LR
   Alt --> Out
 ```
 
-| Concern | Owner | Source |
-| --- | --- | --- |
-| Theme palettes and user overrides | TypeScript data | `packages/coding-agent/src/theme/` |
-| Token registry, OKLCH gradients, color degradation | Rust | `crates/octocode-tui/src/theme/` |
-| Shared chrome, state lights, borders, selection style | Rust | `crates/octocode-tui/src/ui/design.rs` |
-| Layout bands, transcript cells, rich blocks, modals | Rust | `crates/octocode-tui/src/ui/` |
-| Keymap resolution, layer z-order, pointer routing | Rust | `crates/octocode-tui/src/keymap.rs`, `src/ui/layers.rs` |
-| Accessibility rules and keyboard parity | Rust | `crates/octocode-tui/src/ui/accessibility.rs` |
-| Session projection and delta lane | Rust | `crates/octocode-core-app/`, `crates/octocode-core-napi/` |
+| Concern                                               | Owner           | Source                                                    |
+| ----------------------------------------------------- | --------------- | --------------------------------------------------------- |
+| Theme palettes and user overrides                     | TypeScript data | `packages/coding-agent/src/theme/`                        |
+| Token registry, OKLCH gradients, color degradation    | Rust            | `crates/octocode-tui/src/theme/`                          |
+| Shared chrome, state lights, borders, selection style | Rust            | `crates/octocode-tui/src/ui/design.rs`                    |
+| Layout bands, transcript cells, rich blocks, modals   | Rust            | `crates/octocode-tui/src/ui/`                             |
+| Keymap resolution, layer z-order, pointer routing     | Rust            | `crates/octocode-tui/src/keymap.rs`, `src/ui/layers.rs`   |
+| Accessibility rules and keyboard parity               | Rust            | `crates/octocode-tui/src/ui/accessibility.rs`             |
+| Session projection and delta lane                     | Rust            | `crates/octocode-core-app/`, `crates/octocode-core-napi/` |
 
 ## Core design principles
 

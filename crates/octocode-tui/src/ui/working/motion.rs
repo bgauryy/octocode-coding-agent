@@ -13,12 +13,10 @@ pub(super) fn decor_moves(ctx: &Ctx<'_>) -> bool {
 pub(super) const CALM_STEP: Duration =
     Duration::from_millis(2 * glyphs::MOTION_STEP.as_millis() as u64);
 
-/// The family a run stage animates: smooth braille while the model thinks, a sparkle while it streams its reply, the
-/// crisp orbit while tools run.
+/// The family a run stage animates: smooth braille while the model thinks or writes, the crisp orbit while tools run.
 pub(super) fn stage_family(stage: Stage) -> Family {
     match stage {
-        Stage::FirstToken => Family::Braille,
-        Stage::Streaming => Family::Sparkle,
+        Stage::FirstToken | Stage::Streaming => Family::Braille,
         Stage::Tools => Family::Orbit,
     }
 }

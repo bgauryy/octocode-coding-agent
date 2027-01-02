@@ -32,14 +32,14 @@ The terminal UI paints a single vertical stack of bands from top to bottom, with
 
 `octocode-tui` supports two rendering modes, toggled by the `tuiMode` setting (`fullscreen` default alternate screen, `regular` inline scrollback).
 
-| Aspect | Regular mode (inline) | Fullscreen mode (default, alt-screen) |
-| --- | --- | --- |
-| Screen buffer | Primary terminal buffer | Alternate screen (`\x1b[?1049h`) |
-| Scrollback | Native terminal scrollback | Internal virtualized viewport + optional scrollbar |
-| Settled cells | Drawn once and committed upward into scrollback (`ui/inline.rs`) | Kept in transcript `LayoutCache`, drawn only when in viewport |
-| Live region | Banner (until committed) + unsettled streaming/running cells + editor/footer | Full viewport |
-| Resize / theme / session switch | Emits `CLEAR_ALL` replay and re-commits settled cells at new width | Re-measures visible cells in place |
-| Copy & scroll | Native terminal selection and scrollback work naturally | Mouse selection + `fullscreenCopyOnSelect` + wheel/key scroll |
+| Aspect                          | Regular mode (inline)                                                        | Fullscreen mode (default, alt-screen)                         |
+| ------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Screen buffer                   | Primary terminal buffer                                                      | Alternate screen (`\x1b[?1049h`)                              |
+| Scrollback                      | Native terminal scrollback                                                   | Internal virtualized viewport + optional scrollbar            |
+| Settled cells                   | Drawn once and committed upward into scrollback (`ui/inline.rs`)             | Kept in transcript `LayoutCache`, drawn only when in viewport |
+| Live region                     | Banner (until committed) + unsettled streaming/running cells + editor/footer | Full viewport                                                 |
+| Resize / theme / session switch | Emits `CLEAR_ALL` replay and re-commits settled cells at new width           | Re-measures visible cells in place                            |
+| Copy & scroll                   | Native terminal selection and scrollback work naturally                      | Mouse selection + `fullscreenCopyOnSelect` + wheel/key scroll |
 
 ### Inline rendering pipeline
 
