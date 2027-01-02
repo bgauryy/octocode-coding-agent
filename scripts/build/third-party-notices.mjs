@@ -24,8 +24,8 @@ function manifestDirectory(directory, cache) {
 
 /**
  * The package directory that holds a bundled module, or undefined for repository sources and virtual modules. An
- * installed package sits under `node_modules`; a `link:` dependency resolves to its real folder outside the repository
- * (the sandbox library's checkout), whose nearest package.json names it.
+ * installed package sits under `node_modules`; a `link:` dependency resolves to its real folder outside the repository,
+ * whose nearest package.json names it.
  */
 function packageDirectoryOf(moduleId, repoRoot, cache) {
 	const id = moduleId.replaceAll("\\", "/");

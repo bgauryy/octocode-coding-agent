@@ -38,8 +38,6 @@ import { Peers } from "./external/peers.ts";
 import { agentNameOf } from "./shared/agent-name.ts";
 import { externalIdentity, registerExternal } from "./external/register.ts";
 import { applyBashEnvironmentSetting } from "./files/bash-env.ts";
-import { applySessionSandbox } from "./permission/sandbox/apply.ts";
-import { closeOptInSandboxes } from "./permission/sandbox/opt-in.ts";
 import { registerBashTool } from "./native/tools/bash/tool.ts";
 import { jobLinks } from "./backlog/job-links.ts";
 import { Checkpoints } from "./files/checkpoint.ts";
@@ -151,7 +149,6 @@ export default function octocode(host: FeatureSetup): void {
 		setCurrentSession(ctx.sessionManager.getSessionId(), ctx.cwd, ctx.sessionManager);
 		startPermissionState(permission, provenance, ctx, event.reason, isSubagent);
 		applyBashEnvironmentSetting();
-		applySessionSandbox(permission, ctx);
 		if (!isSubagent) warnUncheckedDeletes(ctx);
 	});
 	const localReads = registerReadReceipts(api);
@@ -393,8 +390,6 @@ export default function octocode(host: FeatureSetup): void {
 		commands,
 	});
 	api.bus.on("session_shutdown", async () => (stopPermissionState(permission), closeArchive()));
-	// With `sandbox.mode` off nothing else stops the sandbox that codemode and opted-in processes started.
-	api.bus.on("session_shutdown", closeOptInSandboxes);
 	// Register each native command once, after every feature has supplied its handler.
 	commands.register(api);
 }

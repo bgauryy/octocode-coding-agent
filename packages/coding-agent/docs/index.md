@@ -43,7 +43,6 @@ flowchart LR
 | [Smart routing](smart-routing.md)                         | Route requests safely across configured physical models                        |
 | [Models configuration reference](models-configuration.md) | Look up every `models.json` field                                              |
 | [Permissions](permissions.md)                             | Choose a permission mode and write rules                                       |
-| [Sandbox](sandbox.md)                                     | Confine the agent's shell commands with an operating-system sandbox            |
 | [Prompts](prompts.md)                                     | Change what agents are told                                                    |
 | [Prompt caching](prompt-caching.md)                       | Keep requests cheap, understand what each event does to the cache, find misses |
 | [Keybindings](keybindings.md)                             | Change keys                                                                    |

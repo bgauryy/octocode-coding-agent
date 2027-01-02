@@ -70,11 +70,6 @@ export const bashParameters = Type.Object({
 			description: "Record verification of current edits",
 		}),
 	),
-	sandbox: Type.Optional(
-		Type.Boolean({
-			description: "false: run unsandboxed after a refusal; asks the user",
-		}),
-	),
 	item: Type.Optional(
 		Type.String({
 			description: "Background: the item (B<n>) it serves",

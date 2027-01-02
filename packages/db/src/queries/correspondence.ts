@@ -38,13 +38,12 @@ export function involving(
 	since: number,
 ): Array<{ message: Row; deliveries: Row[] }> {
 	if (agentIds.length === 0) return [];
-	const marks = agentIds.map(() => "?").join(", ");
 	const rows = db
 		.prepare(
-			`SELECT * FROM messages WHERE created_at >= ?
-			 AND (sender IN (${marks}) OR id IN (SELECT message FROM deliveries WHERE recipient IN (${marks}))) ORDER BY id`,
+			`SELECT * FROM messages WHERE created_at >= ?2
+			 AND (sender IN (SELECT value FROM json_each(?1)) OR id IN (SELECT message FROM deliveries WHERE recipient IN (SELECT value FROM json_each(?1)))) ORDER BY id`,
 		)
-		.all(since, ...agentIds, ...agentIds) as Row[];
+		.all(JSON.stringify(agentIds), since) as Row[];
 	return withDeliveries(db, rows);
 }
 

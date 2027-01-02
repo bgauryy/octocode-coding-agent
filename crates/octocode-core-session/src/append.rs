@@ -68,16 +68,21 @@ struct SyncState {
     waiting: HashMap<PathBuf, (Instant, Instant)>,
     failed: HashSet<PathBuf>,
     worker: bool,
+    /// Files the worker took off `waiting` and is syncing with the lock released.
+    in_flight: usize,
 }
 
 struct SyncQueue {
     state: Mutex<SyncState>,
     wake: Condvar,
+    /// Signalled when `in_flight` reaches zero.
+    idle: Condvar,
 }
 
 static QUEUE: LazyLock<SyncQueue> = LazyLock::new(|| SyncQueue {
     state: Mutex::new(SyncState::default()),
     wake: Condvar::new(),
+    idle: Condvar::new(),
 });
 
 fn locked() -> MutexGuard<'static, SyncState> {
@@ -127,18 +132,23 @@ fn worker() {
         for path in &due {
             state.waiting.remove(path);
         }
+        state.in_flight += due.len();
         drop(state);
         let results: Vec<(PathBuf, bool)> = due
             .into_iter()
             .map(|path| (path.clone(), sync_file(&path)))
             .collect();
         state = locked();
+        state.in_flight -= results.len();
         for (path, clean) in results {
             if clean {
                 state.failed.remove(&path);
             } else {
                 state.failed.insert(path);
             }
+        }
+        if state.in_flight == 0 {
+            queue.idle.notify_all();
         }
     }
 }
@@ -174,11 +184,17 @@ pub fn sync_recovered(path: &Path) {
     locked().failed.remove(path);
 }
 
-/// Syncs now, on this thread, every file with appends not yet synced (waiting, or a previous sync failed). For the
-/// moment the process exits.
+/// Syncs now, on this thread, every file with appends not yet synced (waiting, or a previous sync failed), and waits
+/// for the syncs the worker has begun. For the moment the process exits.
 pub fn sync_pending() {
     let files: HashSet<PathBuf> = {
         let mut state = locked();
+        while state.in_flight > 0 {
+            state = QUEUE
+                .idle
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
         let mut files: HashSet<PathBuf> = state.waiting.keys().cloned().collect();
         files.extend(state.failed.iter().cloned());
         state.waiting.clear();
@@ -302,6 +318,27 @@ mod tests {
         assert!(!sync_failed(&file));
         sync_pending();
         assert!(!sync_failed(&file));
+    }
+
+    #[test]
+    fn sync_pending_waits_for_a_sync_the_worker_has_begun() {
+        locked().in_flight += 1;
+        let finisher = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(150));
+            let mut state = locked();
+            state.in_flight -= 1;
+            if state.in_flight == 0 {
+                QUEUE.idle.notify_all();
+            }
+        });
+        let started = Instant::now();
+        sync_pending();
+        let waited = started.elapsed();
+        finisher.join().unwrap();
+        assert!(
+            waited >= Duration::from_millis(100),
+            "returned after {waited:?}"
+        );
     }
 
     #[test]

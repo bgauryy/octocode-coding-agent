@@ -28,7 +28,6 @@ import {
 import { beginVerification, finishVerification, pendingVerification } from "../../../files/bash/verification.ts";
 import { bashConcurrency, recordShellMutation } from "../../../files/bash/mutation.ts";
 import { timedTool } from "../../../render/rows.ts";
-import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import type { BashJob, JobExit } from "../../../files/bash-jobs/types.ts";
 import { JOB_TYPE } from "../../../shared/messages.ts";
 import { itemKey, wakeGateOf } from "../../../wake/gate.ts";
@@ -45,8 +44,6 @@ import { capturePipeStatus } from "./pipe-status.ts";
 import { ownerSpawnHook, runOwner, withRunOwner } from "./owner-env.ts";
 import { withoutRmGuard } from "../../../shared/rm-guard-protocol.ts";
 import { agentNameOf } from "../../../shared/agent-name.ts";
-import { refuseUnsandboxed } from "./unsandboxed.ts";
-import { activeCommandSandbox } from "../../../../utils/command-sandbox.ts";
 
 /**
  * Octocode's `bash`, with two changes: a waited-for command has a deadline when the call names none (Octocode's has none, so a
@@ -178,8 +175,6 @@ export function registerBashTool(
 		// A job that exited just before reports its own status once its last output drained (within the drain time).
 		const ending = [...jobs.jobs.values()].filter((job) => job.exited).map((job) => job.done);
 		await Promise.all([jobs.stopAll(reason), ...ending]);
-		// With its commands stopped, the sandbox's proxy and log monitor would keep a finished print run alive.
-		await activeCommandSandbox()?.close?.();
 		rows.stop();
 		current = undefined;
 	});
@@ -208,13 +203,10 @@ export function registerBashTool(
 			prepareArguments(args) {
 				const misuse = shellTypeMisuse(args, () => api.tools.getAll().map((tool) => tool.name));
 				if (misuse) throw new Error(misuse);
-				// Before the permission gate could ask: `sandbox: "false"` or `0` is coerced to false only after this runs.
-				if (isRecord(args)) refuseUnsandboxed(args.sandbox);
 				return args as never;
 			},
 			async execute(toolCallId, params, signal, onUpdate, ctx) {
 				signal?.throwIfAborted();
-				refuseUnsandboxed(params.sandbox);
 				current = ctx;
 				const unchecked = uncheckedDelete(toolCallId);
 				const settings = { ...settingsFor(ctx), type: params.type ?? "bash" };
@@ -231,7 +223,7 @@ export function registerBashTool(
 				const inferred = params.background && !item ? soleOngoingItem(ctx) : undefined;
 				const owner = runOwner(agentNameOf(api).get(), item ?? inferred);
 				if (params.background) {
-					const execution = { ...settings, unsandboxed: params.sandbox === false, unchecked };
+					const execution = { ...settings, unchecked };
 					const joined = rows.join({
 						execution,
 						wake: params.wake,
@@ -251,7 +243,6 @@ export function registerBashTool(
 						verification,
 						reason: params.reason,
 						item: item ?? inferred,
-						unsandboxed: params.sandbox === false,
 					});
 					if (verification) verification.startedAt = job.startedAt;
 					if (params.wake === false) unawaited.add(job.id);
@@ -310,7 +301,6 @@ export function registerBashTool(
 							watch: { pending: () => ctx.hasPendingMessages() },
 							stopAtDeadline: deliberate,
 							stopOnMessage: movable ? undefined : () => (endedForMessage = true),
-							unsandboxed: params.sandbox === false,
 						},
 					),
 				});

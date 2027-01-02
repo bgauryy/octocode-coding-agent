@@ -1,5 +1,4 @@
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase, type AgentDb } from "../src/db.ts";
 import * as eventSubscriptions from "../src/queries/event-subscriptions.ts";
@@ -101,16 +100,7 @@ describe("event log", () => {
 		expect(rows[0]?.ref).toBe('{"id":"x"}');
 	});
 
-	it.each(["fresh", "legacy"] as const)("deduplicates per workspace in a %s event log", (format) => {
-		if (format === "legacy") {
-			agent.db.exec(`DROP TABLE event_log;
-				CREATE TABLE event_log (
-					seq INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL REFERENCES workspaces(id), session_id TEXT,
-					at INTEGER NOT NULL, topic TEXT NOT NULL, key TEXT NOT NULL, source TEXT NOT NULL, payload TEXT NOT NULL,
-					digest TEXT NOT NULL, ref TEXT, dedupe_key TEXT UNIQUE
-				);
-				PRAGMA user_version=10;`);
-		}
+	it("deduplicates per workspace", () => {
 		// A subscriber may have advanced beyond the newest remaining row before the file was closed.
 		agent.db.exec(`INSERT INTO event_log(seq, workspace_id, at, topic, key, source, payload, digest, dedupe_key)
 			VALUES (8, 'w1', 1, 'job.exit', 'old', '{}', '{}', 'done', 'job:1:exit'),
@@ -202,18 +192,5 @@ describe("event log", () => {
 		purge.all(agent.db, agent.mirror.db, { keepSessions: ["s-keep"] });
 		expect(events.read(agent.db, { workspaceId: "w1", after: 0 }).map((row) => row.key)).toEqual(["keep"]);
 		expect(eventSubscriptions.forSubscriber(agent.db, "w1", "main", 0)).toEqual([]);
-	});
-
-	it("adds both tables to a version-10 file that lacks them without losing its rows", () => {
-		events.append(agent.db, event("a"));
-		agent.close();
-		const raw = new DatabaseSync(file);
-		raw.exec("DROP TABLE event_subscriptions; DROP TABLE event_log; PRAGMA user_version=10");
-		raw.close();
-		agent = openDatabase(locations(file));
-		expect(events.lastSeq(agent.db, "w1")).toBe(0);
-		expect(events.append(agent.db, event("b")).seq).toBe(1);
-		expect(eventSubscriptions.upsert(agent.db, subscribe()).id).toBe(1);
-		expect(agent.db.prepare("SELECT COUNT(*) AS n FROM workspaces").get()).toEqual({ n: 2 });
 	});
 });

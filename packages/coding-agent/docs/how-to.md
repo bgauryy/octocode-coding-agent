@@ -136,7 +136,6 @@ flowchart LR
 - Start stricter with `OCTOCODE_PERMISSION=manual` or `--permission-mode workspace`, or switch in a session with `/permissions manual|workspace|full`.
 - `/permissions grants` lists what you allowed for the session; `/permissions grants clear` removes it.
 - `/trust` lists and changes the per-folder decisions. Permissions apply after trust. This is not an operating-system sandbox.
-- To confine what the agent's shell commands can write, read and reach once they run, turn on the [sandbox](sandbox.md).
 
 Details: [modes](permissions.md#modes), [project trust](permissions.md#project-trust).
 

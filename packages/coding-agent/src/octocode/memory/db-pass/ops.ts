@@ -8,7 +8,7 @@ import { MEMORY_KINDS } from "../record.ts";
 /**
  * The only changes a database consolidation pass may make, as a model proposes them (mem0's ADD / UPDATE / DELETE /
  * NONE, with a supersede that links and a split of a note that covers several topics): validated against the notes the model was shown before
- * anything is applied, so one bad op refuses the whole reply.
+ * anything is applied; an op that fails is refused alone, and a reply with no valid op changes nothing.
  */
 
 /** Operations that change something, per run. */
@@ -65,7 +65,6 @@ const DB_OP_SCHEMAS = {
 		},
 		{ additionalProperties: false },
 	),
-	noop: Type.Object({ op: Type.Literal("noop") }, { additionalProperties: false }),
 } as const;
 const DB_OP_NAMES = Object.keys(DB_OP_SCHEMAS).join(", ");
 const DbOpSchema = Type.Union([
@@ -74,7 +73,6 @@ const DbOpSchema = Type.Union([
 	DB_OP_SCHEMAS.supersede,
 	DB_OP_SCHEMAS.promote,
 	DB_OP_SCHEMAS.split,
-	DB_OP_SCHEMAS.noop,
 ]);
 const ReplyEnvelopeSchema = Type.Object(
 	{ ops: Type.Array(Type.Unknown(), { maxItems: 40 }) },
@@ -83,30 +81,49 @@ const ReplyEnvelopeSchema = Type.Object(
 
 export type DbOp = Static<typeof DbOpSchema>;
 
-/** The ids a reply may name, by the role the prompt gave them. */
+/** The ids a reply may name, by the role the prompt gave them: `merge` and `supersede` take any of the three, `promote` and `split` their own. */
 export interface ShownNotes {
-	/** Saved notes in a cluster: what `merge` and `supersede` may name. */
+	/** Saved notes in a cluster. */
 	notes: ReadonlySet<number>;
-	/** Pending candidates: what `promote` may name. */
+	/** Pending candidates in a cluster: what `promote` may name. */
 	candidates: ReadonlySet<number>;
 	/** Long notes that may cover several topics: what `split` may name. */
 	long: ReadonlySet<number>;
 }
 
-function checkOp(op: DbOp, shown: ShownNotes): string | undefined {
+/** The notes `op` retires: no two ops of a reply may retire one note. */
+const retiredBy = (op: DbOp): readonly number[] => {
+	switch (op.op) {
+		case "merge":
+			return op.targets;
+		case "supersede":
+			return [op.old];
+		case "split":
+			return [op.id];
+		default:
+			return [];
+	}
+};
+
+function checkOp(
+	op: DbOp,
+	shown: ShownNotes,
+	allShown: ReadonlySet<number>,
+	retiring: ReadonlySet<number>,
+): string | undefined {
 	const known = (ids: readonly number[], among: ReadonlySet<number>, what: string) => {
 		const stray = ids.find((id) => !among.has(id));
 		return stray === undefined ? undefined : `M${stray} is not ${what} shown`;
 	};
+	const taken = retiredBy(op).find((id) => retiring.has(id));
+	if (taken !== undefined) return `M${taken} is already changed by an earlier op`;
 	switch (op.op) {
 		case "merge":
 			return new Set(op.targets).size < op.targets.length
 				? "merge names a note twice"
-				: known(op.targets, shown.notes, "a note in a cluster");
+				: known(op.targets, allShown, "a note");
 		case "supersede":
-			return op.old === op.by
-				? "supersede names one note twice"
-				: known([op.old, op.by], shown.notes, "a note in a cluster");
+			return op.old === op.by ? "supersede names one note twice" : known([op.old, op.by], allShown, "a note");
 		case "promote":
 			return known([op.id], shown.candidates, "a candidate");
 		case "split":
@@ -122,11 +139,7 @@ function normalizeId(value: unknown): unknown {
 	if (typeof value === "string") {
 		const trimmed = value.trim();
 		const stripped = trimmed.startsWith("#") ? trimmed.slice(1) : trimmed;
-		try {
-			return parseMemoryId(stripped);
-		} catch {
-			return value;
-		}
+		return parseMemoryId(stripped) ?? value;
 	}
 	return value;
 }
@@ -173,8 +186,14 @@ function normalizeRawOp(raw: Record<string, unknown>): Record<string, unknown> {
 	return out;
 }
 
-/** A reply's ops, or an Error naming every problem; nothing is applied on an error. `noop` ops are dropped. */
-export function parseDbOps(text: string, shown: ShownNotes, maxOps = MAX_DB_OPS): DbOp[] {
+/** What a reply asked for: the ops to apply, and a line for each op refused (an op that does not validate must not hold back the others). */
+export interface DbReply {
+	ops: DbOp[];
+	refused: string[];
+}
+
+/** A reply's valid ops and the problems of the rest; an Error when the reply is no envelope, names too many ops, or has no valid op left to apply. `noop` ops are dropped. */
+export function parseDbReply(text: string, shown: ShownNotes, maxOps = MAX_DB_OPS): DbReply {
 	let value: unknown;
 	try {
 		value = replyObject(text);
@@ -188,39 +207,47 @@ export function parseDbOps(text: string, shown: ShownNotes, maxOps = MAX_DB_OPS)
 			.map((error) => `${error.instancePath || "/"} ${error.message}`);
 		throw new Error(`the reply is not {"ops": [...]} of valid ops: ${problems.join("; ")}`);
 	}
-	const normalizedOps: unknown[] = [];
+	const allShown = new Set([...shown.notes, ...shown.candidates, ...shown.long]);
 	const schemaProblems: string[] = [];
+	const checkProblems: string[] = [];
+	const ops: DbOp[] = [];
+	const retiring = new Set<number>();
 	for (const [index, rawItem] of value.ops.entries()) {
 		if (typeof rawItem !== "object" || rawItem === null || Array.isArray(rawItem)) {
 			schemaProblems.push(`/ops/${index} must be object`);
 			continue;
 		}
 		const item = normalizeRawOp(rawItem as Record<string, unknown>);
-		const op = item.op;
-		if (op === "noop") continue;
-		if (typeof op !== "string" || !Object.hasOwn(DB_OP_SCHEMAS, op)) {
-			schemaProblems.push(`/ops/${index}/op must be one of ${DB_OP_NAMES} (got ${JSON.stringify(op) ?? "undefined"})`);
+		const name = item.op;
+		if (name === "noop") continue;
+		if (typeof name !== "string" || !Object.hasOwn(DB_OP_SCHEMAS, name)) {
+			schemaProblems.push(
+				`/ops/${index}/op must be one of ${DB_OP_NAMES} (got ${JSON.stringify(name) ?? "undefined"})`,
+			);
 			continue;
 		}
-		const schema = DB_OP_SCHEMAS[op as keyof typeof DB_OP_SCHEMAS];
+		const schema = DB_OP_SCHEMAS[name as keyof typeof DB_OP_SCHEMAS];
 		if (!Value.Check(schema, item)) {
-			for (const error of Value.Errors(schema, item)) {
-				schemaProblems.push(`/ops/${index} (${op})${error.instancePath} ${error.message}`);
-				if (schemaProblems.length >= 5) break;
-			}
-		} else {
-			normalizedOps.push(item);
+			const first = [...Value.Errors(schema, item)][0];
+			schemaProblems.push(`/ops/${index} (${name})${first?.instancePath ?? ""} ${first?.message ?? "is invalid"}`);
+			continue;
 		}
-		if (schemaProblems.length >= 5) break;
+		const op: DbOp = item;
+		const problem = checkOp(op, shown, allShown, retiring);
+		if (problem) {
+			checkProblems.push(`op ${index + 1} (${op.op}): ${problem}`);
+			continue;
+		}
+		for (const id of retiredBy(op)) retiring.add(id);
+		ops.push(op);
 	}
-	if (schemaProblems.length > 0)
-		throw new Error(`the reply is not {"ops": [...]} of valid ops: ${schemaProblems.slice(0, 5).join("; ")}`);
-	const ops = (normalizedOps as DbOp[]).filter((op) => op.op !== "noop");
-	const problems = ops.flatMap((op, index) => {
-		const problem = checkOp(op, shown);
-		return problem ? [`op ${index + 1} (${op.op}): ${problem}`] : [];
-	});
-	if (problems.length > 0) throw new Error(problems.join("; "));
+	const schemaText = `the reply is not {"ops": [...]} of valid ops: ${schemaProblems.slice(0, 5).join("; ")}`;
+	if (ops.length === 0 && (schemaProblems.length > 0 || checkProblems.length > 0))
+		throw new Error(checkProblems.length === 0 ? schemaText : [...schemaProblems, ...checkProblems].join("; "));
 	if (ops.length > maxOps) throw new Error(`the reply has ${ops.length} ops, over the ${maxOps} allowed`);
-	return ops;
+	return { ops, refused: [...schemaProblems, ...checkProblems] };
 }
+
+/** A reply's ops, or an Error naming every problem; a reply with some valid ops drops the invalid ones. */
+export const parseDbOps = (text: string, shown: ShownNotes, maxOps = MAX_DB_OPS): DbOp[] =>
+	parseDbReply(text, shown, maxOps).ops;

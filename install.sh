@@ -46,10 +46,6 @@ rust_have="$(rustc --version | awk '{print $2}')"
 [[ -n "$rust_required" ]] || fail "rust-version missing in Cargo.toml"
 version_ge "$rust_have" "$rust_required" || fail "Rust $rust_required or newer is required (found $rust_have); run: rustup update"
 
-# The other @octocodeai packages come from npm; only the sandbox runtime fork is linked from a sibling checkout.
-[[ -d ../octocode-sandbox-runtime ]] || fail "missing sibling checkout ../octocode-sandbox-runtime (see DEVELOPMENT.md, Run from source)"
-[[ -d ../octocode-sandbox-runtime/dist ]] || fail "../octocode-sandbox-runtime is not built; run: (cd ../octocode-sandbox-runtime && npm ci && npm run build)"
-
 yarn install --immutable
 yarn build
 

@@ -4,7 +4,6 @@
 //! `shell/mutation.ts` and `shell/mutation-types.ts`.
 
 use super::arithmetic::hidden_arithmetic;
-use super::ast::parse_bash;
 use super::awk::awk_effect;
 use super::cwd::{Dirs, RELATIVE_AFTER_CD, following_bare_cd, under_directory};
 use super::destinations::{
@@ -18,7 +17,7 @@ use super::forms::{
 use super::git_forms::{git_ref_move, git_role_global, git_unread};
 use super::git_programs::program_setting;
 use super::loops::unroll_loops;
-use super::readers::{input_may_write, read_only_command, reader_writing_options};
+use super::readers::{input_may_write, reader_writing_options};
 use super::sed::{arithmetic_script, sed_files, sed_in_place, sed_writes};
 use super::syntax::{Command, Kind, executables, parse_syntax};
 use super::tables::TABLES;
@@ -694,7 +693,8 @@ fn package_manager(
 /// one the parser cannot read at all is `uncertain`.
 pub(crate) fn shell_mutation(command: &str, depth: usize) -> ShellMutation {
     let mut found = ShellMutation::default();
-    if read_only_command(command, false) {
+    let tree = super::ast::parse_tree(command);
+    if super::readers::read_only_command_with_tree(command, false, tree.as_ref()) {
         return found;
     }
     let source = unroll_loops(&if depth == 0 {
@@ -702,13 +702,22 @@ pub(crate) fn shell_mutation(command: &str, depth: usize) -> ShellMutation {
     } else {
         command.to_owned()
     });
-    let syntax = parse_syntax(&source);
+    let syntax = if source == command {
+        super::syntax::parse_syntax_with_tree(&source, tree.as_ref())
+    } else {
+        parse_syntax(&source)
+    };
     found.unparsed = syntax.incomplete;
-    if let Some(Some(swap)) = parse_bash(command, |ast, root| program_swap(ast, root, true)) {
-        found.program_swap = Some(swap);
+    if let Some(t) = tree.as_ref() {
+        let ast = super::ast::Ast { src: command };
+        let root = t.root_node();
+        if let Some(swap) = program_swap(ast, root, true) {
+            found.program_swap = Some(swap);
+        }
+        found.hidden_arithmetic = hidden_arithmetic(ast, root).is_some();
+    } else {
+        found.hidden_arithmetic = true;
     }
-    found.hidden_arithmetic =
-        parse_bash(command, |ast, root| hidden_arithmetic(ast, root).is_some()) != Some(false);
     let moved = syntax.commands.iter().any(|part| part.moves_directory);
     for target in &syntax.targets {
         if target.kind != Kind::Write || target.policy_only {

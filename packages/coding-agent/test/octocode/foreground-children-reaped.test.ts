@@ -45,7 +45,7 @@ setInterval(() => {}, 1000);
 describe.skipIf(!posix)("foreground children die with a SIGKILLed host", () => {
 	it("a foreground bash command", async () => {
 		await killedHostLeaves(`import { createLocalBashOperations } from ${JSON.stringify(src("core/tools/bash/local-operations.ts"))};
-void createLocalBashOperations({ unsandboxed: true }).exec("echo $$ > $REPORT.tmp; mv $REPORT.tmp $REPORT; exec sleep 300", process.cwd(), { onData() {} });`);
+void createLocalBashOperations().exec("echo $$ > $REPORT.tmp; mv $REPORT.tmp $REPORT; exec sleep 300", process.cwd(), { onData() {} });`);
 	}, 40_000);
 
 	it("an exec'd command", async () => {
@@ -66,7 +66,7 @@ trackDetachedChildPid(child.pid!, { graceful: true });`);
 		fs.writeFileSync(
 			child,
 			`import { createLocalBashOperations } from ${JSON.stringify(src("core/tools/bash/local-operations.ts"))};
-void createLocalBashOperations({ unsandboxed: true }).exec("echo $$ > $REPORT.tmp; mv $REPORT.tmp $REPORT; exec sleep 300", process.cwd(), { onData() {} });
+void createLocalBashOperations().exec("echo $$ > $REPORT.tmp; mv $REPORT.tmp $REPORT; exec sleep 300", process.cwd(), { onData() {} });
 setInterval(() => {}, 1000);
 `,
 		);

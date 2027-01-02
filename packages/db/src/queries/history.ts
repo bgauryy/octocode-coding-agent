@@ -53,17 +53,20 @@ export function deleteRows(db: DatabaseSync, table: HistoryTable, rows: readonly
 	const stored = guard
 		? (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(guard) as Row | undefined)
 		: undefined;
-	if (stored) db.exec(`DROP TRIGGER ${guard}`);
-	const deleted =
-		table === "workspace_commands"
-			? db
-					.prepare(
-						"DELETE FROM workspace_commands WHERE (workspace_id, session_id, id, status, message) IN (SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4 FROM json_each(?))",
-					)
-					.run(JSON.stringify(rows.map((row) => [row.workspace_id, row.session_id, row.id, row.status, row.message])))
-			: db
-					.prepare(`DELETE FROM ${table} WHERE id IN (SELECT value FROM json_each(?))`)
-					.run(JSON.stringify(rows.map((row) => row.id)));
-	if (stored) db.exec(String(stored.sql));
-	return Number(deleted.changes);
+	try {
+		if (stored) db.exec(`DROP TRIGGER ${guard}`);
+		const deleted =
+			table === "workspace_commands"
+				? db
+						.prepare(
+							"DELETE FROM workspace_commands WHERE (workspace_id, session_id, id, status, message) IN (SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4 FROM json_each(?))",
+						)
+						.run(JSON.stringify(rows.map((row) => [row.workspace_id, row.session_id, row.id, row.status, row.message])))
+				: db
+						.prepare(`DELETE FROM ${table} WHERE id IN (SELECT value FROM json_each(?))`)
+						.run(JSON.stringify(rows.map((row) => row.id)));
+		return Number(deleted.changes);
+	} finally {
+		if (stored) db.exec(String(stored.sql));
+	}
 }

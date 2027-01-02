@@ -1,3 +1,4 @@
+import { Compile } from "typebox/compile";
 import { Value } from "typebox/value";
 import { Type, type Static } from "typebox";
 import {
@@ -263,16 +264,23 @@ export const ApplicationFrameSchema = Type.Union([
 	}),
 ]);
 
+let applicationFrameChecker: ReturnType<typeof Compile> | undefined;
+let applicationMessageChecker: ReturnType<typeof Compile> | undefined;
+let applicationToolChecker: ReturnType<typeof Compile> | undefined;
+
 export function parseApplicationFrame(value: unknown): ApplicationFrame | undefined {
-	return Value.Check(ApplicationFrameSchema, value) ? value : undefined;
+	applicationFrameChecker ??= Compile(ApplicationFrameSchema);
+	return applicationFrameChecker.Check(value) ? (value as ApplicationFrame) : undefined;
 }
 
 export function parseApplicationMessage(value: unknown): ApplicationMessage | undefined {
-	return Value.Check(MessageSchema, value) ? value : undefined;
+	applicationMessageChecker ??= Compile(MessageSchema);
+	return applicationMessageChecker.Check(value) ? (value as ApplicationMessage) : undefined;
 }
 
 export function parseApplicationTool(value: unknown): ApplicationTool | undefined {
-	return Value.Check(ApplicationToolSchema, value) ? value : undefined;
+	applicationToolChecker ??= Compile(ApplicationToolSchema);
+	return applicationToolChecker.Check(value) ? (value as ApplicationTool) : undefined;
 }
 
 export type ApplicationOperation<Operations> = {

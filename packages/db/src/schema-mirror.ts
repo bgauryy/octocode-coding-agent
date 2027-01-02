@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { RECORD_ANCHORS_SCHEMA } from "./queries/record-anchors.ts";
 import { COMPACTION_FTS_SCHEMA, TRANSCRIPT_FTS_SCHEMA } from "./schema-mirror-fts.ts";
 
 /** `PRAGMA application_id` of a transcript mirror file ("OcTX"): neither a coordination file nor any other SQLite file. */
@@ -28,6 +29,7 @@ CREATE TABLE compaction_summaries (
   metadata TEXT NOT NULL DEFAULT '{}', detail_file TEXT, detail_state TEXT NOT NULL DEFAULT 'missing',
   UNIQUE(session_id, entry_id));
 CREATE INDEX compaction_summaries_workspace ON compaction_summaries(workspace_id, seq DESC);
+${RECORD_ANCHORS_SCHEMA}
 `;
 
 /** Creates the mirror's newest schema in an empty file; `fts` is false where SQLite lacks FTS5 (searches then use substrings). */

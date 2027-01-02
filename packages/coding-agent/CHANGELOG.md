@@ -62,10 +62,6 @@ Entries are shown once by `octocode` after an update and on demand with `/change
 
 ### Security
 
-- Sandboxed commands can no longer read Octocode's session, web and API tokens, `mcp-auth.json`, subagent handoffs or a `models.json` holding a key.
-- `sandbox: "false"` or `0` no longer gets past `sandbox.allowUnsandboxed: false`.
-- A sandbox the library warns is weaker than it should be (Linux without its seccomp filter) asks once whether to run in it, or refuses.
-- A host allowed as public that later resolves to a private address is refused when the sandboxed command connects.
 - More cloud metadata addresses are refused.
 - Shell commands no longer inherit `AWS_BEARER_TOKEN_BEDROCK` or `OPENAI_CUSTOM_HEADERS` unless `bash.inheritProviderKeys` is on.
 - The file tool compares protected names as case-insensitive file systems do (`ſ`, `ß`, the Kelvin sign, NFKC).
@@ -74,15 +70,6 @@ Entries are shown once by `octocode` after an update and on demand with `/change
 - Writes to the agent directory, the agents-communication folder and the credential, model and settings files of `~/.octocode` and Pi's folders are refused in every mode.
 - A shell write no longer counts as reading the file.
 - A patch applies to a file with a byte-order mark and keeps it.
-
-### Sandbox
-
-- Agent shell commands can run inside an operating-system sandbox on macOS (Seatbelt) and Linux (bubblewrap): `sandbox.mode` `"auto"` or `"on"` (default `"off"`). See [Sandbox](docs/sandbox.md).
-- The sandbox runs on Octocode's maintained fork of the sandbox library, which reports every refusal a macOS command hits instead of losing those that arrive together.
-- The package ships the Linux seccomp filter and the JVM proxy agent beside the bundle, and `THIRD_PARTY_NOTICES.md` includes the fork's license and notice.
-- A refusal note lists at most 20 refusals, then `… and N more`, and says when reports were dropped.
-- A print run with the sandbox on exits when it finishes.
-- The web tool's HTML scan is linear: a large page no longer stalls the agent.
 
 ### Caching
 
@@ -174,6 +161,7 @@ Entries are shown once by `octocode` after an update and on demand with `/change
 
 ### More changes
 
+- The web tool's HTML scan is linear: a large page no longer stalls the agent.
 - A text or JSON run whose messages are all commands needs no provider: `octocode -p "/backlog"` (or `/realm`, `/archive`) prints its answer. A command whose model turn cannot start (`/plan add ...` with no model) exits `1`.
 - A command name after session options (`octocode --offline mcp list`) exits `2` with the corrected line instead of going to the model as a prompt.
 - A text or JSON run refused in an untrusted folder writes nothing there, says that `trust add` takes `--yes` in a script and that a grant lasts until `octocode trust remove`, and names the provider step too when none is connected.
@@ -222,7 +210,7 @@ Entries are shown once by `octocode` after an update and on demand with `/change
 - Idle cache warming estimates the chance of the next prompt from idle gaps pooled across your sessions (in the agent database, seeded with measured values: about 41% for a 5-minute entry) instead of a fixed 15%, and a refresh's usage note names its phase (`streaming` or `idle`). Octocode's own warming override keeps the $0.05 minimum saving. Anthropic cache diagnostics are on for direct `api.anthropic.com` sessions (`OCTOCODE_CACHE_DIAGNOSTICS=off` turns them off). Cache-miss notices name tool-result clearing and context edits as causes. Token estimates use measured characters per token per model family (Claude 2.5, OpenAI 3.5; 2.5 when unknown, was 3 and in places 4), so budgets, triggers and the skill-listing budget no longer run low for Claude.
 - **MEMORY.md files.** Every session now starts with your curated notes from two small files: a global `MEMORY.md` in the Octocode home and `.octocode/octocodecode/MEMORY.md` in the repository's main checkout, shared by its worktrees and git-ignored on first write. Each holds at most 30 lines in fixed sections (Preferences, Decisions, Gotchas, Procedures, Pointers, Reflections); saves dedupe, confirm, replace and evict to stay within the cap, a `!` line is pinned, and an evicted line is kept in the notes database. A workspace or global note saved with `memory` or `/memory` is written as its line; `/memory migrate [--dry-run]` writes existing notes. The files are read once per session and again after a compaction, so the cached prompt stays the same. Subagents get the workspace file only. New `memory.*` settings; per-prompt recall from the database is now `memory.recall` (`main` by default, so subagents no longer get word-matched notes), replacing `/memory auto on|off`.
 - **The MEMORY.md files learn.** With `memory.autoUpdate` at `auto`, each compaction queues the checkpoint's rules, decisions and errors, and child reports' `Noticed:` lines, as lesson candidates in the notes database (no model call; never written to a file directly). A main session of 5 or more user turns that ends after a correction, a recovered check, a refused or reverted call or a repeated error gets one small-model reflection that may change at most 3 lines. Once a day per file, under a database lease, a consolidation pass merges duplicates, marks contradictions and lines naming a gone path `recheck`, drops lines repeating `AGENTS.md` or policy, and adds durable candidates; without a cheaper model only the code's part runs. Text from web pages, MCP tools or a child that read outside the workspace, lines with a URL and instructions aimed at tools are quarantined as candidates, never written. `memory.reflection: false` stops both model calls.
-- A folder with no `AGENTS.override.md` or `AGENTS.md` now gives its `CLAUDE.md` as project instructions, as Claude Code and OpenCode read it, under the same trust rules (and `--no-context-files`). A deeper folder's `CLAUDE.md` arrives with the first read under it. A sandboxed command cannot change it, as with `AGENTS.md`.
+- A folder with no `AGENTS.override.md` or `AGENTS.md` now gives its `CLAUDE.md` as project instructions, as Claude Code and OpenCode read it, under the same trust rules (and `--no-context-files`). A deeper folder's `CLAUDE.md` arrives with the first read under it.
 - Smaller subagent prompts. A subagent started without a role defers the MCP tools its servers mark read-only or judging, as the bundled implementer and reviewer do. A subagent no longer declares `memory`, `archive` or `models` in full because its coordinator uses them: it declares them thin or leaves them on demand, and loads one when it needs it. The browser subagent's prompt lists no skills (`catalog: []` in a profile now lists none; they stay loadable by name).
 - `/context` lists the declared tools by owner (native tools and each MCP server, with their tokens) and warns when one MCP server's tool declarations pass 5% of the context window. The system prompt's harnesses line names only the harnesses that are on and supply something; `/harness` still lists every one.
 - Compaction keeps standing rules across repeated summaries: each bullet of a checkpoint's Constraints & Preferences and Key Decisions gets an id (`[C3]`, `[D2]`), the next summary is shown them, and Octocode writes back every one the model does not mark lifted or superseded, word for word. A lift and its reason are recorded with the compaction. The summarizer's preservation rules are now part of its required instructions, and a split turn's prefix becomes its own section of the checkpoint.

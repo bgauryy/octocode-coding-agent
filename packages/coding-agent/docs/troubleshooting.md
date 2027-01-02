@@ -43,13 +43,12 @@ Slow repaints, a coloured triangle or black block, or a session that looks froze
 
 ## Windows
 
-| Topic          | Note                                                                                                                                                                        |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Terminal       | Use Windows Terminal or the VS Code terminal. Run each session in its own tab: split terminals with busy sessions can freeze the desktop (see the VS Code section above).   |
-| Sandbox        | Command sandboxing exists on macOS and Linux only. Leave `sandbox.mode` at `"off"`; the first command otherwise asks whether to run unsandboxed. See [sandbox](sandbox.md). |
-| Shell          | `bash` commands run in the shell Octocode finds on the machine. If none is found, install Git for Windows and reopen the terminal.                                          |
-| Paths          | Quote paths with spaces. Both `C:\code\app` and `C:/code/app` work.                                                                                                         |
-| Stopping a run | `Ctrl+C` stops the current turn; in headless runs it exits with code 130.                                                                                                   |
+| Topic          | Note                                                                                                                                                                      |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Terminal       | Use Windows Terminal or the VS Code terminal. Run each session in its own tab: split terminals with busy sessions can freeze the desktop (see the VS Code section above). |
+| Shell          | `bash` commands run in the shell Octocode finds on the machine. If none is found, install Git for Windows and reopen the terminal.                                        |
+| Paths          | Quote paths with spaces. Both `C:\code\app` and `C:/code/app` work.                                                                                                       |
+| Stopping a run | `Ctrl+C` stops the current turn; in headless runs it exits with code 130.                                                                                                 |
 
 ## Still stuck
 

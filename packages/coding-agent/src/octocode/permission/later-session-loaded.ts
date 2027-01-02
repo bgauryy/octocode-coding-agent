@@ -5,8 +5,7 @@ import { foldName } from "./fold-name.ts";
 /**
  * Entries directly under a workspace's `.octocode/` that a later session loads as code, configuration or instructions:
  * a file planted there would run or steer that session, so a change there outlives the one that made it. Every other
- * entry (`tmp/`, a topic's report folder) is data that nothing loads. Each entry is spelled as its loader opens it, which
- * the sandbox protects as is (a case-sensitive Linux file system loads only that spelling); the file gate compares
+ * entry (`tmp/`, a topic's report folder) is data that nothing loads. Each entry is spelled as its loader opens it; the file gate compares
  * folded (`loadedByLaterSessions`), as macOS and Windows open the folder. When unsure whether something loads, list it:
  * an extra entry only asks.
  *

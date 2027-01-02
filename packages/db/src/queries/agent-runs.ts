@@ -307,11 +307,11 @@ export function openForItems(
 	const rows = db
 		.prepare(
 			`SELECT r.backlog_seq, r.agent_id FROM agent_runs r
-			 WHERE r.backlog_workspace = ? AND r.backlog_seq IN (${seqs.map(() => "?").join(", ")}) AND r.kind = 'child' AND r.ended_at IS NULL
+			 WHERE r.backlog_workspace = ? AND r.backlog_seq IN (SELECT value FROM json_each(?)) AND r.kind = 'child' AND r.ended_at IS NULL
 			   AND (EXISTS (SELECT 1 FROM agents a WHERE a.id = r.agent_id) OR EXISTS (SELECT 1 FROM agents p WHERE p.id = r.parent_agent_id))
 			 ORDER BY r.started_at DESC, r.rowid DESC`,
 		)
-		.all(workspaceId, ...seqs) as Row[];
+		.all(workspaceId, JSON.stringify(seqs)) as Row[];
 	return rows.map((row) => ({ seq: num(row.backlog_seq), agentId: String(row.agent_id) }));
 }
 

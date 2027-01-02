@@ -9,7 +9,9 @@ import { PROVIDER_QUOTA_SCHEMA } from "./schema-quota.ts";
 import { PROVIDER_PACING_SCHEMA } from "./schema-pacing.ts";
 import { PROVIDER_THROUGHPUT_SCHEMA } from "./schema-throughput.ts";
 import { USAGE_DAILY_SCHEMA } from "./schema-usage-daily.ts";
-import { SESSION_ACTIVITY_BY_COLUMN, SESSION_ACTIVITY_COLUMN, WORKSPACE_DB_KEY_COLUMN } from "./schema-columns.ts";
+import { ITEM_USAGE_SCHEMA, STATE_SPANS_TABLE, STATE_SPANS_TRIGGERS } from "./schema-item-metrics.ts";
+import { SESSION_ACTIVITY_BY_COLUMN, SESSION_ACTIVITY_COLUMN, WORKSPACE_DB_KEY_COLUMN } from "./schema-column-defs.ts";
+import { RECORD_ANCHORS_SCHEMA } from "./queries/record-anchors.ts";
 
 /** The statuses an agent row may hold; `settled`: a headless child whose run ended and whose parent still holds its reservations. */
 const AGENT_STATUS_CHECK = "CHECK(status IN ('idle','working','settled'))";
@@ -22,15 +24,18 @@ const AGENT_RUN_ROUTE_COLUMN =
 const AGENT_RUNS_PARENT_INDEX =
 	"CREATE INDEX IF NOT EXISTS agent_runs_parent_session ON agent_runs(parent_session_id);";
 /** The retention index of `agent_events` (`queries/agent-events.ts` `purgeBefore`); additive, so older readers still open the file. */
-export const AGENT_EVENTS_TIME_INDEX = "CREATE INDEX IF NOT EXISTS agent_events_time ON agent_events(time);";
+const AGENT_EVENTS_TIME_INDEX = "CREATE INDEX IF NOT EXISTS agent_events_time ON agent_events(time);";
 /** Additive indexes on `messages` (`reply_to` foreign-key cascade + team timelines); safe for older readers (`min_reader` unchanged). */
-export const MESSAGES_INDEXES = `
+const MESSAGES_INDEXES = `
 CREATE INDEX IF NOT EXISTS messages_reply_to ON messages(reply_to);
 CREATE INDEX IF NOT EXISTS messages_team_id ON messages(team, id DESC);
 CREATE INDEX IF NOT EXISTS messages_team_sender ON messages(team, sender, created_at);
 `;
+/** Additive hot-path covering indexes (`deliveries` inbox polls, `edits` per-path/per-agent lookups, live `sessions` PIDs). */
+const HOT_PATH_INDEXES =
+	"CREATE INDEX IF NOT EXISTS deliveries_waiting ON deliveries(recipient, message, wake) WHERE delivered_at IS NULL AND dead_at IS NULL AND relay_to IS NULL;\nCREATE INDEX IF NOT EXISTS edits_agent_at ON edits(agent, at, path);\nCREATE INDEX IF NOT EXISTS edits_path_recent ON edits(workspace_id, path, at DESC, id DESC);\nCREATE INDEX IF NOT EXISTS sessions_live_pid ON sessions(id, pid, pid_started) WHERE pid IS NOT NULL;";
 /** The objects an existing file of this version may lack; run each time the coordination file is opened. */
-export const ENSURED_OBJECTS = `${AGENT_RUNS_PARENT_INDEX}\n${AGENT_EVENTS_TIME_INDEX}\n${MESSAGES_INDEXES}\n${ITEM_HANDOFFS_SCHEMA}\n${EVENTS_SCHEMA}\n${MACHINE_ALERTS_SCHEMA}\n${PROVIDER_COOLDOWNS_SCHEMA}\n${PROVIDER_QUOTA_SCHEMA}\n${PROVIDER_PACING_SCHEMA}\n${PROVIDER_THROUGHPUT_SCHEMA}\n${USAGE_DAILY_SCHEMA}\n${MEMORY_SOURCES_SCHEMA}`;
+const ENSURED_OBJECTS = `${AGENT_RUNS_PARENT_INDEX}\n${AGENT_EVENTS_TIME_INDEX}\n${MESSAGES_INDEXES}\n${HOT_PATH_INDEXES}\n${ITEM_HANDOFFS_SCHEMA}\n${EVENTS_SCHEMA}\n${MACHINE_ALERTS_SCHEMA}\n${PROVIDER_COOLDOWNS_SCHEMA}\n${PROVIDER_QUOTA_SCHEMA}\n${PROVIDER_PACING_SCHEMA}\n${PROVIDER_THROUGHPUT_SCHEMA}\n${USAGE_DAILY_SCHEMA}\n${MEMORY_SOURCES_SCHEMA}\n${RECORD_ANCHORS_SCHEMA}`;
 
 /** `shell_history`: the commands the user ran with `!`, one row per folder and command, for the editor's suggestions. */
 const SHELL_HISTORY_SCHEMA = `
@@ -157,6 +162,7 @@ CREATE TABLE backlog (
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, started_at INTEGER, done_at INTEGER,
   from_item INTEGER, version INTEGER NOT NULL DEFAULT 1,
   type TEXT NOT NULL DEFAULT 'feature' CHECK(type IN ('epic','feature','bug','research')), parent_id INTEGER, closed TEXT, rank REAL,
+  size TEXT CHECK(size IS NULL OR size IN ('quick')), qa_started_at INTEGER, qa_round INTEGER, qa_verdict TEXT,
   UNIQUE(workspace_id, seq), UNIQUE(workspace_id, id),
   FOREIGN KEY(workspace_id, parent_id) REFERENCES backlog(workspace_id, id),
   FOREIGN KEY(workspace_id, from_item) REFERENCES backlog(workspace_id, id));
@@ -362,6 +368,9 @@ CREATE TABLE session_forks (
   child_file TEXT NOT NULL, CHECK(child_id <> parent_id));
 CREATE INDEX session_forks_parent ON session_forks(parent_id);
 ${ITEM_REVIEWS_SCHEMA}
+${ITEM_USAGE_SCHEMA}
+${STATE_SPANS_TABLE}
+${STATE_SPANS_TRIGGERS}
 ${SHELL_HISTORY_SCHEMA}
 ${WORKTREE_OPENINGS_SCHEMA}
 ${API_MESSAGE_RECEIPTS_SCHEMA}

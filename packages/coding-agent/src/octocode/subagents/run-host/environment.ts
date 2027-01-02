@@ -24,7 +24,7 @@ export interface RunEnvironment {
 /**
  * The environment of one child run: the handoff files, the role prompt and the secret file a process child reads at
  * start, the `process.env` it composes from them (`subagentProcessEnv`), and the per-run scope its code runs in
- * (`createRunScope`: environment, MCP state, sandboxes, input origin and, with a `binding`, its runs in the runtime).
+ * (`createRunScope`: environment, MCP state, input origin and, with a `binding`, its runs in the runtime).
  */
 export async function prepareRunEnvironment(
 	run: ChildRun,

@@ -92,7 +92,7 @@ export function list(
 		.all(...where.params, limit);
 }
 
-/** The id and title of every memory `repoKey` sees, with no body and no limit. */
+/** The id and title of every saved note `repoKey` sees (no retired note, no candidate), with no body and no limit. */
 export function titles(
 	db: DatabaseSync,
 	repoKey: MemoryContext,
@@ -101,7 +101,7 @@ export function titles(
 	const scope = scopeSql(repoKey, "all");
 	return db
 		.prepare(
-			`SELECT m.id, m.title FROM memories m WHERE (${scope.sql})${titleOnly ? " AND (m.body = '' OR m.body = m.title)" : ""}`,
+			`SELECT m.id, m.title FROM memories m WHERE (${scope.sql}) AND ${showSql()}${titleOnly ? " AND (m.body = '' OR m.body = m.title)" : ""}`,
 		)
 		.all(...scope.params)
 		.map((row) => ({ id: num(row.id), title: String(row.title) }));
@@ -260,14 +260,23 @@ export function remove(db: DatabaseSync, id: number): void {
 	db.prepare("DELETE FROM memories WHERE id = ?").run(id);
 }
 
-/** Sets the keywords (and body) of `id` without the save path's duplicate check: a pass tagging or untagging a note. */
+/** Sets the keywords (and body) of `id` without the save path's duplicate check: a pass tagging or untagging a note. Its source anchors move to the new revision. */
 export function retag(db: DatabaseSync, id: number, change: { keywords: string; body: string; now: number }): void {
+	const before = db.prepare("SELECT updated_at FROM memories WHERE id = ?").get(id);
 	db.prepare("UPDATE memories SET keywords = ?, body = ?, updated_at = ? WHERE id = ?").run(
 		change.keywords,
 		change.body,
 		change.now,
 		id,
 	);
+	// Source anchors name the revision they were linked at: a retag keeps them on the note.
+	if (before) {
+		db.prepare("UPDATE memory_sources SET revision = ? WHERE memory_id = ? AND revision = ?").run(
+			change.now,
+			id,
+			num(before.updated_at),
+		);
+	}
 }
 
 /** Records that each of `ids` was handed to the model; `read`: the model asked for the whole note. */

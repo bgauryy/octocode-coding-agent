@@ -548,7 +548,8 @@ pub fn next_frame_in(ctx: &Ctx<'_>) -> Option<Duration> {
     if !checklist.is_empty() {
         flash::observe(ctx, &checklist);
         let shown = visible_indices(&checklist);
-        let mut spins = false;
+        let mut spins_orbit = false;
+        let mut pulses_step = false;
         let mut clock_wait: Option<Duration> = None;
         let mut want_clock = |delay: Duration| {
             clock_wait = Some(clock_wait.map_or(delay, |current| current.min(delay)));
@@ -556,7 +557,11 @@ pub fn next_frame_in(ctx: &Ctx<'_>) -> Option<Duration> {
         for &idx in &shown {
             let item = &checklist[idx];
             if item.state == UiState::Running {
-                spins = true;
+                if item.kind == ChecklistKind::Subagent {
+                    spins_orbit = true;
+                } else {
+                    pulses_step = true;
+                }
             }
             if matches!(item.state, UiState::Running | UiState::Waiting)
                 && let Some(time) = elapsed_since(item.started_at, ctx)
@@ -564,21 +569,26 @@ pub fn next_frame_in(ctx: &Ctx<'_>) -> Option<Duration> {
                 want_clock(rising_wait(time.as_secs_f64() * 1000.0));
             }
         }
-        let moving = spins && decor_moves(ctx);
+        let moving = (spins_orbit || pulses_step) && decor_moves(ctx);
         let mut next: Option<Duration> = clock_wait.map(|wait| {
-            if moving {
+            if spins_orbit && decor_moves(ctx) {
                 super::motion::snap_clock_to_motion(ctx.wall_ms, wait, ctx.focused)
             } else {
                 wait
             }
         });
         if moving {
+            let base_interval = if spins_orbit {
+                Family::Orbit.interval()
+            } else {
+                Duration::from_millis(PULSE_HALF_MS as u64)
+            };
             let step = glyphs::next_step(
                 ctx.wall_ms,
                 glyphs::session_decor_every(
                     ctx.focused,
                     ctx.store.session.background_only(),
-                    Family::Orbit.interval(),
+                    base_interval,
                 ),
             );
             next = Some(next.map_or(step, |current| current.min(step)));

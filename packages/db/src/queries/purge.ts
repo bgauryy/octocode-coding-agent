@@ -7,6 +7,8 @@ import * as itemMetrics from "./item-metrics.ts";
 import * as openings from "./openings.ts";
 import * as pressureEpisodes from "./pressure-episodes.ts";
 import * as processSamples from "./process-samples.ts";
+import * as providerPacing from "./provider-pacing.ts";
+import * as providerThroughput from "./provider-throughput.ts";
 import * as recallVectors from "./recall-vectors.ts";
 import * as recordAnchors from "./record-anchors.ts";
 import { eraseMirror, eraseRows, processes } from "./sessions.ts";
@@ -256,6 +258,8 @@ export function all(db: DatabaseSync, mirror: DatabaseSync, options: PurgeOption
 		counts.item_handoffs = itemHandoffs.clear(db);
 		counts.pressure_episodes = pressureEpisodes.clear(db);
 		counts.item_usage = itemMetrics.clear(db);
+		counts.provider_pacing = providerPacing.clear(db);
+		counts.provider_throughput = providerThroughput.clear(db);
 		recordAnchors.keepOnly(db);
 	});
 	// A workspace file keeps its `workspaces` rows and lease links: they name no session there to check against.

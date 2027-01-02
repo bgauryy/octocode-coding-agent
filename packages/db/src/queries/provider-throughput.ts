@@ -270,3 +270,12 @@ export function state(db: DatabaseSync, key: string): ThroughputState {
 export function usage(db: DatabaseSync, key: string, windowStart: number): ThroughputUsage {
 	return readUsage(db, validKey(key), int("windowStart", windowStart, 0));
 }
+
+/** All-data purge: drops every reservation and state row of the tables that exist; returns how many rows went. */
+export function clear(db: DatabaseSync): number {
+	let removed = 0;
+	for (const table of ["provider_throughput_reservations", "provider_throughput_state"])
+		if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name = ?").get(table))
+			removed += Number(db.prepare(`DELETE FROM ${table}`).run().changes);
+	return removed;
+}

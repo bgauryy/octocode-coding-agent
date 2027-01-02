@@ -155,8 +155,8 @@ async function claimDue(
 
 /**
  * Runs the pass for the files of `ctx`'s session that are due; whether any file was due.
- * A model call that fails, or a reply that is not the JSON asked for, leaves the files and the candidates as they were;
- * only a failed call (nothing spent) leaves the pass unrecorded, so the next trigger tries again.
+ * A model call that fails, or a reply that is not the JSON asked for, applies no model op, leaves the candidates the model
+ * would have seen, and keeps the day's lease so the next trigger tries again; ops code settles alone still apply.
  */
 export async function consolidateDue(
 	ctx: FeatureContext,
@@ -179,6 +179,7 @@ export async function consolidateDue(
 		// Code settles candidates a saved line, AGENTS.md or an earlier candidate covers; the model sees only the rest.
 		const { remaining, resolved } = splitCandidates(shown, savedKeys(files), deps.repeats);
 		let model: string | undefined;
+		let failed = false;
 		if (deps.small && files.length > 0 && remaining.length > 0) {
 			const reply = await askSmallModel(deps.api, ctx, deps.small, {
 				kind: "memory_consolidation",
@@ -197,20 +198,20 @@ export async function consolidateDue(
 				});
 			if ("error" in reply) {
 				// A call the limiter shed is no failure: nothing is recorded or shown, and the next trigger asks again.
-				if (reply.shed) return true;
 				// A pass the session's end stopped is taken over by the end's own pass: nothing to record.
-				if (!deps.signal?.aborted) failure(`the model call failed (${reply.error})`);
-				return true;
-			}
-			model = reply.model;
-			try {
-				const scopes = files.map((file) => file.ref.scope);
-				for (const [scope, ops] of parseOpsReply(reply.text, scopes, MAX_OPS)) modelOps.set(scope, ops.map(passOp));
-			} catch (problem) {
-				// The reply was paid for: the pass counts as done for today.
-				finished = true;
-				failure(`the model's reply was refused (${(problem as Error).message})`, model);
-				return true;
+				if (!reply.shed && !deps.signal?.aborted) failure(`the model call failed (${reply.error})`);
+				failed = true;
+			} else {
+				try {
+					const scopes = files.map((file) => file.ref.scope);
+					const parsed = parseOpsReply(reply.text, scopes, MAX_OPS);
+					model = reply.model;
+					for (const [scope, ops] of parsed) modelOps.set(scope, ops.map(passOp));
+				} catch (problem) {
+					// A refused reply applied nothing: the lease stays unspent, and the code's own ops still run.
+					failed = true;
+					failure(`the model's reply was refused (${(problem as Error).message})`, reply.model);
+				}
 			}
 		}
 		const quarantined = all.filter(isQuarantined).map((memory) => memory.title);
@@ -246,7 +247,7 @@ export async function consolidateDue(
 				files: outcomes,
 				...(unreadable.length > 0 ? { unreadable } : {}),
 			});
-		finished = true;
+		finished = !failed;
 		return true;
 	} finally {
 		for (const { claim } of claims) await claim.releaseWhenReady(finished);

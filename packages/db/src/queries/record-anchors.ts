@@ -6,7 +6,7 @@ export const MAX_RECORD_ANCHORS = 8;
 
 export type RecordAnchorStore = "backlog" | "compaction";
 
-const SCHEMA = `
+export const RECORD_ANCHORS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS record_anchors (
   workspace_id TEXT NOT NULL,
   store TEXT NOT NULL CHECK(store IN ('backlog','compaction')),
@@ -17,10 +17,6 @@ CREATE TABLE IF NOT EXISTS record_anchors (
   session_id TEXT,
   PRIMARY KEY (workspace_id, store, record_id, anchor)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS record_anchors_lookup ON record_anchors(workspace_id, store, anchor);
-`;
-
-/** Indexes over the derived columns; created after `upgrade` has added the columns to a table that predates them. */
-const DERIVED_INDEXES = `
 CREATE INDEX IF NOT EXISTS record_anchors_lc ON record_anchors(workspace_id, store, anchor_lc);
 CREATE INDEX IF NOT EXISTS record_anchors_session ON record_anchors(store, session_id);
 `;
@@ -34,43 +30,6 @@ export function sessionOf(store: RecordAnchorStore, recordId: string): string | 
 	return end > COMPACTION_PREFIX.length ? recordId.slice(COMPACTION_PREFIX.length, end) : undefined;
 }
 
-const columnsOf = (db: DatabaseSync): Set<string> =>
-	new Set(
-		db
-			.prepare("SELECT name FROM pragma_table_info('record_anchors')")
-			.all()
-			.map((row) => String(row.name)),
-	);
-
-/** Adds `anchor_lc` and `session_id` to a table that predates them, fills them for existing rows and indexes them. */
-function upgrade(db: DatabaseSync): void {
-	const columns = columnsOf(db);
-	if (columns.has("anchor_lc") && columns.has("session_id")) {
-		db.exec(DERIVED_INDEXES);
-		return;
-	}
-	if (!columns.has("anchor_lc")) db.exec("ALTER TABLE record_anchors ADD COLUMN anchor_lc TEXT NOT NULL DEFAULT ''");
-	if (!columns.has("session_id")) db.exec("ALTER TABLE record_anchors ADD COLUMN session_id TEXT");
-	const update = db.prepare(
-		"UPDATE record_anchors SET anchor_lc = ?, session_id = ? WHERE workspace_id = ? AND store = ? AND record_id = ? AND anchor = ?",
-	);
-	const rows = db.prepare("SELECT workspace_id, store, record_id, anchor FROM record_anchors").all();
-	for (const row of rows) {
-		const store = String(row.store) as RecordAnchorStore;
-		const recordId = String(row.record_id);
-		const anchor = String(row.anchor);
-		update.run(
-			anchor.toLowerCase(),
-			sessionOf(store, recordId) ?? null,
-			String(row.workspace_id),
-			store,
-			recordId,
-			anchor,
-		);
-	}
-	db.exec(DERIVED_INDEXES);
-}
-
 /**
  * Connections whose table is known to exist. Only a check made outside a transaction counts: a table created inside one
  * goes away again when it rolls back (a backlog `done` refused after it recorded anchors), so it is checked again.
@@ -80,23 +39,16 @@ const ensured = new WeakSet<DatabaseSync>();
 const exists = (db: DatabaseSync) =>
 	db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'record_anchors'").get() !== undefined;
 
-const current = (db: DatabaseSync): boolean => {
-	const columns = columnsOf(db);
-	return columns.has("anchor_lc") && columns.has("session_id");
-};
-
 function readable(db: DatabaseSync): boolean {
 	if (ensured.has(db)) return true;
 	if (!exists(db)) return false;
-	if (!current(db)) inTransaction(db, () => upgrade(db));
 	if (!db.isTransaction) ensured.add(db);
 	return true;
 }
 
 function ensure(db: DatabaseSync): void {
 	if (ensured.has(db)) return;
-	if (!exists(db)) inTransaction(db, () => db.exec(`${SCHEMA}${DERIVED_INDEXES}`));
-	else if (!current(db)) inTransaction(db, () => upgrade(db));
+	if (!exists(db)) inTransaction(db, () => db.exec(RECORD_ANCHORS_SCHEMA));
 	if (!db.isTransaction) ensured.add(db);
 }
 

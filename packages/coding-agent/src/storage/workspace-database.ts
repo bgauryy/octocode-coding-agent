@@ -7,6 +7,7 @@ import {
 	type WorkspaceIdentity,
 	hasOpenSharedConnection,
 	isBusy,
+	onSharedConnectionsClosed,
 	transactionWhenReady,
 	withoutWaiting,
 	workspaces,
@@ -52,6 +53,8 @@ export interface WorkspaceDb {
 
 /** Keys of workspaces this process bound, by machine file and workspace id: a key never changes once claimed. */
 const boundKeys = new Map<string, string>();
+// A file closed and recreated in this process may bind another key.
+onSharedConnectionsClosed(() => boundKeys.clear());
 
 /**
  * The key of the workspace file holding `workspace`'s rows, registered in `machine`: the key its repository's checkouts

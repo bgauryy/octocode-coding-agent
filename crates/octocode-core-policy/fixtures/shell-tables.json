@@ -974,11 +974,6 @@
 			"ask",
 			"allow"
 		],
-		"shell.unsandboxed": [
-			"ask",
-			"ask",
-			"ask"
-		],
 		"web": [
 			"ask",
 			"allow",
@@ -1010,11 +1005,6 @@
 			"ask"
 		],
 		"net.private": [
-			"ask",
-			"ask",
-			"allow"
-		],
-		"net.shell": [
 			"ask",
 			"ask",
 			"allow"

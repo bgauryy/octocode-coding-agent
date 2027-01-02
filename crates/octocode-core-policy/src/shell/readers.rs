@@ -3,11 +3,9 @@
 //! and a line the parse cannot read fully is not read-only.
 
 use super::arithmetic::{hidden_arithmetic, hidden_variable_test};
-use super::ast::parse_bash;
 use super::environment::program_swap;
 use super::forms::{RunInput, Word, awk_words, git_input_index_only, run_input};
 use super::git_programs::program_setting;
-use super::syntax::parse_syntax;
 use super::tables::TABLES;
 use super::words::{js_space, mask, split_separators, unhide, words, wrapped_command};
 use crate::static_regex;
@@ -415,8 +413,11 @@ fn masked_read_only(command: &str) -> bool {
 }
 
 /// The bash parse's reading: complete, no write target, and every simple command a reader.
-fn parsed_read_only(command: &str) -> bool {
-    let syntax = parse_syntax(command);
+fn parsed_read_only_with_tree(command: &str, tree: Option<&tree_sitter::Tree>) -> bool {
+    let Some(tree) = tree else {
+        return false;
+    };
+    let syntax = super::syntax::parse_syntax_with_tree(command, Some(tree));
     if syntax.incomplete
         || syntax
             .targets
@@ -425,12 +426,12 @@ fn parsed_read_only(command: &str) -> bool {
     {
         return false;
     }
-    let hidden = parse_bash(command, |ast, root| {
-        program_swap(ast, root, true).is_some()
-            || hidden_arithmetic(ast, root).is_some()
-            || hidden_variable_test(ast, root).is_some()
-    });
-    if hidden != Some(false) {
+    let ast = super::ast::Ast { src: command };
+    let root = tree.root_node();
+    if program_swap(ast, root, true).is_some()
+        || hidden_arithmetic(ast, root).is_some()
+        || hidden_variable_test(ast, root).is_some()
+    {
         return false;
     }
     syntax.commands.iter().all(|part| {
@@ -467,7 +468,23 @@ pub(crate) fn read_only_command(command: &str, powershell: bool) -> bool {
     if powershell && POWERSHELL_ONLY.is_match(command) {
         return false;
     }
-    masked_read_only(command) && parsed_read_only(command)
+    if !masked_read_only(command) {
+        return false;
+    }
+    let tree = super::ast::parse_tree(command);
+    parsed_read_only_with_tree(command, tree.as_ref())
+}
+
+/// [`read_only_command`] reusing an already-parsed `tree` for `command`.
+pub(crate) fn read_only_command_with_tree(
+    command: &str,
+    powershell: bool,
+    tree: Option<&tree_sitter::Tree>,
+) -> bool {
+    if powershell && POWERSHELL_ONLY.is_match(command) {
+        return false;
+    }
+    masked_read_only(command) && parsed_read_only_with_tree(command, tree)
 }
 
 #[cfg(test)]

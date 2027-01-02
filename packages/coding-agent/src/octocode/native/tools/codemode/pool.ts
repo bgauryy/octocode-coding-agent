@@ -1,6 +1,6 @@
 /**
- * The `codemode` executor processes of one session: started on the first script through the sandbox runtime
- * (`executorSandboxLaunch`), kept warm between scripts, and replaced after a failure, a protocol break or
+ * The `codemode` executor processes of one session: started on the first script inside the operating system's sandbox
+ * (`executorLaunch`), kept warm between scripts, and replaced after a failure, a protocol break or
  * `MAX_SCRIPTS_PER_PROCESS` scripts. A script that outlives its deadline by `KILL_GRACE_MS` kills its process group.
  */
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { getCliInvocation, getPackageDir } from "../../../../config.ts";
 import { signalTree } from "../../../../utils/process-tree.ts";
-import { executorSandboxLaunch, shellWord } from "../../../permission/sandbox/opt-in.ts";
+import { executorLaunch } from "./executor-sandbox.ts";
 import {
 	CODEMODE_LIMITS,
 	EXECUTOR_COMMAND,
@@ -67,13 +67,12 @@ function readableFolders(command: string, prefix: readonly string[], wasm: strin
 }
 
 /**
- * The executor's whole environment: `PATH`, what the sandbox's launch sets and the module path. Nothing of this
- * process's environment reaches it, so it holds no provider key, token or setting a script could read after an escape.
+ * The executor's whole environment: `PATH` and the module path. Nothing else of this process's environment reaches it,
+ * so it holds no provider key, token or setting a script could read after an escape.
  */
-export function executorEnv(launchEnv: NodeJS.ProcessEnv | undefined, wasm: string): NodeJS.ProcessEnv {
+export function executorEnv(wasm: string): NodeJS.ProcessEnv {
 	return {
 		PATH: process.env.PATH ?? "/usr/bin:/bin",
-		...launchEnv,
 		[EXECUTOR_WASM_ENV]: wasm,
 		NODE_DISABLE_COMPILE_CACHE: "1",
 	};
@@ -110,11 +109,9 @@ class Executor {
 	private readonly exit: Promise<void>;
 	private lastError = "";
 	private readonly child: ChildProcessWithoutNullStreams;
-	private readonly release: () => void;
 
-	constructor(child: ChildProcessWithoutNullStreams, release: () => void) {
+	constructor(child: ChildProcessWithoutNullStreams) {
 		this.child = child;
-		this.release = release;
 		// Failed spawns emit error and close without exit. They must free the pool slot too.
 		this.exit = new Promise((resolve) => {
 			child.once("exit", () => resolve());
@@ -148,7 +145,6 @@ class Executor {
 			this.listeners.add(onReady);
 			child.once("exit", (code, signal) => {
 				clearTimeout(timer);
-				if (!this.dead) this.release();
 				this.dead = true;
 				reject(new Error(`the codemode executor exited (${signal ?? code}) ${this.stderrTail()}`.trim()));
 			});
@@ -184,14 +180,13 @@ class Executor {
 		return this.exit;
 	}
 
-	/** Kills the executor's process group (the sandbox wrapper and Node under it) and releases its sandbox. */
+	/** Kills the executor's process group: the sandbox wrapper and Node under it. */
 	kill(reason: string): void {
 		if (this.dead) return;
 		this.dead = true;
 		this.lastError = `${this.lastError}\n${reason}`;
 		// Spawned detached, so the wrapper and Node under it share the child's process group.
 		signalTree(this.child.pid, "SIGKILL");
-		this.release();
 	}
 }
 
@@ -201,7 +196,6 @@ export class CodemodeExecutors {
 	private readonly all = new Set<Executor>();
 	/** Scripts waiting for an executor while `MAX_EXECUTORS` are busy, first come first served. */
 	private readonly waiting: Array<() => void> = [];
-	private starting = 0;
 	private closed = false;
 	private readonly workspace: string;
 	private readonly wasm: string;
@@ -239,27 +233,20 @@ export class CodemodeExecutors {
 		this.wake();
 	}
 
-	private async start(): Promise<Executor> {
+	private start(): Executor {
 		const { command, prefix } = getCliInvocation();
-		const script = ["exec", ...[command, ...prefix, EXECUTOR_COMMAND].map(shellWord)].join(" ");
-		const launch = await executorSandboxLaunch(script, this.workspace, readableFolders(command, prefix, this.wasm));
-		if (this.closed) {
-			launch.release();
-			throw new Error("the session ended");
-		}
-		let child: ChildProcessWithoutNullStreams;
-		try {
-			child = spawn(launch.file, launch.args, {
-				cwd: path.dirname(this.wasm),
-				env: executorEnv(launch.env, this.wasm),
-				stdio: ["pipe", "pipe", "pipe"],
-				detached: true,
-			});
-		} catch (error) {
-			launch.release();
-			throw error;
-		}
-		const executor = new Executor(child, launch.release);
+		const launch = executorLaunch(
+			[command, ...prefix, EXECUTOR_COMMAND],
+			this.workspace,
+			readableFolders(command, prefix, this.wasm),
+		);
+		const child = spawn(launch.file, launch.args, {
+			cwd: path.dirname(this.wasm),
+			env: executorEnv(this.wasm),
+			stdio: ["pipe", "pipe", "pipe"],
+			detached: true,
+		});
+		const executor = new Executor(child);
 		this.all.add(executor);
 		void executor.exited().then(() => {
 			clearTimeout(executor.idleTimer);
@@ -282,7 +269,7 @@ export class CodemodeExecutors {
 				if (!executor.dead) return { executor, startMs: Math.round(performance.now() - asked) };
 				continue;
 			}
-			if (this.all.size + this.starting < MAX_EXECUTORS) break;
+			if (this.all.size < MAX_EXECUTORS) break;
 			await new Promise<void>((resolve, reject) => {
 				const onAbort = () => {
 					const at = this.waiting.indexOf(waiter);
@@ -297,15 +284,13 @@ export class CodemodeExecutors {
 				signal?.addEventListener("abort", onAbort, { once: true });
 			});
 		}
-		this.starting++;
 		let executor: Executor;
 		try {
-			executor = await this.start();
-		} finally {
-			// A spawned child counts in all while it starts. A failed launch
-			// has no child exit to wake the next waiting script.
-			this.starting--;
-			if (this.all.size + this.starting < MAX_EXECUTORS) this.wake();
+			executor = this.start();
+		} catch (error) {
+			// A launch that never started has no exit to wake the next waiting script.
+			this.wake();
+			throw error;
 		}
 		try {
 			await executor.ready;

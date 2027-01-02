@@ -11,8 +11,8 @@ import {
 	DbWriterUnavailableError,
 	history,
 	openDatabase,
-	DB_WRITER_QUEUE_LIMIT,
 } from "../src/api.ts";
+import { DB_WRITER_QUEUE_LIMIT } from "../src/writer/client.ts";
 import { tmp } from "./helpers.ts";
 import { appendArchive, archiveSource, archivedAudits } from "../src/history-archive.ts";
 

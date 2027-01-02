@@ -450,10 +450,7 @@ pub(crate) fn shell_mode(tool: &str, input: &Value, facts: &ShellModeFacts) -> S
         facts.workspace.as_deref(),
     );
     let destructive = danger.is_some();
-    let unsandboxed = input.get("sandbox") == Some(&Value::Bool(false)) && facts.command_sandbox;
-    let action = if unsandboxed {
-        "shell.unsandboxed"
-    } else if destructive {
+    let action = if destructive {
         "shell.destructive"
     } else {
         "shell"
@@ -492,9 +489,6 @@ pub(crate) fn shell_mode(tool: &str, input: &Value, facts: &ShellModeFacts) -> S
         .cloned()
         .collect();
     let mut classes = vec![action];
-    if unsandboxed && destructive {
-        classes.push("shell.destructive");
-    }
     classes.extend(detail.classes.iter().map(String::as_str));
     // `reasonAsks`: the reason asks in manual and workspace, and `bypass` is never asked.
     let forced =
@@ -524,7 +518,6 @@ mod tests {
             grants: Vec::new(),
             cwd: text(repo.clone()),
             home: text(home.clone()),
-            command_sandbox: false,
             workspace: Some(text(repo.clone())),
             own_worktree: None,
             octocode_home: text(home.join(".octocode/octocodecode")),

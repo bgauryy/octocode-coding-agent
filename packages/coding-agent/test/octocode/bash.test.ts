@@ -71,7 +71,6 @@ describe("bash tool", () => {
 			"fresh",
 			"wake",
 			"verify",
-			"sandbox",
 			"item",
 			"reason",
 		]);

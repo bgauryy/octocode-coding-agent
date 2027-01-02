@@ -1,6 +1,6 @@
 /**
  * The `codemode` executor: the child process (`octocode __codemode-executor`) that runs model-written scripts in QuickJS
- * compiled to WebAssembly. It starts inside the sandbox runtime with `executorPolicy` (no writes, no home folder, no
+ * compiled to WebAssembly. It starts inside the operating system's sandbox (`executor-sandbox.ts`: no writes, no network, no home folder, no
  * workspace) and with only `PATH` and the module path in its environment, so neither an escape from Wasm nor a side
  * channel finds a secret here.
  *

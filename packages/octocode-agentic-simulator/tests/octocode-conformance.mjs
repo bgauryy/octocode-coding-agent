@@ -13,6 +13,7 @@ import { compareRequestReplay, replayRequestContexts } from "../src/request-repl
 const bundle = fileURLToPath(new URL("fixtures/octocode-source.mjs", import.meta.url));
 const env = {
 	OCTOCODE_MCP: "0",
+	OCTOCODE_MCP_GRAPH: "0",
 	OCTOCODE_MCP_BROWSER: "0",
 	OCTOCODE_MCP_DESKTOP: "0",
 	OCTOCODE_MCP_FREELLAMA: "0",

@@ -24,7 +24,6 @@ import type {
 	McpToolDefinition,
 	TUI,
 } from "./host/types.ts";
-import type { StdioLaunchWrapper } from "./client/transports/stdio-launch.ts";
 import type { McpCallsPort } from "./host/calls.ts";
 import type { McpElicitationPort } from "./host/elicitation.ts";
 
@@ -315,11 +314,6 @@ export interface McpToolSwitchPort {
 	setExposure(place: McpVendorPlace, server: string, scope: McpToolWriteScope, exposure: McpExposure): string;
 }
 
-/** Runs a stdio server inside the host's command sandbox (a server entry's `sandbox: true`); rejects when it cannot. */
-export interface McpSandboxPort {
-	wrapStdio: StdioLaunchWrapper;
-}
-
 export interface McpHostPorts {
 	identity: McpIdentityPort;
 	plugins: McpPluginsPort;
@@ -333,7 +327,6 @@ export interface McpHostPorts {
 	ui: McpUiPort;
 	review: McpReviewPort;
 	toolSwitch: McpToolSwitchPort;
-	sandbox: McpSandboxPort;
 	calls: McpCallsPort;
 	elicitation: McpElicitationPort;
 }
@@ -363,8 +356,6 @@ export const hostRender = (): McpRenderPort => port("render");
 export const hostUi = (): McpUiPort => port("ui");
 /** The review port, or undefined when the host installed none. */
 export const hostReview = (): McpReviewPort | undefined => installed.review;
-/** The sandbox port, or undefined when the host installed none: an opted-in server then does not start. */
-export const hostSandbox = (): McpSandboxPort | undefined => installed.sandbox;
 /** The calls port, or undefined when the host installed none: a call then holds the turn until the server answers. */
 export const hostCalls = (): McpCallsPort | undefined => installed.calls;
 /** The elicitation port, or undefined when the host installed none: servers are then not offered user input. */

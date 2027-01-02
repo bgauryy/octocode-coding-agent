@@ -68,11 +68,9 @@ pub(super) fn derive_live_action(store: &crate::store::Store) -> String {
                                 }
                             }
                             ContentBlock::ToolCall(tc) => {
-                                let arg_len = tc
-                                    .arguments
-                                    .as_str()
-                                    .map_or_else(|| tc.arguments.to_string().len(), str::len);
-                                streamed_chars += tc.name.len() + arg_len;
+                                if turn_tools == 0 {
+                                    streamed_chars += tc.name.len() + approx_json_len(&tc.arguments);
+                                }
                                 last_stage_thinking = false;
                                 if !tc.name.is_empty() {
                                     last_tool_call = Some(tc.name.as_str());
@@ -120,6 +118,34 @@ pub(super) fn derive_live_action(store: &crate::store::Store) -> String {
         format!("{action}{sep}~{} tok", format_tokens(est_tokens))
     } else {
         action
+    }
+}
+
+/// Zero-allocation byte-length estimate of a JSON value for live `~N tok` streaming counters.
+fn approx_json_len(value: &serde_json::Value) -> usize {
+    use serde_json::Value;
+    match value {
+        Value::Null => 4,
+        Value::Bool(true) => 4,
+        Value::Bool(false) => 5,
+        Value::Number(n) => n.as_i64().map_or(8, |v| {
+            if v == 0 {
+                1
+            } else {
+                v.unsigned_abs().ilog10() as usize + 1 + usize::from(v < 0)
+            }
+        }),
+        Value::String(s) => s.len(),
+        Value::Array(items) => {
+            2 + items.len().saturating_sub(1) + items.iter().map(approx_json_len).sum::<usize>()
+        }
+        Value::Object(map) => {
+            2 + map.len().saturating_sub(1)
+                + map
+                    .iter()
+                    .map(|(k, v)| k.len() + 3 + approx_json_len(v))
+                    .sum::<usize>()
+        }
     }
 }
 

@@ -6,7 +6,7 @@
  *   each process's writer thread loads the database code instead of the whole bundle; `version.js` and `help.js` answer
  *   `--version` and `--help` without compiling the bundle (`bundle-layout.mjs`);
  * - the runtime assets the bundle reads by path (`dist/theme`, `dist/core/export-html`, `dist/octocode/...`, ...), the
- *   native terminal helpers (`dist/native`), the sandbox library's helpers (`dist/bundle/vendor`) and the licenses of
+ *   native terminal helpers (`dist/native`), the codemode engine (`dist/bundle/vendor`) and the licenses of
  *   everything compiled in (`dist/licenses`).
  * The private source workspaces (mcp, acp, common) compile in through their relative imports. Workspace libraries (ai,
  * agent-core, tui, ...) resolve through their package exports and compile in too: build them first.
@@ -20,7 +20,6 @@ import { readWorkspacePackages, sourceWorkspaceGroups } from "../lib/source-work
 import { BUNDLE_CODE_FILES, FAST_COMMANDS, HANDOVER, launcherSource, workerForeignModules } from "./bundle-layout.mjs";
 import { copyNative } from "./copy-native.mjs";
 import { copyCodemodeWasm } from "./codemode-vendor.mjs";
-import { copySandboxVendor } from "./sandbox-vendor.mjs";
 import { renderThirdPartyNotices } from "./third-party-notices.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -329,8 +328,6 @@ function copyAssets(hostedWorkspaces) {
 		const prebuilds = join(tuiNative, platform.name, "prebuilds");
 		if (existsSync(prebuilds)) cpSync(prebuilds, join(dist, "native", platform.name, "prebuilds"), { recursive: true });
 	}
-	// The sandbox library compiled into the bundle runs its prebuilt helpers from `vendor/` beside the bundle file.
-	copySandboxVendor(packageDir, bundleDir);
 	// The codemode tool's engine, read from `vendor/` beside the bundle file.
 	copyCodemodeWasm(packageDir, bundleDir);
 	// Stage built Rust native binaries (octocode-tui + octocode-core.node) for the current platform so the dist tree is self-contained.

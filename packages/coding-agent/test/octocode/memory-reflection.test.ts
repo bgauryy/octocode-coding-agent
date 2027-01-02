@@ -9,7 +9,7 @@ import { CANDIDATE_TAG, isCandidate, isQuarantined } from "../../src/octocode/me
 import { listCandidates, noticedLines, queueCandidates } from "../../src/octocode/memory/file/candidates.ts";
 import { BacklogStore } from "../../src/octocode/backlog/store.ts";
 import { signaturesOf } from "../../src/octocode/backlog/signature.ts";
-import { fixChecker, proposeDefect } from "../../src/octocode/memory/file/defects.ts";
+import { fixChecker, parseDefects, proposeDefect } from "../../src/octocode/memory/file/defects.ts";
 import { toolFieldMap } from "../../src/octocode/memory/file/stale.ts";
 import { consolidateDue } from "../../src/octocode/memory/file/consolidation.ts";
 import { countedLines, parseMemoryFile, serializeMemoryFile } from "../../src/octocode/memory/file/format.ts";
@@ -887,5 +887,19 @@ describe("consolidation", () => {
 		};
 		expect(pass.error).toBeUndefined();
 		expect(pass.files[0]).toMatchObject({ changed: true, added: 1, removed: 1, merged: 0 });
+	});
+});
+
+describe("defects in a reflection reply", () => {
+	const defect = {
+		title: "Fix SQLITE_BUSY in consolidation",
+		trigger: "consolidateDatabase threw database is locked when a peer wrote concurrently",
+	};
+
+	it("accepts one object or a list of one, and refuses more", () => {
+		expect(parseDefects(defect)).toEqual(defect);
+		expect(parseDefects([defect])).toEqual(defect);
+		expect(() => parseDefects([defect, defect])).toThrow(/over the 1 allowed/);
+		expect(() => parseDefects({ title: "short" })).toThrow(/Invalid defect/);
 	});
 });

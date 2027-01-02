@@ -50,6 +50,8 @@ function skills(input: DiscoverInput): ConfigItem[] {
 				...collectAncestorProjectSkillDirs(input.cwd),
 			].filter((dir, idx, arr) => arr.findIndex((other) => canonicalPath(other) === canonicalPath(dir)) === idx)
 		: [];
+	const builtinDirs =
+		typeof input.builtinSkillsDir === "string" ? [input.builtinSkillsDir] : [...(input.builtinSkillsDir ?? [])];
 	return [
 		...(project
 			? skillItemsIn(
@@ -59,8 +61,8 @@ function skills(input: DiscoverInput): ConfigItem[] {
 				)
 			: []),
 		...skillItemsIn(globalDirs, global, input),
-		...(input.builtinSkillsDir
-			? skillItemsIn([input.builtinSkillsDir], { product: "octocode", scope: "builtin", origin: "bundled" }, input, {
+		...(builtinDirs.length > 0
+			? skillItemsIn(builtinDirs, { product: "octocode", scope: "builtin", origin: "bundled" }, input, {
 					collect: collectionSkillFiles,
 				})
 			: []),

@@ -77,7 +77,6 @@ export class BashJobs {
 			verification,
 			reason,
 			item,
-			unsandboxed = false,
 		}: {
 			env?: NodeJS.ProcessEnv;
 			shell?: ShellSettings;
@@ -85,8 +84,6 @@ export class BashJobs {
 			verification?: VerificationReceipt;
 			reason?: string;
 			item?: string;
-			/** The user allowed this command outside the command sandbox (`shell.unsandboxed`). */
-			unsandboxed?: boolean;
 		} = {},
 	): Promise<BashJob> {
 		if (!fs.existsSync(cwd)) throw new Error(`Working directory does not exist: ${cwd}`);
@@ -99,7 +96,6 @@ export class BashJobs {
 			cwd,
 			registerGroup: shellGroupRegistration(),
 			env: nonInteractiveEnv({ ...env, [OWNER_JOB_ENV]: id }),
-			unsandboxed,
 		});
 		if (child.pid === undefined) {
 			// Spawning failed (no shell, EAGAIN, EMFILE): the 'error' event that follows names the cause. Nothing ran.

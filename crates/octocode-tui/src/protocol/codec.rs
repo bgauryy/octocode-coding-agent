@@ -44,14 +44,16 @@ fn frame_type_of(value: &Value) -> Option<String> {
 /// Decodes one host line. Unknown frame and variant types decode to their `Unknown` variants; only malformed JSON
 /// or a malformed known frame is an error.
 pub fn decode_host_line(line: &str) -> Result<HostFrame, DecodeError> {
-    let value: Value = serde_json::from_str(line.trim()).map_err(|error| DecodeError {
-        frame_type: None,
-        message: error.to_string(),
-    })?;
-    let frame_type = frame_type_of(&value);
-    serde_json::from_value(value).map_err(|error| DecodeError {
-        frame_type,
-        message: error.to_string(),
+    let trimmed = line.trim();
+    serde_json::from_str::<HostFrame>(trimmed).map_err(|error| {
+        let frame_type = serde_json::from_str::<Value>(trimmed)
+            .ok()
+            .as_ref()
+            .and_then(frame_type_of);
+        DecodeError {
+            frame_type,
+            message: error.to_string(),
+        }
     })
 }
 

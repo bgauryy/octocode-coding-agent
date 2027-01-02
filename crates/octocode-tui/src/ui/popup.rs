@@ -461,13 +461,22 @@ impl PopupState {
         if self.sync_shell(store, status, cursor) {
             return;
         }
+        let needs_catalog_hash =
+            self.is_open() || self.slash_waiting || (self.keyed && self.armed) || self.synced.is_none();
+        let (commands_stamp, models_stamp) = if needs_catalog_hash {
+            (catalog_stamp(store), models_stamp(store))
+        } else if let Some(prev) = &self.synced {
+            (prev.commands_stamp, prev.models_stamp)
+        } else {
+            (0, 0)
+        };
         let key = SyncKey {
             rev: store.editor.rev,
             cursor,
             index_gen: self.index_gen,
             landed: files::slow::landed(),
-            commands_stamp: catalog_stamp(store),
-            models_stamp: models_stamp(store),
+            commands_stamp,
+            models_stamp,
             max_visible: max_visible(store),
             indexing,
             count: if indexing { status.count } else { 0 },

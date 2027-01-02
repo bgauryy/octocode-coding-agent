@@ -15,19 +15,11 @@ const EXIT_DRAIN_MS = 150;
 const CLAUDE_ASYNC_HOOK_TIMEOUT_MS = 10 * 60_000;
 
 /** A hook word with its `${CLAUDE_PROJECT_DIR}`, `${CLAUDE_PLUGIN_ROOT}` and `${CLAUDE_PLUGIN_DATA}` filled in from `environment`. */
-export function expandHookPlaceholders(value: string, environment: NodeJS.ProcessEnv): string {
+function expandHookPlaceholders(value: string, environment: NodeJS.ProcessEnv): string {
 	return value.replace(
 		/\$\{(CLAUDE_PROJECT_DIR|CLAUDE_PLUGIN_ROOT|CLAUDE_PLUGIN_DATA)\}/g,
 		(placeholder, key: string) => environment[key] ?? placeholder,
 	);
-}
-
-/** A program that runs the hook inside a sandbox, in place of its own command; `release` once the hook has ended. */
-export interface HookLaunch {
-	file: string;
-	args: string[];
-	env: Record<string, string>;
-	release(): void;
 }
 
 export function runCommandHook(
@@ -36,7 +28,6 @@ export function runCommandHook(
 	cwd: string,
 	environment: NodeJS.ProcessEnv,
 	signal?: AbortSignal,
-	launch?: HookLaunch,
 ): Promise<HookRun> {
 	if (signal?.aborted) return Promise.resolve({ code: null, stdout: "", stderr: "", timedOut: false });
 	return new Promise((resolve) => {
@@ -51,25 +42,18 @@ export function runCommandHook(
 			const powershell = !executable && hook.shell === "powershell";
 			const program = powershell ? (process.platform === "win32" ? "powershell" : "pwsh") : command;
 			child = spawn(
-				launch ? launch.file : executable ? expand(command) : program,
-				launch
-					? launch.args
-					: executable
-						? hook.args!.map(expand)
-						: powershell
-							? ["-NoProfile", "-NonInteractive", "-Command", command]
-							: [],
+				executable ? expand(command) : program,
+				executable ? hook.args!.map(expand) : powershell ? ["-NoProfile", "-NonInteractive", "-Command", command] : [],
 				{
 					cwd,
-					shell: !launch && !executable && !powershell,
+					shell: !executable && !powershell,
 					detached: leadsProcessGroup(),
-					env: launch ? { ...environment, ...launch.env } : environment,
+					env: environment,
 					stdio: ["pipe", "pipe", "pipe"],
 					windowsHide: true,
 				},
 			);
 		} catch (error) {
-			launch?.release();
 			resolve({ code: null, stdout: "", stderr: errorMessage(error), timedOut: false });
 			return;
 		}
@@ -116,7 +100,6 @@ export function runCommandHook(
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
-			launch?.release();
 			const complete = () => {
 				for (const stream of [child.stdin, child.stdout, child.stderr]) stream.destroy();
 				signal?.removeEventListener("abort", stop);

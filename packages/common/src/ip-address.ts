@@ -125,8 +125,7 @@ export function isLoopbackIp(ip: string): boolean {
 
 /**
  * Cloud instance metadata addresses: a request there returns the machine's credentials to whoever asked. AWS, GCP and
- * Azure IMDS, Azure WireServer, AWS ECS task credentials and EKS Pod Identity, Alibaba Cloud and Oracle Cloud. Kept in
- * step with the command sandbox library's list (`CLOUD_METADATA_ADDRESSES` in its resolved-address guard).
+ * Azure IMDS, Azure WireServer, AWS ECS task credentials and EKS Pod Identity, Alibaba Cloud and Oracle Cloud.
  */
 const METADATA_ADDRESSES = [
 	"169.254.169.254",
@@ -159,20 +158,6 @@ function inV6(groups: number[], base: number[], bits: number): boolean {
 		return (group & mask) === (base[at] & mask);
 	});
 }
-
-/**
- * The non-public ranges a hostname may resolve to on an ordinary network, as CIDR text: every IPv4 block above except
- * "this network", loopback, link-local and multicast (which a resolver check refuses on its own), the IPv6 unique-local
- * (fc00::/7) and deprecated site-local (fec0::/10) ranges. For a check that denies by range, such as the command
- * sandbox's proxy refusing a public name that resolves privately.
- */
-export const PRIVATE_NETWORK_RANGES: readonly string[] = [
-	...V4_BLOCKS.filter(([base]) => !["0.0.0.0", "127.0.0.0", "169.254.0.0", "224.0.0.0"].includes(base)).map(
-		([base, bits]) => `${base}/${bits}`,
-	),
-	"fc00::/7",
-	"fec0::/10",
-];
 
 /** Whether `ip` is a cloud metadata address, also spelled inside an IPv6 address (`::ffff:169.254.169.254`). */
 export function isMetadataIp(ip: string): boolean {

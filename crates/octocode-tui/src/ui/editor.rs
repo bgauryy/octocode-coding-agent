@@ -262,18 +262,53 @@ pub struct Folds {
 }
 
 impl Folds {
-    /// The folds drawn in `area`, read from its rows; the last column is the scrollbar's.
+    /// The folds drawn in `area`, read from its rows without per-row allocations; the last column is the scrollbar's.
     pub fn shown(ctx: &Ctx<'_>, area: Rect, buf: &Buffer) -> Self {
         let mut folds = Self::default();
-        if !crate::ui::cells::notice::folds_are_marked(ctx) {
+        if !crate::ui::cells::notice::folds_are_marked(ctx) || area.width <= 1 || area.height == 0 {
             return folds;
         }
+        let x_start = area.x;
+        let x_end = area.right().saturating_sub(1);
+        let fold_mark = crate::ui::cells::notice::fold_mark();
+        let collapsed = crate::theme::glyphs::set().collapsed;
+        let mut scratch = String::new();
         for y in area.y..area.bottom() {
-            let row: String = (area.x..area.right().saturating_sub(1))
-                .map(|x| buf[(x, y)].symbol())
-                .collect();
-            folds.cards |= crate::ui::cells::ends_in_fold_mark(&row);
-            folds.thoughts |= crate::ui::cells::is_hidden_thought(&row);
+            if !folds.cards {
+                let mut rx = x_end;
+                while rx > x_start && buf[(rx - 1, y)].symbol().trim().is_empty() {
+                    rx -= 1;
+                }
+                if rx > x_start && buf[(rx - 1, y)].symbol() == fold_mark {
+                    let prev = rx - 1;
+                    if prev > x_start && buf[(prev - 1, y)].symbol().ends_with(' ') {
+                        folds.cards = true;
+                    }
+                } else if fold_mark.chars().count() > 1 && rx > x_start {
+                    // Multi-cell ASCII fold marks (`...` / `(ctrl+o to expand)`): inspect only non-empty rows.
+                    scratch.clear();
+                    for x in x_start..rx {
+                        scratch.push_str(buf[(x, y)].symbol());
+                    }
+                    folds.cards |= crate::ui::cells::ends_in_fold_mark(&scratch);
+                }
+            }
+            if !folds.thoughts {
+                let mut lx = x_start;
+                while lx < x_end && buf[(lx, y)].symbol().trim().is_empty() {
+                    lx += 1;
+                }
+                if lx < x_end && buf[(lx, y)].symbol().starts_with(collapsed) {
+                    scratch.clear();
+                    for x in lx..x_end.min(lx.saturating_add(32)) {
+                        scratch.push_str(buf[(x, y)].symbol());
+                    }
+                    folds.thoughts |= crate::ui::cells::is_hidden_thought(&scratch);
+                }
+            }
+            if folds.cards && folds.thoughts {
+                break;
+            }
         }
         folds
     }

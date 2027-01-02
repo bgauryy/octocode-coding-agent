@@ -45,7 +45,7 @@ export const routeFactsOf = (run: ChildRun): PoolRouteFacts => ({
 
 /**
  * Whether a run runs in the Rust runtime in `"auto"` mode: the runtime serves the child's real session (its tools,
- * hooks, permission mode, MCP servers, sandbox, team mail and any model), so a run qualifies unless it needs what only a
+ * hooks, permission mode, MCP servers, team mail and any model), so a run qualifies unless it needs what only a
  * process gives: the standard CLI entry (scripted test stand-ins stay on `process`), a visible browser or desktop
  * control, and a parent session to relay its dialogs to when it relays them. The one predicate of the router and of the slot lane.
  */

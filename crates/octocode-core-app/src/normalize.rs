@@ -130,12 +130,112 @@ pub(crate) fn annotations(value: Option<&Value>) -> Option<Value> {
     Some(Value::Array(marks.collect()))
 }
 
+const THINKING_SIGNATURE_TAG: &[u8] = b"B\x08thinking\x12";
+const NARRATION_SIGNATURE_TAG: &[u8] = b"B\x09narration\x12";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SignatureChannel {
+    Thinking,
+    Narration,
+}
+
+fn b64_sextet(byte: u8) -> Option<u8> {
+    match byte {
+        b'A'..=b'Z' => Some(byte - b'A'),
+        b'a'..=b'z' => Some(byte - b'a' + 26),
+        b'0'..=b'9' => Some(byte - b'0' + 52),
+        b'+' | b'-' => Some(62),
+        b'/' | b'_' => Some(63),
+        _ => None,
+    }
+}
+
+fn signature_channel(signature: Option<&str>) -> Option<SignatureChannel> {
+    let sig = signature?.as_bytes();
+    if sig.len() < 16 {
+        return None;
+    }
+    let mut out = [0u8; 48];
+    let mut len = 0usize;
+    for chunk in sig[..sig.len().min(64)].chunks_exact(4) {
+        let (Some(a), Some(b)) = (b64_sextet(chunk[0]), b64_sextet(chunk[1])) else {
+            break;
+        };
+        out[len] = (a << 2) | (b >> 4);
+        len += 1;
+        if chunk[2] == b'=' {
+            break;
+        }
+        let Some(c) = b64_sextet(chunk[2]) else {
+            break;
+        };
+        out[len] = (b << 4) | (c >> 2);
+        len += 1;
+        if chunk[3] == b'=' {
+            break;
+        }
+        let Some(d) = b64_sextet(chunk[3]) else {
+            break;
+        };
+        out[len] = (c << 6) | d;
+        len += 1;
+    }
+    let decoded = &out[..len];
+    if decoded
+        .windows(NARRATION_SIGNATURE_TAG.len())
+        .any(|w| w == NARRATION_SIGNATURE_TAG)
+    {
+        return Some(SignatureChannel::Narration);
+    }
+    if decoded
+        .windows(THINKING_SIGNATURE_TAG.len())
+        .any(|w| w == THINKING_SIGNATURE_TAG)
+    {
+        return Some(SignatureChannel::Thinking);
+    }
+    None
+}
+
+pub(crate) fn is_narration_thinking_block(blocks: &[Value], index: usize) -> bool {
+    let Some(block) = blocks.get(index) else {
+        return false;
+    };
+    if str_at(block, "type") != Some("thinking")
+        || block.get("redacted") == Some(&Value::Bool(true))
+    {
+        return false;
+    }
+    match signature_channel(str_at(block, "thinkingSignature")) {
+        Some(SignatureChannel::Narration) => return true,
+        Some(SignatureChannel::Thinking) => return false,
+        None => {}
+    }
+    if index == 0 {
+        return false;
+    }
+    let prev = &blocks[index - 1];
+    str_at(prev, "type") == Some("thinking")
+        && signature_channel(str_at(prev, "thinkingSignature")) == Some(SignatureChannel::Thinking)
+}
+
+pub(crate) fn displayed_block_type(blocks: &[Value], index: usize) -> Option<&str> {
+    let block = blocks.get(index)?;
+    let kind = str_at(block, "type")?;
+    Some(if is_narration_thinking_block(blocks, index) {
+        "text"
+    } else {
+        kind
+    })
+}
+
 fn content_block(
-    block: &Value,
+    blocks: &[Value],
+    index: usize,
     id: &str,
     assets: &mut dyn Assets,
     slot: Option<&str>,
 ) -> Result<Value, AssetError> {
+    let block = &blocks[index];
     let mut map = Map::new();
     map.insert("id".to_owned(), json!(id));
     let text = |key: &str| str_at(block, key).unwrap_or("").to_owned();
@@ -148,10 +248,15 @@ fn content_block(
             }
         }
         "thinking" => {
-            map.insert("type".to_owned(), json!("thinking"));
-            preview(&mut map, &text("thinking"), assets, slot)?;
-            if block.get("redacted") == Some(&Value::Bool(true)) {
-                map.insert("redacted".to_owned(), json!(true));
+            if is_narration_thinking_block(blocks, index) {
+                map.insert("type".to_owned(), json!("text"));
+                preview(&mut map, &text("thinking"), assets, slot)?;
+            } else {
+                map.insert("type".to_owned(), json!("thinking"));
+                preview(&mut map, &text("thinking"), assets, slot)?;
+                if block.get("redacted") == Some(&Value::Bool(true)) {
+                    map.insert("redacted".to_owned(), json!(true));
+                }
             }
         }
         "image" => match (str_at(block, "data"), str_at(block, "mimeType")) {
@@ -248,13 +353,11 @@ pub fn normalize_content(
         Some(Value::Array(items)) => items.clone(),
         _ => Vec::new(),
     };
-    blocks
-        .iter()
-        .enumerate()
-        .map(|(index, block)| {
+    (0..blocks.len())
+        .map(|index| {
             let id = format!("{owner}:{index}");
             let slot = streaming.then_some(id.as_str());
-            content_block(block, &id, assets, slot)
+            content_block(&blocks, index, &id, assets, slot)
         })
         .collect::<Result<_, _>>()
 }

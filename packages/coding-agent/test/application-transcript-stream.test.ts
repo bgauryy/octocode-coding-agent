@@ -157,4 +157,54 @@ describe("transcript streaming", () => {
 			vi.restoreAllMocks();
 		}
 	});
+
+	it("projects narration-channel thinking blocks as text while streaming and after completion without altering wire history", () => {
+		const thinkingSig = Buffer.from(
+			"\x08\x04\x12\x18\x0a\x10\x08$\x18\x028\x01B\x08thinking\x12\x04abcd",
+			"latin1",
+		).toString("base64");
+		const narrationSig = Buffer.from(
+			"\x08\x04\x12\x19\x0a\x11\x08$\x18\x028\x01B\x09narration\x12\x04efgh",
+			"latin1",
+		).toString("base64");
+		const transcript = new ApplicationTranscript(createApplicationState("s"));
+		const published: ApplicationEvent[] = [];
+		const p = provider(transcript, published);
+
+		p.start();
+		p.open("thinking");
+		p.delta(0, "Internal reasoning step.");
+		(p.partial.content[0] as Record<string, unknown>).thinkingSignature = thinkingSig;
+		transcript.message(
+			{
+				type: "message_update",
+				message: p.partial,
+				assistantMessageEvent: { type: "thinking_end", contentIndex: 0, partial: p.partial },
+			} as never,
+			(out: ApplicationEvent) => {
+				published.push(out);
+			},
+		);
+
+		// Second thinking block opens before its own signature arrives: immediately projected & streamed as text.
+		p.open("thinking");
+		p.delta(1, "20.4.0 is published ");
+		p.delta(1, "to npm as latest.");
+		const id = published[0].type === "message.started" ? published[0].message.id : "";
+		const streamingMsg = transcript.messages.get(id)!;
+		expect(streamingMsg.content?.map((b) => b.type)).toEqual(["thinking", "text"]);
+		expect(streamingMsg.content?.[1]).toMatchObject({ type: "text", text: "20.4.0 is published to npm as latest." });
+		const lastDelta = published.findLast((e) => e.type === "message.delta");
+		expect(lastDelta).toMatchObject({ type: "message.delta", delta: "to npm as latest." });
+
+		// Settle with B\x09narration signature; raw wire block stays type="thinking".
+		(p.partial.content[1] as Record<string, unknown>).thinkingSignature = narrationSig;
+		transcript.message({ type: "message_end", message: p.partial } as never, (out: ApplicationEvent) => {
+			published.push(out);
+		});
+		const settled = transcript.messages.get(id)!;
+		expect(settled.content?.map((b) => b.type)).toEqual(["thinking", "text"]);
+		expect(settled.content?.[1]).toMatchObject({ type: "text", text: "20.4.0 is published to npm as latest." });
+		expect(p.partial.content[1].type).toBe("thinking");
+	});
 });

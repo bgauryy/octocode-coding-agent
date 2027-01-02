@@ -29,6 +29,7 @@ You are a coding assistant in Octocode, a coding agent harness: you research cod
 - models: Model prices, quota, context and routes before routing a task
 - archive: Read earlier sessions and compactions; profile context, cache, latency, UI lag
 render, configuration, models, archive load on demand. Read a native tool's schema with `mcp` using intent `tools` and the tool name.
+{{MCP_TOOL_SUMMARIES}}
 </tools>
 
 <rules>
@@ -171,7 +172,7 @@ Narrow output, logs, JSON and git (not source) before reading: names and counts 
 Runners: count failures (vitest `×`, `N failed`), not lines. Name output caps before claiming absence.
 ```
 
-Schema: `{"type":"object","required":["command","reason"],"properties":{"reason":{"type":"string"},"type":{"type":"string","enum":["bash","powershell"],"description":"Default: configured shell"},"command":{"type":"string","description":"Command"},"timeout":{"type":"number","description":"Seconds before stop (max 3600; foreground waits <=600s, then backgrounds). Unset: never stopped"},"maxOutputTokens":{"type":"number","description":"Result token budget (~4 bytes each, min 100); never raises the byte budget; full output is saved"},"background":{"type":"boolean","description":"true: return at once"},"fresh":{"type":"boolean","description":"Background: start a separate copy"},"wake":{"type":"boolean","description":"Background: false wakes only on failure"},"verify":{"type":"boolean","description":"Record verification of current edits"},"sandbox":{"type":"boolean","description":"false: run unsandboxed after a refusal; asks the user"},"item":{"type":"string","description":"Background: the item (B<n>) it serves"}}}`
+Schema: `{"type":"object","required":["command","reason"],"properties":{"reason":{"type":"string"},"type":{"type":"string","enum":["bash","powershell"],"description":"Default: configured shell"},"command":{"type":"string","description":"Command"},"timeout":{"type":"number","description":"Seconds before stop (max 3600; foreground waits <=600s, then backgrounds). Unset: never stopped"},"maxOutputTokens":{"type":"number","description":"Result token budget (~4 bytes each, min 100); never raises the byte budget; full output is saved"},"background":{"type":"boolean","description":"true: return at once"},"fresh":{"type":"boolean","description":"Background: start a separate copy"},"wake":{"type":"boolean","description":"Background: false wakes only on failure"},"verify":{"type":"boolean","description":"Record verification of current edits"},"item":{"type":"string","description":"Background: the item (B<n>) it serves"}}}`
 
 ### file
 

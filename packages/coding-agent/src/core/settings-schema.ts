@@ -1,6 +1,5 @@
 import { type Static, Type } from "typebox";
 import { BashSettingsProperties } from "./settings-schema/bash.ts";
-import { SandboxSettingsProperties } from "./settings-schema/sandbox.ts";
 import { CachePreferenceProperties } from "./cache-preferences-schema.ts";
 import { OptimizePromptsSchema } from "./settings-schema/prompt-optimization.ts";
 import { LeanPromptSchema } from "./settings-schema/lean-prompt.ts";
@@ -107,7 +106,6 @@ export const SettingsSchema = Type.Object(
 			Type.String({ description: "Prefix prepended to every bash command, for example to enable shell aliases." }),
 		),
 		...BashSettingsProperties,
-		...SandboxSettingsProperties,
 		externalAgents: Type.Optional(
 			Type.Boolean({
 				description:

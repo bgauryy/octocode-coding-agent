@@ -1,10 +1,10 @@
 import { isUnderPath } from "@octocodeai/octocode-common/paths";
-import { getNativeSkillsDir, getOctocodeSkillsDir } from "../../config.ts";
+import { getNativeSkillsDir, getOctocodeSkillsDirs } from "../../config.ts";
 
 /**
  * Where a skill comes from, as agents and users see it:
  * - `core`: shipped inside Octocode itself (`native/skills/`), part of how the agent works;
- * - `octocode`: the public Octocode skill collection of the installed research CLI (resource source `builtin`);
+ * - `octocode`: the public Octocode skill collection of the installed research CLI and graph packages (resource source `builtin`);
  * - `workspace`: the project's own skills (scope `project`: `.octocode/skills/`, `.agents/skills/`, `.claude/skills/`, ...);
  * - `global`: everything else (the user's folders, other tools' user folders, packages, settings, `--skill`).
  */
@@ -13,10 +13,10 @@ export type SkillCategory = "core" | "octocode" | "workspace" | "global";
 /** Display and catalog order: Octocode's own skills first, then the project's, then the user's. */
 export const SKILL_CATEGORIES: readonly SkillCategory[] = ["core", "octocode", "workspace", "global"];
 
-let roots: { core: string; octocode: string | undefined } | undefined;
+let roots: { core: string; octocode: readonly string[] } | undefined;
 
-function categoryRoots(): { core: string; octocode: string | undefined } {
-	roots ??= { core: getNativeSkillsDir(), octocode: getOctocodeSkillsDir() };
+function categoryRoots(): { core: string; octocode: readonly string[] } {
+	roots ??= { core: getNativeSkillsDir(), octocode: getOctocodeSkillsDirs() };
 	return roots;
 }
 
@@ -29,7 +29,7 @@ export function skillCategory(skill: {
 	if (isUnderPath(skill.filePath, core)) return "core";
 	// Built-in features share the `builtin` source but have no file (`<builtin:id>`); a builtin file is a collection skill.
 	const collectionFile = skill.sourceInfo?.source === "builtin" && !skill.filePath.startsWith("<builtin:");
-	if (collectionFile || (octocode && isUnderPath(skill.filePath, octocode))) return "octocode";
+	if (collectionFile || octocode.some((dir) => isUnderPath(skill.filePath, dir))) return "octocode";
 	return skill.sourceInfo?.scope === "project" ? "workspace" : "global";
 }
 

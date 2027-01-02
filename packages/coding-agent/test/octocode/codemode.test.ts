@@ -2,22 +2,20 @@ import { execFile } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { promisify } from "node:util";
-import { findOnPath } from "@octocodeai/octocode-common/find-on-path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../../src/config.ts";
 import { CodemodeExecutors, executorEnv, quickjsWasmPath } from "../../src/octocode/native/tools/codemode/pool.ts";
 import { executorMessage, hostMessage } from "../../src/octocode/native/tools/codemode/protocol.ts";
 import { workspaceFiles } from "../../src/octocode/native/tools/codemode/reader.ts";
 import { capWasmMemory } from "../../src/octocode/native/tools/codemode/wasm-memory-cap.ts";
-import * as sandbox from "../../src/octocode/permission/sandbox/opt-in.ts";
-import { executorSandboxLaunch, setOptInSandboxSession } from "../../src/octocode/permission/sandbox/opt-in.ts";
+import * as sandbox from "../../src/octocode/native/tools/codemode/executor-sandbox.ts";
 import { tmp } from "./helpers.ts";
 
 /** Where the sandbox runs for real: macOS, or Linux with bubblewrap installed; other hosts skip those tests. */
-const sandboxHost =
-	process.platform === "darwin" || (process.platform === "linux" && findOnPath("bwrap") !== undefined);
+const sandboxHost = sandbox.executorSandboxAvailable();
 const wasm = quickjsWasmPath();
 
 const saved = { HOME: process.env.HOME, agentDir: process.env[ENV_AGENT_DIR] };
@@ -32,7 +30,6 @@ beforeEach(() => {
 	fs.writeFileSync(path.join(home, ".ssh", "id_ed25519"), "fake-ssh-key");
 	fs.writeFileSync(path.join(home, "notes.txt"), "home-canary");
 	fs.writeFileSync(path.join(workspace, "data.json"), JSON.stringify({ items: [3, 4, 5] }));
-	setOptInSandboxSession(() => "workspace", undefined);
 });
 afterEach(() => {
 	if (saved.HOME === undefined) delete process.env.HOME;
@@ -43,17 +40,12 @@ afterEach(() => {
 
 describe("executor startup failure", () => {
 	it.each(["sandbox", "spawn"])("wakes queued jobs when %s fails before ready", async (kind) => {
-		const release = vi.fn();
-		const launch = vi.spyOn(sandbox, "executorSandboxLaunch");
-		if (kind === "sandbox") launch.mockRejectedValue(new Error("sandbox unavailable"));
-		else
-			launch.mockResolvedValue({
-				file: path.join(workspace, "missing-executable"),
-				args: [],
-				env: {},
-				release,
-				denials: async () => [],
+		const launch = vi.spyOn(sandbox, "executorLaunch");
+		if (kind === "sandbox")
+			launch.mockImplementation(() => {
+				throw new Error("sandbox unavailable");
 			});
+		else launch.mockReturnValue({ file: path.join(workspace, "missing-executable"), args: [] });
 		const pool = new CodemodeExecutors(workspace, path.join(workspace, "unused.wasm"));
 		try {
 			const results = await Promise.allSettled(
@@ -64,7 +56,6 @@ describe("executor startup failure", () => {
 			expect(results.every((result) => result.status === "rejected")).toBe(true);
 			expect(launch).toHaveBeenCalledTimes(8);
 			await vi.waitFor(() => expect(pool.size()).toBe(0));
-			expect(release).toHaveBeenCalledTimes(kind === "spawn" ? 8 : 0);
 		} finally {
 			pool.close();
 			launch.mockRestore();
@@ -83,13 +74,9 @@ it("recovers from a nested tool's non-JSON answer and observes a warm executor's
 		});
 		send({type:"ready"});
 	`;
-	const launch = vi.spyOn(sandbox, "executorSandboxLaunch").mockResolvedValue({
-		file: process.execPath,
-		args: ["-e", protocol],
-		env: {},
-		release: vi.fn(),
-		denials: async () => [],
-	});
+	const launch = vi
+		.spyOn(sandbox, "executorLaunch")
+		.mockReturnValue({ file: process.execPath, args: ["-e", protocol] });
 	const pool = new CodemodeExecutors(workspace, path.join(workspace, "unused.wasm"));
 	const run = (code: string) =>
 		pool.run({ code, tools: ["test"], timeoutMs: 5000 }, async () => ({ ok: true, value: 1n }));
@@ -165,13 +152,11 @@ describe("codemode's workspace reads", () => {
 });
 
 describe("the codemode executor's environment", () => {
-	it("holds PATH, the sandbox's own variables and the module path, nothing of the host's", () => {
+	it("holds PATH and the module path, nothing else of the host's", () => {
 		process.env.OPENAI_API_KEY = "sk-planted";
 		try {
-			const env = executorEnv({ SANDBOX_VAR: "1" }, "/x/quickjs.wasm");
-			expect(Object.keys(env).sort()).toEqual(
-				["NODE_DISABLE_COMPILE_CACHE", "OCTOCODE_CODEMODE_WASM", "PATH", "SANDBOX_VAR"].sort(),
-			);
+			const env = executorEnv("/x/quickjs.wasm");
+			expect(Object.keys(env).sort()).toEqual(["NODE_DISABLE_COMPILE_CACHE", "OCTOCODE_CODEMODE_WASM", "PATH"]);
 		} finally {
 			delete process.env.OPENAI_API_KEY;
 		}
@@ -181,44 +166,66 @@ describe("the codemode executor's environment", () => {
 const run = promisify(execFile);
 
 describe.skipIf(!sandboxHost)("the codemode executor's sandbox", () => {
-	const probe = async (command: string): Promise<string> => {
-		const launch = await executorSandboxLaunch(command, workspace, [path.dirname(wasm!)]);
-		try {
-			const { stdout } = await run(launch.file, launch.args, { env: { PATH: process.env.PATH, ...launch.env } });
-			return stdout.trim();
-		} catch (error) {
-			return `failed: ${((error as { stdout?: string }).stdout ?? "").trim()}`;
-		} finally {
-			launch.release();
-		}
+	/** Runs `code` in Node as the executor runs, with `readable` open; `attempt(name, action)` prints whether it worked. */
+	const probe = async (code: string, readable = [path.dirname(wasm!)]): Promise<string[]> => {
+		const script = `const fs = require("node:fs");
+			const attempt = (name, action) => { try { action(); console.log(name + "=done"); } catch { console.log(name + "=refused"); } };
+			${code}`;
+		const launch = sandbox.executorLaunch([process.execPath, "-e", script], workspace, readable);
+		const { stdout } = await run(launch.file, launch.args, { cwd: "/", env: { PATH: process.env.PATH } });
+		return stdout.trim().split("\n");
 	};
+	const read = (name: string, file: string) => `attempt("${name}", () => fs.readFileSync(${JSON.stringify(file)}));`;
+	const write = (name: string, file: string) =>
+		`attempt("${name}", () => fs.writeFileSync(${JSON.stringify(file)}, "x"));`;
 
-	it("closes credentials, the home folder and the workspace to reads, and writes everywhere", async () => {
-		const reads = await probe(
-			[
-				`cat "${path.join(home, ".ssh", "id_ed25519")}" >/dev/null 2>&1 && echo ssh=read || echo ssh=refused`,
-				`cat "${path.join(home, "notes.txt")}" >/dev/null 2>&1 && echo home=read || echo home=refused`,
-				`cat "${path.join(workspace, "data.json")}" >/dev/null 2>&1 && echo workspace=read || echo workspace=refused`,
-				`touch "${path.join(workspace, "w")}" 2>/dev/null && echo write=done || echo write=refused`,
-				`touch /tmp/octocode-codemode-probe 2>/dev/null && echo tmp=done || echo tmp=refused`,
-			].join("; "),
-		);
-		expect(reads.split("\n")).toEqual([
-			"ssh=refused",
-			"home=refused",
-			"workspace=refused",
-			"write=refused",
-			"tmp=refused",
-		]);
+	it("reads its own files, and closes the home folder, the workspace and every write", async () => {
+		expect(
+			await probe(
+				[
+					read("own", wasm!),
+					read("ssh", path.join(home, ".ssh", "id_ed25519")),
+					read("home", path.join(home, "notes.txt")),
+					read("workspace", path.join(workspace, "data.json")),
+					write("write", path.join(workspace, "w")),
+					write("tmp", "/tmp/octocode-codemode-probe"),
+				].join("\n"),
+			),
+		).toEqual(["own=done", "ssh=refused", "home=refused", "workspace=refused", "write=refused", "tmp=refused"]);
+		expect(fs.existsSync(path.join(workspace, "w"))).toBe(false);
 	});
 
-	it("refuses a public host: nothing in the session answers for it", async () => {
-		const server = http.createServer((_request, response) => response.end("ok"));
+	it("opens a readable folder inside the home folder, never a credential path inside that", async () => {
+		expect(
+			await probe(
+				[
+					read("home", path.join(home, "notes.txt")),
+					read("ssh", path.join(home, ".ssh", "id_ed25519")),
+					write("write", path.join(home, "w")),
+				].join("\n"),
+				[home],
+			),
+		).toEqual(["home=done", "ssh=refused", "write=refused"]);
+	});
+
+	it("starts no other program and reaches no server, not even on this machine", async () => {
+		let reached = 0;
+		const server = http.createServer((_request, response) => {
+			reached++;
+			response.end("ok");
+		});
 		await once(server.listen(0, "127.0.0.1"), "listening");
+		const { port } = server.address() as AddressInfo;
 		try {
-			const out = await probe(`curl -s -o /dev/null -m 5 -w "%{http_code}" https://example.com/ || echo " refused"`);
-			expect(out).not.toMatch(/^200/);
+			expect((await fetch(`http://127.0.0.1:${port}/`)).status).toBe(200);
+			const out = await probe(`
+				if (process.platform === "darwin")
+					attempt("spawn", () => { const { error } = require("node:child_process").spawnSync("/bin/echo"); if (error) throw error; });
+				fetch("http://127.0.0.1:${port}/").then(() => console.log("connect=done"), () => console.log("connect=refused"));`);
+			expect(out).toEqual([...(process.platform === "darwin" ? ["spawn=refused"] : []), "connect=refused"]);
+			expect(reached).toBe(1);
 		} finally {
+			server.closeAllConnections();
 			server.close();
 		}
 	});

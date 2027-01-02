@@ -19,8 +19,7 @@ import { foldName } from "./fold-name.ts";
  * Cursor and Agents project config): a change there outlives the session, so it asks like an outside change.
  * `.octocode/` is not here as a whole: only its entries in `LOADED_BY_LATER_SESSIONS` and `.octocode/agent/`'s in
  * `loadedFromAgentDir` ask; scratch (`.octocode/agent/tmp/`) and report folders (`.octocode/agent/<topic>/`) run unasked.
- * Each list keeps the spelling its loader opens, which the sandbox's `protectedPaths` uses as is; `runsLater` compares
- * them folded (`foldName`).
+ * Each list keeps the spelling its loader opens; `runsLater` compares them folded (`foldName`).
  */
 export const RUNS_LATER_AT_ROOT = [".git", ".pi", ".claude", ".codex", ".cursor", ".agents"];
 /**

@@ -178,3 +178,12 @@ export function learn(
 		);
 	});
 }
+
+/** All-data purge: drops every pacing row and hint of the tables that exist; returns how many rows went. */
+export function clear(db: DatabaseSync): number {
+	let removed = 0;
+	for (const table of ["provider_pacing", "provider_pacing_hints"])
+		if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name = ?").get(table))
+			removed += Number(db.prepare(`DELETE FROM ${table}`).run().changes);
+	return removed;
+}

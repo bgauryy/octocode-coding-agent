@@ -134,8 +134,6 @@ pub struct ShellModeFacts {
     pub cwd: String,
     /// `os.homedir()`.
     pub home: String,
-    /// An operating-system sandbox wraps shell commands, so a command run outside it asks in every mode but `bypass`.
-    pub command_sandbox: bool,
     /// The workspace root (`workspaceRoot(cwd)`), canonical; absent when the folder has no checkout of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
@@ -170,9 +168,9 @@ pub struct ShellPlace {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ShellDetail {
-    /// `shell`, `shell.destructive` or `shell.unsandboxed`.
+    /// `shell` or `shell.destructive`.
     pub action: String,
-    /// The command is destructive (the action is `shell.unsandboxed` with this set: both ask).
+    /// The command is destructive.
     pub destructive: bool,
     /// Classes the command adds (`shell.catastrophic`, `shell.publish`), and its targets (`file.outside`, `read.outside`)
     /// after the source policy's allowances.

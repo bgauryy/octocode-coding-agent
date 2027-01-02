@@ -47,6 +47,9 @@ describe("stdio launch configuration", () => {
 			defaultActive: false,
 		});
 	});
+	it.each([true, false])("refuses a server entry that sets sandbox: %s, never starting it without one", (sandbox) => {
+		expect(validateMcpServerConfig("python", { command: "python3", sandbox })).toContain("sandbox is not supported");
+	});
 	it("launches a binary with only its configured environment when inheritance is disabled", async () => {
 		vi.stubEnv("OCTOCODE_TEST_PARENT_SECRET", "must-not-leak");
 		const script = `console.log(JSON.stringify({jsonrpc:"2.0",method:"test/environment",params:{inherited:process.env.OCTOCODE_TEST_PARENT_SECRET??null,explicit:process.env.EXPLICIT_VALUE}}));setInterval(()=>{},1000);`;

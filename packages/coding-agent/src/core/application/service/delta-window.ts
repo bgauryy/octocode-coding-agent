@@ -39,7 +39,7 @@ class AppendRun {
 	frame(parse: (line: string) => ApplicationFrame): ApplicationFrame {
 		if (this.last === this.first) return parse(this.first.line);
 		const fromSequence = this.first.sequence;
-		if (this.replaced) return { ...parse(this.last.line), fromSequence } as ApplicationFrame;
+		if (this.replaced) return cacheApplicationFrame({ ...parse(this.last.line), fromSequence } as ApplicationFrame);
 		const template = parse(this.first.line);
 		const { event } = template as Extract<ApplicationFrame, { type: "event" }>;
 		// The last append names the asset of the whole text, which the joined frame shows.

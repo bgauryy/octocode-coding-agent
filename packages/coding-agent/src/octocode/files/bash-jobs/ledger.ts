@@ -33,7 +33,6 @@ function normalizeCommand(command: string): string {
 
 /** Settings that change the meaning or permissions of the command, never the foreground display settings. */
 export interface JobExecution extends Pick<ShellSettings, "type" | "shellPath" | "commandPrefix"> {
-	unsandboxed?: boolean;
 	unchecked?: boolean;
 }
 
@@ -49,7 +48,6 @@ function joinKey(workspaceId: string, cwd: string, command: string, execution: J
 			type,
 			execution.shellPath,
 			execution.commandPrefix,
-			execution.unsandboxed ?? false,
 			execution.unchecked ?? false,
 		]),
 	);

@@ -81,7 +81,7 @@ describe("default servers", () => {
 		const presets = builtinPresets({});
 		const roles = resolveToolRoles(presets.map(({ name, config }) => ({ name, config: config!, scope: "default" })));
 		expect(roles.research?.server).toBe("octocode");
-		for (const name of ["octocode", "freellama"]) {
+		for (const name of ["octocode", "graph", "freellama"]) {
 			const config = builtinPreset(name, {}).config;
 			expect(config && "install" in config && config.install?.version, name).toBeTruthy();
 		}

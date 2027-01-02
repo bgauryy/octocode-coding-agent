@@ -66,7 +66,6 @@ flowchart LR
 | Plan mode          | `/plan`: read-only tools until a revision is approved                                             | [Planning](../packages/coding-agent/docs/tools.md#planning-mode)                    |
 | Project trust      | `/trust` decides whether a folder's configuration loads                                           | [Project trust](../packages/coding-agent/docs/permissions.md#project-trust)         |
 | Security review    | Third-party hooks, MCP servers, skills stay off until approved (`/security`)                      | [Security review](../packages/coding-agent/docs/permissions.md#security-review)     |
-| Sandbox            | Optional OS sandbox for shell commands                                                            | [Sandbox](../packages/coding-agent/docs/sandbox.md)                                 |
 
 ## Tools
 

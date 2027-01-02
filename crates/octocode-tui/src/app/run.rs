@@ -74,6 +74,20 @@ pub async fn run(args: Args) -> Result<i32> {
         None => None,
     };
     let mut store = Store::new();
+    store.session.meta.settings.reduced_motion = [
+        "OCTOCODE_REDUCE_MOTION",
+        "OCTOCODE_REDUCED_MOTION",
+        "REDUCE_MOTION",
+        "NO_MOTION",
+        "CI",
+    ]
+    .iter()
+    .any(|name| {
+        std::env::var(name).is_ok_and(|value| {
+            let trimmed = value.trim();
+            trimmed == "1" || trimmed.eq_ignore_ascii_case("true")
+        })
+    });
     store.app.demo = args.demo;
     store.app.inline = args.inline;
     store.app.pre_session = args.pre_session;

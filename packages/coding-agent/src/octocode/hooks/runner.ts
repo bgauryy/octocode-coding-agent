@@ -20,7 +20,6 @@ import type { HookEvent, HookProtocol } from "./catalog.ts";
 import { unsupportedOutput } from "./profiles.ts";
 import { asRecord, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { runCommandHook } from "./command.ts";
-import { runSandboxedCommandHook } from "./sandboxed.ts";
 import { getShellEnv } from "../../utils/shell.ts";
 
 /** Context a hook may add to the conversation, as in the native host. */
@@ -58,7 +57,6 @@ export function runHook(
 			: {}),
 	};
 	if (hook.type === "http") return runHttpHook(hook, input, environment, signal);
-	if (hook.sandbox) return runSandboxedCommandHook(hook, input, cwd, environment, signal);
 	return runCommandHook(hook, input, cwd, environment, signal);
 }
 

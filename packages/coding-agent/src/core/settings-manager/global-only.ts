@@ -2,12 +2,11 @@
  * Keys (a key and everything under it) the runtime reads from the global settings file only, so a project or per-run
  * value would do nothing: the configuration reports the global value and refuses those scopes. Each widens what a
  * session may run, spend or reach, or holds a choice made once for every project. Their readers open the global file
- * themselves (`permission/sandbox/apply.ts`, `files/bash-env.ts`, `storage/retention.ts`, `api/enabled.ts`…), and
+ * themselves (`files/bash-env.ts`, `storage/retention.ts`, `api/enabled.ts`…), and
  * `merge.ts` drops a project `security`; a project file that sets any gets one warning naming them (`globalOnlyKeysIn`).
  * A key a project may only turn off (`remote.autoStart`, `terminal.suggestions.model`) is not listed.
  */
 export const GLOBAL_ONLY_SETTINGS: readonly string[] = [
-	"sandbox",
 	"bash.inheritProviderKeys",
 	"terminal.nextSteps",
 	"security",

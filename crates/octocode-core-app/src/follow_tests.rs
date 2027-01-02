@@ -107,3 +107,91 @@ fn a_tool_call_stream_shows_less_than_every_delta_and_a_slim_one_shows_nothing()
     assert!(tool_call_frames(false) < 40);
     assert_eq!(tool_call_frames(true), 0);
 }
+
+#[test]
+fn narration_channel_thinking_blocks_project_and_stream_as_text() {
+    let mut projection = Projection::with_clock("s", "e0", || 0);
+    projection.listen(true);
+    projection.connect(None);
+
+    // Base64 of "\x08\x04\x12\x18\x0a\x10\x08$\x18\x028\x01B\x08thinking\x12\x04abcd"
+    let thinking_sig = "CAQSGCoQCCQYAjgBQgh0aGlua2luZxIEYWJjZA==";
+    // Base64 of "\x08\x04\x12\x19\x0a\x11\x08$\x18\x028\x01B\x09narration\x12\x04efgh"
+    let narration_sig = "CAQSGQoRCCQYAjgBQgluYXJyYXRpb24SBGVmZ2g=";
+
+    let start = json!({
+        "type": "message_start",
+        "message": {
+            "role": "assistant",
+            "timestamp": 7,
+            "content": [{ "type": "thinking", "thinking": "Internal plan", "thinkingSignature": thinking_sig }]
+        }
+    });
+    projection.receive(&start).unwrap();
+
+    // Open second thinking block (narration channel before signature arrives).
+    let open_narration = json!({
+        "type": "message_update",
+        "message": {
+            "role": "assistant",
+            "timestamp": 7,
+            "content": [
+                { "type": "thinking", "thinking": "Internal plan", "thinkingSignature": thinking_sig },
+                { "type": "thinking", "thinking": "" }
+            ]
+        },
+        "assistantMessageEvent": { "type": "thinking_start", "contentIndex": 1 }
+    });
+    projection.receive(&open_narration).unwrap();
+
+    let delta_event = json!({
+        "type": "message_update",
+        "message": {
+            "role": "assistant",
+            "timestamp": 7,
+            "content": [
+                { "type": "thinking", "thinking": "Internal plan", "thinkingSignature": thinking_sig },
+                { "type": "thinking", "thinking": "User-facing answer." }
+            ]
+        },
+        "assistantMessageEvent": { "type": "thinking_delta", "contentIndex": 1, "delta": "User-facing answer." }
+    });
+    let out = projection.receive(&delta_event).unwrap();
+    let delta = out
+        .events
+        .iter()
+        .find(|e| e["type"] == "message.delta")
+        .unwrap();
+    assert_eq!(delta["delta"], json!("User-facing answer."));
+    assert_eq!(delta["content"][0]["type"], json!("thinking"));
+    assert_eq!(delta["content"][1]["type"], json!("text"));
+    assert_eq!(delta["content"][1]["text"], json!("User-facing answer."));
+
+    let settled = json!({
+        "type": "message_end",
+        "message": {
+            "role": "assistant",
+            "timestamp": 7,
+            "stopReason": "stop",
+            "content": [
+                { "type": "thinking", "thinking": "Internal plan", "thinkingSignature": thinking_sig },
+                { "type": "thinking", "thinking": "User-facing answer.", "thinkingSignature": narration_sig }
+            ]
+        }
+    });
+    let end_out = projection.receive(&settled).unwrap();
+    let completed = end_out
+        .events
+        .iter()
+        .find(|e| e["type"] == "message.completed")
+        .unwrap();
+    assert_eq!(
+        completed["message"]["content"][0]["type"],
+        json!("thinking")
+    );
+    assert_eq!(completed["message"]["content"][1]["type"], json!("text"));
+    assert_eq!(
+        completed["message"]["content"][1]["text"],
+        json!("User-facing answer.")
+    );
+}

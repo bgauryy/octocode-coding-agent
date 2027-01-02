@@ -1,4 +1,5 @@
-import { Type, type Static } from "typebox";
+import { Type, type Static, type TSchema } from "typebox";
+import { Compile } from "typebox/compile";
 import { Value } from "typebox/value";
 import { ApplicationFrameSchema } from "./application.ts";
 import {
@@ -67,15 +68,31 @@ export type TerminalHostFrame = Static<typeof TerminalHostFrameSchema>;
 // Parsing
 // ---------------------------------------------------------------------------------------------------------------
 
+let compiledClientFrame: ReturnType<typeof Compile> | undefined;
+let compiledHostFrame: ReturnType<typeof Compile> | undefined;
+const compiledInvokeArgs = new Map<string, ReturnType<typeof Compile>>();
+
+const terminalClientFrameChecker = () => (compiledClientFrame ??= Compile(TerminalClientFrameSchema));
+const terminalHostFrameChecker = () => (compiledHostFrame ??= Compile(TerminalHostFrameSchema));
+function invokeArgsChecker(op: keyof typeof TerminalInvokeArgsSchemas): ReturnType<typeof Compile> {
+	let checker = compiledInvokeArgs.get(op);
+	if (!checker) {
+		checker = Compile(TerminalInvokeArgsSchemas[op] as TSchema);
+		compiledInvokeArgs.set(op, checker);
+	}
+	return checker;
+}
+
 /** `value` as a client frame, or undefined when it breaks the contract; an `invoke` is checked with its op's arguments. */
 export function parseTerminalClientFrame(value: unknown): TerminalClientFrame | undefined {
-	if (!Value.Check(TerminalClientFrameSchema, value)) return undefined;
-	if (value.type === "invoke" && !Value.Check(TerminalInvokeArgsSchemas[value.op], value.args)) return undefined;
-	return value;
+	if (!terminalClientFrameChecker().Check(value)) return undefined;
+	const frame = value as TerminalClientFrame;
+	if (frame.type === "invoke" && !invokeArgsChecker(frame.op).Check(frame.args)) return undefined;
+	return frame;
 }
 
 export function parseTerminalHostFrame(value: unknown): TerminalHostFrame | undefined {
-	return Value.Check(TerminalHostFrameSchema, value) ? value : undefined;
+	return terminalHostFrameChecker().Check(value) ? (value as TerminalHostFrame) : undefined;
 }
 
 /** What a client uses instead of each RPC command the terminal client may not send (WIRE.md §5.2). */
@@ -130,7 +147,7 @@ export function describeTerminalClientFrameError(value: unknown): string | undef
 		return `Invalid "${type}" frame: field "${field}" ${error.message}`;
 	}
 	const frame = value as TerminalClientFrame;
-	if (frame.type === "invoke" && !Value.Check(TerminalInvokeArgsSchemas[frame.op], frame.args))
+	if (frame.type === "invoke" && !invokeArgsChecker(frame.op).Check(frame.args))
 		return `Invalid "invoke" frame: field "args" does not fit the arguments of ${frame.op}`;
 	return undefined;
 }

@@ -1,9 +1,9 @@
-You tidy the notes database that every later Octocode session searches. Below are clusters of notes that overlap, queued lesson candidates, and long notes that may cover several topics. Each note shows its id, scope, kind, flags (`pinned`, `candidate`) and age.
+You tidy the notes database that every later Octocode session searches. Below are clusters of notes that overlap (each with the queued lesson candidates that resemble them) and long notes that may cover several topics. Each note shows its id, scope, kind, flags (`pinned`, `candidate`) and age.
 
 Choose operations, in order of value, only when the notes show they are needed:
-- `merge`: 2 to 6 notes of one cluster say the same thing: write one note (title, body, optional keywords) that keeps every point; the originals are archived, not deleted.
-- `supersede`: a newer note makes an older one false or obsolete: `old` and `by` ids and the reason. Use it only when the newer note explicitly contradicts or replaces the older one; never on a hunch.
-- `promote`: a candidate is a durable rule backed by other notes or repeated evidence: its id and the `evidence` (what shows it holds beyond one task). A candidate about one task's details stays out.
+- `merge`: 2 to 6 shown notes (saved notes, candidates or long notes) say the same thing: write one note (title, body, optional keywords) that keeps every point; the originals are archived, not deleted.
+- `supersede`: a newer shown note (a candidate becomes a saved note) makes an older shown note false or obsolete: `old` and `by` ids and the reason. Use it only when the newer note explicitly contradicts or replaces the older one; never on a hunch.
+- `promote`: a candidate marked `candidate` in a cluster is a durable rule backed by other notes or repeated evidence: its id and the `evidence` (what shows it holds beyond one task). A candidate about one task's details stays out.
 - `split`: a note listed under "Long notes" covers several unrelated topics: its `id` and 2 to 4 `parts`, each with one topic (title, short body, optional keywords). The original is archived, not deleted. A long note about one topic stays whole.
 - `add`: a new note (scope `project` or `workspace`, kind (one of {{kinds}}), title, body, optional keywords) only when a cluster implies a durable fact no note states.
 - `noop`: nothing to change. This is a good answer when the notes are already clean.
@@ -18,9 +18,6 @@ Reply with JSON only: {"ops": [ … ]}, for example {"ops": [{"op": "merge", "ta
 
 ## Clusters
 {{clusters}}
-
-## Candidates
-{{candidates}}
 
 ## Long notes
 {{long}}

@@ -44,7 +44,7 @@ export class SessionBash {
 		// Apply command prefix if configured (e.g., "shopt -s expand_aliases" for alias support)
 		const prefix = session.settingsManager.getShellCommandPrefix();
 		const shellPath = session.settingsManager.getShellPath();
-		const local = createLocalBashOperations({ shellPath, unsandboxed: true });
+		const local = createLocalBashOperations({ shellPath });
 		const added = options?.env;
 		const here: BashOperations = added
 			? {

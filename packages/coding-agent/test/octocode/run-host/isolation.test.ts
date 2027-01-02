@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { AGENT_ROLE_ENV } from "../../../src/octocode/team/store/env.ts";
 import { currentToolRoles } from "../../../../mcp/src/api.ts";
@@ -11,13 +10,7 @@ import { createEnvScope, currentRunEnv } from "../../../src/octocode/shared/scop
 import { outsideRunEnv } from "../../../src/octocode/subagents/run-host/outside-run.ts";
 import { createChildHost } from "../../../src/octocode/subagents/run-host/child.ts";
 import { RunHostUnsupported } from "../../../src/octocode/subagents/run-host/unsupported.ts";
-import { currentOptInSandboxSession, setOptInSandboxSession } from "../../../src/octocode/permission/sandbox/opt-in.ts";
 import { nativeFeatureSet } from "../../helpers/native-features.ts";
-import {
-	activeCommandSandbox,
-	createCommandSandboxScope,
-	setCommandSandbox,
-} from "../../../src/utils/command-sandbox.ts";
 import { prepareChild, type PreparedChild } from "../agent-context/capture.ts";
 import { outputDir } from "../../../src/octocode/shared/home.ts";
 import { childHost, idleBinding } from "./harness.ts";
@@ -97,72 +90,6 @@ describe("process-wide state a child session keeps per run", () => {
 			prepared.cleanup();
 		}
 	}, 60_000);
-
-	it("the parent's opt-in sandbox policy source and prompts survive a child's session start", async () => {
-		const parentMode = () => "manual" as const;
-		const parentPrompts = { ask: async () => true } as never;
-		setOptInSandboxSession(parentMode, parentPrompts);
-		const prepared = await prepareChild("implementer", "implementer");
-		setOptInSandboxSession(parentMode, parentPrompts);
-		const child = await childHost(prepared);
-		try {
-			const own = child.host.inRun(() => currentOptInSandboxSession());
-			expect(own).toBeDefined();
-			expect(own?.mode).not.toBe(parentMode);
-			const kept = currentOptInSandboxSession();
-			expect(kept?.mode).toBe(parentMode);
-			expect(kept?.prompts).toBe(parentPrompts);
-		} finally {
-			await child.host.dispose();
-			prepared.cleanup();
-		}
-	}, 60_000);
-
-	it("two children with different sandbox settings each get their own command sandbox, and the parent's is unchanged", async () => {
-		const sandboxed = await prepareChild("implementer", "implementer");
-		const plain = await prepareChild("implementer", "implementer", undefined, { id: "child-plain" });
-		const parentSandbox = { allowsUnsandboxed: false, wrap: async () => undefined };
-		setCommandSandbox(parentSandbox);
-		try {
-			fs.writeFileSync(path.join(sandboxed.fx.agentDir, "settings.json"), JSON.stringify({ sandbox: { mode: "on" } }));
-			// Both start while the other lives: the process holds one sandbox, each run holds its own.
-			const [on, off] = await Promise.all([childHost(sandboxed), childHost(plain)]);
-			try {
-				const own = on.host.inRun(() => activeCommandSandbox());
-				expect(own).toBeDefined();
-				expect(own).not.toBe(parentSandbox);
-				// The child that set sandbox.mode off runs unsandboxed even though the process is sandboxed.
-				expect(off.host.inRun(() => activeCommandSandbox())).toBeUndefined();
-				// The parent's own did not move, inside or outside any scope's reach.
-				expect(activeCommandSandbox()).toBe(parentSandbox);
-				// A later change by one run reaches no other.
-				on.host.inRun(() => setCommandSandbox(undefined));
-				expect(on.host.inRun(() => activeCommandSandbox())).toBeUndefined();
-				expect(activeCommandSandbox()).toBe(parentSandbox);
-			} finally {
-				await on.host.dispose();
-				await off.host.dispose();
-			}
-		} finally {
-			setCommandSandbox(undefined);
-			sandboxed.cleanup();
-			plain.cleanup();
-		}
-	}, 90_000);
-
-	it("a scope that has not chosen a command sandbox follows the process's, never none", () => {
-		const parentSandbox = { allowsUnsandboxed: true, wrap: async () => undefined };
-		setCommandSandbox(parentSandbox);
-		try {
-			const scope = createCommandSandboxScope();
-			expect(scope.run(() => activeCommandSandbox())).toBe(parentSandbox);
-			scope.run(() => setCommandSandbox(undefined));
-			expect(scope.run(() => activeCommandSandbox())).toBeUndefined();
-			expect(activeCommandSandbox()).toBe(parentSandbox);
-		} finally {
-			setCommandSandbox(undefined);
-		}
-	});
 });
 
 describe("the environment of a run", () => {

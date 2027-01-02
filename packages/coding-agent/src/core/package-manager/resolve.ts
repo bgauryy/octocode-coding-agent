@@ -98,7 +98,8 @@ export async function resolvePackages(
 			);
 	};
 	const { builtinSkillsDir, builtinPromptsDir } = host;
-	if (builtinSkillsDir) addBuiltins("skills", builtinSkillsDir, collectionSkillFiles(builtinSkillsDir));
+	const skillDirs = typeof builtinSkillsDir === "string" ? [builtinSkillsDir] : [...(builtinSkillsDir ?? [])];
+	for (const dir of skillDirs) addBuiltins("skills", dir, collectionSkillFiles(dir));
 	if (builtinPromptsDir) addBuiltins("prompts", builtinPromptsDir, collectAutoPromptEntries(builtinPromptsDir));
 
 	return toResolvedPaths(accumulator);

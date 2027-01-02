@@ -1,6 +1,6 @@
 # Permissions
 
-Octocode decides, for every action an agent takes, whether to allow it, ask you, or refuse. This is a guard against mistakes, not an operating-system sandbox: modes never change the process's filesystem or network privileges. The optional [shell sandbox](sandbox.md) (`sandbox.mode`, off by default) adds one around the agent's shell commands.
+Octocode decides, for every action an agent takes, whether to allow it, ask you, or refuse. This is a guard against mistakes, not an operating-system sandbox: modes never change the process's filesystem or network privileges.
 
 ```mermaid
 flowchart LR
@@ -231,18 +231,6 @@ A read of another coding agent's credential store asks in `full` too. This is a 
 | Gemini CLI                                        | the `~/.gemini` folder and `~/.gemini/oauth_creds.json`                                                |
 
 At startup, a loose-permission or in-git-work-tree warning also covers each `auth.json` the session loads and a `models.json` with a literal key. Shell commands start without the provider keys of built-in providers, Amazon Bedrock's bearer token (`AWS_BEARER_TOKEN_BEDROCK`), `OPENAI_CUSTOM_HEADERS` and the variables a custom provider's `apiKey` names in `models.json`; `bash.inheritProviderKeys` keeps them.
-
-### Shell sandbox read denials
-
-While the shell sandbox is on (`sandbox.mode`), a sandboxed command cannot read these, in any permission mode and for read-only subagents too:
-
-| Denied                                                          | Where it comes from                                                                            |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `auth.json`, `mcp-auth.json`, and a `models.json` holding a key | the agent directory (`OCTOCODE_CODING_AGENT_DIR`), the Octocode home and Pi's fallback folders |
-| `web/`, `api/` and `child-credentials/`                         | the Octocode home: session and daemon tokens, subagent handoffs                                |
-| `.ssh`, `.aws`, `.gnupg` and their contents                     | your home folder (`HOME`)                                                                      |
-
-On macOS the read fails inside the command and the result names the refused path; on Linux a denied folder looks empty and a denied file is missing, with no error and no note ([sandbox reads](sandbox.md#reads)). A command that really needs one (for example `git push` over SSH) runs outside the sandbox only through the usual `shell.unsandboxed` approval: the agent retries it with `sandbox: false` and you are asked. With the sandbox off, or in `bypass` mode with `sandbox.mode` at `auto`, this list does not apply.
 
 ## Subagent permission asks
 

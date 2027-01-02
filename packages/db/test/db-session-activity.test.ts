@@ -2,10 +2,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ACTIVITY_TONES } from "@octocodeai/octocode-contracts";
 import { closeSharedAgentDb, DbWriter, openDatabase, sessions } from "../src/api.ts";
-import { loadSqlite } from "../src/sqlite.ts";
 import { tmp } from "./helpers.ts";
-
-const { DatabaseSync } = loadSqlite();
 
 const locations = () => {
 	const dir = tmp();
@@ -87,27 +84,6 @@ describe("a session's activity light in the agent database", () => {
 			expect(() => sessions.setActivity(agent.db, "s1", 41, "busy" as never)).toThrow(/CHECK constraint/);
 		} finally {
 			agent.close();
-		}
-	});
-
-	it("is added to a version-10 file made before the column, once, when the file is opened", () => {
-		const where = locations();
-		openDatabase(where).close();
-		const raw = new DatabaseSync(where.file);
-		raw.exec(
-			"ALTER TABLE sessions DROP COLUMN activity_by; ALTER TABLE sessions DROP COLUMN activity; PRAGMA user_version=10",
-		);
-		raw.prepare("INSERT INTO sessions (id, pid) VALUES ('old', 7)").run();
-		raw.close();
-		const first = openDatabase(where);
-		const second = openDatabase(where);
-		try {
-			expect(sessions.byId(first.db, "old")).toMatchObject({ pid: 7, activity: null });
-			sessions.setActivity(second.db, "old", 7, "working");
-			expect(sessions.byId(first.db, "old")?.activity).toBe("working");
-		} finally {
-			first.close();
-			second.close();
 		}
 	});
 

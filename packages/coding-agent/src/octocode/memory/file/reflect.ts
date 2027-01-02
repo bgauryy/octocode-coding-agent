@@ -154,6 +154,12 @@ export function registerMemoryReflection(api: FeatureSetup, options: MemoryRefle
 		signal?: AbortSignal,
 	) => {
 		try {
+			// The database pass first: the file pass drops the candidates it reads, and a promotion needs them.
+			await consolidateDatabase(
+				ctx,
+				{ api, store: options.store(ctx), env, small: modelFor(ctx), timeoutMs, ...(signal ? { signal } : {}) },
+				trigger,
+			);
 			await consolidateDue(
 				ctx,
 				{
@@ -168,11 +174,6 @@ export function registerMemoryReflection(api: FeatureSetup, options: MemoryRefle
 					timeoutMs,
 					...(signal ? { signal } : {}),
 				},
-				trigger,
-			);
-			await consolidateDatabase(
-				ctx,
-				{ api, store: options.store(ctx), env, small: modelFor(ctx), timeoutMs, ...(signal ? { signal } : {}) },
 				trigger,
 			);
 		} catch (error) {

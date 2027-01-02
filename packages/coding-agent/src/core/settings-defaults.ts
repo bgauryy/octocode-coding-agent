@@ -9,9 +9,6 @@ import { RUNTIME_DEFAULTS } from "./settings-schema/runtime.ts";
 export const FALLBACK_ON_CLASSES = ["usage", "credential", "model", "outage", "rate-limit"] as const;
 export type FallbackOnClass = (typeof FALLBACK_ON_CLASSES)[number];
 
-/** `sandbox.mode`: never, in every permission mode but `bypass`, or always. */
-export type SandboxMode = "off" | "auto" | "on";
-
 /** Tokens kept free for the reply when compacting or summarizing a branch. */
 export const DEFAULT_RESERVE_TOKENS = 16384;
 
@@ -55,7 +52,7 @@ export const SETTINGS_DEFAULTS = {
 		maxUsageWaitMs: 0,
 	},
 	toolExecution: { earlyStart: false },
-	hideThinkingBlock: false,
+	hideThinkingBlock: true,
 	showCacheMissNotices: false,
 	quietStartup: false,
 	/** How file references open: `auto` picks the IDE or GUI editor, `editor` the prompt editor, else a command. */
@@ -71,7 +68,6 @@ export const SETTINGS_DEFAULTS = {
 		deliberateMaxSeconds: 600,
 		longCommandPatterns: [] as string[],
 	},
-	sandbox: { mode: "off" as SandboxMode, allowUnsandboxed: true },
 	backlog: { qa: "important" as "important" | "all" | "off", compactOnDone: 0.5 },
 	team: { autoBindPeerStore: true, changeNotices: true, relatedChangeNotices: true },
 	subagents: {

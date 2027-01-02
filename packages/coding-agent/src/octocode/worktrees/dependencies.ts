@@ -103,7 +103,7 @@ async function ignoredDependencyFolders(source: string): Promise<string[]> {
  * `node_modules` folder Git ignores in `source` becomes a real folder at the same path in `destination`, holding one link
  * per package (`mirror`), with workspace links pointing into the worktree (`worktreeTarget`). The folder is real, not a
  * link, so a `node_modules/` ignore pattern (trailing slash) still ignores it and a cache written there stays in the
- * worktree; writes through a package link reach the source, where an isolated child's guard and sandbox refuse them.
+ * worktree; writes through a package link reach the source, where an isolated child's guard refuses them.
  * Never overwrites: an existing path, a folder the worktree lacks or one it does not ignore is skipped with a reason.
  */
 export async function linkDependencies(source: string, destination: string): Promise<DependencyLinks> {

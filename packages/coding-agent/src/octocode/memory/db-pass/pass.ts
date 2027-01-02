@@ -7,7 +7,7 @@ import { askSmallModel, MEMORY_PASS_TYPE, type SmallModel } from "../file/passes
 import type { MemoryFileRef } from "../../permission/memory-files.ts";
 import type { MemoryStore } from "../store.ts";
 import { applyDbOps } from "./apply.ts";
-import { parseDbOps } from "./ops.ts";
+import { parseDbReply } from "./ops.ts";
 import { archiveUnused, dbPassPrompt, isEmpty, select, shownOf } from "./select.ts";
 
 /**
@@ -103,7 +103,7 @@ export async function consolidateDatabase(
 			...(deps.signal ? { signal: deps.signal } : {}),
 		});
 		const failed = (error: string, spent: boolean, model?: string): DbPassOutcome => {
-			// A reply that was paid for counts as the day's pass; a failed call is tried again at the next trigger.
+			// A pass that applied something counts as the day's; a failed call or a reply with nothing usable is tried again at the next trigger.
 			finished = spent;
 			const text = `Memory database consolidation: ${error}; ${archived.length > 0 ? `${archived.join("; ")}; other notes unchanged` : "notes unchanged"}.`;
 			if (!deps.signal?.aborted) record({ ...(model ? { model } : {}), error, applied: archived }, text);
@@ -119,10 +119,12 @@ export async function consolidateDatabase(
 			};
 		if ("error" in reply) return failed(`the model call failed (${reply.error})`, false);
 		let ops;
+		let refused: string[];
 		try {
-			ops = parseDbOps(reply.text, shownOf(selection));
+			({ ops, refused } = parseDbReply(reply.text, shownOf(selection)));
 		} catch (problem) {
-			return failed(`the model's reply was refused (${(problem as Error).message})`, true, reply.model);
+			// Nothing was applied, so the day's pass is not spent: the next trigger asks again.
+			return failed(`the model's reply was refused (${(problem as Error).message})`, false, reply.model);
 		}
 		let result;
 		try {
@@ -132,6 +134,7 @@ export async function consolidateDatabase(
 			throw problem;
 		}
 		finished = true;
+		result.skipped.unshift(...refused.map((problem) => `refused ${problem}`));
 		const parts = [
 			...archived,
 			...result.applied,

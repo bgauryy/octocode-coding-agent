@@ -251,7 +251,6 @@ fn shell_mode_facts(case: &Case) -> octocode_core_contracts::gate::ShellModeFact
         grants: Vec::new(),
         cwd: facts.cwd.clone(),
         home: home.to_string_lossy().into_owned(),
-        command_sandbox: false,
         workspace: Some(workspace_text.clone()),
         own_worktree: None,
         octocode_home: octocode_home.clone(),

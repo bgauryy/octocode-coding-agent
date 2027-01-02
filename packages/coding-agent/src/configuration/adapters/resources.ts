@@ -1,4 +1,4 @@
-import { getNativePromptTemplatesDir, getOctocodeSkillsDir } from "../../config.ts";
+import { getNativePromptTemplatesDir, getOctocodeSkillsDirs } from "../../config.ts";
 import { DefaultPackageManager } from "../../core/package-manager.ts";
 import { ResourceSettings } from "../../core/package-manager/resource-settings.ts";
 import { buildGroups, type ResourceItem, type ResourceType } from "../../core/package-manager/resource-groups.ts";
@@ -41,7 +41,7 @@ async function resourceRows(ctx: ConfigContext): Promise<Row[]> {
 		cwd: ctx.cwd,
 		agentDir: ctx.agentDir,
 		settingsManager: ctx.settings,
-		builtinSkillsDir: getOctocodeSkillsDir(),
+		builtinSkillsDir: getOctocodeSkillsDirs(),
 		builtinPromptsDir: getNativePromptTemplatesDir(),
 	}).resolve(async () => "skip");
 	const items = buildGroups(resolved, ctx.agentDir).flatMap((group) =>

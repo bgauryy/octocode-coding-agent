@@ -107,17 +107,4 @@ describe("the coordination schema", () => {
 			agent.close();
 		}
 	});
-
-	it("gives a version-10 file the objects it lacks when it is upgraded", () => {
-		const file = current();
-		const raw = new DatabaseSync(file);
-		raw.exec("DROP TABLE item_handoffs; DROP INDEX agent_runs_parent_session; PRAGMA user_version=10");
-		raw.close();
-		open(file).close();
-		const names = read<{ n: number }>(
-			file,
-			"SELECT COUNT(*) AS n FROM sqlite_schema WHERE name IN ('item_handoffs', 'item_handoffs_by', 'agent_runs_parent_session')",
-		);
-		expect(names?.n).toBe(3);
-	});
 });

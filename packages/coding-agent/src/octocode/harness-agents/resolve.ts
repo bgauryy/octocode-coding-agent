@@ -1,7 +1,7 @@
 import os from "node:os";
 import { clipText } from "@octocodeai/octocode-common/clip";
 import type { ResolvedAgentSpec } from "@octocodeai/octocode-contracts/config";
-import { getNativeSkillsDir, getOctocodeSkillsDir } from "../../config.ts";
+import { getNativeSkillsDir, getOctocodeSkillsDirs } from "../../config.ts";
 import type { ConfigContext } from "../../configuration/types.ts";
 import { loadSkills } from "../../core/skills.ts";
 import { splitThinkingSuffix } from "../../core/model-reference.ts";
@@ -37,7 +37,7 @@ interface SkillFacts {
 
 /** Every skill the session could load (workspace, agent home, Octocode's own), by name. */
 function loadedSkills(ctx: ConfigContext): SkillFacts[] {
-	const dirs = [getNativeSkillsDir(), getOctocodeSkillsDir()].filter((dir): dir is string => Boolean(dir));
+	const dirs = [getNativeSkillsDir(), ...getOctocodeSkillsDirs()];
 	const { skills } = loadSkills({ cwd: ctx.cwd, agentDir: ctx.agentDir, skillPaths: dirs, includeDefaults: true });
 	return skills;
 }

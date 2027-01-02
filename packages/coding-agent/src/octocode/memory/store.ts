@@ -18,8 +18,8 @@ import { storedText } from "@octocodeai/octocode-common/sanitize";
 import { DAY_MS } from "../shared/util.ts";
 import { clearedByUser, DUPLICATE_CANDIDATES, duplicateIn, pickKeywords, repeats } from "./store-duplicates.ts";
 import { checkRevision, MemoryError, noMemory } from "./errors.ts";
-import { CANDIDATE_TAG, isRetired, RETIRED_TAG, retiredNote, RETIRED_NOTE } from "./file/candidate-tags.ts";
 import { extractTextFileAnchors, mergeAnchors } from "./anchors.ts";
+import { promoteMemory, restoreMemory, retireMemory } from "./store-lifecycle.ts";
 import { type Memory, type MemoryHit, type MemoryInput, refuseMemorySecrets, toMemory } from "./record.ts";
 import { canonicalSources, readableSources } from "./sources.ts";
 import { documentFrequencies, searchMemories } from "./search.ts";
@@ -297,64 +297,54 @@ export class MemoryStore {
 
 	/** Archives note `id`, never deleting: tagged retired, `why` (e.g. "superseded by M12") on its body; `get` still reads it. */
 	retire(id: number, why: string, now = Date.now()): Memory {
-		const current = this.get(id);
-		if (!current) throw noMemory(id);
-		if (isRetired(current)) return current;
-		memories.retag(this.db, id, {
-			keywords: `${current.keywords} ${RETIRED_TAG}`.trim(),
-			body: `${current.body}${retiredNote(why.replace(/\s+/g, " "), now)}`,
-			now: Math.max(now, current.updatedAt + 1),
-		});
-		return this.get(id)!;
+		return retireMemory(this.db, (target) => this.get(target), id, why, now);
 	}
 
 	/** Undoes `retire` exactly; a live note is returned as is. */
 	restore(id: number, now = Date.now()): Memory {
-		const current = this.get(id);
-		if (!current) throw noMemory(id);
-		if (!isRetired(current)) return current;
-		memories.retag(this.db, id, {
-			keywords: current.keywords
-				.split(/\s+/)
-				.filter((tag) => tag !== RETIRED_TAG)
-				.join(" "),
-			body: current.body.replace(RETIRED_NOTE, ""),
-			now: Math.max(now, current.updatedAt + 1),
-		});
-		return this.get(id)!;
+		return restoreMemory(this.db, (target) => this.get(target), id, now);
 	}
 
 	/** A queued candidate becomes a saved note: its tag goes, `evidence` joins its body. */
 	promote(id: number, evidence: string, now = Date.now()): Memory {
-		const current = this.get(id);
-		if (!current) throw noMemory(id);
-		memories.retag(this.db, id, {
-			keywords: current.keywords
-				.split(/\s+/)
-				.filter((tag) => tag !== CANDIDATE_TAG)
-				.join(" "),
-			body: `${current.body}\n\nPromoted: ${evidence}`.trim(),
-			now: Math.max(now, current.updatedAt + 1),
-		});
-		return this.get(id)!;
+		return promoteMemory(this.db, (target) => this.get(target), id, evidence, now);
 	}
 
-	/** Saves a note without the duplicate check (the merge of notes a pass retires). */
-	addMerged(input: MemoryInput & { title: string; author: string }, now = Date.now()): Memory {
+	/**
+	 * Saves a note without the duplicate check (the merge of notes a pass retires). `sources`: anchors of the notes it
+	 * replaces, which it keeps along with the files its own text names.
+	 */
+	addMerged(
+		input: MemoryInput & { title: string; author: string },
+		now = Date.now(),
+		sources: readonly string[] = [],
+	): Memory {
 		refuseMemorySecrets(input);
+		const title = storedText(input.title);
+		if (!title) throw new MemoryError("A new memory needs a title.");
+		const body = storedText(input.body);
 		const scope = input.scope ?? "project";
-		const id = memories.insert(this.db, {
-			...this.storageScope(scope),
-			kind: input.kind ?? "fact",
-			title: storedText(input.title),
-			body: storedText(input.body),
-			keywords: this.withKeywords(storedText(input.keywords), storedText(input.title), storedText(input.body)),
-			pinned: false,
-			author: input.author,
-			sourceSession: null,
-			now,
+		const textAnchors = this.cwd ? extractTextFileAnchors(`${title}\n${body}`, this.cwd) : [];
+		const anchors = mergeAnchors(sources, textAnchors);
+		return this.agentDb.transaction(() => {
+			const id = memories.insert(this.db, {
+				...this.storageScope(scope),
+				kind: input.kind ?? "fact",
+				title,
+				body,
+				keywords: this.withKeywords(storedText(input.keywords), title, body),
+				pinned: false,
+				author: input.author,
+				sourceSession: null,
+				now,
+			});
+			const memory = this.get(id)!;
+			if (anchors.length > 0) {
+				memorySources.addPending(this.db, id, memory.updatedAt, anchors, now);
+				memorySources.finalize(this.db, id, memory.updatedAt);
+			}
+			return memory;
 		});
-		return this.get(id)!;
 	}
 
 	delete(id: number, expectedRevision?: number): Memory {

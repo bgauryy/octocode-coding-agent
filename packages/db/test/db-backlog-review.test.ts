@@ -30,52 +30,26 @@ const columns = (file: string): string[] => {
 	}
 };
 
-const header = (file: string) => {
-	const db = new DatabaseSync(file, { readOnly: true });
-	try {
-		const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
-		const reader = (db.prepare("SELECT min_reader FROM schema_meta").get() as { min_reader: number }).min_reader;
-		return { version, reader };
-	} finally {
-		db.close();
-	}
-};
-
 const ADDED = ["size", "qa_started_at", "qa_round", "qa_verdict"];
-
-/** A file of `kind` whose backlog table predates the review and size columns, holding one item. */
-function olderFile(kind: FileKind): string {
-	const file = path.join(tmp(), "older.db");
-	const agent = open(file, kind);
-	agent.db.exec(`INSERT INTO workspaces (id, name, root, binding) VALUES ('repo', 'demo', '/demo', 'b');
-		INSERT INTO backlog (workspace_id, seq, title, state, created_by, created_at, updated_at)
-			VALUES ('repo', 1, 'old row', 'ongoing', 'user', 1, 1);`);
-	for (const column of ADDED) agent.db.exec(`ALTER TABLE backlog DROP COLUMN ${column}`);
-	agent.close();
-	return file;
-}
 
 describe("the backlog review and size columns", () => {
 	it.each([
 		["machine", COORDINATION_FILE],
 		["workspace", WORKSPACE_FILE],
-	] as const)(
-		"are added to an older %s file at open, add-only: same version and oldest reader, rows kept",
-		(_name, kind) => {
-			const file = olderFile(kind);
-			const before = header(file);
-			expect(columns(file)).not.toContain("qa_started_at");
-			const agent = open(file, kind);
-			try {
-				expect(columns(file)).toEqual(expect.arrayContaining(ADDED));
-				expect(header(file)).toEqual(before);
-				const row = agent.db.prepare("SELECT title, state, version, size, qa_started_at FROM backlog").get();
-				expect(row).toEqual({ title: "old row", state: "ongoing", version: 1, size: null, qa_started_at: null });
-			} finally {
-				agent.close();
-			}
-		},
-	);
+	] as const)("a new %s file has them, null on a new row", (_name, kind) => {
+		const file = path.join(tmp(), "new.db");
+		const agent = open(file, kind);
+		try {
+			expect(columns(file)).toEqual(expect.arrayContaining(ADDED));
+			agent.db.exec(`INSERT INTO workspaces (id, name, root, binding) VALUES ('repo', 'demo', '/demo', 'b');
+				INSERT INTO backlog (workspace_id, seq, title, state, created_by, created_at, updated_at)
+					VALUES ('repo', 1, 'row', 'ongoing', 'user', 1, 1);`);
+			const row = agent.db.prepare("SELECT size, qa_started_at, qa_round, qa_verdict FROM backlog").get();
+			expect(row).toEqual({ size: null, qa_started_at: null, qa_round: null, qa_verdict: null });
+		} finally {
+			agent.close();
+		}
+	});
 
 	it("refuses a size other than quick", () => {
 		const agent = open(path.join(tmp(), "size.db"));

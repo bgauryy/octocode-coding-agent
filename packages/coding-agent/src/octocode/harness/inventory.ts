@@ -11,7 +11,7 @@ import { DefaultPackageManager } from "../../core/package-manager.ts";
 import { buildGroups } from "../../core/package-manager/resource-groups.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
 import type { Settings } from "../../core/settings-schema.ts";
-import { getOctocodeSkillsDir } from "../../config.ts";
+import { getOctocodeSkillsDirs } from "../../config.ts";
 import { collectionSkillDetail, coreSkillItems } from "../../core/extensibility/core-skill-items.ts";
 import { hostInstalledPlugins } from "../../core/extensibility/host-plugins.ts";
 import { markLosingSkills } from "./skill-duplicates.ts";
@@ -202,7 +202,7 @@ async function resourceItems(
 		cwd,
 		agentDir,
 		settingsManager: manager,
-		builtinSkillsDir: getOctocodeSkillsDir(),
+		builtinSkillsDir: getOctocodeSkillsDirs(),
 	}).resolve(async () => "skip");
 	const skills = buildGroups(resolved, agentDir).flatMap((group) =>
 		group.subgroups
@@ -247,7 +247,7 @@ export async function buildInventory(options: {
 		projectTrusted: options.projectTrusted,
 		...(options.home ? { home: options.home } : {}),
 		...(options.settings.toggles ? { toggles: options.settings.toggles } : {}),
-		builtinSkillsDir: getOctocodeSkillsDir(),
+		builtinSkillsDir: getOctocodeSkillsDirs(),
 	});
 	const statuses = harnessStatuses(input);
 	const rows = [

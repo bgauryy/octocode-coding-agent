@@ -119,48 +119,45 @@ describe("settings entries", () => {
 	});
 
 	it("reports a global-only key's global value and notes that the project value is ignored", async () => {
-		write(globalSettingsFile(sandbox), JSON.stringify({ sandbox: { mode: "on" } }));
-		write(
-			projectSettingsFile(sandbox),
-			JSON.stringify({ sandbox: { mode: "off" }, bash: { inheritProviderKeys: true } }),
-		);
+		write(globalSettingsFile(sandbox), JSON.stringify({ cacheWarming: "idle" }));
+		write(projectSettingsFile(sandbox), JSON.stringify({ cacheWarming: "off", bash: { inheritProviderKeys: true } }));
 		const catalog = configuration(sandbox);
-		expect(await catalog.get("sandbox.mode")).toMatchObject({
-			value: "on",
+		expect(await catalog.get("cacheWarming")).toMatchObject({
+			value: "idle",
 			setBy: "global",
-			scopes: { global: "on", project: "off" },
+			scopes: { global: "idle", project: "off" },
 			detail: expect.stringMatching(/global settings only.*project value "off" is ignored/),
 		});
 		expect(await catalog.get("bash.inheritProviderKeys")).toMatchObject({ value: false, setBy: "default" });
-		expect((await catalog.get("sandbox.allowUnsandboxed"))?.detail).toMatch(/global settings only/);
-		const text = (await runConfigWords(catalog, ["get", "sandbox.mode"], "/settings")).lines.join("\n");
-		expect(text).toContain("value: on (set by global");
+		expect((await catalog.get("retention.days"))?.detail).toMatch(/global settings only/);
+		const text = (await runConfigWords(catalog, ["get", "cacheWarming"], "/settings")).lines.join("\n");
+		expect(text).toContain("value: idle (set by global");
 		expect(text).toContain('the project value "off" is ignored');
 	});
 
 	it("refuses --local and a per-run value for a global-only key with the reason, and still unsets a project value", async () => {
-		write(projectSettingsFile(sandbox), JSON.stringify({ sandbox: { mode: "off" } }));
+		write(projectSettingsFile(sandbox), JSON.stringify({ cacheWarming: "off" }));
 		const catalog = configuration(sandbox);
 		for (const op of [
-			{ verb: "set", id: "sandbox.mode", value: "off", scope: "project" },
+			{ verb: "set", id: "cacheWarming", value: "off", scope: "project" },
 			{ verb: "enable", id: "bash.inheritProviderKeys", scope: "project" },
-			{ verb: "set", id: "sandbox.mode", value: "on", scope: "run" },
+			{ verb: "set", id: "cacheWarming", value: "idle", scope: "run" },
 			{ verb: "set", id: "retention.days", value: "1", scope: "project" },
 		] as const)
 			expect(await catalog.apply(op)).toMatchObject({
 				status: "refused",
 				reason: expect.stringContaining("read from the global settings only"),
 			});
-		expect(readJson(projectSettingsFile(sandbox))).toEqual({ sandbox: { mode: "off" } });
-		const local = await runConfigWords(catalog, ["set", "sandbox.mode", "off", "--local"], "/settings");
+		expect(readJson(projectSettingsFile(sandbox))).toEqual({ cacheWarming: "off" });
+		const local = await runConfigWords(catalog, ["set", "cacheWarming", "off", "--local"], "/settings");
 		expect(local).toMatchObject({ ok: false });
-		expect(local.lines[0]).toMatch(/^Refused set sandbox\.mode: .*project value would do nothing/);
-		expect(await catalog.apply({ verb: "unset", id: "sandbox.mode", scope: "project" })).toMatchObject({
+		expect(local.lines[0]).toMatch(/^Refused set cacheWarming: .*project value would do nothing/);
+		expect(await catalog.apply({ verb: "unset", id: "cacheWarming", scope: "project" })).toMatchObject({
 			status: "applied",
 		});
 		expect(readJson(projectSettingsFile(sandbox))).toEqual({});
-		expect((await catalog.apply({ verb: "set", id: "sandbox.mode", value: "auto" })).status).toBe("applied");
-		expect(readJson(globalSettingsFile(sandbox))?.sandbox).toEqual({ mode: "auto" });
+		expect((await catalog.apply({ verb: "set", id: "cacheWarming", value: "off" })).status).toBe("applied");
+		expect(readJson(globalSettingsFile(sandbox))?.cacheWarming).toBe("off");
 	});
 
 	it("names only settings keys as global-only", () => {
@@ -170,7 +167,7 @@ describe("settings entries", () => {
 				keys.some((key) => key === root || key.startsWith(`${root}.`)),
 				root,
 			).toBe(true);
-		expect(globalOnlyRoot("sandbox.mode")).toBe("sandbox");
+		expect(globalOnlyRoot("retention.days")).toBe("retention");
 		expect(globalOnlyRoot("bash.spillMaxBytes")).toBeUndefined();
 	});
 

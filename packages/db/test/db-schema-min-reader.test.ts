@@ -3,7 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { type AgentDb, openDatabase } from "../src/db.ts";
-import { COORDINATION_MIGRATIONS } from "../src/schema-migrations.ts";
 import { AgentDbError, COORDINATION_FILE, type FileKind } from "../src/schema.ts";
 import { loadSqlite } from "../src/sqlite.ts";
 import { tmp } from "./helpers.ts";
@@ -67,9 +66,8 @@ describe("the oldest-compatible-reader stamp", () => {
 		expect(hash(file)).toBe(before);
 	});
 
-	it("refuses a newer file stamped above this build, naming the stamp, the backup and the isolation variables (V2)", () => {
+	it("refuses a newer file stamped above this build, naming the stamp and the isolation variables (V2)", () => {
 		const file = newer(COORDINATION_FILE.version + 2, COORDINATION_FILE.version + 1);
-		fs.writeFileSync(`${file}.v11.bak`, "copy");
 		const before = hash(file);
 		let error: unknown;
 		try {
@@ -80,50 +78,19 @@ describe("the oldest-compatible-reader stamp", () => {
 		expect(error).toBeInstanceOf(AgentDbError);
 		const message = (error as Error).message;
 		expect(message).toContain(`version ${COORDINATION_FILE.version + 2}`);
-		expect(message).toContain(`${file}.v11.bak`);
 		expect(message).toMatch(/OCTOCODE_HOME.*OCTOCODE_AGENT_DB/);
 		expect(hash(file)).toBe(before);
 	});
 
-	it("refuses a newer file without a stamp and names no backup when none exists", () => {
+	it("refuses a newer file without a stamp", () => {
 		const file = newer(COORDINATION_FILE.version + 1, undefined);
-		expect(() => open(file)).toThrow(/newer than this Octocode's(?!.*copy taken)/);
+		expect(() => open(file)).toThrow(/newer than this Octocode's/);
 	});
 
-	it("stamps an older file after a non-breaking upgrade at its from-version, and a legacy current file once", () => {
-		const old = fresh();
-		sql(old, "DROP TABLE schema_meta; PRAGMA user_version=10");
-		open(old).close();
-		expect(stamp(old)).toBe(10);
+	it("stamps a current file that carries no stamp once", () => {
 		const legacy = fresh();
 		sql(legacy, "DROP TABLE schema_meta");
 		open(legacy).close();
 		expect(stamp(legacy)).toBe(10);
-	});
-
-	it("raises the stamp to the target of a breaking step and never lowers it", () => {
-		const breaking: FileKind = {
-			...COORDINATION_FILE,
-			version: 13,
-			optionalStep: undefined,
-			migrations: [...COORDINATION_MIGRATIONS, { from: 12, breaking: true, run: () => {} }],
-		};
-		const file = fresh();
-		open(file, breaking).close();
-		expect(stamp(file)).toBe(13);
-		const kept: FileKind = {
-			...breaking,
-			version: 14,
-			migrations: [...breaking.migrations!, { from: 13, breaking: false, run: () => {} }],
-		};
-		open(file, kept).close();
-		expect(stamp(file)).toBe(13);
-	});
-
-	it("pins every migration's breaking flag", () => {
-		expect(COORDINATION_MIGRATIONS.map((step) => [step.from, step.breaking])).toEqual([
-			[10, false],
-			[11, false],
-		]);
 	});
 });

@@ -71,7 +71,7 @@ async function rejectCleanFilters(repo: string, signal?: AbortSignal): Promise<v
 
 /**
  * Saving a worktree compares and stages what the child changed, which runs the clean filter of a changed file (Git LFS,
- * for one) outside the child's sandbox. It refuses instead, before `git status` or `git add`, so the worktree is kept as
+ * for one) with the parent's rights. It refuses instead, before `git status` or `git add`, so the worktree is kept as
  * the child left it. Files without a filter attribute (the usual case) cost one attribute lookup. Otherwise the
  * modified and untracked files are listed with every filter in play emptied and not required (`-c filter.<name>.clean=`), so that
  * listing, which hashes a file whose size is unchanged, runs no configured command; a filtered file it names is refused.

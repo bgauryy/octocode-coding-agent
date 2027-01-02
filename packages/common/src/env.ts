@@ -52,6 +52,9 @@ export const MCP_BROWSER_ENV = "OCTOCODE_MCP_BROWSER";
 /** `0` keeps the built-in `desktop` MCP server (Cua Driver) unregistered for this process. */
 export const MCP_DESKTOP_ENV = "OCTOCODE_MCP_DESKTOP";
 
+/** `0` turns off the built-in `graph` MCP server (`@octocodeai/octocode-graph`) for this process. */
+export const MCP_GRAPH_ENV = "OCTOCODE_MCP_GRAPH";
+
 /**
  * Absolute path of the `cua-driver` executable the `desktop` MCP server starts (`~` stands for the home folder). Without it
  * the server looks for `cua-driver` on `PATH`; a value that is not an executable file leaves the server disabled and says so.

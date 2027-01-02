@@ -8,7 +8,6 @@ export const ACTION_CLASSES = [
 	"shell.destructive",
 	"shell.catastrophic",
 	"shell.publish",
-	"shell.unsandboxed",
 	"web",
 	"browser",
 	"browser.control",
@@ -16,7 +15,6 @@ export const ACTION_CLASSES = [
 	"desktop.control",
 	"desktop.sensitive",
 	"net.private",
-	"net.shell",
 	"upload.outside",
 	"mcp.read",
 	"mcp.write",
@@ -32,13 +30,9 @@ export type Rule = "allow" | "ask";
 /**
  * Per class: what manual, workspace and full do, how it reads in a message, `why` it asks (every prompt's reason line),
  * and `all`, the kind a session grant can cover ("Allow all shell commands for this session"). A class without a kind
- * asks on every call, unless it is `keyed`: then only its own target (one host, one exact command) can be allowed for
- * the session.
+ * asks on every call.
  */
-export const MATRIX: Record<
-	ActionClass,
-	{ rules: [Rule, Rule, Rule]; noun: string; why: string; all?: string; keyed?: true }
-> = {
+export const MATRIX: Record<ActionClass, { rules: [Rule, Rule, Rule]; noun: string; why: string; all?: string }> = {
 	"read.outside": {
 		rules: ["ask", "allow", "allow"],
 		noun: "reading outside the workspace",
@@ -79,12 +73,6 @@ export const MATRIX: Record<
 		noun: "publishing, or starting something that outlives the session",
 		why: "the command publishes, changes GitHub, adds a git remote or schedules something that keeps running after the session",
 	},
-	"shell.unsandboxed": {
-		rules: ["ask", "ask", "ask"],
-		noun: "running a command outside the sandbox",
-		why: "the command runs outside the operating-system sandbox, with all your rights; allowing shell commands never covers it",
-		keyed: true,
-	},
 	web: {
 		rules: ["ask", "allow", "allow"],
 		noun: "the web request",
@@ -123,12 +111,6 @@ export const MATRIX: Record<
 		noun: "opening a private or local address",
 		why: "the address is private or local, so it can reach internal services",
 		all: "private or local addresses",
-	},
-	"net.shell": {
-		rules: ["ask", "ask", "allow"],
-		noun: "a shell command's connection",
-		why: "a sandboxed shell command connects to a host nothing has allowed yet",
-		keyed: true,
 	},
 	"upload.outside": {
 		rules: ["ask", "ask", "allow"],

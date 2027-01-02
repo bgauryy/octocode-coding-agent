@@ -5,7 +5,6 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	closeSharedAgentDb,
-	DB_WRITER_QUEUE_LIMIT,
 	DbWriter,
 	DbWriterBusyError,
 	DbWriterCommandError,
@@ -18,6 +17,7 @@ import {
 	type DbWriterLocations,
 } from "../src/api.ts";
 import { getFileStamp } from "../../common/src/paths.ts";
+import { DB_WRITER_QUEUE_LIMIT } from "../src/writer/client.ts";
 import { INLINE_TRANSCRIPT_LIMIT } from "../src/writer/inline-limit.ts";
 import { tmp } from "./helpers.ts";
 

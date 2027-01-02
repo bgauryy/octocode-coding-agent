@@ -104,7 +104,7 @@ export const modeAllowing = (actions: readonly ActionClass[]): PermissionMode | 
 
 /** Asks that a session grant may never answer: their content differs every time, or the hint says it destroys data. */
 export const UNGRANTABLE: ReadonlySet<ActionClass> = new Set(
-	ACTION_CLASSES.filter((action) => kindOf(action) === undefined && !MATRIX[action].keyed),
+	ACTION_CLASSES.filter((action) => kindOf(action) === undefined),
 );
 
 /** Classes a profile's `permissions:` front matter may declare: what its child needs and the mode would otherwise ask about. */

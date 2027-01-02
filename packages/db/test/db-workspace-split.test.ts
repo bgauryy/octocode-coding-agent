@@ -14,17 +14,17 @@ import {
 	minReaderOf,
 	openMachine,
 	rows,
-	version11,
+	version12,
 	where,
 	DatabaseSync,
 } from "./split-fixture.ts";
 
 /** A build at schema 11, from before workspace files. */
-const older: FileKind = { ...COORDINATION_FILE, version: 11, minReader: 10, migrations: [], optionalStep: undefined };
+const older: FileKind = { ...COORDINATION_FILE, version: 11, minReader: 10, optionalStep: undefined };
 
 describe("splitting the machine file into workspace files", () => {
 	it("moves each repository's rows into its own file, keeping ids, and leaves machine-wide rows", () => {
-		const file = version11();
+		const file = version12();
 		const before = counts(file);
 		const ids = rows<{ id: number; workspace_id: string }>(
 			file,
@@ -60,14 +60,13 @@ describe("splitting the machine file into workspace files", () => {
 			{ id: "solo", db_key: "solo" },
 			{ id: "wt", db_key: "main" },
 		]);
-		// The backups hold every row as it was before the upgrade and before the split.
-		expect(counts(`${file}.v11.bak`)).toEqual(before);
+		// The backup holds every row as it was before the split.
 		expect(counts(splitBackupPath(file))).toEqual(before);
 		expect(minReaderOf(file)).toBe(13);
 	});
 
 	it("continues new ids above the machine file's, and a second open changes nothing", () => {
-		const file = version11();
+		const file = version12();
 		const top = rows<{ seq: number }>(file, "SELECT seq FROM sqlite_sequence WHERE name = 'backlog_audits'")[0].seq;
 		openMachine(file).close();
 		const repo = path.join(dirOf(file), "main.db");
@@ -84,7 +83,7 @@ describe("splitting the machine file into workspace files", () => {
 	});
 
 	it("leaves the machine file whole and no workspace file when a split is interrupted, and splits at the next open", () => {
-		const file = version11();
+		const file = version12();
 		const before = counts(file);
 		const machine = openDatabase(where(file));
 		expect(needsSplit(machine.db)).toBe(true);
@@ -114,7 +113,7 @@ describe("splitting the machine file into workspace files", () => {
 	});
 
 	it("is refused by a build older than the split, and a workspace file is refused for another key", () => {
-		const file = version11();
+		const file = version12();
 		openMachine(file).close();
 		expect(() => openDatabase(where(file), older)).toThrow(/only schema 13 or newer can read it/);
 		const repo = path.join(dirOf(file), "main.db");
@@ -142,7 +141,7 @@ describe("splitting the machine file into workspace files", () => {
 	});
 
 	it("splits a file stamped min_reader 12 by an earlier build when it has no split marker", () => {
-		const file = version11();
+		const file = version12();
 		const before = counts(file);
 		// As the real file was left: upgraded to 12, stamped min_reader 12, and marked pending, with every row still in it.
 		openDatabase(where(file)).close();
@@ -169,7 +168,7 @@ describe("splitting the machine file into workspace files", () => {
 	});
 
 	it("leaves an upgraded file readable by older builds while no host names the workspace folder", () => {
-		const file = version11();
+		const file = version12();
 		const before = counts(file);
 		openDatabase(where(file)).close();
 		expect(minReaderOf(file)).toBe(10);

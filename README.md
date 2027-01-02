@@ -22,12 +22,12 @@ octocode
 
 ### How to run
 
-| Where you are | Command | Notes |
-| --- | --- | --- |
-| Anywhere (global npm install) | `octocode` (or `octocode-api`) | Installed by `npm install -g @octocodeai/octocode-agent` |
-| Repository root (built checkout) | `./start.sh` (rebuild with `./install.sh`) | `./install.sh` builds Rust + TypeScript and links `~/.local/bin/octocode` |
-| `packages/coding-agent` (built package) | `npm start` (or `npm start -- --help`) | Runs the built bundle (`dist/bundle/cli.js`) and hands off to the Rust TUI |
-| Repository root (TypeScript source) | `yarn start` | Runs directly from source; see [development](DEVELOPMENT.md#run-from-source) |
+| Where you are                           | Command                                    | Notes                                                                        |
+| --------------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------- |
+| Anywhere (global npm install)           | `octocode` (or `octocode-api`)             | Installed by `npm install -g @octocodeai/octocode-agent`                     |
+| Repository root (built checkout)        | `./start.sh` (rebuild with `./install.sh`) | `./install.sh` builds Rust + TypeScript and links `~/.local/bin/octocode`    |
+| `packages/coding-agent` (built package) | `npm start` (or `npm start -- --help`)     | Runs the built bundle (`dist/bundle/cli.js`) and hands off to the Rust TUI   |
+| Repository root (TypeScript source)     | `yarn start`                               | Runs directly from source; see [development](DEVELOPMENT.md#run-from-source) |
 
 1. Trust the folder when asked. Until you do, Octocode reads nothing from it.
 2. Connect a provider with `/providers`, then pick a model with `/model`.
@@ -63,7 +63,7 @@ Each session runs one event loop. Messages from you, subagents and other session
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Research            | Local code search with LSP, GitHub and package lookups, web pages                                                                       | [Native features](packages/coding-agent/docs/native-features.md)                                                                                   |
 | Editing             | Guarded `file` edits, patches, checkpoints and `/rewind`                                                                                | [File mutation](packages/coding-agent/docs/tools.md#file-mutation-guarantees)                                                                      |
-| Safety              | Permission modes and rules, folder trust, OS sandbox for the shell, security review of hooks, MCP servers and skills                    | [Permissions](packages/coding-agent/docs/permissions.md), [sandbox](packages/coding-agent/docs/sandbox.md)                                         |
+| Safety              | Permission modes and rules, folder trust, security review of hooks, MCP servers and skills                                              | [Permissions](packages/coding-agent/docs/permissions.md)                                                                                           |
 | Subagents and teams | Profiles (researcher, implementer, reviewer, browser, desktop, lean), team mail, path reservations, isolated worktrees, request budgets | [Agent communication](docs/AGENT_COMMUNICATION.md)                                                                                                 |
 | Work tracking       | Backlog with epics, dependencies and steps; scheduled tasks and notifications                                                           | [Native features](packages/coding-agent/docs/native-features.md)                                                                                   |
 | Memory              | Notes later sessions reuse; searchable archive of past sessions                                                                         | [Memory](packages/coding-agent/docs/memory.md)                                                                                                     |

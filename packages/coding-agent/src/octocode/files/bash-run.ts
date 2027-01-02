@@ -5,7 +5,6 @@ import { sharedClock } from "@octocodeai/octocode-common/clock";
 import { processLifetime } from "@octocodeai/octocode-common/process-lifetime";
 import type { BashOperations } from "../../core/tools/index.ts";
 import { clampTimeoutSeconds, resolveBashShell, spawnShell } from "../../utils/shell.ts";
-import { RefusalWatch, sandboxDenials } from "../../utils/command-sandbox.ts";
 import { groupAlive, groupMembers, KILL_GRACE_MS, killTree } from "../shared/process.ts";
 import { shellGroupRegistration } from "../shared/shell-groups.ts";
 import { recordForegroundGroup } from "./bash-groups.ts";
@@ -254,9 +253,8 @@ export function foregroundOperations(
 	{
 		watch,
 		stopAtDeadline = false,
-		unsandboxed = false,
 		stopOnMessage,
-	}: { watch?: PendingWatch; stopAtDeadline?: boolean; unsandboxed?: boolean; stopOnMessage?: () => void } = {},
+	}: { watch?: PendingWatch; stopAtDeadline?: boolean; stopOnMessage?: () => void } = {},
 ): BashOperations {
 	return {
 		exec: async (command, cwd, { onData, signal, timeout: requestedTimeout, env }) => {
@@ -269,7 +267,6 @@ export function foregroundOperations(
 				cwd,
 				registerGroup: shellGroupRegistration(),
 				env: nonInteractiveEnv(env ?? process.env),
-				unsandboxed,
 			});
 			const pid = child.pid;
 			if (pid) track(pid, command);
@@ -279,14 +276,12 @@ export function foregroundOperations(
 			let movedAfter: number | undefined;
 			const startedAt = Date.now();
 			const kept = handoff ? new KeptOutput() : undefined;
-			const refusal = new RefusalWatch();
 			const stop = () => {
 				killTree(pid, KILL_GRACE_MS, child);
 				waiter.stopped();
 			};
 			const read = (chunk: Buffer) => {
 				kept?.push(chunk);
-				refusal.push(chunk);
 				onData(chunk);
 			};
 			const waiter = waitForExit(child);
@@ -344,9 +339,6 @@ export function foregroundOperations(
 				const code = await waiter.done;
 				if (signal?.aborted) throw new Error("aborted");
 				if (timedOut) throw new Error(`timeout:${movedAfter ?? timeout}`);
-				// A failed command says what the sandbox refused it, so the cause is a path or host, not a bare EPERM.
-				const refused = code === 0 ? undefined : await sandboxDenials(child, { suspected: refusal.seen });
-				if (refused) onData(Buffer.from(`\n${refused}\n`));
 				onExit?.(child.signalCode);
 				if (pid) onGroup(pid);
 				// A signal-killed shell has no exit code: the shell convention keeps it from reading as success.

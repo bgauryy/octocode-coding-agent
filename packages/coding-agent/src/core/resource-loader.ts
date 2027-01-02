@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { getNativePromptTemplatesDir, getOctocodeSkillsDir } from "../config.ts";
+import { getNativePromptTemplatesDir, getOctocodeSkillsDirs } from "../config.ts";
 import type { Theme } from "../theme/theme.ts";
 import type { ResourceDiagnostic } from "./diagnostics.ts";
 
@@ -76,7 +76,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 			cwd: this.cwd,
 			agentDir: this.agentDir,
 			settingsManager: this.settingsManager,
-			builtinSkillsDir: nativeFeatures ? getOctocodeSkillsDir() : undefined,
+			builtinSkillsDir: nativeFeatures ? getOctocodeSkillsDirs() : undefined,
 			builtinPromptsDir: nativeFeatures ? getNativePromptTemplatesDir() : undefined,
 		});
 		this.disabledFeatures = new Set(options.disabledFeatures);

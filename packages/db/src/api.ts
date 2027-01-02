@@ -92,11 +92,9 @@ export {
 	prepareSharedDatabase,
 	sharedDatabase,
 } from "./db-shared.ts";
-export { WORKSPACE_TABLES } from "./schema-split.ts";
 export { isBusy, withoutWaiting } from "./sqlite.ts";
 export { transactionWhenReady } from "./transaction-ready.ts";
 export {
-	DB_WRITER_QUEUE_LIMIT,
 	DbWriter,
 	DbWriterBusyError,
 	DbWriterCommandError,
@@ -118,7 +116,6 @@ export type {
 } from "./writer/transcript-mirror.ts";
 export { AgentDbError } from "./schema.ts";
 export { splitEvidence } from "./backlog-evidence.ts";
-export { fileReport, type FileReport } from "./file-report.ts";
 export { USER_AUTHOR } from "./author.ts";
 export { allRows, num, type Row } from "./rows.ts";
 export { openReadOnlyDb } from "./sqlite.ts";

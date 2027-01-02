@@ -29,8 +29,8 @@ import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 export const DB_WRITER_QUEUE_LIMIT = 256;
 /** Worker restarts after a crash, per writer; past them the writer runs commands on the calling thread. */
 const MAX_RESTARTS = 3;
-/** Busy wait of a command run on the calling thread: the screen waits for it, so it stays as short as the old mirror's. */
-const INLINE_BUSY_MS = 100;
+/** Busy wait of a command run on the calling thread: none, as `beginImmediate` never blocks the main thread either. */
+const INLINE_BUSY_MS = 0;
 /** A worker that has not loaded by then never will: its commands run on the calling thread instead. */
 const READY_TIMEOUT_MS = 10_000;
 /** How long a process that ends on its own waits for unacknowledged commands before it stops its writers. */

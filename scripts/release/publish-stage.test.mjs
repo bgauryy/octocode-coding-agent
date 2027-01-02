@@ -49,9 +49,6 @@ const fitPackage = {
 	"dist/licenses/THIRD_PARTY_NOTICES.md": "# notices",
 	"docs/project/FEATURES.md": "# features",
 	"dist/native/darwin/prebuilds/darwin-arm64/a.node": "",
-	"dist/bundle/vendor/seccomp/x64/apply-seccomp": "",
-	"dist/bundle/vendor/seccomp/arm64/apply-seccomp": "",
-	"dist/bundle/vendor/java-proxy-agent/srt-proxy-agent.jar": "",
 };
 
 test("keeps only what stays outside the bundle and drops development fields", () => {
@@ -113,9 +110,6 @@ test("stagePublishTarball strips dist/native/rust while preserving terminal help
 		"packages/agent/dist/native/darwin/prebuilds/darwin-arm64/helper.node": "helper",
 		"packages/agent/dist/native/rust/darwin-arm64/octocode-core.node": "big-rust-addon",
 		"packages/agent/dist/native/rust/darwin-arm64/octocode-tui": "big-rust-tui",
-		"packages/agent/dist/bundle/vendor/seccomp/x64/apply-seccomp": "",
-		"packages/agent/dist/bundle/vendor/seccomp/arm64/apply-seccomp": "",
-		"packages/agent/dist/bundle/vendor/java-proxy-agent/srt-proxy-agent.jar": "",
 	});
 	const outDir = join(repo, "out");
 	mkdirSync(outDir);
@@ -242,7 +236,6 @@ test("names each reason a package must not reach npm", (t) => {
 	rmSync(join(root, "LICENSE"));
 	rmSync(join(root, "dist/bundle/db-writer-worker.js"));
 	rmSync(join(root, "dist/bundle/dir-watch-worker.js"));
-	rmSync(join(root, "dist/bundle/vendor/seccomp/arm64/apply-seccomp"));
 	const problems = findPackageProblems(root).join("\n");
 	assert.doesNotMatch(problems, /README\.md#x|x\.dev/, "links that resolve or leave the package are not problems");
 	for (const expected of [
@@ -252,7 +245,6 @@ test("names each reason a package must not reach npm", (t) => {
 		"missing LICENSE",
 		"missing dist/bundle/db-writer-worker.js",
 		"missing dist/bundle/dir-watch-worker.js",
-		"missing dist/bundle/vendor/seccomp/arm64/apply-seccomp",
 		"the bundle has chunks",
 		"more than one code file in the bundle: extra.js",
 		"stray file: dist/bundle/octocode.js.map",

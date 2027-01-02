@@ -419,7 +419,19 @@ pub(crate) fn parse_syntax(source: &str) -> Syntax {
             &format!("command over {MAX_BYTES} bytes"),
         );
     }
-    let Some(tree) = parse_tree(source) else {
+    let tree = parse_tree(source);
+    parse_syntax_with_tree(source, tree.as_ref())
+}
+
+/// The parse of `source` reusing an already-parsed `tree` when the caller holds one.
+pub(crate) fn parse_syntax_with_tree(source: &str, tree: Option<&tree_sitter::Tree>) -> Syntax {
+    if source.len() > MAX_BYTES {
+        return unresolved(
+            Syntax::default(),
+            &format!("command over {MAX_BYTES} bytes"),
+        );
+    }
+    let Some(tree) = tree else {
         return unresolved(Syntax::default(), "parse unavailable");
     };
     let ast = Ast { src: source };

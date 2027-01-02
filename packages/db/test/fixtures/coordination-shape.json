@@ -163,6 +163,13 @@
       "kind TEXT NOT NULL DEFAULT 'note'",
       "text TEXT NOT NULL"
     ],
+    "backlog_state_spans": [
+      "item_id INTEGER NOT NULL",
+      "state TEXT NOT NULL",
+      "assignee TEXT",
+      "from_at INTEGER NOT NULL",
+      "to_at INTEGER"
+    ],
     "backlog_tasks": [
       "id INTEGER PK1",
       "workspace_id TEXT NOT NULL",
@@ -278,6 +285,25 @@
       "decided_at INTEGER NOT NULL",
       "decided_via TEXT NOT NULL",
       "absent_at INTEGER"
+    ],
+    "item_usage": [
+      "workspace_id TEXT NOT NULL PK1",
+      "item_seq INTEGER NOT NULL PK2",
+      "task_seq INTEGER NOT NULL PK3",
+      "session_id TEXT NOT NULL PK4",
+      "basis TEXT NOT NULL PK5",
+      "held TEXT NOT NULL DEFAULT '' PK6",
+      "agent_id TEXT",
+      "requests INTEGER NOT NULL",
+      "input INTEGER NOT NULL",
+      "output INTEGER NOT NULL",
+      "cache_read INTEGER NOT NULL",
+      "cache_write INTEGER NOT NULL",
+      "cost REAL NOT NULL",
+      "unpriced INTEGER NOT NULL",
+      "active_ms INTEGER NOT NULL DEFAULT 0",
+      "first_at INTEGER NOT NULL",
+      "last_at INTEGER NOT NULL"
     ],
     "jobs": [
       "id INTEGER PK1",
@@ -438,6 +464,15 @@
       "scale REAL NOT NULL",
       "successes INTEGER NOT NULL",
       "updated_at INTEGER NOT NULL"
+    ],
+    "record_anchors": [
+      "workspace_id TEXT NOT NULL PK1",
+      "store TEXT NOT NULL PK2",
+      "record_id TEXT NOT NULL PK3",
+      "anchor TEXT NOT NULL PK4",
+      "created_at INTEGER NOT NULL",
+      "anchor_lc TEXT NOT NULL DEFAULT ''",
+      "session_id TEXT"
     ],
     "schema_meta": [
       "id INTEGER PK1",
@@ -609,12 +644,16 @@
     "backlog_notes_item",
     "backlog_parent",
     "backlog_seq",
+    "backlog_state_spans_item",
     "backlog_tasks_item",
     "backlog_tasks_session",
     "backlog_tasks_state",
     "config_audits_at",
     "deliveries_inbox",
     "deliveries_unnotified",
+    "deliveries_waiting",
+    "edits_agent_at",
+    "edits_path_recent",
     "edits_recent",
     "event_log_at",
     "event_log_key",
@@ -622,6 +661,7 @@
     "event_subscriptions_expiry",
     "event_subscriptions_owner",
     "item_handoffs_by",
+    "item_usage_session",
     "jobs_ended",
     "jobs_running",
     "jobs_session_job",
@@ -637,8 +677,12 @@
     "messages_team_sender",
     "process_samples_at",
     "provider_throughput_reservations_window",
+    "record_anchors_lc",
+    "record_anchors_lookup",
+    "record_anchors_session",
     "session_forks_parent",
     "sessions_catalog",
+    "sessions_live_pid",
     "sessions_workspace",
     "shell_history_recent",
     "tickets_request",

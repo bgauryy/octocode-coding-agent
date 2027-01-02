@@ -12,18 +12,11 @@ import { saveFullOutput } from "../../../shared/spill.ts";
 import { untrustedResultOrigin } from "../../../permission/result-origin.ts";
 import { type CallAnswer, CodemodeExecutors, type CodemodeOutcome, quickjsWasmPath } from "./pool.ts";
 import { CODEMODE_LIMITS } from "./protocol.ts";
-import { findOnPath } from "@octocodeai/octocode-common/find-on-path";
+import { executorSandboxAvailable } from "./executor-sandbox.ts";
 import type { ToolDisplayInput, ToolInvocation } from "../../../../core/features/types.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { CodemodBlocks } from "./blocks.ts";
 import { type ReadRule, workspaceFiles } from "./reader.ts";
-
-/**
- * Where the command sandbox can run the executor: macOS, and Linux with bubblewrap. Elsewhere the tool is not offered,
- * since the executor never runs unsandboxed.
- */
-const sandboxHost = (): boolean =>
-	process.platform === "darwin" || (process.platform === "linux" && findOnPath("bwrap") !== undefined);
 
 const NAME = "codemode";
 
@@ -158,7 +151,8 @@ export function registerCodemode(
 	api: FeatureSetup,
 	sourcePolicy: () => { evaluate(invocation: ToolInvocation, cwd: string): { decision: ReturnType<ReadRule> } },
 ): void {
-	if (!sandboxHost()) return;
+	// The executor never runs unsandboxed, so the tool is offered only where it can be sandboxed.
+	if (!executorSandboxAvailable()) return;
 	const wasm = quickjsWasmPath();
 	if (!wasm) return;
 	// A script's `fs.read` meets the session's rules as a `read` call of that file would.

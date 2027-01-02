@@ -1,5 +1,10 @@
 /** Environment variables that ask for reduced motion when set to `1` or `true`. */
-const REDUCE_MOTION_VARIABLES = ["OCTOCODE_REDUCE_MOTION", "REDUCE_MOTION", "NO_MOTION"] as const;
+const REDUCE_MOTION_VARIABLES = [
+	"OCTOCODE_REDUCE_MOTION",
+	"OCTOCODE_REDUCED_MOTION",
+	"REDUCE_MOTION",
+	"NO_MOTION",
+] as const;
 
 const isOn = (value: string | undefined): boolean => {
 	const normalized = value?.trim().toLowerCase();

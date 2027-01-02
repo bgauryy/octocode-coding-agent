@@ -104,7 +104,7 @@ describe("configuration tool approval", () => {
 
 	it("shows a security warning for a sensitive key and none for an ordinary one", async () => {
 		const { run } = setup();
-		const { confirm } = await run({ op: "set", id: "sandbox.mode", value: "off" }, { confirms: [false] });
+		const { confirm } = await run({ op: "set", id: "bash.inheritProviderKeys", value: "true" }, { confirms: [false] });
 		expect(confirm.mock.calls[0][0]).toContain("Security-relevant");
 		expect(confirm.mock.calls[0][1]).toMatch(/^WARNING/);
 	});
@@ -191,7 +191,6 @@ describe("configuration tool approval", () => {
 
 describe("sensitive configuration list", () => {
 	it.each([
-		"sandbox.mode",
 		"security.enforce",
 		"remote.autoStart",
 		"bash.inheritProviderKeys",

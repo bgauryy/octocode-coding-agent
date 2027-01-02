@@ -2,7 +2,7 @@
 
 `codemode` runs one JavaScript script that calls several tools without a model turn between calls. Only what the script prints or returns reaches the model, so large intermediate results stay out of the conversation.
 
-It is offered in the main session on macOS, and on Linux with `bwrap` installed. See [Sandbox](sandbox.md).
+It is offered in the main session on macOS, and on Linux with `bwrap` installed.
 
 ## When to use it
 
@@ -55,7 +55,7 @@ flowchart LR
   H -->|clipped result| M
 ```
 
-1. The host starts an executor process through the command sandbox the first time a script runs. The executor loads QuickJS compiled to WebAssembly and stays warm for later scripts.
+1. The host starts an executor process inside an operating-system sandbox the first time a script runs. The executor loads QuickJS compiled to WebAssembly and stays warm for later scripts.
 2. The host sends the script as one JSON line. Before it runs, a prelude binds `tools`, `fs`, `json`, `paged`, `describe`, `search`, `blocks`, `print` and `console`, then deletes the raw bindings.
 3. Each `tools.*` or `fs.*` call becomes a JSON line to the host. The host answers it and sends the result back. Calls run concurrently.
 4. When the script ends, the executor sends its output, return value, call count and time. The host keeps the start and end of the text and saves the whole result to a file when it exceeds the budget.
@@ -66,11 +66,11 @@ Up to two executors run at once; more scripts wait their turn. An executor is re
 
 A script is model-written code, so it gets no capability of its own. Three layers hold:
 
-| Layer                    | What it enforces                                                                                                                                                                                                                                                                                                                                   |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| WebAssembly VM           | The script runs in QuickJS inside WebAssembly with no `process`, `require`, `fetch`, timers or network. The only host access is the frozen `tools`, `fs` and `print` wrappers. Heap is 64 MB, and the WebAssembly memory has a hard 96 MB ceiling that holds even if QuickJS's own count is wrong. An interrupt handler stops a script that loops. |
-| Operating-system sandbox | The executor process runs inside the [command sandbox](sandbox.md): it writes nothing, reads only what it needs to start, and cannot read the home folder, credential paths or the workspace. If the sandbox cannot start, the executor does not run unsandboxed and the call fails.                                                               |
-| Host checks              | The host answers every call, so nothing the script asks bypasses a rule.                                                                                                                                                                                                                                                                           |
+| Layer                    | What it enforces                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| WebAssembly VM           | The script runs in QuickJS inside WebAssembly with no `process`, `require`, `fetch`, timers or network. The only host access is the frozen `tools`, `fs` and `print` wrappers. Heap is 64 MB, and the WebAssembly memory has a hard 96 MB ceiling that holds even if QuickJS's own count is wrong. An interrupt handler stops a script that loops.                                       |
+| Operating-system sandbox | The executor process runs under Seatbelt (`sandbox-exec`) on macOS and bubblewrap on Linux: it writes nothing, has no network, not even to this machine, and cannot read the home folder, credential paths or the workspace, apart from its own install files. On macOS it can start no other program. If the sandbox cannot start, the call fails: the executor never runs without one. |
+| Host checks              | The host answers every call, so nothing the script asks bypasses a rule.                                                                                                                                                                                                                                                                                                                 |
 
 What the host checks:
 

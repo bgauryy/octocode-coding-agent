@@ -448,7 +448,6 @@ describe("SettingsManager", () => {
 				projectFile,
 				JSON.stringify({
 					theme: "dark",
-					sandbox: { mode: "auto" },
 					bash: { inheritProviderKeys: true, spillMaxBytes: 1024 },
 					cacheWarming: "off",
 					retention: { days: 5 },
@@ -460,7 +459,7 @@ describe("SettingsManager", () => {
 					scope: "project",
 					path: projectFile,
 					message:
-						'Settings "sandbox", "bash.inheritProviderKeys", "retention" and "cacheWarming" are global only; a project settings file cannot set them, so they do nothing.',
+						'Settings "bash.inheritProviderKeys", "retention" and "cacheWarming" are global only; a project settings file cannot set them, so they do nothing.',
 				},
 			]);
 		});
@@ -490,10 +489,7 @@ describe("SettingsManager", () => {
 		});
 
 		it("says nothing about keys a project may set, nor about the same keys in the global file", () => {
-			writeFileSync(
-				join(agentDir, "settings.json"),
-				JSON.stringify({ sandbox: { mode: "auto" }, cacheWarming: "off" }),
-			);
+			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retention: { days: 5 }, cacheWarming: "off" }));
 			writeFileSync(join(projectDir, ".octocode", "settings.json"), JSON.stringify({ bash: { spillMaxBytes: 1024 } }));
 			expect(SettingsManager.create(projectDir, agentDir, { projectTrusted: true }).drainWarnings()).toEqual([]);
 		});

@@ -234,7 +234,6 @@ Full runs overload a machine when started together, so a whole vitest suite (no 
 - Before taking the lock a run waits while the one-minute load per core is above `OCTOCODE_RUN_LOCK_LOAD` (default `2`, `0` never waits), for at most `OCTOCODE_RUN_LOCK_LOAD_WAIT` seconds (default `300`), and prints one line when it defers and one when it starts.
 - `OCTOCODE_RUN_LOCK=off` skips the lock. `node scripts/test/full-run-lock.ts --status` exits 0 when free, 1 with the holder when held.
 - Agents queue behind it with `notify` `path.unlocked` on `full-run`, or an `agent` `after: ["lock:full-run"]`; to be told when load drops, `notify` `machine.load` with `{ perCoreBelow: 2, for: 3 }`.
-- Sandboxed commands can write the lock folder, so test runs still take turns ([sandbox](sandbox.md)).
 
 ## Cost and usage
 

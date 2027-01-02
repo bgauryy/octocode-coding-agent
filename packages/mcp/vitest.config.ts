@@ -2,8 +2,13 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, mergeConfig } from "vitest/config";
 import hostConfig from "../coding-agent/vitest.config.ts";
 
-// The host suite turns the browser and FreeLlama defaults off; the presets' own tests here exercise those defaults.
-const { OCTOCODE_MCP_BROWSER: _browser, OCTOCODE_MCP_FREELLAMA: _freellama, ...env } = hostConfig.test?.env ?? {};
+// The host suite turns the graph, browser and FreeLlama defaults off; the presets' own tests here exercise those defaults.
+const {
+	OCTOCODE_MCP_GRAPH: _graph,
+	OCTOCODE_MCP_BROWSER: _browser,
+	OCTOCODE_MCP_FREELLAMA: _freellama,
+	...env
+} = hostConfig.test?.env ?? {};
 
 export default mergeConfig(
 	{ ...hostConfig, test: { ...hostConfig.test, env, setupFiles: [] } },

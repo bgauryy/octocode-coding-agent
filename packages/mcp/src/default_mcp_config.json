@@ -16,7 +16,7 @@
 			},
 			"install": {
 				"npm": "@octocodeai/octocode-mcp",
-				"version": "20.3.2",
+				"version": "20.4.0",
 				"bin": "octocode-mcp",
 				"hostDependency": true
 			},
@@ -35,6 +35,23 @@
 					"artifactSearch",
 					"securityCheck"
 				]
+			}
+		},
+		"graph": {
+			"enabledEnv": "OCTOCODE_MCP_GRAPH",
+			"description": "Code dependency and call graph: build, query, diff, and check repository graphs.",
+			"command": "octocode-graph",
+			"args": ["mcp"],
+			"exposure": "onDemand",
+			"inheritEnv": true,
+			"install": {
+				"npm": "@octocodeai/octocode-graph",
+				"version": "1.0.0",
+				"bin": "octocode-graph",
+				"hostDependency": true
+			},
+			"roles": {
+				"readOnly": ["diff_graph"]
 			}
 		},
 		"freellama": {

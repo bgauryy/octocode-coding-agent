@@ -62,6 +62,8 @@ vi.resetModules();
 // A fake Octocode never runs the Octocode server: no server process or first-prompt wait unless a test opts in (e2e runs the
 // real server; mcp.test.ts passes its own env).
 process.env.OCTOCODE_MCP = "0";
+// Nor the graph server: a test opts in when it wants `@octocodeai/octocode-graph`.
+process.env.OCTOCODE_MCP_GRAPH = "0";
 // Nor the FreeLlama server, which is on by default wherever `ollama` is on PATH (a developer machine, say).
 process.env.OCTOCODE_MCP_FREELLAMA = "0";
 // Nor Cua Driver (the `desktop` server), enabled wherever `cua-driver` is on PATH: a test never drives a developer's desktop.

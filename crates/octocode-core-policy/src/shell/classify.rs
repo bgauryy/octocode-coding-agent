@@ -39,8 +39,8 @@ mod tests {
         assert_eq!(mode_rule("full", "shell"), Rule::Allow);
         assert_eq!(mode_rule("workspace", "shell.destructive"), Rule::Ask);
         assert_eq!(mode_rule("full", "shell.destructive"), Rule::Allow);
-        assert_eq!(mode_rule("full", "shell.unsandboxed"), Rule::Ask);
-        assert_eq!(mode_rule("bypass", "shell.unsandboxed"), Rule::Allow);
+        assert_eq!(mode_rule("full", "shell.catastrophic"), Rule::Ask);
+        assert_eq!(mode_rule("bypass", "shell.catastrophic"), Rule::Allow);
         assert_eq!(mode_rule("full", "no.such.class"), Rule::Ask);
         assert_eq!(mode_rule("", "shell"), Rule::Allow);
     }

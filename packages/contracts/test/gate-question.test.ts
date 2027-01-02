@@ -93,7 +93,6 @@ const FIXTURES: Record<string, unknown[]> = {
 				grants: [],
 				cwd: "/work/repo",
 				home: "/home/me",
-				commandSandbox: false,
 				workspace: "/work/repo",
 				octocodeHome: "/home/me/.octocode/octocodecode",
 				stores: {

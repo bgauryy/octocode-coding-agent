@@ -1,4 +1,4 @@
-import { getOctocodeSkillsDir } from "../../config.ts";
+import { getOctocodeSkillsDirs } from "../../config.ts";
 import { effectivePlugins } from "../extensibility/toggles.ts";
 import type { Settings } from "../settings-schema.ts";
 import { type ContextView, type ContextViewInput, buildContextView } from "./context-view.ts";
@@ -25,7 +25,7 @@ export function collectContextView(options: ContextSnapshotOptions): ContextView
 		agentDir: options.agentDir,
 		projectTrusted: options.projectTrusted,
 		includeUntrusted: true,
-		builtinSkillsDir: getOctocodeSkillsDir(),
+		builtinSkillsDir: getOctocodeSkillsDirs(),
 		...(options.contextRoot ? { contextRoot: options.contextRoot } : {}),
 		...(options.settings ? { plugins: effectivePlugins(options.settings, options.cwd) } : {}),
 	});

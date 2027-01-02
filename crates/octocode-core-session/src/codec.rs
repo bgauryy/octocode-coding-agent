@@ -134,6 +134,17 @@ fn strict_text(raw: &str) -> String {
     if !json_exceeds_depth(raw, MAX_JSON_DEPTH) {
         return raw.to_owned();
     }
+    clamp_raw_json(raw)
+}
+
+fn strict_owned(raw: String) -> String {
+    if !json_exceeds_depth(&raw, MAX_JSON_DEPTH) {
+        return raw;
+    }
+    clamp_raw_json(&raw)
+}
+
+fn clamp_raw_json(raw: &str) -> String {
     match parse_json(raw) {
         Some(value) => {
             let clamped = clamp_json_depth(&value, MAX_JSON_DEPTH);
@@ -565,13 +576,13 @@ impl SessionCodec {
     }
 
     /// The stored form of a system message entry: each part this file already holds becomes a reference to it.
-    fn encode_snapshots(&self, entry: &Value) -> Value {
-        if !holds_snapshots(entry) {
-            return clone_deep_value(entry);
+    fn encode_snapshots(&self, entry: Value) -> Value {
+        if !holds_snapshots(&entry) {
+            return entry;
         }
         // The same part twice in one entry (a compaction's base and folded state) is written once, at its first place.
         let mut added: HashMap<String, String> = HashMap::new();
-        map_entry_snapshots(entry, &mut |value| {
+        let mapped = map_entry_snapshots(&entry, &mut |value| {
             if is_ref(value) {
                 return clone_deep_value(value);
             }
@@ -586,7 +597,9 @@ impl SessionCodec {
             }
             added.insert(hash, json);
             clone_deep_value(value)
-        })
+        });
+        drop_deep_value_safely(entry);
+        mapped
     }
 
     /// The stored form of `entry` against the lines observed so far. Nothing is remembered until `observe`.
@@ -625,9 +638,7 @@ impl SessionCodec {
                 drop_deep_value_safely(old_msg);
             }
         }
-        let encoded = self.encode_snapshots(&stored);
-        drop_deep_value_safely(stored);
-        encoded
+        self.encode_snapshots(stored)
     }
 
     /// The line that stores `entry` (`encode`, serialized as strict JSON), without its newline.
@@ -638,7 +649,7 @@ impl SessionCodec {
         let encoded = self.encode(entry);
         let raw = to_js_json(&encoded);
         drop_deep_value_safely(encoded);
-        Ok(strict_text(&raw))
+        Ok(strict_owned(raw))
     }
 
     /// Remembers a whole entry the file now holds, so later lines can refer to it.

@@ -30,7 +30,7 @@ export interface ItemRow<State extends string> {
 	version: number;
 	/** The JSON of a closed item, else null. */
 	closed: string | null;
-	/** `quick` for a small item, else null (`schema-columns.ts` `BACKLOG_SIZE_COLUMN`); absent in a row read before the column. */
+	/** `quick` for a small item, else null (`backlog.size`). */
 	size?: string | null;
 	/** When the running QA review began, else null. */
 	qa_started_at?: number | null;
@@ -122,7 +122,7 @@ function whereOf(
 		args.push(...values);
 	};
 	if (filter.fromItem !== undefined) add("b.from_item = ?", filter.fromItem);
-	if (filter.seqs) add(`b.seq IN (${marks(filter.seqs)})`, ...filter.seqs);
+	if (filter.seqs) add("b.seq IN (SELECT value FROM json_each(?))", JSON.stringify(filter.seqs));
 	for (const word of filter.titleWords ?? []) add("b.title LIKE ? ESCAPE '\\'", `%${likeEscape(word)}%`);
 	if (filter.underItem !== undefined)
 		// UNION (not UNION ALL) stops at a row already seen, so a parent loop an older build left cannot recurse forever.
@@ -139,8 +139,8 @@ function whereOf(
 		);
 	if (filter.dependsOn)
 		add(
-			`EXISTS (SELECT 1 FROM backlog_links l WHERE l.item = b.id AND l.relation = 'depends_on' AND json_extract(l.target, '$.id') IN (${marks(filter.dependsOn)}))`,
-			...filter.dependsOn,
+			`EXISTS (SELECT 1 FROM backlog_links l WHERE l.item = b.id AND l.relation = 'depends_on' AND json_extract(l.target, '$.id') IN (SELECT value FROM json_each(?)))`,
+			JSON.stringify(filter.dependsOn),
 		);
 	if (filter.blocked !== undefined) add(filter.blocked ? OPEN_PREREQUISITE : `NOT ${OPEN_PREREQUISITE}`);
 	if (filter.assignees) add(`b.assignee IN (${marks(filter.assignees)})`, ...filter.assignees);

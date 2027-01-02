@@ -51,7 +51,6 @@ describe("gateDecide", () => {
 					grants: [],
 					cwd: "/work",
 					home: "/home/me",
-					commandSandbox: false,
 					octocodeHome: "/home/me/.octocode/octocodecode",
 					stores: { homes: [], always: [], scratch: [] },
 					memory: { globalFile: "/g/MEMORY.md", workspaceFile: "/w/MEMORY.md", workspaceRoot: "/w", subagent: false },

@@ -31,18 +31,18 @@ Octocode is a fork of [Pi](https://github.com/earendil-works/pi): Pi's agent loo
 
 ## Run from source
 
-Needs Node.js 24.15 or newer (`.node-version` pins the default line). `@octocodeai/octocode-mcp`, `octocode-native` and `octocode-browser-tools` install from npm at the versions `packages/coding-agent/package.json` pins. The browser package must accept `--mcp --browser-lifetime=host`: Octocode owns Chrome across child connections and cleans up when the parent session ends. `packages/coding-agent/package.json` links `@octocodeai/octocode-sandbox-runtime`, Octocode's fork of `@anthropic-ai/sandbox-runtime`, from a checkout at `../octocode-sandbox-runtime` on its `octocode` branch: build it with `npm ci && npm run build` and add its prebuilt helpers as its `FORK.md` describes.
+Needs Node.js 24.15 or newer (`.node-version` pins the default line). `@octocodeai/octocode-mcp`, `octocode-native` and `octocode-browser-tools` install from npm at the versions `packages/coding-agent/package.json` pins. The browser package must accept `--mcp --browser-lifetime=host`: Octocode owns Chrome across child connections and cleans up when the parent session ends.
 
-`./install.sh` checks prerequisites (Node.js 24.15+, yarn, Rust `cargo`/`rustc` per `Cargo.toml`, and a built `../octocode-sandbox-runtime` checkout), runs `yarn install --immutable` and `yarn build`, verifies the built artifacts (`packages/coding-agent/dist/bundle/cli.js`, `target/release/octocode-tui`, `target/release/octocode-core.node`), and symlinks `${OCTOCODE_BIN_DIR:-$HOME/.local/bin}/octocode` to `start.sh`.
+`./install.sh` checks prerequisites (Node.js 24.15+, yarn, and Rust `cargo`/`rustc` per `Cargo.toml`), runs `yarn install --immutable` and `yarn build`, verifies the built artifacts (`packages/coding-agent/dist/bundle/cli.js`, `target/release/octocode-tui`, `target/release/octocode-core.node`), and symlinks `${OCTOCODE_BIN_DIR:-$HOME/.local/bin}/octocode` to `start.sh`.
 
 Ways to run from this checkout:
 
-| Command | Does |
-| --- | --- |
-| `./start.sh [args]` | Runs the built Rust terminal UI and bundle from the repository root (`octocode` if `~/.local/bin` is on `PATH`); rebuild anytime with `./install.sh` |
-| `npm --prefix packages/coding-agent start -- [args]` | Runs `packages/coding-agent/dist/bundle/cli.js` through npm (`npm start` inside `packages/coding-agent`) |
-| `yarn start [args]` | Runs directly from TypeScript source (`yarn start --help` lists options); run `yarn install --immutable` and `yarn run hydrate:model-data` first on a fresh checkout |
-| `octocode` / `octocode-api` | Global npm CLI after packing and installing `@octocodeai/octocode-agent` (`yarn run check:package-install` verifies an isolated npm consumer install) |
+| Command                                              | Does                                                                                                                                                                 |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `./start.sh [args]`                                  | Runs the built Rust terminal UI and bundle from the repository root (`octocode` if `~/.local/bin` is on `PATH`); rebuild anytime with `./install.sh`                 |
+| `npm --prefix packages/coding-agent start -- [args]` | Runs `packages/coding-agent/dist/bundle/cli.js` through npm (`npm start` inside `packages/coding-agent`)                                                             |
+| `yarn start [args]`                                  | Runs directly from TypeScript source (`yarn start --help` lists options); run `yarn install --immutable` and `yarn run hydrate:model-data` first on a fresh checkout |
+| `octocode` / `octocode-api`                          | Global npm CLI after packing and installing `@octocodeai/octocode-agent` (`yarn run check:package-install` verifies an isolated npm consumer install)                |
 
 To update one hydrated provider, run `yarn run generate:models --providers openrouter`. The generator reads the models.dev snapshot that the pinned `@opencode-ai/models` package ships; add `--live` to fetch models.dev itself. The [AI catalog guide](packages/ai/docs/development.md#3-model-generation-scriptsgenerate-modelsts) explains source selection, registration, and how the generator handles failed refreshes.
 

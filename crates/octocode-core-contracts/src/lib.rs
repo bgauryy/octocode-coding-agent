@@ -293,6 +293,7 @@ mod tests {
             json!({"type":"thinking_level_change","id":"t1","parentId":null,"timestamp":"2026-12-01T00:00:00Z","thinkingLevel":"high"}),
             json!({"type":"model_change","id":"m1","parentId":"t1","timestamp":"2026-12-01T00:00:01Z","provider":"anthropic","modelId":"claude-sonnet-4-5"}),
             json!({"type":"branch_summary","id":"b1","parentId":"m1","timestamp":"2026-12-01T00:00:02Z","fromId":"t1","summary":"Branched context"}),
+            json!({"type":"compaction","id":"c1","parentId":"b1","timestamp":"2026-12-01T00:00:02Z","summary":"Compacted","firstKeptEntryId":"m1","tokensBefore":12000,"usage":{"totalTokens":500},"fromHook":false,"systemMessage":{"base":"sys"},"systemFold":"fold-1","systemBase":{"k":"v"},"billing":"metered"}),
             json!({"type":"label","id":"l1","parentId":"b1","timestamp":"2026-12-01T00:00:03Z","targetId":"m1","label":"checkpoint"}),
             json!({"type":"usage","id":"u1","parentId":"l1","timestamp":"2026-12-01T00:00:04Z","source":"classifier","usage":{"totalTokens":42}}),
             json!({"type":"future_ts_entry_v4","id":"f1","parentId":"u1","timestamp":"2026-12-01T00:00:05Z","extra":true}),
@@ -301,6 +302,9 @@ mod tests {
             assert_eq!(parsed.id(), raw["id"].as_str().unwrap_or(""));
             let back = serde_json::to_value(&parsed)?;
             assert_eq!(back["type"], raw["type"]);
+            if raw["type"] == "compaction" {
+                assert_eq!(back, raw);
+            }
         }
         Ok(())
     }

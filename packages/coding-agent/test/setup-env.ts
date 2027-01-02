@@ -22,6 +22,7 @@ registerRustModelPlanner();
 const configured = new Set([
 	"OCTOCODE_OFFLINE",
 	"OCTOCODE_MCP",
+	"OCTOCODE_MCP_GRAPH",
 	"OCTOCODE_MCP_DESKTOP",
 	"OCTOCODE_MCP_BROWSER",
 	"OCTOCODE_MCP_FREELLAMA",

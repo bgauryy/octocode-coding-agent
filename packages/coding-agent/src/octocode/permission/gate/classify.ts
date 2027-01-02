@@ -8,7 +8,6 @@ import { takesCallReason } from "../native-tools.ts";
 import type { PermissionRequest } from "../request.ts";
 import { SHELL_TOOLS, simpleCommand } from "../shell.ts";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
-import { activeCommandSandbox } from "../../../utils/command-sandbox.ts";
 import { shellDetail, shellMode } from "../shell-mode.ts";
 
 /** Whether a destructive pattern matches `tool`'s command, relative targets resolved against `cwd`: a `shell.destructive` call, ask each time. Rust reads the command (`shell-mode`). */
@@ -71,18 +70,6 @@ function classOf(
 	if (SHELL_TOOLS.has(tool)) {
 		const command = optionalString(input.command) ?? "";
 		const simple = simpleCommand(command);
-		// Outside the sandbox: asked in every mode but bypass, allowed for the session only as this exact command.
-		if (input.sandbox === false && activeCommandSandbox())
-			return {
-				action: "shell.unsandboxed",
-				...(forceDestructive || destructive(tool, input, cwd) ? { also: ["shell.destructive" as const] } : {}),
-				title: "Run this command outside the sandbox?",
-				what: [command, `cwd: ${cwd}`],
-				grant: {
-					key: JSON.stringify([tool, input.type ?? "bash", canonicalPath(cwd), command]),
-					label: `\`${command}\` outside the sandbox in ${cwd}`,
-				},
-			};
 		if (forceDestructive || destructive(tool, input, cwd))
 			return { action: "shell.destructive", title: "Run this destructive command?", what: [command, `cwd: ${cwd}`] };
 		const grant = simple

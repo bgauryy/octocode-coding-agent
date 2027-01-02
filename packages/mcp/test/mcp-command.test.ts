@@ -72,7 +72,8 @@ describe("octocode mcp", () => {
 		// In the order of the `/mcp` page (`compareServerOrder`): switched-on servers first, then by name. FreeLlama is
 		// off by default (`enabledByDefault: false`).
 		expect(JSON.parse(output.join("\n")).servers).toMatchObject([
-			{ name: "browser", scope: "default" },
+			{ name: "graph", scope: "default" },
+			{ name: "browser", state: "disabled", scope: "default" },
 			// Disabled for every test (`vitest.config.ts`): a developer's installed Cua Driver is never started.
 			{ name: "desktop", state: "disabled", scope: "default" },
 			{ name: "freellama", state: "disabled", scope: "default" },

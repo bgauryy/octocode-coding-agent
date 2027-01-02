@@ -37,17 +37,15 @@ describe("the edit log's memories", () => {
 	it.each([
 		["machine", COORDINATION_FILE],
 		["workspace", WORKSPACE_FILE],
-	] as const)("adds the memory columns to an older %s file at open and keeps its rows", (_name, kind) => {
-		const file = path.join(tmp(), "older.db");
-		const first = open(file, kind);
-		workspace(first);
-		first.db.exec("INSERT INTO edits (workspace_id, path, agent, tool, at) VALUES ('repo', 'a.ts', 'old', 'edit', 1)");
-		for (const column of ADDED) first.db.exec(`ALTER TABLE edits DROP COLUMN ${column}`);
-		first.close();
-		expect(columns(file)).not.toContain("reason");
+	] as const)("a new %s file has the memory columns", (_name, kind) => {
+		const file = path.join(tmp(), "new.db");
 		const agent = open(file, kind);
 		try {
 			expect(columns(file)).toEqual(expect.arrayContaining(ADDED));
+			workspace(agent);
+			agent.db.exec(
+				"INSERT INTO edits (workspace_id, path, agent, tool, at) VALUES ('repo', 'a.ts', 'old', 'edit', 1)",
+			);
 			expect(edits.recent(agent.db, "repo", ["a.ts"]).get("a.ts")).toEqual([
 				{ path: "a.ts", agent: "old", tool: "edit", at: 1 },
 			]);

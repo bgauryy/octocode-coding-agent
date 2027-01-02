@@ -14,8 +14,6 @@ use crate::ui::component::Ctx;
 pub(super) const SETTLE_MS: f64 = 600.0;
 /// The part of the window that is bright; the rest is the success colour at rest.
 const BRIGHT_MS: f64 = 300.0;
-/// The redraw step while a flash settles.
-const FRAME: Duration = Duration::from_millis(50);
 
 /// How far a check-off has settled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,7 +72,8 @@ pub(super) fn of(ctx: &Ctx<'_>, id: &str) -> Option<Flash> {
     }
 }
 
-/// The next redraw a settling flash needs: a step, or the time left if shorter; `None` when nothing flashes.
+/// The next redraw a settling flash needs: the exact boundary where `Bright` drops to `Settling` or `Settling`
+/// finishes; `None` when nothing flashes.
 pub(super) fn next_frame_in(ctx: &Ctx<'_>) -> Option<Duration> {
     if !decor_moves(ctx) {
         return None;
@@ -84,9 +83,16 @@ pub(super) fn next_frame_in(ctx: &Ctx<'_>) -> Option<Duration> {
             .borrow()
             .done_at
             .values()
-            .map(|at| SETTLE_MS - (ctx.wall_ms - at))
-            .filter(|left| *left > 0.0)
-            .map(|left| FRAME.min(Duration::from_secs_f64(left / 1000.0)))
+            .filter_map(|at| {
+                let age = ctx.wall_ms - *at;
+                if !(0.0..SETTLE_MS).contains(&age) {
+                    None
+                } else if age < BRIGHT_MS {
+                    Some(Duration::from_secs_f64((BRIGHT_MS - age) / 1000.0))
+                } else {
+                    Some(Duration::from_secs_f64((SETTLE_MS - age) / 1000.0))
+                }
+            })
             .min()
     })
 }

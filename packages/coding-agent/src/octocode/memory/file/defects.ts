@@ -33,13 +33,13 @@ const DefectSchema = Type.Object(
 );
 export type Defect = Static<typeof DefectSchema>;
 
-/**The reply's `defects` key: none, or one defect; throws, naming the problem, on anything else. */
+/** The reply's `defects` key: none, or one defect (an object or a list of one); throws, naming the problem, on anything else. */
 export function parseDefects(value: unknown): Defect | undefined {
 	if (value === undefined || value === null) return undefined;
-	if (!Array.isArray(value)) throw new Error("defects is not a list");
-	if (value.length > 1) throw new Error(`the reply has ${value.length} defects, over the 1 allowed`);
-	if (value.length === 0) return undefined;
-	let first = value[0];
+	const list: unknown[] = Array.isArray(value) ? value : [value];
+	if (list.length > 1) throw new Error(`the reply has ${list.length} defects, over the 1 allowed`);
+	if (list.length === 0) return undefined;
+	let first = list[0];
 	if (typeof first === "object" && first !== null && !Array.isArray(first)) {
 		const cleaned: Record<string, unknown> = {};
 		for (const [k, v] of Object.entries(first as Record<string, unknown>)) {

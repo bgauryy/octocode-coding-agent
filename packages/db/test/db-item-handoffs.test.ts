@@ -31,22 +31,6 @@ describe("itemHandoffs", () => {
 		expect(itemHandoffs.holds(agent.db, "other", 3)).toBe(true);
 	});
 
-	it("creates its table when a version-10 file made without it is upgraded", () => {
-		agent.db.exec("DROP TABLE item_handoffs; PRAGMA user_version=10");
-		const again = openDatabase({
-			file: agent.file,
-			mirrorFile: path.join(path.dirname(agent.file), "transcripts.db"),
-			archiveDir: path.join(path.dirname(agent.file), "archive"),
-			privateParent: false,
-		});
-		try {
-			itemHandoffs.grant(again.db, "kid", 1, "boss", 1);
-			expect(itemHandoffs.holds(again.db, "kid", 1)).toBe(true);
-		} finally {
-			again.close();
-		}
-	});
-
 	it("is emptied by purge.all", () => {
 		itemHandoffs.grant(agent.db, "kid", 1, "boss", 1);
 		expect(purge.all(agent.db, agent.mirror.db).item_handoffs).toBe(1);

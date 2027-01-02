@@ -61,10 +61,10 @@ export function seed(db: AgentDb["db"], ws: string, team: string, n: number): vo
 }
 
 /**
- * A version-11 machine file: repository `/r` (main checkout `main`, linked worktree `wt`) and folder `/b` outside Git,
+ * A version-12 machine file that was never split: repository `/r` (main checkout `main`, linked worktree `wt`) and folder `/b` outside Git,
  * each with rows in every family, plus machine-wide rows (memories, sessions) that stay.
  */
-export function version11(): string {
+export function version12(): string {
 	const file = path.join(tmp(), "workspaces.db");
 	const agent = openDatabase(where(file));
 	agent.db.exec(`INSERT INTO workspaces (id, name, root, binding, git_common_dir, linked_worktree) VALUES
@@ -74,17 +74,7 @@ export function version11(): string {
 	seed(agent.db, "main", "/r/.git", 1);
 	seed(agent.db, "wt", "/r/.git", 2);
 	seed(agent.db, "solo", "/b", 3);
-	agent.db.exec(
-		"ALTER TABLE workspaces DROP COLUMN db_key; UPDATE schema_meta SET min_reader = 10; PRAGMA user_version=11",
-	);
 	agent.close();
-	return file;
-}
-
-/** `version11` opened once by a host with workspace files off: a version-12 file that was never split. */
-export function version12(): string {
-	const file = version11();
-	openDatabase(where(file)).close();
 	return file;
 }
 

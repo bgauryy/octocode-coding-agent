@@ -39,7 +39,7 @@ test("lists each bundled package once with its license and skips repository sour
 });
 
 test("lists a linked package outside the repository with its LICENSE and NOTICE", (t) => {
-	// A `link:` dependency (the sandbox library fork) bundles from its real folder, which is not under node_modules.
+	// A `link:` dependency bundles from its real folder, which is not under node_modules.
 	const root = tree(t, {
 		"repo/package.json": JSON.stringify({ name: "repo", version: "0.0.0" }),
 		"fork/package.json": JSON.stringify({ name: "@x/fork", version: "0.0.83-x.1", license: "Apache-2.0" }),

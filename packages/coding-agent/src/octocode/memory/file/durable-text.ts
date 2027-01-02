@@ -23,8 +23,8 @@ const NOTHING = /^(?:nothing|no\s+\w+(?:\s+\w+)?\s+(?:found|noticed|to report))\
 /** Whether `text` (one line, markup stripped) states something durable as a whole sentence. */
 export function isDurable(text: string): boolean {
 	if (/[:;,]$/.test(text)) return false;
-	if (text.split(/\s+/).length < MIN_WORDS) return false;
 	const words = text.split(/\s+/).length;
+	if (words < MIN_WORDS) return false;
 	return !(
 		CHATTER.test(text) ||
 		NOTHING.test(text) ||

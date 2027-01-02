@@ -1,5 +1,5 @@
 import { listVendorMcpServers } from "../../../../mcp/src/api.ts";
-import { getNativeSkillsDir, getOctocodeSkillsDir } from "../../config.ts";
+import { getNativeSkillsDir, getOctocodeSkillsDirs } from "../../config.ts";
 import { configDiscovery, discoveryInput } from "../../core/discovery/service.ts";
 import { type VendorId, vendorToggleId } from "../../core/discovery/vendors/types.ts";
 import { vendorSwitchTarget } from "../../core/extensibility/switch.ts";
@@ -76,7 +76,7 @@ const discoveryOf = ({ cwd, agentDir, home, projectTrusted }: PreviewOptions) =>
 		agentDir,
 		projectTrusted,
 		...(home ? { home } : {}),
-		builtinSkillsDir: getOctocodeSkillsDir(),
+		builtinSkillsDir: getOctocodeSkillsDirs(),
 	});
 };
 

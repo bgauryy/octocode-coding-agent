@@ -71,6 +71,8 @@ const hasString = (value: unknown, key: string): string | undefined => {
  * dispatched to them. A call for a run executes in the async context captured when that run began (`beginRun`), so
  * code that reads an `AsyncLocalStorage` set up around the run sees the same values on the host side.
  */
+const NEVER_ABORTED = new AbortController().signal;
+
 export class HostPortRegistry {
 	readonly #handlers = new Map<string, AnyHandler>();
 	readonly #repliesAfterCancel = new Set<string>();
@@ -144,6 +146,23 @@ export class HostPortRegistry {
 		const handler = this.#handlers.get(port);
 		if (!handler) {
 			send(failure(callId, `no handler registered for host port ${port}`));
+			return;
+		}
+		// Unacknowledged streaming events (`HostPorts::send_delta`) have no pending waiter or cancel channel in Rust.
+		if (port === "event" && !call.payload.ack) {
+			const ctx: HostCallContext = {
+				runId,
+				callId,
+				signal: NEVER_ABORTED,
+				chunk: () => {
+					throw new Error("event streams no chunks");
+				},
+			};
+			try {
+				await runs.run(runId, async () => handler(call.payload, ctx));
+			} catch {
+				// `deliverRuntimeEvent` records unacked listener errors on `run.listenerFailure` inside its FIFO queue.
+			}
 			return;
 		}
 		if (this.#calls.has(callId)) {

@@ -15,7 +15,7 @@ import {
 	recordJsonLength,
 	rememberJsonLength,
 } from "@octocodeai/octocode-common/json-length";
-import { annotations, applyMessageFields, inlineMessageLimit } from "./normalize.ts";
+import { annotations, applyMessageFields, displayedBlockType, inlineMessageLimit } from "./normalize.ts";
 import type { StreamHint } from "./service/wire.ts";
 
 /** What one displayed block adds to its message's text: the characters, and their length inside a JSON string. */
@@ -126,7 +126,11 @@ export class TranscriptStream {
 			return undefined;
 		const block = previous.content[append.index];
 		const rawBlock = asRecord(raw.content[append.index]);
-		if ((block?.type !== "text" && block?.type !== "thinking") || rawBlock.type !== block.type) return undefined;
+		if (
+			(block?.type !== "text" && block?.type !== "thinking") ||
+			displayedBlockType(raw.content, append.index) !== block.type
+		)
+			return undefined;
 		if (block.type === "thinking" && (block.redacted || rawBlock.redacted === true)) return undefined;
 		const shownText = appendPreviewText(block.text, block.full !== undefined, append.delta);
 		if (!shownText) return undefined;
@@ -164,7 +168,7 @@ export class TranscriptStream {
 		const appended = block.full ? this.assets.append(block.id, delta) : undefined;
 		if (appended) return appended;
 		// The source may already hold later deltas: the asset holds the text up to this one.
-		const text = block.type === "thinking" ? rawBlock.thinking : rawBlock.text;
+		const text = rawBlock.type === "thinking" ? rawBlock.thinking : rawBlock.text;
 		return this.assets.put(String(text).slice(0, end), "text/plain", "utf8", undefined, block.id);
 	}
 }
@@ -176,12 +180,26 @@ const viewDelta = (delta: string): string =>
 		? delta
 		: `[${delta.length - VIEW_DELTA_CHARS} characters not shown here; the transcript has them]\n${delta.slice(-VIEW_DELTA_CHARS)}`;
 
+function isDisplayedTextDelta(
+	message: ApplicationMessage | undefined,
+	update: { type: string; contentIndex?: unknown },
+): boolean {
+	if (update.type === "text_delta") return true;
+	if (update.type === "thinking_delta" && typeof update.contentIndex === "number") {
+		return message?.content?.[update.contentIndex]?.type === "text";
+	}
+	return false;
+}
+
 /** The display event for a provider update of a streaming message. */
-export function messageDelta(message: ApplicationMessage, update: { type: string; delta?: unknown }): ApplicationEvent {
+export function messageDelta(
+	message: ApplicationMessage,
+	update: { type: string; delta?: unknown; contentIndex?: unknown },
+): ApplicationEvent {
 	return {
 		type: "message.delta",
 		messageId: message.id,
-		delta: update.type === "text_delta" && typeof update.delta === "string" ? viewDelta(update.delta) : "",
+		delta: isDisplayedTextDelta(message, update) && typeof update.delta === "string" ? viewDelta(update.delta) : "",
 		text: message.text,
 		content: message.content,
 		full: message.full,
@@ -192,10 +210,10 @@ export function messageDelta(message: ApplicationMessage, update: { type: string
 export function unchangedDisplay(
 	previous: ApplicationMessage | undefined,
 	message: ApplicationMessage,
-	update: { type: string },
+	update: { type: string; contentIndex?: unknown },
 ): boolean {
 	return (
-		update.type !== "text_delta" &&
+		!isDisplayedTextDelta(message, update) &&
 		JSON.stringify(previous?.content) === JSON.stringify(message.content) &&
 		JSON.stringify(previous?.full) === JSON.stringify(message.full) &&
 		previous?.text === message.text

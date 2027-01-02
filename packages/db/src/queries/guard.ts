@@ -142,24 +142,3 @@ export function forget(db: DatabaseSync, id: number): boolean {
 	if (row) deleteSnapshot(db, { kind: String(row.kind), identity: String(row.identity), scope: String(row.scope) });
 	return db.prepare("DELETE FROM item_reviews WHERE id = ?").run(id).changes > 0;
 }
-
-/** Marks which rows of `scopes` were found this pass: the rest are stamped absent, the found ones cleared. */
-export function markPresent(
-	db: DatabaseSync,
-	scopes: readonly string[],
-	presentIds: readonly number[],
-	at: number,
-): void {
-	if (scopes.length === 0) return;
-	const inScopes = `scope IN (${scopes.map(() => "?").join(", ")})`;
-	const present = presentIds.length ? `id IN (${presentIds.map(() => "?").join(", ")})` : "0";
-	db.prepare(`UPDATE item_reviews SET absent_at = NULL WHERE ${inScopes} AND absent_at IS NOT NULL AND ${present}`).run(
-		...scopes,
-		...presentIds,
-	);
-	db.prepare(`UPDATE item_reviews SET absent_at = ? WHERE ${inScopes} AND absent_at IS NULL AND NOT (${present})`).run(
-		at,
-		...scopes,
-		...presentIds,
-	);
-}

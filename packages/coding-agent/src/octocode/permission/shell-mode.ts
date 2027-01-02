@@ -9,7 +9,6 @@ import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
 import { gateDecide } from "../../core/rust-core/gate-decide.ts";
 import { getOctocodeHome } from "../../config.ts";
 import { workspaceRoot } from "../../utils/git-repository.ts";
-import { activeCommandSandbox } from "../../utils/command-sandbox.ts";
 import { ownWorktreeRoot } from "../worktree-paths/own-worktree.ts";
 import { optionalString } from "../shared/util.ts";
 import { envFlag, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
@@ -20,8 +19,8 @@ import type { PermissionMode } from "./mode-names.ts";
 import { SHELL_TOOLS } from "./shell.ts";
 
 /**
- * What Rust decides of a shell command under a permission mode: its action class (`shell`, `shell.destructive`,
- * `shell.unsandboxed`), the places it reads and writes and what each adds (`file.outside` for a write outside the
+ * What Rust decides of a shell command under a permission mode: its action class (`shell` or
+ * `shell.destructive`), the places it reads and writes and what each adds (`file.outside` for a write outside the
  * workspace, through a hard link or into a file a later session loads; `read.outside` for a read the source policy reports
  * outside it; the `shell.target` reason for a target no check can place), which of those classes ask in the mode, and the
  * refusal, in every mode, of a write to Octocode's state or a curated memory file. The host supplies where this machine's
@@ -47,7 +46,6 @@ function facts(
 		grants: [],
 		cwd,
 		home: os.homedir(),
-		commandSandbox: activeCommandSandbox() !== undefined,
 		...(root === undefined ? {} : { workspace: root }),
 		...(own === undefined ? {} : { ownWorktree: own }),
 		octocodeHome: canonicalPath(getOctocodeHome()),
@@ -96,12 +94,12 @@ export function shellModeQuestion(
 	env: NodeJS.ProcessEnv = process.env,
 ): Extract<GateQuestion, { family: "shell-mode" }> | undefined {
 	const input = typeof invocation.input === "object" && invocation.input !== null ? invocation.input : {};
-	const { command, type, sandbox } = input as Record<string, unknown>;
+	const { command, type } = input as Record<string, unknown>;
 	if (!SHELL_TOOLS.has(invocation.toolName) || optionalString(command) === undefined) return undefined;
 	return {
 		family: "shell-mode" as const,
 		tool: invocation.toolName,
-		input: { command, ...(type === "powershell" ? { type } : {}), ...(sandbox === false ? { sandbox } : {}) },
+		input: { command, ...(type === "powershell" ? { type } : {}) },
 		facts: facts(mode, cwd, source, env),
 	};
 }

@@ -4,6 +4,7 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { syncDirectorySync } from "../../common/src/atomic-file.ts";
 import * as meta from "./queries/meta.ts";
+import { BACKLOG_FTS_FILL } from "./schema-backlog-fts.ts";
 import * as schemaVersion from "./queries/schema-version.ts";
 import { processes } from "./queries/sessions.ts";
 import { num, type Row } from "./rows.ts";
@@ -51,8 +52,15 @@ const OWNED: ReadonlyArray<{ table: string; rows: (s: string) => string }> = [
 		rows: (s: string) => `item IN (SELECT id FROM ${s}.backlog WHERE workspace_id IN ${IDS})`,
 	})),
 	{ table: "item_handoffs", rows: (s) => `item_id IN (SELECT id FROM ${s}.backlog WHERE workspace_id IN ${IDS})` },
+	// Spans go before `backlog`: its delete would cascade them away uncopied.
+	{
+		table: "backlog_state_spans",
+		rows: (s) => `item_id IN (SELECT id FROM ${s}.backlog WHERE workspace_id IN ${IDS})`,
+	},
 	...[
 		"backlog_audits",
+		"item_usage",
+		"record_anchors",
 		"backlog_tasks",
 		"workspace_commands",
 		"event_log",
@@ -114,6 +122,12 @@ function groups(db: DatabaseSync): { groups: Group[]; known: string } {
 	return { groups: rows, known: JSON.stringify(known) };
 }
 
+/** Whether the machine file holds no workspace and no workspace-owned row. */
+const isEmpty = (db: DatabaseSync): boolean =>
+	["workspaces", ...WORKSPACE_TABLES].every(
+		(table) => !hasTable(db, "main", table) || db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get() === undefined,
+	);
+
 /** Runs `work` with every trigger of `db` dropped, then creates them again exactly as they were. */
 function withoutTriggers<T>(db: DatabaseSync, work: () => T): T {
 	const triggers = db.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger'").all() as Array<{
@@ -125,6 +139,10 @@ function withoutTriggers<T>(db: DatabaseSync, work: () => T): T {
 	for (const { sql } of triggers) db.exec(sql);
 	return result;
 }
+
+/** Whether `schema` holds `table`: `item_usage` and `backlog_state_spans` are absent from a machine file that never recorded either. */
+const hasTable = (db: DatabaseSync, schema: string, table: string): boolean =>
+	db.prepare(`SELECT 1 FROM ${schema}.sqlite_schema WHERE type = 'table' AND name = ?`).get(table) !== undefined;
 
 const columns = (db: DatabaseSync, schema: string, table: string): string =>
 	(db.prepare(`SELECT name FROM pragma_table_info(?, ?)`).all(table, schema) as Array<{ name: string }>)
@@ -164,6 +182,10 @@ function copyGroup(
 		try {
 			withoutTriggers(db, () => {
 				for (const { table, rows } of OWNED) {
+					if (!hasTable(db, "src", table)) {
+						copied[table] = 0;
+						continue;
+					}
 					const list = columns(db, "main", table);
 					copied[table] = num(
 						db
@@ -193,6 +215,8 @@ function copyGroup(
 				db.exec(`DELETE FROM main.sqlite_sequence WHERE name IN (${names});
 					INSERT INTO main.sqlite_sequence (name, seq) SELECT name, seq FROM src.sqlite_sequence WHERE name IN (${names})`);
 			});
+			// The copy ran without triggers, so the full-text index of the copied items is filled here.
+			if (hasTable(db, "main", "backlog_fts")) db.exec(BACKLOG_FTS_FILL);
 			const broken = db.prepare("PRAGMA main.foreign_key_check").all() as Row[];
 			if (broken.length)
 				throw new Error(`Splitting workspace ${group.key} left rows naming missing ones: ${JSON.stringify(broken)}`);
@@ -264,6 +288,13 @@ export function splitWorkspaces(db: DatabaseSync, options: SplitOptions): SplitC
 	const { file, workspaceDir, transaction, open, running } = options;
 	return transaction(() => {
 		if (!needsSplit(db)) return undefined;
+		if (isEmpty(db)) {
+			// A new file holds no rows to move: no backup, no copies.
+			schemaVersion.setMinReader(db, SPLIT_VERSION);
+			schemaVersion.set(db, SPLIT_VERSION);
+			meta.write(db, SPLIT_MARKER.key, SPLIT_MARKER.done);
+			return {};
+		}
 		refuseWhileOthersRun(db, file, running);
 		removeStalePartials(file, workspaceDir);
 		backupBeforeSplit(file);
@@ -277,15 +308,19 @@ export function splitWorkspaces(db: DatabaseSync, options: SplitOptions): SplitC
 			for (const group of all) {
 				const deleted: Record<string, number> = {};
 				for (const { table, rows } of OWNED)
-					deleted[table] = num(
-						db.prepare(`DELETE FROM main.${table} WHERE ${rows("main")}`).run(...bound(rows("main"), group, known))
-							.changes,
-					);
+					deleted[table] = !hasTable(db, "main", table)
+						? 0
+						: num(
+								db.prepare(`DELETE FROM main.${table} WHERE ${rows("main")}`).run(...bound(rows("main"), group, known))
+									.changes,
+							);
 				db.prepare(`DELETE FROM main.meta WHERE key IN ${COUNTERS}`).run(group.ids);
 				moved[group.key] = deleted;
 			}
 		});
-		const left = WORKSPACE_TABLES.filter((table) => db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get());
+		const left = WORKSPACE_TABLES.filter(
+			(table) => hasTable(db, "main", table) && db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get(),
+		);
 		if (left.length) throw new Error(`Splitting ${file} left rows of no registered workspace in: ${left.join(", ")}.`);
 		if (all.length > 0) fs.mkdirSync(workspaceDir, { recursive: true, mode: 0o700 });
 		const targets = all.map((group) => ({ group, target: path.join(workspaceDir, `${group.key}.db`) }));

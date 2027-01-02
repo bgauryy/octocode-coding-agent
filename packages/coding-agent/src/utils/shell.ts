@@ -8,7 +8,6 @@ import { builtinProviders } from "@octocodeai/octocode-ai/providers/all";
 import { getAgentDir, getBinDir, providerFallbackDirs } from "../config.ts";
 import { projectModelsPaths } from "../core/model-config/project.ts";
 import { modelsEnvKeyNames } from "../core/models-json-keys.ts";
-import { activeCommandSandbox, rememberLaunch } from "./command-sandbox.ts";
 import { adoptTree, prepareTree } from "./process-tree.ts";
 
 export interface ShellConfig {
@@ -217,49 +216,25 @@ export function leadsProcessGroup(): boolean {
  * detached into its own group on POSIX, in a Windows job (ready before the shell starts) on Windows. The command goes
  * over stdin when the shell takes it that way, else as the last argument. A spawn that fails reports through the
  * child's `error` event and leaves `pid` undefined.
- *
- * With a command sandbox installed (`setCommandSandbox`) the shell starts inside it, and a command the sandbox cannot
- * wrap rejects instead of running without. `unsandboxed` is for a command the user typed (`!`), or one the user allowed
- * to run outside the sandbox (`shell.unsandboxed`). The sandbox's own variables (its proxy) are laid over `env`, and
- * what it registered for the command is released when the shell exits; `sandboxDenials` reads what it refused.
  */
 export async function spawnShell(
 	shell: ShellConfig,
 	command: string,
-	{
-		cwd,
-		env,
-		unsandboxed = false,
-		registerGroup,
-	}: { cwd: string; env: NodeJS.ProcessEnv; unsandboxed?: boolean; registerGroup?: (pid: number) => void },
+	{ cwd, env, registerGroup }: { cwd: string; env: NodeJS.ProcessEnv; registerGroup?: (pid: number) => void },
 ): Promise<ChildProcess> {
-	const sandbox = unsandboxed ? undefined : activeCommandSandbox();
-	const launch = await sandbox?.wrap({ shell: shell.shell, shellArgs: shell.args, command, cwd });
 	await prepareTree();
-	let child: ChildProcess;
-	try {
-		const file = launch?.file ?? shell.shell;
-		const args = launch?.args ?? [...shell.args, command];
-		const options = {
-			cwd,
-			detached: leadsProcessGroup(),
-			env: launch ? { ...env, ...launch.env } : env,
-			stdio: ["ignore", "pipe", "pipe"] as Array<"pipe" | "ignore">,
-			windowsHide: true,
-		};
-		child =
-			registerGroup && options.detached
-				? spawnRegistered(file, args, options, registerGroup)
-				: spawn(file, args, options);
-	} catch (error) {
-		launch?.release();
-		throw error;
-	}
-	if (launch) {
-		rememberLaunch(child, launch);
-		child.once("exit", launch.release);
-		child.once("error", launch.release);
-	}
+	const args = [...shell.args, command];
+	const options = {
+		cwd,
+		detached: leadsProcessGroup(),
+		env,
+		stdio: ["ignore", "pipe", "pipe"] as Array<"pipe" | "ignore">,
+		windowsHide: true,
+	};
+	const child =
+		registerGroup && options.detached
+			? spawnRegistered(shell.shell, args, options, registerGroup)
+			: spawn(shell.shell, args, options);
 	adoptTree(child.pid);
 	return child;
 }

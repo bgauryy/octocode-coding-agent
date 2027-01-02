@@ -41,6 +41,7 @@
 			"ignoreDependencies": [
 				"@octocodeai/octocode-mcp",
 				"@octocodeai/octocode-browser-tools",
+				"@octocodeai/octocode-graph",
 				"@octocodeai/octocode-native",
 				"@octocodeai/octocode-acp",
 				"@octocodeai/octocode-db",

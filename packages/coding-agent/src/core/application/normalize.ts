@@ -59,6 +59,39 @@ export function annotations(value: unknown): ContentAnnotation[] | undefined {
 	});
 }
 
+const THINKING_SIGNATURE_TAG = Buffer.from("B\x08thinking\x12", "latin1");
+const NARRATION_SIGNATURE_TAG = Buffer.from("B\x09narration\x12", "latin1");
+
+function signatureChannel(signature: unknown): "thinking" | "narration" | undefined {
+	if (typeof signature !== "string" || signature.length < 16) return undefined;
+	const prefix = Buffer.from(signature.slice(0, 64), "base64");
+	if (prefix.includes(NARRATION_SIGNATURE_TAG)) return "narration";
+	if (prefix.includes(THINKING_SIGNATURE_TAG)) return "thinking";
+	return undefined;
+}
+
+/**
+ * Anthropic-compatible proxies/models emit user-facing narration as a second `thinking` block whose protobuf
+ * signature carries `B\x09narration\x12` (after an initial `B\x08thinking\x12` block). Session history keeps the
+ * raw signed `thinking` block intact for wire replay, while display projections render narration as `text`.
+ */
+export function isNarrationThinkingBlock(blocks: readonly unknown[], index: number): boolean {
+	const block = asRecord(blocks[index]);
+	if (block.type !== "thinking" || block.redacted === true) return false;
+	const channel = signatureChannel(block.thinkingSignature);
+	if (channel === "narration") return true;
+	if (channel === "thinking") return false;
+	if (index === 0) return false;
+	const previous = asRecord(blocks[index - 1]);
+	return previous.type === "thinking" && signatureChannel(previous.thinkingSignature) === "thinking";
+}
+
+export function displayedBlockType(blocks: readonly unknown[], index: number): string | undefined {
+	const block = asRecord(blocks[index]);
+	if (typeof block.type !== "string") return undefined;
+	return isNarrationThinkingBlock(blocks, index) ? "text" : block.type;
+}
+
 /** Normalize display data once. Signatures and provider continuation payloads never enter this contract. */
 export function normalizeApplicationContent(
 	value: unknown,
@@ -82,6 +115,13 @@ export function normalizeApplicationContent(
 				};
 			}
 			case "thinking":
+				if (isNarrationThinkingBlock(blocks, index)) {
+					return {
+						id,
+						type: "text",
+						...preview(string(block.thinking) ?? "", assets, slot),
+					};
+				}
 				return {
 					id,
 					type: "thinking",

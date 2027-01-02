@@ -110,7 +110,13 @@ export function select(store: MemoryStore): Selection {
 				b.length - a.length,
 		)
 		.slice(0, MAX_CLUSTERS)
-		.map((group) => group.slice(0, CLUSTER_SIZE));
+		.map((group) => {
+			// A candidate stays in its cluster: the saved notes give way, never the candidates that need them.
+			const saved = group.filter((memory) => !candidates.includes(memory));
+			const pending = group.filter((memory) => candidates.includes(memory));
+			const keptSaved = saved.slice(0, Math.max(1, CLUSTER_SIZE - pending.length));
+			return [...keptSaved, ...pending.slice(0, CLUSTER_SIZE - keptSaved.length)];
+		});
 	const long = saved.filter((memory) => agentOwned(memory) && memory.body.length > LONG_BODY).slice(0, MAX_LONG);
 	return { clusters, candidates, long };
 }
@@ -119,7 +125,7 @@ export function select(store: MemoryStore): Selection {
 export const isEmpty = (selection: Selection): boolean =>
 	selection.clusters.length === 0 && selection.long.length === 0;
 
-/** The ids a reply may name. A candidate in no cluster has nothing to be promoted on, so it is not shown. */
+/** The ids a reply may name. A candidate in no cluster has nothing to be promoted on, so it is not shown; one in a cluster is shown there. */
 export function shownOf(selection: Selection): ShownNotes {
 	const members = selection.clusters.flat();
 	const candidate = new Set(selection.candidates.map((memory) => memory.id));
@@ -143,7 +149,6 @@ const line = (memory: Memory, now: number, flags: string[] = [], bodyLimit = 240
 
 export function dbPassPrompt(selection: Selection, now: number): string {
 	const candidate = new Set(selection.candidates.map((memory) => memory.id));
-	const shown = new Set(selection.clusters.flat().map((memory) => memory.id));
 	return renderPrompt("workflows/memory/db-consolidate.md", {
 		kinds: MEMORY_KINDS.join(", "),
 		longBody: LONG_BODY,
@@ -153,17 +158,13 @@ export function dbPassPrompt(selection: Selection, now: number): string {
 			selection.clusters.length > 0
 				? selection.clusters
 						.map((group, index) =>
-							[`Cluster ${index + 1}:`, ...group.filter((m) => !candidate.has(m.id)).map((m) => line(m, now))].join(
-								"\n",
-							),
+							[
+								`Cluster ${index + 1}:`,
+								...group.map((m) => line(m, now, candidate.has(m.id) ? ["candidate"] : [])),
+							].join("\n"),
 						)
 						.join("\n\n")
 				: "(none)",
-		candidates:
-			selection.candidates
-				.filter((memory) => shown.has(memory.id))
-				.map((memory) => line(memory, now, ["candidate"]))
-				.join("\n") || "(none)",
 		long:
 			selection.long.length > 0
 				? selection.long.map((memory) => line(memory, now, [], LONG_BODY)).join("\n")

@@ -36,28 +36,28 @@ flowchart LR
 
 ## Overview
 
-| Tool            | Category   | Does                                                                 | Exposure                                     |
-| --------------- | ---------- | -------------------------------------------------------------------- | -------------------------------------------- |
-| `bash`          | Work       | Runs shell commands; long ones become background jobs                | always declared                              |
-| `edit`          | Work       | Exact replacements in existing files                                 | always declared                              |
-| `file`          | Work       | Writes and deletes files; applies Codex patches                      | always declared                              |
-| `web`           | Work       | Searches the web or fetches one public URL                           | deferred                                     |
-| `codemode`      | Work       | Runs a JavaScript script that reads workspace files and calls tools  | deferred; main session, macOS and Linux      |
-| `backlog`       | Track      | Reads, claims, notes and finishes the item being worked              | always declared (child: when handed an item) |
-| `backlogPlan`   | Track      | Adds, edits, lists and counts items                                  | deferred; not declared in a child            |
-| `memory`        | Remember   | Saves and recalls short notes                                        | deferred; on demand in a child               |
-| `archive`       | Remember   | Reads earlier sessions, compaction summaries and diagnostics         | deferred, on demand                          |
-| `compact`       | Remember   | Queues a context summary                                             | main session only                            |
-| `agent`         | Coordinate | Delegates a task to a child or external runner                       | always declared                              |
-| `coordinate`    | Coordinate | Lists teammates, reserves files and merges isolated work             | deferred                                     |
-| `sendMessage`   | Coordinate | Sends steering, questions and reports to teammates                   | always declared                              |
-| `notify`        | Coordinate | Wakes the session at a time or when an event holds                   | deferred                                     |
-| `askUser`       | User       | Asks the user questions                                              | deferred                                     |
-| `render`        | User       | Shows a status or table; asks a confirm or form                      | deferred, on demand; main session only       |
-| `models`        | Inspect    | Lists enabled models, quota, health, spend and routes                | deferred, on demand                          |
-| `configuration` | Inspect    | Reads or changes settings, tools, MCP servers and skills             | deferred, on demand; no child                |
-| `mcp`           | Extend     | Inspects MCP and deferred native tools; manages servers              | built in                                     |
-| `skill`         | Extend     | Loads skills                                                         | declared when skills are enabled             |
+| Tool            | Category   | Does                                                                | Exposure                                     |
+| --------------- | ---------- | ------------------------------------------------------------------- | -------------------------------------------- |
+| `bash`          | Work       | Runs shell commands; long ones become background jobs               | always declared                              |
+| `edit`          | Work       | Exact replacements in existing files                                | always declared                              |
+| `file`          | Work       | Writes and deletes files; applies Codex patches                     | always declared                              |
+| `web`           | Work       | Searches the web or fetches one public URL                          | deferred                                     |
+| `codemode`      | Work       | Runs a JavaScript script that reads workspace files and calls tools | deferred; main session, macOS and Linux      |
+| `backlog`       | Track      | Reads, claims, notes and finishes the item being worked             | always declared (child: when handed an item) |
+| `backlogPlan`   | Track      | Adds, edits, lists and counts items                                 | deferred; not declared in a child            |
+| `memory`        | Remember   | Saves and recalls short notes                                       | deferred; on demand in a child               |
+| `archive`       | Remember   | Reads earlier sessions, compaction summaries and diagnostics        | deferred, on demand                          |
+| `compact`       | Remember   | Queues a context summary                                            | main session only                            |
+| `agent`         | Coordinate | Delegates a task to a child or external runner                      | always declared                              |
+| `coordinate`    | Coordinate | Lists teammates, reserves files and merges isolated work            | deferred                                     |
+| `sendMessage`   | Coordinate | Sends steering, questions and reports to teammates                  | always declared                              |
+| `notify`        | Coordinate | Wakes the session at a time or when an event holds                  | deferred                                     |
+| `askUser`       | User       | Asks the user questions                                             | deferred                                     |
+| `render`        | User       | Shows a status or table; asks a confirm or form                     | deferred, on demand; main session only       |
+| `models`        | Inspect    | Lists enabled models, quota, health, spend and routes               | deferred, on demand                          |
+| `configuration` | Inspect    | Reads or changes settings, tools, MCP servers and skills            | deferred, on demand; no child                |
+| `mcp`           | Extend     | Inspects MCP and deferred native tools; manages servers             | built in                                     |
+| `skill`         | Extend     | Loads skills                                                        | declared when skills are enabled             |
 
 "Exposure" is how the tool reaches the model. With the default `mcpExposure: "usage"`, only the native core (`bash`, `file`, `edit`, `agent`, `backlog`, `sendMessage`, `mcp`) is always declared in full. The deferred tools (`archive`, `models`, `backlogPlan`, `configuration`, `memory`, `notify`, `codemode`, `askUser`, `compact`, `coordinate`, `render`, `skill`, `web`) show a thin declaration first; the full schema arrives when the tool is used. Compact declarations retain selected field guidance on scope, cost, batch writes and limits. Use `mcp` with `intent: "tools"` and the native tool name to inspect the full schema first. On a transport that can add tools after the cached prompt, `archive`, `models`, `configuration` and `render` are on demand instead: the prompt names them and the first call declares them. See [deferred and on-demand tools](#deferred-and-on-demand-tools).
 
@@ -162,11 +162,10 @@ Runs a command in the configured shell. Builds, tests, git and platform CLIs go 
 | `wake`            | Background: `false` notes a success quietly; a failure still wakes the model                                                       |
 | `item`            | Background: the ongoing backlog item (`B<n>`) the job serves; defaults to the session's only ongoing item                          |
 | `verify`          | Records a verification receipt for the current edits; later edits make it stale                                                    |
-| `sandbox`         | `false`: run outside the [shell sandbox](sandbox.md) after it refused; asks the user                                               |
 
 **When the agent uses it:** to build, test, run git, inspect the machine, or start a server. It reads saved output by line ranges instead of rerunning a command. It edits source with `edit` or `file`, not `sed -i`.
 
-**Gates:** the `shell` class. The shell sandbox, when on, wraps commands; `sandbox: false` is refused when `sandbox.allowUnsandboxed` is false. Writes into reserved paths, Octocode's state folder and `MEMORY.md` files are refused. Provider keys are not passed to the shell unless `bash.inheritProviderKeys` is set. Writing a file by shell makes older `verify` receipts stale.
+**Gates:** the `shell` class. Writes into reserved paths, Octocode's state folder and `MEMORY.md` files are refused. Provider keys are not passed to the shell unless `bash.inheritProviderKeys` is set. Writing a file by shell makes older `verify` receipts stale.
 
 ```json
 { "command": "yarn run check", "background": true, "item": "B12", "reason": "Run the full check" }
@@ -377,16 +376,16 @@ Answers are cached for up to 15 minutes (a page honors `Cache-Control` and reval
 
 ## codemode
 
-Runs one JavaScript script that reads workspace files and calls other tools, then returns what it printed and returned. Use it where `node -e`, `python3 -c`, a heredoc or `jq` would compute over files, or where several tool calls and filtering would otherwise take one turn each. For one read, search or edit, call that tool directly. It is offered in the main session on macOS, and on Linux with bubblewrap installed: where the [sandbox](sandbox.md) runs.
+Runs one JavaScript script that reads workspace files and calls other tools, then returns what it printed and returned. Use it where `node -e`, `python3 -c`, a heredoc or `jq` would compute over files, or where several tool calls and filtering would otherwise take one turn each. For one read, search or edit, call that tool directly. It is offered in the main session on macOS, and on Linux with bubblewrap installed.
 
-| Field        | Meaning                                                                    |
-| ------------ | -------------------------------------------------------------------------- |
-| `code`       | The body of an async function: `await` and `return` work                   |
-| `input`      | JSON available to the script as `input`                                     |
-| `use`        | Names of saved blocks. Each is loaded once.                                |
-| `save_as`    | Save the script under a camelCase name of up to 40 characters.              |
-| `description` | What the saved block does                                                 |
-| `timeout_ms` | Deadline for the whole script, 100 to 300,000 milliseconds; default 30,000 |
+| Field         | Meaning                                                                    |
+| ------------- | -------------------------------------------------------------------------- |
+| `code`        | The body of an async function: `await` and `return` work                   |
+| `input`       | JSON available to the script as `input`                                    |
+| `use`         | Names of saved blocks. Each is loaded once.                                |
+| `save_as`     | Save the script under a camelCase name of up to 40 characters.             |
+| `description` | What the saved block does                                                  |
+| `timeout_ms`  | Deadline for the whole script, 100 to 300,000 milliseconds; default 30,000 |
 
 Choose a JavaScript identifier distinct from reserved words and script globals such as `fs` and `tools`. A saved block can be called with `await name(input)`. Check the save result before depending on the block in another call.
 
@@ -404,7 +403,7 @@ There is nothing else: no `require`, `process`, `fetch`, timers, modules or file
 
 **Limits:** a script that runs past its deadline or allocates more than its 64 MiB heap stops with an error, which it cannot catch. The deadline covers the nested calls a script waits on. A script makes at most 1,000 calls and keeps at most 2,000,000 characters of output; the model reads up to 30,000 characters of the result, its start and its end, and a longer result is saved whole to a file the result names. Text a nested call brought in from outside the workspace (a web page, an MCP server, a network command) reaches the model inside the same untrusted-text fence as that call's own result.
 
-**How it is isolated:** scripts run in QuickJS compiled to WebAssembly, in a separate process that the command sandbox starts whatever `sandbox.mode` says. That process holds none of Octocode's environment, writes nothing, and cannot read your home folder or the workspace: its `fs` calls are answered by Octocode after the checks above. Where the sandbox cannot start, the call fails without running the script. Each script gets a fresh engine; the process is kept between scripts of a session.
+**How it is isolated:** scripts run in QuickJS compiled to WebAssembly, in a separate process inside an operating-system sandbox (Seatbelt on macOS, bubblewrap on Linux). That process holds none of Octocode's environment, writes nothing, has no network, and cannot read your home folder or the workspace: its `fs` calls are answered by Octocode after the checks above. Where the sandbox cannot start, the call fails without running the script. Each script gets a fresh engine; the process is kept between scripts of a session.
 
 ```json
 {
@@ -451,7 +450,7 @@ Works the item the session holds. States are `backlog` (proposed), `todo` (accep
 | `completion`  | `done`: `{ summary, verification }` (both required), optional `files`, `lesson`, `replaces`, `operationKey`, `receipt` |
 | `close`       | `close`: `{ kind, text }`; `kind` is `obsolete`, `duplicate` or `wont_do`; `of` names the original for a duplicate     |
 | `version`     | Refused if the item changed since it was read                                                                          |
-| `items`       | Write batches only. Use `id` for `get`                                                                                             |
+| `items`       | Write batches only. Use `id` for `get`                                                                                 |
 
 **When the agent uses it:** an item only for work that outlives the session, is delegated or the user asks for; small finished work that needs a record takes one `backlogPlan` `add` with its `completion`, and no claim. A subagent notes progress and step results only on its assigned item; its coordinator marks it done.
 
@@ -537,7 +536,7 @@ Reads earlier sessions, compaction summaries and diagnostics. Memories have thei
 | `sessionId`          | A session id; `current` for history; `profile` defaults to the current session        |
 | `agentId`, `request` | `profile`: list an agent's requests, then select one request's layers                 |
 | `eventType`, `until` | `events`: a transition, through an ISO time                                           |
-| `limit`, `cursor`    | Up to 50 per source. Continue with the returned cursor.                                                |
+| `limit`, `cursor`    | Up to 50 per source. Continue with the returned cursor.                               |
 
 `file` (with `line`), `since` and `errors: true` (tool errors grouped by tool, model and day) are history filters. A subagent's schema has no `errors` and no event fields, and has `file`, `line` and `since`.
 
@@ -591,7 +590,7 @@ Three tools: `agent` starts a task, `coordinate` lists teammates and reserves fi
 | `after`                                 | With `background`: start after each `B<n>`, `agent:<name>`, `job:bash-<n>` ends and `lock:full-run` is free                                                                                   |
 | `resume`                                | Continue a finished or stopped child                                                                                                                                                          |
 | `profile`, `model`, `skills`, `servers` | Profile (default general-purpose); `provider/id`, `id` or `small`/`medium`/`large` with optional `:off` … `:max`; skills (omit: the profile's; empty: none); MCP servers beyond the profile's |
-| `maxRequests`                           | Positive integer request limit, capped by the profile. Stops at 1.5×                                                                                                                                      |
+| `maxRequests`                           | Positive integer request limit, capped by the profile. Stops at 1.5×                                                                                                                          |
 | `resultSchema`                          | JSON Schema for a structured verdict                                                                                                                                                          |
 | `hooks`                                 | `off` (default), `decisions` or `all`: your [hooks in the child](hooks.md#hooks-in-subagents)                                                                                                 |
 | `cache`                                 | History cache tier: `short` or `long`                                                                                                                                                         |
@@ -877,7 +876,7 @@ Reads or changes settings, enabled tools, MCP servers and skills.
 
 **When the agent uses it:** when you ask it to change a setting, switch a server or skill on or off.
 
-**Gates:** every change asks you, showing the key, scope, file and old and new value. Security-relevant keys (permissions, sandbox, hooks, MCP servers, plugins, harnesses, research paths, provider-key inheritance, retention and similar) carry a highlighted warning. The workspace scope works only in a trusted folder. Subagents do not get the tool: a child that needs a change tells its parent. This holds in every permission mode, `bypass` included; a session with no dialog (headless, print) refuses the change and tells the model to ask you to run `/settings`. A decline changes nothing and each decision is recorded in `/permissions log`. See [configuration](configuration.md#changing-configuration).
+**Gates:** every change asks you, showing the key, scope, file and old and new value. Security-relevant keys (permissions, hooks, MCP servers, plugins, harnesses, research paths, provider-key inheritance, retention and similar) carry a highlighted warning. The workspace scope works only in a trusted folder. Subagents do not get the tool: a child that needs a change tells its parent. This holds in every permission mode, `bypass` included; a session with no dialog (headless, print) refuses the change and tells the model to ask you to run `/settings`. A decline changes nothing and each decision is recorded in `/permissions log`. See [configuration](configuration.md#changing-configuration).
 
 ```json
 {
@@ -893,16 +892,16 @@ Reads or changes settings, enabled tools, MCP servers and skills.
 
 Lists enabled models with size, context and output limits, cost and abilities, plus provider quota, health and spend. Use `routes` for task choices before a delegation.
 
-| Field      | Meaning                                               |
-| ---------- | ----------------------------------------------------- |
+| Field      | Meaning                                                  |
+| ---------- | -------------------------------------------------------- |
 | `routes`   | `true` adds routes. `false` hides them with filters too. |
-| `provider` | A provider, or an external vendor/runner id           |
-| `size`     | `small`, `medium`, `large`                            |
-| `ability`  | One model ability                                     |
-| `query`    | Provider or model text. Alone, also finds route names.                      |
-| `scope`    | `connected` (default) or `catalog` (also unconnected) |
-| `check`    | `true` tests credentials (may cost)                   |
-| `offset`   | Continue a large inventory at this zero-based row     |
+| `provider` | A provider, or an external vendor/runner id              |
+| `size`     | `small`, `medium`, `large`                               |
+| `ability`  | One model ability                                        |
+| `query`    | Provider or model text. Alone, also finds route names.   |
+| `scope`    | `connected` (default) or `catalog` (also unconnected)    |
+| `check`    | `true` tests credentials (may cost)                      |
+| `offset`   | Continue a large inventory at this zero-based row        |
 
 **When the agent uses it:** to pick a model for a subagent, or to see quota and spend. See [models](models.md) and [smart routing](smart-routing.md).
 

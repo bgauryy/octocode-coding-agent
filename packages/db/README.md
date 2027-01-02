@@ -14,30 +14,23 @@ Private workspace: SQLite schema, connections, named entity queries, history ret
 - Timer retention removes an active timer only after both its next wake and its last update fall before the retention cutoff. A future wake survives a shorter history window. The all-data purge clears shell command history and optional process samples too; samples belonging to explicitly kept sessions survive.
 - An active agent run survives retention while its exact registration remains in `agents`; ended runs and unregistered abandoned runs still expire by age, and a reused agent name cannot keep an older registration's audit alive.
 
-## Change the schema
+## Schema and versions
 
-A file kind lists its upgrade steps (`migrations`, one per from-version; the coordination file's are in `src/schema-migrations.ts`). Steps only go up.
+Each file kind (`COORDINATION_FILE`, `WORKSPACE_FILE`, `MIRROR_FILE` in `src/schema.ts`) carries an application id, a schema `version`, and `min_reader`. Empty files get the schema of `src/schema-sql.ts` (or `src/schema-mirror.ts`) at the kind's `version`; older or newer files are refused without modification.
 
 ```mermaid
 flowchart TD
   open[Open file] --> state{user_version}
   state -->|empty file| create[Create the schema at the kind's version]
   state -->|same| use[Use as it is]
-  state -->|newer| refuse[Refuse; nothing changes]
-  state -->|older, no step chain| refuse
-  state -->|older, with steps| backup["Copy to &lt;file&gt;.v&lt;from&gt;.bak"]
-  backup --> tx[One write transaction: re-check, run each step, set the version]
-  tx -->|a step throws| rollback[Roll back; the file keeps its version]
-  tx --> use
+  state -->|older or newer| refuse[Refuse; nothing changes]
 ```
 
-| File at open               | What happens                                                                                                                              |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Empty                      | The schema of `src/schema-sql.ts` (or `src/schema-mirror.ts`) is created at the kind's `version` (`src/schema.ts`)                        |
-| Same version               | Used as it is                                                                                                                             |
-| Older version, steps exist | Copied beside itself as `<file>.v<from>.bak` (a later upgrade from the same version replaces that copy), then upgraded in one transaction |
-| Older version, no step     | Refused with a message; nothing changes: delete the file or point `OCTOCODE_AGENT_DB` at another                                          |
-| Newer version              | Refused with a message; nothing changes                                                                                                   |
+| File at open  | What happens                                                                                        |
+| ------------- | --------------------------------------------------------------------------------------------------- |
+| Empty         | The schema of `src/schema-sql.ts` (or `src/schema-mirror.ts`) is created at `version` (`schema.ts`) |
+| Same version  | Used as it is                                                                                       |
+| Older / newer | Refused with a message; nothing changes: delete the file or point `OCTOCODE_AGENT_DB` at another    |
 
 A workspace file (`WORKSPACE_FILE`, application id "OcWS", its own version and `min_reader`) shares the coordination file's DDL and is stamped with its key (`meta.workspace_key`); a file stamped with another key is refused. `src/schema-split.ts` moves each repository's rows (`WORKSPACE_TABLES`) out of the coordination file into `<workspaceDir>/<db_key>.db` when `DatabaseLocations.workspaceDir` and `split` are given, all inside one coordination write transaction:
 
@@ -50,7 +43,7 @@ A workspace file (`WORKSPACE_FILE`, application id "OcWS", its own version and `
 
 A failure before the commit leaves the coordination file whole, and the next open copies everything again; only the marker, never `min_reader`, tells a file is split. Version 13 is `COORDINATION_FILE.optionalStep`: new files and migrations stop at 12, so a normal open never raises a file, and an open without `workspaceDir` refuses a version-13 file by name. Builds from before the split refuse it through `min_reader`. The host (`coding-agent/src/storage/workspace-database.ts`) resolves a workspace to its file: `claimDbKey` gives a linked worktree its main checkout's key. `purge` and `expire` take the workspace files beside the coordination file, and `resolveAgent` takes the file holding session rows. The writer thread receives `workspaceDir` but never `split` (`writerLocations`), so it reads a split file and never runs the split.
 
-To change the schema, edit `src/schema-sql.ts` (what a new file gets), raise `COORDINATION_FILE.version`, and add the step from the previous version to `COORDINATION_MIGRATIONS`. While `optionalStep` is set, migrations reach only its `from`, so first decide how the change reaches both unsplit (12) and split (13) files. A step runs inside the upgrade transaction (no `VACUUM`, no transaction of its own) and must leave a file in exactly the shape a new file has.
+To change the schema, edit `src/schema-sql.ts` (what a new file gets) and raise `COORDINATION_FILE.version` / `WORKSPACE_FILE.version` in `src/schema.ts` as needed.
 
 ## Tests
 

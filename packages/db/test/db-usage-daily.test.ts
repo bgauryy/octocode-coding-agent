@@ -96,12 +96,4 @@ describe("usageDaily", () => {
 	it("refuses a billing other than plan or metered", () => {
 		expect(() => usageDaily.add(agent.db, [row({ billing: "free" as never })])).toThrow(/CHECK constraint/);
 	});
-
-	it("creates its table when a version-10 file made without it is upgraded", () => {
-		agent.db.exec("DROP TABLE usage_daily; PRAGMA user_version=10");
-		agent.close();
-		agent = openDatabase(locations);
-		usageDaily.add(agent.db, [row()]);
-		expect(count()).toBe(1);
-	});
 });

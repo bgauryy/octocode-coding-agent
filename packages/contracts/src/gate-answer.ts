@@ -1,4 +1,5 @@
 import { Type, type Static } from "typebox";
+import { Compile } from "typebox/compile";
 import { Value } from "typebox/value";
 import { StringEnum } from "./schema.ts";
 
@@ -51,9 +52,9 @@ export type ShellPlace = Static<typeof ShellPlaceSchema>;
 /** What a shell question found: the action class, what its targets add, which of those ask in the mode, and the places. */
 export const ShellDetailSchema = Type.Object(
 	{
-		/** `shell`, `shell.destructive` or `shell.unsandboxed`. */
+		/** `shell` or `shell.destructive`. */
 		action: Type.String(),
-		/** The command is destructive (with `shell.unsandboxed` both ask). */
+		/** The command is destructive. */
 		destructive: Type.Boolean(),
 		/** Classes the command adds (`shell.catastrophic`, `shell.publish`), and its targets (`file.outside`, `read.outside`) after the source policy's allowances. */
 		classes: Type.Array(Type.String()),
@@ -103,8 +104,11 @@ export const GateAnswerSchema = Type.Object(
 );
 export type GateAnswer = Static<typeof GateAnswerSchema>;
 
+let gateAnswerChecker: ReturnType<typeof Compile> | undefined;
+
 export function parseGateAnswer(value: unknown): { ok: true; answer: GateAnswer } | { ok: false; error: string } {
-	if (Value.Check(GateAnswerSchema, value)) return { ok: true, answer: value };
+	gateAnswerChecker ??= Compile(GateAnswerSchema);
+	if (gateAnswerChecker.Check(value)) return { ok: true, answer: value as GateAnswer };
 	const [first] = Value.Errors(GateAnswerSchema, value);
 	return { ok: false, error: first ? `${first.instancePath || "/"}: ${first.message}` : "not a gate answer" };
 }

@@ -270,6 +270,7 @@ pub enum SessionEntry {
         timestamp: String,
         name: Option<String>,
         source: Option<String>,
+        billing: Option<String>,
     },
     Compaction {
         id: String,
@@ -279,6 +280,12 @@ pub enum SessionEntry {
         first_kept_entry_id: String,
         tokens_before: u64,
         details: Option<Value>,
+        usage: Option<Value>,
+        from_hook: Option<bool>,
+        system_message: Option<Value>,
+        system_fold: Option<String>,
+        system_base: Option<Value>,
+        billing: Option<String>,
     },
     BranchSummary {
         id: String,
@@ -297,6 +304,7 @@ pub enum SessionEntry {
         timestamp: String,
         target_id: String,
         replacement: Option<Value>,
+        billing: Option<String>,
     },
     CustomMessage {
         id: String,
@@ -306,6 +314,7 @@ pub enum SessionEntry {
         content: Value,
         display: Value,
         details: Option<Value>,
+        billing: Option<String>,
     },
     Custom {
         id: String,
@@ -313,6 +322,7 @@ pub enum SessionEntry {
         timestamp: String,
         custom_type: String,
         data: Option<Value>,
+        billing: Option<String>,
     },
     Label {
         id: String,
@@ -405,13 +415,14 @@ impl From<KnownSessionEntry> for SessionEntry {
                 timestamp,
                 name,
                 source,
-                ..
+                billing,
             } => Self::SessionInfo {
                 id,
                 parent_id,
                 timestamp,
                 name,
                 source,
+                billing,
             },
             KnownSessionEntry::Compaction {
                 id,
@@ -421,7 +432,12 @@ impl From<KnownSessionEntry> for SessionEntry {
                 first_kept_entry_id,
                 tokens_before,
                 details,
-                ..
+                usage,
+                from_hook,
+                system_message,
+                system_fold,
+                system_base,
+                billing,
             } => Self::Compaction {
                 id,
                 parent_id,
@@ -430,6 +446,12 @@ impl From<KnownSessionEntry> for SessionEntry {
                 first_kept_entry_id,
                 tokens_before,
                 details,
+                usage,
+                from_hook,
+                system_message,
+                system_fold,
+                system_base,
+                billing,
             },
             KnownSessionEntry::BranchSummary {
                 id,
@@ -458,13 +480,14 @@ impl From<KnownSessionEntry> for SessionEntry {
                 timestamp,
                 target_id,
                 replacement,
-                ..
+                billing,
             } => Self::ContextEdit {
                 id,
                 parent_id,
                 timestamp,
                 target_id,
                 replacement,
+                billing,
             },
             KnownSessionEntry::CustomMessage {
                 id,
@@ -474,7 +497,7 @@ impl From<KnownSessionEntry> for SessionEntry {
                 content,
                 display,
                 details,
-                ..
+                billing,
             } => Self::CustomMessage {
                 id,
                 parent_id,
@@ -483,6 +506,7 @@ impl From<KnownSessionEntry> for SessionEntry {
                 content,
                 display,
                 details,
+                billing,
             },
             KnownSessionEntry::Custom {
                 id,
@@ -490,13 +514,14 @@ impl From<KnownSessionEntry> for SessionEntry {
                 timestamp,
                 custom_type,
                 data,
-                ..
+                billing,
             } => Self::Custom {
                 id,
                 parent_id,
                 timestamp,
                 custom_type,
                 data,
+                billing,
             },
             KnownSessionEntry::Label {
                 id,
@@ -597,13 +622,14 @@ impl Serialize for SessionEntry {
                 timestamp,
                 name,
                 source,
+                billing,
             } => KnownSessionEntry::SessionInfo {
                 id: id.clone(),
                 parent_id: parent_id.clone(),
                 timestamp: timestamp.clone(),
                 name: name.clone(),
                 source: source.clone(),
-                billing: None,
+                billing: billing.clone(),
             }
             .serialize(serializer),
             Self::Compaction {
@@ -614,6 +640,12 @@ impl Serialize for SessionEntry {
                 first_kept_entry_id,
                 tokens_before,
                 details,
+                usage,
+                from_hook,
+                system_message,
+                system_fold,
+                system_base,
+                billing,
             } => KnownSessionEntry::Compaction {
                 id: id.clone(),
                 parent_id: parent_id.clone(),
@@ -622,12 +654,12 @@ impl Serialize for SessionEntry {
                 first_kept_entry_id: first_kept_entry_id.clone(),
                 tokens_before: *tokens_before,
                 details: details.clone(),
-                usage: None,
-                from_hook: None,
-                system_message: None,
-                system_fold: None,
-                system_base: None,
-                billing: None,
+                usage: usage.clone(),
+                from_hook: *from_hook,
+                system_message: system_message.clone(),
+                system_fold: system_fold.clone(),
+                system_base: system_base.clone(),
+                billing: billing.clone(),
             }
             .serialize(serializer),
             Self::BranchSummary {
@@ -658,13 +690,14 @@ impl Serialize for SessionEntry {
                 timestamp,
                 target_id,
                 replacement,
+                billing,
             } => KnownSessionEntry::ContextEdit {
                 id: id.clone(),
                 parent_id: parent_id.clone(),
                 timestamp: timestamp.clone(),
                 target_id: target_id.clone(),
                 replacement: replacement.clone(),
-                billing: None,
+                billing: billing.clone(),
             }
             .serialize(serializer),
             Self::CustomMessage {
@@ -675,6 +708,7 @@ impl Serialize for SessionEntry {
                 content,
                 display,
                 details,
+                billing,
             } => KnownSessionEntry::CustomMessage {
                 id: id.clone(),
                 parent_id: parent_id.clone(),
@@ -683,7 +717,7 @@ impl Serialize for SessionEntry {
                 content: content.clone(),
                 display: display.clone(),
                 details: details.clone(),
-                billing: None,
+                billing: billing.clone(),
             }
             .serialize(serializer),
             Self::Custom {
@@ -692,13 +726,14 @@ impl Serialize for SessionEntry {
                 timestamp,
                 custom_type,
                 data,
+                billing,
             } => KnownSessionEntry::Custom {
                 id: id.clone(),
                 parent_id: parent_id.clone(),
                 timestamp: timestamp.clone(),
                 custom_type: custom_type.clone(),
                 data: data.clone(),
-                billing: None,
+                billing: billing.clone(),
             }
             .serialize(serializer),
             Self::Label {

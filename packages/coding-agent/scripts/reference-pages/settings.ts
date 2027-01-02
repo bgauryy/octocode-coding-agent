@@ -143,7 +143,7 @@ export const settingDescriptions: Readonly<Record<string, string>> = {
 		"Follow-up messages queued until the agent stops: `one-at-a-time` delivers one and waits for the response; `all` delivers them together.",
 	theme: "Name of the active interface theme.",
 	hideThinkingBlock:
-		"Collapse each thinking block to one line (`Thought for 4s`) instead of showing its text; `app.thinking.toggle` (ctrl+t) or a click on a block switches.",
+		"Keep thinking blocks collapsed to a single header line while streaming (`Thinking…`) and after completion (`Thought for 4s`); `app.thinking.toggle` (`ctrl+t`) toggles live streaming previews, and clicking a block expands or collapses it.",
 	retry: "Automatic retry of transient model failures.",
 	"retry.provider": "Retries inside the provider SDK, separate from the session retries above.",
 	"retry.enabled": "`false` turns off all retries.",

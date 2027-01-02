@@ -1,6 +1,5 @@
-import net from "node:net";
 import { describe, expect, it } from "vitest";
-import { isBlockedIp, isLinkLocalIp, isLoopbackIp, isMetadataIp, PRIVATE_NETWORK_RANGES } from "../src/ip-address.ts";
+import { isBlockedIp, isLinkLocalIp, isLoopbackIp, isMetadataIp } from "../src/ip-address.ts";
 
 describe("isLinkLocalIp", () => {
 	it.each(["169.254.169.254", "169.254.0.1", "fe80::1", "febf::1", "fe80::1%en0", "::ffff:169.254.169.254"])(
@@ -18,6 +17,13 @@ describe("isLoopbackIp", () => {
 	);
 	it.each(["128.0.0.1", "10.0.0.1", "::2", "fe80::1", "localhost"])("passes %s", (ip) =>
 		expect(isLoopbackIp(ip)).toBe(false),
+	);
+});
+
+describe("isBlockedIp", () => {
+	it.each(["10.0.0.5", "172.16.3.4", "192.168.1.1", "100.64.0.1", "198.18.0.1", "fd12::1", "fec0::1"])(
+		"blocks the private address %s",
+		(ip) => expect(isBlockedIp(ip)).toBe(true),
 	);
 });
 
@@ -61,25 +67,4 @@ describe("isMetadataIp", () => {
 		"fd00:a9fe:a9fe::2",
 		"example.com",
 	])("passes %s", (ip) => expect(isMetadataIp(ip)).toBe(false));
-});
-
-describe("PRIVATE_NETWORK_RANGES", () => {
-	const list = new net.BlockList();
-	for (const range of PRIVATE_NETWORK_RANGES) {
-		const [base, bits] = range.split("/");
-		list.addSubnet(base, Number(bits), net.isIP(base) === 6 ? "ipv6" : "ipv4");
-	}
-	const listed = (ip: string) => list.check(ip, net.isIP(ip) === 6 ? "ipv6" : "ipv4");
-
-	it.each(["10.0.0.5", "172.16.3.4", "192.168.1.1", "100.64.0.1", "198.18.0.1", "fd12::1", "fec0::1"])(
-		"lists the private address %s, which isBlockedIp blocks too",
-		(ip) => {
-			expect(listed(ip)).toBe(true);
-			expect(isBlockedIp(ip)).toBe(true);
-		},
-	);
-	it.each(["127.0.0.1", "169.254.169.254", "0.0.0.0", "224.0.0.1", "::1", "fe80::1", "8.8.8.8", "2606:4700::1"])(
-		"leaves out %s: loopback, link-local, multicast and this-network are refused separately, and public is public",
-		(ip) => expect(listed(ip)).toBe(false),
-	);
 });

@@ -1,7 +1,7 @@
 /**
  * `fs.read`, `fs.list` and `fs.exists` for `codemode` scripts, answered by the host so the executor process needs no
  * read access to the workspace. A path must lie inside the workspace root, before and after symlinks are followed; the
- * credential and token paths the command sandbox closes stay closed; and the session's permission rules decide as for a
+ * credential and token paths (`credentialPaths`) stay closed; and the session's permission rules decide as for a
  * `read` call. A rule that denies refuses; one that asks refuses too, pointing the script at a tool, which asks.
  */
 import fs from "node:fs";
@@ -9,7 +9,7 @@ import path from "node:path";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
 import { isWithin } from "@octocodeai/octocode-common/paths";
 import { workspaceRoot } from "../../../../utils/git-repository.ts";
-import { credentialPaths } from "../../../permission/sandbox/policy.ts";
+import { credentialPaths } from "../../../permission/credential-paths.ts";
 import { CODEMODE_LIMITS } from "./protocol.ts";
 
 /** How the session's permission rules answer a read of `file` (`evaluate` of the source policy for a `read` call). */

@@ -101,19 +101,36 @@ export function getNativePromptTemplatesDir(): string {
 	return join(getNativeDir(), "prompt-templates");
 }
 
+/** Packages shipped with Octocode that contribute to the public `octocode` skill collection. */
+const OCTOCODE_SKILL_PACKAGES = ["@octocodeai/octocode-mcp", "@octocodeai/octocode-graph"] as const;
+
 /**
- * The public Octocode skill collection (`octocode-research`, `octocode-roast`, ...): `skills/` of the installed
- * `@octocodeai/octocode-mcp` package, or `skills/` next to a standalone executable.
- * Undefined when neither exists, so a build without the research CLI lists no collection.
+ * The public Octocode skill collection (`octocode-research`, `octocode-roast`, `octocode-graph`, ...): `skills/` of
+ * the installed `@octocodeai/octocode-mcp` and `@octocodeai/octocode-graph` packages, or `skills/` next to a
+ * standalone executable.
+ */
+export function getOctocodeSkillsDirs(): string[] {
+	if (isBunBinary) {
+		const dir = join(getPackageDir(), "skills");
+		return existsSync(dir) ? [dir] : [];
+	}
+	const packageRoot = dirname(getPackageJsonPath());
+	const dirs: string[] = [];
+	for (const pkg of OCTOCODE_SKILL_PACKAGES) {
+		const root = installedPackageDir(packageRoot, pkg);
+		if (!root) continue;
+		const dir = join(root, "skills");
+		if (existsSync(dir)) dirs.push(dir);
+	}
+	return dirs;
+}
+
+/**
+ * The primary Octocode skill collection folder (`@octocodeai/octocode-mcp/skills`), or `skills/` next to a standalone
+ * executable. Undefined when neither exists.
  */
 export function getOctocodeSkillsDir(): string | undefined {
-	// Found by folder: the package's `exports` do not list `package.json`, so `require.resolve` cannot.
-	const root = isBunBinary
-		? getPackageDir()
-		: installedPackageDir(dirname(getPackageJsonPath()), "@octocodeai/octocode-mcp");
-	if (root === undefined) return undefined; // The research CLI package is not installed.
-	const dir = join(root, "skills");
-	return existsSync(dir) ? dir : undefined;
+	return getOctocodeSkillsDirs()[0];
 }
 
 /** The entry file this process was started with, symlinks resolved (an installed `bin` links to the bundle). */

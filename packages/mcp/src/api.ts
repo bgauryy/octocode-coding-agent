@@ -14,7 +14,6 @@ export {
 	type McpAuthBackend,
 	type McpHostPorts,
 	type McpResearchRoots,
-	type McpSandboxPort,
 	type McpToolSwitchRow,
 	type McpToolSwitchView,
 	type McpToolWriteScope,
@@ -26,7 +25,6 @@ export type {
 	McpElicitationPort,
 	McpElicitationRequest,
 } from "./host/elicitation.ts";
-export type { StdioWrappedLaunch } from "./client/transports/stdio-launch.ts";
 export { getMcpToolsPage } from "./tools-page.ts";
 export { loadMcpCommand } from "./cli.lazy.ts";
 export { MCP_COMMANDS } from "./cli/commands.ts";

@@ -4,14 +4,13 @@ import { kindOf } from "./result.ts";
 /**
  * Settings keys (a key and everything under it) whose change widens what a session may do, run or reach. The list
  * follows the guards that already treat them apart: `security` and `remote.autoStart` are global-only or never weakened
- * by a project (`core/settings-manager/merge.ts`), `sandbox` is the shell's confinement, `bash.inheritProviderKeys`
+ * by a project (`core/settings-manager/merge.ts`), `bash.inheritProviderKeys`
  * hands provider keys to shell children, `research.allowedPaths` opens folders to research, and the rest start or
  * reach programs, networks and other sessions.
  */
 const SENSITIVE_SETTINGS: readonly string[] = [
 	"permissions",
 	"permissionMode",
-	"sandbox",
 	"hooks",
 	"trust",
 	"security",

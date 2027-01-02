@@ -247,7 +247,7 @@ describe("agent runs for an item", () => {
 });
 
 describe("item metric reads", () => {
-	it("answer empty before the tables exist, without taking the write lock another writer holds", () => {
+	it("answer without taking the write lock another writer holds", () => {
 		const id = item(1, 0);
 		const other = new DatabaseSync(agent.db.location()!);
 		other.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE");
@@ -256,8 +256,8 @@ describe("item metric reads", () => {
 			expect(itemMetrics.shared(agent.db, "w1", [1])).toEqual(new Map());
 			expect(itemMetrics.byTask(agent.db, "w1", 1)).toEqual(new Map());
 			expect(itemMetrics.bySession(agent.db, "w1", 1)).toEqual(new Map());
-			expect(itemMetrics.spans(agent.db, id)).toEqual([]);
-			expect(itemMetrics.currentSince(agent.db, [id])).toEqual(new Map());
+			expect(itemMetrics.spans(agent.db, id)).toHaveLength(1);
+			expect(itemMetrics.currentSince(agent.db, [id]).size).toBe(1);
 		} finally {
 			other.exec("ROLLBACK");
 			other.close();

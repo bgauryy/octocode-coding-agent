@@ -11,6 +11,7 @@
 		"catalog": [
 			"octocode-local-research",
 			"octocode-github-research",
+			"octocode-graph",
 			"octocode-clasify",
 			"octocode-debugging",
 			"octocode-engineer",
@@ -28,6 +29,7 @@
 				"list": [
 					"octocode-local-research",
 					"octocode-github-research",
+					"octocode-graph",
 					"octocode-clasify",
 					"octocode-debugging",
 					"octocode-engineer",
@@ -45,7 +47,13 @@
 			"model": "small",
 			"thinking": "medium",
 			"skills": {
-				"list": ["octocode-local-research", "octocode-github-research", "octocode-clasify", "octocode-debugging"],
+				"list": [
+					"octocode-local-research",
+					"octocode-github-research",
+					"octocode-graph",
+					"octocode-clasify",
+					"octocode-debugging"
+				],
 				"preload": []
 			},
 			"mcp": {
@@ -60,6 +68,7 @@
 					"octocode-code-review",
 					"octocode-local-research",
 					"octocode-github-research",
+					"octocode-graph",
 					"octocode-critical-thinking"
 				],
 				"preload": []

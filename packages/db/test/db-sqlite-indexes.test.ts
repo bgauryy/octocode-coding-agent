@@ -23,25 +23,8 @@ const indexNames = (db: DatabaseSync, table: string): string[] =>
 		.map((row) => String(row.name));
 
 describe("agent_events time index", () => {
-	it("exists on a new file, and is added again when an opened file lacks it", () => {
+	it("exists on a new file", () => {
 		expect(indexNames(agent.db, "agent_events")).toContain("agent_events_time");
-		const file = path.join(tmp(), "old.db");
-		const old = openDatabase({
-			file,
-			mirrorFile: `${file}.t`,
-			archiveDir: path.join(path.dirname(file), "archive"),
-			privateParent: false,
-		});
-		old.db.exec("DROP INDEX agent_events_time");
-		old.close();
-		const reopened = openDatabase({
-			file,
-			mirrorFile: `${file}.t`,
-			archiveDir: path.join(path.dirname(file), "archive"),
-			privateParent: false,
-		});
-		expect(indexNames(reopened.db, "agent_events")).toContain("agent_events_time");
-		reopened.close();
 	});
 
 	it("purgeBefore spares each workspace's newest event and honours the limit", () => {
@@ -83,26 +66,6 @@ describe("record anchors", () => {
 		expect(recordAnchors.matchingRecordIds(db, "w", "backlog", ["other_file.ts"])).toEqual(["B2"]);
 		expect(recordAnchors.matchingRecordIds(db, "w", "backlog", ["other%file.ts"])).toEqual([]);
 		expect(recordAnchors.matchingRecordIds(db, "x", "backlog", ["src/app.ts"])).toEqual([]);
-		db.close();
-	});
-
-	it("adds and backfills anchor_lc and session_id on a table that predates them", () => {
-		const db = mirror();
-		db.exec(`CREATE TABLE record_anchors (
-			workspace_id TEXT NOT NULL, store TEXT NOT NULL CHECK(store IN ('backlog','compaction')),
-			record_id TEXT NOT NULL, anchor TEXT NOT NULL, created_at INTEGER NOT NULL,
-			PRIMARY KEY (workspace_id, store, record_id, anchor)) WITHOUT ROWID;
-			INSERT INTO record_anchors VALUES ('w','compaction','compaction:s1:e1','Lib/A.ts:1',1);
-			INSERT INTO record_anchors VALUES ('w','backlog','B1','Lib/B.ts',1);`);
-		expect(recordAnchors.matchingRecordIds(db, "w", "compaction", ["a.ts"])).toEqual(["compaction:s1:e1"]);
-		const rows = db.prepare("SELECT record_id, anchor_lc, session_id FROM record_anchors ORDER BY record_id").all();
-		expect(rows.map((r) => ({ ...r }))).toEqual([
-			{ record_id: "B1", anchor_lc: "lib/b.ts", session_id: null },
-			{ record_id: "compaction:s1:e1", anchor_lc: "lib/a.ts:1", session_id: "s1" },
-		]);
-		expect(indexNames(db, "record_anchors")).toEqual(
-			expect.arrayContaining(["record_anchors_lc", "record_anchors_session"]),
-		);
 		db.close();
 	});
 

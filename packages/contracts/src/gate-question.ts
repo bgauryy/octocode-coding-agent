@@ -1,4 +1,5 @@
 import { Type, type Static } from "typebox";
+import { Compile } from "typebox/compile";
 import { Value } from "typebox/value";
 import { StringEnum } from "./schema.ts";
 
@@ -196,8 +197,6 @@ export const ShellModeFactsSchema = Type.Object(
 		cwd: Type.String(),
 		/** `os.homedir()`. */
 		home: Type.String(),
-		/** An operating-system sandbox wraps shell commands, so a command run outside it asks in every mode but `bypass`. */
-		commandSandbox: Type.Boolean(),
 		/** The workspace root (`workspaceRoot(cwd)`), canonical; absent when the folder has no checkout of its own. */
 		workspace: Type.Optional(Type.String()),
 		/** This process's own isolated worktree (`ownWorktreeRoot`), canonical. */
@@ -334,8 +333,11 @@ export const GateQuestionSchema = Type.Union([
 ]);
 export type GateQuestion = Static<typeof GateQuestionSchema>;
 
+let gateQuestionChecker: ReturnType<typeof Compile> | undefined;
+
 export function parseGateQuestion(value: unknown): { ok: true; question: GateQuestion } | { ok: false; error: string } {
-	if (Value.Check(GateQuestionSchema, value)) return { ok: true, question: value };
+	gateQuestionChecker ??= Compile(GateQuestionSchema);
+	if (gateQuestionChecker.Check(value)) return { ok: true, question: value as GateQuestion };
 	const [first] = Value.Errors(GateQuestionSchema, value);
 	return { ok: false, error: first ? `${first.instancePath || "/"}: ${first.message}` : "not a gate question" };
 }

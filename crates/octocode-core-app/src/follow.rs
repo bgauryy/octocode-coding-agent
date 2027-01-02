@@ -227,7 +227,9 @@ impl TranscriptStream {
         let block = &content[index];
         let raw_block = &raw_blocks[index];
         let kind = str_at(block, "type")?;
-        if !matches!(kind, "text" | "thinking") || str_at(raw_block, "type") != Some(kind) {
+        if !matches!(kind, "text" | "thinking")
+            || crate::normalize::displayed_block_type(raw_blocks, index) != Some(kind)
+        {
             return None;
         }
         let redacted = |value: &Value| value.get("redacted") == Some(&Value::Bool(true));
@@ -394,14 +396,30 @@ impl ToolCallStream {
     }
 }
 
+fn is_displayed_text_delta(message: Option<&Value>, update: &Value) -> bool {
+    match str_at(update, "type") {
+        Some("text_delta") => true,
+        Some("thinking_delta") => update
+            .get("contentIndex")
+            .and_then(Value::as_u64)
+            .and_then(|idx| usize::try_from(idx).ok())
+            .and_then(|idx| message?.get("content")?.as_array()?.get(idx))
+            .is_some_and(|block| str_at(block, "type") == Some("text")),
+        _ => false,
+    }
+}
+
 /// `messageDelta`: the event that shows `message` after `update`.
 #[must_use]
 pub fn message_delta(message: &Value, update: &Value) -> Value {
     let mut event = Map::new();
     event.insert("type".to_owned(), json!("message.delta"));
     event.insert("messageId".to_owned(), message["id"].clone());
-    let delta = match (str_at(update, "type"), str_at(update, "delta")) {
-        (Some("text_delta"), Some(delta)) => view_delta(delta),
+    let delta = match (
+        is_displayed_text_delta(Some(message), update),
+        str_at(update, "delta"),
+    ) {
+        (true, Some(delta)) => view_delta(delta),
         _ => String::new(),
     };
     event.insert("delta".to_owned(), json!(delta));
@@ -421,7 +439,7 @@ pub fn unchanged_display(previous: Option<&Value>, message: &Value, update: &Val
         (Some(a), Some(b)) => same_json(a, b),
         _ => false,
     };
-    str_at(update, "type") != Some("text_delta")
+    !is_displayed_text_delta(Some(message), update)
         && previous.is_some()
         && previous.and_then(|p| p.get("text")) == message.get("text")
         && same_opt(previous.and_then(|p| p.get("full")), message.get("full"))

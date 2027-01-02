@@ -13,7 +13,7 @@ import {
 
 /**
  * `codemode` in a real CLI process started from source, as a user's session runs it: the executor is a second process
- * that the CLI starts under the command sandbox. Asserted on what the model is sent back and on the process ending.
+ * that the CLI starts under the executor's sandbox. Asserted on what the model is sent back and on the process ending.
  */
 vi.setConfig({ testTimeout: 120_000 });
 

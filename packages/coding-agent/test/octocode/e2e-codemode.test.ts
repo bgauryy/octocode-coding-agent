@@ -9,7 +9,7 @@ import { disposeSessions, headless, restoreEnv, say } from "./e2e-headless.ts";
 /**
  * `codemode` through a real headless session, asserted on what happens, not on wording: which files exist afterwards,
  * whether a secret reached the model, whether text from outside the workspace reached it inside an untrusted fence,
- * what value the script got back. The executor runs in the command sandbox, which runs for real on macOS.
+ * what value the script got back. The executor runs in its operating-system sandbox, which runs for real on macOS.
  */
 afterEach(disposeSessions);
 afterAll(restoreEnv);
